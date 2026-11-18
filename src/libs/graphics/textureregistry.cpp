@@ -18,7 +18,6 @@
 #include "reone/graphics/textureregistry.h"
 
 #include "reone/graphics/textureutil.h"
-#include "reone/system/randomutil.h"
 
 namespace reone {
 
@@ -61,10 +60,15 @@ void TextureRegistry::init() {
     defaultArrayDepth->init();
     add(TextureName::defaultArrayDepth, std::move(defaultArrayDepth));
 
+    // The noise has a generator of its own, so it comes out the same on every
+    // run and leaves the shared random stream alone. The seed is arbitrary,
+    // but must differ from the SSAO kernel's, or the two would share values.
+    std::mt19937 noiseGenerator(1);
+    std::uniform_real_distribution<float> noiseDistribution(-1.0f, 1.0f);
     auto noisePixels = std::make_shared<ByteBuffer>();
     noisePixels->resize(4 * 4 * 2 * sizeof(float));
     for (int i = 0; i < 4 * 4 * 2; ++i) {
-        float value = randomFloat(-1.0f, 1.0f);
+        float value = noiseDistribution(noiseGenerator);
         std::memcpy(&(*noisePixels)[4 * i], &value, sizeof(value));
     }
     auto noiseLayer = Texture::Layer {std::move(noisePixels)};

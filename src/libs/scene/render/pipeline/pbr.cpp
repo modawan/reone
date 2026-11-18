@@ -26,7 +26,6 @@
 #include "reone/graphics/uniforms.h"
 #include "reone/scene/render/pass/pbr.h"
 #include "reone/system/checkutil.h"
-#include "reone/system/randomutil.h"
 #include "reone/system/threadutil.h"
 
 using namespace reone::graphics;
@@ -276,10 +275,17 @@ void PBRRenderPipeline::initRenderTargets() {
 
 void PBRRenderPipeline::initSSAOSamples() {
     _uniforms.setScreenEffect([](auto &screenEffect) {
+        // The kernel has a generator of its own, so every pipeline gets the
+        // same one and the shared random stream is left to particles and
+        // grass. The seed is arbitrary, but must differ from the noise
+        // texture's, or the two would share values.
+        std::mt19937 generator(2);
+        std::uniform_real_distribution<float> signedUnit(-1.0f, 1.0f);
+        std::uniform_real_distribution<float> unit(0.0f, 1.0f);
         for (int i = 0; i < kNumSSAOSamples; ++i) {
             float scale = i / static_cast<float>(kNumSSAOSamples);
             scale = glm::mix(0.1f, 1.0f, scale * scale);
-            auto sample = glm::vec3(randomFloat(-1.0f, 1.0f), randomFloat(-1.0f, 1.0f), randomFloat(0.0f, 1.0f));
+            auto sample = glm::vec3(signedUnit(generator), signedUnit(generator), unit(generator));
             sample = glm::normalize(sample);
             sample *= scale;
             screenEffect.ssaoSamples[i] = glm::vec4(std::move(sample), 0.0f);
