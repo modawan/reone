@@ -50,6 +50,8 @@ struct GraphicsOptions {
      */
     bool stretch {false};
     bool vsync {true};
+    /** Ask for a debug context and log what the driver reports through KHR_debug. */
+    bool debugOutput {false};
     bool grass {true};
     /**
      * Draw the shadow of the selected shadow light, or none at all.

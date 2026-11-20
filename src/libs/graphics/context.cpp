@@ -41,6 +41,54 @@ static constexpr GLenum kColorAttachments[] {
     GL_COLOR_ATTACHMENT6,
     GL_COLOR_ATTACHMENT7};
 
+static const char *describeDebugType(GLenum type) {
+    switch (type) {
+    case GL_DEBUG_TYPE_ERROR:
+        return "error";
+    case GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR:
+        return "deprecated";
+    case GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR:
+        return "undefined behaviour";
+    case GL_DEBUG_TYPE_PORTABILITY:
+        return "portability";
+    case GL_DEBUG_TYPE_PERFORMANCE:
+        return "performance";
+    default:
+        return "other";
+    }
+}
+
+static void GLAD_API_PTR onDebugMessage(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar *message, const void *) {
+    auto line = str(boost::format("GL %s %u: %s") % describeDebugType(type) % id % message);
+    switch (severity) {
+    case GL_DEBUG_SEVERITY_HIGH:
+        error(line, LogChannel::Graphics);
+        break;
+    case GL_DEBUG_SEVERITY_MEDIUM:
+        warn(line, LogChannel::Graphics);
+        break;
+    case GL_DEBUG_SEVERITY_LOW:
+        info(line, LogChannel::Graphics);
+        break;
+    case GL_DEBUG_SEVERITY_NOTIFICATION:
+    default:
+        debug(line, LogChannel::Graphics);
+        break;
+    }
+}
+
+static void enableDebugOutput() {
+    if (!GLAD_GL_KHR_debug) {
+        warn("No GL debug output: the driver does not support KHR_debug", LogChannel::Graphics);
+        return;
+    }
+    glEnable(GL_DEBUG_OUTPUT);
+    // The callback runs inside the GL call that raised the message, so its
+    // line lands among the ones logged by the work that caused it.
+    glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+    glDebugMessageCallback(onDebugMessage, nullptr);
+}
+
 void Context::init() {
     if (_inited) {
         return;
@@ -64,6 +112,9 @@ void Context::init() {
                                          "  GL_VENDOR: %s\n"
                                          "  Ensure your graphics driver supports OpenGL 4.0 Core Profile.") %
                                      versionStr % rendererStr % vendorStr));
+    }
+    if (_options.debugOutput) {
+        enableDebugOutput();
     }
 
     int maxBuffers;
