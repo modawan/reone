@@ -45,6 +45,22 @@ public:
                 LogChannel channel,
                 LogSeverity severity);
 
+    /**
+     * Formats a message with boost::format and appends it, but only when the
+     * channel and severity would be written, so a line that's off builds
+     * nothing. The caller still evaluates the arguments. Throws what
+     * boost::format throws when the arguments don't match the format.
+     */
+    template <typename... Args>
+    void appendFormatted(LogChannel channel, LogSeverity severity, const char *format, const Args &...args) {
+        if (!isEnabled(channel, severity)) {
+            return;
+        }
+        boost::format message(format);
+        static_cast<void>((message % ... % args));
+        append(message.str(), channel, severity);
+    }
+
     void flush();
 
     bool isChannelEnabled(LogChannel channel) const {
