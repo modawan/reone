@@ -64,7 +64,7 @@ void RimTool::extract(RimReader &rim, const std::filesystem::path &rimPath, cons
 
     for (size_t i = 0; i < rim.resources().size(); ++i) {
         auto &rimResource = rim.resources()[i];
-        debug("Extracting " + rimResource.resId.string());
+        debug(LogChannel::Global, "Extracting %s", rimResource.resId.string());
 
         auto buffer = ByteBuffer(rimResource.size, '\0');
         auto rim = FileInputStream(rimPath);

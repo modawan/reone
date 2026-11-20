@@ -2134,8 +2134,7 @@ void Game::endSourceSession(const std::string &destination) {
         _turretLifecycle = MinigameLifecycle();
     }
     if (_pendingTurret.active && !boost::iequals(_pendingTurret.targetModule, destination)) {
-        debug(str(boost::format("turret: scheduled session for '%s' dropped, loading '%s' instead") %
-                  _pendingTurret.targetModule % destination));
+        debug(LogChannel::Global, "turret: scheduled session for '%s' dropped, loading '%s' instead", _pendingTurret.targetModule, destination);
         _pendingTurret = PendingTurretRequest();
     }
     // The loading screen is already up here (withLoadingScreen changes the
@@ -2909,7 +2908,7 @@ Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor 
 }
 
 bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
-    info(str(boost::format("Loading savegame '%s'") % slot.directory.filename().string()));
+    info(LogChannel::Global, "Loading savegame '%s'", slot.directory.filename().string());
 
     // Resolve and validate the replacement before anything is given up. A
     // throw here leaves the current session and its mounts untouched, so the
@@ -6215,7 +6214,7 @@ void Game::updateEnvironment(const glm::vec3 &cameraPosition) {
         return;
     }
     _envAudio = envAudio;
-    debug("Room EnvAudio " + std::to_string(envAudio) + " in " + room->name(), LogChannel::Audio);
+    debug(LogChannel::Audio, "Room EnvAudio %d in %s", envAudio, room->name());
     if (auto environment = environmentOfEnvAudio(envAudio)) {
         _services.audio.context.setEnvironment(*environment);
     }
@@ -8743,9 +8742,9 @@ bool Game::startSwoopRace() {
         playMusic(spec.music);
     }
 
-    debug(str(boost::format("swoop: started module=%s actors=%zu enemies=%d obstacles=%d models=%zu")
-              % _module->name() % _minigameSession->actors().size()
-              % _minigameSession->enemyCount() % _minigameSession->obstacleCount() % _swoopRace.modelCount()));
+    debug(LogChannel::Global, "swoop: started module=%s actors=%zu enemies=%d obstacles=%d models=%zu",
+          _module->name(), _minigameSession->actors().size(),
+          _minigameSession->enemyCount(), _minigameSession->obstacleCount(), _swoopRace.modelCount());
 
     // The creation scripts last: they may already use the view.
     _minigameSession->start();
@@ -8756,8 +8755,8 @@ void Game::endSwoopRace() {
     if (!_minigameSession) {
         return;
     }
-    debug(str(boost::format("swoop: ended updates=%llu scripts=%zu")
-              % static_cast<unsigned long long>(_minigameSession->tickCount()) % _minigameSession->scriptsRun()));
+    debug(LogChannel::Global, "swoop: ended updates=%llu scripts=%zu",
+          static_cast<unsigned long long>(_minigameSession->tickCount()), _minigameSession->scriptsRun());
     _swoopRace.stop();
     for (auto &object : _minigameObjects) {
         unregisterRuntimeObject(object);
@@ -8854,31 +8853,31 @@ void Game::openTurret() {
     setPartyVisible(false);
 
     auto player = _turret.player();
-    debug(str(boost::format("turret: started track=%s anchor=%s models=%zu banks=%zu enemies=%zu obstacles=%zu hp=%d camfov=%.0f clip=[%.2f,%.0f]")
-              % mg.player.trackResRef
-              % _turret.anchorSource()
-              % mg.player.models.size()
-              % (player ? player->gunBanks.size() : 0)
-              % _turret.listedEnemies().size()
-              % _turret.listedObstacles().size()
-              % (player ? player->hitPoints : 0)
-              % mg.cameraViewAngle
-              % _turret.nearClip()
-              % _turret.farClip()));
-    debug(str(boost::format("turret: camera mount=%s hook=%s eyeOffset=[%.3f,%.3f,%.3f] rotate=%d")
-              % (mg.player.cameraResRef.empty() ? "<none>" : mg.player.cameraResRef)
-              % (_turret.haveCameraHook() ? "camerahook" : "<missing>")
-              % _turret.cameraHookOffset().x
-              % _turret.cameraHookOffset().y
-              % _turret.cameraHookOffset().z
-              % static_cast<int>(mg.player.cameraRotate)));
+    debug(LogChannel::Global, "turret: started track=%s anchor=%s models=%zu banks=%zu enemies=%zu obstacles=%zu hp=%d camfov=%.0f clip=[%.2f,%.0f]",
+          mg.player.trackResRef,
+          _turret.anchorSource(),
+          mg.player.models.size(),
+          (player ? player->gunBanks.size() : 0),
+          _turret.listedEnemies().size(),
+          _turret.listedObstacles().size(),
+          (player ? player->hitPoints : 0),
+          mg.cameraViewAngle,
+          _turret.nearClip(),
+          _turret.farClip());
+    debug(LogChannel::Global, "turret: camera mount=%s hook=%s eyeOffset=[%.3f,%.3f,%.3f] rotate=%d",
+          (mg.player.cameraResRef.empty() ? "<none>" : mg.player.cameraResRef),
+          (_turret.haveCameraHook() ? "camerahook" : "<missing>"),
+          _turret.cameraHookOffset().x,
+          _turret.cameraHookOffset().y,
+          _turret.cameraHookOffset().z,
+          static_cast<int>(mg.player.cameraRotate));
     const auto &aim = _turret.aim();
-    debug(str(boost::format("turret: aim offset=[%.1f,%.1f,%.1f] origin=[%.1f,%.1f,%.1f] tunnel=[%.1f,%.1f,%.1f]..[%.1f,%.1f,%.1f] infinite=[%.0f,%.0f,%.0f]")
-              % aim.offset().x % aim.offset().y % aim.offset().z
-              % aim.origin().x % aim.origin().y % aim.origin().z
-              % aim.tunnelNegative().x % aim.tunnelNegative().y % aim.tunnelNegative().z
-              % aim.tunnelPositive().x % aim.tunnelPositive().y % aim.tunnelPositive().z
-              % aim.tunnelInfinite().x % aim.tunnelInfinite().y % aim.tunnelInfinite().z));
+    debug(LogChannel::Global, "turret: aim offset=[%.1f,%.1f,%.1f] origin=[%.1f,%.1f,%.1f] tunnel=[%.1f,%.1f,%.1f]..[%.1f,%.1f,%.1f] infinite=[%.0f,%.0f,%.0f]",
+          aim.offset().x, aim.offset().y, aim.offset().z,
+          aim.origin().x, aim.origin().y, aim.origin().z,
+          aim.tunnelNegative().x, aim.tunnelNegative().y, aim.tunnelNegative().z,
+          aim.tunnelPositive().x, aim.tunnelPositive().y, aim.tunnelPositive().z,
+          aim.tunnelInfinite().x, aim.tunnelInfinite().y, aim.tunnelInfinite().z);
 }
 
 void Game::startScheduledTurret() {
@@ -8896,8 +8895,7 @@ void Game::startScheduledTurret() {
     _turretLifecycle.originModule = request.originModule;
     _turretLifecycle.originPosition = request.originPosition;
     _turretLifecycle.originFacing = request.originFacing;
-    debug(str(boost::format("turret: lifecycle start origin=%s target=%s")
-              % request.originModule % request.targetModule));
+    debug(LogChannel::Global, "turret: lifecycle start origin=%s target=%s", request.originModule, request.targetModule);
 }
 
 void Game::closeTurret() {
@@ -8989,7 +8987,7 @@ void Game::finishTurretLifecycle() {
                             session.haveOrigin,
                             session.originPosition,
                             session.originFacing);
-    debug(str(boost::format("turret: finished returning=%s") % session.originModule));
+    debug(LogChannel::Global, "turret: finished returning=%s", session.originModule);
 }
 
 /**

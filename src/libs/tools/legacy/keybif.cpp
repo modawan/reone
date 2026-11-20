@@ -95,7 +95,7 @@ void KeyBifTool::extractBIF(const KeyReader &key, int bifIdx, const std::filesys
         if (keyEntry.bifIdx != bifIdx) {
             continue;
         }
-        debug("Extracting " + keyEntry.resId.string());
+        debug(LogChannel::Global, "Extracting %s", keyEntry.resId.string());
 
         auto &bifResource = bifResources.at(keyEntry.resIdx);
         auto buffer = ByteBuffer(bifResource.fileSize, '\0');

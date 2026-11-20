@@ -848,8 +848,7 @@ void ResourceDirector::logModuleMount(
     // Which source supplied a resource is not recoverable from the payload, so
     // record the sequence that was actually mounted.
     for (const auto &outcome : report.outcomes) {
-        debug(str(boost::format("Module source %s: %s") %
-                  (outcome.mounted ? "mounted" : "skipped") % outcome.sourceId));
+        debug(LogChannel::Global, "Module source %s: %s", (outcome.mounted ? "mounted" : "skipped"), outcome.sourceId);
     }
 }
 

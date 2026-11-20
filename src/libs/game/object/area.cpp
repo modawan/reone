@@ -3695,10 +3695,10 @@ void Area::checkTriggersIntersection(const std::shared_ptr<Object> &triggerrer, 
             // creature placed inside one is not immediately warped out.
             return false;
         }
-        debug(str(boost::format("trigger: onenter tag=%s script=%s entering=%s") %
-                  trigger.tag() %
-                  (trigger.getOnEnter().empty() ? std::string("<none>") : trigger.getOnEnter()) %
-                  triggerrer->tag()));
+        debug(LogChannel::Global, "trigger: onenter tag=%s script=%s entering=%s",
+              trigger.tag(),
+              (trigger.getOnEnter().empty() ? std::string("<none>") : trigger.getOnEnter()),
+              triggerrer->tag());
         trigger.addTenant(triggerrer);
         trigger.markDebugEntered();
         if (transition) {
@@ -4468,8 +4468,7 @@ int Area::soundOcclusion(const Creature &listener, const Creature &source, const
 void Area::notifyPerception(const std::shared_ptr<Creature> &observer, const std::shared_ptr<Object> &target,
                             PerceptionEvent event) {
     static const char *const kNames[] = {"heard by", "inaudible to", "seen by", "vanished from"};
-    debug(str(boost::format("%s %s %s") % target->tag() % kNames[static_cast<int>(event)] % observer->tag()),
-          LogChannel::Perception);
+    debug(LogChannel::Perception, "%s %s %s", target->tag(), kNames[static_cast<int>(event)], observer->tag());
     _perceptionNotices.push_back({observer, target, event});
 }
 

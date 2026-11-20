@@ -1222,9 +1222,11 @@ const SceneGraph::FloorStacking &SceneGraph::floorStacking() const {
         }
     }
     if (stacking.area) {
-        debug("Scene '" + _name + "' lays floors over floors: " +
-              (stacking.rooms.empty() ? std::string("rooms lay floors over one another")
-                                      : std::to_string(stacking.rooms.size()) + " rooms lay floors over their own"));
+        if (stacking.rooms.empty()) {
+            debug(LogChannel::Global, "Scene '%s' lays floors over floors: rooms lay floors over one another", _name);
+        } else {
+            debug(LogChannel::Global, "Scene '%s' lays floors over floors: %d rooms lay floors over their own", _name, stacking.rooms.size());
+        }
     }
     _floorStacking = std::move(stacking);
     return *_floorStacking;

@@ -59,20 +59,21 @@ static const char *describeDebugType(GLenum type) {
 }
 
 static void GLAD_API_PTR onDebugMessage(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar *message, const void *) {
-    auto line = str(boost::format("GL %s %u: %s") % describeDebugType(type) % id % message);
+    const char *format = "GL %s %u: %s";
+    const char *typeName = describeDebugType(type);
     switch (severity) {
     case GL_DEBUG_SEVERITY_HIGH:
-        error(line, LogChannel::Graphics);
+        error(LogChannel::Graphics, format, typeName, id, message);
         break;
     case GL_DEBUG_SEVERITY_MEDIUM:
-        warn(line, LogChannel::Graphics);
+        warn(LogChannel::Graphics, format, typeName, id, message);
         break;
     case GL_DEBUG_SEVERITY_LOW:
-        info(line, LogChannel::Graphics);
+        info(LogChannel::Graphics, format, typeName, id, message);
         break;
     case GL_DEBUG_SEVERITY_NOTIFICATION:
     default:
-        debug(line, LogChannel::Graphics);
+        debug(LogChannel::Graphics, format, typeName, id, message);
         break;
     }
 }

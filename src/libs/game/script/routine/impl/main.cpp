@@ -4024,7 +4024,7 @@ static void doObjectAction(Creature &caller, const std::shared_ptr<Object> &obje
         break;
     }
     default:
-        debug(str(boost::format("Unsupported object action: %d") % static_cast<int>(action)), LogChannel::Script);
+        debug(LogChannel::Script, "Unsupported object action: %d", static_cast<int>(action));
         break;
     }
 }
@@ -7643,8 +7643,7 @@ static void applyGlobalNumberDelta(
 
     int64_t result = static_cast<int64_t>(ctx.game.getGlobalNumber(identifier)) + delta;
     if (result < kMinGlobalNumber || result > kMaxGlobalNumber) {
-        debug(str(boost::format("Global number out of range: %s %d") % identifier % result),
-              LogChannel::Script);
+        debug(LogChannel::Script, "Global number out of range: %s %d", identifier, result);
         return;
     }
     ctx.game.setGlobalNumber(identifier, static_cast<int>(result));

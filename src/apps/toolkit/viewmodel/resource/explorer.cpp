@@ -135,7 +135,7 @@ void ResourceExplorerViewModel::openFile(const ResourcesItem &item) {
 }
 
 void ResourceExplorerViewModel::openResource(const ResourceId &id, IInputStream &data) {
-    info(str(boost::format("Opening resource '%s'") % id.string()));
+    info(LogChannel::Global, "Opening resource '%s'", id.string());
 
     PageType pageType;
     try {

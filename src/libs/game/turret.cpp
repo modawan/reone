@@ -710,7 +710,7 @@ bool Turret::loadPlayer() {
     for (const auto &model : spec.models) {
         auto node = loadModel(model.resRef);
         if (!node) {
-            debug("turret: player model '" + model.resRef + "' missing");
+            debug(LogChannel::Global, "turret: player model '%s' missing", model.resRef);
             continue;
         }
         if (model.rotating) {
@@ -794,7 +794,7 @@ void Turret::loadEnemies() {
         }
         // An enemy with no model or no track is not made.
         if (!root || !enemy->trackNode) {
-            debug("turret: enemy on track '" + spec.trackResRef + "' has no model or no track");
+            debug(LogChannel::Global, "turret: enemy on track '%s' has no model or no track", spec.trackResRef);
             if (enemy->trackNode) {
                 _services.scene.graphs.get(kSceneMain).removeRoot(*enemy->trackNode);
             }
@@ -1979,7 +1979,7 @@ void Turret::suppressCanopyGlass() {
             }
         }
         if (!found) {
-            debug(str(boost::format("turret: canopy glass node '%s' not present") % name));
+            debug(LogChannel::Global, "turret: canopy glass node '%s' not present", name);
         }
     }
 }

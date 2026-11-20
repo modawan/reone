@@ -351,7 +351,7 @@ void SaveLoad::activateSelection() {
         showSaveName(static_cast<uint32_t>(selected), save->metadata.savegameName);
         break;
     case detail::SaveBrowserActivation::LoadExisting:
-        debug("SaveLoad: dispatching selected load slot " + std::to_string(selected));
+        debug(LogChannel::Global, "SaveLoad: dispatching selected load slot %d", selected);
         loadGame(static_cast<uint32_t>(selected));
         break;
     case detail::SaveBrowserActivation::None:

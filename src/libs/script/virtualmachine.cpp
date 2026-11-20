@@ -239,7 +239,7 @@ int VirtualMachine::resume() {
         return -1;
     }
     _waiting = false;
-    debug(str(boost::format("Resume '%s': Offset=%04x") % _program->name() % _nextInstruction), LogChannel::Script);
+    debug(LogChannel::Script, "Resume '%s': Offset=%04x", _program->name(), _nextInstruction);
     return execute(_nextInstruction);
 }
 
@@ -247,7 +247,7 @@ int VirtualMachine::execute(uint32_t insOff) {
     // A run started while the runs it shares its context's yield with wait
     // runs nothing, and waits with them from where it would have started.
     if (_context->yield && *_context->yield) {
-        debug(str(boost::format("Wait '%s': Offset=%04x") % _program->name() % insOff), LogChannel::Script);
+        debug(LogChannel::Script, "Wait '%s': Offset=%04x", _program->name(), insOff);
         _nextInstruction = insOff;
         _waiting = true;
         return -1;
@@ -277,19 +277,19 @@ int VirtualMachine::execute(uint32_t insOff) {
         }
 
         if (Logger::instance.isChannelEnabled(LogChannel::Script3)) {
-            debug(str(boost::format("Instruction: %s %s") % describeInstruction(ins, *_context->routines) % _logStream.str()), LogChannel::Script3);
+            debug(LogChannel::Script3, "Instruction: %s %s", describeInstruction(ins, *_context->routines), _logStream.str());
             _logStream.str("");
             _logStream.clear();
         }
 
         if (halt) {
-            debug(str(boost::format("Halt '%s'") % _program->name()), LogChannel::Script);
+            debug(LogChannel::Script, "Halt '%s'", _program->name());
             return -1;
         }
         // A routine asked the run to wait: it goes on from the next
         // instruction when resumed.
         if (_context->yield && *_context->yield) {
-            debug(str(boost::format("Wait '%s': Offset=%04x") % _program->name() % _nextInstruction), LogChannel::Script);
+            debug(LogChannel::Script, "Wait '%s': Offset=%04x", _program->name(), _nextInstruction);
             _waiting = true;
             return -1;
         }
@@ -453,7 +453,7 @@ void VirtualMachine::executeACTION(const Instruction &ins) {
             argStrings.push_back(arg.toString());
         }
         std::string argsString(boost::join(argStrings, ", "));
-        debug(str(boost::format("Action: %04x %s(%s) -> %s") % ins.offset % routine.name() % argsString % retValue.toString()), LogChannel::Script2);
+        debug(LogChannel::Script2, "Action: %04x %s(%s) -> %s", ins.offset, routine.name(), argsString, retValue.toString());
     }
     switch (routine.returnType()) {
     case VariableType::Void: {
