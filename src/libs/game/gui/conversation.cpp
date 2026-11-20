@@ -179,7 +179,7 @@ void Conversation::start(const std::shared_ptr<Dialog> &dialog, const std::share
     }
     _pendingEntry.reset();
     _unspokenStartEntry.reset();
-    debug("Start " + dialog->resRef, LogChannel::Conversation);
+    debug(LogChannel::Conversation, "Start %s", dialog->resRef);
 
     _paused = false;
     _endReached = false;
@@ -654,7 +654,7 @@ static std::string getVariedSound(const Dialog::EntryReply &node, int variation)
 void Conversation::loadEntry(int index, bool start) {
     auto generation = _generation;
     auto dialog = _dialog; // retain nodes across callbacks, including conditions
-    debug("Load entry " + std::to_string(index), LogChannel::Conversation);
+    debug(LogChannel::Conversation, "Load entry %d", index);
     if (start) {
         _game.areaMusic().playDialogAmbientTrack(_dialog->ambientTrack);
     }
@@ -1258,7 +1258,7 @@ void Conversation::pickReply(int index) {
     }
     auto generation = _generation;
     const Dialog::EntryReply &reply = *_replies[index];
-    debug("Pick reply " + std::to_string(index), LogChannel::Conversation);
+    debug(LogChannel::Conversation, "Pick reply %d", index);
 
     // The chosen reply goes to the dialog list under the party leader's name.
     if (auto leader = _game.party().getLeader()) {

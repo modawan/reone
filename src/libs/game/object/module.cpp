@@ -498,7 +498,7 @@ void Module::getEntryPoint(const std::string &waypoint, glm::vec3 &position, flo
             position = object->position();
             facing = object->getFacing();
         } else {
-            debug("Module entry '" + waypoint + "' not found; using default entry");
+            debug(LogChannel::Global, "Module entry '%s' not found; using default entry", waypoint);
         }
     }
 }
@@ -674,7 +674,7 @@ bool Module::isHostileToPartyLeader(const Creature &creature) const {
 }
 
 void Module::onCreatureClick(const std::shared_ptr<Creature> &creature, bool sound) {
-    debug(str(boost::format("Module: click: creature '%s', faction %d") % creature->tag() % static_cast<int>(creature->faction())));
+    debug(LogChannel::Global, "Module: click: creature '%s', faction %d", creature->tag(), static_cast<int>(creature->faction()));
 
     std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
 

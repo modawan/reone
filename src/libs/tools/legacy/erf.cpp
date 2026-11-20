@@ -64,7 +64,7 @@ void ErfTool::extract(ErfReader &erf, const std::filesystem::path &erfPath, cons
     for (size_t i = 0; i < erf.keys().size(); ++i) {
         auto &key = erf.keys()[i];
         auto &erfResource = erf.resources()[i];
-        debug("Extracting " + key.resId.string());
+        debug(LogChannel::Global, "Extracting %s", key.resId.string());
 
         auto buffer = ByteBuffer(erfResource.size, '\0');
         auto erf = FileInputStream(erfPath);

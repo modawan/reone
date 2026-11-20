@@ -399,7 +399,7 @@ const CombatRound &Combat::addAction(const std::shared_ptr<Action> &action, Obje
                 action, attacker, target, actorQueueAssociated)) {
             recordCombatAction(actor, target, *action);
             configureSpellPair(*round, action, *attacker);
-            debug(str(boost::format("Append attack: %s -> %s") % actor.tag() % target->tag()), LogChannel::Combat);
+            debug(LogChannel::Combat, "Append attack: %s -> %s", actor.tag(), target->tag());
             return *round;
         }
     }
@@ -414,9 +414,9 @@ const CombatRound &Combat::addAction(const std::shared_ptr<Action> &action, Obje
 
     if (target) {
         recordCombatAction(actor, target, *action);
-        debug(str(boost::format("Start round: %s -> %s") % actor.tag() % target->tag()), LogChannel::Combat);
+        debug(LogChannel::Combat, "Start round: %s -> %s", actor.tag(), target->tag());
     } else {
-        debug(str(boost::format("Start round: %s") % actor.tag()), LogChannel::Combat);
+        debug(LogChannel::Combat, "Start round: %s", actor.tag());
     }
 
     configureSpellPair(newRound, action, *attacker);

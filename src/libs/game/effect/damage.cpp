@@ -751,7 +751,7 @@ EffectApplicationResult DamageEffect::onApply(Object &object, EffectInstance &in
         }
     }
     object.setLastDamageAmounts(damageAmounts);
-    debug(str(boost::format("Damage taken: %s %d") % object.tag() % amount));
+    debug(LogChannel::Global, "Damage taken: %s %d", object.tag(), amount);
     if (application->preResolved && !application->suppressDamageShields) {
         auto attacker = std::dynamic_pointer_cast<Creature>(instance.boundCreator());
         if (creature && attacker) {

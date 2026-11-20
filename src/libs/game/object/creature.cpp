@@ -7441,7 +7441,7 @@ void Creature::disturbCast(int damage) {
     if (!cast || !cast->breaksConcentration(*this, damage)) {
         return;
     }
-    debug(str(boost::format("Concentration lost: actor=%u spell=%d") % id() % static_cast<int>(cast->spell()->type)), LogChannel::Combat);
+    debug(LogChannel::Combat, "Concentration lost: actor=%u spell=%d", id(), static_cast<int>(cast->spell()->type));
     // The cast ends where it stands, unless it can no longer be cleared, and
     // leaves the queue as a finished action does.
     if (current->isClearable()) {
@@ -10990,7 +10990,7 @@ std::string Creature::getAnimationName(AnimationType anim) const {
     case AnimationType::FireForgetForceCast:
     case AnimationType::FireForgetScream:
     default:
-        debug("CreatureAnimationResolver: unsupported animation type: " + std::to_string(static_cast<int>(anim)));
+        debug(LogChannel::Global, "CreatureAnimationResolver: unsupported animation type: %d", static_cast<int>(anim));
         return "";
     }
 }
