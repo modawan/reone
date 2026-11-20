@@ -1949,10 +1949,15 @@ bool Game::handleMouseButtonUp(const input::MouseButtonEvent &event) {
     return false;
 }
 
+static int64_t toMillis(std::chrono::steady_clock::duration duration) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
+}
+
 Game::PreparedDestinationModule Game::prepareDestinationModule(
     const std::string &name,
     bool initialSaveRestore,
     std::shared_ptr<const resource::SaveWorkingState> workingState) {
+    const auto start = std::chrono::steady_clock::now();
     PreparedDestinationModule prepared;
     prepared.resources = _services.resource.director.prepareModuleLoad(
         name, std::move(workingState));
@@ -1972,6 +1977,7 @@ Game::PreparedDestinationModule Game::prepareDestinationModule(
     prepared.context = resolveModuleLoadContext(
         initialSaveRestore, authoritativeSavedWorld);
     validatePreparedDestination(prepared);
+    debug(LogChannel::Global, "Module '%s' prepared in %d ms", prepared.name, toMillis(std::chrono::steady_clock::now() - start));
     return prepared;
 }
 
@@ -2282,6 +2288,13 @@ bool Game::loadPreparedModule(
     std::shared_ptr<const resource::SaveWorkingState> sourceWorkingState) {
     const std::string name = prepared.name;
     info("Loading module '" + name + "'");
+    const auto loadStart = std::chrono::steady_clock::now();
+    auto phaseStart = loadStart;
+    const auto endPhase = [&name, &phaseStart](const char *phase) {
+        const auto now = std::chrono::steady_clock::now();
+        debug(LogChannel::Global, "Module '%s' %s took %d ms", name, phase, toMillis(now - phaseStart));
+        phaseStart = now;
+    };
     _transitionInProgress = true;
     struct TransitionGuard {
         bool &value;
@@ -2362,6 +2375,7 @@ bool Game::loadPreparedModule(
         if (autosavesOnEntering(name)) {
             writeEntryAutosave(prepared, entry, sourceWorkingState);
         }
+        endPhase("leaving the source module");
     }
 
     bool loaded = false;
@@ -2384,7 +2398,9 @@ bool Game::loadPreparedModule(
                                  &travellingCompanions,
                                  &commitStarted,
                                  &loaded,
-                                 partyCarriedOver]() {
+                                 partyCarriedOver,
+                                 &endPhase,
+                                 loadStart]() {
             try {
                 commitStarted = true;
                 _globalFade.request(GlobalFade::Direction::Out);
@@ -2407,6 +2423,7 @@ bool Game::loadPreparedModule(
                 }
 
                 loadInGameMenus();
+                endPhase("loading screen, resources and menus");
 
                 if (_loadScreen) {
                     _loadScreen->setProgress(50);
@@ -2453,6 +2470,7 @@ bool Game::loadPreparedModule(
                     return;
                 }
                 _loadedModules.insert(std::make_pair(name, destination));
+                endPhase("building the area");
 
                 // Structural construction is complete and the destination module
                 // is now the authoritative script caller. Authored gameplay begins
@@ -2527,8 +2545,9 @@ bool Game::loadPreparedModule(
                     return;
                 }
                 signalKeptEquippedOnLoad();
+                endPhase("party and saved state");
 
-                info("Module '" + name + "' loaded successfully");
+                info(LogChannel::Global, "Module '%s' loaded in %d ms", name, toMillis(std::chrono::steady_clock::now() - loadStart));
 
                 if (_loadScreen) {
                     _loadScreen->setProgress(100);
