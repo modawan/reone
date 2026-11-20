@@ -121,3 +121,38 @@ TEST(Logger, should_write_an_error_at_once) {
 
     EXPECT_TRUE(contains(output, "the error"));
 }
+
+// Counts how often it's formatted, to tell whether a message was built.
+struct CountedArgument {
+    mutable int formatted {0};
+};
+
+static std::ostream &operator<<(std::ostream &out, const CountedArgument &argument) {
+    ++argument.formatted;
+    return out << "counted";
+}
+
+TEST(Logger, should_format_a_line_that_is_written) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+
+    logger.appendFormatted(LogChannel::Global, LogSeverity::Debug, "%s has %d", "area", 3);
+    logger.flush();
+
+    EXPECT_TRUE(contains(output, "area has 3"));
+}
+
+TEST(Logger, should_not_format_a_line_that_is_off) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSeverity::Info, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+    CountedArgument argument;
+
+    logger.appendFormatted(LogChannel::Global, LogSeverity::Debug, "%s", argument);
+    logger.appendFormatted(LogChannel::Graphics, LogSeverity::Info, "%s", argument);
+    EXPECT_EQ(0, argument.formatted);
+
+    logger.appendFormatted(LogChannel::Global, LogSeverity::Info, "%s", argument);
+    EXPECT_EQ(1, argument.formatted);
+}
