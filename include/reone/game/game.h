@@ -805,10 +805,23 @@ public:
      */
     bool queryPazaakForfeit();
     /**
-     * Shows a set's or the match's result. The next set, or the match's end,
-     * waits for the box to close.
+     * Shows a set's or the match's result, after any box before it. The next
+     * set, or the match's end, waits for the box to close; with the tutorial
+     * on, a help box follows it first, which may end the match between sets.
      */
     void showPazaakResult(int strRef);
+    /**
+     * Pazaak's tutorial, on when the match's script asked for it: asks
+     * \p helpStrRef before the player's action, with the action's name
+     * \p actionStrRef on OK beside Cancel, and takes the action on OK. With
+     * the tutorial off, or no box to ask in, the action is taken at once.
+     */
+    void askPazaakTutorial(int helpStrRef, int actionStrRef, std::function<void()> action);
+    /**
+     * Queues the tutorial help the board's latest events bring, and the help
+     * for a player's turn they end, in the order they arose.
+     */
+    void notePazaakTutorial(const std::vector<PazaakPresentationEvent> &events);
     /** The colours of pazaak's message boxes: TSL's own, KotOR's default. */
     std::optional<PopupColors> pazaakPopupColors() const;
     void abortPazaak();
@@ -2594,8 +2607,45 @@ private:
     bool _pazaakDevelopmentLaunch {false};
     bool _pazaakSelectionPersisted {false};
     bool _pazaakSettlementApplied {false};
-    // A set's or the match's result box is up.
-    bool _pazaakResultShown {false};
+    // Pazaak's boxes waiting their turn, and whether one is up or waits
+    // behind a box that put it aside (queuePazaakBox). A box is shown by a
+    // function given the call to make as it closes, which returns false when
+    // the box cannot be shown.
+    std::deque<std::function<bool(std::function<void()>)>> _pazaakBoxes;
+    bool _pazaakBoxShown {false};
+    // While the board opens, its boxes wait.
+    bool _pazaakBoxesHeld {false};
+    // What the pazaak tutorial has shown this match.
+    struct PazaakTutorialProgress {
+        bool sideDeck {false};
+        bool start {false};
+        bool firstDraw {false};
+        bool opponentTurn {false};
+        // Twenty's help, once a set.
+        bool twenty {false};
+        // Whether it was the player's turn at the board's last refresh.
+        bool playerTurn {false};
+    };
+    PazaakTutorialProgress _pazaakTutorial;
+    // Where a group's box sits: beside the board control named, or
+    // mid-screen.
+    struct PazaakHelpPlace {
+        PopupPlacement placement {PopupPlacement::MidScreen};
+        std::string control;
+    };
+    // A run of tutorial pages, in groups: Continue turns to the next page,
+    // Back from a group's second page on turns back, and the last page's
+    // Continue goes on to the next group, or ends the run.
+    struct PazaakHelp {
+        std::vector<std::vector<int>> groups;
+        // Each group's place, mid-screen for a group past the list's end.
+        std::vector<PazaakHelpPlace> places;
+        size_t group {0};
+        // Offered on the run's first page instead of nothing, with its label.
+        int cancelStrRef {-1};
+        std::function<void()> onCancel;
+        std::function<void()> onDone;
+    };
     bool _pazaakShowcaseHands {false};
     float _pazaakOpponentEventElapsed {0.0f};
     // A paced step was due at the last board frame.
@@ -2985,6 +3035,24 @@ private:
         bool developmentLaunch);
     bool startDevelopmentPazaak(std::string opponentName, int maximumWager = 0);
     void finishPazaak(PazaakCompletedResult result);
+    void queuePazaakBox(std::function<bool(std::function<void()>)> box);
+    /** A box another box put aside goes first in the queue, to show again once nothing is over it. */
+    void requeuePazaakBox(std::function<bool(std::function<void()>)> box);
+    void showNextPazaakBox();
+    /**
+     * Queues a run of tutorial pages, the groups in turn, when the tutorial
+     * is on; each group's box sits at its place in \p places, mid-screen past
+     * its end.
+     */
+    void queuePazaakHelp(std::vector<std::vector<int>> groups, std::vector<PazaakHelpPlace> places = {});
+    /** The tutorial introduces the side deck once a match, as it first opens. */
+    void introducePazaakSideDeck();
+    /** Shows page \p page of the run's current group; false when the box cannot be shown. */
+    bool showPazaakHelpPage(const std::shared_ptr<PazaakHelp> &help, size_t page);
+    /** Shows a set's or the match's result; false when it cannot be shown or its set has passed. */
+    bool showPazaakResultBox(int strRef, std::function<void()> closed);
+    /** A result box closed: the tutorial's help for the next set or the match's end, then either. */
+    void followPazaakResult(std::function<void()> closed);
     void releasePazaakFlow(bool restoreOrigin);
     Screen safePazaakOriginScreen() const;
 

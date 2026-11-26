@@ -96,12 +96,23 @@ public:
     /** Close as its key would: a box with pages turns to its next page; otherwise cancelled when it offers Cancel, or confirmed. */
     void close();
     /**
-     * The box shown gives way to another: one offering Cancel is cancelled,
-     * as its question goes unanswered; an OK box closes without confirming.
+     * The box shown gives way to another: one given a call for that makes
+     * it; otherwise one offering Cancel is cancelled, as its question goes
+     * unanswered, and an OK box closes without confirming.
      */
     void withdraw();
+    /** Made in place of Cancel when the box shown gives way to another, until the next show. */
+    void setOnWithdraw(std::function<void()> onWithdraw);
     /** Relabel OK until the next show; the box is laid out again for the new label. */
     void setConfirmText(const std::string &text);
+    /** Relabel Cancel until the next show; the box is laid out again for the new label. */
+    void setCancelText(const std::string &text);
+    /**
+     * Places the box shown beside \p target, a control's extent on screen,
+     * until the next show: right of it, centred on it from top to bottom, or
+     * above it, flush with its left edge. Mid-screen places it as laid out.
+     */
+    void placeBeside(PopupPlacement placement, const gui::Control::Extent &target);
 
     bool isVisible() const { return _visible; }
 
@@ -130,7 +141,10 @@ private:
     std::function<void()> _onCancel;
     /** Turns a box with pages to its next page; false when none follows. */
     std::function<bool()> _nextPage;
+    /** Made when the box shown gives way to another; none to cancel it. */
+    std::function<void()> _onWithdraw;
     std::string _defaultConfirmText;
+    std::string _defaultCancelText;
 
     std::shared_ptr<gui::Control> _icon;
     /** The message shown, its tokens resolved. */
@@ -140,6 +154,9 @@ private:
     gui::Control::TextAlign _messageAlign {gui::Control::TextAlign::CenterTop};
     /** Whether an icon is shown above the message. */
     bool _hasIcon {false};
+    /** Where the box shown is placed, and the extent on screen it is placed beside. */
+    PopupPlacement _placement {PopupPlacement::MidScreen};
+    gui::Control::Extent _placementTarget;
 
     // The box as loaded; every message is laid out again from it.
     gui::Control::Extent _rootExtent;

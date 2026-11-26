@@ -1507,6 +1507,14 @@ void Game::updateFrame(float frameTime) {
     // deterministically captures the source module first.
     processPendingSave();
 
+    // Pazaak's boxes that waited behind a box over them, as the window's
+    // close question, show once nothing is over them, the one put aside
+    // first.
+    const bool pazaakScreen =
+        _screen == Screen::PazaakWager || _screen == Screen::PazaakSetup || _screen == Screen::PazaakBoard;
+    if (pazaakScreen && _pazaakSession && !_pazaakBoxes.empty() && !topShownPopup()) {
+        showNextPazaakBox();
+    }
     // A box over the board, a question or a result, holds it until it
     // closes.
     if (_screen == Screen::PazaakBoard && _pazaakSession && !topShownPopup()) {
@@ -9524,6 +9532,10 @@ bool Game::startPazaakFlow(
     _pazaakSettlementApplied = false;
     _pazaakOpponentEventElapsed = 0.0f;
     _pazaakStepWasDue = false;
+    _pazaakBoxes.clear();
+    _pazaakBoxShown = false;
+    _pazaakBoxesHeld = false;
+    _pazaakTutorial = {};
     params.availableCredits = _party.gold();
     params.paceAutomaticDraws = _pazaakPaceAutomaticDraws;
     if (auto player = _party.player()) {
@@ -9588,6 +9600,7 @@ bool Game::startPazaakFlow(
             _pazaakWager->refresh();
         }
         changeScreen(Screen::PazaakWager);
+        introducePazaakSideDeck();
     } else {
         showPazaakSetup();
     }
@@ -9612,6 +9625,22 @@ bool Game::loadPazaakGUIs() {
     return _pazaakGUIsReady;
 }
 
+// The tutorial's buttons and pages, the same in both games.
+static constexpr int kPazaakContinueStrRef = 38623;
+static constexpr int kPazaakBackStrRef = 38624;
+static constexpr int kPazaakQuitTutorialStrRef = 38625;
+static constexpr int kPazaakCancelStrRef = 38626;
+static const std::vector<int> kPazaakSideDeckHelp {38627, 38628, 38629};
+static const std::vector<int> kPazaakStartHelp {38631, 38632};
+static constexpr int kPazaakFirstDrawHelp = 38633;
+static const std::vector<int> kPazaakHandHelp {38634, 38635, 38636, 38643, 38644};
+static const std::vector<int> kPazaakTurnHelp {38637, 38638, 38639};
+static constexpr int kPazaakOpponentTurnHelp = 38645;
+static constexpr int kPazaakTwentyHelp = 38646;
+static constexpr int kPazaakBustHelp = 38647;
+static constexpr int kPazaakNextSetHelp = 38648;
+static constexpr int kPazaakMatchOverHelp = 38649;
+
 void Game::showPazaakSetup() {
     if (!_pazaakSession ||
         !_pazaakGUIsReady ||
@@ -9622,6 +9651,16 @@ void Game::showPazaakSetup() {
         _pazaakSetup->refresh();
     }
     changeScreen(Screen::PazaakSetup);
+    introducePazaakSideDeck();
+}
+
+// The tutorial introduces the side deck as it first opens, over the wager
+// when one is asked.
+void Game::introducePazaakSideDeck() {
+    if (!_pazaakTutorial.sideDeck) {
+        _pazaakTutorial.sideDeck = true;
+        queuePazaakHelp({kPazaakSideDeckHelp});
+    }
 }
 
 void Game::showPazaakBoard() {
@@ -9650,10 +9689,22 @@ void Game::showPazaakBoard() {
         _party.setPazaakSideDeck(std::move(selected));
         _pazaakSelectionPersisted = true;
     }
+    // The boxes the board's opening brings wait for its screen, which puts
+    // away a box shown before it. The tutorial gives the game's object and
+    // its sets before the match's first draw.
+    _pazaakBoxesHeld = true;
+    if (!_pazaakTutorial.start) {
+        _pazaakTutorial.start = true;
+        queuePazaakHelp({kPazaakStartHelp});
+    }
     if (_pazaakBoard) {
         _pazaakBoard->refresh();
     }
     changeScreen(Screen::PazaakBoard);
+    _pazaakBoxesHeld = false;
+    if (!_pazaakBoxShown || !_confirmPopup || !_confirmPopup->isVisible()) {
+        showNextPazaakBox();
+    }
     completePazaakIfReady();
 }
 
@@ -9715,19 +9766,233 @@ bool Game::queryPazaakForfeit() {
     return true;
 }
 
-void Game::showPazaakResult(int strRef) {
-    // A box put aside by another one, unclosed, no longer counts as shown.
-    if (!_pazaakSession || (_pazaakResultShown && _confirmPopup && _confirmPopup->isVisible())) {
+// A box put away without closing, as a change of screen does, no longer
+// holds the others back.
+void Game::queuePazaakBox(std::function<bool(std::function<void()>)> box) {
+    _pazaakBoxes.push_back(std::move(box));
+    if (!_pazaakBoxesHeld && (!_pazaakBoxShown || !_confirmPopup || !_confirmPopup->isVisible())) {
+        showNextPazaakBox();
+    }
+}
+
+// Until it shows, no other pazaak box is let out over the box that put it
+// aside.
+void Game::requeuePazaakBox(std::function<bool(std::function<void()>)> box) {
+    _pazaakBoxes.push_front(std::move(box));
+    _pazaakBoxShown = true;
+}
+
+// A box that cannot be shown is passed over.
+void Game::showNextPazaakBox() {
+    while (!_pazaakBoxes.empty()) {
+        auto box = std::move(_pazaakBoxes.front());
+        _pazaakBoxes.pop_front();
+        _pazaakBoxShown = true;
+        if (box([this]() {
+                _pazaakBoxShown = false;
+                showNextPazaakBox();
+            })) {
+            return;
+        }
+        _pazaakBoxShown = false;
+    }
+}
+
+void Game::queuePazaakHelp(std::vector<std::vector<int>> groups, std::vector<PazaakHelpPlace> places) {
+    if (!_pazaakSession || !_pazaakSession->tutorialRequested()) {
         return;
     }
-    auto close = [this]() {
-        _pazaakResultShown = false;
+    queuePazaakBox([this, groups = std::move(groups), places = std::move(places)](std::function<void()> closed) {
+        auto help = std::make_shared<PazaakHelp>();
+        help->groups = groups;
+        help->places = places;
+        help->onDone = std::move(closed);
+        return showPazaakHelpPage(help, 0);
+    });
+}
+
+// A run's page that cannot be shown ends it.
+bool Game::showPazaakHelpPage(const std::shared_ptr<PazaakHelp> &help, size_t page) {
+    const auto &pages = help->groups[help->group];
+    const bool first = help->group == 0 && page == 0;
+    auto &strings = _services.resource.strings;
+    auto turn = [this, help](size_t to) {
+        if (!showPazaakHelpPage(help, to) && help->onDone) {
+            help->onDone();
+        }
+    };
+    auto next = [this, help, page, turn]() {
+        if (page + 1 < help->groups[help->group].size()) {
+            turn(page + 1);
+        } else if (help->group + 1 < help->groups.size()) {
+            ++help->group;
+            turn(0);
+        } else if (help->onDone) {
+            help->onDone();
+        }
+    };
+    const std::string text(strings.getText(pages[page]));
+    bool shown;
+    if (page > 0 || (first && help->cancelStrRef >= 0)) {
+        auto back = [help, page, turn]() {
+            if (page > 0) {
+                turn(page - 1);
+            } else if (help->onCancel) {
+                help->onCancel();
+            }
+        };
+        shown = showConfirmPopup(text, next, back);
+        if (shown) {
+            _confirmPopup->setCancelText(strings.getText(page > 0 ? kPazaakBackStrRef : help->cancelStrRef));
+        }
+    } else {
+        shown = showMessagePopup(text, "", next);
+    }
+    if (shown) {
+        _confirmPopup->setConfirmText(strings.getText(kPazaakContinueStrRef));
+        // A group placed beside a board control keeps that place on each of
+        // its pages.
+        if (help->group < help->places.size() && _pazaakBoard) {
+            const auto &place = help->places[help->group];
+            if (auto target = _pazaakBoard->screenExtentOf(place.control)) {
+                _confirmPopup->placeBeside(place.placement, *target);
+            }
+        }
+        // Put aside by another box, the page is neither turned nor quit: it
+        // shows again once that box has closed.
+        _confirmPopup->setOnWithdraw([this, help, page]() {
+            requeuePazaakBox([this, help, page](std::function<void()>) { return showPazaakHelpPage(help, page); });
+        });
+    }
+    return shown;
+}
+
+void Game::showPazaakResult(int strRef) {
+    queuePazaakBox([this, strRef](std::function<void()> closed) { return showPazaakResultBox(strRef, std::move(closed)); });
+}
+
+// A result whose set has passed while it waited is not shown. Put aside by
+// another box, it shows again once that box has closed.
+bool Game::showPazaakResultBox(int strRef, std::function<void()> closed) {
+    if (!_pazaakSession || !_pazaakSession->presentationPending()) {
+        return false;
+    }
+    const bool shown = showMessagePopup(
+        _services.resource.strings.getText(strRef), "",
+        [this, closed]() { followPazaakResult(closed); },
+        pazaakPopupColors());
+    if (shown) {
+        _confirmPopup->setOnWithdraw([this, strRef]() {
+            requeuePazaakBox([this, strRef](std::function<void()> closed) {
+                return showPazaakResultBox(strRef, std::move(closed));
+            });
+        });
+    }
+    return shown;
+}
+
+// With the tutorial on, the match's end says so before it comes; between
+// sets the player may go on or quit, which ends the match on the sets won.
+// The box counts as closed once the board has moved on, so the boxes the
+// next set brings wait for it, and before the match ends, whose end script
+// may start another match.
+void Game::followPazaakResult(std::function<void()> closed) {
+    auto finish = [this, closed]() {
+        _pazaakBoxesHeld = true;
         if (_pazaakSession && _pazaakSession->finishResultPresentation() && _pazaakBoard) {
             _pazaakBoard->refresh();
         }
+        _pazaakBoxesHeld = false;
+        closed();
         completePazaakIfReady();
     };
-    _pazaakResultShown = showMessagePopup(_services.resource.strings.getText(strRef), "", close, pazaakPopupColors());
+    if (!_pazaakSession || !_pazaakSession->tutorialRequested()) {
+        finish();
+        return;
+    }
+    auto help = std::make_shared<PazaakHelp>();
+    help->onDone = finish;
+    if (_pazaakSession->completedResult()) {
+        help->groups = {{kPazaakMatchOverHelp}};
+    } else {
+        help->groups = {{kPazaakNextSetHelp}};
+        help->cancelStrRef = kPazaakQuitTutorialStrRef;
+        help->onCancel = [this, closed]() {
+            const bool quit = _pazaakSession && _pazaakSession->quitBetweenSets();
+            closed();
+            if (quit) {
+                completePazaakIfReady();
+            }
+        };
+    }
+    if (!showPazaakHelpPage(help, 0)) {
+        finish();
+    }
+}
+
+void Game::askPazaakTutorial(int helpStrRef, int actionStrRef, std::function<void()> action) {
+    if (!_pazaakSession || !_pazaakSession->tutorialRequested() ||
+        !showConfirmPopup(_services.resource.strings.getText(helpStrRef), action)) {
+        action();
+        return;
+    }
+    _confirmPopup->setConfirmText(_services.resource.strings.getText(actionStrRef));
+    _confirmPopup->setCancelText(_services.resource.strings.getText(kPazaakCancelStrRef));
+}
+
+// The player's turn ending says so for a bust, and once a set for twenty;
+// the player's first draw of the match and the opponent's first turn bring
+// their help, and the opponent reaching twenty brings twenty's.
+void Game::notePazaakTutorial(const std::vector<PazaakPresentationEvent> &events) {
+    if (!_pazaakSession || !_pazaakSession->tutorialRequested()) {
+        return;
+    }
+    const auto projection = _pazaakSession->boardProjection();
+    const bool playerTurn = projection.playerActive && projection.setResult == pazaak::SetResult::InProgress;
+    if (_pazaakTutorial.playerTurn && !playerTurn) {
+        if (projection.playerTotal > pazaak::kTargetTotal) {
+            queuePazaakHelp({{kPazaakBustHelp}});
+        } else if (projection.playerTotal == pazaak::kTargetTotal && !_pazaakTutorial.twenty) {
+            _pazaakTutorial.twenty = true;
+            queuePazaakHelp({{kPazaakTwentyHelp}});
+        }
+    }
+    _pazaakTutorial.playerTurn = playerTurn;
+    for (const auto &event : events) {
+        const bool opponent = event.participant == pazaak::Participant::Two;
+        switch (event.type) {
+        case PazaakPresentationEventType::TurnStarted:
+            if (opponent && !_pazaakTutorial.opponentTurn) {
+                _pazaakTutorial.opponentTurn = true;
+                queuePazaakHelp({{kPazaakOpponentTurnHelp}});
+            }
+            break;
+        case PazaakPresentationEventType::MainDeckDrawn:
+            if (!opponent && !_pazaakTutorial.firstDraw) {
+                _pazaakTutorial.firstDraw = true;
+                // The first draw's box sits right of the board's first card,
+                // the hand's above the first hand card and the turn's above
+                // End Turn.
+                queuePazaakHelp({{kPazaakFirstDrawHelp}, kPazaakHandHelp, kPazaakTurnHelp},
+                                {{PopupPlacement::RightOf, "BTN_PLR0"},
+                                 {PopupPlacement::Above, "BTN_PLRSIDE0"},
+                                 {PopupPlacement::Above, "BTN_XTEXT"}});
+            }
+            [[fallthrough]];
+        case PazaakPresentationEventType::HandCardPlayed:
+            if (opponent && projection.opponentTotal == pazaak::kTargetTotal && !_pazaakTutorial.twenty) {
+                _pazaakTutorial.twenty = true;
+                queuePazaakHelp({{kPazaakTwentyHelp}});
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    // Twenty's help is given once a set.
+    if (projection.setResult != pazaak::SetResult::InProgress) {
+        _pazaakTutorial.twenty = false;
+    }
 }
 
 void Game::abortPazaak() {
@@ -9829,7 +10094,10 @@ void Game::releasePazaakFlow(bool restoreOrigin) {
     _pazaakDevelopmentLaunch = false;
     _pazaakSelectionPersisted = false;
     _pazaakSettlementApplied = false;
-    _pazaakResultShown = false;
+    _pazaakBoxes.clear();
+    _pazaakBoxShown = false;
+    _pazaakBoxesHeld = false;
+    _pazaakTutorial = {};
     _pazaakShowcaseHands = false;
     _pazaakOpponentEventElapsed = 0.0f;
     _pazaakStepWasDue = false;

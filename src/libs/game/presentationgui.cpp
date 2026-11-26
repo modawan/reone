@@ -350,6 +350,19 @@ void PresentationGUI::centerRootInCanvas(int canvasWidth, int canvasHeight) {
     _gui->refreshLayout();
 }
 
+// A control is drawn its extent from the offset of the controls under the
+// root.
+std::optional<Control::Extent> PresentationGUI::screenExtentOf(const std::string &tag) const {
+    auto control = _gui ? _gui->findControl(tag) : nullptr;
+    if (!control) {
+        return std::nullopt;
+    }
+    Control::Extent extent = control->extent();
+    extent.left += _gui->controlOffset().x;
+    extent.top += _gui->controlOffset().y;
+    return extent;
+}
+
 std::shared_ptr<Texture> PresentationGUI::itemFrameTexture(int stackSize) const {
     // The wider plates exist to carry the stack count. Picking one for a
     // stack that does not need it puts a three-digit plate behind a single

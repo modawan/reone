@@ -29,6 +29,13 @@ struct PopupColors {
     glm::vec3 text {1.0f};
 };
 
+/** Where a message box sits: mid-screen, or beside a control on screen. */
+enum class PopupPlacement {
+    MidScreen,
+    RightOf,
+    Above
+};
+
 } // namespace game
 
 } // namespace reone
