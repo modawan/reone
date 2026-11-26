@@ -667,6 +667,18 @@ void PazaakSetupGUI::refresh() {
     }
 }
 
+// The tutorial's questions before the player's actions, and the totals that
+// bring them, the same in both games.
+static constexpr int kTutorialStandHelp = 38640;
+static constexpr int kTutorialEndTurnHelp = 38641;
+static constexpr int kTutorialPlayCardHelp = 38642;
+static constexpr int kPlayCardStrRef = 32330;
+static constexpr int kEndTurnStrRef = 32332;
+static constexpr int kStandStrRef = 32333;
+static constexpr int kTutorialEndTurnMinimum = 16;
+static constexpr int kTutorialStandMaximum = 13;
+static constexpr int kTutorialPlayCardMaximum = 12;
+
 PazaakBoardGUI::PazaakBoardGUI(Game &game, ServicesView &services) :
     GameGUI(game, services) {
     _resRef = guiResRef("pazaakgame");
@@ -749,8 +761,21 @@ void PazaakBoardGUI::onGUILoaded() {
             });
         }
         _controls.playerHandButtons[i]->setOnClick([this, i]() {
-            if (auto session = _game.pazaakSession()) {
-                refreshAfterCommand(session->playPlayerHandCard(i));
+            auto session = _game.pazaakSession();
+            if (!session) {
+                return;
+            }
+            auto play = [this, i]() {
+                if (auto session = _game.pazaakSession()) {
+                    refreshAfterCommand(session->playPlayerHandCard(i));
+                }
+            };
+            // The tutorial asks before a side card is played at 12 or less.
+            const auto projection = session->boardProjection();
+            if (projection.playerHand[i].playable && projection.playerTotal <= kTutorialPlayCardMaximum) {
+                _game.askPazaakTutorial(kTutorialPlayCardHelp, kPlayCardStrRef, play);
+            } else {
+                play();
             }
         });
         _controls.opponentHandButtons[i]->setDisabled(true);
@@ -799,14 +824,40 @@ void PazaakBoardGUI::onGUILoaded() {
         _controls.playerScores[i] = label("LBL_PLRSCORE" + suffix);
     }
 
+    // The tutorial asks before End Turn at 16 or more, and before Stand at
+    // 13 or less.
     _controls.endTurn->setOnClick([this]() {
-        if (auto session = _game.pazaakSession()) {
-            refreshAfterCommand(session->endPlayerTurn());
+        auto session = _game.pazaakSession();
+        if (!session) {
+            return;
+        }
+        auto endTurn = [this]() {
+            if (auto session = _game.pazaakSession()) {
+                refreshAfterCommand(session->endPlayerTurn());
+            }
+        };
+        const auto projection = session->boardProjection();
+        if (projection.canEndTurn && projection.playerTotal >= kTutorialEndTurnMinimum) {
+            _game.askPazaakTutorial(kTutorialEndTurnHelp, kEndTurnStrRef, endTurn);
+        } else {
+            endTurn();
         }
     });
     _controls.stand->setOnClick([this]() {
-        if (auto session = _game.pazaakSession()) {
-            refreshAfterCommand(session->standPlayer());
+        auto session = _game.pazaakSession();
+        if (!session) {
+            return;
+        }
+        auto stand = [this]() {
+            if (auto session = _game.pazaakSession()) {
+                refreshAfterCommand(session->standPlayer());
+            }
+        };
+        const auto projection = session->boardProjection();
+        if (projection.canStand && projection.playerTotal <= kTutorialStandMaximum) {
+            _game.askPazaakTutorial(kTutorialStandHelp, kStandStrRef, stand);
+        } else {
+            stand();
         }
     });
     if (_controls.forfeit) {
@@ -987,7 +1038,10 @@ void PazaakBoardGUI::playPendingAudio() {
     if (!session) {
         return;
     }
-    for (const PazaakPresentationEvent &event : session->takePresentationEvents()) {
+    const auto events = session->takePresentationEvents();
+    // The tutorial's help comes before a set's result.
+    _game.notePazaakTutorial(events);
+    for (const PazaakPresentationEvent &event : events) {
         if (const char *resRef = pazaakAudioResRef(event.type)) {
             playAudio(resRef);
         }

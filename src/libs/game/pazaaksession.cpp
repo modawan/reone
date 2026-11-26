@@ -647,6 +647,17 @@ bool PazaakSession::finishResultPresentation() {
     return advanceResultPresentation(0.0f);
 }
 
+bool PazaakSession::quitBetweenSets() {
+    if (!_resultPresentationPending || _completedResult || !_match) {
+        return false;
+    }
+    const bool won = _match->participant(Participant::One).setWins() > _match->participant(Participant::Two).setWins();
+    _completedResult = won ? PazaakCompletedResult::PlayerWon : PazaakCompletedResult::OpponentWon;
+    _resultPresentationPending = false;
+    _resultPresentationElapsed = 0.0f;
+    return true;
+}
+
 std::vector<PazaakPresentationEvent> PazaakSession::takePresentationEvents() {
     std::vector<PazaakPresentationEvent> events(std::move(_presentationEvents));
     _presentationEvents.clear();

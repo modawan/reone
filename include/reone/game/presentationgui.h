@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -87,6 +88,9 @@ public:
 
     /** The screen comes up with the pointer at \p pointer: its GUI hovers what is under it, as IGUI::hoverOnOpening does. */
     virtual void hoverOnOpening(glm::ivec2 pointer);
+
+    /** Where the named control is drawn on screen; none when the layout lacks it. */
+    std::optional<gui::Control::Extent> screenExtentOf(const std::string &tag) const;
 
     std::shared_ptr<gui::Control> k2InGameTitleControl() const { return _k2InGameTitleControl; }
 

@@ -101,6 +101,7 @@ void ConfirmPopup::onGUILoaded() {
         if (callback) callback();
     });
     _defaultConfirmText = _controls.BTN_OK->text().text;
+    _defaultCancelText = _controls.BTN_CANCEL->text().text;
     // The datapad box's frame is drawn over the datapad's background.
     if (_datapad) {
         _gui->rootControl().setBorderFill(kDatapadBackground);
@@ -166,8 +167,11 @@ void ConfirmPopup::open(const std::string &message, const std::string &iconResRe
     _onConfirm = {};
     _onCancel = {};
     _nextPage = {};
+    _onWithdraw = {};
+    _placement = PopupPlacement::MidScreen;
     _controls.BTN_CANCEL->setVisible(allowCancel);
     _controls.BTN_OK->setTextMessage(_defaultConfirmText);
+    _controls.BTN_CANCEL->setTextMessage(_defaultCancelText);
     _hasIcon = !iconResRef.empty();
     if (_hasIcon) {
         _icon->setBorderFill(iconResRef);
@@ -216,11 +220,25 @@ void ConfirmPopup::layoutMessage() {
 
     // The box and its controls are laid out from the box's top-left corner,
     // where its controls were authored, and the box is centred where the
-    // authored box was centred.
+    // authored box was centred, or placed beside a control on screen.
     int centreX = 0;
     int centreY = 0;
     _rootExtent.getCenter(centreX, centreY);
     Control::Extent panel {0, 0, _rootExtent.width, _rootExtent.height};
+    // The box's coordinates are counted from where it is drawn on screen.
+    const glm::ivec2 origin = _gui->controlOffset() - glm::ivec2(_rootExtent.left, _rootExtent.top);
+    const auto corner = [&]() -> glm::ivec2 {
+        const auto &target = _placementTarget;
+        switch (_placement) {
+        case PopupPlacement::RightOf:
+            return {target.left + target.width - origin.x,
+                    target.top + target.height / 2 - panel.height / 2 - origin.y};
+        case PopupPlacement::Above:
+            return {target.left - origin.x, target.top - panel.height - origin.y};
+        default:
+            return {centreX - panel.width / 2, centreY - panel.height / 2};
+        }
+    };
     auto listExtent = _listExtent;
     auto okExtent = _okExtent;
     auto cancelExtent = _cancelExtent;
@@ -273,13 +291,15 @@ void ConfirmPopup::layoutMessage() {
     // drawn from the corner the box had when it was loaded, so they move by
     // as much as the box does.
     const auto onScreen = [&](Control::Extent extent) {
-        extent.left += centreX - panel.width / 2;
-        extent.top += centreY - panel.height / 2;
+        const auto at = corner();
+        extent.left += at.x;
+        extent.top += at.y;
         return extent;
     };
     const auto inBox = [&](Control::Extent extent) {
-        extent.left += centreX - panel.width / 2 - _rootExtent.left;
-        extent.top += centreY - panel.height / 2 - _rootExtent.top;
+        const auto at = corner();
+        extent.left += at.x - _rootExtent.left;
+        extent.top += at.y - _rootExtent.top;
         return extent;
     };
     const auto wrap = [&]() {
@@ -446,6 +466,22 @@ void ConfirmPopup::setConfirmText(const std::string &text) {
     layoutMessage();
 }
 
+// Cancel is sized to its label, so the box is laid out again.
+void ConfirmPopup::setCancelText(const std::string &text) {
+    _controls.BTN_CANCEL->setTextMessage(text);
+    layoutMessage();
+}
+
+void ConfirmPopup::setOnWithdraw(std::function<void()> onWithdraw) {
+    _onWithdraw = std::move(onWithdraw);
+}
+
+void ConfirmPopup::placeBeside(PopupPlacement placement, const gui::Control::Extent &target) {
+    _placement = placement;
+    _placementTarget = target;
+    layoutMessage();
+}
+
 void ConfirmPopup::hide() {
     // TSL leaves a box that was shown in the interface green and the
     // highlight colour, which the next box without colours of its own keeps;
@@ -461,6 +497,7 @@ void ConfirmPopup::hide() {
     _onConfirm = {};
     _onCancel = {};
     _nextPage = {};
+    _onWithdraw = {};
 }
 
 void ConfirmPopup::close() {
@@ -475,6 +512,12 @@ void ConfirmPopup::close() {
 }
 
 void ConfirmPopup::withdraw() {
+    if (_onWithdraw) {
+        auto callback = std::move(_onWithdraw);
+        hide();
+        callback();
+        return;
+    }
     auto callback = _controls.BTN_CANCEL->isVisible() ? std::move(_onCancel) : std::function<void()>();
     hide();
     if (callback) {

@@ -201,6 +201,12 @@ public:
     bool advanceResultPresentation(float dt);
     /** Ends a pending result presentation now, as its full time passing would. */
     bool finishResultPresentation();
+    /**
+     * Ends the match while a set's result is presented, before the next set:
+     * won when the player has won more sets than the opponent, otherwise
+     * lost.
+     */
+    bool quitBetweenSets();
     std::vector<PazaakPresentationEvent> takePresentationEvents();
 
     const std::optional<PazaakCompletedResult> &completedResult() const { return _completedResult; }
