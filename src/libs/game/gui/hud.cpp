@@ -332,6 +332,14 @@ void HUD::onGUILoaded() {
         }
     }
 
+    // TSL's party bars show their art at the bar's size, cut to the value.
+    if (_game.isTSL()) {
+        for (auto &bar : {_controls.PB_VIT1, _controls.PB_VIT2, _controls.PB_VIT3,
+                          _controls.PB_FORCE1, _controls.PB_FORCE2, _controls.PB_FORCE3}) {
+            bar->setRevealsArt(true);
+        }
+    }
+
     // The menu strip and the action queue are icon artwork, magnified on any
     // modern screen, so they get their alpha edge reconstructed.
     for (auto &icon : {_controls.BTN_EQU, _controls.BTN_INV, _controls.BTN_CHAR,
