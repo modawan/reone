@@ -61,6 +61,7 @@ static constexpr int kSoundDescriptionStrRef = 48012;
 static constexpr int kSoundDescriptionStrRefTSL = 48688;
 
 // What an option the game takes only as it starts adds to its description.
+// The talk tables have no such line, so only an English game shows it.
 static const std::string kNextStartNote {"Takes effect the next time the game starts."};
 
 void OptionsMenu::showCheckBoxes(IGUI &panel) {
@@ -85,7 +86,12 @@ void OptionsMenu::describe(ListBox &box, const std::string &text) {
 }
 
 void OptionsMenu::describeForNextStart(ListBox &box, int strRef) {
-    describe(box, _services.resource.strings.getText(strRef) + "\n\n" + kNextStartNote);
+    describeForNextStart(box, _services.resource.strings.getText(strRef));
+}
+
+void OptionsMenu::describeForNextStart(ListBox &box, const std::string &text) {
+    const bool english = _services.resource.strings.language() == Language::English;
+    describe(box, english ? text + "\n\n" + kNextStartNote : text);
 }
 
 // Each options menu has pages of its own: the main menu's and the in-game
@@ -973,7 +979,7 @@ void OptionsMenu::loadAdvancedGraphicsPanel() {
         describe(*_advancedGraphicsControls.LB_DESC, tsl ? kVSyncDescriptionStrRefTSL : kVSyncDescriptionStrRef);
     });
     describeOnFocus(controls.SLI_GUISCALE, [this]() {
-        describe(*_advancedGraphicsControls.LB_DESC, kGUIScaleDescription + "\n\n" + kNextStartNote);
+        describeForNextStart(*_advancedGraphicsControls.LB_DESC, kGUIScaleDescription);
     });
 
     controls.BTN_DEFAULT->setOnClick([this]() {

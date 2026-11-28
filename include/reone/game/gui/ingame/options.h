@@ -300,8 +300,10 @@ private:
     /** Show \p strRef in a page's description box. */
     void describe(gui::ListBox &box, int strRef);
     void describe(gui::ListBox &box, const std::string &text);
-    /** Show \p strRef in a page's description box, saying the option takes effect at the next start. */
+    /** Show \p strRef in a page's description box, as the text overload does. */
     void describeForNextStart(gui::ListBox &box, int strRef);
+    /** The text, and in an English game the note that the option takes effect at the next start. */
+    void describeForNextStart(gui::ListBox &box, const std::string &text);
 
     /** Load the feedback options page and wire its rows and buttons. */
     void loadFeedbackPanel();

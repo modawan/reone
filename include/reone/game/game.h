@@ -1550,6 +1550,11 @@ public:
      */
     void addMotionBlurProgram(bool onPlayer);
     void removeMotionBlurProgram();
+    /**
+     * Asks for the speed blur or takes it away. An asked-for blur is drawn
+     * only while the Force Speed option is on; only TSL's options page
+     * offers that option.
+     */
     void setSpeedBlur(bool enabled);
     void setSpeedBlurRatio(float ratio);
     /**
