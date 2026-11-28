@@ -183,10 +183,6 @@ void InventoryMenu::configureItemsListBox() {
     _gui->setActiveControl(*_controls.LB_ITEMS);
 
     if (auto protoItem = _controls.LB_ITEMS->protoItemOrNull()) {
-        if (isTSL()) {
-            protoItem->setBorderFill("uibit_fill_2wt");
-            protoItem->setHilightFill("uibit_fill_2wt");
-        }
         useK1ListEntryColors(*protoItem);
     }
 }

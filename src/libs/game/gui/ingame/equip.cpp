@@ -225,8 +225,6 @@ void Equipment::configureItemsListBox() {
     auto &protoItem = _controls.LB_ITEMS->protoItem();
 
     if (isTSL()) {
-        protoItem.setBorderFill("uibit_fill_2wt");
-        protoItem.setHilightFill("uibit_fill_2wt");
         tintK2PanelFill(_controls.LB_ITEMS, _baseColor);
         tintK2PanelFill(_controls.LB_DESC, _baseColor);
     }
