@@ -702,9 +702,10 @@ public:
      */
     bool openLevelUp(bool forced = false);
     /**
-     * Leave a finished or cancelled level-up: back to play, or after a forced
-     * level-up, which lifts the pause it put on, to the screen it was opened
-     * over, or to play when that was a conversation that has ended meanwhile.
+     * Leave a finished or cancelled level-up: back to the Character screen,
+     * or after a forced level-up, which lifts the pause it put on, to the
+     * screen it was opened over, or to play when that was a conversation that
+     * has ended meanwhile.
      */
     void closeLevelUp(bool forced);
     /**

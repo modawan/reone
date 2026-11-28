@@ -64,6 +64,16 @@ constexpr int getAbilityPointCostFromScore(int score) {
     return std::clamp(getAbilityModifierFromScore(score), 1, 3);
 }
 
+/** The Defense every creature has before its bonuses. */
+constexpr int kBaseDefense = 10;
+
+/**
+ * What the Conditioning feats add to every saving throw: 3 for Lightning
+ * Reflexes, 2 for Iron Will, 1 for Great Fortitude, the highest held
+ * counting; \p hasFeat answers whether the creature has a feat.
+ */
+int conditioningSavingThrowBonus(const std::function<bool(FeatType)> &hasFeat);
+
 class CreatureClass;
 class IFeats;
 class ISpells;

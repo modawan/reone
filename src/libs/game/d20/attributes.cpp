@@ -171,6 +171,16 @@ int CreatureAttributes::getAggregateHitDie() const {
 // every level otherwise.
 static constexpr int kWarVeteranHitPoints = 25;
 
+int conditioningSavingThrowBonus(const std::function<bool(FeatType)> &hasFeat) {
+    if (hasFeat(FeatType::LightningReflexes)) {
+        return 3;
+    }
+    if (hasFeat(FeatType::IronWill)) {
+        return 2;
+    }
+    return hasFeat(FeatType::GreatFortitude) ? 1 : 0;
+}
+
 static int toughnessHitPointsPerLevel(const std::function<bool(FeatType)> &hasVitalityFeat) {
     if (hasVitalityFeat(FeatType::MasterToughness)) {
         return 2;

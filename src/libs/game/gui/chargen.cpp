@@ -17,8 +17,6 @@
 
 #include "reone/game/gui/chargen.h"
 
-#include <algorithm>
-#include <cstdint>
 #include <unordered_set>
 
 #include "reone/game/d20/classes.h"
@@ -27,7 +25,9 @@
 #include "reone/game/d20/spells.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/object/creature.h"
 #include "reone/game/party.h"
+#include "reone/game/physicalcombatrules.h"
 #include "reone/game/portraits.h"
 #include "reone/game/types.h"
 #include "reone/graphics/di/services.h"
@@ -304,20 +304,6 @@ void CharacterGeneration::startLevelUp(bool forced) {
     character.portraitId = partyLeader->portraitId();
     character.gender = partyLeader->gender();
     character.attributes = partyLeader->attributes();
-    // The attributes panel adds the coming level to the character as it is.
-    for (size_t ability = 0; ability < _levelUpBase.effectiveScores.size(); ++ability) {
-        _levelUpBase.effectiveScores[ability] = partyLeader->getEffectiveAbilityScore(static_cast<Ability>(ability));
-    }
-    _levelUpBase.race = partyLeader->racialType();
-    _levelUpBase.maxHitPoints = partyLeader->maxHitPoints();
-    _levelUpBase.vitalityConstitutionModifier = partyLeader->vitalityConstitutionModifier();
-    _levelUpBase.defense = partyLeader->getDefense();
-    _levelUpBase.dexterityModifier = partyLeader->getEffectiveAbilityModifier(Ability::Dexterity);
-    // While the character is debilitated, the armour's limit is not counted.
-    _levelUpBase.reflexDexterityLimit = partyLeader->isDebilitated(true)
-                                            ? 0
-                                            : partyLeader->getDexterityModifier(true) - _levelUpBase.dexterityModifier;
-    _levelUpBase.abilitiesAccepted = false;
     setCharacter(std::move(character));
 
     // The level the character is rising to, after its caption when the
@@ -489,10 +475,6 @@ std::vector<FeatType> CharacterGeneration::regrantCreationFeats(bool newCharacte
 std::vector<FeatType> addCreationFeats(CreatureAttributes &attributes, const IFeats &feats, bool newCharacter) {
     // A new character has no experience.
     return feats.addGrantedFeats(attributes, kNewCharacterRace, 0, kObjectTagPlayer, newCharacter);
-}
-
-void CharacterGeneration::acceptAbilities() {
-    _levelUpBase.abilitiesAccepted = true;
 }
 
 void CharacterGeneration::cancelSteps(int step, std::function<void()> restart) {
@@ -668,52 +650,55 @@ void CharacterGeneration::updateAttributes() {
     _controls.LBL_CLASS->setTextMessage(clazz->name());
 
     const CreatureAttributes &attributes = _character.attributes;
-    const int hitDie = attributes.classLevels().back().first->hitdie();
-    const int constitution = panelAbilityModifier(Ability::Constitution);
-    const int dexterity = panelAbilityModifier(Ability::Dexterity);
     int vitality = 0;
     int defense = 0;
-    SavingThrows throws;
-    int reflexDexterityLimit = 0;
+    int fortitude = 0;
+    int reflex = 0;
+    int will = 0;
     if (_type == Type::LevelUp) {
-        // A level-up shows the character with its coming level: its maximum
-        // vitality with the level's gain, which also follows the change to
-        // the Constitution modifier over the earlier levels and is at least
-        // 1; its defense with the change to its Dexterity modifier; and the
-        // saving throws of its classes at their new levels.
-        const int level = attributes.getAggregateLevel();
-        // The gain wraps as a signed byte.
-        const int gain = static_cast<int8_t>(hitDie + constitution + level * (constitution - _levelUpBase.vitalityConstitutionModifier));
-        vitality = _levelUpBase.maxHitPoints + std::max(1, gain);
-        defense = _levelUpBase.defense - _levelUpBase.dexterityModifier + dexterity;
-        throws = levelledAttributes().getAggregateSavingThrows();
-        reflexDexterityLimit = _levelUpBase.reflexDexterityLimit;
+        // A level-up shows what the levelled creature's character sheet will:
+        // its own statistics with the coming level and the choices made.
+        const LevelUpPreview preview = _game.party().getLeader()->previewLevelUp(levelledAttributes(), clazz->hitdie());
+        vitality = preview.maxHitPoints;
+        defense = preview.defense;
+        fortitude = preview.fortitude;
+        reflex = preview.reflex;
+        will = preview.will;
     } else {
-        // A new character's vitality is its class's hit die and its
-        // Constitution modifier.
-        vitality = hitDie + constitution;
-        defense = 10 + attributes.getAggregateDefenseBonus(_game.isTSL()) + dexterity;
-        throws = attributes.getAggregateSavingThrows();
+        // A new character, with no effects or equipment, counts as the made
+        // character will: its class's hit die, the Constitution modifier and
+        // its vitality feats; its class defense and Dexterity modifier; and
+        // its class saves, Conditioning and ability modifiers.
+        const auto modifier = [this, &attributes](Ability ability) {
+            const int adjustment = _services.game.races.get(kNewCharacterRace).abilityAdjustments[static_cast<size_t>(ability)];
+            return getAbilityModifierFromScore(getAbilityScoreFromParts(attributes.getAbilityScore(ability), 0, adjustment));
+        };
+        const auto hasFeat = [&attributes](FeatType feat) { return attributes.hasFeat(feat); };
+        const int hitDie = attributes.classLevels().back().first->hitdie();
+        const int constitution = modifier(Ability::Constitution);
+        vitality = attributes.getLevelHistoryMaxHitPoints([hitDie](int) { return hitDie; }, constitution, hasFeat);
+        defense = kBaseDefense + attributes.getAggregateDefenseBonus(_game.isTSL()) + modifier(Ability::Dexterity);
+        const SavingThrows throws = attributes.getAggregateSavingThrows();
+        const int conditioning = conditioningSavingThrowBonus(hasFeat);
+        const auto save = [conditioning](int classSave, int abilityModifier) {
+            return getDerivedSavingThrowBonus(getBaseSavingThrowBonus(classSave, conditioning, 0), abilityModifier, 0);
+        };
+        fortitude = save(throws.fortitude, constitution);
+        reflex = save(throws.reflex, modifier(Ability::Dexterity));
+        will = save(throws.will, modifier(Ability::Wisdom));
     }
     _controls.LBL_VIT->setTextMessage(std::to_string(vitality));
     _controls.LBL_DEF->setTextMessage(std::to_string(defense));
-
-    _controls.STR_AB_LBL->setTextMessage(std::to_string(_character.attributes.strength()));
-    _controls.DEX_AB_LBL->setTextMessage(std::to_string(_character.attributes.dexterity()));
-    _controls.CON_AB_LBL->setTextMessage(std::to_string(_character.attributes.constitution()));
-    _controls.INT_AB_LBL->setTextMessage(std::to_string(_character.attributes.intelligence()));
-    _controls.WIS_AB_LBL->setTextMessage(std::to_string(_character.attributes.wisdom()));
-    _controls.CHA_AB_LBL->setTextMessage(std::to_string(_character.attributes.charisma()));
-
-    // Each saving throw adds its ability's modifier, and is summed in a signed
-    // byte; on a level-up, the Reflex save also counts what armour takes off
-    // the Dexterity modifier.
-    const int fortitude = static_cast<int8_t>(throws.fortitude + constitution);
-    const int reflex = static_cast<int8_t>(throws.reflex + dexterity + reflexDexterityLimit);
-    const int will = static_cast<int8_t>(throws.will + panelAbilityModifier(Ability::Wisdom));
     _controls.NEW_FORT_LBL->setTextMessage(std::to_string(fortitude));
     _controls.NEW_REFL_LBL->setTextMessage(std::to_string(reflex));
     _controls.NEW_WILL_LBL->setTextMessage(std::to_string(will));
+
+    _controls.STR_AB_LBL->setTextMessage(std::to_string(attributes.strength()));
+    _controls.DEX_AB_LBL->setTextMessage(std::to_string(attributes.dexterity()));
+    _controls.CON_AB_LBL->setTextMessage(std::to_string(attributes.constitution()));
+    _controls.INT_AB_LBL->setTextMessage(std::to_string(attributes.intelligence()));
+    _controls.WIS_AB_LBL->setTextMessage(std::to_string(attributes.wisdom()));
+    _controls.CHA_AB_LBL->setTextMessage(std::to_string(attributes.charisma()));
 }
 
 void CharacterGeneration::showLevelUpTitle(bool levelUp) {
@@ -722,16 +707,6 @@ void CharacterGeneration::showLevelUpTitle(bool levelUp) {
     if (!_game.isTSL()) {
         _controls.LBL_LEVEL->setVisible(levelUp);
     }
-}
-
-int CharacterGeneration::panelAbilityModifier(Ability ability) const {
-    const int index = static_cast<int>(ability);
-    if (_type == Type::LevelUp && !_levelUpBase.abilitiesAccepted) {
-        return getAbilityModifierFromScore(_levelUpBase.effectiveScores[index]);
-    }
-    const RacialType race = _type == Type::LevelUp ? _levelUpBase.race : RacialType::Human;
-    const int adjustment = _services.game.races.get(race).abilityAdjustments[index];
-    return getAbilityModifierFromScore((_character.attributes.getAbilityScore(ability) + adjustment) & 0xff);
 }
 
 CreatureAttributes CharacterGeneration::levelledAttributes() const {

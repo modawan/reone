@@ -6317,10 +6317,6 @@ void Game::advanceToTime(int hours, int minutes, int seconds, int milliseconds) 
     _worldTimeMilliseconds = toWorldMilliseconds(static_cast<uint32_t>(day), timeOfDay);
 }
 
-// The good-evil forms of a token: evil below 41, neutral below 60, good from 60.
-static constexpr int kLowestNeutralGoodEvil = 41;
-static constexpr int kLowestGoodGoodEvil = 60;
-
 // What a token of stringtokens.2da stands for, by its actioncode.
 enum class StringTokenAction {
     Deity = 0,
@@ -6677,11 +6673,14 @@ std::string Game::getTokenValue(const std::string &name, const std::map<int, std
         case StringTokenAction::AlignmentLower:
             value = strings.getText(0);
             break;
-        case StringTokenAction::GoodEvil:
-            value = guiText(strRef(subject->get().goodEvil() < kLowestNeutralGoodEvil ? 2
-                                   : subject->get().goodEvil() < kLowestGoodGoodEvil  ? 1
-                                                                                      : 0));
+        case StringTokenAction::GoodEvil: {
+            // The good-evil forms: the evil one, the neutral one and the good one.
+            const Alignment alignment = subject->get().alignment();
+            value = guiText(strRef(alignment == Alignment::DarkSide  ? 2
+                                   : alignment == Alignment::Neutral ? 1
+                                                                     : 0));
             break;
+        }
         case StringTokenAction::GameYear: {
             const uint32_t year = worldTimeDay() / (kCalendarDaysInMonth * kCalendarMonthsInYear);
             value = std::to_string(year > kCalendarLastYear ? kCalendarYearPastLast : year);
@@ -9871,7 +9870,7 @@ bool Game::openLevelUpScreen(bool forced) {
 // the player had put on stays.
 void Game::closeLevelUp(bool forced) {
     if (!forced) {
-        openInGame();
+        openInGameMenu(InGameMenuTab::Character);
         return;
     }
     if (_levelUpPaused) {
