@@ -111,7 +111,18 @@ void CharacterGeneration::onGUILoaded() {
     _creationTitle = _controls.MAIN_TITLE_LBL->text().text;
 
     showOnlyNamedControls(kPanelControls, _game.isTSL() ? kTSLPanelControls : kK1PanelControls);
-    showLevelUpTitle(false);
+    // KotOR's layout also holds labels for a level-up's old and new
+    // statistics.
+    if (!_game.isTSL()) {
+        _levelUpComparison = {
+            _controls.OLD_LBL, _controls.NEW_LBL,
+            _controls.OLD_VIT_LBL, _controls.VIT_ARROW_LBL, _controls.NEW_VIT_LBL,
+            _controls.OLD_DEF_LBL, _controls.DEF_ARROW_LBL, _controls.NEW_DEF_LBL,
+            _controls.OLD_FORT_LBL, _controls.FORT_ARROW_LBL,
+            _controls.OLD_REFL_LBL, _controls.REFL_ARROW_LBL,
+            _controls.OLD_WILL_LBL, _controls.WILL_ARROW_LBL};
+    }
+    showLevelUpLabels(false);
     followKeyboard(*_gui, {});
 
     loadClassSelection();
@@ -324,14 +335,14 @@ void CharacterGeneration::startCreation() {
     _controls.LBL_CLASS->setTextMessage("");
     _controls.PORTRAIT_LBL->setBorderFill(std::shared_ptr<Texture> {});
     setAttributesVisible(false);
-    showLevelUpTitle(false);
+    showLevelUpLabels(false);
     _classSelection->setupClassButtons();
     openClassSelection();
 }
 
 void CharacterGeneration::startCustom() {
     _type = Type::Custom;
-    showLevelUpTitle(false);
+    showLevelUpLabels(false);
     _custom->setStep(CustomCharacterGeneration::kPortraitStep);
     openSteps();
 }
@@ -339,7 +350,7 @@ void CharacterGeneration::startCustom() {
 void CharacterGeneration::startQuick() {
     setAttributesVisible(true);
     _type = Type::Quick;
-    showLevelUpTitle(false);
+    showLevelUpLabels(false);
     // A quick character is made at once: its class's scores, feats,
     // recommended feats and recommended skills.
     Character character(_character);
@@ -371,7 +382,7 @@ void CharacterGeneration::startLevelUp(bool forced) {
     // panel has no separate level caption.
     const std::string level = std::to_string(levelledTotalLevel());
     _controls.LBL_LEVEL_VAL->setTextMessage(_game.isTSL() ? _services.resource.strings.getText(kLevelValueStrRef) + level : level);
-    showLevelUpTitle(true);
+    showLevelUpLabels(true);
 
     // The coming level grants its feats and powers at once when it offers no
     // choice of them, and otherwise when their screens open. The panel
@@ -890,8 +901,21 @@ void CharacterGeneration::updateAttributes() {
         reflex = save(throws.reflex, modifier(Ability::Dexterity));
         will = save(throws.will, modifier(Ability::Wisdom));
     }
-    _controls.LBL_VIT->setTextMessage(std::to_string(vitality));
-    _controls.LBL_DEF->setTextMessage(std::to_string(defense));
+    // KotOR's level-up shows the vitality and defense over the leader's values
+    // before the level, and each save after its value before.
+    const bool compared = _type == Type::LevelUp && !_levelUpComparison.empty();
+    _controls.LBL_VIT->setTextMessage(compared ? "" : std::to_string(vitality));
+    _controls.LBL_DEF->setTextMessage(compared ? "" : std::to_string(defense));
+    if (compared) {
+        const auto leader = _game.party().getLeader();
+        _controls.OLD_VIT_LBL->setTextMessage(std::to_string(leader->maxHitPoints()));
+        _controls.NEW_VIT_LBL->setTextMessage(std::to_string(vitality));
+        _controls.OLD_DEF_LBL->setTextMessage(std::to_string(leader->getDefense()));
+        _controls.NEW_DEF_LBL->setTextMessage(std::to_string(defense));
+        _controls.OLD_FORT_LBL->setTextMessage(std::to_string(leader->getSavingThrow(SavingThrow::Fortitude)));
+        _controls.OLD_REFL_LBL->setTextMessage(std::to_string(leader->getSavingThrow(SavingThrow::Reflex)));
+        _controls.OLD_WILL_LBL->setTextMessage(std::to_string(leader->getSavingThrow(SavingThrow::Will)));
+    }
     _controls.NEW_FORT_LBL->setTextMessage(std::to_string(fortitude));
     _controls.NEW_REFL_LBL->setTextMessage(std::to_string(reflex));
     _controls.NEW_WILL_LBL->setTextMessage(std::to_string(will));
@@ -904,11 +928,14 @@ void CharacterGeneration::updateAttributes() {
     _controls.CHA_AB_LBL->setTextMessage(std::to_string(attributes.charisma()));
 }
 
-void CharacterGeneration::showLevelUpTitle(bool levelUp) {
+void CharacterGeneration::showLevelUpLabels(bool levelUp) {
     _controls.MAIN_TITLE_LBL->setTextMessage(levelUp ? _services.resource.strings.getText(CharacterGeneration::kLevelUpTitleStrRef) : _creationTitle);
     _controls.LBL_LEVEL_VAL->setVisible(levelUp);
     if (!_game.isTSL()) {
         _controls.LBL_LEVEL->setVisible(levelUp);
+    }
+    for (auto &label : _levelUpComparison) {
+        label->setVisible(levelUp);
     }
 }
 
