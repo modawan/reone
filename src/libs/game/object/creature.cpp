@@ -3878,17 +3878,25 @@ bool Creature::levelsAsPlayerCharacter() const {
 }
 
 int Creature::maxHitPoints() const {
-    const auto hasVitalityFeat = [this](FeatType feat) { return hasEffectiveFeat(feat); };
+    return maxHitPointsWith(_attributes, 0, _vitalityConstitutionModifier, [this](FeatType feat) { return hasEffectiveFeat(feat); });
+}
+
+int Creature::maxHitPointsWith(const CreatureAttributes &attributes, int addedHitDie, int constitutionModifier,
+                               const std::function<bool(FeatType)> &hasVitalityFeat) const {
     // The player character's level history holds while no companion is
     // controlled in its place.
-    return levelsAsPlayerCharacter()
-               ? _attributes.getLevelHistoryMaxHitPoints(
-                     [this](int level) {
-                         // A level without a recorded entry grants no hit die.
-                         return static_cast<size_t>(level) < _levelStats.size() ? _levelStats[level].hitDie : 0;
-                     },
-                     _vitalityConstitutionModifier, hasVitalityFeat)
-               : _attributes.getMaxHitPoints(_hitPoints, _vitalityConstitutionModifier, hasVitalityFeat);
+    if (levelsAsPlayerCharacter()) {
+        const auto recorded = _levelStats.size();
+        return attributes.getLevelHistoryMaxHitPoints(
+            [this, recorded, addedHitDie](int level) {
+                // The level after the recorded ones grants the added hit die;
+                // any other level without a recorded entry grants none.
+                const auto index = static_cast<size_t>(level);
+                return index < recorded ? _levelStats[index].hitDie : (index == recorded ? addedHitDie : 0);
+            },
+            constitutionModifier, hasVitalityFeat);
+    }
+    return attributes.getMaxHitPoints(_hitPoints + addedHitDie, constitutionModifier, hasVitalityFeat);
 }
 
 void Creature::refreshVitalityConstitution() {
@@ -4318,9 +4326,9 @@ void Creature::updateForcePointRegeneration(float dt) {
         rate += 0.5f;
     }
     const float roomChange = roomRating * rate / 100.0f;
-    if (_goodEvil <= 40) {
+    if (alignment() == Alignment::DarkSide) {
         rate -= roomChange;
-    } else if (_goodEvil >= 60) {
+    } else if (alignment() == Alignment::LightSide) {
         rate += roomChange;
     }
     const float change = dt * (rate / std::max(0.0001f, time) * totalMaximum);
@@ -5847,7 +5855,6 @@ static constexpr int kHandmaidenClothingVariation = 1;
 static constexpr int kHandmaidenAppearance = 454;
 static constexpr int kHandmaidenDarkAppearance = 669;
 static constexpr int kHandmaidenArmouredAppearance = 638;
-static constexpr int kHandmaidenDarkAlignment = 40;
 // Body variations past L use the L models.
 static constexpr int kLastArmourModelVariation = 11;
 
@@ -5882,7 +5889,7 @@ void Creature::updateArmourAppearance(const std::shared_ptr<Item> &armour) {
     }
     if (armour && boost::iequals(_tag, kHandmaidenTag)) {
         if (variation == kHandmaidenClothingVariation) {
-            const int appearance = _goodEvil > kHandmaidenDarkAlignment ? kHandmaidenAppearance : kHandmaidenDarkAppearance;
+            const int appearance = alignment() == Alignment::DarkSide ? kHandmaidenDarkAppearance : kHandmaidenAppearance;
             if (_appearance != appearance) {
                 changeAppearance(appearance);
             }
@@ -7757,10 +7764,10 @@ bool Creature::applyAssuredDeflection(int returnDamage) {
 }
 
 Alignment Creature::alignment() const {
-    if (_goodEvil <= 40) {
+    if (_goodEvil <= kDarkSideMaxGoodEvil) {
         return Alignment::DarkSide;
     }
-    if (_goodEvil >= 60) {
+    if (_goodEvil >= kLightSideMinGoodEvil) {
         return Alignment::LightSide;
     }
     return Alignment::Neutral;
@@ -7910,10 +7917,10 @@ void Creature::recomputeInfluenceAlignment() {
         charismaBonus = 3 * player->getEffectiveAbilityModifier(Ability::Charisma);
         const auto &attributes = player->attributes();
         if (player->hasEffectiveFeat(FeatType::DarkSideCorruption)) {
-            if (player->goodEvil() <= 40) {
+            if (player->alignment() == Alignment::DarkSide) {
                 factor = influenceFactor(attributes.getClassLevel(ClassType::SithLord));
             }
-        } else if (player->hasEffectiveFeat(FeatType::LightSideEnlightenment) && player->goodEvil() >= 60) {
+        } else if (player->hasEffectiveFeat(FeatType::LightSideEnlightenment) && player->alignment() == Alignment::LightSide) {
             factor = influenceFactor(attributes.getClassLevel(ClassType::JediMaster));
         }
     }
@@ -8005,16 +8012,27 @@ int Creature::racialAbilityAdjustment(Ability ability) const {
 }
 
 int Creature::getEffectiveAbilityScore(Ability ability) const {
-    return getAbilityScoreFromParts(_attributes.getAbilityScore(ability),
+    return effectiveAbilityScoreWith(_attributes, ability);
+}
+
+int Creature::effectiveAbilityScoreWith(const CreatureAttributes &attributes, Ability ability) const {
+    return getAbilityScoreFromParts(attributes.getAbilityScore(ability),
                                     getAbilityEffectModifier(ability), racialAbilityAdjustment(ability));
 }
 
 int Creature::getEffectiveAbilityModifier(Ability ability) const {
-    return getAbilityModifierFromScore(getEffectiveAbilityScore(ability));
+    return effectiveAbilityModifierWith(_attributes, ability);
+}
+
+int Creature::effectiveAbilityModifierWith(const CreatureAttributes &attributes, Ability ability) const {
+    return getAbilityModifierFromScore(effectiveAbilityScoreWith(attributes, ability));
 }
 
 int Creature::getDexterityModifier(bool armourCapped) const {
-    const int modifier = getEffectiveAbilityModifier(Ability::Dexterity);
+    return dexterityModifierWith(getEffectiveAbilityModifier(Ability::Dexterity), armourCapped);
+}
+
+int Creature::dexterityModifierWith(int modifier, bool armourCapped) const {
     if (isDebilitated(true)) {
         return std::min(modifier, 0);
     }
@@ -8037,9 +8055,10 @@ static bool isLiveBonusFeat(const EffectInstance &effect) {
 }
 
 bool Creature::hasEffectiveFeat(FeatType feat) const {
-    if (_attributes.hasFeat(feat)) {
-        return true;
-    }
+    return _attributes.hasFeat(feat) || hasBonusFeatEffect(feat);
+}
+
+bool Creature::hasBonusFeatEffect(FeatType feat) const {
     return std::any_of(
         effects().begin(), effects().end(),
         [feat](const EffectInstance &effect) {
@@ -8369,7 +8388,7 @@ void Creature::addPartyLeadershipTerms(AttackBonusBreakdown &result, std::option
     // question when it is the player character, and the party's NPCs.
     const auto leadership = [this](const Creature &subject, SpellType high, SpellType low, bool lightSide) {
         const auto aligned = [lightSide](const Creature &holder) {
-            return lightSide ? holder.goodEvil() > 59 : holder.goodEvil() < 41;
+            return holder.alignment() == (lightSide ? Alignment::LightSide : Alignment::DarkSide);
         };
         int value = 0;
         const auto consider = [&](const Creature &holder) {
@@ -9001,7 +9020,7 @@ DefenseBreakdown Creature::getDefenseBreakdown(std::optional<std::reference_wrap
         }
     }
     breakdown.debilitationPenalty = isDebilitated(true) ? -4 : 0;
-    breakdown.total = 10 + breakdown.armor + breakdown.dexterity +
+    breakdown.total = kBaseDefense + breakdown.armor + breakdown.dexterity +
                       breakdown.classDefense + breakdown.natural + breakdown.dodgeAndDeflection +
                       breakdown.feat + breakdown.form + breakdown.debilitationPenalty;
     return breakdown;
@@ -9009,16 +9028,6 @@ DefenseBreakdown Creature::getDefenseBreakdown(std::optional<std::reference_wrap
 
 int Creature::getDefense() const {
     return getDefense(std::nullopt, 0);
-}
-
-static int conditioningBonus(const Creature &creature) {
-    if (creature.hasEffectiveFeat(FeatType::LightningReflexes)) {
-        return 3;
-    }
-    if (creature.hasEffectiveFeat(FeatType::IronWill)) {
-        return 2;
-    }
-    return creature.hasEffectiveFeat(FeatType::GreatFortitude) ? 1 : 0;
 }
 
 static int getClassSavingThrow(
@@ -9041,6 +9050,13 @@ static int getClassSavingThrow(
 
 int Creature::getSavingThrowEffectBonus(
     SavingThrow savingThrow, SavingThrowType savingThrowType, const OptionalObject &versus) const {
+    const int survival = getSurvivalSavingThrowBonus(
+        _game.isTSL(), hasEffectiveFeat(FeatType::Survival), currentHitPoints(), maxHitPoints());
+    return getSavingThrowEffectBonus(savingThrow, savingThrowType, versus, survival);
+}
+
+int Creature::getSavingThrowEffectBonus(
+    SavingThrow savingThrow, SavingThrowType savingThrowType, const OptionalObject &versus, int survival) const {
     const int save = static_cast<int>(savingThrow);
 
     const auto versusCreature = versus ? asCreature(versus->get()) : std::nullopt;
@@ -9111,27 +9127,30 @@ int Creature::getSavingThrowEffectBonus(
         }
     }
 
-    const int survival = getSurvivalSavingThrowBonus(
-        _game.isTSL(), hasEffectiveFeat(FeatType::Survival), currentHitPoints(), maxHitPoints());
     return getSavingThrowEffectTotal(_game.isTSL(), increases.total(), decreases.total(), survival);
 }
 
 int Creature::getSavingThrowBase(SavingThrow savingThrow) const {
+    return getSavingThrowBase(savingThrow, _attributes, [this](FeatType feat) { return hasEffectiveFeat(feat); });
+}
+
+int Creature::getSavingThrowBase(SavingThrow savingThrow, const CreatureAttributes &attributes,
+                                 const std::function<bool(FeatType)> &hasFeat) const {
     const int save = static_cast<int>(savingThrow);
+    // Reflex counts Dexterity whatever armour is worn.
     int abilityModifier = 0;
     int baseBonus = 0;
     switch (save) {
     case kFortitudeSavingThrow:
-        abilityModifier =
-            getEffectiveAbilityModifier(Ability::Constitution);
+        abilityModifier = effectiveAbilityModifierWith(attributes, Ability::Constitution);
         baseBonus = _fortBonus;
         break;
     case kReflexSavingThrow:
-        abilityModifier = getDexterityModifier(false);
+        abilityModifier = dexterityModifierWith(effectiveAbilityModifierWith(attributes, Ability::Dexterity), false);
         baseBonus = _refBonus;
         break;
     case kWillSavingThrow:
-        abilityModifier = getEffectiveAbilityModifier(Ability::Wisdom);
+        abilityModifier = effectiveAbilityModifierWith(attributes, Ability::Wisdom);
         baseBonus = _willBonus;
         break;
     default:
@@ -9150,8 +9169,8 @@ int Creature::getSavingThrowBase(SavingThrow savingThrow) const {
             row.savingThrowMultiplier);
     }
 
-    const int base = getBaseSavingThrowBonus(getClassSavingThrow(_attributes, save),
-                                             conditioningBonus(*this), autoBalanceBonus);
+    const int base = getBaseSavingThrowBonus(getClassSavingThrow(attributes, save),
+                                             conditioningSavingThrowBonus(hasFeat), autoBalanceBonus);
     return getDerivedSavingThrowBonus(base, abilityModifier, baseBonus);
 }
 
@@ -9169,6 +9188,31 @@ void Creature::modifySavingThrowBonus(SavingThrow save, int delta) {
     default:
         break;
     }
+}
+
+LevelUpPreview Creature::previewLevelUp(const CreatureAttributes &levelled, int addedHitDie) const {
+    const bool tsl = _game.isTSL();
+    const auto hasFeat = [this, &levelled](FeatType feat) { return levelled.hasFeat(feat) || hasBonusFeatEffect(feat); };
+    const int dexterity = effectiveAbilityModifierWith(levelled, Ability::Dexterity);
+
+    LevelUpPreview preview;
+    // A level-up counts the Constitution modifier for every level.
+    preview.maxHitPoints = maxHitPointsWith(levelled, addedHitDie, effectiveAbilityModifierWith(levelled, Ability::Constitution), hasFeat);
+    // The Defense moves with the class defense, with the Dexterity modifier
+    // armour leaves and with the Dueling feats the level adds.
+    preview.defense = getDefense() +
+                      levelled.getAggregateDefenseBonus(tsl) - _attributes.getAggregateDefenseBonus(tsl) +
+                      dexterityModifierWith(dexterity, true) - getDexterityModifier(true) +
+                      duelingBonusWith(hasFeat) - getDuelingBonus();
+    // A level-up restores the vitality, so Survival adds nothing.
+    const auto save = [this, &levelled, &hasFeat](SavingThrow savingThrow) {
+        return getSavingThrowStat(getSavingThrowBase(savingThrow, levelled, hasFeat),
+                                  getSavingThrowEffectBonus(savingThrow, SavingThrowType::All, std::nullopt, 0));
+    };
+    preview.fortitude = save(SavingThrow::Fortitude);
+    preview.reflex = save(SavingThrow::Reflex);
+    preview.will = save(SavingThrow::Will);
+    return preview;
 }
 
 int Creature::getSavingThrow(SavingThrow save) const {
@@ -11223,6 +11267,10 @@ Creature::TwoWeaponPenalty Creature::getTwoWeaponAttackPenalty(
 }
 
 int Creature::getDuelingBonus() const {
+    return duelingBonusWith([this](FeatType feat) { return hasEffectiveFeat(feat); });
+}
+
+int Creature::duelingBonusWith(const std::function<bool(FeatType)> &hasFeat) const {
     auto mainHand = getEquippedItem(InventorySlots::rightWeapon);
     bool leftHandEquipped = static_cast<bool>(
         getEquippedItem(InventorySlots::leftWeapon));
@@ -11234,13 +11282,13 @@ int Creature::getDuelingBonus() const {
         return 0;
     }
 
-    if (hasEffectiveFeat(FeatType::MasterDueling)) {
+    if (hasFeat(FeatType::MasterDueling)) {
         return 3;
     }
-    if (hasEffectiveFeat(FeatType::ImprovedDueling)) {
+    if (hasFeat(FeatType::ImprovedDueling)) {
         return 2;
     }
-    return hasEffectiveFeat(FeatType::Dueling) ? 1 : 0;
+    return hasFeat(FeatType::Dueling) ? 1 : 0;
 }
 
 // A character walks and runs by the weapon class of its hands: a sword, a
@@ -12258,21 +12306,20 @@ void Creature::forceEquipClothing() {
         return;
     }
     _bodyRefusedOnLoad = false;
-    static constexpr char kClothing[] = "g_a_clothes01";
     // The party's own clothing is worn first, its whole stack, found wherever
     // it is and taken from what holds it. Otherwise a new, droppable set.
     auto self = _game.getObjectById(_id);
     auto repository = self ? _game.party().sharedInventoryReceiver(self) : nullptr;
     std::shared_ptr<Item> clothing;
     if (repository) {
-        if (const auto found = repository->getItemByTag(kClothing)) {
+        if (const auto found = repository->getItemByTag(kDefaultClothingTag)) {
             const auto holder = _game.getObjectById(found->owner());
             (holder ? *holder : *repository).removeItemStack(found);
             clothing = found;
         }
     }
     if (!clothing) {
-        clothing = _game.newItemFromBlueprint(kClothing);
+        clothing = _game.newItemFromBlueprint(kDefaultClothingTag);
         if (!clothing) {
             return;
         }
@@ -13012,10 +13059,10 @@ std::vector<ContextAction> Creature::powerMenuActions(std::optional<std::referen
         }
         // Crush Opposition answers the dark side, Inspire Followers the light.
         if (id >= static_cast<int>(SpellType::CrushOppositionI) && id <= static_cast<int>(SpellType::CrushOppositionVI) &&
-            _goodEvil > 40)
+            alignment() != Alignment::DarkSide)
             return false;
         if (id >= static_cast<int>(SpellType::InspireFollowersI) && id <= static_cast<int>(SpellType::InspireFollowersVI) &&
-            _goodEvil < 60)
+            alignment() != Alignment::LightSide)
             return false;
         return true;
     };

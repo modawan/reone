@@ -217,7 +217,7 @@ constexpr int getRoomSavingThrowModifier(bool tsl, int goodEvil, int forceRating
     if (!tsl) {
         return 0;
     }
-    return goodEvil >= 60 ? forceRating : (goodEvil <= 40 ? -forceRating : 0);
+    return goodEvil >= kLightSideMinGoodEvil ? forceRating : (goodEvil <= kDarkSideMaxGoodEvil ? -forceRating : 0);
 }
 
 /**

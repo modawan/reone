@@ -359,10 +359,9 @@ void CharacterMenu::refreshControls() {
     _controls.LBL_CHA->setTextMessage(std::to_string(partyLeader->getEffectiveAbilityScore(Ability::Charisma)));
     _controls.LBL_CHA_MOD->setTextMessage(describeAbilityModifier(partyLeader->getEffectiveAbilityModifier(Ability::Charisma)));
 
-    SavingThrows savingThrows(attributes.getAggregateSavingThrows());
-    _controls.LBL_FORTITUDE_STAT->setTextMessage(std::to_string(savingThrows.fortitude));
-    _controls.LBL_REFLEX_STAT->setTextMessage(std::to_string(savingThrows.reflex));
-    _controls.LBL_WILL_STAT->setTextMessage(std::to_string(savingThrows.will));
+    _controls.LBL_FORTITUDE_STAT->setTextMessage(std::to_string(partyLeader->getSavingThrow(SavingThrow::Fortitude)));
+    _controls.LBL_REFLEX_STAT->setTextMessage(std::to_string(partyLeader->getSavingThrow(SavingThrow::Reflex)));
+    _controls.LBL_WILL_STAT->setTextMessage(std::to_string(partyLeader->getSavingThrow(SavingThrow::Will)));
 
     _controls.LBL_EXPERIENCE_STAT->setTextMessage(std::to_string(partyLeader->xp()));
     // The experience table's amount at the leader's level prints signed; it

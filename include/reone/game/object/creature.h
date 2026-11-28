@@ -308,6 +308,18 @@ struct SavingThrowBreakdown {
 };
 
 /**
+ * A creature's statistics as its character sheet would show them after a
+ * level-up, at the full vitality the level-up restores.
+ */
+struct LevelUpPreview {
+    int maxHitPoints {0};
+    int defense {0};
+    int fortitude {0};
+    int reflex {0};
+    int will {0};
+};
+
+/**
  * Where the clip a creature shows came from: its animation ID, -1 when
  * unknown, whether it is a dialog animation, whether it is only shown, the
  * creature carrying on with what it does under it, and the speed it was asked
@@ -1279,6 +1291,13 @@ public:
     /** Set the serialized base maximum and preserve the existing damage. */
     void setMaxHitPoints(int baseHitPoints) override;
     int maxHitPoints() const override;
+    /**
+     * The creature's statistics as its character sheet would show them with
+     * \p levelled, its attributes with the level being gained and the choices
+     * made for it, in place of its own: \p addedHitDie is the hit die of that
+     * level. Its effects, items and own bonuses count as they do now.
+     */
+    LevelUpPreview previewLevelUp(const CreatureAttributes &levelled, int addedHitDie) const;
     /** The Constitution modifier the maximum vitality counts for every level. */
     int vitalityConstitutionModifier() const { return _vitalityConstitutionModifier; }
     void setCurrentHitPoints(int hitPoints) override;
@@ -3403,8 +3422,35 @@ private:
     // Saving throws
 
     int getSavingThrowBase(SavingThrow save) const;
+    /**
+     * The save's base as the creature would have it with \p attributes, its
+     * ability scores counted with the creature's race and effects, and the
+     * feats \p hasFeat answers for.
+     */
+    int getSavingThrowBase(SavingThrow save, const CreatureAttributes &attributes,
+                           const std::function<bool(FeatType)> &hasFeat) const;
     int getSavingThrowEffectBonus(SavingThrow save, SavingThrowType type,
                                   const std::optional<std::reference_wrapper<const Object>> &versus) const;
+    /** What effects add to the save, with \p survival as TSL's Survival bonus. */
+    int getSavingThrowEffectBonus(SavingThrow save, SavingThrowType type,
+                                  const std::optional<std::reference_wrapper<const Object>> &versus, int survival) const;
+
+    /**
+     * The maximum vitality the creature would have with \p attributes, a
+     * level after its recorded ones granting \p addedHitDie, the
+     * Constitution modifier \p constitutionModifier and the vitality feats
+     * \p hasVitalityFeat answers for.
+     */
+    int maxHitPointsWith(const CreatureAttributes &attributes, int addedHitDie, int constitutionModifier,
+                         const std::function<bool(FeatType)> &hasVitalityFeat) const;
+    /** The ability's score with \p attributes' base score, the creature's race and its effects. */
+    int effectiveAbilityScoreWith(const CreatureAttributes &attributes, Ability ability) const;
+    /** The modifier of that score (effectiveAbilityScoreWith). */
+    int effectiveAbilityModifierWith(const CreatureAttributes &attributes, Ability ability) const;
+    /** The Dexterity modifier \p modifier as the rules use it (getDexterityModifier). */
+    int dexterityModifierWith(int modifier, bool armourCapped) const;
+    /** Whether a live bonus feat effect gives the creature the feat. */
+    bool hasBonusFeatEffect(FeatType feat) const;
 
     // END Saving throws
 
@@ -3601,6 +3647,8 @@ private:
         bool offHand,
         bool rangedSheet = false) const;
     int getDuelingBonus() const;
+    /** The Dueling bonus with the feats \p hasFeat answers for, the hands as they are now. */
+    int duelingBonusWith(const std::function<bool(FeatType)> &hasFeat) const;
 
     // END Animation
 

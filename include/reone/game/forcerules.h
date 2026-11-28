@@ -224,9 +224,9 @@ inline int alignedForcePointCost(const ForcePointCostTerms &terms) {
         return cost;
     }
     int roomAdjustment = terms.roomRating / 20;
-    if (terms.alignment >= 60) {
+    if (terms.alignment >= kLightSideMinGoodEvil) {
         cost -= roomAdjustment;
-    } else if (terms.alignment < 50) {
+    } else if (terms.alignment < kNeutralGoodEvil) {
         cost += roomAdjustment;
     }
     return std::max(1, cost);

@@ -29,6 +29,8 @@ constexpr int kNpcPlayer = -1;
 constexpr int kEngineTypeInvalid = -1;
 constexpr float kDefaultFollowDistance = 5.0f;
 constexpr char kObjectTagPlayer[] = "player";
+/** The tag and blueprint of the clothing a creature without a body item is dressed in. */
+constexpr char kDefaultClothingTag[] = "g_a_clothes01";
 constexpr int kNumClasses = 6;
 /** The good/evil value of pure evil, the dark side's end. */
 constexpr int kMinGoodEvil = 0;
@@ -36,6 +38,10 @@ constexpr int kMinGoodEvil = 0;
 constexpr int kMaxGoodEvil = 100;
 /** The good/evil value halfway between the two, neither side's. */
 constexpr int kNeutralGoodEvil = 50;
+/** The highest good/evil value on the dark side. */
+constexpr int kDarkSideMaxGoodEvil = 40;
+/** The lowest good/evil value on the light side. */
+constexpr int kLightSideMinGoodEvil = 60;
 /**
  * The tops of the dark side's good/evil bands, from the most evil up: a
  * portrait or head has a variant for each, and the TSL body's evil texture
@@ -44,7 +50,7 @@ constexpr int kNeutralGoodEvil = 50;
 constexpr int kVeryVeryVeryEvilMaxGoodEvil = 10;
 constexpr int kVeryVeryEvilMaxGoodEvil = 20;
 constexpr int kVeryEvilMaxGoodEvil = 30;
-constexpr int kEvilMaxGoodEvil = 40;
+constexpr int kEvilMaxGoodEvil = kDarkSideMaxGoodEvil;
 /**
  * The bottoms of the light side's good/evil bands, from the least good up: a
  * TSL head has a variant for each.

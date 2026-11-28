@@ -213,7 +213,6 @@ void CharGenAbilities::recommend() {
 void CharGenAbilities::accept() {
     if (_points > 0)
         return;
-    _charGen.acceptAbilities();
     updateCharacter();
     _charGen.goToNextStep();
     _charGen.openSteps();
