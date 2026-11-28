@@ -127,16 +127,34 @@ private:
 
 /** The ability and skill points screens: rows of values, each with a minus and a plus button. */
 class CharGenPointsScreen : public GameGUI {
+public:
+    /**
+     * Left and Right lower and raise the selected row as its minus and plus
+     * do (lowerSelected, raiseSelected), once however long they are held,
+     * and Return clicks Accept.
+     */
+    bool handle(const input::Event &event) override;
+
 protected:
     CharGenPointsScreen(Game &game, ServicesView &services) :
         GameGUI(game, services) {
     }
 
-    /**
-     * A minus or plus button sounds as an entry gaining focus, and a row's
-     * value makes no sound; other controls click as usual.
-     */
+    /** A row's value makes no sound; other controls click as usual. */
     void onClick(const std::string &control) override;
+
+    /**
+     * Lowers or raises the selected row's value, sounding as an entry gaining
+     * focus: what every minus or plus button does after its click, and Left
+     * or Right does.
+     */
+    void lowerSelected();
+    void raiseSelected();
+
+    /** Lowers the selected row's value. */
+    virtual void onMinusButtonClick() = 0;
+    /** Raises the selected row's value. */
+    virtual void onPlusButtonClick() = 0;
 };
 
 /**
