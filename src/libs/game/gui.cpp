@@ -30,6 +30,8 @@ GameGUI::GameGUI(Game &game, ServicesView &services) :
     _services(services) {
 }
 
+const std::unordered_set<std::string> GameGUI::kNoTitleControls;
+
 void GameGUI::showOnlyNamedControls(
     const std::unordered_set<std::string> &controls,
     const std::unordered_set<std::string> &titleControls) {

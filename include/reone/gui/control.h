@@ -382,6 +382,8 @@ public:
     void setHilightFill(std::string resRef);
     /** Sets the hilight's fill to \p texture; none takes the fill away. */
     void setHilightFill(std::shared_ptr<graphics::Texture> texture);
+    /** Sets how the hilight's fill covers the area inside its frame; a control without a hilight gets one with no pieces. */
+    void setHilightFillStyle(Border::FillStyle style);
     void setHilightFillTransform(Border::FillTransform transform);
     void setHilightOverBorder(bool enabled) { _hilightOverBorder = enabled; }
     void setPadding(int padding);
@@ -475,8 +477,21 @@ public:
     void setOnClick(std::function<void()> fn) { _onClick = std::move(fn); }
     void setOnSelectionChanged(std::function<void(bool)> fn) { _onSelectedChanged = std::move(fn); }
     void setOnMouseWheel(std::function<void(int, int)> fn) { _onMouseWheel = std::move(fn); }
+    /**
+     * Sets how the owner of this control places it again each time the GUI
+     * lays its controls out again, once the layout is done: a control the
+     * owner placed, or one whose extent the owner changed after the layout.
+     */
+    void setOnLayoutRefreshed(std::function<void()> fn) { _onLayoutRefreshed = std::move(fn); }
 
     // END Event listeners
+
+    /** The GUI laid its controls out again; the owner places this control again. */
+    void handleLayoutRefreshed() {
+        if (_onLayoutRefreshed) {
+            _onLayoutRefreshed();
+        }
+    }
 
 protected:
     IGUI &_gui;
@@ -544,6 +559,7 @@ protected:
     std::function<void()> _onClick;
     std::function<void(bool)> _onSelectedChanged;
     std::function<void(int, int)> _onMouseWheel;
+    std::function<void()> _onLayoutRefreshed;
 
     // END Event listeners
 

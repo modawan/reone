@@ -57,8 +57,6 @@ static const std::unordered_set<std::string> kPanelControls {
 static const std::unordered_set<std::string> kTSLPanelControls {
     "LBL_BAR1", "LBL_BAR2", "LBL_BAR3", "LBL_BAR4", "LBL_BAR5", "LBL_BAR6",
     "LBL_BAR7", "LBL_BAR8"};
-/** No further controls, for a title that names none of its own. */
-static const std::unordered_set<std::string> kNoTitleControls;
 
 void PortraitSelection::onGUILoaded() {
     if (!_game.isTSL()) {

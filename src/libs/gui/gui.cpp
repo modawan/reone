@@ -219,6 +219,16 @@ void GUI::setSmallFonts(bool useSmall) {
     }
 }
 
+void GUI::refreshLayout() {
+    applyLayout();
+    // A hook may add or remove controls, so the controls are walked as they
+    // stood when the layout was applied.
+    const auto controls = _controls;
+    for (auto &control : controls) {
+        control->handleLayoutRefreshed();
+    }
+}
+
 GUI::ScalingMode GUI::controlScaling(const Control &control) const {
     auto maybeScaling = _scalingByControlTag.find(control.tag());
     return maybeScaling != _scalingByControlTag.end() ? maybeScaling->second : _scaling;

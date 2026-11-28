@@ -45,12 +45,10 @@ static constexpr int kEmptyNameStrRef = 42360;
 
 /** The controls the panel shows in both titles. */
 static const std::unordered_set<std::string> kPanelControls {"BTN_BACK", "BTN_RANDOM", "END_BTN", "MAIN_TITLE_LBL", "NAME_BOX_EDIT", "SUB_TITLE_LBL"};
-/** No further controls, for a title that names none of its own. */
-static const std::unordered_set<std::string> kNoTitleControls;
 
 void NameEntry::onGUILoaded() {
     bindControls();
-    showOnlyNamedControls(kPanelControls, kNoTitleControls);
+    showOnlyNamedControls(kPanelControls);
     _input.setMaxLength(kMaxNameLength);
     _input.setCodePage(codePageOfLanguage(_services.resource.strings.language()));
 

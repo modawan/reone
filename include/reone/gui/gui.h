@@ -280,7 +280,8 @@ public:
     /**
      * Reapplies the layout after authored geometry or the resolution changed.
      * Controls added in screen coordinates keep the place their owner gave
-     * them.
+     * them; then every control's owner places it again (see
+     * Control::setOnLayoutRefreshed).
      */
     virtual void refreshLayout() = 0;
 
@@ -465,9 +466,7 @@ public:
 
     void setSmallFonts(bool useSmall) override;
 
-    void refreshLayout() override {
-        applyLayout();
-    }
+    void refreshLayout() override;
 
     std::unique_ptr<Control> newControl(ControlType type, std::string tag) override;
 

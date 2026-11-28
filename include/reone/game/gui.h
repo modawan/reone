@@ -37,6 +37,9 @@ protected:
     Game &_game;
     ServicesView &_services;
 
+    /** No controls, for a title that names none of its own (showOnlyNamedControls). */
+    static const std::unordered_set<std::string> kNoTitleControls;
+
     GameGUI(Game &game, ServicesView &services);
 
     /**
@@ -48,7 +51,7 @@ protected:
      */
     void showOnlyNamedControls(
         const std::unordered_set<std::string> &controls,
-        const std::unordered_set<std::string> &titleControls);
+        const std::unordered_set<std::string> &titleControls = kNoTitleControls);
 };
 
 } // namespace reone::game

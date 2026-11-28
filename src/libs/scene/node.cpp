@@ -33,6 +33,7 @@ void SceneNode::computeAbsoluteTransforms() {
     } else {
         _absTransform = _localTransform;
     }
+    _absTransform[3] += glm::vec4(_worldOffset, 0.0f);
     _absTransformInv = glm::inverse(_absTransform);
 
     for (auto &child : _children) {
@@ -101,6 +102,11 @@ glm::vec3 SceneNode::getWorldCenterOfAABB() const {
 
 void SceneNode::setLocalTransform(glm::mat4 transform) {
     _localTransform = std::move(transform);
+    computeAbsoluteTransforms();
+}
+
+void SceneNode::setWorldOffset(glm::vec3 offset) {
+    _worldOffset = std::move(offset);
     computeAbsoluteTransforms();
 }
 

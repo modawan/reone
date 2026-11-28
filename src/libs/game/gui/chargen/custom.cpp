@@ -42,8 +42,6 @@ static const std::unordered_set<std::string> kPanelControls {
     "LBL_NUM5", "LBL_NUM6"};
 /** The controls the panel also shows in KotOR. */
 static const std::unordered_set<std::string> kK1PanelControls {"LBL_BG"};
-/** No further controls, for a title that names none of its own. */
-static const std::unordered_set<std::string> kNoTitleControls;
 
 void CustomCharacterGeneration::onGUILoaded() {
     bindControls();

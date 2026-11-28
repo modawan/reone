@@ -41,8 +41,6 @@ static constexpr int kStrRefCustomHelpText = 242;
 static const std::unordered_set<std::string> kPanelControls {"BTN_BACK", "CUST_CHAR_BTN", "LBL_RANALOG", "LB_DESC", "QUICK_CHAR_BTN"};
 /** The controls the panel also shows in KotOR. */
 static const std::unordered_set<std::string> kK1PanelControls {"LBL_DECORATION", "LBL_RBG"};
-/** No further controls, for a title that names none of its own. */
-static const std::unordered_set<std::string> kNoTitleControls;
 
 void QuickOrCustom::onGUILoaded() {
     bindControls();

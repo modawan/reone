@@ -41,8 +41,6 @@ static const std::unordered_set<std::string> kPanelControls {
     "LBL_NUM1", "LBL_NUM2", "LBL_NUM3", "LBL_NUM4", "LBL_NUM5"};
 /** The controls the panel also shows in KotOR. */
 static const std::unordered_set<std::string> kK1PanelControls {"LBL_BG"};
-/** No further controls, for a title that names none of its own. */
-static const std::unordered_set<std::string> kNoTitleControls;
 
 void LevelUpMenu::onGUILoaded() {
     bindControls();
