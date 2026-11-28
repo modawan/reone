@@ -210,7 +210,9 @@ void IconChain::scrollToPosition(int rowOffset) {
         return;
     }
     _rowOffset = rowOffset;
-    clearFocusedItem();
+    if (!_cellStyle.keepFocusOnScroll) {
+        clearFocusedItem();
+    }
 }
 
 int IconChain::getScrollPositions() const {
@@ -593,7 +595,7 @@ void IconChain::renderItemBorder(
     const glm::ivec2 &offset,
     IRenderPass &pass) {
 
-    if (_cellStyle.onlyDrawItemBorderWhenBright && !isItemBright(item)) {
+    if (!_cellStyle.drawItemBorder || (_cellStyle.onlyDrawItemBorderWhenBright && !isItemBright(item))) {
         return;
     }
     // A node with a focused frame has that one frame only.

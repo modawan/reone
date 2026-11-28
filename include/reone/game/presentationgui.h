@@ -18,6 +18,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 #include "reone/audio/source.h"
 #include "reone/graphics/options.h"
@@ -183,6 +184,15 @@ protected:
     void turnK1PartyArrowRight();
 
     virtual void configureControls() {}
+    /**
+     * The hilight of a control of \p gui that takes the keyboard on hover follows the keyboard, and
+     * the controls of the tags never take the keyboard as the pointer comes
+     * onto them: they are hilighted only while the pointer is on them.
+     */
+    static void followKeyboard(gui::IGUI &gui, std::initializer_list<std::string_view> noKeyboardOnHover);
+    /** Plays the sound of an entry gaining focus. */
+    void playEnterSound();
+
     void onClick(const std::string &control) override;
     void onSelectionChanged(const std::string &control, bool selected) override;
     /** Entering a control, or a list's row, plays the enter sound. */

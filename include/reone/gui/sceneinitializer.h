@@ -58,6 +58,12 @@ public:
     SceneInitializer &modelOffset(glm::vec2 offset);
     SceneInitializer &cameraTransform(glm::mat4 transform);
     SceneInitializer &cameraFromModelNode(std::string nodeName);
+    /**
+     * Moves the camera by \p offset along the world axes from where its
+     * node and transform place it, keeping their orientation, every time
+     * they move.
+     */
+    SceneInitializer &cameraWorldOffset(glm::vec3 offset);
     SceneInitializer &ambientLightColor(glm::vec3 color);
 
 private:
@@ -75,6 +81,7 @@ private:
     glm::vec2 _modelOffset {0.0f};
     glm::mat4 _cameraTransform {1.0f};
     std::string _cameraNodeName;
+    glm::vec3 _cameraWorldOffset {0.0f};
     glm::vec3 _ambientLightColor {0.0f};
 };
 

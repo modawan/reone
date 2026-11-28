@@ -103,6 +103,16 @@ void PresentationGUI::preload(IGUI &gui) {
     }
 }
 
+// A tag the layout has no control of names nothing to change.
+void PresentationGUI::followKeyboard(IGUI &gui, std::initializer_list<std::string_view> noKeyboardOnHover) {
+    gui.setHilightFollowsKeyboard(true);
+    for (std::string_view tag : noKeyboardOnHover) {
+        if (auto control = gui.findControl(std::string(tag))) {
+            control->setTakesKeyboardOnHover(false);
+        }
+    }
+}
+
 bool PresentationGUI::handle(const input::Event &event) {
     if (!_gui) {
         return false;
@@ -432,11 +442,15 @@ void PresentationGUI::onClick(const std::string &control) {
     _audioSource = _presentation.sounds.play(_presentation.sounds.getOnClick());
 }
 
+void PresentationGUI::playEnterSound() {
+    _audioSource = _presentation.sounds.play(_presentation.sounds.getOnEnter());
+}
+
 void PresentationGUI::onSelectionChanged(const std::string &control, bool selected) {
 }
 
 void PresentationGUI::onEntered(const std::string &control) {
-    _audioSource = _presentation.sounds.play(_presentation.sounds.getOnEnter());
+    playEnterSound();
 }
 
 } // namespace game

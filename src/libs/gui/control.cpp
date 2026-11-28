@@ -1018,6 +1018,13 @@ void Control::setHilightFill(std::shared_ptr<Texture> texture) {
     giveFill(_hilight, std::move(texture), false);
 }
 
+void Control::setHilightFillStyle(Border::FillStyle style) {
+    if (!_hilight) {
+        _hilight = std::make_shared<Border>();
+    }
+    _hilight->fillStyle = style;
+}
+
 void Control::setHilightFillTransform(Border::FillTransform transform) {
     if (_hilight) {
         _hilight->fillTransform = transform;

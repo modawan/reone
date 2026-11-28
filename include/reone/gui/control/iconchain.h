@@ -72,6 +72,13 @@ public:
         int iconSize {0};
         bool dimLockedBackground {false};
         bool drawItemBorderFill {true};
+        /**
+         * Whether every item has its border; without, only the focused one
+         * has, in its focused colours (focusedBorderColors).
+         */
+        bool drawItemBorder {true};
+        /** Whether scrolling keeps the focused item focused. */
+        bool keepFocusOnScroll {false};
         bool onlyDrawItemBorderWhenBright {false};
         bool drawItemBorderBeforeIcon {false};
     };
@@ -187,7 +194,7 @@ private:
     ScrollBar::ScrollState getScrollState() const override;
     /** The first row shown. */
     int getScrollPosition() const override { return _rowOffset; }
-    /** Shows the rows from \p rowOffset on; scrolling drops the focus. */
+    /** Shows the rows from \p rowOffset on; scrolling drops the focus unless the cell style keeps it. */
     void scrollToPosition(int rowOffset) override;
     /** Scrolls a page of the rows shown back or on, not past the last position. */
     void scrollPage(bool next) override;

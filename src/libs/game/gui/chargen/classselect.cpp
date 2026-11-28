@@ -80,8 +80,6 @@ static const std::unordered_set<std::string> kPanelControls {
     "BTN_SEL1", "BTN_SEL2", "BTN_SEL3", "BTN_SEL4", "BTN_SEL5", "BTN_SEL6",
     "3D_MODEL1", "3D_MODEL2", "3D_MODEL3", "3D_MODEL4", "3D_MODEL5", "3D_MODEL6",
     "BTN_BACK", "LBL_CHAR_GEN", "LBL_CLASS", "LBL_DESC", "LBL_INSTRUCTION"};
-/** No further controls, for a title that names none of its own. */
-static const std::unordered_set<std::string> kNoTitleControls;
 
 void ClassSelection::onGUILoaded() {
     if (!_game.isTSL()) {
@@ -89,7 +87,7 @@ void ClassSelection::onGUILoaded() {
     }
 
     bindControls();
-    showOnlyNamedControls(kPanelControls, kNoTitleControls);
+    showOnlyNamedControls(kPanelControls);
 
     _enlargedButtonSize = glm::vec2(_controls.BTN_SEL1->extent().width, _controls.BTN_SEL1->extent().height);
     _defaultButtonSize = glm::vec2(_controls.BTN_SEL2->extent().width, _controls.BTN_SEL2->extent().height);
