@@ -1725,7 +1725,17 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
     }
     case ObjectType::Placeable: {
         auto placeable = cast<Placeable>(object);
-        if (!playerRestricted && canBashPlaceable(*placeable)) {
+        // A hostile placeable without an inventory that regards the leader as
+        // an enemy (a hostile appearance in placeables.2da, a hostile faction)
+        // is a foe, and is offered the attack as a locked container is offered
+        // the bash. Plot does not withhold it: a plot placeable takes no
+        // damage, but its OnMeleeAttacked still runs (Malak's captive Jedi,
+        // sta_m45ad, are plot, and the pods not yet drained turn hostile when
+        // one of his drain talks, k_sta_jedi, ends).
+        const bool hostileTarget = placeable->isHostileAppearance() && !placeable->hasInventory() &&
+                                   isEnemyReputation(leader->getReputationFrom(placeable->faction()));
+        if (!playerRestricted &&
+            (canBashPlaceable(*placeable) || (hostileTarget && placeable->isSelectable() && !placeable->isDead()))) {
             actions.push_back(ContextAction(ActionType::AttackObject));
         }
         if (canUseSecurityOnPlaceable(*placeable, *leader)) {
@@ -1742,11 +1752,8 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
                 }
             }
         }
-        // A hostile placeable without an inventory that regards the leader as
-        // an enemy takes the hostile power menu and, in TSL, the hostile item
-        // list in place of its own mine kits (which only TSL has).
-        const bool hostileTarget = placeable->isHostileAppearance() && !placeable->hasInventory() &&
-                                   isEnemyReputation(leader->getReputationFrom(placeable->faction()));
+        // A hostile target also takes the hostile power menu and, in TSL, the
+        // hostile item list in place of its own mine kits (which only TSL has).
         if (hostileTarget) {
             for (auto &power : leader->powerMenuActions(*object, true)) {
                 actions.push_back(std::move(power));
