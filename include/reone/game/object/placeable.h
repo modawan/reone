@@ -87,6 +87,7 @@ public:
     void setOnUsedScript(std::string script) { _onUsed = std::move(script); }
     /** Appearances marked hostile in placeables.2da read as hostile objects. */
     bool isHostileAppearance() const { return _hostileAppearance; }
+    void setHostileAppearance(bool hostile) { _hostileAppearance = hostile; }
     /** Destruction animation and pending deletion do not change the HP predicate. */
     bool isDead() const override { return !_plot && currentHitPoints() <= 0; }
     bool isLocked() const { return _lock.isLocked(); }
