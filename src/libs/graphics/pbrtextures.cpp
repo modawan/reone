@@ -54,10 +54,14 @@ void PBRTextures::refresh() {
     if (!_prefilteredEnvMapArray) {
         initPrefilteredEnvMapArray();
     }
+    // The textures a frame draws can be freed before the next one, which
+    // drops their requests.
     if (!_envMapDerivedRequests.empty()) {
-        auto &request = *_envMapDerivedRequests.begin();
-        refreshEnvMapDerived(request);
-        _envMapDerivedRequests.erase(request);
+        auto texture = _envMapDerivedRequests.begin()->second.lock();
+        _envMapDerivedRequests.erase(_envMapDerivedRequests.begin());
+        if (texture) {
+            refreshEnvMapDerived(EnvMapDerivedRequest(*texture));
+        }
     }
 }
 
