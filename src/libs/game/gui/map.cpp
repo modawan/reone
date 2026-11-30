@@ -24,9 +24,8 @@
 #include "reone/game/object/waypoint.h"
 #include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
-#include "reone/graphics/meshregistry.h"
+#include "reone/graphics/imagequad.h"
 #include "reone/graphics/shaderregistry.h"
-#include "reone/graphics/uniforms.h"
 #include "reone/resource/provider/textures.h"
 
 using namespace reone::graphics;
@@ -149,8 +148,6 @@ bool Map::isDisabled() const {
 }
 
 void Map::renderArea(const glm::vec4 &rect) {
-    _services.graphics.context.bindTexture(*_areaTexture);
-
     // The image keeps its own proportions, scaled so its height spans the
     // map. KotOR's images are wider than the map they carry, and the empty
     // strip past the map's right edge falls outside the frame.
@@ -160,13 +157,8 @@ void Map::renderArea(const glm::vec4 &rect) {
     transform = glm::translate(transform, glm::vec3(rect[0], rect[1], 0.0f));
     transform = glm::scale(transform, glm::vec3(width, rect[3], 1.0f));
 
-    _services.graphics.uniforms.setLocals([transform](auto &locals) {
-        locals.reset();
-        locals.model = std::move(transform);
-    });
-    _services.graphics.context.useProgram(
-        _services.graphics.shaderRegistry.get(ShaderProgramId::mvpTexture));
-    _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
+    // The map is drawn in the blending its texture's TXI asks for.
+    drawImageQuad(_services.graphics, *_areaTexture, transform, glm::vec4(1.0f), ShaderProgramId::mvpTexture);
 }
 
 void Map::renderFog(const glm::vec4 &bounds, const glm::vec4 &rect) {
@@ -318,17 +310,10 @@ void Map::renderParty(Mode mode, const glm::vec4 &rect, float scale, float pulsi
     // On the map screen the arrow pulses; on the minimap it is steady.
     const float alpha = mode == Mode::Default ? pulsingAlpha : 1.0f;
 
-    _services.graphics.context.bindTexture(*_arrowTexture);
-    _services.graphics.uniforms.setLocals([transform, alpha](auto &locals) {
-        locals.reset();
-        locals.model = std::move(transform);
-        locals.color.a = alpha;
-    });
-    _services.graphics.context.useProgram(
-        _services.graphics.shaderRegistry.get(ShaderProgramId::mvpIcon));
-    _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
+    drawImageQuad(_services.graphics, *_arrowTexture, transform, glm::vec4(1.0f, 1.0f, 1.0f, alpha), ShaderProgramId::mvpIcon);
 }
 
+// A marker is drawn in the blending its texture's TXI asks for.
 void Map::renderMarker(
     const glm::vec4 &rect,
     graphics::Texture &texture,
@@ -338,15 +323,7 @@ void Map::renderMarker(
     transform = glm::translate(transform, glm::vec3(rect[0], rect[1], 0.0f));
     transform = glm::scale(transform, glm::vec3(rect[2], rect[3], 1.0f));
 
-    _services.graphics.context.bindTexture(texture);
-    _services.graphics.uniforms.setLocals([transform, color](auto &locals) {
-        locals.reset();
-        locals.model = std::move(transform);
-        locals.color = color;
-    });
-    _services.graphics.context.useProgram(
-        _services.graphics.shaderRegistry.get(program));
-    _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
+    drawImageQuad(_services.graphics, texture, transform, color, program);
 }
 
 } // namespace game

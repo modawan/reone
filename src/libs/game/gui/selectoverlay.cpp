@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 
 #include "reone/game/action/attackobject.h"
 #include "reone/game/contextorder.h"
@@ -42,6 +43,7 @@
 #include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/font.h"
+#include "reone/graphics/imagequad.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/meshregistry.h"
 #include "reone/graphics/shaderregistry.h"
@@ -164,9 +166,11 @@ SelectionOverlay::SelectionOverlay(
     _game(game),
     _services(services) {
     _actionSlots.resize(kNumActionSlots);
+    layOutColumns({});
 }
 
-void SelectionOverlay::init(std::shared_ptr<gui::Control> arrowMargin) {
+void SelectionOverlay::init(std::shared_ptr<gui::Control> arrowMargin, const std::array<ColumnControls, kNumActionSlots> &columns) {
+    layOutColumns(columns);
     _arrowMargin = std::move(arrowMargin);
     _font = _services.resource.fonts.get("dialogfont16x16");
     _friendlyReticle = _services.resource.textures.get("friendlyreticle", TextureUsage::GUI);
@@ -179,6 +183,75 @@ void SelectionOverlay::init(std::shared_ptr<gui::Control> arrowMargin) {
     _actionArrow = _services.resource.textures.get("lbl_miarr_1", TextureUsage::GUI);
     _hilightedActionArrow = _services.resource.textures.get("lbl_miarr_2", TextureUsage::GUI);
     _reticleHeight = _friendlyReticle2->height();
+}
+
+// The columns stand as the HUD's layout places the target menu's frames,
+// arrows and icons, from the top left of them all.
+void SelectionOverlay::layOutColumns(const std::array<ColumnControls, kNumActionSlots> &columns) {
+    const bool laidOut = std::all_of(columns.begin(), columns.end(), [](const ColumnControls &column) {
+        return column.frame && column.previous && column.next && column.icon;
+    });
+    if (!laidOut) {
+        for (int i = 0; i < kNumActionSlots; ++i) {
+            const int left = i * (kActionWidth + kActionBarMargin);
+            _columns[i] = ColumnLayout {
+                {left, 0, kActionWidth, kActionHeight},
+                {left, 0, kActionWidth, kActionArrowHeight},
+                {left, kActionHeight - kActionArrowHeight, kActionWidth, kActionArrowHeight},
+                {left, kActionArrowHeight, kActionWidth, kActionWidth}};
+        }
+        _columnsSize = {kNumActionSlots * kActionWidth + (kNumActionSlots - 1) * kActionBarMargin, kActionHeight};
+        return;
+    }
+    const auto authored = [](const gui::Control &control) {
+        const auto &extent = control.authoredExtent();
+        return glm::ivec4(extent.left, extent.top, extent.width, extent.height);
+    };
+    glm::ivec2 origin {std::numeric_limits<int>::max()};
+    glm::ivec2 end {std::numeric_limits<int>::min()};
+    for (const auto &column : columns) {
+        for (const auto *part : {column.frame.get(), column.previous.get(), column.next.get(), column.icon.get()}) {
+            const glm::ivec4 rect = authored(*part);
+            origin = glm::min(origin, glm::ivec2(rect.x, rect.y));
+            end = glm::max(end, glm::ivec2(rect.x + rect.z, rect.y + rect.w));
+        }
+    }
+    const auto fromOrigin = [&](const gui::Control &control) {
+        const glm::ivec4 rect = authored(control);
+        return glm::ivec4(rect.x - origin.x, rect.y - origin.y, rect.z, rect.w);
+    };
+    for (int i = 0; i < kNumActionSlots; ++i) {
+        const auto &column = columns[i];
+        _columns[i] = ColumnLayout {fromOrigin(*column.frame), fromOrigin(*column.previous), fromOrigin(*column.next), fromOrigin(*column.icon)};
+    }
+    _columnsSize = end - origin;
+}
+
+// The columns stand centred on the menu's point, a margin above the reticle.
+glm::vec4 SelectionOverlay::getColumnScreenRect(const glm::ivec4 &part) const {
+    const GraphicsOptions &opts = _game.options().graphics;
+    const float scale = layoutScale();
+    const float left = opts.width * _menuScreenCoords.x - _columnsSize.x * scale / 2.0f;
+    const float top = opts.height * (1.0f - _menuScreenCoords.y) - (_reticleHeight / 2.0f + _columnsSize.y + kOffsetToReticle + kActionBarMargin) * scale;
+    return {left + part.x * scale, top + part.y * scale, part.z * scale, part.w * scale};
+}
+
+static bool rectContains(const glm::vec4 &rect, float x, float y) {
+    return x >= rect.x && y >= rect.y && x < rect.x + rect.z && y < rect.y + rect.w;
+}
+
+SelectionOverlay::ActionBand SelectionOverlay::getColumnBand(int index, float x, float y) const {
+    const ColumnLayout &column = _columns[index];
+    if (rectContains(getColumnScreenRect(column.previous), x, y)) {
+        return ActionBand::Previous;
+    }
+    if (rectContains(getColumnScreenRect(column.next), x, y)) {
+        return ActionBand::Next;
+    }
+    if (rectContains(getColumnScreenRect(column.icon), x, y)) {
+        return ActionBand::Icon;
+    }
+    return ActionBand::None;
 }
 
 bool SelectionOverlay::handle(const input::Event &event) {
@@ -199,28 +272,23 @@ void SelectionOverlay::clearHover() {
     _hilightedActionBand = ActionBand::None;
 }
 
+// A target with no actions shows no columns.
+bool SelectionOverlay::columnsShown() const {
+    return _selectedObject && _hasActions;
+}
+
 bool SelectionOverlay::handleMouseMotion(const input::MouseMotionEvent &event) {
     clearHover();
 
-    if (!_selectedObject)
+    // Columns not shown take no pointer.
+    if (!columnsShown())
         return false;
 
+    // The pointer anywhere on a column's frame is on the column.
     for (int i = 0; i < kNumActionSlots; ++i) {
-        float x, y;
-        getActionScreenCoords(i, x, y);
-        float scale = layoutScale();
-        if (event.x >= x && event.y >= y &&
-            event.x < x + kActionWidth * scale &&
-            event.y < y + kActionHeight * scale) {
+        if (rectContains(getColumnScreenRect(_columns[i].frame), event.x, event.y)) {
             _selectedActionSlot = i;
-            float actionY = event.y - y;
-            if (actionY < kActionArrowHeight * scale) {
-                _hilightedActionBand = ActionBand::Previous;
-            } else if (actionY >= (kActionArrowHeight + kActionWidth) * scale) {
-                _hilightedActionBand = ActionBand::Next;
-            } else {
-                _hilightedActionBand = ActionBand::Icon;
-            }
+            _hilightedActionBand = getColumnBand(i, event.x, event.y);
             return true;
         }
     }
@@ -231,31 +299,30 @@ bool SelectionOverlay::handleMouseMotion(const input::MouseMotionEvent &event) {
 bool SelectionOverlay::handleMouseButtonDown(const input::MouseButtonEvent &event) {
     if (event.button != input::MouseButton::Left)
         return false;
-    if (_selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size())
+    // Columns gone since the pointer last moved take no press.
+    if (!columnsShown() || _selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size())
         return false;
 
     ActionSlot &slot = _actionSlots[_selectedActionSlot];
 
-    float frameX, frameY;
-    getActionScreenCoords(_selectedActionSlot, frameX, frameY);
-
-    float scale = layoutScale();
-    if (event.x < frameX || event.y < frameY ||
-        event.x >= frameX + kActionWidth * scale ||
-        event.y >= frameY + kActionHeight * scale)
+    if (!rectContains(getColumnScreenRect(_columns[_selectedActionSlot].frame), event.x, event.y))
         return false;
 
+    // A press on the frame between the arrows and the icon does nothing.
+    const ActionBand band = getColumnBand(_selectedActionSlot, event.x, event.y);
+    if (band == ActionBand::None) {
+        return true;
+    }
     // The arrows and the entries end the choice of a party member to use an
     // item on.
     _game.cancelPartyItemTarget();
-    float actionY = event.y - frameY;
-    if (actionY < kActionArrowHeight * scale) {
+    if (band == ActionBand::Previous) {
         cycleActionSlot(slot, _selections[_selectionGroup][_selectedActionSlot], true, _feedback, _services);
         _game.requestAutoPause(AutoPauseReason::ActionMenu);
         _game.requestTutorialWindow(kActionMenuTutorial);
         return true;
     }
-    if (actionY >= (kActionArrowHeight + kActionWidth) * scale) {
+    if (band == ActionBand::Next) {
         cycleActionSlot(slot, _selections[_selectionGroup][_selectedActionSlot], false, _feedback, _services);
         _game.requestAutoPause(AutoPauseReason::ActionMenu);
         _game.requestTutorialWindow(kActionMenuTutorial);
@@ -284,7 +351,7 @@ bool SelectionOverlay::handleMouseButtonDown(const input::MouseButtonEvent &even
 }
 
 bool SelectionOverlay::handleMouseWheel(const input::MouseWheelEvent &event) {
-    if (_selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size())
+    if (!columnsShown() || _selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size())
         return false;
 
     ActionSlot &slot = _actionSlots[_selectedActionSlot];
@@ -438,6 +505,12 @@ void SelectionOverlay::update(float dt) {
             }
         }
     }
+
+    // Columns no longer shown drop the pointer's hover, so that the menu
+    // stops holding its place and no column shows as hovered.
+    if (!columnsShown()) {
+        clearHover();
+    }
 }
 
 void SelectionOverlay::render(bool leaderDown) {
@@ -459,21 +532,15 @@ void SelectionOverlay::render(bool leaderDown) {
 }
 
 void SelectionOverlay::renderReticle(Texture &texture, const glm::vec3 &screenCoords, float width, float height, float alpha) {
-    _services.graphics.context.bindTexture(texture);
-
     const GraphicsOptions &opts = _game.options().graphics;
 
     glm::mat4 transform(1.0f);
     transform = glm::translate(transform, glm::vec3((opts.width * screenCoords.x) - width / 2, (opts.height * (1.0f - screenCoords.y)) - height / 2, 0.0f));
     transform = glm::scale(transform, glm::vec3(width, height, 1.0f));
 
-    _services.graphics.uniforms.setLocals([transform, alpha](auto &locals) {
-        locals.reset();
-        locals.model = transform;
-        locals.color.a = alpha;
-    });
-    _services.graphics.context.useProgram(_services.graphics.shaderRegistry.get(ShaderProgramId::mvpIcon));
-    _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
+    // The reticle is drawn in the blending its texture's TXI asks for, as
+    // the action menu's frames and arrows are.
+    drawImageQuad(_services.graphics, texture, transform, glm::vec4(1.0f, 1.0f, 1.0f, alpha), ShaderProgramId::mvpIcon);
 }
 
 // A creature's action menu stands on a point above its feet, which its
@@ -538,7 +605,7 @@ void SelectionOverlay::renderTitleBar() {
     float reticleHeight = _reticleHeight * scale;
     float offsetToReticle = kOffsetToReticle * scale;
     float healthBarHeight = kHealthBarHeight * titleScale;
-    float actionHeight = kActionHeight * scale;
+    float actionHeight = _columnsSize.y * scale;
     float actionMargin = kActionBarMargin * scale;
     {
         float x = opts.width * _menuScreenCoords.x - barWidth / 2;
@@ -582,7 +649,7 @@ void SelectionOverlay::renderHealthBar() {
     float w = glm::clamp(_selectedObject->currentHitPoints() / static_cast<float>(_selectedObject->maxHitPoints()), 0.0f, 1.0f) * barWidth;
 
     if (_hasActions) {
-        y -= (kActionHeight + 2 * kActionBarMargin) * scale;
+        y -= (_columnsSize.y + 2 * kActionBarMargin) * scale;
     }
     glm::mat4 transform(1.0f);
     transform = glm::translate(transform, glm::vec3(x, y, 0.0f));
@@ -617,22 +684,12 @@ void SelectionOverlay::renderActionFrame(int index) {
     } else {
         frameTexture = _friendlyScroll;
     }
-    _services.graphics.context.bindTexture(*frameTexture);
-
-    float frameX, frameY;
-    getActionScreenCoords(index, frameX, frameY);
-    float scale = layoutScale();
-
+    const glm::vec4 rect = getColumnScreenRect(_columns[index].frame);
     glm::mat4 transform(1.0f);
-    transform = glm::translate(transform, glm::vec3(frameX, frameY, 0.0f));
-    transform = glm::scale(transform, glm::vec3(kActionWidth * scale, kActionHeight * scale, 1.0f));
+    transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
+    transform = glm::scale(transform, glm::vec3(rect.z, rect.w, 1.0f));
 
-    _services.graphics.uniforms.setLocals([this, transform](auto &locals) {
-        locals.reset();
-        locals.model = std::move(transform);
-    });
-    _services.graphics.context.useProgram(_services.graphics.shaderRegistry.get(ShaderProgramId::mvpTexture));
-    _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
+    drawImageQuad(_services.graphics, *frameTexture, transform, glm::vec4(1.0f), ShaderProgramId::mvpTexture);
 }
 
 void SelectionOverlay::renderActionArrows(int index) {
@@ -647,41 +704,28 @@ void SelectionOverlay::renderActionArrow(int index, bool previous) {
     bool hilighted = index == _selectedActionSlot &&
                      _hilightedActionBand == (previous ? ActionBand::Previous : ActionBand::Next);
     auto texture = hilighted ? _hilightedActionArrow : _actionArrow;
-    _services.graphics.context.bindTexture(*texture);
 
-    float frameX, frameY;
-    getActionScreenCoords(index, frameX, frameY);
-    float scale = layoutScale();
-
+    const glm::vec4 rect = getColumnScreenRect(previous ? _columns[index].previous : _columns[index].next);
     glm::mat4 transform(1.0f);
-    transform = glm::translate(
-        transform,
-        glm::vec3(frameX, previous ? frameY : frameY + (kActionArrowHeight + kActionWidth) * scale, 0.0f));
-    transform = glm::scale(transform, glm::vec3(kActionWidth * scale, kActionArrowHeight * scale, 1.0f));
+    transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
+    transform = glm::scale(transform, glm::vec3(rect.z, rect.w, 1.0f));
 
-    _services.graphics.uniforms.setLocals([transform, previous](auto &locals) {
-        locals.reset();
-        locals.model = transform;
-        if (!previous) {
-            locals.uv = glm::mat3x4(
-                glm::vec4(-1.0f, 0.0f, 0.0f, 0.0f),
-                glm::vec4(0.0f, -1.0f, 0.0f, 0.0f),
-                glm::vec4(1.0f, 1.0f, 0.0f, 0.0f));
-        }
-    });
-    _services.graphics.context.useProgram(_services.graphics.shaderRegistry.get(ShaderProgramId::mvpIcon));
-    _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
+    // The arrow to the next entry is the previous one's art turned over.
+    const glm::mat3x4 uv = previous ? glm::mat3x4(1.0f)
+                                    : glm::mat3x4(
+                                          glm::vec4(-1.0f, 0.0f, 0.0f, 0.0f),
+                                          glm::vec4(0.0f, -1.0f, 0.0f, 0.0f),
+                                          glm::vec4(1.0f, 1.0f, 0.0f, 0.0f));
+    drawImageQuad(_services.graphics, *texture, transform, glm::vec4(1.0f), ShaderProgramId::mvpIcon, uv);
 }
 
 bool SelectionOverlay::getActionScreenCoords(int index, float &x, float &y) const {
     if (!_selectedObject)
         return false;
 
-    const GraphicsOptions &opts = _game.options().graphics;
-    float scale = layoutScale();
-    x = opts.width * _menuScreenCoords.x + ((static_cast<float>(index - 1) - 0.5f) * kActionWidth + (index - 1) * kActionBarMargin) * scale;
-    y = opts.height * (1.0f - _menuScreenCoords.y) - (_reticleHeight / 2.0f + kActionHeight + kOffsetToReticle + kActionBarMargin) * scale;
-
+    const glm::vec4 rect = getColumnScreenRect(_columns[index].frame);
+    x = rect.x;
+    y = rect.y;
     return true;
 }
 
@@ -692,16 +736,12 @@ void SelectionOverlay::renderActionIcon(int index, bool leaderDown) {
 
     const ContextAction &action = slot.actions[slot.indexSelected];
 
-    float frameX, frameY;
-    getActionScreenCoords(index, frameX, frameY);
-
-    const GraphicsOptions &opts = _game.options().graphics;
-    float scale = layoutScale();
-    float y = opts.height * (1.0f - _menuScreenCoords.y) - ((_reticleHeight + kActionHeight + kActionWidth) / 2.0f + kOffsetToReticle + kActionBarMargin) * scale;
-
+    // The icon fills the column's icon control, where and as large as the
+    // layout has it.
+    const glm::vec4 rect = getColumnScreenRect(_columns[index].icon);
     glm::mat4 transform(1.0f);
-    transform = glm::translate(transform, glm::vec3(frameX, y, 0.0f));
-    transform = glm::scale(transform, glm::vec3(kActionWidth * scale, kActionWidth * scale, 1.0f));
+    transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
+    transform = glm::scale(transform, glm::vec3(rect.z, rect.w, 1.0f));
 
     // While the leader is down every entry greys, as on the action bar.
     renderContextActionIcon(action, transform, action.availability.available() && !leaderDown, _services);

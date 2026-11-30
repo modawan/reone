@@ -18,6 +18,7 @@
 #include "reone/scene/render/pass/pbr.h"
 
 #include "reone/graphics/context.h"
+#include "reone/graphics/imagequad.h"
 #include "reone/graphics/material.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/meshregistry.h"
@@ -354,26 +355,9 @@ void PBRRenderPass::drawImage(Texture &texture,
                               glm::mat3x4 uv,
                               ImageAlphaMode alphaMode,
                               int frame) {
-    _uniforms.setLocals([&position, &color, &uv, &scale, frame](auto &locals) {
-        locals.reset();
-        locals.model = glm::translate(glm::vec3(position.x, position.y, 0.0f));
-        locals.model *= glm::scale(glm::vec3(scale.x, scale.y, 1.0f));
-        locals.uv = std::move(uv);
-        locals.color = std::move(color);
-        locals.mainTexFrame = frame;
-    });
-    // A texture of frames is drawn one frame at a time.
-    if (texture.is2DArray()) {
-        _context.useProgram(_shaderRegistry.get(ShaderProgramId::mvpTextureArray));
-        _context.bindTexture(texture, TextureUnits::mainTexArray);
-    } else {
-        const char *programId = alphaMode == ImageAlphaMode::Sharpen
-                                    ? ShaderProgramId::mvpIcon
-                                    : ShaderProgramId::mvpTexture;
-        _context.useProgram(_shaderRegistry.get(programId));
-        _context.bindTexture(texture, TextureUnits::mainTex);
-    }
-    _meshRegistry.get(MeshName::quad).draw(_statistic);
+    const glm::mat4 transform = glm::translate(glm::vec3(position.x, position.y, 0.0f)) * glm::scale(glm::vec3(scale.x, scale.y, 1.0f));
+    const char *program = alphaMode == ImageAlphaMode::Sharpen ? ShaderProgramId::mvpIcon : ShaderProgramId::mvpTexture;
+    drawImageQuad(_context, _uniforms, _shaderRegistry, _meshRegistry, _statistic, texture, transform, color, program, uv, frame);
 }
 
 void PBRRenderPass::drawQuad(const glm::ivec2 &position, const glm::ivec2 &scale, glm::vec4 color) {

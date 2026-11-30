@@ -47,11 +47,27 @@ public:
         Game &game,
         ServicesView &services);
 
+    /** The target menu's columns. */
+    static constexpr int kNumActionSlots = 3;
+
+    /** A target menu column's controls in the HUD's layout. */
+    struct ColumnControls {
+        /** The column's frame (BTN_TARGETn). */
+        std::shared_ptr<gui::Control> frame;
+        /** The arrow to the previous entry (BTN_TARGETUPn). */
+        std::shared_ptr<gui::Control> previous;
+        /** The arrow to the next entry (BTN_TARGETDOWNn). */
+        std::shared_ptr<gui::Control> next;
+        /** The entry's icon (LBL_TARGETn). */
+        std::shared_ptr<gui::Control> icon;
+    };
+
     /**
      * \p arrowMargin is the HUD control whose edges bound where the hover
-     * reticle may show.
+     * reticle may show. The target menu's columns stand as \p columns do in
+     * the HUD's layout; without all of them, as 35-unit frames 3 apart.
      */
-    void init(std::shared_ptr<gui::Control> arrowMargin);
+    void init(std::shared_ptr<gui::Control> arrowMargin, const std::array<ColumnControls, kNumActionSlots> &columns = {});
 
     bool handle(const input::Event &event);
     /** Drop the pointer's hover of a target menu column, as when it moves off the menu. */
@@ -61,9 +77,6 @@ public:
     void render(bool leaderDown);
 
 private:
-    /** The target menu's columns. */
-    static constexpr int kNumActionSlots = 3;
-
     enum class ActionBand {
         None,
         Previous,
@@ -78,6 +91,14 @@ private:
         DoorOrContainer,
         Mine,
         None
+    };
+
+    /** A column's parts in layout units, from the columns' top left: left, top, width, height. */
+    struct ColumnLayout {
+        glm::ivec4 frame {0};
+        glm::ivec4 previous {0};
+        glm::ivec4 next {0};
+        glm::ivec4 icon {0};
     };
 
     Game &_game;
@@ -95,6 +116,9 @@ private:
     std::shared_ptr<graphics::Texture> _hilightedActionArrow;
     /** The HUD control whose edges bound where the hover reticle shows. */
     std::shared_ptr<gui::Control> _arrowMargin;
+    std::array<ColumnLayout, kNumActionSlots> _columns;
+    /** The columns' width and height in layout units. */
+    glm::ivec2 _columnsSize {0};
     std::shared_ptr<Object> _hilightedObject;
     std::shared_ptr<Object> _selectedObject;
     std::vector<ActionSlot> _actionSlots;
@@ -147,6 +171,14 @@ private:
     void renderActionArrows(int index);
     void renderActionArrow(int index, bool previous);
     void renderActionIcon(int index, bool leaderDown);
+
+    void layOutColumns(const std::array<ColumnControls, kNumActionSlots> &columns);
+    /** Where a part of a column stands on screen: left, top, width, height. */
+    glm::vec4 getColumnScreenRect(const glm::ivec4 &part) const;
+    /** The part of column \p index under the point, None between its parts. */
+    ActionBand getColumnBand(int index, float x, float y) const;
+    /** Whether the target menu's columns are shown, and so take the pointer. */
+    bool columnsShown() const;
 
     bool getActionScreenCoords(int index, float &x, float &y) const;
     float layoutScale() const;

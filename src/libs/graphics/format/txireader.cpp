@@ -167,15 +167,16 @@ void TxiReader::processCoordLine(const std::vector<std::string> &tokens) {
 }
 
 Texture::Blending TxiReader::parseBlending(const std::string &s) const {
-    auto lc = boost::to_lower_copy(s);
-    if (lc == "default") {
-        return Texture::Blending::Default;
-    } else if (lc == "additive") {
+    // The blendings are named in lower case; a name in any other case is not
+    // one.
+    if (s == "additive") {
         return Texture::Blending::Additive;
-    } else if (lc == "punchthrough") {
+    } else if (s == "punchthrough") {
         return Texture::Blending::PunchThrough;
+    } else if (s == "default") {
+        return Texture::Blending::Default;
     } else {
-        warn("TXI: unsupported blending: " + lc);
+        warn("TXI: unsupported blending: " + s);
         return Texture::Blending::None;
     }
 }

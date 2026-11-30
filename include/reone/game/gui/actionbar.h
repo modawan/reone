@@ -62,7 +62,7 @@ public:
     void update(float dt);
     /** \p tag names the action button or a scroll arrow of one of the bar's slots, which sound for themselves. */
     bool ownsActionControl(const std::string &tag) const;
-    void render(float layoutScale);
+    void render();
     /** Take the rejection message off the bar's description. */
     void clearRejection() { _feedback.clearRejection(); }
 

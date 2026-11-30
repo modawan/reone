@@ -56,6 +56,7 @@ struct UniformsFeatureFlags {
     static constexpr int shell = 1 << 15;
     static constexpr int forceglow = 1 << 16;
     static constexpr int maintexarray = 1 << 17;
+    static constexpr int punchthrough = 1 << 18;
 };
 
 struct alignas(16) GlobalUniformsLight {
