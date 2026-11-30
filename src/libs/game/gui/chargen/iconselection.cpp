@@ -81,8 +81,10 @@ std::shared_ptr<IconChain> addIconSelectionChain(
         // Restretch the bar to the grid panel's plain GUI scale, then slim
         // its width to the shared density unit: the grid cells stay at full
         // scale, but a full-width bar reads heavier than every other bar
-        // once lists and prose draw at their reduced scales.
+        // once lists and prose draw at their reduced scales. Its frame and
+        // arrows slim with it, leaving the thumb its room.
         scrollBar->stretch(layoutScale, layoutScale);
+        scrollBar->setPresentationScale(layoutScale * gui.listScale(), layoutScale);
         auto scrollBarExtent = scrollBar->extent();
         scrollBarExtent.width = scalePixels(
             scrollBar->authoredExtent().width, layoutScale * gui.listScale());
@@ -97,10 +99,15 @@ std::shared_ptr<IconChain> addIconSelectionChain(
     int cellSize = scalePixels(kIconCellSize, layoutScale);
     chain->setCellSize(cellSize);
     auto &listExtent = sourceList.extent();
-    auto &protoExtent = sourceList.protoItem().extent();
-    int contentInsetY = protoExtent.top - listExtent.top;
+    // The cells keep to the place the layout gives the prototype, which the
+    // list's own rows no longer take.
+    const auto &authoredList = sourceList.authoredExtent();
+    const auto &authoredProto = sourceList.protoItem().authoredExtent();
+    int protoLeft = static_cast<int>(authoredProto.left * layoutScale) - static_cast<int>(authoredList.left * layoutScale);
+    int protoWidth = static_cast<int>(authoredProto.width * layoutScale);
+    int contentInsetY = static_cast<int>(authoredProto.top * layoutScale) - static_cast<int>(authoredList.top * layoutScale);
     int originY = contentInsetY;
-    int rowStep = protoExtent.height;
+    int rowStep = sourceList.protoItem().extent().height;
     if (!game.isTSL()) {
         int contentHeight = listExtent.height - 2 * contentInsetY;
         int remainingHeight = contentHeight - kK1VisibleRows * cellSize;
@@ -121,8 +128,8 @@ std::shared_ptr<IconChain> addIconSelectionChain(
         }
         chain->setRowOffsets(std::move(rowOffsets));
     }
-    int cellOriginX = protoExtent.left - listExtent.left;
-    int cellRangeX = protoExtent.width - cellSize;
+    int cellOriginX = protoLeft;
+    int cellRangeX = protoWidth - cellSize;
     if (!game.isTSL() && scrollBar) {
         // K1 authors the proto row beneath the scroll bar. Keep the square
         // cells and their icons intact, but distribute the columns only over

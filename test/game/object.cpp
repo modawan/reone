@@ -2677,13 +2677,17 @@ TEST(GUIListScale, should_change_row_density_without_changing_the_list_viewport)
 
     EXPECT_EQ(listBox.extent().width, 200);
     EXPECT_EQ(listBox.extent().height, 240);
-    EXPECT_EQ(listBox.protoItem().extent().width, 160);
+    // The rows are laid out inside the list, the padding in from its left
+    // and top, whatever place the prototype is authored at.
+    EXPECT_EQ(listBox.protoItem().extent().left, 44);
+    EXPECT_EQ(listBox.protoItem().extent().top, 64);
+    EXPECT_EQ(listBox.protoItem().extent().width, 192);
     EXPECT_EQ(listBox.protoItem().extent().height, 20);
     // The 50% row density changes row art and pitch, but text follows the
     // regular GUI layout scale and its own text setting.
     EXPECT_FLOAT_EQ(listBox.protoItem().scale(), 1.5f);
     EXPECT_EQ(listBox.protoItem().border().dimension, 2);
-    listBox.handleMouseMotion(listBox.protoItem().extent().left, 110);
+    listBox.handleMouseMotion(listBox.protoItem().extent().left, 170);
     EXPECT_EQ(listBox.selectedItemIndex(), 4);
 }
 
