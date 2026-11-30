@@ -131,7 +131,7 @@ struct DrawContext {
         billboard(s.meshRegistry.get(MeshName::billboard)),
         aabb(s.meshRegistry.get(MeshName::aabb)),
         font(res.fonts.get("fnt_console")),
-        point(res.textures.get("whitetarget")) {}
+        point(res.textures.get("whitetarget", TextureUsage::Sprite)) {}
 
     ShaderProgram &mvpColor;
     ShaderProgram &aabbColor;

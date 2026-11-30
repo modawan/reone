@@ -45,6 +45,16 @@ public:
         return resource;
     }
 
+    /// Record which source would answer id, without reading the resource.
+    std::optional<ResourceSourceRef> locate(IResources &resources, const ResourceId &id) {
+        auto source = resources.locate(id);
+        _reads.push_back(Read {&resources, id, source});
+        if (Logger::instance.isEnabled(LogChannel::Resources, LogSeverity::Debug)) {
+            debug("Located " + id.string() + ": " + (source ? describe(*source) : std::string("not found")), LogChannel::Resources);
+        }
+        return source;
+    }
+
     /// Take on the lookups of a value this one is built from.
     void add(const ResourceReads &other) {
         _reads.insert(_reads.end(), other._reads.begin(), other._reads.end());

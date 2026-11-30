@@ -25,6 +25,9 @@ namespace graphics {
 
 void convertGridTextureToArray(Texture &texture, int numX, int numY);
 
+/** Makes a texture of frames one image, its first frame. */
+void keepFirstFrame(Texture &texture);
+
 /**
  * Unpacks the DXT1 or DXT5 \p layer of a \p width by \p height image into
  * RGB8 or RGBA8 pixels, the format of which it stores in \p dstFormat.

@@ -122,6 +122,23 @@ void Texture::init() {
     refresh();
 
     _inited = true;
+    for (auto &frame : _cubeFrames) {
+        frame->init();
+    }
+}
+
+void Texture::setAnisotropy(float anisotropy) {
+    _properties.anisotropy = anisotropy;
+    for (auto &frame : _cubeFrames) {
+        frame->setAnisotropy(anisotropy);
+    }
+}
+
+Texture &Texture::cubeFrame(int index) {
+    if (index <= 0 || index > static_cast<int>(_cubeFrames.size())) {
+        return *this;
+    }
+    return *_cubeFrames[index - 1];
 }
 
 void Texture::deinit() {

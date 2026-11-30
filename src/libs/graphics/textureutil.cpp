@@ -17,6 +17,10 @@
 
 #include "reone/graphics/textureutil.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
 #include "reone/graphics/dxtutil.h"
 #include "reone/system/checkutil.h"
 
@@ -78,6 +82,10 @@ static int getBytesPerPixel(PixelFormat format) {
 
 void convertGridTextureToArray(Texture &texture, int numX, int numY) {
     checkEqual("layers size", static_cast<int>(texture.layers().size()), 1);
+    // Frames under a pixel across or down leave the texture one image.
+    if (numX < 1 || numY < 1 || texture.width() / numX < 1 || texture.height() / numY < 1) {
+        return;
+    }
     if (isCompressed(texture.pixelFormat())) {
         PixelFormat newFormat;
         decompressLayer(
@@ -116,13 +124,32 @@ void convertGridTextureToArray(Texture &texture, int numX, int numY) {
         std::move(frameLayers));
 }
 
+void keepFirstFrame(Texture &texture) {
+    if (!texture.is2DArray() || texture.layers().empty()) {
+        return;
+    }
+    std::vector<Texture::Layer> first {texture.layers().front()};
+    texture.setType(TextureType::TwoDim);
+    texture.setPixels(texture.width(), texture.height(), texture.pixelFormat(), std::move(first));
+}
+
 int getCycleFrame(const Texture &texture, double time) {
     const Texture::Features &features = texture.features();
     if (features.procedureType != Texture::ProcedureType::Cycle) {
         return 0;
     }
-    const int frameCount = features.numX * features.numY;
-    if (frameCount <= 0 || !(features.fps > 0.0f) || !(time >= 0.0)) {
+    // The frames are the layers of an array, or a cube map's frames; a
+    // texture left one image shows only it.
+    int64_t framesHeld = 0;
+    if (texture.is2DArray()) {
+        framesHeld = static_cast<int64_t>(texture.layers().size());
+    } else if (texture.isCubeMap()) {
+        framesHeld = texture.numCubeFrames();
+    } else {
+        return 0;
+    }
+    const int frameCount = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(features.numX) * features.numY, framesHeld));
+    if (frameCount <= 0 || !(features.fps > 0.0f) || !std::isfinite(features.fps) || !(time >= 0.0) || !std::isfinite(time)) {
         return 0;
     }
     return static_cast<int>(std::fmod(time * features.fps, static_cast<double>(frameCount)));

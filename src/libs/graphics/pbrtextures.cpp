@@ -149,7 +149,16 @@ void PBRTextures::initPrefilteredEnvMapArray() {
 void PBRTextures::refreshEnvMapDerived(const EnvMapDerivedRequest &request) {
     refreshIrradianceMap(request, _envMapDerivedLayer);
     refreshPrefilteredEnvMap(request, _envMapDerivedLayer);
-    _envMapToDerivedLayer.insert({request.texture.name(), _envMapDerivedLayer});
+    // A layer used again no longer holds the map it held before, which is
+    // worked out again when next drawn.
+    for (auto it = _envMapToDerivedLayer.begin(); it != _envMapToDerivedLayer.end();) {
+        if (it->second == _envMapDerivedLayer) {
+            it = _envMapToDerivedLayer.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    _envMapToDerivedLayer[request.texture.name()] = _envMapDerivedLayer;
     if (++_envMapDerivedLayer == kMaxEnvMapDerivedLayers) {
         _envMapDerivedLayer = 0;
     }

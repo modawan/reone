@@ -118,6 +118,13 @@ public:
         return _stream.length();
     }
 
+    /** The bytes after the position, none from a position past the end. */
+    inline size_t bytesLeft() const {
+        const size_t pos = position();
+        const size_t len = length();
+        return pos < len ? len - pos : 0;
+    }
+
     template <class T>
     T readAt(size_t offset, std::function<T()> read) {
         size_t pos = _stream.position();
