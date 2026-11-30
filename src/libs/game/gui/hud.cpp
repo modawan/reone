@@ -398,6 +398,7 @@ void HUD::onGUILoaded() {
     }
     _controls.LBL_JOURNAL->setVisible(false);
     _controls.LBL_HEALTHBG->setVisible(false);
+    _controls.PB_HEALTH->setVisible(false);
     _controls.LBL_ITEMRCVD->setVisible(false);
     _controls.LBL_ITEMLOST->setVisible(false);
     _controls.LBL_LIGHTSHIFT->setVisible(false);
@@ -1074,9 +1075,6 @@ void HUD::update(float dt) {
     if (_capturePresentation) {
         _controls.LBL_CHAR1->setVisible(true);
         _controls.LBL_BACK1->setVisible(true);
-        _controls.PB_HEALTH->setVisible(true);
-        _controls.PB_HEALTH->setMaxValue(100);
-        _controls.PB_HEALTH->setCurValue(65);
         _controls.PB_VIT1->setVisible(true);
         _controls.PB_VIT1->setMaxValue(100);
         _controls.PB_VIT1->setCurValue(65);
