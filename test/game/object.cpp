@@ -225,10 +225,11 @@ namespace reone::game {
 
 class ActionBarTestAccess {
 public:
-    static void addAttackAction(ActionBar &bar, const std::shared_ptr<gui::Button> &button) {
+    static void addAttackAction(ActionBar &bar, const std::shared_ptr<gui::Button> &button, const std::shared_ptr<gui::Button> &icon) {
         ActionBar::Slot slot;
         slot.slot.actions.emplace_back(ActionType::AttackObject);
         slot.button = button;
+        slot.action = icon;
         bar._slots.push_back(std::move(slot));
     }
 };
@@ -2687,7 +2688,7 @@ TEST(GUIListScale, should_change_row_density_without_changing_the_list_viewport)
     EXPECT_EQ(listBox.selectedItemIndex(), 4);
 }
 
-TEST(GUIExternalRendererGeometry, should_scale_action_icons_to_their_button_rect) {
+TEST(GUIExternalRendererGeometry, should_fit_action_icons_to_their_icon_control) {
     // The throwing uniform callback captures this test's stack. Do not leave it
     // on the shared engine for later loading/fade presentation to invoke.
     TestEngine engine;
@@ -2700,9 +2701,15 @@ TEST(GUIExternalRendererGeometry, should_scale_action_icons_to_their_button_rect
         engine.services().scene.graphs,
         engine.services().graphics,
         engine.services().resource);
-    button->setExtent({900, 360, 72, 72});
+    button->setExtent({900, 360, 72, 120});
+    auto iconControl = std::make_shared<gui::Button>(
+        *gui,
+        engine.services().scene.graphs,
+        engine.services().graphics,
+        engine.services().resource);
+    iconControl->setExtent({906, 390, 60, 60});
     ActionBar actionBar(game, engine.services());
-    ActionBarTestAccess::addAttackAction(actionBar, button);
+    ActionBarTestAccess::addAttackAction(actionBar, button, iconControl);
     auto icon = std::make_shared<graphics::Texture>("action", graphics::TextureType::TwoDim, graphics::Texture::Properties {});
     ON_CALL(engine.resourceModule().textures(), get(_, _)).WillByDefault(Return(icon));
 
@@ -2715,11 +2722,11 @@ TEST(GUIExternalRendererGeometry, should_scale_action_icons_to_their_button_rect
             throw std::runtime_error("captured action icon geometry");
         }));
 
-    EXPECT_THROW(actionBar.render(1.8f), std::runtime_error);
-    EXPECT_FLOAT_EQ(model[0][0], 46.8f);
-    EXPECT_FLOAT_EQ(model[1][1], 46.8f);
-    EXPECT_FLOAT_EQ(model[3][0], 912.6f);
-    EXPECT_FLOAT_EQ(model[3][1], 372.6f);
+    EXPECT_THROW(actionBar.render(), std::runtime_error);
+    EXPECT_FLOAT_EQ(model[0][0], 60.0f);
+    EXPECT_FLOAT_EQ(model[1][1], 60.0f);
+    EXPECT_FLOAT_EQ(model[3][0], 906.0f);
+    EXPECT_FLOAT_EQ(model[3][1], 390.0f);
 }
 
 TEST(CameraProjection, should_follow_a_resolution_change_after_all_camera_types_load) {

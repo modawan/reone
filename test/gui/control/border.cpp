@@ -56,7 +56,8 @@ TEST(ControlBorder, an_oversized_fill_only_border_fills_the_whole_control) {
     graphics.init();
     resources.init();
     scene.init();
-    EXPECT_CALL(graphics.context(), withBlendMode(_, _)).WillOnce(Invoke([](BlendMode, const std::function<void()> &block) { block(); }));
+    // The render pass draws each piece in its texture's blending.
+    EXPECT_CALL(graphics.context(), withBlendMode(_, _)).Times(0);
 
     auto fill = std::make_shared<Texture>("fill", TextureType::TwoDim, Texture::Properties {});
     fill->setPixels(4, 4, PixelFormat::RGBA8, Texture::Layer {std::make_shared<ByteBuffer>(64, 0)});

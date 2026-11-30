@@ -55,6 +55,7 @@ void reone::game::TestGameModule::showHUDTargetMenu(HUD &hud, std::shared_ptr<Ob
         slot.actions.emplace_back(ActionType::AttackObject);
         select._actionSlots.push_back(std::move(slot));
     }
+    select._hasActions = true;
 }
 
 glm::ivec2 reone::game::TestGameModule::hudTargetMenuColumn(const HUD &hud, int column) {

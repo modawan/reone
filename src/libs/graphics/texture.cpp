@@ -19,6 +19,7 @@
 
 #include "reone/graphics/pixelutil.h"
 #include "reone/graphics/textureutil.h"
+#include "reone/graphics/uniforms.h"
 #include "reone/system/exception/notimplemented.h"
 #include "reone/system/threadutil.h"
 
@@ -108,6 +109,10 @@ static uint32_t getFilterGL(Texture::Filtering filter) {
     default:
         return GL_LINEAR;
     }
+}
+
+int Texture::imageFeatureMask() const {
+    return _features.blending == Blending::PunchThrough ? UniformsFeatureFlags::punchthrough : 0;
 }
 
 void Texture::init() {

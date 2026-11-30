@@ -521,7 +521,11 @@ void HUD::onGUILoaded() {
     _controls.BTN_CHAR2->setOnClick([selectMember]() { selectMember(1); });
     _controls.BTN_CHAR3->setOnClick([selectMember]() { selectMember(2); });
 
-    _select.init(_controls.LBL_ARROW_MARGIN);
+    // The target menu's columns stand as the layout places them.
+    _select.init(_controls.LBL_ARROW_MARGIN,
+                 {SelectionOverlay::ColumnControls {_controls.BTN_TARGET0, _controls.BTN_TARGETUP0, _controls.BTN_TARGETDOWN0, _controls.LBL_TARGET0},
+                  SelectionOverlay::ColumnControls {_controls.BTN_TARGET1, _controls.BTN_TARGETUP1, _controls.BTN_TARGETDOWN1, _controls.LBL_TARGET1},
+                  SelectionOverlay::ColumnControls {_controls.BTN_TARGET2, _controls.BTN_TARGETUP2, _controls.BTN_TARGETDOWN2, _controls.LBL_TARGET2}});
 
     _barkBubble = std::make_unique<BarkBubble>(_game, _services);
     if (_game.isTSL()) {
@@ -1175,7 +1179,7 @@ void HUD::render() {
         _areaTransition->render();
     }
     _select.render(_actionBar.isLeaderDown());
-    _actionBar.render(_gui->scale());
+    _actionBar.render();
     _game.floatingText().render();
 }
 

@@ -43,7 +43,6 @@
 namespace reone {
 namespace game {
 
-static constexpr int kActionWidth = 26;
 /** The tutorial window that scrolling an action menu brings. */
 static constexpr int kActionMenuTutorial = 5;
 /** Each form announces its selection with its own message, in form order. */
@@ -632,24 +631,19 @@ void ActionBar::update(float dt) {
     }
 }
 
-void ActionBar::render(float layoutScale) {
+void ActionBar::render() {
     for (const Slot &slot : _slots) {
         const std::vector<ContextAction> &actions = slot.slot.actions;
         if (actions.empty()) {
             continue;
         }
 
-        gui::Control::Extent slotExtent = slot.button->extent();
-        // Icons are artwork in the button's layout space, not text.
-        float iconSize = kActionWidth * layoutScale;
-        int centerX, centerY;
-        slotExtent.getCenter(centerX, centerY);
-        float x = centerX - iconSize / 2;
-        float y = centerY - iconSize / 2;
-
+        // The icon fills the slot's icon control, where and as large as the
+        // layout has it.
+        const gui::Control::Extent &icon = slot.action->extent();
         glm::mat4 transform(1.0f);
-        transform = glm::translate(transform, glm::vec3(x, y, 0.0f));
-        transform = glm::scale(transform, glm::vec3(iconSize, iconSize, 1.0f));
+        transform = glm::translate(transform, glm::vec3(icon.left, icon.top, 0.0f));
+        transform = glm::scale(transform, glm::vec3(icon.width, icon.height, 1.0f));
         // Every slot is greyed while the leader is down.
         const ContextAction &action = actions[slot.slot.indexSelected];
         renderContextActionIcon(action, transform, action.availability.available() && !_leaderDown, _services);

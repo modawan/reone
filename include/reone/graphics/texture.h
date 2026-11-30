@@ -155,6 +155,19 @@ public:
     std::vector<Layer> &layers() { return _layers; }
     const std::vector<Layer> &layers() const { return _layers; }
     const Features &features() const { return _features; }
+    /**
+     * The blending an image of the texture is drawn with: additive when its
+     * TXI asks for it, normal otherwise.
+     */
+    BlendMode imageBlendMode() const {
+        return _features.blending == Blending::Additive ? BlendMode::Additive : BlendMode::Normal;
+    }
+    /**
+     * The shader features an image of the texture is drawn with: punching
+     * through when its TXI asks for it, so that it is opaque where its alpha
+     * is above the threshold and not drawn elsewhere.
+     */
+    int imageFeatureMask() const;
     PixelFormat pixelFormat() const { return _pixelFormat; }
 
     void setType(TextureType type) { _type = type; }
