@@ -217,11 +217,7 @@ public:
      */
     void setScrollOnly(bool scrollOnly);
     void setScrollBarEnabled(bool enabled);
-    /**
-     * Whether each row is as high as its text, and the rows are as wide as
-     * the list's room less its padding, the padding in from its left and top.
-     * Off unless set.
-     */
+    /** Whether each row is as high as its text. Off unless set. */
     void setProtoMatchContent(bool match);
     /**
      * Sets the rows' height as authored, in place of the prototype's: the
@@ -285,7 +281,12 @@ public:
 
     /** The area the rows occupy, inside the frame. Control-space. */
     Extent itemsViewport() const;
-    /** The rows' room: the area inside the border of the list less an enabled scroll bar on its side. */
+    /**
+     * The rows' room: the area inside the border of the list less an
+     * enabled scroll bar on its side, as wide as the bar or, while the bar
+     * keeps the width the list narrowed it to, as wide as it was at the
+     * list's layout scale.
+     */
     Extent getRowsArea() const;
     int visibleItemCount() const;
     /** Control-space rectangles of the rows shown, in order. */
@@ -307,7 +308,11 @@ public:
 
     Control &protoItem() const { return *_protoItem; }
     Control *protoItemOrNull() const { return _protoItem.get(); }
-    void shareProtoItem(const ListBox &list);
+    /**
+     * Takes \p list's prototype as this list's too. Each of the two places it
+     * in its own room as it draws.
+     */
+    void shareProtoItem(ListBox &list);
     Control &scrollBar() const { return *_scrollBar; }
     std::shared_ptr<Control> scrollBarOrNull() const { return _scrollBar; }
     int selectedItemIndex() const { return _selectedItemIndex; }
@@ -361,6 +366,20 @@ private:
     /** The rows' icons are drawn centred in their squares (setIconsCentred). */
     bool _iconsCentred {false};
     float _layoutScale {1.0f};
+    /** What each row shown takes of the room left below the rows (getRowSpread). */
+    float _rowSpread {0.0f};
+    /** The rows grow by their share of the room left (rowsGrow). */
+    bool _rowsGrow {true};
+    /** The prototype is another list's too (shareProtoItem). */
+    bool _protoShared {false};
+    /** The width the list narrowed its scroll bar to the row density (stretch); -1 while it has not. */
+    int _narrowedScrollBarWidth {-1};
+    /** The scroll bar's width at the list's layout scale, which the rows leave it while it is narrowed; 0 before a stretch. */
+    int _scrollBarRoom {0};
+    /** The scale the scroll bar's frame and arrows are drawn at at that width. */
+    float _scrollBarRoomScale {1.0f};
+    /** The width the scroll bar's frame and arrows were last fitted to (fitScrollBarFrame); -1 for none. */
+    int _fittedScrollBarWidth {-1};
     BackgroundRenderer _backgroundRenderer;
 
     // Event listeners
@@ -377,7 +396,35 @@ private:
     /** Picks the variant of the icon text's named font the GUI's font size picks (setIconTextFont). */
     void resolveIconTextFont();
     int getInnerHeight() const;
+    /** A row's height and the padding, at the rows' density, before the rows share the room left. */
     float getItemPitch(const Item &item) const;
+    /** The prototype's authored height and the padding, at the rows' density. */
+    float getProtoPitch() const;
+    /** How many rows of the prototype's height fit in the room, each its pitch (getProtoPitch). */
+    int getEqualRowsShown() const;
+    /** A row's pitch as the rows are laid out, its share of the room left included. */
+    float getRowPitch(const Item &item) const;
+    /**
+     * The share of the room left below the rows the list holds that each
+     * row takes, for rows of one height; none for rows as high as their text.
+     */
+    float getRowSpread() const;
+    /**
+     * Whether the rows grow by their share of the room left, rather than
+     * only being spaced by it, as rows with icons are.
+     */
+    bool rowsGrow() const;
+    /**
+     * A row of height \p height and its share of the room left
+     * (getRowSpread), for a row whose top is \p top: the part of the list
+     * the row takes.
+     */
+    int getRowShare(int height, float top) const;
+    /**
+     * A row's drawn height, for a row whose top is \p top: its share, or for
+     * a row with an icon (rowsGrow) only its own height.
+     */
+    int getRowHeight(const Item &item, float top) const;
     /** The height of the block of text the rows hold (see addTextLinesAsItems). */
     int getTextBlockHeight() const;
     /** The lines the rows of a block of text hold. */
@@ -395,11 +442,27 @@ private:
     void renderTextBlock(const glm::ivec2 &screenSize, const glm::ivec2 &offset, scene::IRenderPass &pass);
     /** Draws the scroll bar, when the list has one it shows; before the list's border and rows. */
     void renderScrollBar(const glm::ivec2 &screenSize, const glm::ivec2 &offset, scene::IRenderPass &pass);
+    /**
+     * Draws the scroll bar's frame and arrows at the scale of its width: the
+     * row density while the list keeps it narrowed, and for a width set
+     * since, that width's share of the width the layout gives it.
+     */
+    void fitScrollBarFrame();
     int getItemHeight(const Item &item) const;
     int getItemTextWidth() const;
-    /** The prototype takes a row's place: the padding in from the room's left and top, a row wide (getItemWidth). */
+    /**
+     * The prototype takes the first row's place: the padding in from the
+     * room's left and top, a row wide (getItemWidth).
+     */
     void matchProtoToRows();
-    /** The drawn row whose own extent holds the point, or -1. Control-space. */
+    /**
+     * The prototype's place for the list's first row: where it is, or for a
+     * prototype two lists share, the place matchProtoToRows gives it here.
+     */
+    Extent getFirstRowPlace() const;
+    /** The first row's place in the room, the prototype's height kept (matchProtoToRows). */
+    Extent getFirstRowPlaceInRoom() const;
+    /** The drawn row whose share of the list holds the point, or -1. Control-space. */
     int getDrawnItemIndex(int x, int y) const;
     /** The drawn row a press at the point acts on, a line of text excepted, or -1. Control-space. */
     int getPressableItemIndex(int x, int y) const;
