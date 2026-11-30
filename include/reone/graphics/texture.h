@@ -105,7 +105,8 @@ public:
         ProcedureType procedureType {ProcedureType::Invalid};
         int numX {1};
         int numY {1};
-        int fps {0};
+        /** Frames a second; a texture that cycles without one cycles at one. */
+        float fps {1.0f};
 
         // END Animation
     };
@@ -160,7 +161,21 @@ public:
     void setType(TextureType type) { _type = type; }
     void setFeatures(Features features) { _features = std::move(features); }
     void setPixelFormat(PixelFormat format) { _pixelFormat = format; }
-    void setAnisotropy(float anisotropy) { _properties.anisotropy = anisotropy; }
+    void setAnisotropy(float anisotropy);
+
+    // Cube map frames
+
+    /**
+     * Frame \p index of a cube map that cycles through frames, the first
+     * being this one; past its frames, this one.
+     */
+    Texture &cubeFrame(int index);
+    /** The frames a cube map cycles through, this one included. */
+    int numCubeFrames() const { return 1 + static_cast<int>(_cubeFrames.size()); }
+    /** Sets the frames after this one of a cube map that cycles through frames, each a cube map of its own. */
+    void setCubeFrames(std::vector<std::shared_ptr<Texture>> frames) { _cubeFrames = std::move(frames); }
+
+    // END Cube map frames
 
     // Pixels
 
@@ -189,6 +204,8 @@ private:
     PixelFormat _pixelFormat {PixelFormat::BGR8};
     std::vector<Layer> _layers; /**< either one for 2D textures, or six for cube maps */
     Features _features;
+    /** A cube map's frames after this one (setCubeFrames). */
+    std::vector<std::shared_ptr<Texture>> _cubeFrames;
 
     // OpenGL
 

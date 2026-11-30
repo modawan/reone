@@ -71,7 +71,7 @@ void LightSceneNode::renderLensFlare(IRenderPass &pass, const ModelNode::LensFla
     if (!camera) {
         return;
     }
-    auto texture = _resourceSvc.textures.get(flare.textureName);
+    auto texture = _resourceSvc.textures.get(flare.textureName, TextureUsage::Sprite);
     if (!texture) {
         return;
     }

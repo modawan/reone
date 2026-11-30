@@ -462,7 +462,7 @@ void Area::loadStealthXP(std::optional<uint32_t> max, std::optional<uint32_t> cu
 void Area::loadGrass(const resource::generated::ARE &are) {
     std::string texName(boost::to_lower_copy(are.Grass_TexName));
     if (!texName.empty()) {
-        _grass.texture = _services.resource.textures.get(texName, TextureUsage::MainTex);
+        _grass.texture = _services.resource.textures.get(texName, TextureUsage::Sprite);
     }
     _grass.density = are.Grass_Density;
     _grass.quadSize = are.Grass_QuadSize;

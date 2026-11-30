@@ -5277,17 +5277,17 @@ void Game::enableVideoEffect(int row) {
         _videoEffectType = row;
     }
     if (video.scanNoise) {
-        effect.scanNoise = _services.resource.textures.get("filmnoisetex", TextureUsage::MainTex);
+        effect.scanNoise = _services.resource.textures.get("filmnoisetex", TextureUsage::Sprite);
     }
     effect.forceSight = video.forceSight;
     if (video.clairvoyance || furyLevel > 0) {
-        effect.distortion = _services.resource.textures.get("distortiontex", TextureUsage::MainTex);
+        effect.distortion = _services.resource.textures.get("distortiontex", TextureUsage::Sprite);
     }
     if (video.clairvoyance) {
-        effect.clairvoyance = _services.resource.textures.get("fx_clair01", TextureUsage::MainTex);
+        effect.clairvoyance = _services.resource.textures.get("fx_clair01", TextureUsage::Sprite);
     }
     if (furyLevel > 0) {
-        effect.fury = _services.resource.textures.get("fx_fury0" + std::to_string(furyLevel), TextureUsage::MainTex);
+        effect.fury = _services.resource.textures.get("fx_fury0" + std::to_string(furyLevel), TextureUsage::Sprite);
     }
     if (video.saturation) {
         effect.saturation = true;

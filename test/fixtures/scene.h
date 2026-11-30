@@ -45,7 +45,7 @@ public:
     MOCK_METHOD(bool, isForceSightEnabled, (), (const override));
     MOCK_METHOD(void, clearForceSight, (), (override));
     MOCK_METHOD(float, forceSightPulse, (), (const override));
-    MOCK_METHOD(float, textureTime, (), (const override));
+    MOCK_METHOD(double, textureTime, (), (const override));
 
     MOCK_METHOD(void, addRoot, (std::shared_ptr<ModelSceneNode>), (override));
     MOCK_METHOD(void, addRoot, (std::shared_ptr<WalkmeshSceneNode>), (override));

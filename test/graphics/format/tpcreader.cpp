@@ -123,7 +123,8 @@ TEST(TpcReader, should_drop_a_mip_chain_longer_than_the_file) {
 TEST(TpcReader, should_keep_a_mip_chain_for_every_cube_face) {
     // given
     // An uncompressed grayscale 2x2 cube map: six faces, each a 2x2 base and
-    // its 1x1 level, the face index in every byte.
+    // its 1x1 level, the face index in every byte, and a TXI naming it a
+    // cube map.
     ByteBuffer bytes;
     MemoryOutputStream stream(bytes);
     BinaryWriter writer(stream);
@@ -132,6 +133,7 @@ TEST(TpcReader, should_keep_a_mip_chain_for_every_cube_face) {
         writer.write(4, static_cast<uint8_t>(face));
         writer.write(1, static_cast<uint8_t>(face));
     }
+    writer.writeString("cube 1\n");
 
     // when
     auto texture = readTpc(bytes);

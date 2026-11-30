@@ -426,7 +426,10 @@ void MeshSceneNode::render(IRenderPass &pass) {
     }
     if (_nodeTextures.envmap) {
         if (_nodeTextures.envmap->isCubeMap()) {
-            material.textures.insert({TextureUnits::envMapCube, *_nodeTextures.envmap});
+            // A cube map that cycles through frames shows the one the scene's
+            // texture clock is at.
+            auto &envmap = _nodeTextures.envmap->cubeFrame(getCycleFrame(*_nodeTextures.envmap, _sceneGraph.textureTime()));
+            material.textures.insert({TextureUnits::envMapCube, envmap});
         } else {
             material.textures.insert({TextureUnits::envMap, *_nodeTextures.envmap});
         }
