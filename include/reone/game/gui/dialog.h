@@ -17,6 +17,10 @@
 
 #pragma once
 
+#include <optional>
+#include <string>
+#include <utility>
+
 #include "reone/gui/control/label.h"
 #include "reone/gui/control/listbox.h"
 
@@ -51,6 +55,12 @@ public:
     /** The object is the current entry's speaker or listener. */
     bool isSpeakerOrListener(const Object &object) const;
 
+    /**
+     * The top panel starts afresh, at its own height for the screen and with
+     * no text, as when the screen is laid out again or a module loads.
+     */
+    void resetTopPanel();
+
 private:
     struct Participant {
         std::shared_ptr<graphics::Model> model;
@@ -76,7 +86,51 @@ private:
         std::shared_ptr<gui::ListBox> LB_REPLIES;
     };
 
+    /**
+     * A bar of the letterbox, sliding into place: the top bar grows down
+     * from the screen's top, the bottom bar rises from the screen's bottom.
+     */
+    struct LetterboxBar {
+        /** Where the slide starts: the top bar's height, the bottom bar's top. */
+        int from {0};
+        /** Where the slide stops. */
+        int target {0};
+        /** Where the bar is now. */
+        int position {0};
+        /** The bar is in place. */
+        bool done {true};
+        /** How wide the bar is: the screen's width when the bar was last set. */
+        int width {0};
+        /** Where the bottom bar ends: the screen's bottom when the bar was last set or moved. */
+        int bottom {0};
+        /** The part of a pixel the slide has moved past position, carried to the next update. */
+        float carry {0.0f};
+    };
+
     Controls _controls;
+
+    LetterboxBar _topBar;
+    LetterboxBar _bottomBar;
+    /** The letterbox has started sliding in for this conversation. */
+    bool _letterboxShown {false};
+    /**
+     * The current entry's message. The conversation's first waits for the
+     * bottom bar to be in place, which shows the current one again. Listing
+     * the replies hands it to the top panel and empties it.
+     */
+    std::string _message;
+    /** The text the top panel shows while it is up: that of the entry the replies answer. */
+    std::string _topText;
+    /** How far the panel has grown upward for the current entry's message. */
+    int _panelGrowth {0};
+    /** The replies' list's height: as authored and scaled (panelScale), and cut to whole line units once filled. */
+    int _replyListHeight {0};
+    /** The height of the top panel, which shows the entry's text over the replies. */
+    int _topPanelHeight {0};
+    /** The top panel's label, drawn over the top bar. */
+    std::shared_ptr<gui::Control> _topMessage;
+    /** The top panel is up: from the listing of the replies to the pick of one. */
+    bool _topPanelShown {false};
 
     RuntimeObjectRef<Object> _currentSpeaker;
     /** Orders participant names whatever their case, as the stunts and animations name them. */
@@ -117,10 +171,64 @@ private:
         _controls.LB_REPLIES = findControl<gui::ListBox>("LB_REPLIES");
     }
 
-    void addFrame(std::string tag, int top);
+    void addFrame(std::string tag);
+    /** Places the letterbox's bars where they are now. */
+    void placeFrames();
     void configureMessage();
     void configureReplies();
+    /**
+     * Adds the top panel's label, taken down and empty, at the top panel's own
+     * height. Within a module the height and the text carry from one
+     * conversation to the next until a later text or the screen changes them.
+     */
+    void loadTopMessage();
+    /** The top panel's label shows its text as the message's label does, on its bottom. */
+    void configureTopMessage();
+    /**
+     * Places the replies' list, its scroll bar and the message's label in
+     * the panel, and the top panel's label in the top panel.
+     */
     void repositionMessage();
+    /** The letterbox's bars start sliding in, each over half a second. */
+    void startLetterbox();
+    /**
+     * The bars slide on by \p dt seconds, at most half a second's worth; the
+     * bottom bar in place shows the current message again.
+     */
+    void slideLetterbox(float dt);
+    /**
+     * An entry after the conversation's first, and the listing of the
+     * replies, reset the panel: its place without growth, the bottom bar
+     * from its top, the message's label emptied.
+     */
+    void resetPanel();
+    /**
+     * Shows \p message in the panel's label. A message taller than the
+     * label grows the panel and the label upward by the excess, until the
+     * next entry, and the bottom bar reaches up to the panel.
+     */
+    void showMessage(const std::string &message);
+    /**
+     * Once the top bar is in place, shows \p text in the top panel and fits
+     * the panel to it: the text's height when it is higher than the panel's
+     * own (restingTopPanelHeight), else its own; the top bar reaches the gap
+     * below a panel holding text, and never ends above where the picture
+     * puts it. While the top bar slides, nothing changes.
+     */
+    void setTopPanelText(const std::string &text);
+    /**
+     * Shows the top panel with the text it holds (_topText) once the top bar
+     * is in place; until then it stays hidden.
+     */
+    void showTopPanel();
+    /**
+     * Cuts the rows' room inside the list's frame to whole one-line rows,
+     * places the panel's controls again, and then draws the replies' scroll
+     * bar only while the replies overflow the cut list.
+     */
+    void fitReplyList();
+    /** The top panel: inside the safe margins, above the top bar's bottom. */
+    gui::Control::Extent topPanel() const;
 
     void updateCamera();
     /** A cinematic conversation shows only a camera its area places; the dialog camera takes its place too. */
@@ -209,10 +317,45 @@ private:
 
     // Loading
 
+    /** The letterbox's bar height: half the screen's height less the picture's, and none below 0. */
     int bandHeight() const;
-    gui::Control::Extent bandExtent(int top) const;
-    /** The centred 4:3 rectangle within the bottom band that the replies occupy. */
-    gui::Control::Extent replySafeArea() const;
+    /** The height of the letterbox's picture, in whole pixels: 2.3333 times less than the screen's width. */
+    int letterboxPictureHeight() const;
+    /** The top panel's own height, holding no text: down to the gap above the top bar's bottom, and none below 0. */
+    int restingTopPanelHeight() const;
+    /**
+     * How much the panel and the replies' list are scaled: as the
+     * conversation's text is, and at least 1.
+     */
+    float panelScale() const;
+    /** The replies' panel's height before a long message grows it: 100 pixels, scaled (panelScale). */
+    int replyPanelHeight() const;
+    /** The message's label's height before a long message grows it: as authored, and as much more as the panel is. */
+    int messageLabelHeight() const;
+    /**
+     * Where the conversation's text runs across the screen, as its left edge
+     * and width: inside the safe margins, and on a screen wider than 16:9
+     * only as wide as on a 16:9 screen of the same height, centred.
+     */
+    std::pair<int, int> textColumn() const;
+    /**
+     * The top of the replies' panel before a long message grows it: a bar's
+     * height above the screen's bottom, where the picture ends, and at least
+     * the panel's height above it; the bottom bar starts there.
+     */
+    int replyPanelTop() const;
+    /**
+     * The replies' panel, across the text's column (textColumn),
+     * replyPanelHeight high, grown upward by a long message, from its top
+     * (replyPanelTop).
+     */
+    gui::Control::Extent replyPanel() const;
+    /** The conversation's text scale, which the panel (panelScale) and the replies' scroll bar's width take. */
+    float replyColumnScale() const;
+    /** The colour of the entry's text and of the replies. */
+    glm::vec3 replyColor() const;
+    /** The colour of the reply the pointer or the keys are on. */
+    glm::vec3 replyHilightColor() const;
     void loadFrames();
     void loadCurrentSpeaker();
 

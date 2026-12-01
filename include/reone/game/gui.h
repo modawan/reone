@@ -34,6 +34,14 @@ public:
     virtual bool wantsTextInput() const { return false; }
 
 protected:
+    /**
+     * The screen's safe margin, in screen pixels: panels that keep clear of
+     * the screen's edges stay this far in from its left and right sides, and
+     * from its top.
+     */
+    static constexpr int kSafeMarginX = 48;
+    static constexpr int kSafeMarginY = 36;
+
     Game &_game;
     ServicesView &_services;
 

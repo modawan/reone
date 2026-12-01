@@ -521,7 +521,7 @@ void ListBox::render(const glm::ivec2 &screenSize,
 }
 
 void ListBox::renderScrollBar(const glm::ivec2 &screenSize, const glm::ivec2 &offset, IRenderPass &pass) {
-    if (_scrollBar && _scrollBarEnabled) {
+    if (_scrollBar && _scrollBarEnabled && _scrollBarDrawn) {
         updateScrollBarState();
         _scrollBar->render(screenSize, offset, pass);
     }
@@ -842,6 +842,18 @@ void ListBox::scrollToBottom() {
 
     _itemOffset = static_cast<int>(offset);
     updateItemSlots();
+}
+
+void ListBox::placeScrollBar(int width) {
+    if (!_scrollBar) {
+        return;
+    }
+    const int barWidth {std::min(width, _extent.width)};
+    _scrollBar->setExtent({_leftScrollBar ? _extent.left : _extent.left + _extent.width - barWidth,
+                           _extent.top,
+                           barWidth,
+                           _extent.height});
+    updateItemsLayout();
 }
 
 void ListBox::setItemAuthoredHeight(int height) {

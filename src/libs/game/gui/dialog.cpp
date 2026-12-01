@@ -52,6 +52,7 @@ namespace game {
 
 static const char kControlTagTopFrame[] = "TOP";
 static const char kControlTagBottomFrame[] = "BOTTOM";
+static const char kControlTagTopMessage[] = "TOPMESSAGE";
 /** How far a participant of a conversation looks at the other of its pair. */
 static constexpr float kDialogLookDistance = 10.0f;
 /** A participant turning its body brings the other a degree inside its head arc. */
@@ -75,10 +76,21 @@ static constexpr int kTalkAnimationId = 10038;
 static constexpr int kTalkInjuredAnimationId = 10154;
 static constexpr int kListenInjuredAnimationId = 10155;
 
-// The conversation bands are viewport-relative, not authored plate art:
-// the subtitle sits in the top sixth and the reply list in the bottom sixth
-// of whatever viewport the game is running at.
-static constexpr int kBandDivisor = 6;
+// The letterbox frames a picture this many times as wide as it is high,
+// as wide as the screen.
+static constexpr float kLetterboxAspect = 2.333333f;
+// The conversation's text runs no wider than on a screen this many times as
+// wide as it is high, of the same height.
+static constexpr float kTextColumnAspect = 16.0f / 9.0f;
+// The replies' panel is this many pixels high for text drawn at its
+// authored size; it and its list grow as the text does.
+static constexpr int kReplyPanelHeight = 100;
+// The top panel ends this far above the top bar's bottom.
+static constexpr int kTopPanelGap = 5;
+// A letterbox bar slides into place over half a second, a step at most half
+// a second's worth.
+static constexpr float kLetterboxSlideRate = 2.0f;
+static constexpr float kMaxLetterboxStep = 0.5f;
 // Cut ordinals 1000-1327 play once and 1400-1727 loop. Each band names up to
 // 128 clips; an ordinal in those ranges that names no clip plays the model's
 // pause.
@@ -104,6 +116,25 @@ void DialogGUI::onGUILoaded() {
     configureMessage();
     configureReplies();
     loadFrames();
+    loadTopMessage();
+    // The message and the replies are placed for the screen's size, again
+    // whenever the GUI is laid out again.
+    _controls.LBL_MESSAGE->setOnLayoutRefreshed([this]() {
+        configureMessage();
+        configureReplies();
+        configureTopMessage();
+        // The top panel starts afresh for the new screen, showing its text
+        // again while it is up, and the listed replies are fitted to their
+        // list again. The letterbox's bars keep their places and sizes until
+        // next set.
+        resetTopPanel();
+        repositionMessage();
+        fitReplyList();
+        if (_topPanelShown) {
+            showTopPanel();
+        }
+        placeFrames();
+    });
 
     _controls.LB_REPLIES->setOnItemClick([this](const std::string &item) {
         int replyIdx = stoi(item);
@@ -115,68 +146,221 @@ void DialogGUI::selectReplyForCapture(int index) {
     _controls.LB_REPLIES->setSelectedItemIndex(index);
 }
 
+// On a screen too wide for the picture to leave a bar, as at 21:9 and
+// wider, there is none.
 int DialogGUI::bandHeight() const {
-    return _game.options().graphics.height / kBandDivisor;
+    const auto &graphics = _game.options().graphics;
+    return std::max(static_cast<int>(static_cast<float>(graphics.height - letterboxPictureHeight()) * 0.5f), 0);
 }
 
-Control::Extent DialogGUI::bandExtent(int top) const {
-    return {0, top, _game.options().graphics.width, bandHeight()};
+int DialogGUI::letterboxPictureHeight() const {
+    return static_cast<int>(static_cast<float>(_game.options().graphics.width) / kLetterboxAspect);
 }
 
-Control::Extent DialogGUI::replySafeArea() const {
-    int safeWidth = std::min(_game.options().graphics.width, _game.options().graphics.height * 4 / 3);
-    int safeLeft = (_game.options().graphics.width - safeWidth) / 2;
-    return {safeLeft, _game.options().graphics.height - bandHeight(), safeWidth, bandHeight()};
+// The panel and its list are scaled as the conversation's text is, so they
+// hold as many lines at any screen size as at the text's authored size.
+float DialogGUI::panelScale() const {
+    return std::max(replyColumnScale(), 1.0f);
+}
+
+int DialogGUI::replyPanelHeight() const {
+    return static_cast<int>(static_cast<float>(kReplyPanelHeight) * panelScale());
+}
+
+int DialogGUI::messageLabelHeight() const {
+    return _controls.LBL_MESSAGE->authoredExtent().height + replyPanelHeight() - kReplyPanelHeight;
+}
+
+// The text runs across the screen inside the safe margins, but on a screen
+// wider than 16:9 only as wide as on a 16:9 screen as high, centred.
+std::pair<int, int> DialogGUI::textColumn() const {
+    const auto &graphics = _game.options().graphics;
+    const int widest {static_cast<int>(static_cast<float>(graphics.height) * kTextColumnAspect)};
+    const int width {std::max(std::min(graphics.width, widest) - 2 * kSafeMarginX, 0)};
+    return {(graphics.width - width) / 2, width};
+}
+
+// The panel starts where the picture ends, a bar's height above the screen's
+// bottom, unless the bar is lower than the panel: then the bottom bar is
+// lifted to the panel's height over the picture's bottom, and the top bar
+// stays where the picture puts it.
+int DialogGUI::replyPanelTop() const {
+    const int screenHeight {_game.options().graphics.height};
+    return std::min(screenHeight - bandHeight(), screenHeight - replyPanelHeight());
+}
+
+// A long message grows the panel upward.
+Control::Extent DialogGUI::replyPanel() const {
+    const auto [left, width] = textColumn();
+    return {left, replyPanelTop() - _panelGrowth, width, replyPanelHeight() + _panelGrowth};
+}
+
+Control::Extent DialogGUI::topPanel() const {
+    const auto [left, width] = textColumn();
+    return {left, kSafeMarginY, width, _topPanelHeight};
 }
 
 void DialogGUI::loadFrames() {
-    addFrame(kControlTagTopFrame, 0);
-    addFrame(kControlTagBottomFrame, _game.options().graphics.height - bandHeight());
+    addFrame(kControlTagTopFrame);
+    addFrame(kControlTagBottomFrame);
+    placeFrames();
 }
 
-void DialogGUI::addFrame(std::string tag, int top) {
+void DialogGUI::addFrame(std::string tag) {
     auto frame = _gui->newControl(ControlType::Panel, tag);
-    frame->setExtent(bandExtent(top));
     frame->setBorderFill("blackfill");
 
     _gui->addControlToFront(std::move(frame), IGUI::ControlCoordinates::Screen);
 }
 
+void DialogGUI::placeFrames() {
+    // The top bar hangs from the screen's top; the bottom bar reaches from
+    // its top to its bottom.
+    _gui->findControl(kControlTagTopFrame)->setExtent({0, 0, _topBar.width, _topBar.position});
+    _gui->findControl(kControlTagBottomFrame)->setExtent({0, _bottomBar.position, _bottomBar.width, _bottomBar.bottom - _bottomBar.position});
+}
+
+void DialogGUI::loadTopMessage() {
+    _topMessage = std::shared_ptr<Control>(_gui->newControl(ControlType::Label, kControlTagTopMessage));
+    _topMessage->setVisible(false);
+    configureTopMessage();
+    resetTopPanel();
+    _gui->addControlToBack(_topMessage, IGUI::ControlCoordinates::Screen);
+}
+
+int DialogGUI::restingTopPanelHeight() const {
+    return std::max(bandHeight() - kTopPanelGap - kSafeMarginY, 0);
+}
+
+void DialogGUI::resetTopPanel() {
+    _topPanelHeight = restingTopPanelHeight();
+    // A panel not yet loaded has no message to clear.
+    if (_topMessage) {
+        _topMessage->setTextMessage("");
+    }
+}
+
+void DialogGUI::configureTopMessage() {
+    Control::Text text(_controls.LBL_MESSAGE->text());
+    text.text = _topMessage->text().text;
+    text.align = Control::TextAlign::CenterBottom;
+    _topMessage->setText(std::move(text));
+    _topMessage->setScale(_controls.LBL_MESSAGE->scale());
+}
+
+void DialogGUI::startLetterbox() {
+    const auto &graphics = _game.options().graphics;
+    _topBar = {0, bandHeight(), 0, false, graphics.width};
+    _bottomBar = {graphics.height, replyPanelTop(), graphics.height, false, graphics.width, graphics.height};
+    placeFrames();
+}
+
+void DialogGUI::slideLetterbox(float dt) {
+    const float step {std::min(dt, kMaxLetterboxStep)};
+    // The part of a pixel left over is carried to the next update, so the
+    // bars slide at the same pace at any frame rate.
+    auto slide = [step](LetterboxBar &bar) {
+        const float move = static_cast<float>(bar.target - bar.from) * kLetterboxSlideRate * step + bar.carry;
+        const int pixels = static_cast<int>(move);
+        bar.carry = move - static_cast<float>(pixels);
+        bar.position += pixels;
+    };
+    // A bar stops at its place, however long the step.
+    if (!_topBar.done) {
+        if (_topBar.position < _topBar.target) {
+            slide(_topBar);
+            _topBar.position = std::min(_topBar.position, _topBar.target);
+        } else {
+            _topBar.position = _topBar.target;
+            _topBar.done = true;
+            // Replies listed while the bar slid bring the top panel up now.
+            if (_topPanelShown) {
+                showTopPanel();
+            }
+        }
+    }
+    if (!_bottomBar.done) {
+        // The sliding bottom bar reaches down to the screen's bottom.
+        _bottomBar.bottom = _game.options().graphics.height;
+        if (_bottomBar.position > _bottomBar.target) {
+            slide(_bottomBar);
+            _bottomBar.position = std::max(_bottomBar.position, _bottomBar.target);
+        } else {
+            _bottomBar.position = _bottomBar.target;
+            _bottomBar.done = true;
+            showMessage(_message);
+        }
+    }
+    placeFrames();
+}
+
+void DialogGUI::resetPanel() {
+    const auto &graphics = _game.options().graphics;
+    _panelGrowth = 0;
+    _bottomBar.position = replyPanel().top;
+    _bottomBar.width = graphics.width;
+    _bottomBar.bottom = graphics.height;
+    _controls.LBL_MESSAGE->setTextMessage("");
+    repositionMessage();
+}
+
+void DialogGUI::showMessage(const std::string &message) {
+    // The label, as wide as the panel, is as high as authored until the
+    // message grows it.
+    _controls.LBL_MESSAGE->setTextMessage(message);
+    const int excess {_controls.LBL_MESSAGE->textBlockHeight(static_cast<int>(_controls.LBL_MESSAGE->textLines().size())) - messageLabelHeight()};
+    if (excess > 0) {
+        _panelGrowth = excess;
+    }
+    repositionMessage();
+    // The bottom bar reaches up to the panel: at once when in place, else at
+    // the end of its slide.
+    const int panelTop {replyPanel().top};
+    if (_bottomBar.done) {
+        const auto &graphics = _game.options().graphics;
+        _bottomBar.position = panelTop;
+        _bottomBar.target = panelTop;
+        _bottomBar.width = graphics.width;
+        _bottomBar.bottom = graphics.height;
+    } else if (panelTop < _bottomBar.target) {
+        _bottomBar.target = panelTop;
+    }
+}
+
+void DialogGUI::setTopPanelText(const std::string &text) {
+    if (!_topBar.done) {
+        return;
+    }
+    _topMessage->setTextMessage(text);
+    const int textHeight {_topMessage->textBlockHeight(static_cast<int>(_topMessage->textLines().size()))};
+    _topPanelHeight = std::max(textHeight, restingTopPanelHeight());
+    // The top bar reaches the gap below the panel holding text, and never
+    // ends above where the picture puts it.
+    const int panelBar {textHeight > 0 ? kSafeMarginY + _topPanelHeight + kTopPanelGap : 0};
+    _topBar.position = std::max(panelBar, bandHeight());
+    _topBar.target = _topBar.position;
+    _topBar.width = _game.options().graphics.width;
+    repositionMessage();
+}
+
 void DialogGUI::configureMessage() {
-    _controls.LBL_MESSAGE->setExtent(bandExtent(0));
-    _controls.LBL_MESSAGE->setTextColor(_baseColor);
+    // The message is placed for the screen, not laid out: its frame keeps
+    // its own size while its text follows the layout.
+    _controls.LBL_MESSAGE->setPresentationScale(1.0f, _gui->scale());
+    _controls.LBL_MESSAGE->setTextColor(replyColor());
 }
 
 void DialogGUI::configureReplies() {
-    // Reply prose is authored for a 4:3 dialogue safe area. Keep that area
-    // centred on wider displays, but preserve the original left alignment
-    // inside it so choices scan as a conventional vertical list.
-    // The list's root remains full-width so its authored child coordinates
-    // do not receive the safe-area offset twice. The row prototype below is
-    // positioned in the 4:3 rectangle itself.
-    _controls.LB_REPLIES->setExtent(bandExtent(_game.options().graphics.height - bandHeight()));
-    // The authored list reserves a scroll-bar column against its left edge,
-    // with the row prototype indented past it. Recreate that column at the
-    // safe area's left edge: the list is moved into the band by the extent
-    // override above, and no layout pass carries its scroll bar along, so
-    // without this the bar would render at its raw authored coordinates in
-    // the screen's top-left corner whenever the replies overflow the band.
-    // The bar and the row indent share the dialogue text scale, not the
-    // layout factor: the rows draw their prose at that scale, and the
-    // authored proportion is a bar as wide as a row is tall.
-    if (auto scrollBar = _controls.LB_REPLIES->scrollBarOrNull()) {
-        auto safeArea = replySafeArea();
-        scrollBar->setExtent({safeArea.left,
-                              safeArea.top,
-                              static_cast<int>(std::lround(scrollBar->authoredExtent().width * _controls.LBL_MESSAGE->scale())),
-                              safeArea.height});
-    }
+    // The list is as high as authored, scaled as the panel is.
+    _replyListHeight = static_cast<int>(static_cast<float>(_controls.LB_REPLIES->authoredExtent().height) * panelScale());
+    // The list is placed for the screen, as the message is.
+    _controls.LB_REPLIES->setPresentationScale(1.0f, _gui->scale());
     _controls.LB_REPLIES->setProtoMatchContent(true);
     _controls.LB_REPLIES->protoItem().setTextFont(_controls.LBL_MESSAGE->text().baseFont);
     _controls.LB_REPLIES->protoItem().setScale(_controls.LBL_MESSAGE->scale());
     _controls.LB_REPLIES->protoItem().setTextAlignment(Control::TextAlign::LeftCenter);
-    _controls.LB_REPLIES->protoItem().setHilightColor(_hilightColor);
-    _controls.LB_REPLIES->protoItem().setTextColor(_baseColor);
+    _controls.LB_REPLIES->protoItem().setHilightColor(replyHilightColor());
+    _controls.LB_REPLIES->protoItem().setTextColor(replyColor());
 }
 
 void DialogGUI::render() {
@@ -188,8 +372,23 @@ void DialogGUI::render() {
 }
 
 void DialogGUI::onStart() {
-    // The letterbox shows with the conversation, without a fade.
+    // The letterbox shows with the conversation, without a fade, and slides
+    // in again with the first entry, whose message waits for it; the panel
+    // takes its place. The top panel is down and holds no text, and keeps
+    // the height it last had in this module.
     resetEntryFade();
+    const auto &graphics = _game.options().graphics;
+    _letterboxShown = false;
+    _message.clear();
+    _topText.clear();
+    _panelGrowth = 0;
+    _topPanelShown = false;
+    _topMessage->setVisible(false);
+    _topBar = {0, 0, 0, true, graphics.width};
+    _bottomBar = {0, 0, graphics.height, true, graphics.width, graphics.height};
+    repositionMessage();
+    placeFrames();
+
     _currentSpeaker = owner();
     endSpeakerPair();
     _previousAnimations.clear();
@@ -263,6 +462,10 @@ void DialogGUI::onLoadEntry() {
     }
     updateCamera();
     repositionMessage();
+    if (!_letterboxShown) {
+        _letterboxShown = true;
+        startLetterbox();
+    }
 
     _controls.LB_REPLIES->setVisible(false);
 }
@@ -384,7 +587,7 @@ void DialogGUI::turnToward(Object &turner, const std::shared_ptr<Object> &other)
 // While the replies are listed the one who answers is the speaker and the
 // entry's speaker the listener; nothing is posed until a reply is chosen. The
 // first reply's shot takes the camera and sets the video effect. A sole reply
-// taken when the entry ends changes nothing.
+// taken when the entry ends, or an entry without replies, changes nothing.
 void DialogGUI::passTurnToReplySpeaker() {
     dropPairOrientationLocks();
     _previousPairListener = _pairListener;
@@ -861,20 +1064,20 @@ std::optional<DialogGUI::CutAnimation> DialogGUI::decodeCutAnimation(int ordinal
     return cut;
 }
 
+// The panel's controls keep their authored places in it, as wide as the
+// panel. The replies' scroll bar runs down the list's authored side.
 void DialogGUI::repositionMessage() {
-    Control::Text text(_controls.LBL_MESSAGE->text());
-    int top;
-
-    if (_entryEnded) {
-        text.align = Control::TextAlign::CenterBottom;
-        top = 0;
-    } else {
-        text.align = Control::TextAlign::CenterTop;
-        top = _controls.LB_REPLIES->extent().top;
+    const auto panel = replyPanel();
+    const auto &list = _controls.LB_REPLIES->authoredExtent();
+    _controls.LB_REPLIES->setExtent({panel.left + list.left, panel.top + list.top, panel.width, _replyListHeight});
+    if (auto scrollBar = _controls.LB_REPLIES->scrollBarOrNull()) {
+        _controls.LB_REPLIES->placeScrollBar(static_cast<int>(std::lround(scrollBar->authoredExtent().width * replyColumnScale())));
     }
 
-    _controls.LBL_MESSAGE->setText(std::move(text));
-    _controls.LBL_MESSAGE->setExtentTop(top);
+    const auto &label = _controls.LBL_MESSAGE->authoredExtent();
+    _controls.LBL_MESSAGE->setTextAlignment(Control::TextAlign::CenterTop);
+    _controls.LBL_MESSAGE->setExtent({panel.left + label.left, panel.top + label.top, panel.width, messageLabelHeight() + _panelGrowth});
+    _topMessage->setExtent(topPanel());
 }
 
 void DialogGUI::onFinish() {
@@ -927,20 +1130,50 @@ void DialogGUI::releaseStuntParticipants() {
 
 void DialogGUI::onEntryEnded() {
     _controls.LB_REPLIES->setVisible(true);
-    if (!autoPicksFirstReply()) {
+    // An entry without replies ends as one whose sole reply is taken at once.
+    const bool takenAtOnce {autoPicksFirstReply() || !firstReply()};
+    if (!takenAtOnce) {
         // Replies the player chooses from hold the keyboard, the first
         // selected as they are listed.
         _gui->setActiveControl(*_controls.LB_REPLIES);
         passTurnToReplySpeaker();
     }
-    repositionMessage();
+    // The listing of the replies resets the panel and empties the message,
+    // so the bottom bar coming into place later shows none. A reply taken
+    // at once leaves the top panel as it is. Listed replies bring the top
+    // panel up over them with the entry's text, once the top bar is in
+    // place.
+    resetPanel();
+    std::string text {std::move(_message)};
+    _message.clear();
+    if (takenAtOnce) {
+        showMessage(_message);
+        return;
+    }
+    _topText = std::move(text);
+    _topPanelShown = true;
+    showTopPanel();
 }
 
-// A chosen reply animates its participants and poses the answering pair,
-// except in an animated cutscene.
-// In an animated cutscene a chosen reply leaves the entry's participants
-// animated and waited for.
+void DialogGUI::showTopPanel() {
+    if (!_topBar.done) {
+        return;
+    }
+    setTopPanelText(_topText);
+    _topMessage->setVisible(true);
+}
+
+// A chosen reply takes the top panel down, emptied and at its own height
+// again. Outside an animated cutscene it animates its participants and poses
+// the answering pair; in one it leaves the entry's participants animated and
+// waited for.
 void DialogGUI::onReplyPicked(const Dialog::EntryReply &reply) {
+    if (_topPanelShown) {
+        _topText.clear();
+        setTopPanelText("");
+        _topPanelShown = false;
+        _topMessage->setVisible(false);
+    }
     if (_dialog->isAnimatedCutscene()) {
         return;
     }
@@ -986,13 +1219,25 @@ bool DialogGUI::isDialogAnimationPlaying() const {
 }
 
 // With subtitles off, the text shows only when no voice-over speaks the entry
-// alone, and never in an animated cutscene.
+// alone, and never in an animated cutscene. The replies of the entry are
+// listed when it ends; those of the entry before are gone.
 void DialogGUI::setMessage(std::string message) {
+    if (_letterboxShown) {
+        resetPanel();
+    }
     const bool shown = _game.feedbackOptions().subtitles || (!_dialog->isAnimatedCutscene() && !_currentEntry->voiceOverOnly);
-    _controls.LBL_MESSAGE->setTextMessage(shown ? message : "");
-    // The replies of the entry are listed when it ends; those of the entry
-    // before are gone.
+    if (!shown) {
+        message.clear();
+    }
     _controls.LB_REPLIES->clearItems();
+    // The conversation's first message waits for the letterbox to slide in;
+    // a later one shows at once.
+    _message = std::move(message);
+    if (!_letterboxShown) {
+        _controls.LBL_MESSAGE->setTextMessage("");
+        return;
+    }
+    showMessage(_message);
 }
 
 void DialogGUI::setReplyLines(std::vector<std::string> lines) {
@@ -1009,31 +1254,44 @@ void DialogGUI::setReplyLines(std::vector<std::string> lines) {
     }
     // The first reply is selected as the replies are listed.
     _controls.LB_REPLIES->setSelectedItemIndex(0);
-    // Replies start at the top-left of the centred 4:3 safe area within the
-    // bottom band, indented past the scroll-bar column by their authored
-    // offset so an overflowing list shows its bar beside the prose, not
-    // under it. K1 authors the rows flush against the bar, which reads as
-    // touching; hold them clear of it by the gap TSL authors, which leaves
-    // TSL's own indent unchanged. The list root stays full-width so the
-    // offset is applied exactly once to its row prototype.
-    static constexpr int kScrollBarTextGap = 8;
-    auto extent = _controls.LB_REPLIES->protoItem().extent();
-    const auto &band = _controls.LB_REPLIES->extent();
-    auto safeArea = replySafeArea();
-    float textScale = _controls.LBL_MESSAGE->scale();
-    int indent = static_cast<int>(std::lround(
-        (_controls.LB_REPLIES->protoItem().authoredExtent().left -
-         _controls.LB_REPLIES->authoredExtent().left) *
-        textScale));
-    if (auto scrollBar = _controls.LB_REPLIES->scrollBarOrNull()) {
-        indent = std::max(
-            indent,
-            scrollBar->extent().width + static_cast<int>(std::lround(kScrollBarTextGap * textScale)));
+    fitReplyList();
+}
+
+// The rows' room inside the list's frame is cut to whole one-line rows, a
+// line and the padding each, unless the row font has no line height or the
+// room holds less than one; the scroll bar is then drawn only while the
+// replies need more room than the cut list has.
+void DialogGUI::fitReplyList() {
+    auto &list = *_controls.LB_REPLIES;
+    const int unit {list.protoItem().textLineUnit()};
+    const float pitch {static_cast<float>(unit) + static_cast<float>(list.padding()) * list.layoutScale()};
+    if (unit > 0 && pitch > 0.0f) {
+        const int frame {list.extent().height - list.getRowsArea().height};
+        const int rows {_replyListHeight - frame};
+        // Rounded up, the kept room is never less than the rows' added-up
+        // pitches round to, nor more than the room.
+        const float whole {std::floor(static_cast<float>(rows) / pitch) * pitch};
+        const int kept {std::min(static_cast<int>(std::ceil(whole)), rows)};
+        if (kept > 0) {
+            _replyListHeight -= rows - kept;
+        }
     }
-    extent.left = safeArea.left + indent;
-    extent.width = safeArea.width - indent;
-    extent.top = band.top;
-    _controls.LB_REPLIES->protoItem().setExtent(std::move(extent));
+    repositionMessage();
+    list.setScrollBarDrawn(list.isOverflowing());
+}
+
+// The entry's text and the replies are KotOR's blue, the reply the pointer
+// or the keys are on its yellow; in TSL, its text green and its highlight.
+glm::vec3 DialogGUI::replyColor() const {
+    return _game.isTSL() ? kTSLColorNewText : kK1ColorBlue;
+}
+
+glm::vec3 DialogGUI::replyHilightColor() const {
+    return _game.isTSL() ? kTSLColorNewHighlight : kK1ColorYellow;
+}
+
+float DialogGUI::replyColumnScale() const {
+    return _controls.LBL_MESSAGE->scale();
 }
 
 std::shared_ptr<ListBox> DialogGUI::replyList() const {
@@ -1044,6 +1302,7 @@ std::shared_ptr<ListBox> DialogGUI::replyList() const {
 void DialogGUI::update(float dt) {
     advanceEntryFade(dt);
     Conversation::update(dt);
+    slideLetterbox(dt);
 
     // The dialog camera follows the pair of its shot.
     if (_game.cameraType() == CameraType::Dialog) {
