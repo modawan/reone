@@ -225,6 +225,11 @@ public:
      * layout.
      */
     void setItemAuthoredHeight(int height);
+    /**
+     * Whether the enabled scroll bar is drawn; it takes the press either way.
+     * Drawn unless set otherwise.
+     */
+    void setScrollBarDrawn(bool drawn) { _scrollBarDrawn = drawn; }
     void setRenderItemIconsForButtonProto(bool render);
     /**
      * Sets the font the text beside the rows' icons is named in, in place of
@@ -249,6 +254,12 @@ public:
      * is hilighted, for a button prototype or an image-button one.
      */
     void setIconFrameHilightPulsing(bool pulsing);
+    /**
+     * Places the scroll bar against the side of the list it was authored on,
+     * \p width wide, at most the list's width, and as high as the list. A
+     * list without a scroll bar is left as it is.
+     */
+    void placeScrollBar(int width);
 
     /**
      * Draws underneath the list's own frame and rows. Lets a GUI repaint
@@ -355,6 +366,7 @@ private:
     bool _looping {false};           /**< the selection wraps round past either end */
     bool _selectionEntered {false};  /**< the pointer moved the selection to another row */
     bool _protoMatchContent {false}; /**< proto item height must match its content */
+    bool _scrollBarDrawn {true};     /**< see setScrollBarDrawn */
     bool _overflowing {false};       /**< the rows need more room than the list has */
     bool _renderItemIconsForButtonProto {false};
     /** The font of the text beside the rows' icons drawn through a button prototype, as named; none for the prototype's. */

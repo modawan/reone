@@ -2137,6 +2137,10 @@ void Game::endSourceSession(const std::string &destination) {
     // listed, it could not be opened again until a load.
     _stationReturnScreens.clear();
     releasePopupsUnderStation();
+    // Every module starts the conversation's top panel afresh.
+    if (_dialog) {
+        _dialog->resetTopPanel();
+    }
 
     if (_module) {
         // The source snapshot is already frozen. Module retirement now owns
