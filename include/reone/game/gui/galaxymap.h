@@ -103,6 +103,8 @@ private:
     /** Planet control per planetary.2da row, for the rows the panel authors one. */
     std::map<int, std::shared_ptr<gui::Button>> _planetControls;
 
+    /** The planet preview's room, kept for every planet it shows; none when it does not load. */
+    std::shared_ptr<scene::ModelSceneNode> _planetRoom;
     std::shared_ptr<scene::ModelSceneNode> _galaxyModelNode;
     std::shared_ptr<scene::ModelSceneNode> _planetModelNode;
     /** Preview models are kept once loaded, so revisiting a planet is free. */

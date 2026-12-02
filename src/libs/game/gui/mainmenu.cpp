@@ -56,13 +56,9 @@ namespace reone {
 
 namespace game {
 
-// Both games' menu scenes are framed by their camerahook through a 22.726
-// degree vertical field of view. KotOR's mainmenu model is laid out for it:
-// its backdrop plane, about 12 units behind the hook and 4.8 tall, fills the
-// view's height, and a wider plane a mod puts there fills a wider screen.
-static constexpr float kMenuVerticalFov = 22.7259998f;
-static constexpr float kMenuClipPlaneNear = 0.1f;
-static constexpr float kMenuClipPlaneFar = 10000.0f;
+// The 3D view's model loops this animation from this many seconds in.
+static constexpr char kViewAnimation[] = "default";
+static constexpr float kViewAnimationStart = 1.0f;
 
 // KotOR's movie list opens with a row that runs the credits, to their music.
 static constexpr char kCreditsRow[] = "credits";
@@ -165,23 +161,45 @@ void MainMenu::setButtonColors(Control &control) {
     control.setHilightColor(_hilightColor);
 }
 
+static AnimationProperties viewAnimationProperties() {
+    auto properties = AnimationProperties::fromFlags(AnimationFlags::loop);
+    properties.startTime = kViewAnimationStart;
+    return properties;
+}
+
+// A menu scene sees through the GUI view angle, in the GUI room, and opens with
+// its particles already running.
+SceneInitializer MainMenu::newViewInitializer(ISceneGraph &sceneGraph) const {
+    const Control::Extent &extent = _controls.LBL_3DVIEW->extent();
+    SceneInitializer initializer {sceneGraph};
+    initializer
+        .aspect(extent.width / static_cast<float>(extent.height))
+        .depth(kGUIViewClipNear, kGUIViewClipFar)
+        .perspective(glm::radians(kGUIViewAngle))
+        .room(newGUIRoom(sceneGraph, _services.resource.models))
+        .prewarmEmitters();
+    return initializer;
+}
+
 void MainMenu::setup3DView() {
     if (_game.isTSL()) {
         refreshScene();
         return;
     }
 
+    // The menu's scene is framed by its model's camerahook.
     auto &sceneGraph = _services.scene.graphs.get(kSceneMainMenu);
-    const Control::Extent &extent = _controls.LBL_3DVIEW->extent();
-    float aspect = extent.width / static_cast<float>(extent.height);
-
-    SceneInitializer(sceneGraph)
-        .aspect(aspect)
-        .depth(kMenuClipPlaneNear, kMenuClipPlaneFar)
-        .perspective(glm::radians(kMenuVerticalFov))
-        .modelSupplier(bind(&MainMenu::getKotorModel, this, std::placeholders::_1))
+    std::shared_ptr<ModelSceneNode> model;
+    newViewInitializer(sceneGraph)
+        .modelSupplier([this, &model](ISceneGraph &graph) {
+            model = getKotorModel(graph);
+            return model;
+        })
         .cameraFromModelNode("camerahook")
         .invoke();
+    if (model) {
+        model->playAnimation(kViewAnimation, nullptr, viewAnimationProperties());
+    }
 
     _controls.LBL_3DVIEW->setSceneName(kSceneMainMenu);
 }
@@ -207,23 +225,13 @@ void MainMenu::refreshScene() {
     _services.scene.graphs.reset(kSceneMainMenu);
     auto &sceneGraph = _services.scene.graphs.get(kSceneMainMenu);
     const auto &state = _game.options().game.menuPresentation;
-    const auto &extent = _controls.LBL_3DVIEW->extent();
     auto model = _services.resource.models.get(state.modelResRef(true));
     if (!model) return;
     auto environment = sceneGraph.newModel(model, ModelUsage::GUI);
     if (!environment) return;
-    SceneInitializer initializer {sceneGraph};
-    initializer
-        .aspect(extent.width / static_cast<float>(extent.height))
-        .depth(kMenuClipPlaneNear, kMenuClipPlaneFar)
-        .perspective(glm::radians(kMenuVerticalFov))
-        .modelScale(1.0f)
-        .prewarmEmitters()
-        .modelSupplier([environment](ISceneGraph &) { return environment; });
-    if (auto room = _services.resource.models.get("gui3d_room")) {
-        initializer.room(sceneGraph.newModel(room, ModelUsage::Room));
-    }
-    initializer.invoke();
+    newViewInitializer(sceneGraph)
+        .modelSupplier([environment](ISceneGraph &) { return environment; })
+        .invoke();
     // mainmenu03 also has a character-local camerahook. Select the scene's
     // direct child by number, avoiding the duplicate-name lookup entirely.
     if (auto camera = sceneGraph.camera()) {
@@ -234,7 +242,7 @@ void MainMenu::refreshScene() {
             }
         }
     }
-    environment->playAnimation("default", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+    environment->playAnimation(kViewAnimation, nullptr, viewAnimationProperties());
     _controls.LBL_3DVIEW->setSceneName(kSceneMainMenu);
 
     if (MenuPresentation::validateSelector(state.selector) == 4 && state.leader) {

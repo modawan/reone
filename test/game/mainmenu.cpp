@@ -21,6 +21,7 @@
 #include "reone/graphics/animation.h"
 #include "reone/graphics/camera.h"
 #include "reone/graphics/model.h"
+#include "reone/gui/sceneinitializer.h"
 #include "reone/resource/2da.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/graphs.h"
@@ -51,6 +52,17 @@ MainMenu &TestGameModule::installMainMenu(Game &game) {
 } // namespace reone::game
 
 namespace {
+
+// The size of the menu's 3D view in these tests.
+constexpr int kViewWidth = 800;
+constexpr int kViewHeight = 600;
+
+// The projection of a 3D GUI view of that size.
+glm::mat4 guiViewProjection() {
+    return glm::perspective(glm::radians(gui::kGUIViewAngle), kViewWidth / static_cast<float>(kViewHeight),
+                            gui::kGUIViewClipNear, gui::kGUIViewClipFar);
+}
+
 class MenuGraph : public SceneGraph {
 public:
     using SceneGraph::SceneGraph;
@@ -115,8 +127,8 @@ protected:
         label = std::make_shared<gui::Label>(*gui, engine.sceneModule().graphs(),
             engine.graphicsModule().services(), engine.resourceModule().services());
         gui::Control::Extent extent;
-        extent.width = 800;
-        extent.height = 600;
+        extent.width = kViewWidth;
+        extent.height = kViewHeight;
         label->setExtent(extent);
         MainMenuTestAccess::bind(*menu, gui, label);
     }
@@ -234,8 +246,7 @@ TEST_F(MainMenuTest, cold_entry_keeps_persisted_state_and_k1_keeps_its_original_
     ASSERT_TRUE(graph->camera());
     auto camera = graph->camera()->get().camera();
     ASSERT_TRUE(camera);
-    auto expected = glm::perspective(glm::radians(22.7259998f), 800.0f / 600.0f, 0.1f, 10000.0f);
-    EXPECT_EQ(expected, camera->projection());
+    EXPECT_EQ(guiViewProjection(), camera->projection());
     EXPECT_EQ(glm::vec3(0, -5, 1), glm::vec3(graph->camera()->get().absoluteTransform()[3]));
     auto environment = graph->roots.front().lock();
     environment->update(16.1f);
@@ -249,10 +260,38 @@ TEST_F(MainMenuTest, cold_entry_keeps_persisted_state_and_k1_keeps_its_original_
     camera = graph->camera()->get().camera();
     ASSERT_TRUE(camera);
     // KotOR's menu is framed as TSL's is.
-    expected = glm::perspective(glm::radians(22.7259998f), 800.0f / 600.0f, 0.1f, 10000.0f);
-    EXPECT_EQ(expected, camera->projection());
+    EXPECT_EQ(guiViewProjection(), camera->projection());
     menu->refreshScene();
     EXPECT_EQ(malak.lock(), graph->roots.front().lock());
+}
+
+TEST_F(MainMenuTest, both_menus_stand_in_the_turned_gui_room_a_second_into_their_loop) {
+    auto room = model("gui3d_room");
+    ON_CALL(engine.resourceModule().models(), get("gui3d_room")).WillByDefault(Return(room));
+    for (auto id : {GameID::TSL, GameID::KotOR}) {
+        resetGraph();
+        create(id);
+        MainMenuTestAccess::setup(*menu);
+
+        // The room comes first, turned half round about the up axis.
+        ASSERT_EQ(2u, graph->roots.size());
+        auto roomNode = graph->roots.front().lock();
+        ASSERT_TRUE(roomNode);
+        EXPECT_EQ("gui3d_room", roomNode->model().name());
+        const glm::mat4 &turn = roomNode->localTransform();
+        const glm::vec3 x = turn * glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+        const glm::vec3 y = turn * glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+        EXPECT_NEAR(-1.0f, x.x, 1e-5);
+        EXPECT_NEAR(-1.0f, y.y, 1e-5);
+
+        // The menu's model loops its default animation from a second in.
+        auto menuModel = graph->roots.back().lock();
+        ASSERT_TRUE(menuModel);
+        const auto &channels = menuModel->animationChannels();
+        ASSERT_EQ(1u, channels.size());
+        EXPECT_EQ("default", channels.front().anim->name());
+        EXPECT_NEAR(1.0f, channels.front().time, 1e-5);
+    }
 }
 
 TEST_F(MainMenuTest, k1_menu_shows_the_backdrop_plane_behind_its_camerahook) {

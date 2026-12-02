@@ -95,10 +95,15 @@ public:
             anim(&anim),
             lipAnim(std::move(lipAnim)),
             properties(std::move(properties)) {
-            // A channel starts at its start time; without one, a channel played
-            // backwards starts at its end.
+            // A channel starts at its start time, a looping one's taken round
+            // its length; without one, a channel played backwards starts at
+            // its end.
             if (this->properties.startTime > 0.0f) {
                 time = this->properties.startTime;
+                const float length = this->lipAnim ? this->lipAnim->length() : anim.length();
+                if ((this->properties.flags & AnimationFlags::loop) && length > 0.0f) {
+                    time = std::fmod(time, length);
+                }
             } else if (this->properties.speed < 0.0f) {
                 time = this->lipAnim ? this->lipAnim->length() : anim.length();
             }

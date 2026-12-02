@@ -794,6 +794,83 @@ TEST(ModelSceneNode, should_apply_external_stunt_tracks_to_an_attached_appearanc
     EXPECT_EQ(1u, accessory->animationChannels().size());
 }
 
+TEST(SceneInitializer, turns_the_room_half_round_about_the_up_axis) {
+    auto graphicsOpt = GraphicsOptions();
+    auto pipelineFactory = MockRenderPipelineFactory();
+    auto graphicsModule = TestGraphicsModule();
+    graphicsModule.init();
+    auto audioModule = TestAudioModule();
+    audioModule.init();
+    auto resourceModule = TestResourceModule();
+    resourceModule.init();
+    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    auto model = std::make_shared<Model>("gui_model", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
+    model->init();
+    auto roomRootNode = std::make_shared<ModelNode>(0, "room_root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    auto roomModel = std::make_shared<Model>("gui_room", 0, roomRootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
+    roomModel->init();
+    auto room = scene->newModel(roomModel, ModelUsage::Room);
+
+    gui::SceneInitializer(*scene)
+        .room(room)
+        .modelSupplier([&model](ISceneGraph &graph) {
+            return graph.newModel(model, ModelUsage::GUI);
+        })
+        .invoke();
+
+    // A half turn about Z takes +X to -X and +Y to -Y and leaves Z as it is.
+    const glm::mat4 &transform = room->localTransform();
+    const glm::vec3 x = transform * glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+    const glm::vec3 y = transform * glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+    const glm::vec3 z = transform * glm::vec4(0.0f, 0.0f, 1.0f, 0.0f);
+    EXPECT_NEAR(-1.0f, x.x, 1e-5);
+    EXPECT_NEAR(0.0f, x.y, 1e-5);
+    EXPECT_NEAR(0.0f, y.x, 1e-5);
+    EXPECT_NEAR(-1.0f, y.y, 1e-5);
+    EXPECT_NEAR(1.0f, z.z, 1e-5);
+    EXPECT_NEAR(0.0f, glm::length(glm::vec3(transform[3])), 1e-5);
+}
+
+TEST(ModelSceneNode, a_loop_started_past_its_length_starts_that_far_round_it) {
+    auto graphicsOpt = GraphicsOptions();
+    auto pipelineFactory = MockRenderPipelineFactory();
+    auto graphicsModule = TestGraphicsModule();
+    graphicsModule.init();
+    auto audioModule = TestAudioModule();
+    audioModule.init();
+    auto resourceModule = TestResourceModule();
+    resourceModule.init();
+    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
+    animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
+    auto animations = std::vector<std::shared_ptr<Animation>> {
+        std::make_shared<Animation>("some_animation", 1.0f, 0.5f, "root_node", animRootNode, std::vector<Animation::Event>())};
+    auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
+    auto modelSceneNode = std::make_shared<ModelSceneNode>(
+        model,
+        ModelUsage::Creature,
+        *scene,
+        graphicsModule.services(),
+        audioModule.services(),
+        resourceModule.services());
+    modelSceneNode->init();
+
+    // A loop asked to start two and a half lengths in starts half way round.
+    auto properties = AnimationProperties::fromFlags(AnimationFlags::loop);
+    properties.startTime = 2.5f;
+    modelSceneNode->playAnimation("some_animation", nullptr, properties);
+
+    auto &channels = modelSceneNode->animationChannels();
+    ASSERT_EQ(1ll, channels.size());
+    EXPECT_NEAR(0.5f, channels[0].time, 1e-5);
+    EXPECT_FALSE(channels[0].finished);
+}
+
 TEST(ModelSceneNode, should_play_single_looping_animation) {
     // given
     auto graphicsOpt = GraphicsOptions();
