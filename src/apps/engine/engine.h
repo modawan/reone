@@ -100,6 +100,10 @@ private:
 
     bool _showCursor {true};
     bool _relativeMouseMode {false};
+    /** Whether the developer overlay holds the mouse while the game's cursor is shown as the system's. */
+    bool _overlayHoldsMouse {false};
+    /** The system cursors made for the developer overlay's cursors, by ImGui's cursor. */
+    std::unordered_map<int, SDL_Cursor *> _overlayCursors;
     /** The mouse buttons pressed over a black bar, by bit, whose releases are not passed on. */
     uint32_t _barPresses {0};
 
@@ -111,11 +115,13 @@ private:
     std::filesystem::path numberedCapturePath(const CaptureRequest &request) const;
 
     void showCursor(bool show);
+    void updateSystemCursor();
     void setRelativeMouseMode(bool relative);
 
     std::optional<input::Event> eventFromSDLEvent(const SDL_Event &sdlEvent) const;
     glm::ivec2 screenFromWindow(float x, float y) const;
     glm::vec2 windowFromScreen(int x, int y) const;
+    glm::vec2 windowUnitsPerScreenUnit(const glm::vec4 &area) const;
     glm::vec4 screenAreaInWindow() const;
     bool isOverScreen(float x, float y) const;
 };

@@ -69,6 +69,8 @@ TEST(PresentationPointer, uses_provider_and_preserves_visibility_position_presse
     options.width = 1024;
     options.height = 768;
     options.guiScale = 1.0f;
+    // The pointer is drawn, not shown as the system's cursor.
+    options.systemCursor = false;
     RecordingContext context(options);
     Statistic statistic;
     MeshRegistry meshes(statistic);

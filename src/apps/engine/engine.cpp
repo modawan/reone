@@ -52,7 +52,7 @@ static constexpr int kProfilerUpdateTimeIndex = 1;
 static constexpr int kProfilerRenderGraphicsTimeIndex = 2;
 static constexpr int kProfilerRenderAudioTimeIndex = 3;
 
-static void imguiInit() {
+static void imguiInit(bool systemCursor) {
     // Setup Dear ImGui context
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -60,6 +60,11 @@ static void imguiInit() {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; // Enable Keyboard Controls
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;  // Enable Gamepad Controls
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    // With the game's cursor shown as the system's, the engine alone shows,
+    // hides and picks the system cursor.
+    if (systemCursor) {
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+    }
     ImGui::GetStyle().FontScaleMain = 1.5f;
 }
 
@@ -114,7 +119,7 @@ void Engine::init() {
     _window = std::make_unique<Window>(_options.graphics);
     _window->init();
 
-    imguiInit();
+    imguiInit(_options.graphics.systemCursor);
     imguiInitWindow(*_window);
 
     _optionsView = _options.toView();
@@ -217,6 +222,10 @@ void Engine::deinit() {
     _profiler.reset();
     _game.reset();
     _pointer.reset();
+    for (auto &cursor : _overlayCursors) {
+        SDL_DestroyCursor(cursor.second);
+    }
+    _overlayCursors.clear();
     _services.reset();
 
     _gameModule.reset();
@@ -309,9 +318,22 @@ int Engine::run() {
             // text box or the developer overlay takes typing.
             _window->setTextInputActive(_console->isOpen() || _game->wantsTextInput() ||
                                         ImGui::GetIO().WantTextInput);
-            bool showcur = _game->cursorType() == CursorType::None;
+            // The pointer shown as the system's cursor is made for the
+            // window's units per screen unit and its pixel density, and
+            // leaves the system cursor to the developer overlay while the
+            // overlay holds the mouse. The system cursor is shown once the
+            // frame has decided what it shows.
+            const glm::ivec2 windowSize = _window->size();
+            const glm::ivec2 pixelSize = _window->pixelSize();
+            _pointer->setWindowScale(
+                windowUnitsPerScreenUnit(screenAreaInWindow()),
+                windowSize.x > 0 && pixelSize.x > 0 ? pixelSize.x / static_cast<float>(windowSize.x) : 1.0f);
+            _overlayHoldsMouse = _options.graphics.systemCursor && ImGui::GetIO().WantCaptureMouse;
+            _pointer->setOverlayHoldsMouse(_overlayHoldsMouse);
+            if (!_options.graphics.systemCursor) {
+                showCursor(_game->cursorType() == CursorType::None);
+            }
             bool relmouse = _game->relativeMouseMode();
-            showCursor(showcur);
             setRelativeMouseMode(relmouse);
             // The cursor is moved once the mouse is free to go there.
             if (auto warp = _game->consumePointerWarp()) {
@@ -330,6 +352,9 @@ int Engine::run() {
             _profiler->render();
             _console->render();
             imguiRender();
+            if (_options.graphics.systemCursor) {
+                updateSystemCursor();
+            }
             captureIfRequested(quit);
             _window->swap();
         });
@@ -529,6 +554,58 @@ void Engine::processEvents(bool &quit) {
     }
 }
 
+// The system cursor that stands for the developer overlay's cursor.
+static SDL_SystemCursor overlaySystemCursor(ImGuiMouseCursor cursor) {
+    switch (cursor) {
+    case ImGuiMouseCursor_TextInput:
+        return SDL_SYSTEM_CURSOR_TEXT;
+    case ImGuiMouseCursor_ResizeAll:
+        return SDL_SYSTEM_CURSOR_MOVE;
+    case ImGuiMouseCursor_ResizeNS:
+        return SDL_SYSTEM_CURSOR_NS_RESIZE;
+    case ImGuiMouseCursor_ResizeEW:
+        return SDL_SYSTEM_CURSOR_EW_RESIZE;
+    case ImGuiMouseCursor_ResizeNESW:
+        return SDL_SYSTEM_CURSOR_NESW_RESIZE;
+    case ImGuiMouseCursor_ResizeNWSE:
+        return SDL_SYSTEM_CURSOR_NWSE_RESIZE;
+    case ImGuiMouseCursor_Hand:
+        return SDL_SYSTEM_CURSOR_POINTER;
+    case ImGuiMouseCursor_Wait:
+        return SDL_SYSTEM_CURSOR_WAIT;
+    case ImGuiMouseCursor_Progress:
+        return SDL_SYSTEM_CURSOR_PROGRESS;
+    case ImGuiMouseCursor_NotAllowed:
+        return SDL_SYSTEM_CURSOR_NOT_ALLOWED;
+    default:
+        return SDL_SYSTEM_CURSOR_DEFAULT;
+    }
+}
+
+// With the game's cursor shown as the system's, the system cursor shows the
+// pointer, the system's default image for a pointer of no type, or, while
+// the developer overlay holds the mouse, the overlay's cursor; else it is
+// hidden.
+void Engine::updateSystemCursor() {
+    if (!_overlayHoldsMouse) {
+        showCursor(_game->cursorType() == CursorType::None || _pointer->showsSystemCursor());
+        return;
+    }
+    const ImGuiMouseCursor wanted = ImGui::GetMouseCursor();
+    if (wanted == ImGuiMouseCursor_None) {
+        showCursor(false);
+        return;
+    }
+    auto &cursor = _overlayCursors[wanted];
+    if (!cursor) {
+        cursor = SDL_CreateSystemCursor(overlaySystemCursor(wanted));
+    }
+    if (cursor && SDL_GetCursor() != cursor) {
+        SDL_SetCursor(cursor);
+    }
+    showCursor(true);
+}
+
 void Engine::showCursor(bool show) {
     if (_showCursor == show) {
         return;
@@ -599,10 +676,20 @@ glm::ivec2 Engine::screenFromWindow(float x, float y) const {
 // The middle of the screen's unit at x, y, in the window's coordinates.
 glm::vec2 Engine::windowFromScreen(int x, int y) const {
     const glm::vec4 area = screenAreaInWindow();
+    const glm::vec2 scale = windowUnitsPerScreenUnit(area);
     const auto &graphics = _options.graphics;
     return {
-        area.x + (graphics.width > 0 ? (x + 0.5f) * area.z / graphics.width : static_cast<float>(x)),
-        area.y + (graphics.height > 0 ? (y + 0.5f) * area.w / graphics.height : static_cast<float>(y))};
+        area.x + (graphics.width > 0 ? (x + 0.5f) * scale.x : static_cast<float>(x)),
+        area.y + (graphics.height > 0 ? (y + 0.5f) * scale.y : static_cast<float>(y))};
+}
+
+// The window's units across one of the screen's, across and down, where the
+// screen lies at \p area in the window; one where the screen has no size.
+glm::vec2 Engine::windowUnitsPerScreenUnit(const glm::vec4 &area) const {
+    const auto &graphics = _options.graphics;
+    return {
+        graphics.width > 0 ? area.z / graphics.width : 1.0f,
+        graphics.height > 0 ? area.w / graphics.height : 1.0f};
 }
 
 // The screen's place in the window's coordinates, from the window's top
