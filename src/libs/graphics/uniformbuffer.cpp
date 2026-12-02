@@ -32,6 +32,7 @@ void UniformBuffer::init() {
     glBindBuffer(GL_UNIFORM_BUFFER, _nameGL);
     glBufferData(GL_UNIFORM_BUFFER, _size, _data, GL_DYNAMIC_DRAW);
     glBindBuffer(GL_UNIFORM_BUFFER, 0);
+    _capacity = _size;
     _inited = true;
 }
 
@@ -52,7 +53,12 @@ void UniformBuffer::unbind(int index) {
     glBindBufferBase(GL_UNIFORM_BUFFER, index, 0);
 }
 
+// Each update gives the buffer new storage of its full size before writing,
+// so a draw still reading the old contents is not waited on or copied for.
+// The buffer is bound first, so the update goes to it whatever was bound.
 void UniformBuffer::refresh() {
+    glBindBuffer(GL_UNIFORM_BUFFER, _nameGL);
+    glBufferData(GL_UNIFORM_BUFFER, _capacity, nullptr, GL_DYNAMIC_DRAW);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, _size, _data);
 }
 
