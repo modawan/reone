@@ -409,6 +409,46 @@ TEST(VirtualMachine, should_run_script_program__action_with_store_state) {
     EXPECT_EQ(5, actionContext->savedState->locals[0].intValue);
 }
 
+// A stored command (DelayCommand, AssignCommand, ActionDoCommand) runs later as a new top-level run with its own
+// instruction budget. Sharing the count of the run that stored it ended every command a run stored after spending
+// most of its budget, and a chain of commands that store themselves again once the chain had run the budget in all.
+TEST(VirtualMachine, should_give_a_stored_command_its_own_instruction_count) {
+    // The most instructions a run may execute (kMaxInstructionsPerRun in virtualmachine.cpp).
+    constexpr int kMaxInstructions = 131071;
+
+    // given: a run that has already spent most of its budget stores a command
+    auto program = std::make_shared<ScriptProgram>("stores_command");
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction::newSTORE_STATE(0, 0));
+    program->add(Instruction::newJMP(14)); // over the stored command's code, to the ACTION
+    program->add(Instruction::newCONSTI(7));
+    program->add(Instruction(InstructionType::RETN));
+    program->add(Instruction::newACTION(0, 1));
+    program->add(Instruction::newMOVSP(-4));
+
+    std::shared_ptr<ExecutionContext> stored;
+    auto delay = Routine("DelayCommand", VariableType::Void, Variable(), {VariableType::Action},
+                         [&stored](auto &args, auto &) { stored = args[0].context; return Variable(); });
+    auto routines = MockRoutines();
+    EXPECT_CALL(routines, get(0)).WillRepeatedly(ReturnRef(delay));
+    auto context = std::make_unique<ExecutionContext>();
+    context->routines = &routines;
+    // the storing run executes five instructions: its budget is exactly spent when it ends
+    auto spent = std::make_shared<int>(kMaxInstructions - 5);
+    context->instructionsRun = spent;
+    auto machine = VirtualMachine(program, std::move(context));
+    machine.run();
+    ASSERT_TRUE(static_cast<bool>(stored));
+    ASSERT_EQ(kMaxInstructions, *spent);
+
+    // when: the stored command runs later
+    auto result = VirtualMachine(program, std::make_unique<ExecutionContext>(*stored)).run();
+
+    // then: it runs to its end (CONSTI 7, RETN) on a budget of its own
+    EXPECT_EQ(7, result);
+    EXPECT_EQ(kMaxInstructions, *spent);
+}
+
 TEST(VirtualMachine, should_run_script_program__globals) {
     // given
     auto program = std::make_shared<ScriptProgram>("some_program");
