@@ -138,9 +138,13 @@ void AudioMixer::setObstructionTest(ObstructionTest test) {
     _obstructionTest = std::move(test);
 }
 
+bool AudioMixer::rendersObstruction() const {
+    return _effectsOn && _context.rendersObstruction();
+}
+
 void AudioMixer::obstruct(ActiveSource &active, bool jump) {
     const auto &position = active.source->position();
-    if (!_obstructionTest || !_context.rendersObstruction() || !position) {
+    if (!_obstructionTest || !rendersObstruction() || !position) {
         return;
     }
     active.obstructionTarget = _obstructionTest(*position, _context.listenerPosition());
@@ -180,7 +184,7 @@ static constexpr float kObstructionBurst = 4.0f;
 // The budget runs on the clock, so the rays cast do not grow with the frame
 // rate. Only stale positional sources within range take a turn, in order.
 void AudioMixer::refreshObstruction(float seconds) {
-    if (!_obstructionTest || !_context.rendersObstruction()) {
+    if (!_obstructionTest || !rendersObstruction()) {
         return;
     }
     _obstructionBudget = std::min(_obstructionBudget + kObstructionTestsPerSecond * seconds, kObstructionBurst);
@@ -202,7 +206,7 @@ void AudioMixer::refreshObstruction(float seconds) {
 static constexpr std::chrono::milliseconds kObstructionEaseTime {500};
 
 void AudioMixer::renderObstruction(float seconds) {
-    if (seconds <= 0.0f || !_obstructionTest || !_context.rendersObstruction()) {
+    if (seconds <= 0.0f || !_obstructionTest || !rendersObstruction()) {
         return;
     }
     const float step = seconds / std::chrono::duration<float>(kObstructionEaseTime).count();
@@ -410,18 +414,6 @@ void AudioMixer::setRoomReverb(bool reverb) {
     }
 }
 
-void AudioMixer::setReverbEnabled(bool enabled) {
-    if (_reverbEnabled == enabled) {
-        return;
-    }
-    _reverbEnabled = enabled;
-    for (auto &active : _sources) {
-        if (active.positional) {
-            _context.setReverbSend(*active.source, reverbSend(active));
-        }
-    }
-}
-
 bool AudioMixer::isStreamed(const ActiveSource &active) const {
     return active.group && _streamedGroups.count(*active.group) > 0;
 }
@@ -429,12 +421,33 @@ bool AudioMixer::isStreamed(const ActiveSource &active) const {
 // Positional sounds lose their highs with distance as they would through air.
 static constexpr float kAirAbsorptionFactor = 1.0f;
 
+void AudioMixer::setEffectsOn(bool on) {
+    if (_effectsOn == on) {
+        return;
+    }
+    _effectsOn = on;
+    _context.setReverbOn(on);
+    for (auto &active : _sources) {
+        if (!active.positional) {
+            continue;
+        }
+        _context.setAirAbsorption(*active.source, on ? kAirAbsorptionFactor : 0.0f);
+        if (on) {
+            active.obstructionInvalid = true;
+        } else {
+            active.obstruction = 0.0f;
+            active.obstructionTarget = 0.0f;
+            _context.setObstruction(*active.source, 0.0f);
+        }
+    }
+}
+
 // A wet sound sends a little under half of itself to the reverb.
 static const float kReverbSendFactor = std::pow(0.6f, 5.0f / 3.0f);
 
 // Only positional sounds reach the reverb; 2D sounds stay dry for now.
 float AudioMixer::reverbSend(const ActiveSource &active) const {
-    if (!_reverbEnabled || !active.positional || (active.group && _dryGroups.count(*active.group) > 0)) {
+    if (!active.positional || (active.group && _dryGroups.count(*active.group) > 0)) {
         return 0.0f;
     }
     if (isStreamed(active)) {
@@ -600,7 +613,7 @@ std::shared_ptr<AudioSource> AudioMixer::play(std::shared_ptr<AudioClip> clip,
         source->setGain(sourceGain(active));
     }
     _context.setReverbSend(*source, reverbSend(active));
-    if (positional) {
+    if (positional && _effectsOn) {
         _context.setAirAbsorption(*source, kAirAbsorptionFactor);
     }
     obstruct(active, true);

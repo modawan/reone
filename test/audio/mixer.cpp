@@ -155,6 +155,46 @@ TEST_F(ReverbSendTest, positional_sound_takes_its_first_obstruction_at_once_and_
     EXPECT_EQ(obstructions.size(), 3u);
 }
 
+// Off takes the reverb, obstruction and air absorption from a playing
+// positional source at once; on gives them back, its obstruction found
+// again at the next refresh.
+TEST_F(ReverbSendTest, effects_off_and_on_reach_playing_sources) {
+    ON_CALL(context, rendersObstruction()).WillByDefault(Return(true));
+    std::vector<float> obstructions;
+    ON_CALL(context, setObstruction(_, _)).WillByDefault([&obstructions](AudioSource &, float obstruction) {
+        obstructions.push_back(obstruction);
+    });
+    std::vector<float> absorptions;
+    ON_CALL(context, setAirAbsorption(_, _)).WillByDefault([&absorptions](AudioSource &, float factor) {
+        absorptions.push_back(factor);
+    });
+    int tests = 0;
+    mixer.setObstructionTest([&tests](const glm::vec3 &, const glm::vec3 &) {
+        ++tests;
+        return 0.4f;
+    });
+    playPositional(std::nullopt);
+    ASSERT_EQ(tests, 1);
+    ASSERT_EQ(absorptions, (std::vector<float> {1.0f}));
+
+    EXPECT_CALL(context, setReverbOn(false));
+    mixer.setEffectsOn(false);
+    EXPECT_EQ(absorptions.back(), 0.0f);
+    EXPECT_FLOAT_EQ(obstructions.back(), 0.0f);
+    // Nothing is found obstructed while off, however stale.
+    mixer.invalidateObstruction();
+    now += std::chrono::milliseconds(100);
+    mixer.render();
+    EXPECT_EQ(tests, 1);
+
+    EXPECT_CALL(context, setReverbOn(true));
+    mixer.setEffectsOn(true);
+    EXPECT_EQ(absorptions.back(), 1.0f);
+    now += std::chrono::milliseconds(100);
+    mixer.render();
+    EXPECT_EQ(tests, 2);
+}
+
 TEST_F(ReverbSendTest, obstruction_is_tested_again_only_once_something_has_changed) {
     ON_CALL(context, rendersObstruction()).WillByDefault(Return(true));
     glm::vec3 listener {0.0f};

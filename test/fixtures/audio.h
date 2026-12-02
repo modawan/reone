@@ -57,6 +57,7 @@ public:
     MOCK_METHOD(void, setListenerOrientation, (glm::vec3, glm::vec3), (override));
     MOCK_METHOD(void, setListenerGain, (float), (override));
     MOCK_METHOD(void, setEnvironment, (Environment), (override));
+    MOCK_METHOD(void, setReverbOn, (bool), (override));
     MOCK_METHOD(void, setReverbSend, (AudioSource &, float), (override));
     MOCK_METHOD(bool, rendersObstruction, (), (const, override));
     MOCK_METHOD(void, setObstruction, (AudioSource &, float), (override));
@@ -90,7 +91,7 @@ public:
     MOCK_METHOD(void, setStreamedGroups, (std::set<int>), (override));
     MOCK_METHOD(void, setDryGroups, (std::set<int>), (override));
     MOCK_METHOD(void, setRoomReverb, (bool), (override));
-    MOCK_METHOD(void, setReverbEnabled, (bool), (override));
+    MOCK_METHOD(void, setEffectsOn, (bool), (override));
     MOCK_METHOD(void, setObstructionTest, (ObstructionTest), (override));
     MOCK_METHOD(void, invalidateObstruction, (), (override));
     MOCK_METHOD(void, setAmbientGroups, (std::set<int>), (override));

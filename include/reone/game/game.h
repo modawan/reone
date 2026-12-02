@@ -1177,10 +1177,9 @@ public:
      */
     int bestEAXLevel() const;
     /**
-     * Keeps EAX level \p level as the player's choice and runs the sound at
-     * it, as far as the device renders it. Any level but 0 renders the rooms'
-     * environments; levels 1 to 3 all render them at the device's fullest
-     * reverb.
+     * Keeps EAX level \p level as the player's choice. Any level but 0
+     * renders the rooms' environments, obstruction and air absorption, as far
+     * as the device renders them, and 0 renders none of them.
      */
     void setEAXLevel(int level);
     /** Write the gameplay options to the configuration. */

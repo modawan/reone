@@ -64,6 +64,13 @@ public:
      * preset's EAX 2 properties. Does nothing without a reverb.
      */
     virtual void setEnvironment(Environment environment) = 0;
+    /**
+     * Renders the rooms' environments, or with \p on false none at all: the
+     * reverb leaves its slot, which then costs nothing, and every send to it
+     * is skipped. An environment set while off is heard once it is on again.
+     * Does nothing without a reverb.
+     */
+    virtual void setReverbOn(bool on) = 0;
 
     /**
      * Sends \p gain, from 0 to 1, of \p source to the reverb; 0 detaches it.
@@ -124,6 +131,7 @@ public:
     ReverbTier reverbTier() const override { return _reverbTier; }
 
     void setEnvironment(Environment environment) override;
+    void setReverbOn(bool on) override;
     void setReverbSend(AudioSource &source, float gain) override;
     void stopDistanceAttenuation(AudioSource &source) override;
     bool rendersObstruction() const override { return _obstructionFilter != 0; }
@@ -139,6 +147,8 @@ private:
     void *_context {nullptr};
 
     ReverbTier _reverbTier {ReverbTier::None};
+    /** See setReverbOn. */
+    bool _reverbOn {true};
     /** The reverb effect and the slot that renders it; 0 at ReverbTier::None. */
     uint32_t _reverbEffect {0};
     uint32_t _reverbSlot {0};

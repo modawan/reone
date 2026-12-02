@@ -5257,7 +5257,7 @@ int Game::bestEAXLevel() const {
 void Game::setEAXLevel(int level) {
     auto &audio = _options.audio;
     audio.eaxLevel = std::clamp(level, 0, AudioOptions::kMaxEAXLevel);
-    _services.audio.mixer.setReverbEnabled(std::min(audio.eaxLevel, bestEAXLevel()) > 0);
+    _services.audio.mixer.setEffectsOn(audio.eaxLevel > 0);
 }
 
 // TSL draws the blur only while Force Speed is on.
