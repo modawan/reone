@@ -47,12 +47,6 @@ static constexpr char kScenePlanet[] = "galaxymap.planet";
 static constexpr char kGalaxyModelResRef[] = "galaxy";
 static constexpr char kCameraHookNodeName[] = "camerahook";
 
-// The panel's two displays are authored as perspective views through the
-// camerahook of their own model, not as flat previews.
-static constexpr float kDisplayVerticalFov = glm::radians(22.7259998f);
-static constexpr float kDisplayClipPlaneNear = 0.1f;
-static constexpr float kDisplayClipPlaneFar = 10000.0f;
-
 /** One-shot intro the preview model plays whenever it becomes the destination. */
 static constexpr char kPreviewAnimation[] = "zoomin";
 
@@ -109,6 +103,11 @@ void GalaxyMap::onGUILoaded() {
     }
 
     _planetary = _services.resource.twoDas.get("planetary");
+    // Both displays stand in the GUI room. The planet preview keeps one room
+    // for every planet it shows.
+    if (_planetDisplay) {
+        _planetRoom = gui::newGUIRoom(_services.scene.graphs.get(kScenePlanet), _services.resource.models);
+    }
     bindPlanetControls();
     setupGalaxyDisplay();
 }
@@ -142,16 +141,19 @@ void GalaxyMap::setupGalaxyDisplay() {
     auto &sceneGraph = _services.scene.graphs.get(kSceneGalaxy);
     const auto &extent = _galaxyDisplay->extent();
     float aspect = extent.width / static_cast<float>(extent.height);
+    // The panel's two displays are perspective views through the camerahook
+    // of their own model, seeing as the other GUI views do.
     gui::SceneInitializer(sceneGraph)
         .aspect(aspect)
-        .depth(kDisplayClipPlaneNear, kDisplayClipPlaneFar)
-        .perspective(kDisplayVerticalFov)
+        .depth(gui::kGUIViewClipNear, gui::kGUIViewClipFar)
+        .perspective(glm::radians(gui::kGUIViewAngle))
         // The galaxy is a continuous field the player is dropped straight into,
         // so it opens already populated rather than filling in over its
         // particles' lifetimes.
         .prewarmEmitters()
         .modelSupplier(std::bind(&GalaxyMap::getGalaxyModel, this, std::placeholders::_1))
         .cameraFromModelNode(kCameraHookNodeName)
+        .room(gui::newGUIRoom(sceneGraph, _services.resource.models))
         .invoke();
     if (_galaxyModelNode) {
         _galaxyDisplay->setSceneName(kSceneGalaxy);
@@ -243,10 +245,11 @@ void GalaxyMap::refreshPlanetModel(int row) {
     auto modelNode = _planetModelNode;
     gui::SceneInitializer(sceneGraph)
         .aspect(aspect)
-        .depth(kDisplayClipPlaneNear, kDisplayClipPlaneFar)
-        .perspective(kDisplayVerticalFov)
+        .depth(gui::kGUIViewClipNear, gui::kGUIViewClipFar)
+        .perspective(glm::radians(gui::kGUIViewAngle))
         .modelSupplier([modelNode](scene::ISceneGraph &) { return modelNode; })
         .cameraFromModelNode(kCameraHookNodeName)
+        .room(_planetRoom)
         .invoke();
 
     showPlanetPreview(*_planetModelNode);

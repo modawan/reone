@@ -30,6 +30,12 @@ class Textures;
 
 } // namespace graphics
 
+namespace resource {
+
+class IModels;
+
+} // namespace resource
+
 namespace scene {
 
 class ModelSceneNode;
@@ -38,6 +44,17 @@ class ISceneGraph;
 } // namespace scene
 
 namespace gui {
+
+/** A 3D GUI view sees this many degrees between these clip planes. */
+constexpr float kGUIViewAngle = 22.726f;
+constexpr float kGUIViewClipNear = 0.1f;
+constexpr float kGUIViewClipFar = 10000.0f;
+
+/**
+ * A new node of the room a 3D GUI view's model stands in, for
+ * SceneInitializer::room; none when the room does not load.
+ */
+std::shared_ptr<scene::ModelSceneNode> newGUIRoom(scene::ISceneGraph &sceneGraph, resource::IModels &models);
 
 class SceneInitializer {
 public:
@@ -52,7 +69,7 @@ public:
     SceneInitializer &perspective(float verticalFov);
     SceneInitializer &prewarmEmitters();
     SceneInitializer &modelSupplier(const std::function<std::shared_ptr<scene::ModelSceneNode>(scene::ISceneGraph &)> &supplier);
-    /** A room the model stands in, shown with it in the scene. */
+    /** A room the model stands in, shown with it in the scene turned half round about the up axis. */
     SceneInitializer &room(std::shared_ptr<scene::ModelSceneNode> room);
     SceneInitializer &modelScale(float scale);
     SceneInitializer &modelOffset(glm::vec2 offset);
