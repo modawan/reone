@@ -101,9 +101,11 @@ void Movie::render() {
     if (!_videoStream) {
         return;
     }
+    // Other passes bind their own textures between frames, so the movie's
+    // is bound every frame, whether or not a new picture came.
+    _graphicsSvc.context.bindTexture(*_texture);
     auto &frame = _videoStream->frame();
     if (frame.pixels) {
-        _graphicsSvc.context.bindTexture(*_texture);
         _texture->setPixels(_width, _height, PixelFormat::RGB8, Texture::Layer {frame.pixels}, true);
     }
     _graphicsSvc.uniforms.setLocals([](auto &locals) {
