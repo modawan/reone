@@ -110,6 +110,18 @@ if(ENABLE_ASAN)
     endif()
 endif()
 
+# Windows releases are RelWithDebInfo builds, so with MSVC that config inlines
+# as much as Release does and links the way a release ships: unreferenced
+# functions dropped, identical ones folded, and no incremental padding.
+if(MSVC)
+    foreach(lang C CXX)
+        string(REPLACE "/Ob1" "/Ob2" CMAKE_${lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${lang}_FLAGS_RELWITHDEBINFO}")
+    endforeach()
+    string(REGEX REPLACE "/INCREMENTAL( |$)" "/INCREMENTAL:NO\\1"
+           CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO "${CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO}")
+    add_link_options("$<$<CONFIG:RelWithDebInfo>:/OPT:REF;/OPT:ICF>")
+endif()
+
 # Clang stamps a precompiled header with the mtimes of the headers it includes,
 # so without this a fresh checkout or a branch switch misses ccache everywhere.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
