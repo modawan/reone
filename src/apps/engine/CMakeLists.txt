@@ -48,4 +48,10 @@ set_target_properties(engine PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_
 target_precompile_headers(engine PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.h)
 target_link_libraries(engine PRIVATE game ${Boost_PROGRAM_OPTIONS_LIBRARY} imgui)
 
+# Releases ship this PDB as engine.pdb. It holds the function names a crash
+# report needs, without the full PDB's types and line tables.
+if(MSVC)
+    target_link_options(engine PRIVATE "$<$<CONFIG:RelWithDebInfo>:/PDBSTRIPPED:$<TARGET_FILE_DIR:engine>/engine.stripped.pdb>")
+endif()
+
 list(APPEND InstallTargets engine)
