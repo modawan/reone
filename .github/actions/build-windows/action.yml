@@ -34,7 +34,7 @@ runs:
       uses: hendrikmuhs/ccache-action@v1
       with:
         key: windows
-        max-size: 1G
+        max-size: 2G
         evict-old-files: job
         save: ${{github.event_name == 'push' && github.ref == 'refs/heads/master'}}
 
@@ -46,7 +46,9 @@ runs:
         mkdir build
         cmake -S . -B build ^
           -G Ninja ^
-          -DCMAKE_BUILD_TYPE=Release ^
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo ^
+          -DCMAKE_POLICY_DEFAULT_CMP0141=NEW ^
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded ^
           -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^
           -DVCPKG_TARGET_TRIPLET=x64-windows ^
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
@@ -57,9 +59,9 @@ runs:
       run: |-
         for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSDIR=%%i
         call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat"
-        cmake --build . --config Release
+        cmake --build . --config RelWithDebInfo
 
     - name: Run tests
       shell: bash
       working-directory: ${{github.workspace}}/build
-      run: ctest -VV -C Release
+      run: ctest -VV -C RelWithDebInfo
