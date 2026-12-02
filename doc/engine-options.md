@@ -13,6 +13,7 @@ headless | hide the window for scripted batch runs | 0
 vsync | enable V-Sync | 1
 fullresworld | draw the world at full resolution, see below | 0
 stretch | stretch the screen to the window's shape, see below | 0
+syscursor | show the cursor as the system's own cursor, see below | 0
 wheelzoom | zoom the follow camera with the mouse wheel | 0
 grass | enable grass | 1
 shadows | enable shadows | 1
@@ -58,6 +59,10 @@ On a high-density display, or in fullscreen on a desktop larger than the render 
 ### Stretch
 
 In fullscreen the window takes the desktop's size, or with a refresh rate the nearest display mode, whose shape can differ from the render width and height (a 4:3 resolution on a 16:9 display). By default the screen keeps its shape: it is drawn as large as fits, centred, with black bars beside it or above and below. With `stretch` on it fills the window instead, stretched out of shape.
+
+### System Cursor
+
+By default the game draws the cursor at the end of each frame, so it moves only as often as frames are drawn. With `syscursor` on, the game's cursor is shown as the system's own cursor instead: the system moves it with the mouse at the display's rate, however long a frame takes to draw, and it changes image when a button is pressed or released, without waiting for the frame to be drawn. The system cursor is not darkened or lightened by the gamma setting, and frame captures do not show it. A pointer that would be larger than 256 pixels a side on the screen, from a large `cursorscale` or a high-density display, is drawn by the game as with the option off.
 
 ### Texture Quality
 

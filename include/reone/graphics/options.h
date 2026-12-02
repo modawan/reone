@@ -49,6 +49,13 @@ struct GraphicsOptions {
      * bars.
      */
     bool stretch {false};
+    /**
+     * Show the game's cursor as the system's own cursor, which the system
+     * moves with the mouse however long a frame takes; off, as by default,
+     * the game draws it at the end of each frame. A pointer larger than 256
+     * pixels a side is drawn by the game either way.
+     */
+    bool systemCursor {false};
     bool vsync {true};
     /** Ask for a debug context and log what the driver reports through KHR_debug. */
     bool debugOutput {false};

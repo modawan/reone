@@ -1765,6 +1765,7 @@ void Game::updateFrame(float frameTime) {
 }
 
 void Game::render() {
+    _pointer->beginFrame();
     if (_movie) {
         _movie->render();
     } else {

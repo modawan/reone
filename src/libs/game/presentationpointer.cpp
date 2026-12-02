@@ -22,8 +22,19 @@ namespace reone::game {
 void PresentationPointer::setType(resource::CursorType type) {
     if (_type == type)
         return;
+    // The type left gives up the system cursor; the new type takes it once
+    // it is drawn.
+    if (_cursor) {
+        _cursor->leaveSystemCursor();
+    }
     _cursor = type == resource::CursorType::None ? nullptr : _cursors.get(type);
     _type = type;
+    // Each type keeps a cursor of its own, which takes up where the pointer
+    // is and whether it is pressed.
+    if (_cursor) {
+        _cursor->setPosition(_position);
+        _cursor->setPressed(_pressed);
+    }
 }
 
 void PresentationPointer::setPosition(glm::ivec2 position) {
@@ -33,16 +44,38 @@ void PresentationPointer::setPosition(glm::ivec2 position) {
 }
 
 void PresentationPointer::setPressed(bool pressed) {
+    _pressed = pressed;
     if (_cursor)
         _cursor->setPressed(pressed);
 }
 
+void PresentationPointer::setWindowScale(glm::vec2 scale, float density) {
+    _windowScale = scale;
+    _density = density;
+}
+
 void PresentationPointer::render(const graphics::GraphicsOptions &options, bool hidden) {
-    if (!_cursor || hidden)
+    if (options.systemCursor && _overlayHoldsMouse) {
+        if (_cursor) {
+            _cursor->leaveSystemCursor();
+        }
+        return;
+    }
+    if (!_cursor) {
+        if (options.systemCursor) {
+            graphics::showDefaultSystemCursor();
+        }
+        return;
+    }
+    if (hidden)
         return;
     // The pointer grows with the screen and the GUI scale as the HUD does,
     // times its own scale.
     float scale = std::min(options.width / 800.0f, options.height / 600.0f) * options.guiScale * options.cursorScale;
+    if (options.systemCursor && _cursor->showAsSystemCursor(_windowScale * scale, _density)) {
+        _systemCursorShown = true;
+        return;
+    }
     _cursor->render(scale);
 }
 

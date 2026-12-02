@@ -65,6 +65,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
         ("vsync", value<bool>()->default_value(options->graphics.vsync), "enable v-sync")                                       //
         ("fullresworld", value<bool>()->default_value(options->graphics.worldFullResolution), "world at full resolution")       //
         ("stretch", value<bool>()->default_value(options->graphics.stretch), "stretch to the window's shape")                   //
+        ("syscursor", value<bool>()->default_value(options->graphics.systemCursor), "show the cursor as the system's")          //
         ("wheelzoom", value<bool>()->default_value(options->game.wheelZoom), "zoom the follow camera with the mouse wheel")     //
         ("grass", value<bool>()->default_value(options->graphics.grass), "enable grass")                                        //
         ("brightness", value<int>()->default_value(options->game.brightness), "brightness, from 0 to 100")                      //
@@ -147,6 +148,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
     options->graphics.worldFullResolution = vars["fullresworld"].as<bool>();
     options->graphics.stretch = vars["stretch"].as<bool>();
     options->graphics.debugOutput = options->game.developer;
+    options->graphics.systemCursor = vars["syscursor"].as<bool>();
     options->graphics.grass = vars["grass"].as<bool>();
     options->graphics.shadows = vars["shadows"].as<bool>();
     options->graphics.softShadows = vars["softshadows"].as<bool>();
