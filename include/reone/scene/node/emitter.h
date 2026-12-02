@@ -57,6 +57,33 @@ public:
         _birthInterval = birthrate != 0.0f ? 1.0f / birthrate : 0.0f;
     }
 
+    /**
+     * The values an animation keys on an emitter, by controller: its birth
+     * rate and its random variation, its particles' life expectancy, size,
+     * frames and frame rate, spread, velocity and its random part, and
+     * gravity, and their size, alpha and colour through their lives, with the
+     * percents of their lives those are reached at; its blur length; and its
+     * lightning's delay, radius, scale and subdivisions.
+     */
+    static constexpr graphics::ControllerType kAnimatedFloats[] {
+        graphics::ControllerTypes::birthrate, graphics::ControllerTypes::randomBirthRate, graphics::ControllerTypes::lifeExp,
+        graphics::ControllerTypes::xSize, graphics::ControllerTypes::ySize, graphics::ControllerTypes::fps,
+        graphics::ControllerTypes::frameStart, graphics::ControllerTypes::frameEnd, graphics::ControllerTypes::spread,
+        graphics::ControllerTypes::velocity, graphics::ControllerTypes::randVel, graphics::ControllerTypes::grav,
+        graphics::ControllerTypes::sizeStart, graphics::ControllerTypes::sizeMid, graphics::ControllerTypes::sizeEnd,
+        graphics::ControllerTypes::alphaStart, graphics::ControllerTypes::alphaMid, graphics::ControllerTypes::alphaEnd,
+        graphics::ControllerTypes::percentStart, graphics::ControllerTypes::percentMid, graphics::ControllerTypes::percentEnd,
+        graphics::ControllerTypes::blurLength, graphics::ControllerTypes::lightingDelay, graphics::ControllerTypes::lightingRadius,
+        graphics::ControllerTypes::lightingScale, graphics::ControllerTypes::lightingSubDiv};
+    static constexpr graphics::ControllerType kAnimatedVectors[] {
+        graphics::ControllerTypes::colorStart, graphics::ControllerTypes::colorMid, graphics::ControllerTypes::colorEnd};
+
+    /** A value of kAnimatedFloats or kAnimatedVectors; another controller reads 0 and sets nothing. */
+    float animatedFloat(graphics::ControllerType type) const;
+    void setAnimatedFloat(graphics::ControllerType type, float value);
+    glm::vec3 animatedVector(graphics::ControllerType type) const;
+    void setAnimatedVector(graphics::ControllerType type, glm::vec3 value);
+
     void detonate();
     void rearmSingle();
 

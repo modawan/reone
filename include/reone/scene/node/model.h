@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <array>
 #include <optional>
 
 #include "reone/graphics/animation.h"
@@ -65,19 +66,24 @@ public:
 
     struct AnimationStateFlags {
         static constexpr int transform = 1;
-        static constexpr int alpha = 2;
-        static constexpr int selfIllumColor = 4;
-        static constexpr int color = 8;
-        static constexpr int birthrate = 16;
     };
 
+    /** The most values other than the transform an animation keys on one kind of part. */
+    static constexpr size_t kMaxAnimatedFloats = 32;
+    static constexpr size_t kMaxAnimatedVectors = 3;
+
+    /**
+     * What an animation keys on a part of a model: its transform, and the
+     * values its kind of part takes besides (animatedKeys in model.cpp),
+     * each held at its place in the kind's list with a bit in a mask.
+     */
     struct AnimationState {
         int flags {0};
         glm::mat4 transform {1.0f};
-        float alpha {0.0f};
-        glm::vec3 selfIllumColor {0.0f};
-        glm::vec3 color {0.0f};
-        float birthrate {0.0f};
+        uint32_t floatsKeyed {0};
+        uint32_t vectorsKeyed {0};
+        std::array<float, kMaxAnimatedFloats> floats {};
+        std::array<glm::vec3, kMaxAnimatedVectors> vectors {};
     };
 
     struct AnimationChannel {
@@ -401,6 +407,17 @@ private:
     void rearmSingleEmitters(const std::string &animationRoot);
     void computeAnimationStates(AnimationChannel &channel, float time, const graphics::ModelNode &modelNode, const graphics::ModelNode &animNode);
     void applyAnimationStates(const graphics::ModelNode &modelNode, size_t layers);
+    /**
+     * Gives \p into every value but the transform that \p from keys; with
+     * \p onlyMissing, only those \p into does not key yet.
+     */
+    static void takeAnimationStates(AnimationState &into, const AnimationState &from, bool onlyMissing);
+    /**
+     * Gives \p into the values but the transform of a channel blending in
+     * over another: a value \p to keys is pulled from what \p node shows now
+     * toward \p to's by \p weight; a value only \p beneath keys is its.
+     */
+    static void blendAnimationStates(AnimationState &into, const AnimationState &to, const AnimationState &beneath, const SceneNode &node, float weight);
 
     static AnimationBlendMode getAnimationBlendMode(int flags);
 
