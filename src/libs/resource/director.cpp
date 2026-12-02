@@ -512,20 +512,23 @@ void ResourceDirector::loadOverrideTexturesResource() {
  * hands it to AddEncapsulatedResourceFile with source id 2 into a four-slot
  * table; K2 does the same. They are not startup-table sources in either game,
  * but they are ordinary resource-manager sources.
+ *
+ * The quality pack is mounted before the GUI pack, so a texture both hold is
+ * read from the GUI pack.
  */
 void ResourceDirector::loadTexturePackResources() {
     auto texPacksPath = findFileIgnoreCase(_gamePath, kTexturePackDirectoryName);
     if (!texPacksPath) {
         return;
     }
-    if (auto guiPackPath = findFileIgnoreCase(*texPacksPath, kTexturePackFilenameGUI)) {
-        _resources.addERF(*guiPackPath,
-                          ResourceOwner::Global,
-                          bucketOf(ResourceSourceBucket::EncapsulatedClass2));
-    }
     auto &texPack = kTexQualityToTexPack.at(_graphicsOpt.textureQuality);
     if (auto texPackPath = findFileIgnoreCase(*texPacksPath, texPack)) {
         _resources.addERF(*texPackPath,
+                          ResourceOwner::Global,
+                          bucketOf(ResourceSourceBucket::EncapsulatedClass2));
+    }
+    if (auto guiPackPath = findFileIgnoreCase(*texPacksPath, kTexturePackFilenameGUI)) {
+        _resources.addERF(*guiPackPath,
                           ResourceOwner::Global,
                           bucketOf(ResourceSourceBucket::EncapsulatedClass2));
     }

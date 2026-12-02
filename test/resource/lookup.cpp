@@ -300,12 +300,12 @@ TEST_F(ResourceDirectorLookup, should_mount_global_locations_in_precedence_order
                 {{"a", ResType::Txt, "chitin"},
                  {"b", ResType::Txt, "chitin"}});
     auto texPacks = game.mkdir("texturepacks");
-    writeErf(texPacks / "swpc_tex_gui.erf", ErfWriter::FileType::ERF,
-             {{"b", ResType::Txt, "gui pack"},
-              {"c", ResType::Txt, "gui pack"}});
     writeErf(texPacks / "swpc_tex_tpa.erf", ErfWriter::FileType::ERF,
-             {{"c", ResType::Txt, "texture pack"},
-              {"d", ResType::Txt, "texture pack"}});
+             {{"b", ResType::Txt, "texture pack"},
+              {"c", ResType::Txt, "texture pack"}});
+    writeErf(texPacks / "swpc_tex_gui.erf", ErfWriter::FileType::ERF,
+             {{"c", ResType::Txt, "gui pack"},
+              {"d", ResType::Txt, "gui pack"}});
     writeErf(game.path / "patch.erf", ErfWriter::FileType::ERF,
              {{"d", ResType::Txt, "patch"},
               {"e", ResType::Txt, "patch"}});
@@ -318,8 +318,8 @@ TEST_F(ResourceDirectorLookup, should_mount_global_locations_in_precedence_order
         director->init();
     }
 
-    EXPECT_EQ("gui pack", find("b")) << "GUI texture pack must beat chitin";
-    EXPECT_EQ("texture pack", find("c")) << "quality texture pack must beat GUI pack";
+    EXPECT_EQ("texture pack", find("b")) << "quality texture pack must beat chitin";
+    EXPECT_EQ("gui pack", find("c")) << "GUI texture pack must beat quality pack";
     EXPECT_EQ("patch", find("d")) << "patch.erf must beat texture packs";
     EXPECT_EQ("override", find("e")) << "override must beat patch.erf";
 
