@@ -18,7 +18,7 @@
 #include "reone/resource/container/folder.h"
 
 #include "reone/resource/typeutil.h"
-#include "reone/system/stream/fileinput.h"
+#include "reone/system/stream/filereader.h"
 
 namespace reone {
 
@@ -55,22 +55,21 @@ void FolderResourceContainer::loadDirectory(const std::filesystem::path &path) {
     }
 }
 
-std::optional<ByteBuffer> FolderResourceContainer::findResourceData(const ResourceId &id) {
+std::optional<ByteBuffer> FolderResourceContainer::findResourceData(const ResourceId &id) const {
     auto it = _idToResource.find(id);
     if (it == _idToResource.end()) {
         return std::nullopt;
     }
     auto &resource = it->second;
 
-    auto stream = FileInputStream(resource.path);
-    auto len = stream.length();
-    if (len == 0) {
+    auto file = FileReader(resource.path);
+    if (file.size() == 0) {
         return ByteBuffer();
     }
 
     ByteBuffer buf;
-    buf.resize(len);
-    stream.read(&buf[0], buf.size());
+    buf.resize(file.size());
+    file.readAt(0, &buf[0], buf.size());
 
     return buf;
 }
