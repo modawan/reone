@@ -169,7 +169,7 @@ struct StartGraphicsOptions {
 struct MouseOptions {
     /** The mouse turns the camera unless the right button or a Ctrl key is held. */
     bool mouseLook {false};
-    /** How far a frame of mouse travel turns the camera, from 0 to 255. */
+    /** How strongly the mouse's travel turns the camera, from 0 to 255 (see mouseSensitivity). */
     int sensitivity {44};
     /** The left and right mouse buttons trade places. */
     bool reverseButtons {false};
