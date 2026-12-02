@@ -236,8 +236,8 @@ public:
     virtual void setBones(const std::function<void(BoneUniforms &)> &block) = 0;
     /**
      * Uploads the positions of a dangly mesh's vertices, up to
-     * kMaxDanglyVertices of them. The rest of the block keeps whatever an
-     * earlier mesh left there, which the shader does not read.
+     * kMaxDanglyVertices of them. The rest of the block is left unwritten;
+     * the shader does not read it.
      */
     virtual void setDangly(const std::vector<glm::vec4> &positions) = 0;
     virtual void setParticles(const std::function<void(ParticleUniforms &)> &block) = 0;
