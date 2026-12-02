@@ -152,12 +152,25 @@ void Context::setEnvironment(Environment environment) {
         break;
     }
     // A slot renders its own copy of the effect, so changed properties reach
-    // it only when the effect is loaded into it again. It takes the effect's
-    // name as an ALint, the API's signature.
-    alAuxiliaryEffectSloti(_reverbSlot, AL_EFFECTSLOT_EFFECT, static_cast<ALint>(_reverbEffect));
+    // it only when the effect is loaded into it again. While the reverb is
+    // off the effect keeps them until it goes back in.
+    if (_reverbOn) {
+        alAuxiliaryEffectSloti(_reverbSlot, AL_EFFECTSLOT_EFFECT, static_cast<ALint>(_reverbEffect));
+    }
 #else
     // Without the effects extension there is no environment to render.
     static_cast<void>(environment);
+#endif
+}
+
+void Context::setReverbOn(bool on) {
+    _reverbOn = on;
+#ifdef R_ENABLE_EFX
+    if (_reverbTier == ReverbTier::None) {
+        return;
+    }
+    // The slot takes the effect's name as an ALint, the API's signature.
+    alAuxiliaryEffectSloti(_reverbSlot, AL_EFFECTSLOT_EFFECT, on ? static_cast<ALint>(_reverbEffect) : AL_EFFECT_NULL);
 #endif
 }
 

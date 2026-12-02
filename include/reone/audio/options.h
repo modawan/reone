@@ -37,7 +37,8 @@ struct AudioOptions {
      * The EAX level chosen, from 0 to kMaxEAXLevel, as the configuration and
      * the advanced sound panel keep it. Once the game sets it
      * (Game::setEAXLevel), any level but 0 renders the rooms' environments,
-     * as far as the device renders them.
+     * obstruction and air absorption, as far as the device renders them, and
+     * 0 renders none of them.
      */
     int eaxLevel {kMaxEAXLevel};
     /** The volumes of music, voices, sound effects and movies, from 0 to kMaxVolume. */

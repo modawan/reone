@@ -9,12 +9,20 @@
 
 #include <chrono>
 #include <fstream>
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "../fixtures/audio.h"
+#include "../fixtures/engine.h"
+#include "../fixtures/game.h"
+
+#include "reone/game/game.h"
 #include "reone/game/menupresentation.h"
 
 using namespace reone;
 using namespace reone::game;
+
+using testing::_;
 
 namespace {
 
@@ -116,4 +124,22 @@ TEST(OptionsConfiguration, the_game_completed_record_round_trips_without_losing_
 
     EXPECT_EQ(3, loadGameCompleted(configuration.path, 1));
     EXPECT_NE(std::string::npos, configuration.read().find("Difficulty Level=2"));
+}
+
+// Any EAX level but 0 turns the sound's effects on.
+TEST(EAXOption, any_level_but_none_turns_the_effects_on) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+    auto &mixer = static_cast<audio::MockAudioMixer &>(engine.services().audio.mixer);
+    // The engine's mock outlives the test, so it keeps the calls through a
+    // shared list and takes any later ones too.
+    auto calls = std::make_shared<std::vector<bool>>();
+    EXPECT_CALL(mixer, setEffectsOn(_)).WillRepeatedly([calls](bool on) { calls->push_back(on); });
+
+    game.setEAXLevel(0);
+    game.setEAXLevel(1);
+    game.setEAXLevel(3);
+    EXPECT_EQ(*calls, (std::vector<bool> {false, true, true}));
+    EXPECT_EQ(game.options().audio.eaxLevel, 3);
 }

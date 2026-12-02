@@ -80,6 +80,43 @@ TEST(AudioContext, loads_an_environment_s_preset_into_the_reverb) {
 #endif
 }
 
+// Off takes the reverb out of its slot, so it renders nothing, and an
+// environment set meanwhile is in the reverb when it goes back.
+TEST(AudioContext, turning_the_reverb_off_empties_its_slot) {
+#ifndef R_ENABLE_EFX
+    GTEST_SKIP() << "the OpenAL found has no effects extension";
+#else
+    Context context;
+    if (!openTestContext(context)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    ASSERT_EQ(context.reverbTier(), ReverbTier::EaxReverb);
+    // OpenAL Soft names effects and slots per device from 1, and this device
+    // holds only the reverb's.
+    const ALuint slot = 1;
+    const ALuint effect = 1;
+    ASSERT_TRUE(alIsAuxiliaryEffectSlot(slot));
+    auto slotEffect = [slot]() {
+        ALint attached = -1;
+        alGetAuxiliaryEffectSloti(slot, AL_EFFECTSLOT_EFFECT, &attached);
+        return attached;
+    };
+    EXPECT_EQ(slotEffect(), static_cast<ALint>(effect));
+
+    context.setReverbOn(false);
+    EXPECT_EQ(slotEffect(), AL_EFFECT_NULL);
+
+    context.setEnvironment(Environment::Underwater);
+    EXPECT_EQ(slotEffect(), AL_EFFECT_NULL);
+
+    context.setReverbOn(true);
+    EXPECT_EQ(slotEffect(), static_cast<ALint>(effect));
+    const EFXEAXREVERBPROPERTIES underwater = EFX_REVERB_PRESET_UNDERWATER;
+    EXPECT_FLOAT_EQ(eaxReverbProperty(effect, AL_EAXREVERB_GAINHF), underwater.flGainHF);
+    EXPECT_EQ(alGetError(), AL_NO_ERROR);
+#endif
+}
+
 // The highs end up at the filter's overall gain times its high-frequency one.
 TEST(AudioContext, obstruction_takes_the_highs_down_twenty_decibels_and_the_lows_five) {
     auto decibels = [](float gain) { return 20.0f * std::log10(gain); };
