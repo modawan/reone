@@ -5026,6 +5026,106 @@ TEST(CreatureNavigationFailure, a_move_to_an_object_in_another_room_no_path_reac
     EXPECT_TRUE(action->isCompleted());
 }
 
+namespace {
+
+// A door whose two action points stand a metre either side of it, south
+// (first) and north (second), at position.
+std::shared_ptr<Door> makeUsePointDoor(Game &game, TestEngine &engine, const glm::vec3 &position) {
+    testSceneGraph(engine);
+    auto walkmesh = makeDoorWalkmesh();
+    walkmesh->relativeUsePositions = {glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)};
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("genericdoors"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeGenericDoorsTable()));
+    EXPECT_CALL(engine.resourceModule().models(), get("testdoor"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeDoorModel(DoorAnimations())));
+    // The newest expectation is matched first: the closed walkmesh last.
+    EXPECT_CALL(engine.resourceModule().walkmeshes(), get(_, ResType::Dwk))
+        .Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().walkmeshes(), get("testdoor0", ResType::Dwk))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(walkmesh));
+    auto gff = Gff::Builder()
+                   .field(Gff::Field::newByte("GenericType", 1))
+                   .field(Gff::Field::newByte("Static", 0))
+                   .field(Gff::Field::newFloat("X", position.x))
+                   .field(Gff::Field::newFloat("Y", position.y))
+                   .field(Gff::Field::newFloat("Z", position.z))
+                   .build();
+    auto door = game.newDoor();
+    door->deserialize(*gff, SerializedIdentityContext::templateResource());
+    return door;
+}
+
+// While this lives, the ground north of y = 0 is not walkable (material 1);
+// the shared test scene graph gets its walkable ground back after.
+class ScopedUnwalkableNorth {
+public:
+    explicit ScopedUnwalkableNorth(TestEngine &engine) :
+        _graph(testSceneGraph(engine)) {
+        ON_CALL(_graph, findRoomFace(_, _, _))
+            .WillByDefault(Invoke([](const scene::WalkmeshSceneNode &, const glm::vec3 &position, scene::RoomFaceProbe) {
+                return std::optional<scene::RoomFace>(
+                    scene::RoomFace {position.y > 0.0f ? 1u : 0u, 0.0f, glm::vec3(0.0f, 0.0f, 1.0f)});
+            }));
+    }
+
+    ~ScopedUnwalkableNorth() {
+        ON_CALL(_graph, findRoomFace(_, _, _))
+            .WillByDefault(Return(std::optional<scene::RoomFace>(scene::RoomFace {0, 0.0f, glm::vec3(0.0f, 0.0f, 1.0f)})));
+    }
+
+private:
+    scene::MockSceneGraph &_graph;
+};
+
+} // namespace
+
+// A creature nearer a door's second action point, which is off the
+// walkmesh, uses the door from its first point. The other point was tried
+// only when the first was the nearer, so the use point was the world origin
+// (Kashyyyk's Holder of the Laws door, kas_m23aa, clicked from the walkway).
+TEST(DoorUsePoint, the_farther_point_stands_in_for_a_nearer_one_off_the_walkmesh_either_way) {
+    BlockedDoorFixtureBase fixture;
+    auto door = makeUsePointDoor(fixture.game, fixture.engine, glm::vec3(20.0f, 0.0f, 0.0f));
+    fixture.area->add(door);
+    ScopedUnwalkableNorth north(fixture.engine);
+
+    // From the north the second point (y = 1) is nearer, off the walkmesh.
+    const glm::vec3 fromNorth = door->nearestActionPoint(glm::vec3(20.0f, 3.0f, 0.0f), false);
+    EXPECT_NEAR(20.0f, fromNorth.x, 1e-4f);
+    EXPECT_NEAR(-1.0f, fromNorth.y, 1e-4f);
+    // From the south the first point is nearer and walkable, as before.
+    const glm::vec3 fromSouth = door->nearestActionPoint(glm::vec3(20.0f, -3.0f, 0.0f), false);
+    EXPECT_NEAR(20.0f, fromSouth.x, 1e-4f);
+    EXPECT_NEAR(-1.0f, fromSouth.y, 1e-4f);
+}
+
+// The open walks to that point instead of giving up at once: no path reached
+// the world origin, in another room.
+TEST(DoorUsePoint, an_open_door_order_from_the_side_off_the_walkmesh_walks_to_the_other_point) {
+    BlockedDoorFixture fixture;
+    loadTwoRoomWalkmesh(*fixture.area);
+    auto door = makeUsePointDoor(fixture.game, fixture.engine, glm::vec3(20.0f, 0.0f, 0.0f));
+    fixture.area->add(door);
+    ScopedUnwalkableNorth north(fixture.engine);
+    auto npc = fixture.addCreature("k_def_blocked01");
+    npc->setPosition(glm::vec3(23.0f, 3.0f, 0.0f));
+
+    const glm::vec3 use = npc->useRange(*door).point;
+    EXPECT_NEAR(20.0f, use.x, 1e-4f);
+    EXPECT_NEAR(-1.0f, use.y, 1e-4f);
+
+    auto action = fixture.game.newAction<OpenDoorAction>(door);
+    npc->addAction(action);
+    action->execute(action, *npc, 0.1f);
+
+    EXPECT_FALSE(npc->navigationFailed());
+    EXPECT_FALSE(action->isCompleted());
+    EXPECT_TRUE(TestGameModule::hasAreaRuntimePath(*npc));
+}
+
 // Give the area a walkmesh of two rooms that a ramp joins: an upper floor at
 // height 0 from x = -12 to 2, and a lower one at height -1 from x = 4 to 12.
 void loadTwoLevelWalkmesh(Area &area) {

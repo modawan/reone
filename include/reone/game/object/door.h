@@ -266,8 +266,8 @@ public:
     /**
      * The point a creature at from goes to in order to use the door: of the
      * two use points of the state the door stands in (or, with closed, of its
-     * closed state), the nearer one over walkable ground, the farther one
-     * only when the nearer one is the first; then, for a door not closed, a
+     * closed state), the nearer one over walkable ground, else the farther
+     * one over walkable ground; then, for a door not closed, a
      * point of the closed state that is nearer still and over walkable
      * ground. The world origin when no point qualifies.
      */
