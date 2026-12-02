@@ -7150,6 +7150,35 @@ TEST(RemoveHeartbeat, is_not_registered_for_kotor_one) {
     EXPECT_EQ("RemoveHeartbeat", k2.get(kRemoveHeartbeatRoutine).name());
 }
 
+// A placeable keeps its last user, and GetLastUsedBy reports it in a script
+// the placeable runs after its OnUsed. A conversation the use starts tests the
+// user in its conditions: K1's Kashyyyk swoop (k_pkas_check2,
+// GetItemPossessedBy(GetLastUsedBy(), "kas25_datapad")).
+TEST(PlaceableLastUsedBy, get_last_used_by_reports_the_last_user_after_the_use_script) {
+    HeartbeatFixture fixture;
+    serveScript(fixture.engine, "k_plc_used", makeInertScript("k_plc_used"));
+    auto swoop = fixture.addPlaceable("swoop", "", "k_plc_used");
+    auto user = fixture.game.newCreature();
+    fixture.area->add(user);
+    Routines routines(GameID::TSL, &fixture.game, &fixture.engine.services());
+    routines.init();
+    script::Routine &routine = routines.get(routines.getIndexByName("GetLastUsedBy"));
+    auto lastUsedBy = [&]() {
+        script::ExecutionContext ctx;
+        ctx.routines = &routines;
+        ctx.args.emplace_back(script::ArgKind::Caller, script::Variable::ofObject(swoop->id()));
+        return routine.invoke({}, ctx).objectId;
+    };
+    EXPECT_EQ(script::kObjectInvalid, swoop->lastUsedBy());
+    EXPECT_EQ(script::kObjectInvalid, lastUsedBy());
+
+    swoop->runOnUsed(user);
+
+    EXPECT_EQ(1, dispatchesOf("k_plc_used"));
+    EXPECT_EQ(user->id(), swoop->lastUsedBy());
+    EXPECT_EQ(user->id(), lastUsedBy());
+}
+
 
 namespace {
 

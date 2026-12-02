@@ -293,6 +293,11 @@ public:
     void setLastEnteredId(uint32_t objectId) { _lastEnteredId = objectId; }
     void onClosed(uint32_t closerId);
     void runOnUsed(std::shared_ptr<Object> usedBy);
+    /**
+     * The object that last used this placeable, which GetLastUsedBy reports
+     * outside the OnUsed script too; kObjectInvalid before any use.
+     */
+    uint32_t lastUsedBy() const { return _lastUsedBy; }
     void runOnInvDisturbed(uint32_t triggerrer, InventoryDisturbType type, uint32_t item);
     void setOnDialog(std::string onDialog) { _onDialog = std::move(onDialog); }
 
@@ -354,6 +359,7 @@ private:
     uint8_t _will {0};
     uint8_t _ref {0};
     uint32_t _lastEnteredId {script::kObjectInvalid};
+    uint32_t _lastUsedBy {script::kObjectInvalid};
     bool _hasInventory {false};
     bool _useSearch {false};
     bool _partyInteract {false};
