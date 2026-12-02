@@ -417,6 +417,7 @@ void Placeable::onClosed(uint32_t closerId) {
 }
 
 void Placeable::runOnUsed(std::shared_ptr<Object> usedBy) {
+    _lastUsedBy = usedBy ? usedBy->id() : script::kObjectInvalid;
     if (_onUsed.empty()) {
         return;
     }
@@ -426,7 +427,7 @@ void Placeable::runOnUsed(std::shared_ptr<Object> usedBy) {
 
     if (usedBy) {
         args.emplace_back(script::ArgKind::LastUsedBy,
-                          Variable::ofObject(usedBy->id()));
+                          Variable::ofObject(_lastUsedBy));
     }
 
     _game.scriptRunner().run(_onUsed, args);
