@@ -44,14 +44,7 @@ static const std::unordered_map<LogChannel, std::string> kChannelToName {
 
 static constexpr int kBufferSize = 512;
 
-static std::atomic<uint64_t> g_nextLoggerId {0};
-
 Logger Logger::instance;
-thread_local std::unordered_map<uint64_t, std::ostringstream *> Logger::threadBuffers;
-
-Logger::Logger() :
-    _id(g_nextLoggerId++) {
-}
 
 void Logger::init(LogSeverity minSeverity,
                   std::set<LogChannel> enabledChannels,
@@ -83,10 +76,8 @@ void Logger::deinit() {
     if (!_inited) {
         return;
     }
-    std::lock_guard<std::mutex> lock {_buffersMutex};
-    for (auto &buffer : _buffers) {
-        flush(buffer);
-    }
+    std::lock_guard<std::mutex> lock {_mutex};
+    writeBuffer();
     _inited = false;
 }
 
@@ -103,18 +94,21 @@ void Logger::append(std::string message,
     SDL_GetCurrentTime(&timeNs);
     int64_t timeMs = (timeNs - _initTimeNs) / 1000000;
 
+    // Formatted before taking the lock, so a line is stamped a moment before
+    // it is placed. Two threads' lines can sit slightly out of time order,
+    // never out of the order they were placed in.
     auto formatted = str(boost::format("%1%.%2$03d %3$5s [%4%][%5%] %6%\n") %
                          (timeMs / 1000) % (timeMs % 1000) %
                          kSeverityToName.at(severity) %
                          threadName() %
                          kChannelToName.at(channel) %
                          message);
-    auto &buf = threadBuffer();
-    buf.write(&formatted[0], formatted.length());
-    // A warning or error goes out at once, with whatever this thread buffered
-    // before it, so it survives a crash that follows.
-    if (severity >= LogSeverity::Warn || buf.tellp() >= kBufferSize) {
-        flush(buf);
+    std::lock_guard<std::mutex> lock {_mutex};
+    _buffer.write(&formatted[0], formatted.length());
+    // A warning or error goes out at once, with every line buffered before
+    // it from any thread, so they survive a crash that follows.
+    if (severity >= LogSeverity::Warn || _buffer.tellp() >= kBufferSize) {
+        writeBuffer();
     }
 }
 
@@ -122,35 +116,19 @@ void Logger::flush() {
     if (!_inited) {
         return;
     }
-    auto it = threadBuffers.find(_id);
-    if (it == threadBuffers.end()) {
-        return;
-    }
-    flush(*it->second);
+    std::lock_guard<std::mutex> lock {_mutex};
+    writeBuffer();
 }
 
-std::ostringstream &Logger::threadBuffer() {
-    auto it = threadBuffers.find(_id);
-    if (it != threadBuffers.end()) {
-        return *it->second;
-    }
-    std::lock_guard<std::mutex> lock {_buffersMutex};
-    auto &buffer = _buffers.emplace_back();
-    threadBuffers[_id] = &buffer;
-    return buffer;
-}
-
-void Logger::flush(std::ostringstream &buffer) {
-    if (!_stream) {
+// Called with _mutex held.
+void Logger::writeBuffer() {
+    if (!_stream || _buffer.tellp() == 0) {
         return;
     }
-    auto str = buffer.str();
-    {
-        std::lock_guard<std::mutex> lock {_streamMutex};
-        _stream->write(&str[0], str.length());
-        _stream->flush();
-    }
-    buffer.str("");
+    auto str = _buffer.str();
+    _stream->write(&str[0], str.length());
+    _stream->flush();
+    _buffer.str("");
 }
 
 } // namespace reone

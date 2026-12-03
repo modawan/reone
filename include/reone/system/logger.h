@@ -26,8 +26,6 @@ class Logger : boost::noncopyable {
 public:
     static Logger instance;
 
-    Logger();
-
     ~Logger() {
         deinit();
     }
@@ -61,6 +59,7 @@ public:
         append(message.str(), channel, severity);
     }
 
+    /** Writes out every line buffered so far, from any thread. */
     void flush();
 
     bool isChannelEnabled(LogChannel channel) const {
@@ -97,30 +96,23 @@ public:
     int64_t initTimeNs() const { return _initTimeNs; }
 
 private:
-    // Every thread that writes to a logger gets a buffer of its own in that
-    // logger. They are found by the logger's id, not its address, so a logger
-    // created where a destroyed one lived never picks up its buffers.
-    static thread_local std::unordered_map<uint64_t, std::ostringstream *> threadBuffers;
-
-    uint64_t _id;
     LogSeverity _minSeverity {LogSeverity::Warn};
     std::set<LogChannel> _enabledChannels;
     std::unique_ptr<std::ostream> _stream;
     std::optional<std::string> _filename;
     bool _inited {false};
 
-    std::list<std::ostringstream> _buffers;
-
-    // Guards _buffers, which each thread adds its buffer to on its first line.
-    std::mutex _buffersMutex;
-    // Guards _stream, which every thread's flush writes to.
-    std::mutex _streamMutex;
+    // Lines from every thread go into one buffer in the order they are
+    // appended, so the file reads in that order.
+    std::ostringstream _buffer;
+    // Guards _buffer and _stream together, so a line can't land in the
+    // buffer while another thread is writing the buffer out.
+    std::mutex _mutex;
 
     int64_t _initTimeNs {0};
 
     void deinit();
-    std::ostringstream &threadBuffer();
-    void flush(std::ostringstream &buffer);
+    void writeBuffer();
 };
 
 } // namespace reone
