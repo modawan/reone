@@ -23,6 +23,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <future>
+#include <limits>
 #include <stdexcept>
 #include <streambuf>
 #include <thread>
@@ -88,6 +89,19 @@ TEST_NOINLINE void crashInNamedHelper() {
     std::raise(SIGSEGV);
 #endif
     std::abort();
+}
+
+// Recurses until the stack runs out. Each frame holds a little over 1 KB,
+// under a page, so the overflow happens in this function's own frames and not
+// in a compiler's stack probe, which not every unwinder can trace through.
+// Adding the frame after the call keeps the recursion from becoming a loop.
+TEST_NOINLINE int overflowStackInNamedHelper(int depth) {
+    volatile char frame[1024];
+    frame[0] = static_cast<char>(depth);
+    if (depth == std::numeric_limits<int>::max()) {
+        return frame[0];
+    }
+    return overflowStackInNamedHelper(depth + 1) + frame[0];
 }
 
 TEST_NOINLINE void throwFromWorkerThread() {
@@ -188,6 +202,41 @@ TEST(CrashReportDeathTest, should_report_a_crash_on_a_worker_thread_with_its_bac
             std::thread(crashInNamedHelper).join();
         },
         expected);
+}
+
+TEST(CrashReportDeathTest, should_report_a_stack_overflow_on_a_started_thread) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+#if defined(_WIN32)
+    const char *crash = "C00000FD";
+#elif defined(__APPLE__)
+    // macOS raises SIGBUS when a thread runs into its stack's guard page.
+    const char *crash = "SIGBUS";
+#else
+    const char *crash = "SIGSEGV";
+#endif
+#ifdef _MSC_VER
+    Matcher<const std::string &> expected = AllOf(HasSubstr(crash), HasSubstr("[overflowing]"));
+#else
+    Matcher<const std::string &> expected = AllOf(HasSubstr(crash), HasSubstr("[overflowing]"), HasSubstr(NAME_OF(overflowStackInNamedHelper)));
+#endif
+
+    EXPECT_DEATH(
+        {
+            installReportToStderr();
+            startThread("overflowing", []() { overflowStackInNamedHelper(0); }).join();
+        },
+        expected);
+}
+
+TEST(CrashReportDeathTest, should_name_a_started_thread_that_crashes) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+
+    EXPECT_DEATH(
+        {
+            installReportToStderr();
+            startThread("started-for-the-test", crashInNamedHelper).join();
+        },
+        HasSubstr("[started-for-the-test]"));
 }
 
 TEST(CrashReportDeathTest, should_write_one_report_when_threads_crash_together) {

@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -125,6 +126,21 @@ const char *describeSignal(int sig);
 // Whether the calling thread has stack set aside for reporting an overflow.
 bool hasCrashStack();
 
+// Prepares the calling thread for crash reports while it lives, once
+// installCrashReport has run: its name where the report can read it, and
+// stack set aside for reporting an overflow. Before that it does nothing.
+class ThreadSetup {
+public:
+    ThreadSetup();
+    ~ThreadSetup();
+
+    ThreadSetup(const ThreadSetup &) = delete;
+    ThreadSetup &operator=(const ThreadSetup &) = delete;
+
+private:
+    std::unique_ptr<char[]> _crashStack;
+};
+
 // In posix.cpp or windows.cpp.
 
 // Opens the report's own append handle to the logger's file, or standard
@@ -155,6 +171,9 @@ void writeAbortTraceWithinDeadline(bool describeExceptionBeingHandled);
 // the calling thread, and returns whether it could. Windows reserves its own
 // and ignores crashStack. The memory must stay valid while the thread runs.
 bool setUpThread(char *crashStack);
+
+// Undoes setUpThread, so its stack can be freed.
+void tearDownThread();
 
 // Installs the platform's crash handlers: signals, and on Windows the
 // unhandled-exception filter.

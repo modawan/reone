@@ -28,9 +28,11 @@ void setThreadName(std::string name);
 const std::string &threadName();
 
 /**
- * Starts a thread that runs body, named name in the log and in the system's
- * own tools, which may shorten it. An exception that escapes body ends the
- * process, as on any std::thread.
+ * Starts a thread that runs body, named name in the log, in crash reports and
+ * in the system's own tools, which may shorten it. Once installCrashReport has
+ * run, a thread started here is set up for it, so a stack overflow on it is
+ * reported too. An exception that escapes body ends the process, as on any
+ * std::thread, and is reported like any other exception nothing caught.
  */
 std::thread startThread(std::string name, std::function<void()> body);
 
