@@ -45,6 +45,13 @@ void setThreadName(std::string name) {
     g_threadNames.insert_or_assign(std::this_thread::get_id(), std::move(name));
 }
 
+// Called as a started thread ends, so a later thread given the same ID isn't
+// logged under its name.
+static void forgetThreadName() {
+    std::lock_guard<std::mutex> lock {g_threadNamesMutex};
+    g_threadNames.erase(std::this_thread::get_id());
+}
+
 const std::string &threadName() {
     std::lock_guard<std::mutex> lock {g_threadNamesMutex};
     auto id = std::this_thread::get_id();
@@ -54,6 +61,16 @@ const std::string &threadName() {
         g_threadNames.insert({id, stream.str()});
     }
     return g_threadNames.at(id);
+}
+
+std::thread startThread(std::string name, std::function<void()> body) {
+    return std::thread([name = std::move(name), body = std::move(body)]() {
+        setThreadName(name);
+        struct NameRelease {
+            ~NameRelease() { forgetThreadName(); }
+        } nameRelease;
+        body();
+    });
 }
 
 } // namespace reone
