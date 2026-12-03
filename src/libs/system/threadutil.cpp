@@ -27,6 +27,8 @@
 #include <pthread.h>
 #endif
 
+#include "crashreport/report.h"
+
 namespace reone {
 
 static std::thread::id g_mainThreadId;
@@ -117,6 +119,8 @@ std::thread startThread(std::string name, std::function<void()> body) {
         struct NameRelease {
             ~NameRelease() { forgetThreadName(); }
         } nameRelease;
+        // After the name, which it copies for the crash report.
+        crashreport::ThreadSetup crashSetup;
         body();
     });
 }

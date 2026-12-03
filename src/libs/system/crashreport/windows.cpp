@@ -234,6 +234,10 @@ bool setUpThread(char *) {
     return SetThreadStackGuarantee(&guarantee) != 0;
 }
 
+void tearDownThread() {
+    // The stack guarantee and the terminate handler end with the thread.
+}
+
 void installHandlers() {
     g_framesReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     // MSVC's runtime filter turns C++ exceptions into std::terminate, and

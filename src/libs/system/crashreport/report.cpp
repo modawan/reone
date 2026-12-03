@@ -43,6 +43,10 @@ static std::atomic<bool> g_reportClaimed {false};
 static_assert(std::atomic<bool>::is_always_lock_free);
 static thread_local bool t_ownsReport = false;
 
+// Set once installCrashReport has run. Threads started before then aren't set
+// up for it.
+static std::atomic<bool> g_installed {false};
+
 static int64_t g_startTimeNs = 0;
 static std::uintptr_t g_moduleBase = 0;
 
@@ -216,6 +220,22 @@ static void setUpThisThread(char *crashStack) {
     t_hasCrashStack = setUpThread(crashStack);
 }
 
+ThreadSetup::ThreadSetup() {
+    if (!g_installed) {
+        return;
+    }
+    _crashStack = std::make_unique<char[]>(kCrashStackSize);
+    setUpThisThread(_crashStack.get());
+}
+
+ThreadSetup::~ThreadSetup() {
+    if (!_crashStack) {
+        return;
+    }
+    t_hasCrashStack = false;
+    tearDownThread();
+}
+
 } // namespace crashreport
 
 void installCrashReport(const Logger &logger) {
@@ -227,6 +247,7 @@ void installCrashReport(const Logger &logger) {
     // The installing thread keeps its crash stack for the life of the process.
     alignas(16) static char installingThreadStack[crashreport::kCrashStackSize];
     crashreport::setUpThisThread(installingThreadStack);
+    crashreport::g_installed = true;
 }
 
 std::string currentBacktrace() {
