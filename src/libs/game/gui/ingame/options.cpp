@@ -1203,16 +1203,15 @@ void OptionsMenu::showVolumes() {
 
 // Advanced sound
 
-// The page's text in each game: the descriptions of Force Software and EAX,
-// then the names of EAX levels 0 (none), 1, 2 and 3.
+// The page's text in each game: the description of EAX, then the names of
+// EAX levels 0 (none), 1, 2 and 3.
 struct AdvancedSoundStrRefs {
-    int forceSoftwareDescription;
     int eaxDescription;
     std::array<int, AudioOptions::kMaxEAXLevel + 1> eaxNames;
 };
 
-static constexpr AdvancedSoundStrRefs kK1AdvancedSoundStrRefs {48577, 48578, {48573, 48574, 48575, 48576}};
-static constexpr AdvancedSoundStrRefs kTSLAdvancedSoundStrRefs {48718, 48719, {48746, 48747, 48748, 48749}};
+static constexpr AdvancedSoundStrRefs kK1AdvancedSoundStrRefs {48578, {48573, 48574, 48575, 48576}};
+static constexpr AdvancedSoundStrRefs kTSLAdvancedSoundStrRefs {48719, {48746, 48747, 48748, 48749}};
 
 static const AdvancedSoundStrRefs &advancedSoundStrRefs(bool tsl) {
     return tsl ? kTSLAdvancedSoundStrRefs : kK1AdvancedSoundStrRefs;
@@ -1247,31 +1246,18 @@ void OptionsMenu::loadAdvancedSoundPanel() {
         });
     }
 
-    // In TSL, letting go of forced software starts the EAX level again from
-    // none.
-    controls.CB_FORCESOFTWARE->setOnClick([this]() {
-        _forceSoftware = !_forceSoftware;
-        if (!_forceSoftware && _game.isTSL()) {
-            _eaxLevel = 0;
-        }
-        showAdvancedSound();
-    });
-    controls.CB_FORCESOFTWARE->setOnSelectionChanged([this](bool selected) {
-        if (selected) {
-            describe(*_advancedSoundControls.LB_DESC, advancedSoundStrRefs(_game.isTSL()).forceSoftwareDescription);
-        }
-    });
+    // OpenAL Soft mixes in software, so the page has no hardware to choose.
+    // TSL's arrow keys stop on hidden controls but pass over disabled ones.
+    controls.CB_FORCESOFTWARE->setVisible(false);
+    controls.CB_FORCESOFTWARE->setDisabled(true);
     // The default EAX level is the highest the device renders.
     controls.BTN_DEFAULT->setOnClick([this]() {
-        _forceSoftware = AudioOptions().forceSoftware;
         _eaxLevel = _game.bestEAXLevel();
         showAdvancedSound();
     });
-    // OK keeps the page's Force Software and EAX level, and the sound runs at
-    // the level as far as the device renders it, at none while software sound
-    // is forced; Cancel, like Escape, drops them.
+    // OK keeps the page's EAX level, and the sound runs at the level as far as
+    // the device renders it; Cancel, like Escape, drops it.
     controls.BTN_BACK->setOnClick([this]() {
-        _game.options().audio.forceSoftware = _forceSoftware;
         _game.setEAXLevel(_eaxLevel);
         closePage();
     });
@@ -1281,10 +1267,9 @@ void OptionsMenu::loadAdvancedSoundPanel() {
 }
 
 void OptionsMenu::openAdvancedSoundPanel() {
-    _forceSoftware = _game.options().audio.forceSoftware;
     _eaxLevel = _game.options().audio.eaxLevel;
     showAdvancedSound();
-    describe(*_advancedSoundControls.LB_DESC, advancedSoundStrRefs(_game.isTSL()).forceSoftwareDescription);
+    describe(*_advancedSoundControls.LB_DESC, advancedSoundStrRefs(_game.isTSL()).eaxDescription);
     openPage(*_advancedSoundGUI, [] {});
 }
 
@@ -1300,18 +1285,10 @@ void OptionsMenu::stepEAXLevel(int direction) {
 void OptionsMenu::showAdvancedSound() {
     const auto &controls = _advancedSoundControls;
     const int level = std::clamp(_eaxLevel, 0, AudioOptions::kMaxEAXLevel);
-    controls.CB_FORCESOFTWARE->setOn(_forceSoftware);
     controls.BTN_EAX->setTextMessage(_services.resource.strings.getText(advancedSoundStrRefs(_game.isTSL()).eaxNames[level]));
     controls.BTN_EAXLEFT->setVisible(level > 0);
     controls.BTN_EAXRIGHT->setVisible(level < _game.bestEAXLevel());
-    for (const auto &control : {controls.BTN_EAX, controls.BTN_EAXLEFT, controls.BTN_EAXRIGHT}) {
-        control->setDisabled(_forceSoftware);
-    }
-    // The level's caption takes each game's colour for an enabled or a
-    // disabled control.
-    const glm::vec3 enabledColor = _game.isTSL() ? kTSLColorNewText : kK1ColorBlue;
-    const glm::vec3 disabledColor = _game.isTSL() ? kTSLColorDisabledText : kK1ColorDisabledText;
-    controls.BTN_EAX->setTextColor(_forceSoftware ? disabledColor : enabledColor);
+    controls.BTN_EAX->setTextColor(_game.isTSL() ? kTSLColorNewText : kK1ColorBlue);
 }
 
 // Mouse

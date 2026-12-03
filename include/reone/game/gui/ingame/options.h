@@ -217,9 +217,8 @@ private:
 
     /**
      * The advanced sound options page, opened from the sound page's
-     * BTN_ADVANCED: Force Software and the EAX level. Its changes wait for OK
-     * (BTN_BACK); Cancel and Escape drop them. In TSL turning Force Software
-     * off sets the level to none.
+     * BTN_ADVANCED: the EAX level. Its changes wait for OK (BTN_BACK); Cancel
+     * and Escape drop them.
      */
     struct AdvancedSoundControls {
         std::shared_ptr<gui::Button> BTN_BACK;
@@ -279,8 +278,6 @@ private:
 
     std::shared_ptr<gui::IGUI> _advancedSoundGUI;
     AdvancedSoundControls _advancedSoundControls;
-    /** Force Software as the advanced sound page shows it, until OK keeps it. */
-    bool _forceSoftware {false};
     /** The EAX level as the advanced sound page shows it, until OK keeps it. */
     int _eaxLevel {0};
 
@@ -361,14 +358,13 @@ private:
 
     /** Load the advanced sound options page and wire its controls. */
     void loadAdvancedSoundPanel();
-    /** Open the advanced sound page on the current options, describing Force Software. */
+    /** Open the advanced sound page on the current options, describing EAX. */
     void openAdvancedSoundPanel();
     /** Step the page's EAX level down or up, from none to the highest the device renders. */
     void stepEAXLevel(int direction);
     /**
-     * Show Force Software and the EAX level as the page holds them, the level
-     * with an arrow on each side it can step to; while Force Software is on,
-     * the EAX controls are disabled.
+     * Show the EAX level as the page holds it, with an arrow on each side it
+     * can step to.
      */
     void showAdvancedSound();
 

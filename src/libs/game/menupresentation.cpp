@@ -43,7 +43,6 @@ const std::string kMusicVolumeKey {"musicvol"};
 const std::string kVoiceVolumeKey {"voicevol"};
 const std::string kSoundVolumeKey {"soundvol"};
 const std::string kMovieVolumeKey {"movievol"};
-const std::string kForceSoftwareKey {"forcesoftware"};
 const std::string kShadowsKey {"shadows"};
 const std::string kSoftShadowsKey {"softshadows"};
 const std::string kGrassKey {"grass"};
@@ -560,7 +559,6 @@ void saveSoundOptions(const std::filesystem::path &path, const audio::AudioOptio
                                      {kVoiceVolumeKey, options.voiceVolume},
                                      {kSoundVolumeKey, options.soundVolume},
                                      {kMovieVolumeKey, options.movieVolume},
-                                     {kForceSoftwareKey, options.forceSoftware ? 1 : 0},
                                      {kEAXLevelKey, options.eaxLevel},
                                  });
     configuration.write(path);
