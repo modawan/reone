@@ -122,6 +122,17 @@ void IdleCycle::update(float dt) {
     }
 }
 
+IdleCycle::Settings newCharacterIdle() {
+    IdleCycle::Settings settings;
+    settings.pauses = {"pause1", "pause2"};
+    settings.gestures = {"greeting", "hturnl", "hturnr", "pausebrd", "pausesh", "pause3"};
+    settings.minWait = 10.0f;
+    settings.waitSteps = 200;
+    settings.waitStep = 0.1f;
+    settings.randomStart = true;
+    return settings;
+}
+
 } // namespace game
 
 } // namespace reone

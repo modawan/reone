@@ -32,8 +32,6 @@
 #include "reone/game/types.h"
 #include "reone/graphics/di/services.h"
 #include "reone/gui/control/label.h"
-#include "reone/gui/sceneinitializer.h"
-#include "reone/resource/provider/models.h"
 #include "reone/resource/resources.h"
 #include "reone/resource/strings.h"
 #include "reone/scene/di/services.h"
@@ -82,8 +80,6 @@ static const std::unordered_set<std::string> kK1PanelControls {"LBL_LEVEL"};
 /** The controls the panel also shows in TSL: its statistics frame and captions. */
 static const std::unordered_set<std::string> kTSLPanelControls {
     "LBL_STATSBACK", "LBL_STATSBORDER", "LBL_PORTBORDER", "LBL_VIT_NAME", "LBL_DEF_NAME", "LBL_BAR1"};
-
-static constexpr float kModelScale = 1.1f;
 
 CharacterGeneration::CharacterGeneration(Game &game, ServicesView &services) :
     GameGUI(game, services) {
@@ -215,6 +211,7 @@ GameGUI *CharacterGeneration::getSubGUI() const {
 
 void CharacterGeneration::update(float dt) {
     GameGUI::update(dt);
+    _characterIdle.update(dt);
     getSubGUI()->update(dt);
 }
 
@@ -263,7 +260,14 @@ void CharacterGeneration::setAttributesVisible(bool visible) {
 void CharacterGeneration::startCreation() {
     _type = Type::Quick;
     _character = Character();
+    _characterIdle.stop();
+    _characterIdle.restartWait(false);
+    // The panel shows nothing of an earlier character until a class is
+    // picked.
     _controls.LBL_NAME->setTextMessage("");
+    _controls.LBL_CLASS->setTextMessage("");
+    _controls.PORTRAIT_LBL->setBorderFill(std::shared_ptr<Texture> {});
+    setAttributesVisible(false);
     showLevelUpTitle(false);
     _classSelection->setupClassButtons();
     openClassSelection();
@@ -304,7 +308,9 @@ void CharacterGeneration::startLevelUp(bool forced) {
     character.portraitId = partyLeader->portraitId();
     character.gender = partyLeader->gender();
     character.attributes = partyLeader->attributes();
-    setCharacter(std::move(character));
+    // Every level-up shows the levelled creature afresh, posed and portrayed
+    // for its good/evil as it is now.
+    setCharacter(std::move(character), true);
 
     // The level the character is rising to, after its caption when the
     // panel has no separate level caption.
@@ -356,6 +362,7 @@ void CharacterGeneration::openCustom() {
 }
 
 void CharacterGeneration::openPortraitSelection() {
+    _portraitSelection->updatePortraits();
     _controls.MODEL_LBL->setVisible(false);
     changeScreen(CharGenScreen::PortraitSelection);
 }
@@ -594,15 +601,16 @@ void CharacterGeneration::finish() {
     }
 }
 
-void CharacterGeneration::setCharacter(Character character) {
-    bool appearanceChanged = character.appearance != _character.appearance;
+void CharacterGeneration::setCharacter(Character character, bool reloadView) {
+    bool viewChanged = reloadView ||
+                       character.appearance != _character.appearance ||
+                       character.portraitId != _character.portraitId;
 
     _character = std::move(character);
     _controls.LBL_NAME->setTextMessage(_character.name);
 
-    if (appearanceChanged) {
+    if (viewChanged) {
         reloadCharacterModel();
-        _portraitSelection->updatePortraits();
     }
 
     updateAttributes();
@@ -614,35 +622,68 @@ void CharacterGeneration::setCharacterName(std::string name) {
 }
 
 void CharacterGeneration::reloadCharacterModel() {
-    auto &sceneGraph = _services.scene.graphs.get(kSceneCharGen);
-    const Control::Extent &extent = _controls.MODEL_LBL->extent();
-    float aspect = extent.width / static_cast<float>(extent.height);
+    auto &sceneGraph = newViewGraph(kSceneCharGen);
+    // A level-up shows the levelled creature as the character sheet does, in
+    // what it wears and posed for its good/evil; a new character is not in the
+    // world yet, and its view poses only the light.
+    const auto subject = _type == Type::LevelUp ? _game.party().getLeader() : nullptr;
+    auto creature = subject ? newShownCreature(sceneGraph, *subject)
+                            : newPreviewCreature(_game, sceneGraph, _character.appearance,
+                                                 _character.attributes.getEffectiveClass());
+    showCreatureView(*_controls.MODEL_LBL, sceneGraph, *creature,
+                     subject ? subject->goodEvil() : creature->goodEvil(), subject ? subject->tag() : std::string(),
+                     static_cast<bool>(subject));
+    // A new character, when it is a full character, idles.
+    if (!subject && creature->modelType() == Creature::ModelType::Character) {
+        _characterIdle.start(std::static_pointer_cast<ModelSceneNode>(creature->sceneNode()));
+    } else {
+        _characterIdle.stop();
+    }
 
-    SceneInitializer(sceneGraph)
-        .aspect(aspect)
-        .depth(kDefaultClipPlaneNear, 10.0f)
-        .modelSupplier(bind(&CharacterGeneration::getCharacterModel, this, std::placeholders::_1))
-        .modelScale(kModelScale)
-        .cameraFromModelNode("camerahook")
-        .invoke();
-
-    _controls.MODEL_LBL->setSceneName(kSceneCharGen);
-    _controls.PORTRAIT_LBL->setBorderFill(_services.game.portraits.getTextureByAppearance(_character.appearance));
+    _controls.PORTRAIT_LBL->setBorderFill(characterPortrait(true));
 }
 
-std::shared_ptr<ModelSceneNode> CharacterGeneration::getCharacterModel(ISceneGraph &sceneGraph) {
-    std::shared_ptr<Creature> creature =
-        _game.newPresentationCreature(sceneGraph.name());
+std::string CharacterGeneration::characterPortrait(bool goodEvilVariant) const {
+    // A level-up shows the levelled creature's own portrait.
+    if (_type == Type::LevelUp) {
+        auto leader = _game.party().getLeader();
+        return goodEvilVariant ? leader->portraitResRefForGoodEvil() : leader->basePortraitResRef();
+    }
+    const auto &rows = _services.game.portraits.portraits();
+    const auto &portraitId = _character.portraitId;
+    return portraitId && *portraitId >= 0 && *portraitId < static_cast<int>(rows.size())
+               ? rows[*portraitId].resRef
+               : std::string();
+}
+
+// The texture TSL's default clothing shows on a new character of a Jedi class.
+static std::optional<int> tslClassClothingTexture(ClassType clazz) {
+    switch (clazz) {
+    case ClassType::JediGuardian:
+        return 1;
+    case ClassType::JediSentinel:
+        return 2;
+    case ClassType::JediConsular:
+        return 3;
+    default:
+        return std::nullopt;
+    }
+}
+
+std::shared_ptr<Creature> newPreviewCreature(Game &game, ISceneGraph &sceneGraph, int appearance,
+                                             ClassType clazz) {
+    std::shared_ptr<Creature> creature = game.newPresentationCreature(sceneGraph.name());
     creature->setFacing(-glm::half_pi<float>());
-    creature->setAppearance(_character.appearance);
-    creature->equip("g_a_clothes01");
+    creature->setAppearance(appearance);
+    auto clothing = game.newPresentationItem();
+    clothing->loadFromBlueprint(kDefaultClothingTag);
+    if (const auto texture = game.isTSL() ? tslClassClothingTexture(clazz) : std::nullopt) {
+        clothing->setTextureVariation(*texture);
+    }
+    creature->equip(InventorySlots::body, clothing);
     creature->loadAppearance();
     creature->updateModelAnimation();
-
-    auto model = sceneGraph.newModel(_services.resource.models.get("cgbody_light"), ModelUsage::GUI);
-    model->attach("cgbody_light", *creature->sceneNode());
-
-    return model;
+    return creature;
 }
 
 void CharacterGeneration::updateAttributes() {

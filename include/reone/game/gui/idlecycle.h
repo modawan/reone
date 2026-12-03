@@ -100,6 +100,14 @@ private:
     void gesture(scene::ModelSceneNode &character);
 };
 
+/**
+ * How a new character idles in character creation's views: it pauses in
+ * pause1 or pause2, picked at random and started at a random hundredth of
+ * its length, and every ten to thirty seconds, in tenths, gestures:
+ * greeting, hturnl, hturnr, pausebrd, pausesh or pause3.
+ */
+IdleCycle::Settings newCharacterIdle();
+
 } // namespace game
 
 } // namespace reone
