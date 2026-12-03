@@ -156,3 +156,48 @@ TEST(Logger, should_not_format_a_line_that_is_off) {
     logger.appendFormatted(LogChannel::Global, LogSeverity::Info, "%s", argument);
     EXPECT_EQ(1, argument.formatted);
 }
+
+static void appendFromAnotherThread(Logger &logger, const std::string &message) {
+    std::thread([&logger, &message] { logger.append(message, LogChannel::Global, LogSeverity::Debug); }).join();
+}
+
+TEST(Logger, should_write_lines_from_two_threads_in_the_order_they_were_logged) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+
+    appendFromAnotherThread(logger, "first, from a worker");
+    logger.append("second, from the main thread", LogChannel::Global, LogSeverity::Debug);
+    appendFromAnotherThread(logger, "third, from a worker");
+    logger.append("fourth, from the main thread", LogChannel::Global, LogSeverity::Debug);
+    logger.flush();
+
+    auto text = output.str();
+    auto first = text.find("first, from a worker");
+    auto second = text.find("second, from the main thread");
+    auto third = text.find("third, from a worker");
+    auto fourth = text.find("fourth, from the main thread");
+    ASSERT_NE(std::string::npos, first);
+    ASSERT_NE(std::string::npos, second);
+    ASSERT_NE(std::string::npos, third);
+    ASSERT_NE(std::string::npos, fourth);
+    EXPECT_LT(first, second);
+    EXPECT_LT(second, third);
+    EXPECT_LT(third, fourth);
+}
+
+TEST(Logger, should_write_another_threads_earlier_lines_with_a_warning) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+
+    appendFromAnotherThread(logger, "from a worker");
+    logger.append("the warning", LogChannel::Global, LogSeverity::Warn);
+
+    auto text = output.str();
+    auto worker = text.find("from a worker");
+    auto warning = text.find("the warning");
+    ASSERT_NE(std::string::npos, worker);
+    ASSERT_NE(std::string::npos, warning);
+    EXPECT_LT(worker, warning);
+}
