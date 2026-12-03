@@ -175,6 +175,8 @@ void SaveLoad::onGUILoaded() {
         _controls.BTN_CHARLEFT->setOnClick([this]() {
             if (!_pendingRequestId) showNextCharacter(-1);
         });
+    }
+    if (_controls.BTN_CHARRIGHT) {
         _controls.BTN_CHARRIGHT->setOnClick([this]() {
             if (!_pendingRequestId) showNextCharacter(1);
         });
