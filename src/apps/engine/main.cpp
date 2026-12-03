@@ -53,7 +53,6 @@ int main(int argc, char **argv) {
         Logger::instance.init(options->logging.severity, options->logging.channels, kLogFilename);
         installCrashReport(Logger::instance);
         info(kEngineStartupMessage);
-        Logger::instance.flush();
     } catch (const std::exception &ex) {
         std::cerr << "Error initializing logging: " << ex.what() << std::endl;
         return 2;

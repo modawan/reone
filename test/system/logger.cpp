@@ -52,7 +52,7 @@ TEST(Logger, should_hold_a_line_until_flushed) {
     Logger logger;
     logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
 
-    logger.append("held line", LogChannel::Global, LogSeverity::Info);
+    logger.append("held line", LogChannel::Global, LogSeverity::Debug);
     EXPECT_FALSE(contains(output, "held line"));
 
     logger.flush();
@@ -65,7 +65,7 @@ TEST(Logger, should_write_lines_once_its_buffer_fills) {
     logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
 
     // Longer than the logger's buffer on its own.
-    logger.append(std::string(600, 'x'), LogChannel::Global, LogSeverity::Info);
+    logger.append(std::string(600, 'x'), LogChannel::Global, LogSeverity::Debug);
 
     EXPECT_TRUE(contains(output, std::string(600, 'x')));
 }
@@ -75,7 +75,7 @@ TEST(Logger, should_write_held_lines_when_destroyed) {
     {
         Logger logger;
         logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
-        logger.append("held line", LogChannel::Global, LogSeverity::Info);
+        logger.append("held line", LogChannel::Global, LogSeverity::Debug);
     }
 
     EXPECT_TRUE(contains(output, "held line"));
@@ -89,8 +89,8 @@ TEST(Logger, should_keep_two_loggers_lines_apart_on_one_thread) {
     first.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&firstOutput));
     second.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&secondOutput));
 
-    first.append("from first", LogChannel::Global, LogSeverity::Info);
-    second.append("from second", LogChannel::Global, LogSeverity::Info);
+    first.append("from first", LogChannel::Global, LogSeverity::Debug);
+    second.append("from second", LogChannel::Global, LogSeverity::Debug);
     first.flush();
     second.flush();
 
@@ -105,11 +105,21 @@ TEST(Logger, should_write_a_warning_and_the_lines_before_it_at_once) {
     Logger logger;
     logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
 
-    logger.append("earlier line", LogChannel::Global, LogSeverity::Info);
+    logger.append("earlier line", LogChannel::Global, LogSeverity::Debug);
     logger.append("the warning", LogChannel::Global, LogSeverity::Warn);
 
     EXPECT_TRUE(contains(output, "earlier line"));
     EXPECT_TRUE(contains(output, "the warning"));
+}
+
+TEST(Logger, should_write_an_info_line_at_once) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+
+    logger.append("the info line", LogChannel::Global, LogSeverity::Info);
+
+    EXPECT_TRUE(contains(output, "the info line"));
 }
 
 TEST(Logger, should_write_an_error_at_once) {
