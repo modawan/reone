@@ -815,9 +815,6 @@ TEST(SaveWideSnapshot,
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeRoundTripAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
     EXPECT_CALL(
         engine.resourceModule().director(),
         findSaveWorking(ResourceId("availnpc8", ResType::Utc)))

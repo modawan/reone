@@ -608,6 +608,10 @@ void CharacterGeneration::setCharacter(Character character, bool reloadView) {
 
     _character = std::move(character);
     _controls.LBL_NAME->setTextMessage(_character.name);
+    if (_type != Type::LevelUp) {
+        // The class button keeps the portrait, body and voice chosen.
+        _classSelection->keepCharacter(_character);
+    }
 
     if (viewChanged) {
         reloadCharacterModel();

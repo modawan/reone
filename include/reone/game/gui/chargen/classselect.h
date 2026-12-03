@@ -28,6 +28,7 @@
 #include "../../gui.h"
 #include "../../portrait.h"
 #include "../../types.h"
+#include "../idlecycle.h"
 
 namespace reone {
 
@@ -36,13 +37,6 @@ namespace resource {
 class ITwoDAs;
 
 } // namespace resource
-
-namespace scene {
-
-class ModelSceneNode;
-class SceneGraph;
-
-} // namespace scene
 
 namespace gui {
 
@@ -73,16 +67,39 @@ public:
     }
 
     /**
-     * Gives each class button a new character of its class and gender, with
-     * a random appearance, as each new character creation does.
+     * Gives each class button a new character of its class and gender, as
+     * each new character creation does, each with a random portrait no other
+     * button of its gender shows.
      */
     void setupClassButtons();
 
+    /**
+     * Keep the portrait, body and voice chosen for the character of the
+     * button last chosen; the rest of that button's character stays as the
+     * class starts it.
+     */
+    void keepCharacter(const Character &character);
+
+    /**
+     * Grows the button the keyboard or pointer is on, and shrinks the
+     * others, over a quarter of a second, and lets each button's character
+     * idle.
+     */
+    void update(float dt) override;
+
 private:
+    static constexpr int kClassButtonCount = 6;
+
     struct ClassButton {
         gui::Control *control {nullptr};
         glm::ivec2 center {0};
+        /** The button's 3D view, sized with the button about its own centre. */
+        gui::Control *view {nullptr};
+        glm::ivec2 viewCenter {0};
+        /** How far the button and its view are enlarged, from 0 to 1. */
+        float enlargement {0.0f};
         Character character;
+        IdleCycle idle {newCharacterIdle()};
     };
 
     struct Controls {
@@ -111,7 +128,11 @@ private:
 
     glm::ivec2 _defaultButtonSize {0};
     glm::ivec2 _enlargedButtonSize {0};
-    std::vector<ClassButton> _classButtons;
+    glm::ivec2 _defaultViewSize {0};
+    glm::ivec2 _enlargedViewSize {0};
+    std::array<ClassButton, kClassButtonCount> _classButtons;
+    /** The button last chosen since the buttons were given new characters. */
+    std::optional<int> _selectedButton;
 
     void onGUILoaded() override;
 
@@ -135,21 +156,21 @@ private:
         _controls.LBL_INSTRUCTION = findControl<gui::Label>("LBL_INSTRUCTION");
     }
 
-    /** \p undrawnPortraits holds, for each gender, the player portraits no button has drawn yet. */
-    void setupClassButton(int index, Gender gender, ClassType clazz, std::map<Gender, std::vector<int>> &undrawnPortraits);
-
-    std::shared_ptr<scene::ModelSceneNode> getCharacterModel(int appearance, scene::ISceneGraph &sceneGraph);
+    void setupClassButton(int index, gui::Button &selButton, gui::Control &view);
     /**
-     * Gives \p character a random player portrait of its gender, keeping the
-     * portraits.2da row, and that portrait's appearance for \p clazz. The
-     * portrait is drawn out of \p undrawn, the gender's portraits not drawn
-     * yet, which refills with all of them once it is empty.
+     * Places the class buttons and their 3D views for the layout, as it is
+     * laid out now and whenever it is laid out again.
      */
-    void pickRandomPortrait(Character &character, ClassType clazz, std::vector<int> &undrawn);
-    std::vector<int> getPCPortraitRowsByGender(Gender gender);
+    void placeClassButtons();
+    /** Shows the button's character in its 3D view, hung from the class views' light model. */
+    void loadClassButtonModel(int index);
 
     void setButtonColors(gui::Control &control);
-    void setClassButtonEnlarged(int index, bool enlarged);
+    /**
+     * Sizes the button and its 3D view, each about its own centre, as far
+     * from the default size to the enlarged one as the button is enlarged.
+     */
+    void sizeClassButton(int index);
 
     void onClassButtonSelectionChanged(int index, bool selected);
 };
