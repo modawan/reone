@@ -243,7 +243,12 @@ public:
     virtual void setParticles(const std::function<void(ParticleUniforms &)> &block) = 0;
     virtual void setGrass(const std::function<void(GrassUniforms &)> &block) = 0;
     virtual void setWalkmesh(const std::function<void(WalkmeshUniforms &)> &block) = 0;
-    virtual void setText(const std::function<void(TextUniforms &)> &block) = 0;
+    /**
+     * Uploads the first \p count characters of a line of text, up to
+     * kMaxTextChars. The rest of the block is left unwritten; the shader does
+     * not read it.
+     */
+    virtual void setText(const std::function<void(TextUniforms &)> &block, int count) = 0;
     virtual void setScreenEffect(const std::function<void(ScreenEffectUniforms &)> &block) = 0;
 };
 
@@ -265,7 +270,7 @@ public:
     void setParticles(const std::function<void(ParticleUniforms &)> &block) override;
     void setGrass(const std::function<void(GrassUniforms &)> &block) override;
     void setWalkmesh(const std::function<void(WalkmeshUniforms &)> &block) override;
-    void setText(const std::function<void(TextUniforms &)> &block) override;
+    void setText(const std::function<void(TextUniforms &)> &block, int count) override;
     void setScreenEffect(const std::function<void(ScreenEffectUniforms &)> &block) override;
 
 private:

@@ -84,16 +84,8 @@ void Font::render(std::string_view text, const glm::vec3 &position, const glm::v
         locals.color = color;
     });
 
-    int numBlocks = static_cast<int>(text.size()) / kMaxTextChars;
-    if (text.size() % kMaxTextChars > 0) {
-        ++numBlocks;
-    }
     glm::vec3 textOffset(getTextOffset(text, gravity, scale), 0.0f);
-    for (int i = 0; i < numBlocks; ++i) {
-        int numChars = glm::min(kMaxTextChars, static_cast<int>(text.size()) - i * kMaxTextChars);
-        std::string_view line = text.substr(i * kMaxTextChars, numChars);
-        renderLine(line, position, textOffset, scale);
-    }
+    renderLine(text, position, textOffset, scale);
 }
 
 glm::vec2 Font::getTextOffset(std::string_view text, TextGravity gravity, float scale) const {
@@ -144,13 +136,18 @@ float Font::measure(std::string_view text, float scale) const {
     return w;
 }
 
-void Font::renderLine(std::string_view line, const glm::vec3 &position, glm::vec3 &textOffset, float scale) {
-    if (line.empty()) {
-        return;
+void Font::renderLine(std::string_view text, const glm::vec3 &position, glm::vec3 &textOffset, float scale) {
+    // The text block holds kMaxTextChars glyphs, so longer text is drawn in
+    // runs of that many.
+    for (size_t first = 0; first < text.size(); first += kMaxTextChars) {
+        const std::string_view line = text.substr(first, kMaxTextChars);
+        renderRun(line, position, textOffset, scale);
     }
+}
 
-    _uniforms.setText([this, &line, &position, &textOffset, scale](auto &uniforms) {
-        for (int j = 0; j < line.size(); ++j) {
+void Font::renderRun(std::string_view line, const glm::vec3 &position, glm::vec3 &textOffset, float scale) {
+    auto fillLine = [this, &line, &position, &textOffset, scale](TextUniforms &uniforms) {
+        for (size_t j = 0; j < line.size(); ++j) {
             const Glyph &glyph = _glyphs[static_cast<unsigned char>(line[j])];
 
             glm::vec4 posScale;
@@ -164,7 +161,8 @@ void Font::renderLine(std::string_view line, const glm::vec3 &position, glm::vec
 
             textOffset.x += glyphAdvance(glyph, scale);
         }
-    });
+    };
+    _uniforms.setText(fillLine, static_cast<int>(line.size()));
     _meshRegistry.get(MeshName::quad).drawInstanced(line.size(), _statistic);
 }
 
