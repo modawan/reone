@@ -246,6 +246,9 @@ int Engine::run() {
 
     bool quit = false;
     while (!quit) {
+        // Debug lines wait in the log's buffer; flushing each frame means a
+        // crash loses at most the ones from the frame it happens in.
+        Logger::instance.flush();
         processEvents(quit);
         if (quit) {
             break;
