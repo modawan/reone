@@ -17,6 +17,8 @@
 
 #include "reone/game/gui/chargen/portraitselect.h"
 
+#include <algorithm>
+
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/chargen.h"
@@ -27,14 +29,12 @@
 #include "reone/graphics/di/services.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
-#include "reone/gui/sceneinitializer.h"
 #include "reone/resource/provider/models.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/resources.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
 #include "reone/scene/node/model.h"
-#include "reone/system/randomutil.h"
 
 using namespace reone::audio;
 
@@ -47,7 +47,10 @@ namespace reone {
 
 namespace game {
 
-static constexpr float kModelScale = 0.2f;
+static constexpr char kPortraitLightModel[] = "cghead_light";
+static constexpr char kPortraitLightAnimation[] = "default";
+static constexpr char kMaleCameraHook[] = "camerahookm";
+static constexpr char kFemaleCameraHook[] = "camerahookf";
 
 /** The controls the panel shows in both titles. */
 static const std::unordered_set<std::string> kPanelControls {
@@ -71,10 +74,8 @@ void PortraitSelection::onGUILoaded() {
     setButtonColors(*_controls.BTN_BACK);
 
     _controls.BTN_ARRL->setOnClick([this]() {
-        _currentPortrait--;
-        if (_currentPortrait == -1) {
-            _currentPortrait = static_cast<int>(_portraitRows.size()) - 1;
-        }
+        const int count = static_cast<int>(_portraitRows.size());
+        _currentPortrait = (_currentPortrait + count - 1) % count;
         loadCurrentPortrait();
         loadHeadModel();
     });
@@ -84,15 +85,17 @@ void PortraitSelection::onGUILoaded() {
         loadHeadModel();
     });
     _controls.BTN_ACCEPT->setOnClick([this]() {
+        if (_currentPortrait < 0) {
+            return;
+        }
         Character character(_charGen.character());
+        character.portraitId = currentPortraitRow();
         character.appearance = getAppearanceFromCurrentPortrait();
-        character.portraitId = _portraitRows[_currentPortrait];
         _charGen.setCharacter(std::move(character));
         _charGen.goToNextStep();
         _charGen.openSteps();
     });
     _controls.BTN_BACK->setOnClick([this]() {
-        resetCurrentPortrait();
         _charGen.openSteps();
     });
 }
@@ -108,88 +111,97 @@ void PortraitSelection::setButtonColors(Control &control) {
 }
 
 void PortraitSelection::loadHeadModel() {
-    auto &sceneGraph = _services.scene.graphs.get(kScenePortraitSelect);
-    float aspect = _controls.LBL_HEAD->extent().width / static_cast<float>(_controls.LBL_HEAD->extent().height);
-
-    SceneInitializer(sceneGraph)
-        .aspect(aspect)
-        .depth(0.1f, 10.0f)
-        .modelSupplier(bind(&PortraitSelection::getCharacterModel, this, std::placeholders::_1))
-        .modelScale(kModelScale)
-        .cameraFromModelNode(_charGen.character().gender == Gender::Male ? "camerahookm" : "camerahookf")
-        .invoke();
-
-    _controls.LBL_HEAD->setSceneName(kScenePortraitSelect);
-}
-
-std::shared_ptr<ModelSceneNode> PortraitSelection::getCharacterModel(ISceneGraph &sceneGraph) {
-    // Create a creature from the current portrait
-
-    std::shared_ptr<Creature> creature =
-        _game.newPresentationCreature(sceneGraph.name());
-    creature->setFacing(-glm::half_pi<float>());
-    creature->setAppearance(getAppearanceFromCurrentPortrait());
-    creature->equip("g_a_clothes01");
-    creature->loadAppearance();
-    creature->updateModelAnimation();
-
-    // Attach creature model to the root scene node
-
-    auto creatureModel = std::static_pointer_cast<ModelSceneNode>(creature->sceneNode());
-    auto cameraHook = creatureModel->getNodeByName("camerahook");
-    if (cameraHook) {
-        creature->setPosition(glm::vec3(0.0f, 0.0f, -cameraHook->origin().z));
+    // The portrait view shows the character on its own at the scene's
+    // origin, pausing, beside the view's light model, which loops its
+    // default animation. The camera hangs from the light's hook for the
+    // gender, raised along the hook's own up axis by the character's camera
+    // hook height. Without the light model the view is not set up.
+    auto light = _services.resource.models.get(kPortraitLightModel);
+    if (!light) {
+        return;
     }
-    auto model = sceneGraph.newModel(_services.resource.models.get("cghead_light"), ModelUsage::GUI);
-    model->attach("cghead_light", *creatureModel);
-
-    return model;
+    _characterIdle.stop();
+    auto &sceneGraph = newViewGraph(kScenePortraitSelect);
+    auto creature = newPreviewCreature(_game, sceneGraph, getAppearanceFromCurrentPortrait(),
+                                       _charGen.character().attributes.getEffectiveClass());
+    showLightView(
+        *_controls.LBL_HEAD, sceneGraph, light,
+        [](ModelSceneNode &model) {
+            model.playAnimation(kPortraitLightAnimation, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+        },
+        _charGen.character().gender == Gender::Male ? kMaleCameraHook : kFemaleCameraHook,
+        glm::translate(glm::vec3 {0.0f, creature->cameraHookHeight(), 0.0f}), glm::vec3 {0.0f});
+    if (auto creatureModel = std::static_pointer_cast<ModelSceneNode>(creature->sceneNode())) {
+        _characterIdle.start(creatureModel);
+        sceneGraph.addRoot(std::move(creatureModel));
+    }
 }
 
-const Portrait &PortraitSelection::currentPortrait() const {
-    return _services.game.portraits.portraits()[_portraitRows[_currentPortrait]];
+// The character fidgets again after one second and up to 2.99 seconds more,
+// a whole number of hundredths: one of 300 waits, each as likely.
+IdleCycle::Settings PortraitSelection::portraitIdle() {
+    IdleCycle::Settings settings;
+    settings.pauses = {"pause1"};
+    settings.gestures = {"pause2", "listen"};
+    settings.minWait = 1.0f;
+    settings.waitSteps = 299;
+    settings.waitStep = 0.01f;
+    return settings;
+}
+
+void PortraitSelection::update(float dt) {
+    GameGUI::update(dt);
+    _characterIdle.update(dt);
 }
 
 int PortraitSelection::getAppearanceFromCurrentPortrait() const {
-    switch (_charGen.character().attributes.getEffectiveClass()) {
-    case ClassType::Scoundrel:
-        return currentPortrait().appearanceS;
-    case ClassType::Soldier:
-        return currentPortrait().appearanceL;
-    default:
-        return currentPortrait().appearanceNumber;
-    }
+    const Portrait &portrait = _services.game.portraits.portraits()[currentPortraitRow()];
+    return portraitAppearance(portrait, _charGen.character().attributes.getEffectiveClass());
 }
 
 void PortraitSelection::updatePortraits() {
-    _portraitRows.clear();
-    int sex = _charGen.character().gender == Gender::Female ? 1 : 0;
-    const std::vector<Portrait> &portraits = _services.game.portraits.portraits();
-    for (int row = 0; row < static_cast<int>(portraits.size()); ++row) {
-        // The portrait list offers only portraits whose forpc cell is 1.
-        if (portraits[row].forPC == 1 && portraits[row].sex == sex) {
-            _portraitRows.push_back(row);
-        }
+    // A fidget falls due as the screen opens.
+    _characterIdle.restartWait(true);
+    _portraitRows = playerPortraitRows(_services.game.portraits.portraits(), _charGen.character().gender, true);
+    // Without a portrait to list, the screen shows none and offers neither
+    // the arrows nor Accept.
+    const bool listed = !_portraitRows.empty();
+    _controls.BTN_ARRL->setVisible(listed);
+    _controls.BTN_ARRR->setVisible(listed);
+    _controls.BTN_ACCEPT->setVisible(listed);
+    _controls.LBL_HEAD->setVisible(listed);
+    if (!listed) {
+        _currentPortrait = -1;
+        _characterIdle.stop();
+        _controls.LBL_PORTRAIT->setBorderFill(std::string());
+        return;
     }
-    resetCurrentPortrait();
-}
-
-void PortraitSelection::resetCurrentPortrait() {
-    const auto &portraitId = _charGen.character().portraitId;
-    auto maybePortrait = portraitId ? std::find(_portraitRows.begin(), _portraitRows.end(), *portraitId) : _portraitRows.end();
-    if (maybePortrait != _portraitRows.end()) {
-        _currentPortrait = static_cast<int>(std::distance(_portraitRows.begin(), maybePortrait));
+    // The list opens at the character's own portrait, or at its first
+    // portrait when the character's is not listed.
+    if (!resetCurrentPortrait()) {
+        _currentPortrait = 0;
         loadCurrentPortrait();
         loadHeadModel();
-    } else {
-        _currentPortrait = -1;
     }
+}
+
+bool PortraitSelection::resetCurrentPortrait() {
+    // The list returns to the character's own portrait; with the character's
+    // portrait not listed, the list is left at no portrait.
+    const auto &portraitId = _charGen.character().portraitId;
+    auto maybeRow = portraitId ? std::find(_portraitRows.begin(), _portraitRows.end(), *portraitId) : _portraitRows.end();
+    if (maybeRow == _portraitRows.end()) {
+        _currentPortrait = -1;
+        return false;
+    }
+    _currentPortrait = static_cast<int>(std::distance(_portraitRows.begin(), maybeRow));
+    loadCurrentPortrait();
+    loadHeadModel();
+    return true;
 }
 
 void PortraitSelection::loadCurrentPortrait() {
-    std::string resRef(currentPortrait().resRef);
-    std::shared_ptr<Texture> portrait(_services.resource.textures.get(resRef, TextureUsage::GUI));
-    _controls.LBL_PORTRAIT->setBorderFill(portrait);
+    _controls.LBL_PORTRAIT->setBorderFill(_services.game.portraits.portraits()[currentPortraitRow()].resRef);
 }
 
 } // namespace game
