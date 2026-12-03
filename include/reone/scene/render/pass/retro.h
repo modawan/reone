@@ -105,6 +105,13 @@ public:
 
     void drawQuad(const glm::ivec2 &position, const glm::ivec2 &scale, glm::vec4 color) override;
 
+    /** Draws the quads together (graphics::drawImages). */
+    void drawImages(graphics::Texture *texture,
+                    const std::vector<graphics::ImageQuad> &quads,
+                    glm::vec4 color,
+                    ImageAlphaMode alphaMode,
+                    int frame) override;
+
 private:
     graphics::GraphicsOptions &_options;
     graphics::IContext &_context;

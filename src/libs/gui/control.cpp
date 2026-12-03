@@ -459,15 +459,13 @@ void Control::renderBorder(const Border &border,
 
     // The frame is drawn first and the fill over it. A border that names no
     // corner art has no frame. A piece whose art is missing is a plain quad
-    // in the frame's colour.
+    // in the frame's colour. The pieces of one art, its corners, its edges
+    // or its fill's tiles, are drawn together.
+    std::vector<ImageQuad> pieces;
     if (part != BorderRenderPart::Fill && border.hasCorner()) {
         const glm::vec4 frameColor {borderColor, frameAlpha};
-        auto drawPiece = [&](const std::shared_ptr<Texture> &art, const glm::ivec2 &position, const glm::ivec2 &pieceSize, const glm::mat3x4 &pieceUV) {
-            if (art) {
-                pass.drawImage(*art, position, pieceSize, frameColor, pieceUV);
-            } else {
-                pass.drawQuad(position, pieceSize, frameColor);
-            }
+        auto drawPiece = [&pieces](const glm::ivec2 &position, const glm::ivec2 &pieceSize, const glm::mat3x4 &pieceUV) {
+            pieces.push_back(ImageQuad {position, pieceSize, pieceUV});
         };
 
         const int left {_extent.left + offset.x};
@@ -478,10 +476,11 @@ void Control::renderBorder(const Border &border,
         // The corner art is drawn as the top left corner, and turned, or
         // mirrored, to the others.
         const bool mirrored {_gui.fillRules().mirroredCorners};
-        drawPiece(border.corner, {left, top}, {leftWidth, topHeight}, quarterTurnUV(0));
-        drawPiece(border.corner, {left, bottom}, {leftWidth, bottomHeight}, mirrored ? upsideDownUV() : quarterTurnUV(1));
-        drawPiece(border.corner, {right, bottom}, {rightWidth, bottomHeight}, quarterTurnUV(2));
-        drawPiece(border.corner, {right, top}, {rightWidth, topHeight}, mirrored ? leftToRightUV() : quarterTurnUV(3));
+        drawPiece({left, top}, {leftWidth, topHeight}, quarterTurnUV(0));
+        drawPiece({left, bottom}, {leftWidth, bottomHeight}, mirrored ? upsideDownUV() : quarterTurnUV(1));
+        drawPiece({right, bottom}, {rightWidth, bottomHeight}, quarterTurnUV(2));
+        drawPiece({right, top}, {rightWidth, topHeight}, mirrored ? leftToRightUV() : quarterTurnUV(3));
+        pass.drawImages(border.corner.get(), pieces, frameColor);
 
         if (border.hasEdge()) {
             // Each edge is a run of segments, each the whole edge art turned to its
@@ -496,14 +495,16 @@ void Control::renderBorder(const Border &border,
                 }
                 forEachTileCell(room, step, draw);
             };
+            pieces.clear();
             segments(layout.segments.x, area.width, layout.step, [&](int start, int length) {
-                drawPiece(border.edge, {left + leftWidth + start, top}, {length, topHeight}, quarterTurnUV(0));
-                drawPiece(border.edge, {left + leftWidth + start, bottom}, {length, bottomHeight}, quarterTurnUV(2));
+                drawPiece({left + leftWidth + start, top}, {length, topHeight}, quarterTurnUV(0));
+                drawPiece({left + leftWidth + start, bottom}, {length, bottomHeight}, quarterTurnUV(2));
             });
             segments(layout.segments.y, area.height, layout.step, [&](int start, int length) {
-                drawPiece(border.edge, {left, top + topHeight + start}, {leftWidth, length}, quarterTurnUV(1));
-                drawPiece(border.edge, {right, top + topHeight + start}, {rightWidth, length}, quarterTurnUV(3));
+                drawPiece({left, top + topHeight + start}, {leftWidth, length}, quarterTurnUV(1));
+                drawPiece({right, top + topHeight + start}, {rightWidth, length}, quarterTurnUV(3));
             });
+            pass.drawImages(border.edge.get(), pieces, frameColor);
         }
     }
 
@@ -529,21 +530,17 @@ void Control::renderBorder(const Border &border,
         // A fill that cycles through frames shows the one the GUIs' clock is at.
         const int frame {border.fill ? getCycleFrame(*border.fill, _gui.textureTime()) : 0};
         // The fill's pieces take the blending their TXI asks for.
+        pieces.clear();
         forEachFillRect(border, size, [&](const Extent &rect) {
             const glm::ivec2 position {_extent.left + rect.left + offset.x, _extent.top + rect.top + offset.y};
-            if (!border.fill) {
-                pass.drawQuad(position, {rect.width, rect.height}, fillColor);
-                return;
-            }
-            pass.drawImage(
-                *border.fill,
-                position,
-                {rect.width, rect.height},
-                fillColor,
-                uv,
-                _sharpenBorderFillAlpha ? ImageAlphaMode::Sharpen : ImageAlphaMode::Default,
-                frame);
+            pieces.push_back(ImageQuad {position, {rect.width, rect.height}, uv});
         });
+        pass.drawImages(
+            border.fill.get(),
+            pieces,
+            fillColor,
+            _sharpenBorderFillAlpha ? ImageAlphaMode::Sharpen : ImageAlphaMode::Default,
+            frame);
     }
 }
 

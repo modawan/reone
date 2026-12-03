@@ -63,6 +63,15 @@ public:
         imageDraws.push_back({position, size});
     }
     void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
+    // A run's images are recorded one by one, as drawImage records them.
+    void drawImages(Texture *texture, const std::vector<ImageQuad> &quads, glm::vec4, ImageAlphaMode, int) override {
+        if (!texture) {
+            return;
+        }
+        for (const auto &quad : quads) {
+            imageDraws.push_back({quad.position, quad.size});
+        }
+    }
 
     std::vector<ImageDraw> imageDraws;
 };

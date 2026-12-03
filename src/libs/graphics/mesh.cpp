@@ -128,6 +128,16 @@ void Mesh::update(const std::vector<Vertex> &vertices, const std::vector<Face> &
     glBindVertexArray(0);
 }
 
+void Mesh::streamVertexData(const std::vector<float> &data) {
+    checkMainThread();
+    if (data.empty()) {
+        return;
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, _vboId);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(data.size() * sizeof(float)), data.data(), GL_STREAM_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
 void Mesh::deinit() {
     if (!_inited) {
         return;
@@ -144,6 +154,16 @@ void Mesh::draw(IStatistic &statistic) {
     glDrawElements(
         GL_TRIANGLES,
         static_cast<GLsizei>(3 * _faces.size()),
+        GL_UNSIGNED_SHORT,
+        nullptr);
+    statistic.incrementDrawCalls();
+}
+
+void Mesh::drawFaces(int count, IStatistic &statistic) {
+    glBindVertexArray(_vaoId);
+    glDrawElements(
+        GL_TRIANGLES,
+        static_cast<GLsizei>(3 * std::clamp(count, 0, static_cast<int>(_faces.size()))),
         GL_UNSIGNED_SHORT,
         nullptr);
     statistic.incrementDrawCalls();

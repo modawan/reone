@@ -253,7 +253,19 @@ public:
      */
     void update(const std::vector<Vertex> &vertices, const std::vector<Face> &faces);
 
+    /**
+     * Gives the mesh's vertex buffer new storage holding just \p data,
+     * packed in the mesh's vertex layout, for a mesh whose vertices are made
+     * anew for each draw. The mesh's own copy of its vertices is left as it
+     * was. Nothing holds the draws to \p data: the caller draws with
+     * drawFaces, and no more faces than \p data holds the vertices of, as
+     * draw would read past it.
+     */
+    void streamVertexData(const std::vector<float> &data);
+
     void draw(IStatistic &statistic);
+    /** Draws the mesh's first \p count faces. */
+    void drawFaces(int count, IStatistic &statistic);
     void drawInstanced(int count, IStatistic &statistic);
 
     std::vector<glm::vec3> vertexCoords() const;

@@ -82,6 +82,8 @@ public:
     void drawImage(graphics::Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4,
                    scene::ImageAlphaMode, int) override {}
     void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
+    void drawImages(graphics::Texture *, const std::vector<graphics::ImageQuad> &, glm::vec4, scene::ImageAlphaMode,
+                    int) override {}
 };
 
 } // namespace

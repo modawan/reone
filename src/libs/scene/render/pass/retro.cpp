@@ -350,6 +350,15 @@ void RetroRenderPass::drawImage(Texture &texture,
     drawImageQuad(_context, _uniforms, _shaderRegistry, _meshRegistry, _statistic, texture, transform, color, program, uv, frame);
 }
 
+void RetroRenderPass::drawImages(Texture *texture,
+                                 const std::vector<ImageQuad> &quads,
+                                 glm::vec4 color,
+                                 ImageAlphaMode alphaMode,
+                                 int frame) {
+    graphics::drawImages(_context, _uniforms, _shaderRegistry, _meshRegistry, _statistic,
+                         texture, quads, color, alphaMode == ImageAlphaMode::Sharpen, frame);
+}
+
 void RetroRenderPass::drawQuad(const glm::ivec2 &position, const glm::ivec2 &scale, glm::vec4 color) {
     _uniforms.setLocals([&position, &scale, &color](auto &locals) {
         locals.reset();

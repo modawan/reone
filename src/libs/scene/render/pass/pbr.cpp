@@ -360,6 +360,15 @@ void PBRRenderPass::drawImage(Texture &texture,
     drawImageQuad(_context, _uniforms, _shaderRegistry, _meshRegistry, _statistic, texture, transform, color, program, uv, frame);
 }
 
+void PBRRenderPass::drawImages(Texture *texture,
+                               const std::vector<ImageQuad> &quads,
+                               glm::vec4 color,
+                               ImageAlphaMode alphaMode,
+                               int frame) {
+    graphics::drawImages(_context, _uniforms, _shaderRegistry, _meshRegistry, _statistic,
+                         texture, quads, color, alphaMode == ImageAlphaMode::Sharpen, frame);
+}
+
 void PBRRenderPass::drawQuad(const glm::ivec2 &position, const glm::ivec2 &scale, glm::vec4 color) {
     _uniforms.setLocals([&position, &scale, &color](auto &locals) {
         locals.reset();
