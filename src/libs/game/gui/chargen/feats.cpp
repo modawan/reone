@@ -90,7 +90,7 @@ void CharGenFeats::onGUILoaded() {
     _defaultMainTitleText = _controls.MAIN_TITLE_LBL->text().text;
     _defaultSubTitleText = _controls.SUB_TITLE_LBL->text().text;
 
-    styleChargenTitles(_game, *_controls.STD_SELECTIONS_REMAINING_LBL, *_controls.LB_DESC);
+    setUpChargenDescription(_game, *_controls.STD_SELECTIONS_REMAINING_LBL, *_controls.LB_DESC);
 
     IconSelectionCallbacks callbacks;
     callbacks.onItemFocus = [this](const std::string &item) {
@@ -127,11 +127,10 @@ void CharGenFeats::onGUILoaded() {
     });
     _controls.BTN_BACK->setOnClick([this]() {
         _selectedFeats.clear();
-        if (_levelUp) {
-            _charGen.openSkills();
-        } else {
-            _charGen.openSteps();
-        }
+        // On a level-up, Back returns to the level-up panel, which enters
+        // the feats step again and so takes back the level's feats, the
+        // normal feats accepted before its bonus feats among them.
+        _charGen.openSteps();
     });
     _controls.BTN_SELECT->setOnClick([this]() {
         activateFocusedFeat();
@@ -310,8 +309,7 @@ void CharGenFeats::accept() {
         _charGen.openBonusFeats();
         return;
     }
-    _charGen.goToNextStep();
-    _charGen.openSteps();
+    _charGen.acceptScreen();
 }
 
 void CharGenFeats::refreshControls() {

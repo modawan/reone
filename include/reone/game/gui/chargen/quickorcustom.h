@@ -72,6 +72,9 @@ private:
         _controls.LB_DESC = findControl<gui::ListBox>("LB_DESC");
         _controls.QUICK_CHAR_BTN = findControl<gui::Button>("QUICK_CHAR_BTN");
     }
+
+    /** Shows the string in the description box. */
+    void describe(int strRef);
 };
 
 } // namespace game

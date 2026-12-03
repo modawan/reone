@@ -271,6 +271,13 @@ public:
     /** Every control loaded afterwards draws its text in \p color while selected. */
     virtual void setSelectedTextColor(glm::vec3 color) = 0;
     virtual void setBackground(std::shared_ptr<graphics::Texture> texture) = 0;
+    /**
+     * Sets whether the controls are drawn clipped to the root control's
+     * extent, as a panel is drawn inside its own extent. Off unless set.
+     * The clip holds while a control draws its 3D view off screen too, so
+     * a panel clipped this way must not hold a 3D view.
+     */
+    virtual void setClipToRoot(bool clip) = 0;
 
     /** Whether the texts show the small variants of their fonts rather than the large ones. */
     virtual bool smallFonts() const = 0;
@@ -460,6 +467,10 @@ public:
 
     void setBackground(std::shared_ptr<graphics::Texture> texture) override;
 
+    void setClipToRoot(bool clip) override {
+        _clipToRoot = clip;
+    }
+
     bool smallFonts() const override {
         return _smallFonts;
     }
@@ -496,6 +507,8 @@ private:
     glm::ivec2 _rootOffset {0};
     glm::ivec2 _controlOffset {0};
     std::shared_ptr<graphics::Texture> _background;
+    /** The controls are drawn clipped to the root control's extent. */
+    bool _clipToRoot {false};
     std::unordered_map<std::string, ScalingMode> _scalingByControlTag;
     /** Where the pointer last moved to, in screen coordinates. */
     glm::ivec2 _pointerPosition {0};

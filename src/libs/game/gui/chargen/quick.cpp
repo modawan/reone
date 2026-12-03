@@ -75,20 +75,16 @@ CreatureAttributes quickCharacterAttributes(
 void QuickCharacterGeneration::onGUILoaded() {
     bindControls();
     showOnlyNamedControls(kPanelControls, _game.isTSL() ? kNoTitleControls : kK1PanelControls);
+    // The panel is drawn inside its own extent, which KotOR's art overhangs.
+    _gui->setClipToRoot(true);
 
-    doSetStep(0);
+    initSteps(
+        {_controls.LBL_1.get(), _controls.LBL_2.get(), _controls.LBL_3.get()},
+        {_controls.LBL_NUM1.get(), _controls.LBL_NUM2.get(), _controls.LBL_NUM3.get()},
+        {_controls.BTN_STEPNAME1.get(), _controls.BTN_STEPNAME2.get(), _controls.BTN_STEPNAME3.get()},
+        *_controls.BTN_BACK,
+        *_controls.BTN_CANCEL);
 
-    _controls.BTN_CANCEL->setOnClick([this]() {
-        _charGen.cancelSteps(_step, [this]() { setStep(0); });
-    });
-    // Back is disabled at the first step, but Escape still clicks it there.
-    _controls.BTN_BACK->setOnClick([this]() {
-        if (_step == 0) {
-            _charGen.cancelSteps(0, [this]() { setStep(0); });
-            return;
-        }
-        setStep(_step - 1);
-    });
     _controls.BTN_STEPNAME1->setOnClick([this]() {
         _charGen.openPortraitSelection();
     });
@@ -98,48 +94,6 @@ void QuickCharacterGeneration::onGUILoaded() {
     _controls.BTN_STEPNAME3->setOnClick([this]() {
         _charGen.finish();
     });
-}
-
-void QuickCharacterGeneration::setStep(int step) {
-    if (_step != step) {
-        doSetStep(step);
-    }
-}
-
-void QuickCharacterGeneration::doSetStep(int step) {
-    _step = step;
-    _controls.BTN_BACK->setDisabled(_step == 0);
-
-    _controls.LBL_1->setDisabled(_step != 0);
-    _controls.LBL_2->setDisabled(_step != 1);
-    _controls.LBL_3->setDisabled(_step != 2);
-    _controls.BTN_STEPNAME1->setDisabled(_step != 0);
-    _controls.BTN_STEPNAME2->setDisabled(_step != 1);
-    _controls.BTN_STEPNAME3->setDisabled(_step != 2);
-
-    _controls.LBL_1->setSelected(_step == 0);
-    _controls.LBL_2->setSelected(_step == 1);
-    _controls.LBL_3->setSelected(_step == 2);
-    _controls.LBL_NUM1->setSelected(_step == 0);
-    _controls.LBL_NUM2->setSelected(_step == 1);
-    _controls.LBL_NUM3->setSelected(_step == 2);
-    _controls.BTN_STEPNAME1->setSelected(_step == 0);
-    _controls.BTN_STEPNAME2->setSelected(_step == 1);
-    _controls.BTN_STEPNAME3->setSelected(_step == 2);
-
-    // The current step's number and name pulse.
-    _controls.LBL_NUM1->setTextPulsing(_step == 0);
-    _controls.LBL_NUM2->setTextPulsing(_step == 1);
-    _controls.LBL_NUM3->setTextPulsing(_step == 2);
-    _controls.BTN_STEPNAME1->setTextPulsing(_step == 0);
-    _controls.BTN_STEPNAME2->setTextPulsing(_step == 1);
-    _controls.BTN_STEPNAME3->setTextPulsing(_step == 2);
-}
-
-void QuickCharacterGeneration::goToNextStep() {
-    if (_step < 3) {
-        doSetStep(_step + 1);
-    }
 }
 
 } // namespace game

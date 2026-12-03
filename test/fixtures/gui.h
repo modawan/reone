@@ -80,6 +80,7 @@ public:
     MOCK_METHOD(void, setControlScaling, (const std::string &, ScalingMode), (override));
     MOCK_METHOD(void, setSelectedTextColor, (glm::vec3), (override));
     MOCK_METHOD(void, setBackground, (std::shared_ptr<graphics::Texture>), (override));
+    MOCK_METHOD(void, setClipToRoot, (bool), (override));
     MOCK_METHOD(bool, smallFonts, (), (const override));
     MOCK_METHOD(void, setSmallFonts, (bool), (override));
     MOCK_METHOD(void, refreshLayout, (), (override));
