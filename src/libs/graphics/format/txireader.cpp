@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstdlib>
 #include <stdexcept>
 
@@ -110,7 +111,12 @@ void TxiReader::processLine(const std::vector<std::string> &tokens) {
         } else if (key == "numy") {
             _features.numY = std::max(1, stoi(tokens[1]));
         } else if (key == "fps") {
-            _features.fps = stof(tokens[1]);
+            size_t consumed = 0;
+            const float fps = std::stof(tokens[1], &consumed);
+            if (consumed != tokens[1].size() || !std::isfinite(fps) || fps < 0.0f) {
+                throw std::invalid_argument("Invalid TXI frame rate");
+            }
+            _features.fps = fps;
         } else if (key == "decal") {
             _features.decal = stoi(tokens[1]) != 0;
         }
