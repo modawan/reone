@@ -118,7 +118,7 @@ TEST_F(EquipmentWeaponSetLabels, kotor_equipment_loads_when_party_arrows_are_abs
         GameID::KotOR, options, services(guis), resources.services().strings, backing, []() {});
 
     // Without the guard this dereferences BTN_CHARRIGHT / BTN_CHARLEFT and faults.
-    EXPECT_NO_THROW(equipment->init());
+    equipment->init();
     equipment->update();
 
     auto screen = guis.screens.at("equip");
