@@ -97,7 +97,11 @@ constexpr glm::vec3 kTSLTravelRefusedTextColor {0.4f, 0.4f, 0.3f};
 
 /** KotOR's in-game screens show plain values in blue. */
 constexpr glm::vec3 kK1ColorBlue = glm::vec3(0.0f, 0.66f, 0.98f);
-/** KotOR: a workbench button's text with nothing to act on. */
+/**
+ * KotOR's in-game screens show disabled text in dark blue, the colour a
+ * disabled label's or button's text takes too, and a workbench button's with
+ * nothing to act on.
+ */
 constexpr glm::vec3 kK1ColorDisabledText = glm::vec3(0.0f, 0.33f, 0.49f);
 /** KotOR: a workbench button's frame with something to act on. */
 constexpr glm::vec3 kK1ColorEnabledIcon = glm::vec3(1.0f);
@@ -116,7 +120,7 @@ constexpr glm::vec3 kTSLColorNewHighlight = glm::vec3(0.7f, 0.7f, 0.6f);
 constexpr glm::vec3 kTSLColorUpgradeText = glm::vec3(0.0f, 0.66f, 0.98f);
 /** The border colour of the entries on TSL's crafting screens. */
 constexpr glm::vec3 kTSLColorUpgradeBorder = glm::vec3(0.0f, 0.33f, 0.5f);
-/** The text colour of an entry that can't be chosen on TSL's crafting screens. */
+/** The colour of disabled text on TSL's in-game screens, as a crafting entry's that can't be chosen. */
 constexpr glm::vec3 kTSLColorDisabledText = glm::vec3(0.4f, 0.4f, 0.3f);
 /** TSL's interface green: frames, and the colour a message box takes when it closes. */
 constexpr glm::vec3 kTSLColorNewGreen = glm::vec3(0.05f, 0.35f, 0.27f);
@@ -126,6 +130,10 @@ constexpr glm::vec3 kTSLColorDarkGold = glm::vec3(0.31f, 0.25f, 0.09f);
 constexpr glm::vec3 kTSLColorNewText = glm::vec3(0.1f, 0.7f, 0.55f);
 /** The colour of raised values, and lowered costs, on TSL's in-game screens. */
 constexpr glm::vec3 kTSLColorBonus = glm::vec3(0.95f, 0.66f, 0.3f);
+/** The yellow KotOR's in-game screens light the active entry in, and both titles show a save made with cheats in. */
+constexpr glm::vec3 kColorYellow = kK1ColorYellow;
+/** The colour TSL gives the text of a disabled label or button. */
+constexpr glm::vec3 kTSLColorDisabledControlText = glm::vec3(0.13f, 0.9f, 0.7f);
 
 /** Whether an item joins a matching stack where it lands, or keeps a stack of its own. */
 enum class ItemStacking {

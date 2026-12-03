@@ -17,7 +17,9 @@
 
 #include "reone/game/gui/chargen/levelup.h"
 
-#include "reone/game/d20/classes.h"
+#include <cassert>
+
+#include "reone/game/d20/class.h"
 #include "reone/game/d20/feats.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/chargen.h"
@@ -45,12 +47,25 @@ static const std::unordered_set<std::string> kK1PanelControls {"LBL_BG"};
 void LevelUpMenu::onGUILoaded() {
     bindControls();
     showOnlyNamedControls(kPanelControls, _game.isTSL() ? kNoTitleControls : kK1PanelControls);
-
-    doSetStep(0);
+    // The panel is drawn inside its own extent, which KotOR's art overhangs.
+    _gui->setClipToRoot(true);
+    // The steps' art pulses its hilight's fill.
+    for (auto &label : {_controls.LBL_1, _controls.LBL_2, _controls.LBL_3, _controls.LBL_4, _controls.LBL_5}) {
+        label->setHilightPulsing(false, true);
+    }
 
     _controls.BTN_BACK->setOnClick([this]() {
-        _charGen.cancel();
+        goToPreviousStep();
     });
+    // Cancel, in a layout that has one, leaves the level-up, whichever steps
+    // it shows; the levelled copy and its choices go with it. Neither
+    // title's layout has one, so a level-up is left by Back at its first
+    // step.
+    if (_controls.BTN_CANCEL) {
+        _controls.BTN_CANCEL->setOnClick([this]() {
+            _charGen.cancel();
+        });
+    }
     _controls.BTN_STEPNAME1->setOnClick([this]() {
         _charGen.openAbilities();
     });
@@ -66,114 +81,141 @@ void LevelUpMenu::onGUILoaded() {
     _controls.BTN_STEPNAME5->setOnClick([this]() {
         _charGen.finish();
     });
+    // The current step's name holds the keyboard and keeps its hilight; Back
+    // and Cancel never take the keyboard.
+    followKeyboard(*_gui, {"BTN_BACK", "BTN_CANCEL"});
 }
 
-void LevelUpMenu::setCanCancel(bool canCancel) {
-    _controls.BTN_BACK->setDisabled(!canCancel);
-}
+void LevelUpMenu::start(bool canCancel) {
+    _steps = LevelUpSteps(gainsAbilityPoint(_charGen.levelledTotalLevel()), hasFeatChoices(), hasPowerChoices());
+    _canCancel = canCancel;
+    if (_controls.BTN_CANCEL) {
+        _controls.BTN_CANCEL->setVisible(canCancel);
+    }
 
-void LevelUpMenu::reset() {
-    int nextLevel = _charGen.character().attributes.getAggregateLevel() + 1;
-    _hasAttributes = gainsAbilityPoint(nextLevel);
-    _hasFeats = hasFeatChoices();
-    _hasPowers = hasPowerChoices();
+    for (int index = 0; index < kStepCount; ++index) {
+        auto step = static_cast<LevelUpStep>(index);
+        auto controls = stepControls(step);
+        bool shown = _steps.isShown(step);
+        controls.image.setVisible(shown);
+        controls.number.setVisible(shown);
+        controls.name.setVisible(shown);
+        if (shown) {
+            controls.number.setTextMessage(std::to_string(_steps.number(step)));
+        }
+    }
 
-    _controls.LBL_1->setVisible(_hasAttributes);
-    _controls.LBL_3->setVisible(_hasFeats);
-    _controls.LBL_4->setVisible(_hasPowers);
-    _controls.LBL_NUM1->setVisible(_hasAttributes);
-    _controls.LBL_NUM3->setVisible(_hasFeats);
-    _controls.LBL_NUM4->setVisible(_hasPowers);
-    _controls.BTN_STEPNAME1->setVisible(_hasAttributes);
-    _controls.BTN_STEPNAME3->setVisible(_hasFeats);
-    _controls.BTN_STEPNAME4->setVisible(_hasPowers);
+    enterStep(_steps.first());
 }
 
 void LevelUpMenu::goToNextStep() {
-    switch (_step) {
-    case 0:
-        doSetStep(1);
-        break;
-    case 1:
-        doSetStep(_hasFeats ? 2 : (_hasPowers ? 3 : 4));
-        break;
-    case 2:
-        doSetStep(_hasPowers ? 3 : 4);
-        break;
-    case 3:
-        doSetStep(4);
-        break;
-    default:
-        break;
+    _step = _steps.next(_step);
+}
+
+void LevelUpMenu::refreshStep() {
+    enterStep(_step);
+}
+
+void LevelUpMenu::goToPreviousStep() {
+    if (auto previous = _steps.previous(_step)) {
+        enterStep(*previous);
+    } else {
+        _charGen.cancel();
     }
 }
 
-void LevelUpMenu::setStep(int step) {
-    if (_step != step) {
-        doSetStep(step);
-    }
+void LevelUpMenu::enterStep(LevelUpStep step) {
+    // Entering a step takes back the choices made in it.
+    _charGen.clearLevelUpStep(step);
+    doSetStep(step);
 }
 
-void LevelUpMenu::doSetStep(int step) {
+void LevelUpMenu::doSetStep(LevelUpStep step) {
     _step = step;
-    // Entering the feats step, the first time or again, takes back the
-    // level's granted and chosen feats.
-    if (_step == 2) {
-        _charGen.resetLevelFeats();
+    for (int index = 0; index < kStepCount; ++index) {
+        const auto shown = static_cast<LevelUpStep>(index);
+        stepControls(shown).light(shown == step, _game.isTSL());
     }
+    _gui->setActiveControl(stepControls(step).name);
 
-    _controls.LBL_1->setDisabled(_step != 0);
-    _controls.LBL_2->setDisabled(_step != 1);
-    _controls.LBL_3->setDisabled(_step != 2);
-    _controls.LBL_4->setDisabled(_step != 3);
-    _controls.LBL_5->setDisabled(_step != 4);
-    _controls.BTN_STEPNAME1->setDisabled(_step != 0);
-    _controls.BTN_STEPNAME2->setDisabled(_step != 1);
-    _controls.BTN_STEPNAME3->setDisabled(_step != 2);
-    _controls.BTN_STEPNAME4->setDisabled(_step != 3);
-    _controls.BTN_STEPNAME5->setDisabled(_step != 4);
+    refreshBackButton();
+}
 
-    _controls.LBL_1->setSelected(_step == 0);
-    _controls.LBL_2->setSelected(_step == 1);
-    _controls.LBL_3->setSelected(_step == 2);
-    _controls.LBL_4->setSelected(_step == 3);
-    _controls.LBL_5->setSelected(_step == 4);
-    _controls.LBL_NUM1->setSelected(_step == 0);
-    _controls.LBL_NUM2->setSelected(_step == 1);
-    _controls.LBL_NUM3->setSelected(_step == 2);
-    _controls.LBL_NUM4->setSelected(_step == 3);
-    _controls.LBL_NUM5->setSelected(_step == 4);
-    _controls.BTN_STEPNAME1->setSelected(_step == 0);
-    _controls.BTN_STEPNAME2->setSelected(_step == 1);
-    _controls.BTN_STEPNAME3->setSelected(_step == 2);
-    _controls.BTN_STEPNAME4->setSelected(_step == 3);
-    _controls.BTN_STEPNAME5->setSelected(_step == 4);
+void LevelUpMenu::refreshBackButton() {
+    showCharGenBackButton(*_controls.BTN_BACK, _game.isTSL(), _step != _steps.first() || _canCancel, false);
+}
 
-    // The current step's number and name pulse.
-    _controls.LBL_NUM1->setTextPulsing(_step == 0);
-    _controls.LBL_NUM2->setTextPulsing(_step == 1);
-    _controls.LBL_NUM3->setTextPulsing(_step == 2);
-    _controls.LBL_NUM4->setTextPulsing(_step == 3);
-    _controls.LBL_NUM5->setTextPulsing(_step == 4);
-    _controls.BTN_STEPNAME1->setTextPulsing(_step == 0);
-    _controls.BTN_STEPNAME2->setTextPulsing(_step == 1);
-    _controls.BTN_STEPNAME3->setTextPulsing(_step == 2);
-    _controls.BTN_STEPNAME4->setTextPulsing(_step == 3);
-    _controls.BTN_STEPNAME5->setTextPulsing(_step == 4);
+CharGenStepControls LevelUpMenu::stepControls(LevelUpStep step) const {
+    switch (step) {
+    case LevelUpStep::Abilities:
+        return {*_controls.LBL_1, *_controls.LBL_NUM1, *_controls.BTN_STEPNAME1};
+    case LevelUpStep::Skills:
+        return {*_controls.LBL_2, *_controls.LBL_NUM2, *_controls.BTN_STEPNAME2};
+    case LevelUpStep::Feats:
+        return {*_controls.LBL_3, *_controls.LBL_NUM3, *_controls.BTN_STEPNAME3};
+    case LevelUpStep::Powers:
+        return {*_controls.LBL_4, *_controls.LBL_NUM4, *_controls.BTN_STEPNAME4};
+    default:
+        return {*_controls.LBL_5, *_controls.LBL_NUM5, *_controls.BTN_STEPNAME5};
+    }
 }
 
 bool LevelUpMenu::hasFeatChoices() const {
-    const CreatureAttributes &attributes = _charGen.character().attributes;
-    std::shared_ptr<CreatureClass> clazz(_services.game.classes.get(attributes.getEffectiveClass()));
-    return _services.game.feats.getLevelUpChoiceCount(attributes, *clazz) > 0;
+    // Both the normal and the bonus feats of the new class level are chosen.
+    return _services.game.feats.getLevelUpChoiceCount(_charGen.character().attributes, *_charGen.levelledClass().first) > 0;
 }
 
 bool LevelUpMenu::hasPowerChoices() const {
     // A level offers powers when the newest class is a Jedi class that gains
     // powers at its new level, whether or not any power can be shown.
-    const CreatureAttributes &attributes = _charGen.character().attributes;
-    std::shared_ptr<CreatureClass> clazz(_services.game.classes.get(attributes.getEffectiveClass()));
-    return clazz->getPowerGain(attributes.getClassLevel(clazz->type()) + 1) > 0;
+    const auto [clazz, classLevel] = _charGen.levelledClass();
+    return clazz->getPowerGain(classLevel) > 0;
+}
+
+bool LevelUpSteps::isShown(LevelUpStep step) const {
+    switch (step) {
+    case LevelUpStep::Abilities:
+        return _abilities;
+    case LevelUpStep::Feats:
+        return _feats;
+    case LevelUpStep::Powers:
+        return _powers;
+    default:
+        return true;
+    }
+}
+
+LevelUpStep LevelUpSteps::first() const {
+    return _abilities ? LevelUpStep::Abilities : LevelUpStep::Skills;
+}
+
+LevelUpStep LevelUpSteps::next(LevelUpStep step) const {
+    for (int index = static_cast<int>(step) + 1; index <= static_cast<int>(LevelUpStep::Accept); ++index) {
+        if (isShown(static_cast<LevelUpStep>(index))) {
+            return static_cast<LevelUpStep>(index);
+        }
+    }
+    return LevelUpStep::Accept;
+}
+
+std::optional<LevelUpStep> LevelUpSteps::previous(LevelUpStep step) const {
+    for (int index = static_cast<int>(step) - 1; index >= 0; --index) {
+        if (isShown(static_cast<LevelUpStep>(index))) {
+            return static_cast<LevelUpStep>(index);
+        }
+    }
+    return std::nullopt;
+}
+
+int LevelUpSteps::number(LevelUpStep step) const {
+    assert(isShown(step));
+    int result = 0;
+    for (int index = 0; index <= static_cast<int>(step); ++index) {
+        if (isShown(static_cast<LevelUpStep>(index))) {
+            ++result;
+        }
+    }
+    return result;
 }
 
 } // namespace game

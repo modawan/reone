@@ -77,7 +77,7 @@ void CharGenPowers::onGUILoaded() {
     showOnlyNamedControls(kPanelControls, _game.isTSL() ? kTSLPanelControls : kK1PanelControls);
     _defaultPowerNameText = _controls.LBL_POWER->text().text;
 
-    styleChargenTitles(_game, *_controls.SELECTIONS_REMAINING_LBL, *_controls.LB_DESC);
+    setUpChargenDescription(_game, *_controls.SELECTIONS_REMAINING_LBL, *_controls.LB_DESC);
 
     IconSelectionCallbacks callbacks;
     callbacks.onItemFocus = [this](const std::string &item) {
@@ -195,8 +195,7 @@ void CharGenPowers::accept() {
         return;
     }
     updateCharacter();
-    _charGen.goToNextStep();
-    _charGen.openSteps();
+    _charGen.acceptScreen();
 }
 
 void CharGenPowers::refreshIconChain() {

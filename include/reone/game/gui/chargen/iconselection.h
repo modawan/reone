@@ -66,16 +66,6 @@ std::map<FeatType, glm::ivec2> getFeatIconPositions(const std::vector<FeatDispla
 /** Where each visible power sits in a chain grid, laid out as the feats are. */
 std::map<SpellType, glm::ivec2> getPowerIconPositions(const std::vector<SpellDisplayEntry> &entries);
 
-/**
- * Applies TSL's shared chargen description treatment: the description box's
- * right edge aligns with the remaining-selections bar's. K1 authors these
- * panels in separate columns and keeps its original description width.
- */
-void styleChargenTitles(
-    Game &game,
-    gui::Label &remainingLabel,
-    gui::ListBox &descriptionBox);
-
 } // namespace game
 
 } // namespace reone

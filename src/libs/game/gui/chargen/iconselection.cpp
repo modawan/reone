@@ -265,27 +265,6 @@ std::map<SpellType, glm::ivec2> getPowerIconPositions(
     return result;
 }
 
-void styleChargenTitles(
-    Game &game,
-    Label &remainingLabel,
-    ListBox &descriptionBox) {
-
-    // K1 places the remaining-points panel to the left of the description.
-    // Treating its right edge as the description's boundary collapses the
-    // description width to zero. Only TSL authors these controls as aligned
-    // right-column panels.
-    if (!game.isTSL()) {
-        return;
-    }
-
-    // Align the description box's right edge with the remaining-selections
-    // bar's, keeping the left edge.
-    auto descExtent = descriptionBox.extent();
-    const auto &remainingExtent = remainingLabel.extent();
-    descExtent.width = remainingExtent.left + remainingExtent.width - descExtent.left;
-    descriptionBox.setExtent(descExtent);
-}
-
 } // namespace game
 
 } // namespace reone

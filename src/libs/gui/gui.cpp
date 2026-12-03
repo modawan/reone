@@ -742,17 +742,30 @@ void GUI::render() {
         if (!_rootControl) {
             return;
         }
-        std::queue<std::pair<std::reference_wrapper<Control>, glm::ivec2>> controls;
-        controls.push({*_rootControl, renderOffset(_rootControl->get())});
-        while (!controls.empty()) {
-            auto &[controlWrapper, offset] = controls.front();
-            auto &control = controlWrapper.get();
-            control.render({_options.width, _options.height}, offset, pass);
-            for (auto &child : control.children()) {
-                controls.push({child, renderOffset(child)});
+        const glm::ivec2 screenSize {_options.width, _options.height};
+        auto renderControls = [this, &screenSize, &pass]() {
+            std::queue<std::pair<std::reference_wrapper<Control>, glm::ivec2>> controls;
+            controls.push({*_rootControl, renderOffset(_rootControl->get())});
+            while (!controls.empty()) {
+                auto &[controlWrapper, offset] = controls.front();
+                auto &control = controlWrapper.get();
+                control.render(screenSize, offset, pass);
+                for (auto &child : control.children()) {
+                    controls.push({child, renderOffset(child)});
+                }
+                controls.pop();
             }
-            controls.pop();
+        };
+        if (!_clipToRoot) {
+            renderControls();
+            return;
         }
+        const Control &root = _rootControl->get();
+        const glm::ivec2 offset = renderOffset(root);
+        const auto &extent = root.extent();
+        withScissorRect(_graphicsSvc.context, screenSize,
+                        {extent.left + offset.x, extent.top + offset.y, extent.width, extent.height},
+                        renderControls);
     });
 }
 

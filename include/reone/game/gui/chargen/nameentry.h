@@ -45,16 +45,26 @@ public:
         ServicesView &services) :
         GameGUI(game, services),
         _charGen(charGen),
-        _input(_buffer, gui::TextInputFlags::lettersWhitespace) {
+        _input(_buffer, gui::TextInputFlags::console) {
         _resRef = guiResRef("name");
+        // A name takes any printable character but these.
+        _input.setExcludedCharacters("/\\_");
     }
 
+    /**
+     * Types into the name box, up to its length limit; the box always holds
+     * the keyboard, as no other control takes it. Enter confirms the name as
+     * Done does, and its repeats do nothing. Escape is the panel's Back
+     * (CharacterGeneration::handle).
+     */
     bool handle(const input::Event &event) override;
 
-    /** Starts the box from the character's name, or a random name when it has none. */
+    /**
+     * The panel comes up: the box takes the keyboard, sounding as it is
+     * entered, and shows the accepted name, or a random name when none is
+     * accepted yet. Edits reach the character only on Done.
+     */
     void reset();
-    /** Puts a random name in the box; the character keeps its name until Done. */
-    void loadRandomName();
 
 private:
     struct Controls {
@@ -74,8 +84,17 @@ private:
 
     void onGUILoaded() override;
 
-    /** Takes the box's name for the character and goes on, unless it is empty. */
+    /**
+     * Draws a random name for the character's gender into the box; without
+     * the name tables the box keeps its text.
+     */
+    void loadRandomName();
+    /**
+     * Accepts the name without its trailing spaces and moves on, unless
+     * nothing is left of it.
+     */
     void confirm();
+    /** Shows the text in the box and makes it the text being edited. */
     void setText(const std::string &text);
 
     void bindControls() {

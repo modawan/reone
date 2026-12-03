@@ -40,7 +40,6 @@ namespace reone {
 namespace game {
 
 static constexpr int kStartingPoints = 30;
-static constexpr int kMinAbilityScore = 8;
 // The highest score a new character can buy. A level-up's point raises any
 // score.
 static constexpr int kMaxNewCharacterAbilityScore = 18;
@@ -80,7 +79,7 @@ void CharGenAbilities::onGUILoaded() {
     bindControls();
     showOnlyNamedControls(kPanelControls, _game.isTSL() ? kTSLPanelControls : kK1PanelControls);
 
-    styleChargenTitles(_game, *_controls.SELECTIONS_REMAINING_LBL, *_controls.LB_DESC);
+    setUpChargenDescription(_game, *_controls.SELECTIONS_REMAINING_LBL, *_controls.LB_DESC);
     _controls.LB_DESC->setProtoMatchContent(true);
 
     std::vector<Label *> labels {
@@ -176,12 +175,12 @@ void CharGenAbilities::reset(bool newGame) {
     _points = newGame ? kStartingPoints : 1;
 
     if (newGame) {
-        _attributes.setAbilityScore(Ability::Strength, kMinAbilityScore);
-        _attributes.setAbilityScore(Ability::Dexterity, kMinAbilityScore);
-        _attributes.setAbilityScore(Ability::Constitution, kMinAbilityScore);
-        _attributes.setAbilityScore(Ability::Intelligence, kMinAbilityScore);
-        _attributes.setAbilityScore(Ability::Wisdom, kMinAbilityScore);
-        _attributes.setAbilityScore(Ability::Charisma, kMinAbilityScore);
+        _attributes.setAbilityScore(Ability::Strength, CharacterGeneration::kMinAbilityScore);
+        _attributes.setAbilityScore(Ability::Dexterity, CharacterGeneration::kMinAbilityScore);
+        _attributes.setAbilityScore(Ability::Constitution, CharacterGeneration::kMinAbilityScore);
+        _attributes.setAbilityScore(Ability::Intelligence, CharacterGeneration::kMinAbilityScore);
+        _attributes.setAbilityScore(Ability::Wisdom, CharacterGeneration::kMinAbilityScore);
+        _attributes.setAbilityScore(Ability::Charisma, CharacterGeneration::kMinAbilityScore);
     }
     _startAttributes = _attributes;
     _startPoints = _points;
@@ -214,8 +213,7 @@ void CharGenAbilities::accept() {
     if (_points > 0)
         return;
     updateCharacter();
-    _charGen.goToNextStep();
-    _charGen.openSteps();
+    _charGen.acceptScreen();
 }
 
 void CharGenAbilities::refreshControls() {

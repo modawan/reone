@@ -22,6 +22,7 @@
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/chargen.h"
+#include "reone/game/gui/chargen/panel.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/portrait.h"
 #include "reone/game/portraits.h"
@@ -73,16 +74,13 @@ void PortraitSelection::onGUILoaded() {
     setButtonColors(*_controls.BTN_ACCEPT);
     setButtonColors(*_controls.BTN_BACK);
 
+    // A click on an arrow clicks, and the step sounds as an entry gaining
+    // focus.
     _controls.BTN_ARRL->setOnClick([this]() {
-        const int count = static_cast<int>(_portraitRows.size());
-        _currentPortrait = (_currentPortrait + count - 1) % count;
-        loadCurrentPortrait();
-        loadHeadModel();
+        stepPortrait(-1);
     });
     _controls.BTN_ARRR->setOnClick([this]() {
-        _currentPortrait = (_currentPortrait + 1) % static_cast<int>(_portraitRows.size());
-        loadCurrentPortrait();
-        loadHeadModel();
+        stepPortrait(1);
     });
     _controls.BTN_ACCEPT->setOnClick([this]() {
         if (_currentPortrait < 0) {
@@ -92,13 +90,38 @@ void PortraitSelection::onGUILoaded() {
         character.portraitId = currentPortraitRow();
         character.appearance = getAppearanceFromCurrentPortrait();
         _charGen.setCharacter(std::move(character));
-        _charGen.goToNextStep();
-        _charGen.openSteps();
+        _charGen.acceptScreen();
     });
     _controls.BTN_BACK->setOnClick([this]() {
         _charGen.openSteps();
     });
     followKeyboard(*_gui, {"BTN_BACK", "BTN_ACCEPT", "BTN_ARRR", "BTN_ARRL"});
+}
+
+bool PortraitSelection::handle(const input::Event &event) {
+    if (event.type == input::EventType::KeyDown &&
+        (event.key.code == input::KeyCode::Left || event.key.code == input::KeyCode::Right)) {
+        // A held arrow steps once.
+        if (!event.key.repeat) {
+            stepPortrait(event.key.code == input::KeyCode::Left ? -1 : 1);
+        }
+        return true;
+    }
+    if (!_portraitRows.empty() && clickOnEnter(*this, event, "BTN_ACCEPT")) {
+        return true;
+    }
+    return GameGUI::handle(event);
+}
+
+void PortraitSelection::stepPortrait(int step) {
+    const int count = static_cast<int>(_portraitRows.size());
+    if (count == 0) {
+        return;
+    }
+    playEnterSound();
+    _currentPortrait = ((_currentPortrait + step) % count + count) % count;
+    loadCurrentPortrait();
+    loadHeadModel();
 }
 
 void PortraitSelection::setButtonColors(Control &control) {

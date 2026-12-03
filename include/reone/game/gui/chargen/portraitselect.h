@@ -65,6 +65,13 @@ public:
      */
     void update(float dt) override;
 
+    /**
+     * Left and Right step through the portraits as the arrows do, once
+     * however long they are held, and Return accepts the one shown as Accept
+     * does; with no portrait listed they do nothing.
+     */
+    bool handle(const input::Event &event) override;
+
 private:
     struct Controls {
         std::shared_ptr<gui::Button> BTN_ACCEPT;
@@ -140,6 +147,12 @@ private:
      * every one to four seconds, in hundredths, fidgets: pause2 or listen.
      */
     static IdleCycle::Settings portraitIdle();
+
+    /**
+     * Steps \p step portraits on, round the list, sounding as an entry
+     * gaining focus; with no portrait listed it does nothing.
+     */
+    void stepPortrait(int step);
 
     int currentPortraitRow() const { return _portraitRows[_currentPortrait]; }
     int getAppearanceFromCurrentPortrait() const;

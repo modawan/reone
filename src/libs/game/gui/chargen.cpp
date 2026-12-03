@@ -57,8 +57,6 @@ static constexpr int kNewCharacterGoodEvil = 50;
 /** The TSL globals that record the player character's alignment and level. */
 static constexpr char kPlayerAlignmentGlobal[] = "G_PC_Align_Val";
 static constexpr char kPlayerLevelGlobal[] = "G_PC_LEVEL";
-/** The title of the level-up panel. */
-static constexpr int kLevelUpTitleStrRef = 1071;
 /** The caption before the level a level-up rises to, on a panel without a separate level caption. */
 static constexpr int kLevelValueStrRef = 74696;
 /** The movement rate of the player's pace. */
@@ -99,6 +97,7 @@ void CharacterGeneration::onGUILoaded() {
 
     showOnlyNamedControls(kPanelControls, _game.isTSL() ? kTSLPanelControls : kK1PanelControls);
     showLevelUpTitle(false);
+    followKeyboard(*_gui, {});
 
     loadClassSelection();
     loadQuickOrCustom();
@@ -169,15 +168,23 @@ void CharacterGeneration::loadLevelUp() {
 }
 
 bool CharacterGeneration::handle(const input::Event &event) {
-    // Escape acts as the back button of the panel in front.
-    if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape && !event.key.repeat) {
-        getSubGUI()->clickControl(_screen == CharGenScreen::Powers ? "BACK_BTN" : "BTN_BACK");
+    // Escape acts as the back button of the panel in front; its repeats do
+    // nothing.
+    if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
+        if (!event.key.repeat) {
+            getSubGUI()->clickControl(_screen == CharGenScreen::Powers ? "BACK_BTN" : "BTN_BACK");
+        }
         return true;
     }
     if (getSubGUI()->handle(event)) {
         return true;
     }
-    return _gui->handle(event);
+    return mainPanelShown() && _gui->handle(event);
+}
+
+// The class selection comes before the main panel exists.
+bool CharacterGeneration::mainPanelShown() const {
+    return _screen != CharGenScreen::ClassSelection;
 }
 
 GameGUI *CharacterGeneration::getSubGUI() const {
@@ -216,7 +223,9 @@ void CharacterGeneration::update(float dt) {
 }
 
 void CharacterGeneration::render() {
-    GameGUI::render();
+    if (mainPanelShown()) {
+        GameGUI::render();
+    }
     getSubGUI()->render();
 }
 
@@ -226,11 +235,16 @@ void CharacterGeneration::openClassSelection() {
 }
 
 void CharacterGeneration::changeScreen(CharGenScreen screen) {
-    auto gui = getSubGUI();
-    if (gui) {
-        gui->clearSelection();
-    }
+    getSubGUI()->clearSelection();
     _screen = screen;
+    getSubGUI()->hoverOnOpening(_game.pointerPosition());
+}
+
+void CharacterGeneration::hoverOnOpening(glm::ivec2 pointer) {
+    if (mainPanelShown()) {
+        GameGUI::hoverOnOpening(pointer);
+    }
+    getSubGUI()->hoverOnOpening(pointer);
 }
 
 void CharacterGeneration::openQuickOrCustom() {
@@ -276,7 +290,7 @@ void CharacterGeneration::startCreation() {
 void CharacterGeneration::startCustom() {
     _type = Type::Custom;
     showLevelUpTitle(false);
-    _custom->setStep(0);
+    _custom->setStep(CustomCharacterGeneration::kPortraitStep);
     openSteps();
 }
 
@@ -291,14 +305,12 @@ void CharacterGeneration::startQuick() {
         *_services.game.classes.get(_character.attributes.getEffectiveClass()),
         _services.game.feats, _services.game.skills, _game.isTSL());
     setCharacter(std::move(character));
-    _quick->setStep(0);
+    _quick->setStep(QuickCharacterGeneration::kPortraitStep);
     openSteps();
 }
 
 void CharacterGeneration::startLevelUp(bool forced) {
     _type = Type::LevelUp;
-    _levelUpForced = forced;
-    _levelUp->setCanCancel(!forced);
 
     std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
 
@@ -314,7 +326,7 @@ void CharacterGeneration::startLevelUp(bool forced) {
 
     // The level the character is rising to, after its caption when the
     // panel has no separate level caption.
-    const std::string level = std::to_string(partyLeader->attributes().getAggregateLevel() + 1);
+    const std::string level = std::to_string(levelledTotalLevel());
     _controls.LBL_LEVEL_VAL->setTextMessage(_game.isTSL() ? _services.resource.strings.getText(kLevelValueStrRef) + level : level);
     showLevelUpTitle(true);
 
@@ -327,11 +339,62 @@ void CharacterGeneration::startLevelUp(bool forced) {
         addLevelPowers();
     }
 
-    int nextLevel = partyLeader->attributes().getAggregateLevel() + 1;
-    bool hasAttributes = gainsAbilityPoint(nextLevel);
-    _levelUp->setStep(hasAttributes ? 0 : 1);
+    // Only a TSL level-up that was not forced can be cancelled.
+    _levelUpForced = forced;
+    _levelUp->start(_game.isTSL() && !forced);
 
     openSteps();
+}
+
+void CharacterGeneration::clearLevelUpStep(LevelUpStep step) {
+    const CreatureAttributes &leader = _game.party().getLeader()->attributes();
+    CreatureAttributes &attributes = _character.attributes;
+    switch (step) {
+    case LevelUpStep::Abilities:
+        for (Ability ability : kAbilities) {
+            attributes.setAbilityScore(ability, leader.getAbilityScore(ability));
+        }
+        break;
+    case LevelUpStep::Skills:
+        for (SkillType skill : kSkills) {
+            attributes.setSkillRank(skill, leader.getSkillRank(skill));
+        }
+        attributes.setUnspentSkillPoints(leader.unspentSkillPoints());
+        break;
+    case LevelUpStep::Feats: {
+        // Entering the feats step, the first time or again, takes back the
+        // level's granted and chosen feats: a level-up only adds feats, so
+        // those the leader does not hold are the level's. The level's first
+        // feats screen, normal or (on a bonus-only level) bonus, grants them
+        // again when it opens. A level that offers no feat to pick never
+        // enters this step, so the feats granted at its start are kept.
+        std::vector<FeatType> chosen;
+        for (auto feat : attributes.featOrder()) {
+            if (!leader.hasFeat(feat)) {
+                chosen.push_back(feat);
+            }
+        }
+        for (auto feat : chosen) {
+            attributes.removeFeat(feat);
+        }
+        break;
+    }
+    case LevelUpStep::Powers: {
+        // The powers screen grants the level's powers again when it opens.
+        std::vector<SpellType> chosen;
+        for (auto power : attributes.spells()) {
+            if (!leader.hasSpell(power)) {
+                chosen.push_back(power);
+            }
+        }
+        for (auto power : chosen) {
+            attributes.removeSpell(power);
+        }
+        break;
+    }
+    default:
+        break;
+    }
 }
 
 void CharacterGeneration::openSteps() {
@@ -356,7 +419,8 @@ void CharacterGeneration::openQuick() {
 
 void CharacterGeneration::openCustom() {
     _custom->refreshStep();
-    setAttributesVisible(_custom->step() > 1);
+    // The statistics show once the abilities are chosen.
+    setAttributesVisible(_custom->step() > CustomCharacterGeneration::kAbilitiesStep);
     _controls.MODEL_LBL->setVisible(true);
     changeScreen(CharGenScreen::Custom);
 }
@@ -375,11 +439,6 @@ void CharacterGeneration::openAbilities() {
 }
 
 void CharacterGeneration::openSkills() {
-    // A level-up on its skills screen is at its skills step, so accepting the
-    // skills enters its feats step again.
-    if (_type == Type::LevelUp) {
-        _levelUp->setStep(1);
-    }
     _charGenSkills->reset(_type != Type::LevelUp);
     _controls.MODEL_LBL->setVisible(false);
     changeScreen(CharGenScreen::Skills);
@@ -388,13 +447,7 @@ void CharacterGeneration::openSkills() {
 
 void CharacterGeneration::openFeats() {
     // A level-up that gains no normal feats chooses its bonus feats.
-    bool bonus = false;
-    if (_type == Type::LevelUp) {
-        const auto levelled = levelledAttributes();
-        const auto &[clazz, classLevel] = levelled.classLevels().back();
-        bonus = clazz->getFeatGain(classLevel) == 0;
-    }
-    openFeatsScreen(bonus);
+    openFeatsScreen(_type == Type::LevelUp && levelGainsNoNormalFeats());
 }
 
 void CharacterGeneration::openBonusFeats() {
@@ -406,11 +459,9 @@ void CharacterGeneration::openFeatsScreen(bool bonus) {
     std::vector<FeatType> grantedFeats;
     if (_type == Type::LevelUp) {
         originalFeats = _character.attributes.feats();
-        // On a level that offers only bonus feats, reone grants the level's
-        // feats when the bonus screen opens, as the normal screen does.
-        const auto levelled = levelledAttributes();
-        const auto &[clazz, classLevel] = levelled.classLevels().back();
-        if (!bonus || clazz->getFeatGain(classLevel) == 0) {
+        // A level that offers only bonus feats grants its feats when the
+        // bonus screen opens, as the normal screen does.
+        if (!bonus || levelGainsNoNormalFeats()) {
             grantedFeats = addLevelFeats();
         }
     } else if (bonus) {
@@ -421,7 +472,10 @@ void CharacterGeneration::openFeatsScreen(bool bonus) {
         grantedFeats = regrantCreationFeats(true);
     }
     _charGenFeats->reset(_type == Type::LevelUp, bonus, std::move(originalFeats), grantedFeats);
+    // With nothing to choose the screen is accepted unseen, and the step
+    // after it follows as when it is accepted.
     if (_charGenFeats->remainingPicks() == 0) {
+        changeScreen(CharGenScreen::Feats);
         _charGenFeats->accept();
         return;
     }
@@ -449,33 +503,47 @@ void CharacterGeneration::openNameEntry() {
 }
 
 void CharacterGeneration::openLevelUp() {
-    _levelUp->reset();
     _levelUp->refreshStep();
     _controls.MODEL_LBL->setVisible(true);
     changeScreen(CharGenScreen::LevelUp);
 }
 
-void CharacterGeneration::resetCreationFeats() {
+void CharacterGeneration::clearPackage() {
+    CreatureAttributes &attributes = _character.attributes;
+    // Every ability returns to the lowest score.
+    for (Ability ability : kAbilities) {
+        attributes.setAbilityScore(ability, kMinAbilityScore);
+    }
+    for (SkillType skill : kSkills) {
+        attributes.setSkillRank(skill, 0);
+    }
+    attributes.setUnspentSkillPoints(0);
+    std::vector<SpellType> powers(attributes.spells().begin(), attributes.spells().end());
+    for (auto power : powers) {
+        attributes.removeSpell(power);
+    }
     regrantCreationFeats(false);
+    // The panel shows the cleared character, its statistics hidden until
+    // its abilities are chosen again.
+    setCharacter(Character(_character));
+    setAttributesVisible(false);
 }
 
-void CharacterGeneration::resetLevelFeats() {
-    // A level-up only adds feats, so those the leader does not hold are the
-    // level's.
-    const CreatureAttributes &held = _game.party().getLeader()->attributes();
-    auto feats = _character.attributes.featOrder();
-    for (auto feat : feats) {
-        if (!held.hasFeat(feat)) {
-            _character.attributes.removeFeat(feat);
-        }
+static void removeEveryFeat(CreatureAttributes &attributes) {
+    auto held = attributes.featOrder();
+    for (auto feat : held) {
+        attributes.removeFeat(feat);
     }
+}
+
+void CharacterGeneration::clearFeats() {
+    removeEveryFeat(_character.attributes);
+    // The panel shows the character without its feats.
+    setCharacter(Character(_character));
 }
 
 std::vector<FeatType> CharacterGeneration::regrantCreationFeats(bool newCharacter) {
-    auto held = _character.attributes.featOrder();
-    for (auto feat : held) {
-        _character.attributes.removeFeat(feat);
-    }
+    removeEveryFeat(_character.attributes);
     return addCreationFeats(_character.attributes, _services.game.feats, newCharacter);
 }
 
@@ -484,48 +552,38 @@ std::vector<FeatType> addCreationFeats(CreatureAttributes &attributes, const IFe
     return feats.addGrantedFeats(attributes, kNewCharacterRace, 0, kObjectTagPlayer, newCharacter);
 }
 
-void CharacterGeneration::cancelSteps(int step, std::function<void()> restart) {
-    auto cancel = [this, restart = std::move(restart)]() {
-        restart();
-        resetCreationFeats();
-        openQuickOrCustom();
-    };
-    if (step == 0) {
-        cancel();
-        return;
-    }
-    const int strRef = _game.isTSL() ? kTSLCancelConfirmStrRef : kK1CancelConfirmStrRef;
-    _game.showConfirmPopup(_services.resource.strings.getText(strRef), std::move(cancel));
-}
-
 void CharacterGeneration::cancel() {
     if (_type == Type::LevelUp) {
-        if (_levelUpForced) {
+        if (!_levelUp->canCancel()) {
             return;
         }
         _game.closeLevelUp(false);
     } else {
+        // The class selection's loading music ends with it.
+        _game.stopLoadMusic();
         _game.openMainMenu();
     }
 }
 
-void CharacterGeneration::applyLevelUpToLeader() {
-    ClassType classType = _character.attributes.getEffectiveClass();
-    std::shared_ptr<CreatureClass> clazz(_services.game.classes.get(classType));
-    std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
-    partyLeader->applyLevelUp(std::move(_character.attributes), *clazz);
-    if (partyLeader->isPlayerCreated()) {
-        _game.party().recomputeCompanionInfluence();
-    }
-    _game.notifyLevelUpStillAvailable(*partyLeader);
-    // The module hears of a player character's level-up.
-    _game.signalPlayerLevelUp(*partyLeader);
+void CharacterGeneration::confirmCancel(std::function<void()> onConfirm) {
+    const int strRef = _game.isTSL() ? kTSLCancelConfirmStrRef : kK1CancelConfirmStrRef;
+    _game.showConfirmPopup(_services.resource.strings.getText(strRef), std::move(onConfirm));
 }
 
 void CharacterGeneration::finish() {
     if (_type == Type::LevelUp) {
-        applyLevelUpToLeader();
+        CreatureClass &clazz = *levelledClass().first;
+        std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
+        partyLeader->applyLevelUp(std::move(_character.attributes), clazz);
+        // The player character's new level moves every companion with a
+        // creature through its influence.
+        if (partyLeader->isPlayerCreated()) {
+            _game.party().recomputeCompanionInfluence();
+        }
+        _game.notifyLevelUpStillAvailable(*partyLeader);
         _game.closeLevelUp(_levelUpForced);
+        // The module hears of a player character's level-up.
+        _game.signalPlayerLevelUp(*partyLeader);
     } else {
         // Character preview objects belong to the pre-playable character-
         // generation runtime. Retire them before publishing the new game.
@@ -747,7 +805,7 @@ void CharacterGeneration::updateAttributes() {
 }
 
 void CharacterGeneration::showLevelUpTitle(bool levelUp) {
-    _controls.MAIN_TITLE_LBL->setTextMessage(levelUp ? _services.resource.strings.getText(kLevelUpTitleStrRef) : _creationTitle);
+    _controls.MAIN_TITLE_LBL->setTextMessage(levelUp ? _services.resource.strings.getText(CharacterGeneration::kLevelUpTitleStrRef) : _creationTitle);
     _controls.LBL_LEVEL_VAL->setVisible(levelUp);
     if (!_game.isTSL()) {
         _controls.LBL_LEVEL->setVisible(levelUp);
@@ -756,6 +814,20 @@ void CharacterGeneration::showLevelUpTitle(bool levelUp) {
 
 CreatureAttributes CharacterGeneration::levelledAttributes() const {
     return _character.attributes.withComingLevel();
+}
+
+std::pair<CreatureClass *, int> CharacterGeneration::levelledClass() const {
+    const auto &[clazz, classLevel] = _character.attributes.classLevels().back();
+    return {clazz, classLevel + 1};
+}
+
+int CharacterGeneration::levelledTotalLevel() const {
+    return _character.attributes.getAggregateLevel() + 1;
+}
+
+bool CharacterGeneration::levelGainsNoNormalFeats() const {
+    const auto [clazz, classLevel] = levelledClass();
+    return clazz->getFeatGain(classLevel) == 0;
 }
 
 std::vector<FeatType> CharacterGeneration::addLevelFeats() {
@@ -770,16 +842,51 @@ void CharacterGeneration::addLevelPowers() {
     });
 }
 
+void CharacterGeneration::acceptScreen() {
+    goToNextStep();
+    openSteps();
+}
+
+// Each accepted screen names the step that follows it, rather than counting
+// on from the current one.
 void CharacterGeneration::goToNextStep() {
+    const CharGenScreen screen {_screen};
     switch (_type) {
     case Type::LevelUp:
         _levelUp->goToNextStep();
         break;
     case Type::Custom:
-        _custom->goToNextStep();
+        switch (screen) {
+        case CharGenScreen::PortraitSelection:
+            _custom->setStep(CustomCharacterGeneration::kAbilitiesStep);
+            break;
+        case CharGenScreen::Abilities:
+            _custom->setStep(CustomCharacterGeneration::kSkillsStep);
+            break;
+        case CharGenScreen::Skills:
+            _custom->setStep(CustomCharacterGeneration::kFeatsStep);
+            break;
+        case CharGenScreen::Feats:
+            _custom->setStep(CustomCharacterGeneration::kNameStep);
+            break;
+        case CharGenScreen::Name:
+            _custom->setStep(CustomCharacterGeneration::kPlayStep);
+            break;
+        default:
+            break;
+        }
         break;
     default:
-        _quick->goToNextStep();
+        switch (screen) {
+        case CharGenScreen::PortraitSelection:
+            _quick->setStep(QuickCharacterGeneration::kNameStep);
+            break;
+        case CharGenScreen::Name:
+            _quick->setStep(QuickCharacterGeneration::kPlayStep);
+            break;
+        default:
+            break;
+        }
         break;
     }
 }
