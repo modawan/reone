@@ -491,6 +491,7 @@ public:
     static void clearSnapshotPlayers(Game &game);
     static void setTransitionInProgress(Game &game, bool inProgress);
     static void setSaveInProgress(Game &game, bool inProgress);
+    static void addSaveLoadCharacterArrows(SaveLoad &saveLoad, std::shared_ptr<gui::IGUI> gui);
     static void setSaveLoadPendingRequest(SaveLoad &saveLoad, uint64_t requestId);
     static bool consumeSaveLoadResult(
         SaveLoad &saveLoad, const std::optional<SaveResult> &result);

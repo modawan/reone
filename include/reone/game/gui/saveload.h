@@ -174,7 +174,7 @@ private:
     void refreshSavedGames(int row = 0);
     /** Fills the list with the shown character's saves, selecting as refreshSavedGames() does. */
     void listSavedGames(int row);
-    /** KotOR's layout has no control to change the character: arrows are added either side of the title. */
+    /** KotOR borrows map-layout note arrows for either side of the title, when available. */
     void addCharacterArrows();
     void refreshSelection();
     /** Names the characters afresh, keeping the shown one while saves or the party still name it. */

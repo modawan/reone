@@ -264,7 +264,9 @@ void SaveLoad::addCharacterArrows() {
         return control.TAG == "BTN_UP";
     });
     if (up == layout.CONTROLS.end()) {
-        throw resource::ResourceNotFoundException("GUI control not found: BTN_UP");
+        // Custom map layouts may omit the optional note arrows. Keep the save
+        // browser usable without synthesizing its character-arrow pair.
+        return;
     }
     // The arrows are the map's, which step through its notes, turned to
     // point sideways and drawn in this screen's colours.
