@@ -51,6 +51,12 @@ public:
     virtual void reserve(std::string name) = 0;
     // Replace one scene, releasing its node arena as well as its roots.
     virtual void reset(std::string name) = 0;
+    /**
+     * Replaces one scene as reset does, the new scene keeping the old one's
+     * render pipeline, so a scene built again at the same size does not make
+     * its render targets again.
+     */
+    virtual void renew(std::string name) = 0;
 
     virtual ISceneGraph &get(const std::string &name) = 0;
 
@@ -74,6 +80,7 @@ public:
 
     void reserve(std::string name) override;
     void reset(std::string name) override;
+    void renew(std::string name) override;
 
     ISceneGraph &get(const std::string &name) override;
 
@@ -92,7 +99,7 @@ private:
     audio::AudioServices &_audioSvc;
     resource::ResourceServices &_resourceSvc;
 
-    std::unordered_map<std::string, std::shared_ptr<ISceneGraph>> _scenes;
+    std::unordered_map<std::string, std::shared_ptr<SceneGraph>> _scenes;
 };
 
 } // namespace scene

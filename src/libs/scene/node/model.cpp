@@ -575,6 +575,21 @@ bool ModelSceneNode::restartAnimation(const std::string &name) {
     return true;
 }
 
+void ModelSceneNode::endAnimationLoop(const std::string &name) {
+    auto lower = boost::to_lower_copy(name);
+    for (size_t i = layerCount(); i < _animChannels.size(); ++i) {
+        auto &channel = _animChannels[i];
+        if (channel.anim && channel.anim->name() == lower) {
+            channel.properties.flags = (channel.properties.flags & ~AnimationFlags::loop) | AnimationFlags::hold;
+        }
+    }
+    for (auto &attachment : _attachments) {
+        if (attachment.second->type() == SceneNodeType::Model) {
+            static_cast<ModelSceneNode *>(attachment.second)->endAnimationLoop(name);
+        }
+    }
+}
+
 ModelSceneNode::AnimationBlendMode ModelSceneNode::getAnimationBlendMode(int flags) {
     return (flags & AnimationFlags::blend) ? AnimationBlendMode::Blend : ((flags & AnimationFlags::overlay) ? AnimationBlendMode::Overlay : AnimationBlendMode::Single);
 }
@@ -602,7 +617,8 @@ void ModelSceneNode::updateAnimations(float dt) {
         if (_animChannels.size() > layers + 1 && !_animChannels[layers].transition) {
             _animChannels.pop_back();
         }
-        if (_animChannels.size() > layers && _animChannels[layers].finished) {
+        if (_animChannels.size() > layers && _animChannels[layers].finished &&
+            !(_animChannels[layers].properties.flags & AnimationFlags::hold)) {
             _animChannels.erase(_animChannels.begin() + static_cast<std::ptrdiff_t>(layers));
         }
         break;
