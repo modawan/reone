@@ -52,11 +52,17 @@ static const std::vector<Mesh::Face> kQuadFaces {
     Mesh::Face {{0, 1, 2}},
     Mesh::Face {{2, 3, 0}}};
 
-static const std::vector<Mesh::Vertex> kQuadVertices {
-    Mesh::VertexBuilder().position({0.0f, 0.0f, 0.0f}).uv1({0.0f, 1.0f}).build(),
-    Mesh::VertexBuilder().position({1.0f, 0.0f, 0.0f}).uv1({1.0f, 1.0f}).build(),
-    Mesh::VertexBuilder().position({1.0f, 1.0f, 0.0f}).uv1({1.0f, 0.0f}).build(),
-    Mesh::VertexBuilder().position({0.0f, 1.0f, 0.0f}).uv1({0.0f, 0.0f}).build()};
+// The unit quad, from its corners.
+static std::vector<Mesh::Vertex> unitQuadVertices() {
+    std::vector<Mesh::Vertex> vertices;
+    vertices.reserve(kUnitQuadCorners.size());
+    for (const auto &corner : kUnitQuadCorners) {
+        vertices.push_back(Mesh::VertexBuilder().position({corner.x, corner.y, 0.0f}).uv1({corner.u, corner.v}).build());
+    }
+    return vertices;
+}
+
+static const std::vector<Mesh::Vertex> kQuadVertices = unitQuadVertices();
 
 static const std::vector<Mesh::Vertex> kNDCQuadVertices {
     Mesh::VertexBuilder().position({-1.0f, 1.0f, 0.0f}).uv1({0.0f, 1.0f}).build(),
@@ -168,6 +174,28 @@ static const std::vector<Mesh::Vertex> kCubemapVertices {
 
 // END Cubemap
 
+// \p count unit quads, one after another, for a mesh drawn from quads made
+// anew for each draw.
+static std::vector<Mesh::Vertex> repeatedQuadVertices(int count) {
+    std::vector<Mesh::Vertex> vertices;
+    vertices.reserve(4 * count);
+    for (int i = 0; i < count; ++i) {
+        vertices.insert(vertices.end(), kQuadVertices.begin(), kQuadVertices.end());
+    }
+    return vertices;
+}
+
+static std::vector<Mesh::Face> repeatedQuadFaces(int count) {
+    std::vector<Mesh::Face> faces;
+    faces.reserve(2 * count);
+    for (int i = 0; i < count; ++i) {
+        const auto base = static_cast<uint16_t>(4 * i);
+        faces.push_back(Mesh::Face {{base, static_cast<uint16_t>(base + 1), static_cast<uint16_t>(base + 2)}});
+        faces.push_back(Mesh::Face {{static_cast<uint16_t>(base + 2), static_cast<uint16_t>(base + 3), base}});
+    }
+    return faces;
+}
+
 static std::unique_ptr<Mesh> makeMesh(std::vector<Mesh::Vertex> vertices,
                                       std::vector<Mesh::Face> faces,
                                       Mesh::VertexLayout vertexLayout,
@@ -185,6 +213,7 @@ void MeshRegistry::init() {
         return;
     }
     add(MeshName::quad, makeMesh(kQuadVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
+    add(MeshName::quads, makeMesh(repeatedQuadVertices(kMaxImageQuads), repeatedQuadFaces(kMaxImageQuads), kPositionUV1VertexLayout, _statistic));
     add(MeshName::quadNDC, makeMesh(kNDCQuadVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
     add(MeshName::billboard, makeMesh(kBillboardVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
     add(MeshName::grass, makeMesh(kGrassVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));

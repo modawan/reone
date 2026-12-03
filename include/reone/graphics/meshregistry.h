@@ -17,14 +17,50 @@
 
 #pragma once
 
+#include <array>
+
 #include "mesh.h"
 
 namespace reone {
 
 namespace graphics {
 
+/**
+ * The most quads drawn in one draw from the quads mesh; more are drawn in
+ * several. The number is a choice, not a limit of the drawing, and a
+ * border's run of pieces is far fewer. The mesh's faces index its
+ * 4 * kMaxImageQuads vertices in 16 bits, so they must stay within 65,536.
+ */
+constexpr int kMaxImageQuads = 1024;
+static_assert(4 * kMaxImageQuads <= 65536, "the quads mesh's vertices must be indexable in 16 bits");
+
+/** A corner of the unit quad: where it lies, and where on the image. */
+struct UnitQuadCorner {
+    float x;
+    float y;
+    float u;
+    float v;
+};
+
+/**
+ * The unit quad's corners, in the order its faces index them. The quad
+ * meshes and the quads drawn together (drawImages) are made from them, so
+ * both map an image alike.
+ */
+constexpr std::array<UnitQuadCorner, 4> kUnitQuadCorners {{
+    {0.0f, 0.0f, 0.0f, 1.0f},
+    {1.0f, 0.0f, 1.0f, 1.0f},
+    {1.0f, 1.0f, 1.0f, 0.0f},
+    {0.0f, 1.0f, 0.0f, 0.0f},
+}};
+
 struct MeshName {
     static constexpr char quad[] = "quad";
+    /**
+     * Room for kMaxImageQuads quads, whose vertices are made anew for each
+     * draw of several (drawImages).
+     */
+    static constexpr char quads[] = "quads";
     static constexpr char quadNDC[] = "quad_ndc";
     static constexpr char billboard[] = "billboard";
     static constexpr char grass[] = "grass";
