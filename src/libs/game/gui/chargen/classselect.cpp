@@ -84,9 +84,8 @@ static const std::unordered_set<std::string> kPanelControls {
     "BTN_BACK", "LBL_CHAR_GEN", "LBL_CLASS", "LBL_DESC", "LBL_INSTRUCTION"};
 
 void ClassSelection::onGUILoaded() {
-    if (!_game.isTSL()) {
-        loadBackground(BackgroundType::Menu);
-    }
+    // The selection is shown alone, on the menu backdrop.
+    loadBackground(BackgroundType::Menu);
 
     bindControls();
     showOnlyNamedControls(kPanelControls);
@@ -118,10 +117,13 @@ void ClassSelection::onGUILoaded() {
     _controls.BTN_BACK->setOnClick([this]() {
         _charGen.cancel();
     });
+    followKeyboard(*_gui, {"BTN_BACK"});
 }
 
 void ClassSelection::setupClassButton(int index, Button &selButton, Control &view) {
     setButtonColors(selButton);
+    // A class's button pulses its hilight frame.
+    selButton.setHilightPulsing(true, false);
 
     selButton.setOnClick([this, index]() {
         _selectedButton = index;
@@ -201,6 +203,9 @@ void ClassSelection::setupClassButtons() {
         loadClassButtonModel(index);
     }
     _selectedButton.reset();
+    // The first class button holds the keyboard as the selection starts.
+    _gui->clearActiveControl();
+    _gui->selectActiveControl(*_controls.BTN_SEL1);
     // The selection opens with the selected button already enlarged.
     for (int index = 0; index < kClassButtonCount; ++index) {
         _classButtons[index].enlargement = _classButtons[index].control->isSelected() ? 1.0f : 0.0f;
