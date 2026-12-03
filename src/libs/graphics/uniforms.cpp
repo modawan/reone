@@ -123,10 +123,12 @@ void Uniforms::setWalkmesh(const std::function<void(WalkmeshUniforms &)> &block)
     _ubWalkmesh->setData(&_walkmesh, sizeof(WalkmeshUniforms));
 }
 
-void Uniforms::setText(const std::function<void(TextUniforms &)> &block) {
+void Uniforms::setText(const std::function<void(TextUniforms &)> &block, int count) {
     block(_text);
     _context.bindUniformBuffer(*_ubText, UniformBlockBindingPoints::text);
-    _ubText->setData(&_text, sizeof(TextUniforms));
+    // The block holds 4 KB of characters, and the shader reads only the line's own.
+    const auto chars = static_cast<ptrdiff_t>(std::clamp(count, 0, kMaxTextChars));
+    _ubText->setData(&_text, chars * static_cast<ptrdiff_t>(sizeof(TextUniformsCharacter)));
 }
 
 void Uniforms::setScreenEffect(const std::function<void(ScreenEffectUniforms &)> &block) {

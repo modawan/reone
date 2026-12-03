@@ -151,7 +151,7 @@ public:
     MOCK_METHOD(void, setParticles, (const std::function<void(ParticleUniforms &)> &), (override));
     MOCK_METHOD(void, setGrass, (const std::function<void(GrassUniforms &)> &), (override));
     MOCK_METHOD(void, setWalkmesh, (const std::function<void(WalkmeshUniforms &)> &), (override));
-    MOCK_METHOD(void, setText, (const std::function<void(TextUniforms &)> &), (override));
+    MOCK_METHOD(void, setText, (const std::function<void(TextUniforms &)> &, int), (override));
     MOCK_METHOD(void, setScreenEffect, (const std::function<void(ScreenEffectUniforms &)> &), (override));
 };
 

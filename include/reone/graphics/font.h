@@ -73,8 +73,11 @@ public:
     /** The width \p text takes when drawn at \p scale: the sum of its glyph advances. */
     float measure(std::string_view text, float scale = 1.0f) const;
 
-    /** Draws \p line from \p position offset by \p textOffset, which each glyph moves on by its glyph advance. */
-    void renderLine(std::string_view line,
+    /**
+     * Draws \p text from \p position offset by \p textOffset, which each
+     * glyph moves on by its glyph advance, kMaxTextChars glyphs to a draw.
+     */
+    void renderLine(std::string_view text,
                     const glm::vec3 &position,
                     glm::vec3 &textOffset,
                     float scale = 1.0f);
@@ -124,6 +127,8 @@ private:
     // END Services
 
     glm::vec2 getTextOffset(std::string_view text, TextGravity gravity, float scale = 1.0f) const;
+    /** Draws \p line, at most kMaxTextChars glyphs, in one draw, as renderLine does. */
+    void renderRun(std::string_view line, const glm::vec3 &position, glm::vec3 &textOffset, float scale);
     /** How far the pen moves on after drawing \p glyph, unrounded: its width and the spacing after it, at \p scale. */
     float glyphAdvance(const Glyph &glyph, float scale) const;
 };
