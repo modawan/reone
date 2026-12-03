@@ -21,14 +21,13 @@
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/chargen.h"
+#include "reone/game/gui/chargen/portraitselect.h"
 #include "reone/game/object/creature.h"
-#include "reone/game/party.h"
 #include "reone/game/portraits.h"
 #include "reone/game/types.h"
 #include "reone/graphics/di/services.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
-#include "reone/gui/sceneinitializer.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/2das.h"
 #include "reone/resource/provider/models.h"
@@ -47,17 +46,20 @@ namespace reone {
 
 namespace game {
 
-static constexpr float kModelScale = 1.1f;
+static constexpr char kClassLightModel[] = "cgbody_light";
+static constexpr char kClassCameraHook[] = "camerahook";
+// A button grows or shrinks all the way in this many seconds.
+static constexpr float kClassButtonResizeTime = 0.25f;
 
 /** The soundset.2da rows of the player character's voices. */
 static constexpr int kFemalePlayerSoundSet = 83;
 static constexpr int kMalePlayerSoundSet = 85;
 
-static std::map<Gender, int> g_genderStrRefs {
+static const std::map<Gender, int> g_genderStrRefs {
     {Gender::Male, 646},
     {Gender::Female, 647}};
 
-static std::map<ClassType, int> g_classDescStrRefs {
+static const std::map<ClassType, int> g_classDescStrRefs {
     {ClassType::Scoundrel, 32109},
     {ClassType::Scout, 32110},
     {ClassType::Soldier, 32111},
@@ -89,38 +91,6 @@ void ClassSelection::onGUILoaded() {
     bindControls();
     showOnlyNamedControls(kPanelControls);
 
-    _enlargedButtonSize = glm::vec2(_controls.BTN_SEL1->extent().width, _controls.BTN_SEL1->extent().height);
-    _defaultButtonSize = glm::vec2(_controls.BTN_SEL2->extent().width, _controls.BTN_SEL2->extent().height);
-    setButtonColors(*_controls.BTN_BACK);
-
-    _controls.BTN_BACK->setOnClick([this]() {
-        _charGen.cancel();
-    });
-}
-
-void ClassSelection::setupClassButtons() {
-    _classButtons.clear();
-    // The buttons of a gender never share a portrait while there are enough.
-    std::map<Gender, std::vector<int>> undrawn;
-    setupClassButton(0, Gender::Male, !_game.isTSL() ? ClassType::Scoundrel : ClassType::JediConsular, undrawn);
-    setupClassButton(1, Gender::Male, !_game.isTSL() ? ClassType::Scout : ClassType::JediSentinel, undrawn);
-    setupClassButton(2, Gender::Male, !_game.isTSL() ? ClassType::Soldier : ClassType::JediGuardian, undrawn);
-    setupClassButton(3, Gender::Female, !_game.isTSL() ? ClassType::Soldier : ClassType::JediGuardian, undrawn);
-    setupClassButton(4, Gender::Female, !_game.isTSL() ? ClassType::Scout : ClassType::JediSentinel, undrawn);
-    setupClassButton(5, Gender::Female, !_game.isTSL() ? ClassType::Scoundrel : ClassType::JediConsular, undrawn);
-
-    setClassButtonEnlarged(0, false);
-}
-
-void ClassSelection::setupClassButton(int index, Gender gender, ClassType clazz, std::map<Gender, std::vector<int>> &undrawnPortraits) {
-    Character character;
-    character.gender = gender;
-    pickRandomPortrait(character, clazz, undrawnPortraits[gender]);
-    character.soundSet = playerSoundSet(gender, _services.resource.twoDas);
-    character.attributes = _services.game.classes.get(clazz)->defaultAttributes();
-
-    // Button control
-
     std::vector<Button *> selButtons {
         _controls.BTN_SEL1.get(),
         _controls.BTN_SEL2.get(),
@@ -129,43 +99,7 @@ void ClassSelection::setupClassButton(int index, Gender gender, ClassType clazz,
         _controls.BTN_SEL5.get(),
         _controls.BTN_SEL6.get(),
     };
-    Button &selButton = *selButtons[index];
-    setButtonColors(selButton);
-
-    glm::ivec2 center;
-    selButton.extent().getCenter(center.x, center.y);
-
-    Control::Extent extent;
-    extent.left = center.x - _defaultButtonSize.x / 2;
-    extent.top = center.y - _defaultButtonSize.y / 2;
-    extent.width = _defaultButtonSize.x;
-    extent.height = _defaultButtonSize.y;
-    selButton.setExtent(std::move(extent));
-    selButton.setOnClick([this, character]() {
-        _charGen.setCharacter(character);
-        _charGen.openQuickOrCustom();
-    });
-    selButton.setOnSelectionChanged([this, index](bool selected) {
-        onClassButtonSelectionChanged(index, selected);
-    });
-
-    // 3D control
-
-    std::string sceneName(kSceneClassSelect);
-    sceneName += "." + std::to_string(index);
-
-    auto &sceneGraph = _services.scene.graphs.get(sceneName);
-    float aspect = extent.width / static_cast<float>(extent.height);
-
-    SceneInitializer(sceneGraph)
-        .aspect(aspect)
-        .depth(kDefaultClipPlaneNear, 10.0f)
-        .modelSupplier([&](ISceneGraph &sceneGraph) { return getCharacterModel(character.appearance, sceneGraph); })
-        .modelScale(kModelScale)
-        .cameraFromModelNode("camerahook")
-        .invoke();
-
-    std::vector<Label *> THREE_D_MODELs {
+    std::vector<Label *> views {
         _controls.THREE_D_MODEL1.get(),
         _controls.THREE_D_MODEL2.get(),
         _controls.THREE_D_MODEL3.get(),
@@ -173,68 +107,162 @@ void ClassSelection::setupClassButton(int index, Gender gender, ClassType clazz,
         _controls.THREE_D_MODEL5.get(),
         _controls.THREE_D_MODEL6.get(),
     };
-    THREE_D_MODELs[index]->setSceneName(sceneName);
+    for (int index = 0; index < kClassButtonCount; ++index) {
+        setupClassButton(index, *selButtons[index], *views[index]);
+    }
+    placeClassButtons();
+    _controls.BTN_SEL1->setOnLayoutRefreshed([this]() { placeClassButtons(); });
 
-    ClassButton classButton;
-    classButton.control = &selButton;
-    classButton.center = center;
-    classButton.character = character;
-    _classButtons.push_back(std::move(classButton));
+    setButtonColors(*_controls.BTN_BACK);
+
+    _controls.BTN_BACK->setOnClick([this]() {
+        _charGen.cancel();
+    });
 }
 
-std::vector<int> ClassSelection::getPCPortraitRowsByGender(Gender gender) {
-    std::vector<int> result;
-    int sex = gender == Gender::Female ? 1 : 0;
+void ClassSelection::setupClassButton(int index, Button &selButton, Control &view) {
+    setButtonColors(selButton);
+
+    selButton.setOnClick([this, index]() {
+        _selectedButton = index;
+        _charGen.setCharacter(_classButtons[index].character);
+        _charGen.openQuickOrCustom();
+    });
+    selButton.setOnSelectionChanged([this, index](bool selected) {
+        onClassButtonSelectionChanged(index, selected);
+    });
+
+    _classButtons[index].control = &selButton;
+    _classButtons[index].view = &view;
+}
+
+// The first button and its 3D view are laid out at the enlarged size and the
+// second at the default one. Each keeps its laid-out centre at the default
+// size, the selected button and its view growing to the enlarged one. Every
+// view draws its scene at the enlarged size, whatever its size, and its
+// camera fits the view's shape.
+void ClassSelection::placeClassButtons() {
+    _enlargedButtonSize = {_controls.BTN_SEL1->extent().width, _controls.BTN_SEL1->extent().height};
+    _defaultButtonSize = {_controls.BTN_SEL2->extent().width, _controls.BTN_SEL2->extent().height};
+    _enlargedViewSize = {_controls.THREE_D_MODEL1->extent().width, _controls.THREE_D_MODEL1->extent().height};
+    _defaultViewSize = {_controls.THREE_D_MODEL2->extent().width, _controls.THREE_D_MODEL2->extent().height};
+    for (int index = 0; index < kClassButtonCount; ++index) {
+        ClassButton &classButton = _classButtons[index];
+        classButton.control->extent().getCenter(classButton.center.x, classButton.center.y);
+        classButton.view->extent().getCenter(classButton.viewCenter.x, classButton.viewCenter.y);
+        classButton.view->setSceneRenderSize(_enlargedViewSize);
+        sizeClassButton(index);
+    }
+}
+
+void ClassSelection::setupClassButtons() {
+    static constexpr std::array<Gender, kClassButtonCount> genders {
+        Gender::Male, Gender::Male, Gender::Male, Gender::Female, Gender::Female, Gender::Female};
+    std::array<ClassType, kClassButtonCount> classes;
+    if (_game.isTSL()) {
+        classes = {ClassType::JediConsular, ClassType::JediSentinel, ClassType::JediGuardian,
+                   ClassType::JediGuardian, ClassType::JediSentinel, ClassType::JediConsular};
+    } else {
+        classes = {ClassType::Scoundrel, ClassType::Scout, ClassType::Soldier,
+                   ClassType::Soldier, ClassType::Scout, ClassType::Scoundrel};
+    }
+
+    // Each button draws its portrait from what is left of its gender's
+    // portraits, so the three buttons of a gender never share one. With fewer
+    // portraits than buttons the draw starts again from all of them, and a
+    // gender without portraits gives its buttons none.
     const std::vector<Portrait> &portraits = _services.game.portraits.portraits();
-    for (int row = 0; row < static_cast<int>(portraits.size()); ++row) {
-        if (portraits[row].forPC != 0 && portraits[row].sex == sex) {
-            result.push_back(row);
+    const std::map<Gender, std::vector<int>> genderRows {
+        {Gender::Male, playerPortraitRows(portraits, Gender::Male, false)},
+        {Gender::Female, playerPortraitRows(portraits, Gender::Female, false)}};
+    std::map<Gender, std::vector<int>> unusedRows(genderRows);
+
+    for (int index = 0; index < kClassButtonCount; ++index) {
+        std::vector<int> &rows = unusedRows[genders[index]];
+        if (rows.empty()) {
+            rows = genderRows.at(genders[index]);
         }
+
+        Character character;
+        character.gender = genders[index];
+        if (!rows.empty()) {
+            auto pick = rows.begin() + randomInt(0, static_cast<int>(rows.size()) - 1);
+            character.portraitId = *pick;
+            rows.erase(pick);
+            character.appearance = portraitAppearance(portraits[*character.portraitId], classes[index]);
+        }
+        character.soundSet = playerSoundSet(genders[index], _services.resource.twoDas);
+        // A new character starts at its class's first level with its scores;
+        // its feats are granted as it is made.
+        character.attributes = _services.game.classes.get(classes[index])->defaultAttributes();
+        _classButtons[index].character = std::move(character);
+
+        _classButtons[index].idle.restartWait(false);
+        loadClassButtonModel(index);
     }
-    return result;
+    _selectedButton.reset();
+    // The selection opens with the selected button already enlarged.
+    for (int index = 0; index < kClassButtonCount; ++index) {
+        _classButtons[index].enlargement = _classButtons[index].control->isSelected() ? 1.0f : 0.0f;
+        sizeClassButton(index);
+    }
 }
 
-void ClassSelection::pickRandomPortrait(Character &character, ClassType clazz, std::vector<int> &undrawn) {
-    if (undrawn.empty()) {
-        undrawn = getPCPortraitRowsByGender(character.gender);
+void ClassSelection::update(float dt) {
+    GameGUI::update(dt);
+    for (int index = 0; index < kClassButtonCount; ++index) {
+        ClassButton &button = _classButtons[index];
+        const float target = button.control && button.control->isSelected() ? 1.0f : 0.0f;
+        if (button.enlargement != target) {
+            const float step = dt / kClassButtonResizeTime;
+            button.enlargement = target > button.enlargement ? glm::min(target, button.enlargement + step)
+                                                             : glm::max(target, button.enlargement - step);
+            sizeClassButton(index);
+        }
+        button.idle.update(dt);
     }
-    if (undrawn.empty()) {
+}
+
+void ClassSelection::keepCharacter(const Character &character) {
+    if (!_selectedButton) {
         return;
     }
-    const auto pick = undrawn.begin() + randomInt(0, static_cast<int>(undrawn.size()) - 1);
-    const int row = *pick;
-    undrawn.erase(pick);
-    const Portrait &portrait = _services.game.portraits.portraits()[row];
-    character.portraitId = row;
-
-    switch (clazz) {
-    case ClassType::Scoundrel:
-    case ClassType::JediConsular:
-        character.appearance = portrait.appearanceS;
-        break;
-    case ClassType::Soldier:
-    case ClassType::JediGuardian:
-        character.appearance = portrait.appearanceL;
-        break;
-    default:
-        character.appearance = portrait.appearanceNumber;
-        break;
+    // The button keeps only the portrait, body and voice chosen: the
+    // character's scores, skills, feats and name start afresh with the class.
+    Character &kept = _classButtons[*_selectedButton].character;
+    bool appearanceChanged = character.appearance != kept.appearance;
+    kept.portraitId = character.portraitId;
+    kept.appearance = character.appearance;
+    kept.soundSet = character.soundSet;
+    if (appearanceChanged) {
+        loadClassButtonModel(*_selectedButton);
     }
 }
 
-std::shared_ptr<ModelSceneNode> ClassSelection::getCharacterModel(int appearance, ISceneGraph &sceneGraph) {
-    std::shared_ptr<Creature> character =
-        _game.newPresentationCreature(sceneGraph.name());
-    character->setFacing(-glm::half_pi<float>());
-    character->setAppearance(appearance);
-    character->equip("g_a_clothes01");
-    character->loadAppearance();
-    character->updateModelAnimation();
+void ClassSelection::loadClassButtonModel(int index) {
+    std::string sceneName(kSceneClassSelect);
+    sceneName += "." + std::to_string(index);
 
-    auto model = sceneGraph.newModel(_services.resource.models.get("cgbody_light"), ModelUsage::GUI);
-    model->attach("cgbody_light", *character->sceneNode());
-
-    return model;
+    // The class views hang the body from their own light model, the camera
+    // from its plain hook. Without the light model the view is not set up.
+    auto light = _services.resource.models.get(kClassLightModel);
+    if (!light) {
+        return;
+    }
+    auto &sceneGraph = newViewGraph(sceneName);
+    const Character &shown = _classButtons[index].character;
+    auto character = newPreviewCreature(_game, sceneGraph, shown.appearance, shown.attributes.getEffectiveClass());
+    showLightView(
+        *_classButtons[index].view, sceneGraph, light,
+        [&character](ModelSceneNode &model) { model.attach(kClassLightModel, *character->sceneNode()); },
+        kClassCameraHook, glm::mat4 {1.0f}, glm::vec3 {0.0f});
+    // A full character idles.
+    auto &idle = _classButtons[index].idle;
+    if (character->modelType() == Creature::ModelType::Character) {
+        idle.start(std::static_pointer_cast<ModelSceneNode>(character->sceneNode()));
+    } else {
+        idle.stop();
+    }
 }
 
 void ClassSelection::setButtonColors(Control &control) {
@@ -242,35 +270,42 @@ void ClassSelection::setButtonColors(Control &control) {
     control.setHilightColor(_hilightColor);
 }
 
-void ClassSelection::setClassButtonEnlarged(int index, bool enlarged) {
+void ClassSelection::sizeClassButton(int index) {
     ClassButton &button = _classButtons[index];
 
-    Control::Extent extent;
-    extent.width = static_cast<int>(enlarged ? _enlargedButtonSize.x : _defaultButtonSize.x);
-    extent.height = static_cast<int>(enlarged ? _enlargedButtonSize.y : _defaultButtonSize.y);
-    extent.left = static_cast<int>(button.center.x - 0.5f * extent.width);
-    extent.top = static_cast<int>(button.center.y - 0.5f * extent.height);
-
-    Control &control = *button.control;
-    control.setExtent(std::move(extent));
+    auto between = [&button](const glm::ivec2 &from, const glm::ivec2 &to) {
+        return glm::ivec2(glm::round(glm::mix(glm::vec2(from), glm::vec2(to), button.enlargement)));
+    };
+    auto sizeAbout = [](Control &control, const glm::ivec2 &center, const glm::ivec2 &size) {
+        Control::Extent extent;
+        extent.width = size.x;
+        extent.height = size.y;
+        extent.left = center.x - size.x / 2;
+        extent.top = center.y - size.y / 2;
+        control.setExtent(extent);
+    };
+    sizeAbout(*button.control, button.center, between(_defaultButtonSize, _enlargedButtonSize));
+    sizeAbout(*button.view, button.viewCenter, between(_defaultViewSize, _enlargedViewSize));
+    fitViewCamera(*button.view);
 }
 
 void ClassSelection::onClassButtonSelectionChanged(int index, bool selected) {
-    if (selected) {
-        setClassButtonEnlarged(index, true);
-    } else {
-        setClassButtonEnlarged(index, false);
+    // The button that becomes selected names and describes its class.
+    if (!selected) {
+        return;
     }
-
     ClassButton &button = _classButtons[index];
     ClassType clazz = button.character.attributes.getEffectiveClass();
 
-    std::string classText(_services.resource.strings.getText(g_genderStrRefs[button.character.gender]));
+    // A gender or class without a string of its own names nothing.
+    auto text = [this](const auto &strRefs, const auto &key) {
+        auto strRef = strRefs.find(key);
+        return strRef != strRefs.end() ? _services.resource.strings.getText(strRef->second) : std::string();
+    };
+    std::string classText(text(g_genderStrRefs, button.character.gender));
     classText += " " + _services.game.classes.get(clazz)->name();
     _controls.LBL_CLASS->setTextMessage(classText);
-
-    std::string descText(_services.resource.strings.getText(g_classDescStrRefs[clazz]));
-    _controls.LBL_DESC->setTextMessage(descText);
+    _controls.LBL_DESC->setTextMessage(text(g_classDescStrRefs, clazz));
 }
 
 } // namespace game

@@ -831,8 +831,6 @@ std::shared_ptr<Creature> makeMovingCreature(
         .Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_))
         .Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto gff = Gff::Builder()
                    .field(Gff::Field::newDword("Appearance_Type", 0))
@@ -1023,9 +1021,6 @@ TEST(Creature, restores_the_creation_script_flag_only_from_a_saved_record) {
         .Times(AnyNumber())
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto record = [](std::optional<uint8_t> creationScriptFired) {
         Gff::Builder builder;
@@ -4380,8 +4375,6 @@ TEST(Object, should_restore_saved_appearance_after_unequipping_loaded_disguise) 
         .Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_))
         .Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto creatureGff = Gff::Builder()
                            .field(Gff::Field::newWord("Appearance_Type", 2))
@@ -5731,8 +5724,6 @@ void makeHumanoid(TestCreature &creature, TestEngine &engine) {
         .Times(AnyNumber())
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto gff = Gff::Builder()
                    .field(Gff::Field::newDword("Appearance_Type", 3))
@@ -6315,10 +6306,6 @@ TEST(CreatureVitality, restores_full_health_from_base_axis_with_permanent_bonuse
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6361,10 +6348,6 @@ TEST(CreatureVitality, restores_and_serializes_genuine_damage_on_base_axis) {
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6406,10 +6389,6 @@ TEST(CreatureVitality, restores_k1_and_k2_companion_witnesses_at_full_health) {
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto carth = k1.newCreature(
         *vitalityCreatureRecord(40, 40, 44, 12, 4),
@@ -6457,10 +6436,6 @@ TEST(CreatureVitality, temporary_combat_stats_do_not_change_permanent_vitality) 
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6537,10 +6512,6 @@ TEST(CreatureVitality, permanent_bonus_changes_preserve_damage) {
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6624,10 +6595,6 @@ TEST(CreatureVitality, creature_saved_at_zero_hit_points_loads_alive_with_the_re
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6650,8 +6617,6 @@ TEST(SavedRuntimeState, restores_saved_creature_death_from_current_hit_points) {
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto saved = Gff::Builder()
                      .field(Gff::Field::newDword("ObjectId", 82))
@@ -6676,8 +6641,6 @@ TEST(SavedRuntimeState, restores_retail_player_death_threshold_without_clamping_
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto makeSavedPlayer = [](int16_t hitPoints, uint32_t objectId) {
         return Gff::Builder()
@@ -6712,8 +6675,6 @@ TEST(SavedRuntimeState, k1_zero_hp_pc_remains_dead_during_primary_player_publica
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto saved = Gff::Builder()
                      .field(Gff::Field::newDword("ObjectId", 0x7ffffffe))
@@ -6740,8 +6701,6 @@ TEST(SavedRuntimeState, keeps_min_one_hp_creature_alive_when_saved_at_zero) {
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto saved = Gff::Builder()
                      .field(Gff::Field::newDword("ObjectId", 83))
@@ -6769,8 +6728,6 @@ TEST(SavedRuntimeState, detached_creatures_keep_nested_item_ids_owner_scoped) {
         .WillRepeatedly(Return(makeBaseItemsTable()));
     EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto savedItem = Gff::Builder()
                          .type(1u << InventorySlots::body)
@@ -6810,8 +6767,6 @@ TEST(SavedRuntimeState, primary_health_publication_does_not_recover_unrelated_pc
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto makePlayer = [](uint32_t id, int16_t maxHitPoints, bool primary) {
         return Gff::Builder()
@@ -6883,10 +6838,6 @@ TEST(CreatureVitality, primary_player_publication_preserves_saved_damage) {
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6919,8 +6870,6 @@ TEST(SavedRuntimeState, keeps_module_owned_items_authoritative_and_detached_inve
         .WillRepeatedly(Return(makeBaseItemsTable()));
     EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto savedLongsword = Gff::Builder()
                               .type(1u << InventorySlots::body)

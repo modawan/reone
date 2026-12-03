@@ -24,15 +24,8 @@ namespace reone {
 namespace resource {
 
 class TwoDAs;
-class Textures;
 
 } // namespace resource
-
-namespace graphics {
-
-class Texture;
-
-}
 
 namespace game {
 
@@ -40,34 +33,43 @@ class IPortraits {
 public:
     virtual ~IPortraits() = default;
 
-    virtual std::shared_ptr<graphics::Texture> getTextureByIndex(int index) const = 0;
-    ;
-    virtual std::shared_ptr<graphics::Texture> getTextureByAppearance(int appearance) const = 0;
-
     virtual const std::vector<Portrait> &portraits() const = 0;
 };
 
 class Portraits : public IPortraits, boost::noncopyable {
 public:
-    Portraits(resource::Textures &textures, resource::TwoDAs &twoDas) :
-        _textures(textures), _twoDas(twoDas) {
+    Portraits(resource::TwoDAs &twoDas) :
+        _twoDas(twoDas) {
     }
 
     void init();
 
-    std::shared_ptr<graphics::Texture> getTextureByIndex(int index) const override;
-    std::shared_ptr<graphics::Texture> getTextureByAppearance(int appearance) const override;
-
     const std::vector<Portrait> &portraits() const override { return _portraits; }
 
 private:
-    resource::Textures &_textures;
     resource::TwoDAs &_twoDas;
 
     std::vector<Portrait> _portraits;
-
-    std::shared_ptr<graphics::Texture> getPortraitTexture(const Portrait &portrait) const;
 };
+
+/**
+ * The rows of the portraits offered a new character of the gender, in table
+ * order: the class buttons draw from those whose forpc cell is set, the
+ * portrait list offers those whose forpc cell is 1. The two differ only for
+ * a portraits table whose forpc cells hold more than 0 and 1; the stock
+ * tables' do not.
+ *
+ * @param portraitList whether the rows are the portrait list's rather than the class buttons'
+ */
+std::vector<int> playerPortraitRows(const std::vector<Portrait> &portraits, Gender gender, bool portraitList);
+
+/**
+ * The appearance a portrait gives a new character of the class: the large
+ * body for a Soldier or Jedi Guardian, the small body for a Scoundrel or
+ * Jedi Consular and the standard body for any other class. A title creates
+ * only its own classes, so the pairs never meet.
+ */
+int portraitAppearance(const Portrait &portrait, ClassType clazz);
 
 } // namespace game
 

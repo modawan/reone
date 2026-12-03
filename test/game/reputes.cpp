@@ -1016,9 +1016,6 @@ TEST(SaveWideAvailableNpcs, a_b_a_replaces_indexed_working_state_records) {
     EXPECT_CALL(fixture.engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(appearanceTable()));
     EXPECT_CALL(fixture.engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(fixture.engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto loadNpc = [&](size_t index, std::string tag) {
         fixture.game.party().reset();
@@ -1065,9 +1062,6 @@ TEST(SaveWideAvailablePuppets, k2_materializes_available_puppet_resource) {
     EXPECT_CALL(fixture.engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(appearanceTable()));
     EXPECT_CALL(fixture.engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(fixture.engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto table = Gff::Builder()
                      .field(Gff::Field::newList("PT_AVAIL_PUPS", {availablePuppet(true, true)}))
@@ -1088,9 +1082,6 @@ TEST(SavedPlayerRestoration, primary_module_player_does_not_duplicate_pc_utc) {
     EXPECT_CALL(fixture.engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(appearanceTable()));
     EXPECT_CALL(fixture.engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(fixture.engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto partyTable = emptyPartyTable();
     auto player = savedPlayer("", 100, true);
@@ -1116,9 +1107,6 @@ TEST(SavedPlayerRestoration, autosave_pifo_player_uses_detached_identity) {
     EXPECT_CALL(fixture.engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(appearanceTable()));
     EXPECT_CALL(fixture.engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(fixture.engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto partyTable = emptyPartyTable();
     auto player = savedPlayer("jolee", 777, true);
@@ -1145,9 +1133,6 @@ TEST(SavedPlayerRestoration, controlled_companion_keeps_pc_utc_as_actual_player)
     EXPECT_CALL(fixture.engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(appearanceTable()));
     EXPECT_CALL(fixture.engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(fixture.engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto partyTable = Gff::Builder()
                           .field(Gff::Field::newInt("PT_CONTROLLED_NP", 0))
@@ -1191,9 +1176,6 @@ TEST(SavedPlayerRestoration, autosave_pifo_controlled_companion_keeps_authored_t
     EXPECT_CALL(fixture.engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(appearanceTable()));
     EXPECT_CALL(fixture.engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(fixture.engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto partyTable = Gff::Builder()
                           .field(Gff::Field::newInt("PT_CONTROLLED_NP", 0))
@@ -1231,9 +1213,6 @@ TEST(SavedPlayerRestoration,
     EXPECT_CALL(fixture.engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(appearanceTable()));
     EXPECT_CALL(fixture.engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(fixture.engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     // Exact retail-shaped topology from 000014 - Game13/PERAGUSFUELDEPO:
     // PT_CONTROLLED_NP=8, no PT_MEMBERS, T3-M4 marked Mod_IsPrimaryPlr in
@@ -1278,9 +1257,6 @@ TEST(SavedPlayerRestoration, controlled_companion_and_player_each_claim_their_sa
         EXPECT_CALL(fixture.engine.resourceModule().twoDas(), get("appearance"))
             .WillRepeatedly(Return(appearanceTable()));
         EXPECT_CALL(fixture.engine.resourceModule().models(), get(_)).Times(AnyNumber());
-        EXPECT_CALL(static_cast<MockPortraits &>(fixture.engine.services().game.portraits),
-                    getTextureByAppearance(_))
-            .Times(AnyNumber());
 
         // Saved while companion 0 is controlled: its record is the module's
         // player and names its roster slot, and the player character, held by
@@ -1333,9 +1309,6 @@ TEST(SavedPlayerRestoration, a_held_loop_comes_back_but_a_state_pose_does_not) {
     EXPECT_CALL(fixture.engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(appearanceTable()));
     EXPECT_CALL(fixture.engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(fixture.engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
     uint32_t nextId = 400;
     auto restore = [&](int animation) {
         auto record = Gff::Builder()

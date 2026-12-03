@@ -1364,10 +1364,6 @@ TEST(RuntimeObjectIntegrity, creature_inventory_and_equipment_replace_as_one_gra
         .WillRepeatedly(Return(runtimeAppearances()));
     EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     StubConsole console;
     Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
 
@@ -1612,10 +1608,6 @@ TEST(RuntimeObjectIntegrity, staged_creature_and_detached_inventory_keep_their_s
         .WillRepeatedly(Return(runtimeAppearances()));
     EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     StubConsole console;
     Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
     auto creature = game.newCreature();
@@ -1762,10 +1754,6 @@ TEST(RuntimeObjectIntegrity, staged_stack_compatibility_preserves_distinct_state
         .WillRepeatedly(Return(runtimeAppearances()));
     EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     StubConsole console;
     Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
     auto creature = game.newCreature();
@@ -1800,10 +1788,6 @@ TEST(RuntimeObjectIntegrity, area_destruction_ends_registry_and_saved_visibility
         .Times(AnyNumber())
         .WillRepeatedly(Return(runtimeAppearances()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     StubConsole console;
     Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
     auto area = game.newArea();
@@ -2098,10 +2082,6 @@ TEST(RuntimeObjectIntegrity, gff_factory_failure_never_publishes_candidate) {
         .WillRepeatedly(Return(runtimeAppearances()));
     EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     StubConsole console;
     Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
     const size_t registrySize = TestGameModule::objectRegistrySize(game);
@@ -3075,10 +3055,6 @@ TEST(RuntimeObjectOwnership, template_and_instance_item_graph_overlay_is_exact) 
         .WillRepeatedly(Return(runtimeAppearances()));
     EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     StubConsole console;
     Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
     auto creature = game.newCreature();
