@@ -391,6 +391,13 @@ public:
     void setHilightOverBorder(bool enabled) { _hilightOverBorder = enabled; }
     void setPadding(int padding);
     void setSceneName(std::string name);
+    /**
+     * Draws the control's scene at \p size, in the GUI's units, and shows it
+     * stretched over the control; none draws it at the control's size. A
+     * view whose size changes draws at one size, so its scene's render
+     * targets are not made again.
+     */
+    void setSceneRenderSize(std::optional<glm::ivec2> size) { _sceneRenderSize = std::move(size); }
     /** Sets the text the tooltip shows while the pointer rests on the control; empty for none. */
     void setTooltip(std::string text) { _tooltip = std::move(text); }
     void setText(Text text);
@@ -523,6 +530,7 @@ protected:
     std::shared_ptr<Border> _hilight;
     Text _text;
     std::string _sceneName;
+    std::optional<glm::ivec2> _sceneRenderSize;
     /** The text the tooltip shows for the control; empty for none. */
     std::string _tooltip;
     int _padding {0};

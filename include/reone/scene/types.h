@@ -68,6 +68,12 @@ struct AnimationFlags {
 
     static constexpr int external = 0x40; /**< an animation of another model, such as a stunt clip, rather than of this model's chain */
 
+    /**
+     * Once finished, a blended animation holds its last pose until another
+     * replaces it, rather than being let go.
+     */
+    static constexpr int hold = 0x80;
+
     static constexpr int loopOverlay = loop | overlay;
     static constexpr int loopBlend = loop | blend;
 };

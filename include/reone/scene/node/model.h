@@ -215,6 +215,12 @@ public:
     void playAnimation(const std::string &name, std::shared_ptr<graphics::LipAnimation> lipAnim = nullptr, AnimationProperties properties = AnimationProperties());
     void playAnimation(graphics::Animation &anim, std::shared_ptr<graphics::LipAnimation> lipAnim = nullptr, AnimationProperties properties = AnimationProperties());
     bool restartAnimation(const std::string &name);
+    /**
+     * Let the channels under the layers that loop the named animation, here
+     * and on the attachments, play to the end of the current loop and stop
+     * there, holding the last pose.
+     */
+    void endAnimationLoop(const std::string &name);
 
     void pauseAnimation();
     void resumeAnimation();

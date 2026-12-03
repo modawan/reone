@@ -303,11 +303,13 @@ void Control::renderScene(const glm::ivec2 &screenSize,
                           const glm::ivec2 &offset,
                           IRenderPass &pass) {
     std::optional<std::reference_wrapper<Texture>> output;
-    // The view is drawn at its size in the screen's pixels.
+    // The view is drawn at its size, or its scene's render size, in the
+    // screen's pixels.
     const glm::vec2 pixelScale = screenPixelScale(_graphicsSvc.context, screenSize);
+    const glm::ivec2 size = _sceneRenderSize.value_or(glm::ivec2 {_extent.width, _extent.height});
     const glm::ivec2 pixelSize {
-        static_cast<int>(std::lround(_extent.width * pixelScale.x)),
-        static_cast<int>(std::lround(_extent.height * pixelScale.y))};
+        static_cast<int>(std::lround(size.x * pixelScale.x)),
+        static_cast<int>(std::lround(size.y * pixelScale.y))};
     _graphicsSvc.context.withBlendMode(BlendMode::None, [this, &output, &pixelSize]() {
         output = _sceneGraphs.get(_sceneName).render(pixelSize);
     });

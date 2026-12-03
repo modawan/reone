@@ -48,6 +48,16 @@ void SceneGraphs::reset(std::string name) {
     _scenes[name] = std::move(scene);
 }
 
+void SceneGraphs::renew(std::string name) {
+    // The old scene lives until its pipeline is handed over.
+    auto old = _scenes.find(name);
+    std::shared_ptr<SceneGraph> previous = old != _scenes.end() ? old->second : nullptr;
+    reset(name);
+    if (previous) {
+        _scenes.at(name)->takeRenderPipeline(*previous);
+    }
+}
+
 ISceneGraph &SceneGraphs::get(const std::string &name) {
     auto maybeScene = _scenes.find(name);
     if (maybeScene == _scenes.end()) {

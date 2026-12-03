@@ -871,6 +871,95 @@ TEST(ModelSceneNode, a_loop_started_past_its_length_starts_that_far_round_it) {
     EXPECT_FALSE(channels[0].finished);
 }
 
+namespace {
+
+// A model with one second-long animation moving its root, and a second model
+// of the same build to attach to it.
+struct LoopingModelFixture {
+    GraphicsOptions graphicsOpt;
+    MockRenderPipelineFactory pipelineFactory;
+    TestGraphicsModule graphicsModule;
+    TestAudioModule audioModule;
+    TestResourceModule resourceModule;
+    std::unique_ptr<SceneGraph> scene;
+    std::shared_ptr<ModelSceneNode> body;
+    std::shared_ptr<ModelSceneNode> head;
+
+    LoopingModelFixture() {
+        graphicsModule.init();
+        audioModule.init();
+        resourceModule.init();
+        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        body = newModel("some_body", true);
+        head = newModel("some_head", false);
+    }
+
+    std::shared_ptr<ModelSceneNode> newModel(const std::string &name, bool hook) {
+        auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        if (hook) {
+            rootNode->addChild(std::make_shared<ModelNode>(1, "headhook", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get()));
+        }
+        auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+        animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
+        animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
+        auto animations = std::vector<std::shared_ptr<Animation>> {
+            std::make_shared<Animation>("some_animation", 1.0f, 0.5f, "root_node", animRootNode, std::vector<Animation::Event>())};
+        auto model = std::make_shared<Model>(name, 0, rootNode, animations, "", 1.0f);
+        auto node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        node->init();
+        return node;
+    }
+};
+
+} // namespace
+
+TEST(ModelSceneNode, an_ended_loop_plays_to_its_end_and_holds_there_on_attachments_too) {
+    LoopingModelFixture fixture;
+    fixture.body->attach("headhook", *fixture.head);
+    fixture.body->playAnimation("some_animation", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop | AnimationFlags::propagate));
+    fixture.body->update(0.25f);
+
+    fixture.body->endAnimationLoop("Some_Animation");
+    for (auto *node : {fixture.body.get(), fixture.head.get()}) {
+        auto &channels = node->animationChannels();
+        ASSERT_EQ(1ll, channels.size());
+        EXPECT_FALSE(channels[0].properties.flags & AnimationFlags::loop);
+        EXPECT_TRUE(channels[0].properties.flags & AnimationFlags::hold);
+    }
+
+    // Past the end of the round it was in, the animation stops at its end
+    // rather than starting another.
+    fixture.body->update(1.0f);
+    for (auto *node : {fixture.body.get(), fixture.head.get()}) {
+        auto &channels = node->animationChannels();
+        ASSERT_EQ(1ll, channels.size());
+        EXPECT_NEAR(1.0f, channels[0].time, 1e-5);
+        EXPECT_TRUE(channels[0].finished);
+    }
+}
+
+TEST(ModelSceneNode, a_finished_blended_animation_that_holds_is_kept) {
+    LoopingModelFixture fixture;
+    fixture.body->playAnimation("some_animation", nullptr, AnimationProperties::fromFlags(AnimationFlags::blend | AnimationFlags::hold));
+    fixture.body->update(2.0f);
+    fixture.body->update(0.1f);
+
+    auto &channels = fixture.body->animationChannels();
+    ASSERT_EQ(1ll, channels.size());
+    EXPECT_TRUE(channels[0].finished);
+    EXPECT_NEAR(1.0f, channels[0].time, 1e-5);
+}
+
+TEST(ModelSceneNode, a_finished_blended_animation_that_does_not_hold_is_let_go) {
+    LoopingModelFixture fixture;
+    fixture.body->playAnimation("some_animation", nullptr, AnimationProperties::fromFlags(AnimationFlags::blend));
+    fixture.body->update(2.0f);
+    fixture.body->update(0.1f);
+
+    // The model has no default animation to fall back on.
+    EXPECT_TRUE(fixture.body->animationChannels().empty());
+}
+
 TEST(ModelSceneNode, should_play_single_looping_animation) {
     // given
     auto graphicsOpt = GraphicsOptions();
