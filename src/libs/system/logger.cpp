@@ -105,9 +105,10 @@ void Logger::append(std::string message,
                          message);
     std::lock_guard<std::mutex> lock {_mutex};
     _buffer.write(&formatted[0], formatted.length());
-    // A warning or error goes out at once, with every line buffered before
-    // it from any thread, so they survive a crash that follows.
-    if (severity >= LogSeverity::Warn || _buffer.tellp() >= kBufferSize) {
+    // Info and above go out at once, with every line buffered before them
+    // from any thread, so they survive a crash that follows. Only debug
+    // lines wait in the buffer.
+    if (severity >= LogSeverity::Info || _buffer.tellp() >= kBufferSize) {
         writeBuffer();
     }
 }
