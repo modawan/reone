@@ -27,4 +27,10 @@ bool isMainThread();
 void setThreadName(std::string name);
 const std::string &threadName();
 
+/**
+ * Starts a thread that runs body, named name in the log. An exception that
+ * escapes body ends the process, as on any std::thread.
+ */
+std::thread startThread(std::string name, std::function<void()> body);
+
 } // namespace reone
