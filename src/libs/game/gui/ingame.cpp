@@ -189,7 +189,7 @@ void InGameMenu::openInventory() {
 
 void InGameMenu::openCharacter() {
     leaveTab(InGameMenuTab::Character);
-    _character->refreshControls();
+    _character->open();
     _host->changeTab(InGameMenuTab::Character);
 }
 
