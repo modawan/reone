@@ -98,6 +98,7 @@ void PortraitSelection::onGUILoaded() {
     _controls.BTN_BACK->setOnClick([this]() {
         _charGen.openSteps();
     });
+    followKeyboard(*_gui, {"BTN_BACK", "BTN_ACCEPT", "BTN_ARRR", "BTN_ARRL"});
 }
 
 void PortraitSelection::setButtonColors(Control &control) {
