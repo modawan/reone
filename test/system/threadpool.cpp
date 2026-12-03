@@ -17,7 +17,10 @@
 
 #include <gtest/gtest.h>
 
+#include <future>
+
 #include "reone/system/threadpool.h"
+#include "reone/system/threadutil.h"
 
 using namespace reone;
 
@@ -74,4 +77,18 @@ TEST(ThreadPool, should_cancel_enqueued_task) {
 
     // then
     EXPECT_TRUE(exited);
+}
+
+TEST(ThreadPool, should_run_tasks_on_threads_named_pool) {
+    // given
+    ThreadPool pool(1);
+    pool.init();
+
+    // when
+    std::promise<std::string> name;
+    auto named = name.get_future();
+    pool.enqueue([&name](auto &_) { name.set_value(threadName()); });
+
+    // then
+    EXPECT_EQ("pool", named.get());
 }
