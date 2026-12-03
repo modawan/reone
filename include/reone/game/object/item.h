@@ -326,6 +326,8 @@ public:
     /** Whether the base item holds other items. */
     bool isContainer() const { return _container; }
     int textureVariation() const { return _textureVariation; }
+    /** Shows the item in the texture variation \p variation. */
+    void setTextureVariation(int variation) { _textureVariation = static_cast<uint8_t>(variation); }
     std::shared_ptr<AmmunitionType> ammunitionType() const { return _ammunitionType; }
     std::shared_ptr<graphics::Texture> icon() const { return _icon; }
     WeaponType weaponType() const { return _weaponType; }

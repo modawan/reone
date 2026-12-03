@@ -24,6 +24,8 @@
 #include "../character.h"
 #include "../gui.h"
 
+#include "idlecycle.h"
+
 #include "chargen/abilities.h"
 #include "chargen/classselect.h"
 #include "chargen/custom.h"
@@ -138,6 +140,15 @@ public:
     void resetLevelFeats();
 
     const Character &character() const { return _character; }
+    /**
+     * The name of the character's portrait: the new character's
+     * portraits.2da row's, none past the table, or the levelled creature's
+     * own portrait's.
+     *
+     * @param goodEvilVariant whether a levelled creature shows the variant of
+     *        its good/evil band rather than its base portrait
+     */
+    std::string characterPortrait(bool goodEvilVariant) const;
 
     /** @return whether the character is levelling up rather than being created */
     bool isLevelUp() const { return _type == Type::LevelUp; }
@@ -145,7 +156,12 @@ public:
     /** The level-up character's attributes with its coming level. */
     CreatureAttributes levelledAttributes() const;
 
-    void setCharacter(Character character);
+    /**
+     * Makes \p character the one being made or levelled. Its view and
+     * portrait are built again when its appearance or portrait changes, or
+     * when \p reloadView is set.
+     */
+    void setCharacter(Character character, bool reloadView = false);
     void setCharacterName(std::string name);
 
     const std::string &musicResRef() const {
@@ -220,6 +236,8 @@ private:
     /** Whether the level-up under way was forced by a script, and cannot be cancelled. */
     bool _levelUpForced {false};
     Character _character;
+    /** How the new character the panel shows idles. */
+    IdleCycle _characterIdle {newCharacterIdle()};
     /** The panel's title as the layout gives it, which creation shows. */
     std::string _creationTitle;
 
@@ -325,7 +343,6 @@ private:
     void openFeatsScreen(bool bonus);
 
     GameGUI *getSubGUI() const;
-    std::shared_ptr<scene::ModelSceneNode> getCharacterModel(scene::ISceneGraph &sceneGraph);
 
     void setAttributesVisible(bool visible);
 
@@ -345,6 +362,15 @@ private:
 
     // END Loading
 };
+
+/**
+ * A new character a character generation view shows on \p sceneGraph: the
+ * appearance in the default clothing, facing the camera. On TSL a character
+ * of \p clazz wears it in its class's texture: the first for a Jedi
+ * Guardian, the second for a Jedi Sentinel, the third for a Jedi Consular.
+ */
+std::shared_ptr<Creature> newPreviewCreature(Game &game, scene::ISceneGraph &sceneGraph, int appearance,
+                                             ClassType clazz);
 
 /** The race of every new character. */
 constexpr RacialType kNewCharacterRace = RacialType::Human;
