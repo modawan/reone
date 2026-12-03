@@ -363,7 +363,6 @@ void Game::finalizeSaveRequest(const SaveRequest &request, SaveResult result) {
             warn("Save terminal observer failed: " + std::string(e.what()));
         }
     }
-    Logger::instance.flush();
 }
 
 SaveMetadataInput Game::buildSaveMetadata(const SaveRequest &request) const {
