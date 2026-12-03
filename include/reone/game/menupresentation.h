@@ -123,7 +123,7 @@ MoviesShown loadMoviesShown(const std::filesystem::path &path);
 /** Write the movies shown into the configuration, keeping every other line. */
 void saveMoviesShown(const std::filesystem::path &path, const MoviesShown &shown);
 
-/** Write the sound options' volumes, Force Software and EAX level into the configuration, keeping every other line. */
+/** Write the sound options' volumes and EAX level into the configuration, keeping every other line. */
 void saveSoundOptions(const std::filesystem::path &path, const audio::AudioOptions &options);
 /**
  * Write the graphics options the running game applies at once (Shadows, Soft

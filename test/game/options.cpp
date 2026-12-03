@@ -57,7 +57,6 @@ TEST(OptionsConfiguration, every_options_page_round_trips_without_losing_another
     sound.voiceVolume = 22;
     sound.soundVolume = 33;
     sound.movieVolume = 44;
-    sound.forceSoftware = true;
     saveSoundOptions(configuration.path, sound);
 
     graphics::GraphicsOptions graphics;
@@ -100,7 +99,7 @@ TEST(OptionsConfiguration, every_options_page_round_trips_without_losing_another
     EXPECT_NE(std::string::npos, content.find("[Unrelated]"));
     EXPECT_NE(std::string::npos, content.find("value=42"));
     for (const auto &line : {
-             "musicvol=11", "voicevol=22", "soundvol=33", "movievol=44", "forcesoftware=1",
+             "musicvol=11", "voicevol=22", "soundvol=33", "movievol=44",
              "shadows=0", "softshadows=0", "grass=0", "fxaa=0", "vsync=0",
              "width=1920", "height=1080", "refresh=75", "texquality=2", "anisofilter=4", "guiscale=0.75"}) {
         EXPECT_NE(std::string::npos, content.find(line)) << line;
