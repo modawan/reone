@@ -1170,18 +1170,14 @@ public:
     bool forceSpeed() const { return _options.game.forceSpeed; }
     /** Off takes the speed blur away at once; on draws one already asked for. */
     void setForceSpeed(bool on);
+    /** Whether the sound device renders environmental effects, which needs a reverb. */
+    bool environmentalEffectsAvailable() const;
     /**
-     * The highest EAX level the sound device renders: EAX 3 with EFX's EAX
-     * reverb, EAX 2 with its standard reverb, which carries EAX 2's
-     * properties, and none without effects.
+     * Keeps \p on as the player's choice of environmental effects. On renders
+     * the rooms' environments, obstruction and air absorption, as far as the
+     * device renders them, and off renders none of them.
      */
-    int bestEAXLevel() const;
-    /**
-     * Keeps EAX level \p level as the player's choice. Any level but 0
-     * renders the rooms' environments, obstruction and air absorption, as far
-     * as the device renders them, and 0 renders none of them.
-     */
-    void setEAXLevel(int level);
+    void setEnvironmentalEffects(bool on);
     /** Write the gameplay options to the configuration. */
     void saveGameplayOptions() const;
     /**

@@ -65,6 +65,7 @@ TEST(OptionsConfiguration, every_options_page_round_trips_without_losing_another
     sound.voiceVolume = 22;
     sound.soundVolume = 33;
     sound.movieVolume = 44;
+    sound.environmentalEffects = false;
     saveSoundOptions(configuration.path, sound);
 
     graphics::GraphicsOptions graphics;
@@ -107,7 +108,7 @@ TEST(OptionsConfiguration, every_options_page_round_trips_without_losing_another
     EXPECT_NE(std::string::npos, content.find("[Unrelated]"));
     EXPECT_NE(std::string::npos, content.find("value=42"));
     for (const auto &line : {
-             "musicvol=11", "voicevol=22", "soundvol=33", "movievol=44",
+             "musicvol=11", "voicevol=22", "soundvol=33", "movievol=44", "enveffects=0",
              "shadows=0", "softshadows=0", "grass=0", "fxaa=0", "vsync=0",
              "width=1920", "height=1080", "refresh=75", "texquality=2", "anisofilter=4", "guiscale=0.75"}) {
         EXPECT_NE(std::string::npos, content.find(line)) << line;
@@ -126,8 +127,7 @@ TEST(OptionsConfiguration, the_game_completed_record_round_trips_without_losing_
     EXPECT_NE(std::string::npos, configuration.read().find("Difficulty Level=2"));
 }
 
-// Any EAX level but 0 turns the sound's effects on.
-TEST(EAXOption, any_level_but_none_turns_the_effects_on) {
+TEST(EnvironmentalEffectsOption, the_choice_is_kept_and_reaches_the_mixer) {
     TestEngine &engine = testEngine();
     StubConsole console;
     Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
@@ -137,9 +137,9 @@ TEST(EAXOption, any_level_but_none_turns_the_effects_on) {
     auto calls = std::make_shared<std::vector<bool>>();
     EXPECT_CALL(mixer, setEffectsOn(_)).WillRepeatedly([calls](bool on) { calls->push_back(on); });
 
-    game.setEAXLevel(0);
-    game.setEAXLevel(1);
-    game.setEAXLevel(3);
-    EXPECT_EQ(*calls, (std::vector<bool> {false, true, true}));
-    EXPECT_EQ(game.options().audio.eaxLevel, 3);
+    game.setEnvironmentalEffects(false);
+    EXPECT_FALSE(game.options().audio.environmentalEffects);
+    game.setEnvironmentalEffects(true);
+    EXPECT_TRUE(game.options().audio.environmentalEffects);
+    EXPECT_EQ(*calls, (std::vector<bool> {false, true}));
 }

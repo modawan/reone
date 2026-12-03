@@ -54,7 +54,7 @@ const std::string kRefreshRateKey {"refresh"};
 const std::string kTextureQualityKey {"texquality"};
 const std::string kAnisotropicFilteringKey {"anisofilter"};
 const std::string kGUIScaleKey {"guiscale"};
-const std::string kEAXLevelKey {"eaxlevel"};
+const std::string kEnvironmentalEffectsKey {"enveffects"};
 const std::string kBrightnessKey {"brightness"};
 const std::string kForceSpeedKey {"forcespeed"};
 
@@ -559,7 +559,7 @@ void saveSoundOptions(const std::filesystem::path &path, const audio::AudioOptio
                                      {kVoiceVolumeKey, options.voiceVolume},
                                      {kSoundVolumeKey, options.soundVolume},
                                      {kMovieVolumeKey, options.movieVolume},
-                                     {kEAXLevelKey, options.eaxLevel},
+                                     {kEnvironmentalEffectsKey, options.environmentalEffects ? 1 : 0},
                                  });
     configuration.write(path);
 }

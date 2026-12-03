@@ -28,19 +28,16 @@ struct AudioOptions {
     static constexpr float kMinBias2D3D = 0.1f;
     /** The greatest 2D3D bias. */
     static constexpr float kMaxBias2D3D = 1.9f;
-    /** The highest EAX level, EAX 3. */
-    static constexpr int kMaxEAXLevel = 3;
 
     /** No sound is played, as the configuration's Disable Sound asks and unattended headless runs need. */
     bool muted {false};
     /**
-     * The EAX level chosen, from 0 to kMaxEAXLevel, as the configuration and
-     * the advanced sound panel keep it. Once the game sets it
-     * (Game::setEAXLevel), any level but 0 renders the rooms' environments,
-     * obstruction and air absorption, as far as the device renders them, and
-     * 0 renders none of them.
+     * The environmental effects: the rooms' environments, obstruction and air
+     * absorption, on or off, as the configuration and the advanced sound page
+     * keep them. Once the game sets them (Game::setEnvironmentalEffects), they
+     * are rendered as far as the device renders them.
      */
-    int eaxLevel {kMaxEAXLevel};
+    bool environmentalEffects {true};
     /** The volumes of music, voices, sound effects and movies, from 0 to kMaxVolume. */
     int musicVolume {85};
     int voiceVolume {85};

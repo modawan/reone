@@ -217,17 +217,15 @@ private:
 
     /**
      * The advanced sound options page, opened from the sound page's
-     * BTN_ADVANCED: the EAX level. Its changes wait for OK (BTN_BACK); Cancel
-     * and Escape drop them.
+     * BTN_ADVANCED: the Environmental Effects switch. Its changes wait for OK
+     * (BTN_BACK); Cancel and Escape drop them.
      */
     struct AdvancedSoundControls {
         std::shared_ptr<gui::Button> BTN_BACK;
         std::shared_ptr<gui::Button> BTN_CANCEL;
         std::shared_ptr<gui::Button> BTN_DEFAULT;
-        std::shared_ptr<gui::Button> BTN_EAX;
-        std::shared_ptr<gui::Button> BTN_EAXLEFT;
-        std::shared_ptr<gui::Button> BTN_EAXRIGHT;
-        std::shared_ptr<gui::ToggleButton> CB_FORCESOFTWARE;
+        /** The layout's CB_FORCESOFTWARE. */
+        std::shared_ptr<gui::ToggleButton> CB_ENVEFFECTS;
         std::shared_ptr<gui::ListBox> LB_DESC;
     };
 
@@ -278,8 +276,8 @@ private:
 
     std::shared_ptr<gui::IGUI> _advancedSoundGUI;
     AdvancedSoundControls _advancedSoundControls;
-    /** The EAX level as the advanced sound page shows it, until OK keeps it. */
-    int _eaxLevel {0};
+    /** Whether the advanced sound page has environmental effects on, until OK keeps it. */
+    bool _environmentalEffects {false};
 
     std::shared_ptr<gui::IGUI> _mouseGUI;
     MouseControls _mouseControls;
@@ -358,13 +356,11 @@ private:
 
     /** Load the advanced sound options page and wire its controls. */
     void loadAdvancedSoundPanel();
-    /** Open the advanced sound page on the current options, describing EAX. */
+    /** Open the advanced sound page on the current options, describing the environmental effects and whether the device renders them. */
     void openAdvancedSoundPanel();
-    /** Step the page's EAX level down or up, from none to the highest the device renders. */
-    void stepEAXLevel(int direction);
     /**
-     * Show the EAX level as the page holds it, with an arrow on each side it
-     * can step to.
+     * Show the environmental effects as the page holds them. Where the device
+     * renders none, the checkbox is off and disabled.
      */
     void showAdvancedSound();
 
