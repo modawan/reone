@@ -921,10 +921,10 @@ void Game::init() {
     initLocalServices();
     setSceneSurfaces();
     setCursorType(CursorType::Default);
-    // The frame is drawn at the brightness's gamma, and the sound runs at the
-    // EAX level asked for, as far as the device renders it.
+    // The frame is drawn at the brightness's gamma, and the sound renders the
+    // environmental effects asked for, as far as the device renders them.
     setBrightness(_options.game.brightness);
-    setEAXLevel(_options.audio.eaxLevel);
+    setEnvironmentalEffects(_options.audio.environmentalEffects);
 
     _moduleNames = _services.resource.director.moduleNames();
     _saveNames = _services.resource.director.saveNames();
@@ -5241,23 +5241,13 @@ void Game::setForceSpeed(bool on) {
     _services.scene.graphs.get(kSceneMain).setSpeedBlur(on && _speedBlurWanted);
 }
 
-int Game::bestEAXLevel() const {
-    static constexpr int kStandardReverbEAXLevel = 2;
-    switch (_services.audio.context.reverbTier()) {
-    case ReverbTier::EaxReverb:
-        return AudioOptions::kMaxEAXLevel;
-    case ReverbTier::Reverb:
-        return kStandardReverbEAXLevel;
-    case ReverbTier::None:
-    default:
-        return 0;
-    }
+bool Game::environmentalEffectsAvailable() const {
+    return _services.audio.context.reverbTier() != ReverbTier::None;
 }
 
-void Game::setEAXLevel(int level) {
-    auto &audio = _options.audio;
-    audio.eaxLevel = std::clamp(level, 0, AudioOptions::kMaxEAXLevel);
-    _services.audio.mixer.setEffectsOn(audio.eaxLevel > 0);
+void Game::setEnvironmentalEffects(bool on) {
+    _options.audio.environmentalEffects = on;
+    _services.audio.mixer.setEffectsOn(on);
 }
 
 // TSL draws the blur only while Force Speed is on.

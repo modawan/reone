@@ -1203,19 +1203,19 @@ void OptionsMenu::showVolumes() {
 
 // Advanced sound
 
-// The page's text in each game: the description of EAX, then the names of
-// EAX levels 0 (none), 1, 2 and 3.
-struct AdvancedSoundStrRefs {
-    int eaxDescription;
-    std::array<int, AudioOptions::kMaxEAXLevel + 1> eaxNames;
-};
-
-static constexpr AdvancedSoundStrRefs kK1AdvancedSoundStrRefs {48578, {48573, 48574, 48575, 48576}};
-static constexpr AdvancedSoundStrRefs kTSLAdvancedSoundStrRefs {48719, {48746, 48747, 48748, 48749}};
-
-static const AdvancedSoundStrRefs &advancedSoundStrRefs(bool tsl) {
-    return tsl ? kTSLAdvancedSoundStrRefs : kK1AdvancedSoundStrRefs;
-}
+// The talk tables describe this row as a choice of Creative EAX versions, so
+// the page has text of its own.
+static const std::string kEnvironmentalEffectsName {"Environmental Effects"};
+static const std::string kEnvironmentalEffectsDescription {
+    "Environmental Effects\n\n"
+    "Reverb: each room gives the sounds in it an echo of its own.\n"
+    "Muffling: walls and doors muffle the sounds behind them.\n"
+    "Distance: far-off sounds grow duller, not just quieter.\n\n"
+    "On: all three.\n"
+    "Off: none of them. Far-off sounds still grow quieter."};
+// It says "sound setup" as the build can lack the effects extension as well as
+// the device.
+static const std::string kNoEnvironmentalEffectsNote {"Unavailable: this sound setup has no effects support."};
 
 void OptionsMenu::loadAdvancedSoundPanel() {
     _advancedSoundGUI = loadPage("optsoundadv");
@@ -1224,41 +1224,36 @@ void OptionsMenu::loadAdvancedSoundPanel() {
     controls.BTN_BACK = std::static_pointer_cast<Button>(find("BTN_BACK"));
     controls.BTN_CANCEL = std::static_pointer_cast<Button>(find("BTN_CANCEL"));
     controls.BTN_DEFAULT = std::static_pointer_cast<Button>(find("BTN_DEFAULT"));
-    controls.BTN_EAX = std::static_pointer_cast<Button>(find("BTN_EAX"));
-    controls.BTN_EAXLEFT = std::static_pointer_cast<Button>(find("BTN_EAXLEFT"));
-    controls.BTN_EAXRIGHT = std::static_pointer_cast<Button>(find("BTN_EAXRIGHT"));
-    controls.CB_FORCESOFTWARE = std::static_pointer_cast<ToggleButton>(find("CB_FORCESOFTWARE"));
+    // The layout's top row, Force Software's checkbox, holds the switch.
+    controls.CB_ENVEFFECTS = std::static_pointer_cast<ToggleButton>(find("CB_FORCESOFTWARE"));
     controls.LB_DESC = std::static_pointer_cast<ListBox>(find("LB_DESC"));
     showCheckBoxes(*_advancedSoundGUI);
 
-    // The arrows step the EAX level.
-    controls.BTN_EAXLEFT->setOnClick([this]() {
-        stepEAXLevel(-1);
-    });
-    controls.BTN_EAXRIGHT->setOnClick([this]() {
-        stepEAXLevel(1);
-    });
-    for (const auto &control : {controls.BTN_EAX, controls.BTN_EAXLEFT, controls.BTN_EAXRIGHT}) {
-        control->setOnSelectionChanged([this](bool selected) {
-            if (selected) {
-                describe(*_advancedSoundControls.LB_DESC, advancedSoundStrRefs(_game.isTSL()).eaxDescription);
-            }
-        });
+    // The EAX level row has no job. TSL's arrow keys stop on hidden controls
+    // but pass over disabled ones.
+    for (const auto &tag : {"BTN_EAX", "BTN_EAXLEFT", "BTN_EAXRIGHT"}) {
+        const auto control = find(tag);
+        control->setVisible(false);
+        control->setDisabled(true);
     }
 
-    // OpenAL Soft mixes in software, so the page has no hardware to choose.
-    // TSL's arrow keys stop on hidden controls but pass over disabled ones.
-    controls.CB_FORCESOFTWARE->setVisible(false);
-    controls.CB_FORCESOFTWARE->setDisabled(true);
-    // The default EAX level is the highest the device renders.
-    controls.BTN_DEFAULT->setOnClick([this]() {
-        _eaxLevel = _game.bestEAXLevel();
+    controls.CB_ENVEFFECTS->setTextMessage(kEnvironmentalEffectsName);
+    controls.CB_ENVEFFECTS->setOnClick([this]() {
+        _environmentalEffects = !_environmentalEffects;
         showAdvancedSound();
     });
-    // OK keeps the page's EAX level, and the sound runs at the level as far as
-    // the device renders it; Cancel, like Escape, drops it.
+    controls.CB_ENVEFFECTS->setOnSelectionChanged([this](bool selected) {
+        if (selected) {
+            describe(*_advancedSoundControls.LB_DESC, kEnvironmentalEffectsDescription);
+        }
+    });
+    controls.BTN_DEFAULT->setOnClick([this]() {
+        _environmentalEffects = AudioOptions().environmentalEffects;
+        showAdvancedSound();
+    });
+    // OK keeps the page's choice; Cancel, like Escape, drops it.
     controls.BTN_BACK->setOnClick([this]() {
-        _game.setEAXLevel(_eaxLevel);
+        _game.setEnvironmentalEffects(_environmentalEffects);
         closePage();
     });
     controls.BTN_CANCEL->setOnClick([this]() {
@@ -1267,28 +1262,26 @@ void OptionsMenu::loadAdvancedSoundPanel() {
 }
 
 void OptionsMenu::openAdvancedSoundPanel() {
-    _eaxLevel = _game.options().audio.eaxLevel;
+    _environmentalEffects = _game.options().audio.environmentalEffects;
     showAdvancedSound();
-    describe(*_advancedSoundControls.LB_DESC, advancedSoundStrRefs(_game.isTSL()).eaxDescription);
+    std::string description {kEnvironmentalEffectsDescription};
+    // A disabled checkbox never takes focus, so the page says why as it opens.
+    if (!_game.environmentalEffectsAvailable()) {
+        description += "\n\n" + kNoEnvironmentalEffectsNote;
+    }
+    describe(*_advancedSoundControls.LB_DESC, description);
     openPage(*_advancedSoundGUI, [] {});
 }
 
-void OptionsMenu::stepEAXLevel(int direction) {
-    const int level = _eaxLevel + direction;
-    if (level < 0 || level > _game.bestEAXLevel()) {
-        return;
-    }
-    _eaxLevel = level;
-    showAdvancedSound();
-}
-
 void OptionsMenu::showAdvancedSound() {
-    const auto &controls = _advancedSoundControls;
-    const int level = std::clamp(_eaxLevel, 0, AudioOptions::kMaxEAXLevel);
-    controls.BTN_EAX->setTextMessage(_services.resource.strings.getText(advancedSoundStrRefs(_game.isTSL()).eaxNames[level]));
-    controls.BTN_EAXLEFT->setVisible(level > 0);
-    controls.BTN_EAXRIGHT->setVisible(level < _game.bestEAXLevel());
-    controls.BTN_EAX->setTextColor(_game.isTSL() ? kTSLColorNewText : kK1ColorBlue);
+    auto &effects = *_advancedSoundControls.CB_ENVEFFECTS;
+    // Where the device renders no effects, the box shows them off, as they
+    // are heard, and takes no clicks.
+    const bool available = _game.environmentalEffectsAvailable();
+    effects.setOn(_environmentalEffects && available);
+    effects.setDisabled(!available);
+    const glm::vec3 disabledColor = _game.isTSL() ? kTSLColorDisabledText : kK1ColorDisabledText;
+    effects.showAsCheckBox(available ? _baseColor : disabledColor, _hilightColor);
 }
 
 // Mouse
