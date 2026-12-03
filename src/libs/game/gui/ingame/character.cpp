@@ -426,7 +426,7 @@ void CharacterMenu::refreshPortraits() {
 }
 
 void CharacterMenu::refresh3D() {
-    auto &sceneGraph = _services.scene.graphs.get(kSceneCharacter);
+    auto &sceneGraph = newViewGraph(kSceneCharacter);
     float aspect = _controls.LBL_3DCHAR->extent().width / static_cast<float>(_controls.LBL_3DCHAR->extent().height);
 
     SceneInitializer(sceneGraph)
@@ -441,32 +441,7 @@ void CharacterMenu::refresh3D() {
 }
 
 std::shared_ptr<ModelSceneNode> CharacterMenu::getSceneModel(ISceneGraph &sceneGraph) const {
-    auto partyLeader = _game.party().getLeader();
-
-    std::shared_ptr<Creature> character =
-        _game.newPresentationCreature(sceneGraph.name());
-    character->setFacing(-glm::half_pi<float>());
-    character->setAppearance(partyLeader->appearance());
-    // The leader is shown with its own good/evil.
-    character->setGoodEvil(partyLeader->goodEvil());
-    // A disguise previews over the texture variation the leader shows.
-    character->takeShownTextureVariation(*partyLeader);
-
-    for (auto &item : partyLeader->equipment()) {
-        switch (item.first) {
-        case InventorySlots::body: {
-            auto previewItem = _game.newPresentationItem();
-            previewItem->clone(*item.second);
-            character->equip(item.first, previewItem);
-            break;
-        }
-        default:
-            break;
-        }
-    }
-
-    character->loadAppearance();
-    character->updateModelAnimation();
+    auto character = newShownCreature(sceneGraph, *_game.party().getLeader());
 
     auto sceneModel = sceneGraph.newModel(_services.resource.models.get("charmain_light"), ModelUsage::GUI);
     sceneModel->attach("charmain_light", *character->sceneNode());

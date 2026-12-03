@@ -17,14 +17,30 @@
 
 #pragma once
 
+#include <functional>
+#include <memory>
 #include <string>
 #include <unordered_set>
 
+#include <glm/mat4x4.hpp>
+#include <glm/vec3.hpp>
+
 #include "reone/game/di/services.h"
+
 #include "presentationgui.h"
+
+namespace reone::graphics {
+class Model;
+}
+
+namespace reone::scene {
+class ISceneGraph;
+class ModelSceneNode;
+} // namespace reone::scene
 
 namespace reone::game {
 
+class Creature;
 class Game;
 
 /** Strong gameplay facade for existing screen constructors and subclasses. */
@@ -60,6 +76,82 @@ protected:
     void showOnlyNamedControls(
         const std::unordered_set<std::string> &controls,
         const std::unordered_set<std::string> &titleControls = kNoTitleControls);
+    /**
+     * A creature for a 3D view on \p sceneGraph that looks as \p shown does:
+     * its appearance, its good/evil, the texture variation it shows and a
+     * copy of the item on its body, facing the camera.
+     */
+    std::shared_ptr<Creature> newShownCreature(scene::ISceneGraph &sceneGraph, const Creature &shown) const;
+
+    /**
+     * The node of a creature view's light model that the view's camera
+     * hangs from: the T3-M4, HK-47 and Zaalbar views' own (TSL's 3C-FD
+     * shares T3-M4's), when \p light has it, else the common one.
+     *
+     * @param tag the tag of the creature shown; empty for a creature not in the world
+     */
+    std::string viewCameraHook(const graphics::Model &light, const std::string &tag) const;
+
+    /**
+     * Poses a creature view by the good/evil \p goodEvil. The creature's
+     * animation is pause1 for T3-M4 and HK-47 (and TSL's 3C-FD), else the
+     * pose of its side: evil at 40 and below (kDarkSideMaxGoodEvil), good at
+     * 60 and above (kLightSideMinGoodEvil) and neutral between; the creature loops it, head included, only when
+     * \p play is set. The light model loops good at 100, evil at 0 and
+     * between them the alignment step of every five, or, when it has no such
+     * animation, the pose of the creature's side.
+     *
+     * @param tag the tag of the creature shown; empty for a creature not in the world
+     */
+    void poseView(scene::ModelSceneNode &light, scene::ModelSceneNode &creature, int goodEvil,
+                  const std::string &tag, bool play) const;
+
+    /**
+     * Shows \p creature in the 3D view \p view, drawn from \p sceneGraph:
+     * the creature hangs from the creature views' light model in the GUI
+     * room, posed as poseView poses it; the camera hangs from the light's
+     * hook (viewCameraHook), raised along the world's up axis by the
+     * creature's camera hook height, and sees as the GUI views do
+     * (gui::kGUIViewAngle, between gui::kGUIViewClipNear and
+     * gui::kGUIViewClipFar).
+     *
+     * @param creature the creature shown, its appearance loaded in \p sceneGraph
+     * @param goodEvil the good/evil the view is posed for
+     * @param tag the tag of the creature the view stands for; empty for a creature not in the world
+     * @param play whether the creature plays its pose
+     */
+    void showCreatureView(gui::Control &view, scene::ISceneGraph &sceneGraph, Creature &creature,
+                          int goodEvil, const std::string &tag, bool play) const;
+
+    /**
+     * Shows the light model \p light in the 3D view \p view, drawn from
+     * \p sceneGraph, in the GUI room (gui::newGUIRoom), turned half round
+     * about the up axis. The camera hangs from the light's node
+     * \p cameraHook, placed under it by \p cameraTransform and moved along
+     * the world's axes by \p cameraWorldOffset, and sees as the GUI views do
+     * (gui::kGUIViewAngle, between gui::kGUIViewClipNear and
+     * gui::kGUIViewClipFar).
+     *
+     * @param hang hangs what the view shows from the light model, and poses them, as the scene is built
+     */
+    void showLightView(gui::Control &view, scene::ISceneGraph &sceneGraph, std::shared_ptr<graphics::Model> light,
+                       const std::function<void(scene::ModelSceneNode &)> &hang, const std::string &cameraHook,
+                       const glm::mat4 &cameraTransform, const glm::vec3 &cameraWorldOffset) const;
+
+    /**
+     * The scene graph \p name made anew, holding nothing an earlier view built
+     * in it, for a 3D view to be built again; it keeps the old graph's render
+     * pipeline (ISceneGraphs::renew).
+     */
+    scene::ISceneGraph &newViewGraph(const std::string &name) const;
+
+    /**
+     * Fits the camera of the 3D view \p view to the view's extent as it is
+     * now, seeing as the GUI views do (gui::kGUIViewAngle, between
+     * gui::kGUIViewClipNear and gui::kGUIViewClipFar). A view that shows no
+     * scene is left as it is.
+     */
+    void fitViewCamera(const gui::Control &view) const;
 };
 
 } // namespace reone::game
