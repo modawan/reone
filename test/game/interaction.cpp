@@ -286,3 +286,73 @@ TEST_F(CreatureInteractionTest, locked_container_is_still_offered_the_bash) {
 
     EXPECT_THAT(contextActionTypesOf(*_module, chest), Contains(ActionType::AttackObject));
 }
+
+// A locked placeable without an inventory, such as a kinrath egg, is offered
+// the bash as a locked container is.
+TEST_F(CreatureInteractionTest, locked_placeable_without_an_inventory_is_offered_the_bash) {
+    auto &reputes = static_cast<MockReputes &>(_engine.services().game.reputes);
+    ON_CALL(reputes, getReputation(_, _)).WillByDefault(Return(kNeutralStanding));
+    auto egg = _game->newPlaceable();
+    egg->setUsable(true);
+    egg->setLocked(true);
+    egg->setMaxHitPoints(1);
+    egg->setCurrentHitPoints(1);
+    egg->setFaction(Faction::Neutral);
+
+    EXPECT_THAT(contextActionTypesOf(*_module, egg), Contains(ActionType::AttackObject));
+}
+
+// While the player character is down, a companion in control is offered a
+// container's bash greyed out, and the bash on a placeable without an
+// inventory as usual.
+TEST_F(CreatureInteractionTest, player_character_down_greys_out_only_a_containers_bash) {
+    auto &reputes = static_cast<MockReputes &>(_engine.services().game.reputes);
+    ON_CALL(reputes, getReputation(_, _)).WillByDefault(Return(kNeutralStanding));
+    auto companion = _game->newCreature();
+    companion->setFaction(kLeaderFaction);
+    _game->party().addAvailableMember(0, companion);
+    ASSERT_TRUE(_game->party().addMember(0, companion));
+    _leader->setCurrentHitPoints(0);
+    ASSERT_TRUE(_leader->isTemporarilyDead());
+
+    auto chest = _game->newPlaceable();
+    chest->setUsable(true);
+    chest->setHasInventory(true);
+    chest->setLocked(true);
+    chest->setMaxHitPoints(10);
+    chest->setCurrentHitPoints(10);
+    chest->setFaction(Faction::Neutral);
+    auto egg = _game->newPlaceable();
+    egg->setUsable(true);
+    egg->setLocked(true);
+    egg->setMaxHitPoints(1);
+    egg->setCurrentHitPoints(1);
+    egg->setFaction(Faction::Neutral);
+
+    auto bashOf = [this, &companion](const std::shared_ptr<Placeable> &placeable) {
+        auto actions = _module->getContextActions(companion, placeable);
+        auto bash = std::find_if(actions.begin(), actions.end(), [](const ContextAction &action) {
+            return action.type == ActionType::AttackObject;
+        });
+        return bash != actions.end() ? std::make_optional(bash->availability) : std::nullopt;
+    };
+    auto chestBash = bashOf(chest);
+    ASSERT_TRUE(chestBash);
+    EXPECT_FALSE(chestBash->available());
+    EXPECT_EQ(PowerUnavailableReason::PlayerCharacterDown, chestBash->reason);
+    auto eggBash = bashOf(egg);
+    ASSERT_TRUE(eggBash);
+    EXPECT_TRUE(eggBash->available());
+}
+
+TEST_F(CreatureInteractionTest, plot_locked_placeable_is_not_offered_the_bash) {
+    auto &reputes = static_cast<MockReputes &>(_engine.services().game.reputes);
+    ON_CALL(reputes, getReputation(_, _)).WillByDefault(Return(kNeutralStanding));
+    auto egg = _game->newPlaceable();
+    egg->setUsable(true);
+    egg->setLocked(true);
+    egg->setPlotFlag(true);
+    egg->setFaction(Faction::Neutral);
+
+    EXPECT_THAT(contextActionTypesOf(*_module, egg), Not(Contains(ActionType::AttackObject)));
+}

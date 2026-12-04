@@ -223,10 +223,10 @@ static bool canUseSecurityOnPlaceable(const Placeable &placeable, const Creature
            actor.canUseSkill(SkillType::Security);
 }
 
-// Standing toward the placeable plays no part in whether it can be bashed.
+// A locked placeable can be bashed whether or not it holds an inventory.
+// Standing toward it plays no part.
 static bool canBashPlaceable(const Placeable &placeable) {
-    return placeable.hasInventory() &&
-           placeable.isLocked() &&
+    return placeable.isLocked() &&
            placeable.isSelectable() &&
            !placeable.isDead() &&
            !placeable.plotFlag() &&
@@ -1666,7 +1666,7 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Objec
 
 std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creature> &leader, const std::shared_ptr<Object> &object) const {
     std::vector<ContextAction> actions;
-    // A locked door or container offers no bash while the area restricts the
+    // A locked door or placeable offers no bash while the area restricts the
     // player.
     const bool playerRestricted = _area && _area->playerRestrictMode();
 
@@ -1753,7 +1753,8 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
             // While the player character is down, a companion in control may
             // not bash a container unless the container allows the party.
             const auto player = _game.party().player();
-            if (!placeable->isPartyInteract() && player && leader != player && player->isTemporarilyDead()) {
+            if (placeable->hasInventory() && !placeable->isPartyInteract() && player && leader != player &&
+                player->isTemporarilyDead()) {
                 actions.back().availability.disallow(PowerUnavailableReason::PlayerCharacterDown);
             }
         }
@@ -1772,9 +1773,9 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
             }
         }
         // A hostile placeable without an inventory that regards the leader as
-        // an enemy takes the hostile power menu, never the attack, and in TSL
-        // the hostile item list in place of its own mine kits (which only TSL
-        // has).
+        // an enemy takes the hostile power menu and, in TSL, the hostile item
+        // list in place of its own mine kits (which only TSL has). Hostility
+        // never adds the attack.
         const bool hostileTarget = placeable->isHostileAppearance() && !placeable->hasInventory() &&
                                    isEnemyReputation(leader->getReputationFrom(placeable->faction()));
         if (hostileTarget) {
