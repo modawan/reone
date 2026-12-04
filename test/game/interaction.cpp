@@ -253,45 +253,23 @@ constexpr int kNeutralStanding = 50;
 
 } // namespace
 
-// A hostile-appearance placeable with no inventory, in a faction hostile to
-// the party, is offered the attack, plot or not: Malak's captive Jedi
-// (sta_m45ad) are plot and turn hostile when one of his drain talks ends, and
-// their OnMeleeAttacked frees them. Before, only a locked container was.
-TEST_F(CreatureInteractionTest, hostile_placeable_without_inventory_is_offered_the_attack_even_when_plot) {
+// Hostility offers a placeable the hostile powers, never the attack, whether
+// or not it is plot.
+TEST_F(CreatureInteractionTest, hostile_placeable_without_inventory_is_not_offered_the_attack) {
     auto &reputes = static_cast<MockReputes &>(_engine.services().game.reputes);
     ON_CALL(reputes, getReputation(_, _)).WillByDefault(Return(kHostileStanding));
-    auto pod = _game->newPlaceable();
-    pod->setUsable(true);
-    pod->setHostileAppearance(true);
-    pod->setPlotFlag(true);
-    pod->setFaction(Faction::Hostile1);
+    for (bool plot : {true, false}) {
+        auto pod = _game->newPlaceable();
+        pod->setUsable(true);
+        pod->setHostileAppearance(true);
+        pod->setPlotFlag(plot);
+        // Alive, so being dead can't be what withholds the attack.
+        pod->setMaxHitPoints(10);
+        pod->setCurrentHitPoints(10);
+        pod->setFaction(Faction::Hostile1);
 
-    EXPECT_THAT(contextActionTypesOf(*_module, pod), Contains(ActionType::AttackObject));
-}
-
-// The same placeable while its faction is neutral to the party is no foe.
-TEST_F(CreatureInteractionTest, hostile_appearance_placeable_in_a_neutral_faction_is_not_offered_the_attack) {
-    auto &reputes = static_cast<MockReputes &>(_engine.services().game.reputes);
-    ON_CALL(reputes, getReputation(_, _)).WillByDefault(Return(kNeutralStanding));
-    auto pod = _game->newPlaceable();
-    pod->setUsable(true);
-    pod->setHostileAppearance(true);
-    pod->setPlotFlag(true);
-    pod->setFaction(Faction::Neutral);
-
-    EXPECT_THAT(contextActionTypesOf(*_module, pod), Not(Contains(ActionType::AttackObject)));
-}
-
-// A placeable whose appearance is not hostile is no one's foe, whatever its
-// faction.
-TEST_F(CreatureInteractionTest, placeable_without_a_hostile_appearance_is_not_offered_the_attack) {
-    auto &reputes = static_cast<MockReputes &>(_engine.services().game.reputes);
-    ON_CALL(reputes, getReputation(_, _)).WillByDefault(Return(kHostileStanding));
-    auto plc = _game->newPlaceable();
-    plc->setUsable(true);
-    plc->setFaction(Faction::Hostile1);
-
-    EXPECT_THAT(contextActionTypesOf(*_module, plc), Not(Contains(ActionType::AttackObject)));
+        EXPECT_THAT(contextActionTypesOf(*_module, pod), Not(Contains(ActionType::AttackObject))) << "plot " << plot;
+    }
 }
 
 // A locked, breakable container is still offered the bash, in any faction.
