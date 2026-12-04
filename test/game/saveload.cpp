@@ -203,8 +203,11 @@ std::vector<uint32_t> TestGameModule::listedSaveLoadSlots(SaveLoad &saveLoad, st
     return slots;
 }
 
-TEST(SaveLoadCharacterArrows, a_map_without_the_optional_up_button_keeps_both_arrows_absent) {
-    auto &engine = testEngine();
+// The tests set expectations on the engine's mocks, so each has an engine of
+// its own.
+TEST(SaveLoadCharacterArrows, a_map_without_the_up_button_adds_no_arrows_and_lists_every_save) {
+    TestEngine engine;
+    engine.init();
     StubConsole console;
     Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
     SaveLoad saveLoad(game, engine.services());
@@ -225,22 +228,30 @@ TEST(SaveLoadCharacterArrows, a_map_without_the_optional_up_button_keeps_both_ar
 }
 
 TEST(SaveLoadCharacterArrows, a_map_with_the_up_button_creates_the_vanilla_pair) {
-    auto &engine = testEngine();
+    TestEngine engine;
+    engine.init();
     StubConsole console;
     Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
     SaveLoad saveLoad(game, engine.services());
     auto gui = std::make_shared<testing::NiceMock<gui::MockGUI>>();
     auto extent = Gff::Builder().field(Gff::Field::newInt("WIDTH", 24)).field(Gff::Field::newInt("HEIGHT", 24)).build();
-    auto up = Gff::Builder().field(Gff::Field::newCExoString("TAG", "BTN_UP")).field(Gff::Field::newInt("CONTROLTYPE", static_cast<int>(gui::ControlType::Button))).field(Gff::Field::newStruct("EXTENT", std::move(extent))).field(Gff::Field::newStruct("BORDER", Gff::Builder().build())).field(Gff::Field::newStruct("HILIGHT", Gff::Builder().build())).build();
+    auto up = Gff::Builder()
+                  .field(Gff::Field::newCExoString("TAG", "BTN_UP"))
+                  .field(Gff::Field::newInt("CONTROLTYPE", static_cast<int>(gui::ControlType::Button)))
+                  .field(Gff::Field::newStruct("EXTENT", std::move(extent)))
+                  .field(Gff::Field::newStruct("BORDER", Gff::Builder().build()))
+                  .field(Gff::Field::newStruct("HILIGHT", Gff::Builder().build()))
+                  .build();
     auto map = Gff::Builder().field(Gff::Field::newList("CONTROLS", {up})).build();
     EXPECT_CALL(engine.resourceModule().gffs(), get("map", ResType::Gui)).WillOnce(testing::Return(map));
     for (const auto *tag : {"BTN_CHARLEFT", "BTN_CHARRIGHT"}) {
-        EXPECT_CALL(*gui, newControl(gui::ControlType::Button, tag)).WillOnce(testing::Invoke([&](gui::ControlType, const std::string &tag) -> std::unique_ptr<gui::Control> {
-            auto button = std::make_unique<gui::Button>(*gui, engine.sceneModule().graphs(),
-                                                        engine.graphicsModule().services(), engine.resourceModule().services());
-            button->setTag(tag);
-            return button;
-        }));
+        EXPECT_CALL(*gui, newControl(gui::ControlType::Button, tag))
+            .WillOnce(testing::Invoke([&](gui::ControlType, const std::string &tag) -> std::unique_ptr<gui::Control> {
+                auto button = std::make_unique<gui::Button>(*gui, engine.sceneModule().graphs(),
+                                                            engine.graphicsModule().services(), engine.resourceModule().services());
+                button->setTag(tag);
+                return button;
+            }));
     }
     std::vector<std::shared_ptr<gui::Control>> arrows;
     EXPECT_CALL(*gui, addControlToFront(testing::_, gui::IGUI::ControlCoordinates::Authored))
