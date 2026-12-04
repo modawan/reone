@@ -175,9 +175,11 @@ void main() {
     }
     color = mix(color, uFogColor.rgb, fog);
 
-    float alpha = step(0.0001, mainTexSample.a);
     vec3 hilights = selfillumed * step(0.95, color) * color;
 
-    fragColor = vec4(color, alpha);
+    // Every pixel that reaches here has a surface drawn, which covers what
+    // is behind it; an environment-mapped surface's texture alpha is its
+    // reflection mask, not its cover.
+    fragColor = vec4(color, 1.0);
     fragHilights = vec4(hilights, 0.0);
 }
