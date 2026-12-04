@@ -1749,7 +1749,8 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
                 addSecuritySpikeActions(actions, *leader);
             }
         }
-        if (door->isLocked()) {
+        // NotBlastable withholds the mine kits and nothing else.
+        if (door->isLocked() && !door->isNotBlastable()) {
             addMineKitActions(actions, _game, *_area, leader);
         }
         break;

@@ -785,7 +785,8 @@ std::shared_ptr<Door> makePlainDoor(
     TestEngine &engine,
     bool locked = false,
     std::string onOpen = "",
-    glm::vec3 position = glm::vec3(0.0f)) {
+    glm::vec3 position = glm::vec3(0.0f),
+    bool notBlastable = false) {
 
     testSceneGraph(engine);
     auto walkmesh = makeDoorWalkmesh();
@@ -810,6 +811,7 @@ std::shared_ptr<Door> makePlainDoor(
                    .field(Gff::Field::newFloat("X", position.x))
                    .field(Gff::Field::newFloat("Y", position.y))
                    .field(Gff::Field::newFloat("Z", position.z))
+                   .field(Gff::Field::newByte("NotBlastable", notBlastable ? 1 : 0))
                    .build();
     auto door = game.newDoor();
     door->deserialize(*gff, SerializedIdentityContext::templateResource());
@@ -5591,6 +5593,19 @@ TEST(BlockingDoorRoutines, bash_follows_shared_eligibility_and_keeps_the_blocked
     ASSERT_EQ(2, npc->actions().size());
     EXPECT_EQ(movement, npc->actions().front());
     EXPECT_EQ(ActionType::CombatDispatch, npc->actions().back()->type());
+}
+
+// A NotBlastable door can still be bashed and still takes damage.
+TEST(DoorNotBlastable, a_not_blastable_door_is_bashed_and_damaged) {
+    BlockedDoorFixtureBase fixture;
+    auto door = makePlainDoor(fixture.game, fixture.engine, /*locked=*/true, "", glm::vec3(0.0f), /*notBlastable=*/true);
+    fixture.area->add(door);
+    door->setCurrentHitPoints(20);
+    ASSERT_TRUE(door->isNotBlastable());
+
+    EXPECT_TRUE(canBashDoor(*door));
+    door->damage(3, nullptr);
+    EXPECT_EQ(17, door->currentHitPoints());
 }
 
 TEST(BlockingDoorRoutines, door_actions_without_their_requirements_report_impossible) {

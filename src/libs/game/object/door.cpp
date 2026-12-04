@@ -430,7 +430,7 @@ bool Door::isSelectable() const {
 void Door::damage(
     int amount,
     const std::shared_ptr<Object> &damager) {
-    if (isDead() || _plot || _notBlastable) {
+    if (isDead() || _plot) {
         return;
     }
     if (amount <= 0) {
@@ -1007,8 +1007,7 @@ bool canBashDoor(const Door &door) {
     return door.isLocked() &&
            door.isSelectable() &&
            !door.isDead() &&
-           !door.plotFlag() &&
-           !door.isNotBlastable();
+           !door.plotFlag();
 }
 
 graphics::AABB Door::collisionBounds() const {
