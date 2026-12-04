@@ -136,6 +136,10 @@ void PartySelection::bindEventHandlers() {
         runExitScript(true);
     });
     _controls.BTN_BACK->setOnClick([this]() {
+        // A script that forbids cancelling leaves Done as the only way out.
+        if (!_context.allowCancel) {
+            return;
+        }
         releaseMaterialized();
         _game.openInGame();
         runExitScript(false);
@@ -191,6 +195,7 @@ void PartySelection::prepare(const PartySelectionContext &ctx) {
     _game.requestTutorialWindow(kPartySelectionTutorial);
 
     _context = ctx;
+    _controls.BTN_BACK->setDisabled(!ctx.allowCancel);
     _availableCount = kMaxFollowerCount;
     _selectedNpc = -1;
     _controls.BTN_ACCEPT->setTextColor(_acceptTextColor);

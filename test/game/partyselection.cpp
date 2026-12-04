@@ -9,7 +9,12 @@
 
 #include <gtest/gtest.h>
 
+#include "../fixtures/engine.h"
+#include "../fixtures/itempresentation.h"
+#include "reone/game/game.h"
 #include "reone/game/gui/partyselect.h"
+#include "reone/gui/control/button.h"
+#include "reone/gui/di/services.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -32,6 +37,10 @@ public:
 
     static std::string count(int count, bool tsl, const std::string &label) {
         return PartySelection::availableCountText(count, tsl, label);
+    }
+
+    static gui::Button &back(PartySelection &screen) {
+        return *screen._controls.BTN_BACK;
     }
 };
 
@@ -67,4 +76,44 @@ TEST(PartySelectionPresentation, shared_tsl_slots_show_one_empty_frame_or_each_a
 TEST(PartySelectionPresentation, tsl_count_includes_the_available_slots_label) {
     EXPECT_EQ("2", PartySelectionTestAccess::count(2, false, "Available Slots"));
     EXPECT_EQ("2 Available Slots", PartySelectionTestAccess::count(2, true, "Available Slots"));
+}
+
+namespace {
+
+class PartySelectionCancel : public SharedPresentation {};
+
+} // namespace
+
+// A script that opens the screen forbidding cancelling (TSL's
+// ShowPartySelectionGUI with nAllowCancel FALSE) leaves Back disabled and
+// refused, so Done is the only way out; any other opening keeps Back.
+TEST_F(PartySelectionCancel, back_is_refused_while_a_script_forbids_cancelling) {
+    TestEngine engine;
+    engine.init();
+    ScreenResources guis(options, scene, graphics, resources);
+    gui::GUIServices guiServices(guis);
+    auto &base = engine.services();
+    ServicesView view(base.game, base.movie, audio.services(), graphics.services(),
+                      scene.services(), guiServices, base.script, resources.services(), base.system);
+    GameOptions gameOptions;
+    audio::AudioOptions audioOptions;
+    OptionsView optionView(gameOptions, options, audioOptions);
+    StubConsole console;
+    Game game(GameID::TSL, {}, optionView, view, console);
+    PartySelection screen(game, view);
+    screen.init();
+    auto &back = PartySelectionTestAccess::back(screen);
+
+    PartySelectionContext forced;
+    forced.allowCancel = false;
+    screen.prepare(forced);
+    TestGameModule::setCurrentScreen(game, static_cast<int>(Game::Screen::PartySelection));
+    EXPECT_TRUE(back.isDisabled());
+    back.handleClick(0, 0);
+    EXPECT_EQ(Game::Screen::PartySelection, game.currentScreen());
+
+    screen.prepare(PartySelectionContext());
+    EXPECT_FALSE(back.isDisabled());
+    back.handleClick(0, 0);
+    EXPECT_NE(Game::Screen::PartySelection, game.currentScreen());
 }
