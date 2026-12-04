@@ -55,10 +55,18 @@ public:
     bool handle(const input::Event &event) override;
     /**
      * Whether a HUD control that takes clicks lies under the screen point, so
-     * that the HUD, not the world behind it, holds the pointer there. Never
-     * while the mouse turns the camera, which hides the pointer.
+     * that the HUD, not the world behind it, holds the pointer there; not
+     * where one of the target menu's controls, drawn over them, lies
+     * (SelectionOverlay::controlAt), unless the pause indicator's control
+     * does. Never while the mouse turns the camera, which hides the pointer.
      */
     bool holdsPointer(int x, int y) const;
+    /**
+     * The part of the target menu at the screen point, unless the HUD holds
+     * the pointer there (holdsPointer); none while the mouse turns the
+     * camera.
+     */
+    TargetMenuPart targetMenuPartAt(int x, int y) const;
     void update(float dt) override;
     void render() override;
     void renderModal();

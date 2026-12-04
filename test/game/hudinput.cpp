@@ -205,27 +205,27 @@ TEST_F(HUDInputTest, several_moves_in_a_frame_pick_once_where_the_last_one_ends)
     _game->module()->updateHover();
 }
 
-TEST_F(HUDInputTest, a_hud_control_under_the_target_menu_takes_the_pointer_and_the_click) {
+TEST_F(HUDInputTest, the_target_menu_takes_the_pointer_and_the_click_over_a_hud_control) {
     TestGameModule::showHUDTargetMenu(*_hud, _companion);
-    // Two pixels into the middle column's top arrow, which would otherwise
-    // cycle the column's entry.
+    // Two pixels into the middle column's top arrow, hidden while the column
+    // has one entry, so a press there does nothing.
     const glm::ivec2 column = TestGameModule::hudTargetMenuColumn(*_hud, 1);
     const glm::ivec2 point = column + glm::ivec2(2, 2);
     EXPECT_CALL(_sceneGraph, pickModelAt(_, _, _)).Times(0);
 
-    // Clear of the HUD's controls the menu still takes the pointer.
     _game->handle(motion(point));
     EXPECT_EQ(1, TestGameModule::hudTargetMenuHover(*_hud));
     EXPECT_FALSE(_button->isSelected());
 
+    // The menu is drawn over the HUD's controls and comes before them.
     placeButton(point);
     _game->handle(motion(point));
-    EXPECT_TRUE(_button->isSelected());
-    EXPECT_EQ(-1, TestGameModule::hudTargetMenuHover(*_hud));
+    EXPECT_FALSE(_button->isSelected());
+    EXPECT_EQ(1, TestGameModule::hudTargetMenuHover(*_hud));
 
     EXPECT_TRUE(_game->handle(press(point)));
     _game->handle(release(point));
-    EXPECT_EQ(1, _clicks);
+    EXPECT_EQ(0, _clicks);
 }
 
 TEST_F(HUDInputTest, a_click_in_the_world_does_nothing_while_a_conversation_is_under_way) {
