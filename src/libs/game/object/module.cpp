@@ -229,8 +229,7 @@ static bool canBashPlaceable(const Placeable &placeable) {
     return placeable.isLocked() &&
            placeable.isSelectable() &&
            !placeable.isDead() &&
-           !placeable.plotFlag() &&
-           !placeable.isNotBlastable();
+           !placeable.plotFlag();
 }
 
 void Module::load(std::string name, const Gff &ifo, bool restoreSavedWorld) {
@@ -1766,7 +1765,8 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
                 }
             }
         }
-        if (placeable->isLocked() && !hostileTarget) {
+        // NotBlastable withholds the mine kits and nothing else.
+        if (placeable->isLocked() && !placeable->isNotBlastable() && !hostileTarget) {
             addMineKitActions(actions, _game, *_area, leader);
         }
         break;
