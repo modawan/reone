@@ -401,6 +401,44 @@ TEST_F(CreatureInteractionTest, not_blastable_placeable_takes_damage) {
     EXPECT_EQ(7, placeable->currentHitPoints());
 }
 
+// A corpse made with nothing to hold has no inventory and offers no use, so a
+// click bashes it.
+TEST_F(CreatureInteractionTest, clicking_an_empty_corpse_bag_bashes_it) {
+    auto bag = placeableFrom(*_game, {Gff::Field::newByte("IsCorpse", 1)});
+    bag->setUsable(true);
+    bag->setMaxHitPoints(10);
+    bag->setCurrentHitPoints(10);
+
+    TestGameModule::clickPlaceable(*_module, bag);
+
+    EXPECT_EQ(bag->id(), _leader->getAttemptedAttackTarget());
+}
+
+// A destroyed corpse waiting to be removed takes no bash.
+TEST_F(CreatureInteractionTest, clicking_a_destroyed_corpse_bag_does_not_bash_it) {
+    auto bag = placeableFrom(*_game, {Gff::Field::newByte("IsCorpse", 1)});
+    bag->setUsable(true);
+    bag->setMaxHitPoints(10);
+    bag->setCurrentHitPoints(0);
+    ASSERT_TRUE(bag->isDead());
+
+    TestGameModule::clickPlaceable(*_module, bag);
+
+    EXPECT_NE(bag->id(), _leader->getAttemptedAttackTarget());
+}
+
+// A corpse with an inventory is opened as any other container is.
+TEST_F(CreatureInteractionTest, clicking_a_corpse_bag_with_an_inventory_opens_it) {
+    auto bag = placeableFrom(*_game, {Gff::Field::newByte("IsCorpse", 1)});
+    bag->setUsable(true);
+    bag->setHasInventory(true);
+
+    TestGameModule::clickPlaceable(*_module, bag);
+
+    ASSERT_EQ(1ll, _leader->actions().size());
+    EXPECT_EQ(ActionType::OpenContainer, _leader->actions().front()->type());
+}
+
 // TSL offers a locked object the mine kits the leader carries.
 class MineKitTest : public Test {
 protected:

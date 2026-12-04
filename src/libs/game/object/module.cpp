@@ -765,10 +765,19 @@ void Module::onDoorClick(const std::shared_ptr<Door> &door) {
 // starts no conversation of its own; the placeable's used script may, and in
 // KotOR 129 of the 130 conversation placeables with an OnUsed script do,
 // many choosing between dialogs, as the Taris sewer force field's
-// k_ptar_startconv does between its computer and Mission's tar05_ff_dlg2.
+// k_ptar_startconv does between its computer and Mission's tar05_ff_dlg2. A
+// corpse made with nothing to hold offers no use and is bashed instead.
 void Module::onPlaceableClick(const std::shared_ptr<Placeable> &placeable) {
     std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
     if (!partyLeader->isCommandable() || !_game.canClick()) {
+        return;
+    }
+    if (placeable->isCorpse() && !placeable->hasInventory()) {
+        // A plot or destroyed corpse, or one in a restricted area, takes no bash.
+        const bool restricted = _area && _area->playerRestrictMode();
+        if (!placeable->plotFlag() && !placeable->isDead() && !restricted && _game.prepareMenuBash(*partyLeader, placeable)) {
+            _game.sendAttack(*partyLeader, placeable);
+        }
         return;
     }
     partyLeader->clearOrdersUnlessBusy();
