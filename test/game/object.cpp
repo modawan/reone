@@ -4676,6 +4676,40 @@ TEST(CombatVisibility, retired_subject_does_not_remain_perceived) {
     EXPECT_FALSE(fixture.observer->perception().sees(strongStorage->id()));
 }
 
+// A creature an observer already sees is checked again once it enters stealth:
+// a stealth far above any awareness roll hides it, and a later check that
+// beats its stealth finds it again.
+TEST(CombatVisibility, entering_stealth_in_plain_sight_hides_until_a_check_succeeds) {
+    VisibilityFixture fixture;
+    // Detection reads the skills table: Stealth (trained only) and Awareness.
+    auto &skills = static_cast<MockSkills &>(fixture.engine.services().game.skills);
+    auto skill = [](Ability keyAbility, bool untrained) {
+        auto result = std::make_shared<Skill>();
+        result->untrained = untrained;
+        result->keyAbility = keyAbility;
+        return result;
+    };
+    ON_CALL(skills, get(_)).WillByDefault(Return(nullptr));
+    ON_CALL(skills, get(SkillType::Stealth)).WillByDefault(Return(skill(Ability::Dexterity, false)));
+    ON_CALL(skills, get(SkillType::Awareness)).WillByDefault(Return(skill(Ability::Wisdom, true)));
+    for (const auto &creature : {fixture.observer, fixture.target}) {
+        creature->attributes().setAbilityScore(Ability::Dexterity, 10);
+        creature->attributes().setAbilityScore(Ability::Wisdom, 10);
+    }
+    TestGameModule::updatePerception(*fixture.area);
+    ASSERT_TRUE(fixture.observer->perception().sees(fixture.target->id()));
+
+    fixture.target->attributes().setSkillRank(SkillType::Stealth, 40);
+    fixture.target->setStealthMode(true, true);
+    TestGameModule::updatePerception(*fixture.area);
+    EXPECT_FALSE(fixture.observer->perception().sees(fixture.target->id()));
+    EXPECT_FALSE(fixture.observer->perception().hears(fixture.target->id()));
+
+    fixture.observer->attributes().setSkillRank(SkillType::Awareness, 60);
+    TestGameModule::updatePerception(*fixture.area);
+    EXPECT_TRUE(fixture.observer->perception().sees(fixture.target->id()));
+}
+
 // A scripted move to a spot another creature stands on, checking its range as
 // ActionMoveToObject does, ends against that creature. Setting out again would
 // meet the same creature every frame and never let the rest of the queue run.
