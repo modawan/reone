@@ -30,14 +30,29 @@ public:
         deinit();
     }
 
+    /**
+     * Writes warnings and errors from minSeverity up on any channel, and
+     * trace, debug and info on the enabled channels from minSeverity up.
+     * setChannelSeverity gives a channel a severity of its own.
+     */
     void init(LogSeverity minSeverity,
-              std::set<LogChannel> enabledChannels,
+              const std::set<LogChannel> &enabledChannels,
               std::optional<std::string> filename);
 
     /** Writes to the given stream rather than a file or the console. */
     void init(LogSeverity minSeverity,
-              std::set<LogChannel> enabledChannels,
+              const std::set<LogChannel> &enabledChannels,
               std::unique_ptr<std::ostream> stream);
+
+    /**
+     * Writes a channel's lines from the given severity up, warnings and errors
+     * included, and enables the channel if it wasn't. Call it after init and
+     * before other threads log, since the filter reads the severities without
+     * a lock.
+     */
+    void setChannelSeverity(LogChannel channel, LogSeverity severity) {
+        _channelSeverities.insert_or_assign(channel, severity);
+    }
 
     void append(std::string message,
                 LogChannel channel,
@@ -63,27 +78,28 @@ public:
     void flush();
 
     bool isChannelEnabled(LogChannel channel) const {
-        return _enabledChannels.count(channel) > 0;
+        return _channelSeverities.count(channel) > 0;
     }
 
     /** Whether a message of this channel and severity would be written. */
     bool isEnabled(LogChannel channel, LogSeverity severity) const {
-        return _inited && passesFilter(_minSeverity, _enabledChannels, channel, severity);
+        return _inited && passesFilter(_minSeverity, _channelSeverities, channel, severity);
     }
 
     /**
-     * Whether a message clears a minimum severity and a set of enabled
-     * channels. Warnings and errors are written whatever their channel, so
-     * the channel set only filters debug and info.
+     * Whether a message clears its channel's own severity. That decides
+     * everything on an enabled channel, warnings and errors included. Any
+     * other channel writes only warnings and errors, from minSeverity up.
      */
     static bool passesFilter(LogSeverity minSeverity,
-                             const std::set<LogChannel> &enabledChannels,
+                             const std::map<LogChannel, LogSeverity> &channelSeverities,
                              LogChannel channel,
                              LogSeverity severity) {
-        if (severity < minSeverity) {
-            return false;
+        auto it = channelSeverities.find(channel);
+        if (it != channelSeverities.end()) {
+            return severity >= it->second;
         }
-        return severity >= LogSeverity::Warn || enabledChannels.count(channel) > 0;
+        return severity >= LogSeverity::Warn && severity >= minSeverity;
     }
 
     /** Whether messages are written yet; before init they are dropped. */
@@ -97,7 +113,7 @@ public:
 
 private:
     LogSeverity _minSeverity {LogSeverity::Warn};
-    std::set<LogChannel> _enabledChannels;
+    std::map<LogChannel, LogSeverity> _channelSeverities;
     std::unique_ptr<std::ostream> _stream;
     std::optional<std::string> _filename;
     bool _inited {false};
