@@ -108,4 +108,22 @@ TEST_F(EquipmentWeaponSetLabels, kotor_equipment_keeps_its_single_weapon_set) {
     EXPECT_EQ("+5", labelText(screen, "LBL_TOHITR"));
 }
 
+TEST_F(EquipmentWeaponSetLabels, kotor_equipment_loads_when_party_arrows_are_absent) {
+    ScreenResources guis(options, scene, graphics, resources);
+    // Modded K1 UI layouts (e.g. widescreen / K1CP Override/equip.gui) can omit
+    // BTN_CHARLEFT and BTN_CHARRIGHT.
+    guis.absent = {"BTN_CHARLEFT", "BTN_CHARRIGHT"};
+    auto backing = weaponSets();
+    auto equipment = std::make_shared<Equipment>(
+        GameID::KotOR, options, services(guis), resources.services().strings, backing, []() {});
+
+    // Without the guard this dereferences BTN_CHARRIGHT / BTN_CHARLEFT and faults.
+    equipment->init();
+    equipment->update();
+
+    auto screen = guis.screens.at("equip");
+    EXPECT_EQ(nullptr, screen->findControl("BTN_CHARLEFT"));
+    EXPECT_EQ(nullptr, screen->findControl("BTN_CHARRIGHT"));
+}
+
 } // namespace
