@@ -1312,6 +1312,21 @@ TEST_P(LoadTransactionFixture, duplicateSavedIdentityFailsBeforeSessionPublicati
     EXPECT_EQ(playerBefore, game->party().player());
 }
 
+TEST(TemporarySaveDirectory, identical_fixture_names_have_independent_lifetimes) {
+    test::TmpDir first {"reone_save_directory_isolation"};
+    const auto marker = first.path / "marker";
+    std::ofstream(marker).put('x');
+    std::filesystem::path secondPath;
+    {
+        test::TmpDir second {"reone_save_directory_isolation"};
+        secondPath = second.path;
+        EXPECT_NE(first.path, second.path);
+        EXPECT_TRUE(std::filesystem::exists(marker));
+    }
+    EXPECT_FALSE(std::filesystem::exists(secondPath));
+    EXPECT_TRUE(std::filesystem::exists(marker));
+}
+
 TEST_P(LoadTransactionFixture, invalidPartyCandidateDoesNotMutatePublishedParty) {
     writeRequiredMetadata();
     auto partyTable = Gff::Builder()
