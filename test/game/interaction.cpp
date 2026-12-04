@@ -28,6 +28,7 @@
 #include "reone/game/d20/skill.h"
 #include "reone/game/game.h"
 #include "reone/game/object/creature.h"
+#include "reone/game/object/door.h"
 #include "reone/game/object/item.h"
 #include "reone/game/object/module.h"
 #include "reone/game/object/placeable.h"
@@ -505,3 +506,22 @@ TEST_F(MineKitTest, not_blastable_placeable_gets_no_mine_kits) {
     }
 }
 
+// NotBlastable withholds a locked door's mine kits too.
+TEST_F(MineKitTest, not_blastable_door_gets_no_mine_kits) {
+    // A door of generic type 0 reads its model from genericdoors, which this
+    // door needs no rows of.
+    EXPECT_CALL(_engine.resourceModule().twoDas(), get("genericdoors"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().build())));
+    for (bool notBlastable : {false, true}) {
+        auto door = _game->newDoor();
+        door->deserialize(*Gff::Builder()
+                               .field(Gff::Field::newByte("Static", 0))
+                               .field(Gff::Field::newByte("Locked", 1))
+                               .field(Gff::Field::newByte("NotBlastable", notBlastable ? 1 : 0))
+                               .build(),
+                          SerializedIdentityContext::templateResource());
+
+        EXPECT_EQ(notBlastable ? 0 : 1, mineKitsOffered(door)) << "NotBlastable " << notBlastable;
+    }
+}

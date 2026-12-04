@@ -455,8 +455,7 @@ private:
 
 /**
  * Whether the player may bash the door open: a locked, selectable door that
- * is neither dead, blast-proof nor plot. Standing toward the door plays no
- * part.
+ * is neither dead nor plot. Standing toward the door plays no part.
  *
  * @param door the door to bash
  * @return whether the door can be bashed
