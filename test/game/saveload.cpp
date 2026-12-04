@@ -186,3 +186,82 @@ TEST(SaveBrowserActivation, load_activation_matches_in_k1_and_k2_controller_mode
                   SaveLoadMode::LoadFromInGame, false, true, true),
               detail::SaveBrowserActivation::LoadExisting);
 }
+
+void TestGameModule::addSaveLoadCharacterArrows(SaveLoad &saveLoad, std::shared_ptr<gui::IGUI> gui) {
+    saveLoad._gui = std::move(gui);
+    saveLoad.addCharacterArrows();
+}
+
+std::vector<uint32_t> TestGameModule::listedSaveLoadSlots(SaveLoad &saveLoad, std::vector<SavedGame> saves) {
+    saveLoad._saves = std::move(saves);
+    saveLoad.refreshCharacters();
+    std::vector<uint32_t> slots;
+    for (const auto &save : saveLoad._saves) {
+        if (saveLoad.isListed(save))
+            slots.push_back(save.slot);
+    }
+    return slots;
+}
+
+TEST(SaveLoadCharacterArrows, a_map_without_the_optional_up_button_keeps_both_arrows_absent) {
+    auto &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    SaveLoad saveLoad(game, engine.services());
+    auto gui = std::make_shared<testing::NiceMock<gui::MockGUI>>();
+    auto map = Gff::Builder().field(Gff::Field::newList("CONTROLS", {})).build();
+    EXPECT_CALL(engine.resourceModule().gffs(), get("map", ResType::Gui)).WillOnce(testing::Return(map));
+    EXPECT_CALL(*gui, newControl(testing::_, testing::_)).Times(0);
+    EXPECT_CALL(*gui, addControlToFront(testing::_, testing::_)).Times(0);
+    saveLoad.setMode(SaveLoadMode::LoadFromMainMenu);
+    auto first = browserSave(2);
+    first.metadata.pcName = "Revan";
+    auto second = browserSave(3);
+    second.metadata.pcName = "Trask";
+    // Start with an existing character selection, as on a refreshed browser.
+    EXPECT_EQ((std::vector<uint32_t> {2}), TestGameModule::listedSaveLoadSlots(saveLoad, {first, second}));
+    TestGameModule::addSaveLoadCharacterArrows(saveLoad, gui);
+    EXPECT_EQ((std::vector<uint32_t> {2, 3}), TestGameModule::listedSaveLoadSlots(saveLoad, {first, second}));
+}
+
+TEST(SaveLoadCharacterArrows, a_map_with_the_up_button_creates_the_vanilla_pair) {
+    auto &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    SaveLoad saveLoad(game, engine.services());
+    auto gui = std::make_shared<testing::NiceMock<gui::MockGUI>>();
+    auto extent = Gff::Builder().field(Gff::Field::newInt("WIDTH", 24)).field(Gff::Field::newInt("HEIGHT", 24)).build();
+    auto up = Gff::Builder().field(Gff::Field::newCExoString("TAG", "BTN_UP")).field(Gff::Field::newInt("CONTROLTYPE", static_cast<int>(gui::ControlType::Button))).field(Gff::Field::newStruct("EXTENT", std::move(extent))).field(Gff::Field::newStruct("BORDER", Gff::Builder().build())).field(Gff::Field::newStruct("HILIGHT", Gff::Builder().build())).build();
+    auto map = Gff::Builder().field(Gff::Field::newList("CONTROLS", {up})).build();
+    EXPECT_CALL(engine.resourceModule().gffs(), get("map", ResType::Gui)).WillOnce(testing::Return(map));
+    for (const auto *tag : {"BTN_CHARLEFT", "BTN_CHARRIGHT"}) {
+        EXPECT_CALL(*gui, newControl(gui::ControlType::Button, tag)).WillOnce(testing::Invoke([&](gui::ControlType, const std::string &tag) -> std::unique_ptr<gui::Control> {
+            auto button = std::make_unique<gui::Button>(*gui, engine.sceneModule().graphs(),
+                                                        engine.graphicsModule().services(), engine.resourceModule().services());
+            button->setTag(tag);
+            return button;
+        }));
+    }
+    std::vector<std::shared_ptr<gui::Control>> arrows;
+    EXPECT_CALL(*gui, addControlToFront(testing::_, gui::IGUI::ControlCoordinates::Authored))
+        .Times(2)
+        .WillRepeatedly(testing::Invoke(
+            [&](std::shared_ptr<gui::Control> arrow, gui::IGUI::ControlCoordinates) {
+                arrows.push_back(std::move(arrow));
+            }));
+    TestGameModule::addSaveLoadCharacterArrows(saveLoad, gui);
+    ASSERT_EQ(2u, arrows.size());
+    EXPECT_EQ("BTN_CHARLEFT", arrows[0]->tag());
+    EXPECT_EQ("BTN_CHARRIGHT", arrows[1]->tag());
+    EXPECT_LT(arrows[0]->extent().left, arrows[1]->extent().left);
+    EXPECT_EQ(gui::Control::Border::FillTransform::Rotate270, arrows[0]->border().fillTransform);
+    EXPECT_EQ(gui::Control::Border::FillTransform::Rotate90, arrows[1]->border().fillTransform);
+    EXPECT_EQ(gui::Control::Border::FillTransform::Rotate270, arrows[0]->hilight().fillTransform);
+    EXPECT_EQ(gui::Control::Border::FillTransform::Rotate90, arrows[1]->hilight().fillTransform);
+    saveLoad.setMode(SaveLoadMode::LoadFromMainMenu);
+    auto first = browserSave(2);
+    first.metadata.pcName = "Revan";
+    auto second = browserSave(3);
+    second.metadata.pcName = "Trask";
+    EXPECT_EQ((std::vector<uint32_t> {2}), TestGameModule::listedSaveLoadSlots(saveLoad, {first, second}));
+}

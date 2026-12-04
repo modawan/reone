@@ -117,6 +117,7 @@ private:
     std::vector<std::string> _characters;
     /** The character whose saves the list shows; none until the list is first built. */
     std::optional<std::string> _character;
+    bool _characterFilterAvailable {true};
     struct ArchivedCharacter {
         std::filesystem::file_time_type written;
         std::string name;
@@ -174,7 +175,8 @@ private:
     void refreshSavedGames(int row = 0);
     /** Fills the list with the shown character's saves, selecting as refreshSavedGames() does. */
     void listSavedGames(int row);
-    /** KotOR's layout has no control to change the character: arrows are added either side of the title. */
+    /** KotOR has no character selector, so borrow map-layout note arrows for
+     * either side of the title. Without BTN_UP, omit the arrows and show all characters. */
     void addCharacterArrows();
     void refreshSelection();
     /** Names the characters afresh, keeping the shown one while saves or the party still name it. */

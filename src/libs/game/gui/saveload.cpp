@@ -264,7 +264,9 @@ void SaveLoad::addCharacterArrows() {
         return control.TAG == "BTN_UP";
     });
     if (up == layout.CONTROLS.end()) {
-        throw resource::ResourceNotFoundException("GUI control not found: BTN_UP");
+        // Without character arrows, list every character's saves.
+        _characterFilterAvailable = false;
+        return;
     }
     // The arrows are the map's, which step through its notes, turned to
     // point sideways and drawn in this screen's colours.
@@ -300,6 +302,10 @@ void SaveLoad::refresh() {
 // otherwise on the character of the first save.
 void SaveLoad::refreshCharacters() {
     _characters.clear();
+    if (!_characterFilterAvailable) {
+        _character.reset();
+        return;
+    }
     for (const auto &save : _saves) {
         const auto &name = save.metadata.pcName;
         if (!name.empty() && std::find(_characters.begin(), _characters.end(), name) == _characters.end()) {
