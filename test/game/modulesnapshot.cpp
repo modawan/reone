@@ -2717,4 +2717,125 @@ TEST_F(SnapshotFixture, creature_records_carry_the_creation_script_flag) {
     EXPECT_EQ(0, unspawnedRecord->getInt("CreatnScrptFird"));
 }
 
+// Doors and placeables keep their effects and queued actions through a save,
+// in the same EffectList and ActionList a creature's record carries: written
+// from the live object, read back from the reopened GIT, and published onto a
+// freshly loaded object once its module is bound.
+TEST_F(SnapshotFixture, doors_and_placeables_round_trip_their_effects_and_actions) {
+    std::shared_ptr<TwoDA> empty(TwoDA::Builder().build());
+    for (const char *table : {"genericdoors", "doortypes", "placeables"}) {
+        ON_CALL(engine.resourceModule().twoDas(), get(std::string(table))).WillByDefault(Return(empty));
+    }
+    NiceMock<scene::MockSceneGraph> sceneGraph;
+    ON_CALL(engine.sceneModule().graphs(), get(_)).WillByDefault(ReturnRef(sceneGraph));
+    TestGameModule::setSnapshotWorldTime(game, 3, 1000, 5);
+
+    auto door = addDoorWithShadow();
+    auto placeable = game.newPlaceable();
+    placeable->setTag("test_placeable");
+    TestGameModule::addSnapshotObject(*area, placeable);
+    ASSERT_TRUE(door->applyEffect(
+        game.newEffect<SpellImmunityEffect>(SpellType::All), DurationType::Permanent));
+    door->addAction(game.newAction<WaitAction>(7.0f));
+    ASSERT_TRUE(placeable->applyEffect(
+        game.newEffect<SpellImmunityEffect>(SpellType::All), DurationType::Temporary, 30.0f));
+    placeable->addAction(game.newAction<WaitAction>(12.0f));
+    placeable->addAction(game.newAction<WaitAction>(4.0f));
+
+    auto saved = ModuleSnapshotBuilder(game, "module003").build();
+    ASSERT_TRUE(saved) << saved.message;
+    auto git = readGff(saved.snapshot->gitBytes);
+    auto doorRecord = recordById(*git, "Door List", door->id());
+    auto placeableRecord = recordById(*git, "Placeable List", placeable->id());
+    ASSERT_TRUE(doorRecord);
+    ASSERT_TRUE(placeableRecord);
+    ASSERT_EQ(1u, doorRecord->getList("EffectList").size());
+    ASSERT_EQ(1u, doorRecord->getList("ActionList").size());
+    ASSERT_EQ(1u, placeableRecord->getList("EffectList").size());
+    ASSERT_EQ(2u, placeableRecord->getList("ActionList").size());
+    // The live world is not touched.
+    EXPECT_EQ(1u, door->actions().size());
+    EXPECT_EQ(2u, placeable->actions().size());
+
+    auto loadedDoor = game.newDoor();
+    loadedDoor->deserialize(*doorRecord, snapshotIdentityContext());
+    auto loadedPlaceable = game.newPlaceable();
+    loadedPlaceable->deserialize(*placeableRecord, snapshotIdentityContext());
+
+    // Parsed on load, published only once bound.
+    ASSERT_EQ(1u, loadedDoor->savedEffects().size());
+    ASSERT_EQ(1u, loadedDoor->savedActionQueue().actions.size());
+    ASSERT_EQ(1u, loadedPlaceable->savedEffects().size());
+    ASSERT_EQ(2u, loadedPlaceable->savedActionQueue().actions.size());
+    EXPECT_TRUE(loadedDoor->effects().empty());
+    EXPECT_TRUE(loadedPlaceable->actions().empty());
+
+    for (const auto &object : std::vector<std::shared_ptr<Object>> {loadedDoor, loadedPlaceable}) {
+        object->bindSavedRuntimeState();
+        object->publishSavedRuntimeState();
+        EXPECT_TRUE(object->hasPublishedSavedRuntimeState());
+    }
+
+    ASSERT_EQ(1u, loadedDoor->effects().size());
+    EXPECT_EQ(door->effects().front().id, loadedDoor->effects().front().id);
+    EXPECT_EQ(DurationType::Permanent, loadedDoor->effects().front().durationType());
+    ASSERT_EQ(1u, loadedDoor->actions().size());
+    EXPECT_EQ(ActionType::Wait, loadedDoor->actions().front()->type());
+
+    ASSERT_EQ(1u, loadedPlaceable->effects().size());
+    EXPECT_EQ(placeable->effects().front().id, loadedPlaceable->effects().front().id);
+    EXPECT_EQ(DurationType::Temporary, loadedPlaceable->effects().front().durationType());
+    ASSERT_EQ(2u, loadedPlaceable->actions().size());
+    EXPECT_EQ(ActionType::Wait, loadedPlaceable->actions().front()->type());
+    EXPECT_EQ(ActionType::Wait, loadedPlaceable->actions().back()->type());
+
+    // Saving the loaded objects again writes the same lists.
+    TestGameModule::addSnapshotObject(*area, loadedDoor);
+    TestGameModule::addSnapshotObject(*area, loadedPlaceable);
+    auto resaved = ModuleSnapshotBuilder(game, "module003").build();
+    ASSERT_TRUE(resaved) << resaved.message;
+    auto regit = readGff(resaved.snapshot->gitBytes);
+    auto redoor = recordById(*regit, "Door List", loadedDoor->id());
+    auto replaceable = recordById(*regit, "Placeable List", loadedPlaceable->id());
+    ASSERT_TRUE(redoor);
+    ASSERT_TRUE(replaceable);
+    EXPECT_EQ(1u, redoor->getList("EffectList").size());
+    EXPECT_EQ(1u, redoor->getList("ActionList").size());
+    EXPECT_EQ(1u, replaceable->getList("EffectList").size());
+    EXPECT_EQ(2u, replaceable->getList("ActionList").size());
+}
+
+// A door or placeable record from an older save, with no EffectList or
+// ActionList, loads with neither effects nor actions.
+TEST_F(SnapshotFixture, door_and_placeable_records_without_runtime_lists_load_empty) {
+    std::shared_ptr<TwoDA> empty(TwoDA::Builder().build());
+    for (const char *table : {"genericdoors", "doortypes", "placeables"}) {
+        ON_CALL(engine.resourceModule().twoDas(), get(std::string(table))).WillByDefault(Return(empty));
+    }
+    NiceMock<scene::MockSceneGraph> sceneGraph;
+    ON_CALL(engine.sceneModule().graphs(), get(_)).WillByDefault(ReturnRef(sceneGraph));
+    auto doorRecord = Gff::Builder().type(8)
+                          .field(Gff::Field::newDword("ObjectId", 200))
+                          .field(Gff::Field::newCExoString("Tag", "old_door"))
+                          .field(Gff::Field::newByte("OpenState", 0))
+                          .build();
+    auto placeableRecord = Gff::Builder().type(9)
+                               .field(Gff::Field::newDword("ObjectId", 201))
+                               .field(Gff::Field::newCExoString("Tag", "old_placeable"))
+                               .build();
+
+    auto door = game.newDoor();
+    door->deserialize(*doorRecord, snapshotIdentityContext());
+    auto placeable = game.newPlaceable();
+    placeable->deserialize(*placeableRecord, snapshotIdentityContext());
+    for (const auto &object : std::vector<std::shared_ptr<Object>> {door, placeable}) {
+        EXPECT_TRUE(object->savedEffects().empty());
+        EXPECT_TRUE(object->savedActionQueue().actions.empty());
+        object->bindSavedRuntimeState();
+        object->publishSavedRuntimeState();
+        EXPECT_TRUE(object->effects().empty());
+        EXPECT_TRUE(object->actions().empty());
+    }
+}
+
 } // namespace

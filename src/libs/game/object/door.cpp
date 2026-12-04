@@ -221,7 +221,9 @@ void Door::deserializeAll(
     gff.readByte(_useTweakColor, "UseTweakColor");
     gff.readDword(_tweakColor, "TweakColor");
 
-    // FIXME: deserialize EffectList, ActionList
+    // EffectList and ActionList were read with the rest of the runtime state
+    // (deserializeRuntimeState, above); they are published once the module's
+    // objects can be bound.
 }
 
 // The appearance picks the door's look. A door with one takes
