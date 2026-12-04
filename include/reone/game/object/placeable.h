@@ -299,7 +299,14 @@ public:
      * outside the OnUsed script too; kObjectInvalid before any use.
      */
     uint32_t lastUsedBy() const { return _lastUsedBy; }
+    /**
+     * The object that last added an item to or removed one from this
+     * placeable's inventory, which GetLastDisturbed reports outside the
+     * OnInvDisturbed script too; kObjectInvalid before any disturbance.
+     */
+    uint32_t lastDisturbed() const { return _lastDisturbed; }
     void runOnInvDisturbed(uint32_t triggerrer, InventoryDisturbType type, uint32_t item);
+    void setOnInvDisturbed(std::string onInvDisturbed) { _onInvDisturbed = std::move(onInvDisturbed); }
     void setOnDialog(std::string onDialog) { _onDialog = std::move(onDialog); }
 
     // END Scripts
@@ -361,6 +368,7 @@ private:
     uint8_t _ref {0};
     uint32_t _lastEnteredId {script::kObjectInvalid};
     uint32_t _lastUsedBy {script::kObjectInvalid};
+    uint32_t _lastDisturbed {script::kObjectInvalid};
     bool _hasInventory {false};
     bool _useSearch {false};
     bool _partyInteract {false};
