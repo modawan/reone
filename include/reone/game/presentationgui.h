@@ -183,8 +183,8 @@ protected:
     void updateK2FilterButton(const std::shared_ptr<gui::Control> &button, bool selected);
     /**
      * Turns KotOR's right party arrow to point right: the layouts give both
-     * arrows beside the party portraits the left-pointing art. Layouts that
-     * omit BTN_CHARRIGHT (such as custom or modded K1 menus) are a no-op.
+     * arrows beside the party portraits the left-pointing art. Does nothing
+     * for a layout without BTN_CHARRIGHT, which modded menus can leave out.
      */
     void turnK1PartyArrowRight();
 

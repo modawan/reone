@@ -30,13 +30,22 @@ namespace {
 // Cover both-present, either one absent, and both-absent K1 layouts.
 class K1PartyArrowMenus : public SharedPresentation, public WithParamInterface<std::tuple<bool, bool>> {
 protected:
-    void checkMenu(bool character) {
+    enum class Menu {
+        Character,
+        Abilities,
+    };
+
+    void checkMenu(Menu type) {
         const auto [hasLeft, hasRight] = GetParam();
         TestEngine engine;
         engine.init();
         ScreenResources guis(options, scene, graphics, resources);
-        if (!hasLeft) guis.absent.insert("BTN_CHARLEFT");
-        if (!hasRight) guis.absent.insert("BTN_CHARRIGHT");
+        if (!hasLeft) {
+            guis.absent.insert("BTN_CHARLEFT");
+        }
+        if (!hasRight) {
+            guis.absent.insert("BTN_CHARRIGHT");
+        }
         gui::GUIServices guiServices(guis);
         auto &base = engine.services();
         game::ServicesView view(base.game, base.movie, audio.services(), graphics.services(),
@@ -48,7 +57,7 @@ protected:
         Game game(GameID::KotOR, {}, optionView, view, console);
         InGameMenu parent(game, view);
         std::shared_ptr<GameGUI> menu;
-        if (character) {
+        if (type == Menu::Character) {
             menu = std::make_shared<CharacterMenu>(game, parent, view);
         } else {
             auto skill = std::make_shared<Skill>();
@@ -57,11 +66,11 @@ protected:
             menu = std::make_shared<AbilitiesMenu>(game, view);
         }
         menu->init();
-        auto screen = guis.screens.at(character ? "character" : "abilities");
+        auto screen = guis.screens.at(type == Menu::Character ? "character" : "abilities");
         EXPECT_EQ(hasLeft, screen->findControl("BTN_CHARLEFT") != nullptr);
         EXPECT_EQ(hasRight, screen->findControl("BTN_CHARRIGHT") != nullptr);
         // Initialization must continue past arrow binding to the screen's other work.
-        if (character) {
+        if (type == Menu::Character) {
             EXPECT_EQ(1u, guis.screens.count("scriptselect"));
         } else {
             const auto skills = std::static_pointer_cast<ListBox>(screen->findControl("LB_ABILITY"));
@@ -70,8 +79,13 @@ protected:
     }
 };
 
-TEST_P(K1PartyArrowMenus, character_initializes_with_optional_party_arrows) { checkMenu(true); }
-TEST_P(K1PartyArrowMenus, abilities_initializes_with_optional_party_arrows) { checkMenu(false); }
+TEST_P(K1PartyArrowMenus, character_initializes_with_optional_party_arrows) {
+    checkMenu(Menu::Character);
+}
+
+TEST_P(K1PartyArrowMenus, abilities_initializes_with_optional_party_arrows) {
+    checkMenu(Menu::Abilities);
+}
 INSTANTIATE_TEST_SUITE_P(KotorLayouts, K1PartyArrowMenus, Combine(Bool(), Bool()));
 
 } // namespace

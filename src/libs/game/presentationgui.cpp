@@ -430,7 +430,6 @@ void PresentationGUI::turnK1PartyArrowRight() {
     if (isTSL()) {
         return;
     }
-    // Custom and modded K1 layouts may omit the party arrows; skip when absent.
     if (auto arrow = _gui->findControl("BTN_CHARRIGHT")) {
         arrow->setBorderFillTransform(Control::Border::FillTransform::Rotate180);
         arrow->setHilightFillTransform(Control::Border::FillTransform::Rotate180);
