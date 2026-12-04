@@ -38,7 +38,7 @@ public:
     /** Where the pointer last moved to, in screen coordinates. */
     glm::ivec2 position() const { return _position; }
     void setPressed(bool pressed);
-    /** Draw the pointer, unless \p hidden. */
+    /** Draw the pointer, unless \p hidden, at the size GraphicsOptions::cursorScale gives it. */
     void render(const graphics::GraphicsOptions &options, bool hidden);
 
 private:

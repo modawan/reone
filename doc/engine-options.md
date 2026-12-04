@@ -31,6 +31,7 @@ guitextscale | GUI text scale | 0.5
 guidialogtextscale | dialog text scale | 0.6
 guiborderscale | GUI border scale | 1.0
 guilistscale | GUI list row scale | 0.5
+cursorscale | pointer scale, above 0 and at most 8 | 0.5
 musicvol | music volume in percents | 85
 voicevol | voice volume in percents | 85
 soundvol | sound volume in percents | 85
