@@ -155,6 +155,8 @@ public:
      * and on the first frame play is back on the screen.
      */
     void updateHover();
+    /** The pointer moved to \p point, whatever takes the move: the next updateHover picks there. */
+    void notePointerMove(glm::ivec2 point) { _hoverPoint = point; }
     /** Play is off the screen, or under a message box, this frame: the next pick is made afresh. */
     void markHoverStale();
     /** The module's and its area's actions run with the clock stopped. */
@@ -396,6 +398,8 @@ private:
     bool handleGamepadButtonDown(const input::GamepadButtonEvent &event);
     bool handleGamepadButtonUp(const input::GamepadButtonEvent &event);
     bool handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event);
+    /** The selectable object the area shows at the screen point, if any. */
+    std::shared_ptr<Object> pickedObject(glm::ivec2 point) const;
     bool handleMouseMotion(const input::MouseMotionEvent &event);
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);
     bool handleKeyDown(const input::KeyEvent &event);

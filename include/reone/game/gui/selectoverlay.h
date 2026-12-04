@@ -27,6 +27,7 @@
 #include "reone/input/event.h"
 
 #include "../contextaction.h"
+#include "../types.h"
 
 #include "actionslot.h"
 
@@ -75,6 +76,19 @@ public:
     void update(float dt);
     /** Draw the reticles and the target menu, whose icons all grey while \p leaderDown. */
     void render(bool leaderDown);
+    /**
+     * The part of the target menu at the screen point: the action columns,
+     * the target's name or health bar, or none. The columns count as one
+     * block, the gaps between them and the strip up to the health bar
+     * included; so do the name and health bar, with the gap between them.
+     */
+    TargetMenuPart partAt(float x, float y) const;
+    /**
+     * Whether one of the target menu's controls lies at the screen point: a
+     * column, or the target's name or health bar. The gaps of the columns'
+     * block are none.
+     */
+    bool controlAt(float x, float y) const;
 
 private:
     enum class ActionBand {
@@ -128,7 +142,10 @@ private:
     glm::vec3 _menuScreenCoords {0.0f};
     /** The object the action menu last stood over. */
     uint32_t _menuObjectId {0};
-    /** How much longer the action menu stays where it is after the pointer left it. */
+    /**
+     * How much longer the action menu stays where it is after the pointer
+     * left it; it runs out every frame, whatever is selected.
+     */
     float _menuHoldSeconds {0.0f};
     int _reticleHeight {0};
     /** The hover reticle's size in pixels, by the object's distance from the leader. */
@@ -156,12 +173,27 @@ private:
     int _wheelSlot {-1};
 
     bool handleMouseMotion(const input::MouseMotionEvent &event);
+    /** Hovers the column at the screen point, if any; whether there is one. */
+    bool hoverAt(float x, float y);
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);
     bool handleMouseWheel(const input::MouseWheelEvent &event);
 
     void renderReticle(graphics::Texture &texture, const glm::vec3 &screenCoords, float width, float height, float alpha);
-    void updateMenuScreenCoords(const Object &object, const glm::mat4 &projection, const glm::mat4 &view, float dt);
+    /**
+     * Places the selected object's action menu. While the pointer is on the
+     * menu, and for half a second after it leaves (_menuHoldSeconds), the
+     * menu stays where it is.
+     */
+    void updateMenuScreenCoords(const Object &object, const glm::mat4 &projection, const glm::mat4 &view);
     void renderTitleBar();
+    /** What the title bar says: the object's feedback, the menu's error, or its name; empty for no bar. */
+    std::string titleText() const;
+    /** The scale of the title bar's text. */
+    float titleFontScale() const;
+    /** Where the title bar stands on screen: left, top, width and height. */
+    glm::vec4 titleBarRect() const;
+    /** Where the health bar stands on screen, at its full width: left, top, width and height. */
+    glm::vec4 healthBarRect() const;
     /** The name the title bar gives \p object. */
     std::string nameLabel(const Object &object) const;
     void renderHealthBar();
@@ -175,6 +207,8 @@ private:
     void layOutColumns(const std::array<ColumnControls, kNumActionSlots> &columns);
     /** Where a part of a column stands on screen: left, top, width, height. */
     glm::vec4 getColumnScreenRect(const glm::ivec4 &part) const;
+    /** Where column \p index stands on screen: its frame, arrows and icon together. */
+    glm::vec4 getColumnScreenBounds(int index) const;
     /** The part of column \p index under the point, None between its parts. */
     ActionBand getColumnBand(int index, float x, float y) const;
     /** Whether the target menu's columns are shown, and so take the pointer. */

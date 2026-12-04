@@ -141,6 +141,15 @@ enum class ItemStacking {
     Own
 };
 
+/** The part of the HUD's target menu under the pointer. */
+enum class TargetMenuPart {
+    None,
+    /** The target's name or health bar, which stand for the target itself. */
+    Target,
+    /** The action columns, and the gaps between and above them. */
+    Actions
+};
+
 enum class BackgroundType {
     None,
     Menu,

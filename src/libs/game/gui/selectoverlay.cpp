@@ -240,6 +240,25 @@ static bool rectContains(const glm::vec4 &rect, float x, float y) {
     return x >= rect.x && y >= rect.y && x < rect.x + rect.z && y < rect.y + rect.w;
 }
 
+// The smallest rectangle holding both.
+static glm::vec4 rectUnion(const glm::vec4 &a, const glm::vec4 &b) {
+    const float left = std::min(a.x, b.x);
+    const float top = std::min(a.y, b.y);
+    return {left, top, std::max(a.x + a.z, b.x + b.z) - left, std::max(a.y + a.w, b.y + b.w) - top};
+}
+
+// A column takes the pointer over its frame and over its arrows and icon,
+// which may stand a little past the frame, as KotOR's lower arrows do by one
+// unit.
+glm::vec4 SelectionOverlay::getColumnScreenBounds(int index) const {
+    const ColumnLayout &column = _columns[index];
+    glm::vec4 bounds = getColumnScreenRect(column.frame);
+    for (const auto &part : {column.previous, column.next, column.icon}) {
+        bounds = rectUnion(bounds, getColumnScreenRect(part));
+    }
+    return bounds;
+}
+
 SelectionOverlay::ActionBand SelectionOverlay::getColumnBand(int index, float x, float y) const {
     const ColumnLayout &column = _columns[index];
     if (rectContains(getColumnScreenRect(column.previous), x, y)) {
@@ -278,17 +297,21 @@ bool SelectionOverlay::columnsShown() const {
 }
 
 bool SelectionOverlay::handleMouseMotion(const input::MouseMotionEvent &event) {
+    return hoverAt(event.x, event.y);
+}
+
+bool SelectionOverlay::hoverAt(float x, float y) {
     clearHover();
 
     // Columns not shown take no pointer.
     if (!columnsShown())
         return false;
 
-    // The pointer anywhere on a column's frame is on the column.
+    // The pointer anywhere on a column, its frame, arrows or icon, is on it.
     for (int i = 0; i < kNumActionSlots; ++i) {
-        if (rectContains(getColumnScreenRect(_columns[i].frame), event.x, event.y)) {
+        if (rectContains(getColumnScreenBounds(i), x, y)) {
             _selectedActionSlot = i;
-            _hilightedActionBand = getColumnBand(i, event.x, event.y);
+            _hilightedActionBand = getColumnBand(i, x, y);
             return true;
         }
     }
@@ -299,17 +322,27 @@ bool SelectionOverlay::handleMouseMotion(const input::MouseMotionEvent &event) {
 bool SelectionOverlay::handleMouseButtonDown(const input::MouseButtonEvent &event) {
     if (event.button != input::MouseButton::Left)
         return false;
-    // Columns gone since the pointer last moved take no press.
+    // The press is on the column under the pointer as it is made, whether or
+    // not the pointer moved since the menu last moved or appeared. While the
+    // mouse turns the camera the pointer is hidden and hovers nothing new.
+    if (!_game.isMouseLooking()) {
+        hoverAt(event.x, event.y);
+    }
     if (!columnsShown() || _selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size())
         return false;
 
     ActionSlot &slot = _actionSlots[_selectedActionSlot];
 
-    if (!rectContains(getColumnScreenRect(_columns[_selectedActionSlot].frame), event.x, event.y))
+    if (!rectContains(getColumnScreenBounds(_selectedActionSlot), event.x, event.y))
         return false;
 
-    // A press on the frame between the arrows and the icon does nothing.
-    const ActionBand band = getColumnBand(_selectedActionSlot, event.x, event.y);
+    // A press on the frame between the arrows and the icon does nothing, and
+    // so does one on the arrows of a column of fewer than two entries, which
+    // shows none.
+    ActionBand band = getColumnBand(_selectedActionSlot, event.x, event.y);
+    if ((band == ActionBand::Previous || band == ActionBand::Next) && slot.actions.size() < 2) {
+        band = ActionBand::None;
+    }
     if (band == ActionBand::None) {
         return true;
     }
@@ -351,6 +384,17 @@ bool SelectionOverlay::handleMouseButtonDown(const input::MouseButtonEvent &even
 }
 
 bool SelectionOverlay::handleMouseWheel(const input::MouseWheelEvent &event) {
+    // The wheel turns the column under the pointer as it turns, whether or
+    // not the pointer moved since the menu last moved or appeared; in the
+    // gaps of the columns' block it turns nothing, and the camera stays as it
+    // is. While the mouse turns the camera the pointer is hidden and hovers
+    // nothing new.
+    if (!_game.isMouseLooking()) {
+        const glm::ivec2 pointer = _game.pointerPosition();
+        if (!hoverAt(pointer.x, pointer.y)) {
+            return _game.targetMenuPartAt(pointer.x, pointer.y) == TargetMenuPart::Actions;
+        }
+    }
     if (!columnsShown() || _selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size())
         return false;
 
@@ -380,6 +424,12 @@ bool SelectionOverlay::handleMouseWheel(const input::MouseWheelEvent &event) {
 
 void SelectionOverlay::update(float dt) {
     _feedback.update(dt);
+    // Whether the pointer is on the menu is judged where the menu last stood.
+    const glm::ivec2 pointer = _game.pointerPosition();
+    const bool pointerOnMenu = !_game.isMouseLooking() && partAt(pointer.x, pointer.y) != TargetMenuPart::None;
+    // The menu's hold runs out every frame, whatever is selected, and is
+    // full again while the pointer is on the menu.
+    _menuHoldSeconds = pointerOnMenu ? kMenuHoverHoldSeconds : std::max(0.0f, _menuHoldSeconds - dt);
     // TODO: update on selection change only
 
     _hilightedObject.reset();
@@ -424,7 +474,7 @@ void SelectionOverlay::update(float dt) {
 
         if (_selectedScreenCoords.z < 1.0f) {
             _selectedObject = selectedObject;
-            updateMenuScreenCoords(*selectedObject, projection, view, dt);
+            updateMenuScreenCoords(*selectedObject, projection, view);
 
             for (int i = 0; i < kNumActionSlots; ++i) {
                 _actionSlots[i].actions.clear();
@@ -506,8 +556,8 @@ void SelectionOverlay::update(float dt) {
         }
     }
 
-    // Columns no longer shown drop the pointer's hover, so that the menu
-    // stops holding its place and no column shows as hovered.
+    // Columns no longer shown drop the pointer's hover, so that no column
+    // shows as hovered.
     if (!columnsShown()) {
         clearHover();
     }
@@ -546,10 +596,9 @@ void SelectionOverlay::renderReticle(Texture &texture, const glm::vec3 &screenCo
 // A creature's action menu stands on a point above its feet, which its
 // animations do not move: 1.75 m up, or 2 m for the tall Zaalbar and HK-47.
 // Any other object's menu stands where its reticle does. While the pointer is
-// on the menu, and for half a second after it leaves, the menu stays put.
-void SelectionOverlay::updateMenuScreenCoords(const Object &object, const glm::mat4 &projection, const glm::mat4 &view,
-                                              float dt) {
-    _menuHoldSeconds = _selectedActionSlot != -1 ? kMenuHoverHoldSeconds : std::max(0.0f, _menuHoldSeconds - dt);
+// on any part of the menu, its name and health bar as well as its columns,
+// and for half a second after it leaves, the menu stays put.
+void SelectionOverlay::updateMenuScreenCoords(const Object &object, const glm::mat4 &projection, const glm::mat4 &view) {
     if (object.id() == _menuObjectId && _menuHoldSeconds > 0.0f) {
         return;
     }
@@ -581,7 +630,7 @@ std::string SelectionOverlay::nameLabel(const Object &object) const {
     return name + (strings.language() == resource::Language::English ? " (Empty)" : " *");
 }
 
-void SelectionOverlay::renderTitleBar() {
+std::string SelectionOverlay::titleText() const {
     // Object-local feedback has priority over the menu error. The error is
     // UI-owned: changing it must not alter the object's script feedback text.
     auto title = !_selectedObject->feedbackText().empty()
@@ -592,31 +641,92 @@ void SelectionOverlay::renderTitleBar() {
     if (_game.isTSL()) {
         title = _game.substituteLogTokens(std::move(title));
     }
+    return title;
+}
+
+float SelectionOverlay::titleFontScale() const {
+    const GraphicsOptions &opts = _game.options().graphics;
+    return layoutScale() * kObjectTitleScale * opts.guiTextScale * (_game.isTSL() ? 1.0f : kK1CombatTextScale);
+}
+
+// The title bar stands above the health bar, with a gap of one unit between
+// them; with actions both stand above the columns.
+glm::vec4 SelectionOverlay::titleBarRect() const {
+    const GraphicsOptions &opts = _game.options().graphics;
+    const float scale = layoutScale();
+    const float titleScale = scale * kObjectTitleScale;
+    const float barWidth = kTitleBarWidth * titleScale;
+    const float barHeight = _font->height() * titleFontScale() + kTitleBarPadding * titleScale;
+    const glm::vec4 health = healthBarRect();
+    return {opts.width * _menuScreenCoords.x - barWidth / 2.0f, health.y - scale - barHeight, barWidth, barHeight};
+}
+
+// The health bar stands a margin above the reticle, or with actions above the
+// columns.
+glm::vec4 SelectionOverlay::healthBarRect() const {
+    const GraphicsOptions &opts = _game.options().graphics;
+    const float scale = layoutScale();
+    const float titleScale = scale * kObjectTitleScale;
+    const float barWidth = kTitleBarWidth * titleScale;
+    const float healthBarHeight = kHealthBarHeight * titleScale;
+    float y = opts.height * (1.0f - _menuScreenCoords.y) - _reticleHeight * scale / 2.0f - healthBarHeight - kOffsetToReticle * scale;
+    if (_hasActions) {
+        y -= (_columnsSize.y + 2 * kActionBarMargin) * scale;
+    }
+    return {opts.width * _menuScreenCoords.x - barWidth / 2.0f, y, barWidth, healthBarHeight};
+}
+
+TargetMenuPart SelectionOverlay::partAt(float x, float y) const {
+    if (!_selectedObject) {
+        return TargetMenuPart::None;
+    }
+    const glm::vec4 health = healthBarRect();
+    // The columns are one block, the gaps between them and the strip up to
+    // the health bar included, so the pointer crossing the menu stays on it.
+    if (columnsShown()) {
+        glm::vec4 columns = getColumnScreenBounds(0);
+        for (int i = 1; i < kNumActionSlots; ++i) {
+            columns = rectUnion(columns, getColumnScreenBounds(i));
+        }
+        const float healthBottom = health.y + health.w;
+        if (columns.y > healthBottom) {
+            columns.w += columns.y - healthBottom;
+            columns.y = healthBottom;
+        }
+        if (rectContains(columns, x, y)) {
+            return TargetMenuPart::Actions;
+        }
+    }
+    glm::vec4 target = health;
+    if (_font && !titleText().empty()) {
+        const glm::vec4 title = titleBarRect();
+        target = {title.x, title.y, title.z, target.y + target.w - title.y};
+    }
+    return rectContains(target, x, y) ? TargetMenuPart::Target : TargetMenuPart::None;
+}
+
+bool SelectionOverlay::controlAt(float x, float y) const {
+    if (columnsShown()) {
+        for (int i = 0; i < kNumActionSlots; ++i) {
+            if (rectContains(getColumnScreenBounds(i), x, y)) {
+                return true;
+            }
+        }
+    }
+    return partAt(x, y) == TargetMenuPart::Target;
+}
+
+void SelectionOverlay::renderTitleBar() {
+    const std::string title = titleText();
     if (title.empty()) {
         return;
     }
 
-    const GraphicsOptions &opts = _game.options().graphics;
-    float scale = layoutScale();
-    float titleScale = scale * kObjectTitleScale;
-    float fontScale = titleScale * opts.guiTextScale * (_game.isTSL() ? 1.0f : kK1CombatTextScale);
-    float barWidth = kTitleBarWidth * titleScale;
-    float barHeight = _font->height() * fontScale + kTitleBarPadding * titleScale;
-    float reticleHeight = _reticleHeight * scale;
-    float offsetToReticle = kOffsetToReticle * scale;
-    float healthBarHeight = kHealthBarHeight * titleScale;
-    float actionHeight = _columnsSize.y * scale;
-    float actionMargin = kActionBarMargin * scale;
+    const glm::vec4 rect = titleBarRect();
     {
-        float x = opts.width * _menuScreenCoords.x - barWidth / 2;
-        float y = opts.height * (1.0f - _menuScreenCoords.y) - reticleHeight / 2.0f - barHeight - offsetToReticle - healthBarHeight - scale;
-
-        if (_hasActions) {
-            y -= actionHeight + 2 * actionMargin;
-        }
         glm::mat4 transform(1.0f);
-        transform = glm::translate(transform, glm::vec3(x, y, 0.0f));
-        transform = glm::scale(transform, glm::vec3(barWidth, barHeight, 1.0f));
+        transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
+        transform = glm::scale(transform, glm::vec3(rect.z, rect.w, 1.0f));
 
         _services.graphics.uniforms.setLocals([this, transform](auto &locals) {
             locals.reset();
@@ -628,32 +738,21 @@ void SelectionOverlay::renderTitleBar() {
         _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
     }
     {
-        float x = opts.width * _menuScreenCoords.x;
-        float y = opts.height * (1.0f - _menuScreenCoords.y) - (reticleHeight + barHeight) / 2 - offsetToReticle - healthBarHeight - scale;
-        if (_hasActions) {
-            y -= actionHeight + 2 * actionMargin;
-        }
-        glm::vec3 position(x, y, 0.0f);
-        _font->render(title, position, getColorFromSelectedObject(), TextGravity::CenterCenter, fontScale);
+        glm::vec3 position(rect.x + rect.z / 2.0f, rect.y + rect.w / 2.0f, 0.0f);
+        _font->render(title, position, getColorFromSelectedObject(), TextGravity::CenterCenter, titleFontScale());
     }
 }
 
 void SelectionOverlay::renderHealthBar() {
-    const GraphicsOptions &opts = _game.options().graphics;
-    float scale = layoutScale();
-    float titleScale = scale * kObjectTitleScale;
-    float barWidth = kTitleBarWidth * titleScale;
-    float healthBarHeight = kHealthBarHeight * titleScale;
-    float x = opts.width * _menuScreenCoords.x - barWidth / 2;
-    float y = opts.height * (1.0f - _menuScreenCoords.y) - _reticleHeight * scale / 2.0f - healthBarHeight - kOffsetToReticle * scale;
-    float w = glm::clamp(_selectedObject->currentHitPoints() / static_cast<float>(_selectedObject->maxHitPoints()), 0.0f, 1.0f) * barWidth;
+    const glm::vec4 rect = healthBarRect();
+    // A target without hit points shows an empty bar.
+    const int maxHitPoints = _selectedObject->maxHitPoints();
+    const float fraction = maxHitPoints > 0 ? glm::clamp(_selectedObject->currentHitPoints() / static_cast<float>(maxHitPoints), 0.0f, 1.0f) : 0.0f;
+    const float w = fraction * rect.z;
 
-    if (_hasActions) {
-        y -= (_columnsSize.y + 2 * kActionBarMargin) * scale;
-    }
     glm::mat4 transform(1.0f);
-    transform = glm::translate(transform, glm::vec3(x, y, 0.0f));
-    transform = glm::scale(transform, glm::vec3(w, healthBarHeight, 1.0f));
+    transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
+    transform = glm::scale(transform, glm::vec3(w, rect.w, 1.0f));
 
     _services.graphics.uniforms.setLocals([this, transform](auto &locals) {
         locals.reset();

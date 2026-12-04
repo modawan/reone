@@ -557,8 +557,17 @@ bool Module::handleGamepadButtonUp(const input::GamepadButtonEvent &event) {
     return false;
 }
 
+std::shared_ptr<Object> Module::pickedObject(glm::ivec2 point) const {
+    auto object = _area->getObjectAt(point.x, point.y);
+    if (!object || !object->get().isSelectable()) {
+        return nullptr;
+    }
+    return _game.getObjectById(object->get().id());
+}
+
+// Game::handleMouseMotion notes every move for the next hover
+// (notePointerMove).
 bool Module::handleMouseMotion(const input::MouseMotionEvent &event) {
-    _hoverPoint = glm::ivec2(event.x, event.y);
     return true;
 }
 
@@ -584,15 +593,20 @@ void Module::updateHover() {
     }
     CursorType cursor = CursorType::Default;
 
-    // While the mouse turns the camera, the pointer is on a HUD control or a
-    // conversation is under way, nothing in the world is under the pointer.
+    // While the mouse turns the camera, the pointer is on a HUD control or
+    // the target menu's columns, or a conversation is under way, nothing in
+    // the world is under the pointer. On the target menu's name or health bar
+    // the pointer is on the menu's target.
     const Camera *camera = _game.getActiveCamera();
+    const TargetMenuPart menuPart = _game.targetMenuPartAt(point.x, point.y);
     const bool worldHidden = (camera && camera->isMouseLookMode()) || _game.isPointerOnHUD(point.x, point.y) ||
-                             _game.isDialogUnderWay();
-    auto object = worldHidden ? std::nullopt : _area->getObjectAt(point.x, point.y);
-    if (object && object->get().isSelectable()) {
-        Object &picked = object->get();
-        auto objectPtr = _game.getObjectById(picked.id());
+                             menuPart == TargetMenuPart::Actions || _game.isDialogUnderWay();
+    std::shared_ptr<Object> objectPtr;
+    if (!worldHidden) {
+        objectPtr = menuPart == TargetMenuPart::Target ? _area->selectedObject() : pickedObject(point);
+    }
+    if (objectPtr) {
+        Object &picked = *objectPtr;
         _area->hilightObject(objectPtr);
 
         bool hostile = picked.type() == ObjectType::Creature && !picked.isDead()
@@ -612,11 +626,19 @@ bool Module::handleMouseButtonDown(const input::MouseButtonEvent &event) {
     if (event.button != input::MouseButton::Left || _game.isDialogUnderWay()) {
         return false;
     }
-    auto object = _area->getObjectAt(event.x, event.y);
-    if (!object || !object->get().isSelectable()) {
-        return false;
+    // A press on the target menu's columns gives no order in the world; one
+    // on its name or health bar is a press on its target.
+    std::shared_ptr<Object> objectPtr;
+    switch (_game.targetMenuPartAt(event.x, event.y)) {
+    case TargetMenuPart::Actions:
+        return true;
+    case TargetMenuPart::Target:
+        objectPtr = _area->selectedObject();
+        break;
+    default:
+        objectPtr = pickedObject({event.x, event.y});
+        break;
     }
-    auto objectPtr = _game.getObjectById(object->get().id());
     if (!objectPtr) {
         return false;
     }
