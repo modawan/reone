@@ -264,8 +264,8 @@ void SaveLoad::addCharacterArrows() {
         return control.TAG == "BTN_UP";
     });
     if (up == layout.CONTROLS.end()) {
-        // Custom map layouts may omit the optional note arrows. Keep the save
-        // browser usable without synthesizing its character-arrow pair.
+        // Without character arrows, list every character's saves.
+        _characterFilterAvailable = false;
         return;
     }
     // The arrows are the map's, which step through its notes, turned to
@@ -302,6 +302,10 @@ void SaveLoad::refresh() {
 // otherwise on the character of the first save.
 void SaveLoad::refreshCharacters() {
     _characters.clear();
+    if (!_characterFilterAvailable) {
+        _character.reset();
+        return;
+    }
     for (const auto &save : _saves) {
         const auto &name = save.metadata.pcName;
         if (!name.empty() && std::find(_characters.begin(), _characters.end(), name) == _characters.end()) {

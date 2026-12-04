@@ -84,6 +84,7 @@ class Trigger;
 struct SerializedIdentityContext;
 struct SaveOrchestrationSeams;
 struct SaveResult;
+struct SavedGame;
 
 class MockCameraStyles : public ICameraStyles, boost::noncopyable {
 public:
@@ -492,6 +493,7 @@ public:
     static void setTransitionInProgress(Game &game, bool inProgress);
     static void setSaveInProgress(Game &game, bool inProgress);
     static void addSaveLoadCharacterArrows(SaveLoad &saveLoad, std::shared_ptr<gui::IGUI> gui);
+    static std::vector<uint32_t> listedSaveLoadSlots(SaveLoad &saveLoad, std::vector<SavedGame> saves);
     static void setSaveLoadPendingRequest(SaveLoad &saveLoad, uint64_t requestId);
     static bool consumeSaveLoadResult(
         SaveLoad &saveLoad, const std::optional<SaveResult> &result);
