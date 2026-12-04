@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <random>
+
 #include "reone/resource/format/erfwriter.h"
 #include "reone/resource/format/rimwriter.h"
 #include "reone/system/stream/fileoutput.h"
@@ -144,9 +146,13 @@ struct TmpDir {
     std::filesystem::path path;
 
     explicit TmpDir(const std::string &name) {
-        path = std::filesystem::temp_directory_path() / name;
-        std::filesystem::remove_all(path);
-        std::filesystem::create_directories(path);
+        // Different fixtures and concurrent test processes must never erase
+        // each other's save files. Claim a fresh directory atomically.
+        std::random_device random;
+        const auto parent = std::filesystem::temp_directory_path();
+        do {
+            path = parent / (name + "-" + std::to_string(random()) + "-" + std::to_string(random()));
+        } while (!std::filesystem::create_directory(path));
     }
 
     ~TmpDir() {
