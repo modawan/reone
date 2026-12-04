@@ -38,14 +38,14 @@ TEST(LogNames, should_name_each_tier_after_its_base_channel) {
 }
 
 TEST(LogNames, should_find_each_severity_by_its_own_name) {
-    for (auto severity : {LogSeverity::Debug, LogSeverity::Info, LogSeverity::Warn, LogSeverity::Error,
-                          LogSeverity::None}) {
+    for (auto severity : {LogSeverity::Trace, LogSeverity::Debug, LogSeverity::Info, LogSeverity::Warn,
+                          LogSeverity::Error, LogSeverity::None}) {
         EXPECT_EQ(severity, logSeverityFromName(logSeverityName(severity)));
     }
 }
 
 TEST(LogNames, should_label_severities_for_log_lines) {
-    EXPECT_STREQ("DEBUG", logSeverityLabel(LogSeverity::Debug));
+    EXPECT_STREQ("TRACE", logSeverityLabel(LogSeverity::Trace));
     EXPECT_STREQ("WARN", logSeverityLabel(LogSeverity::Warn));
 }
 

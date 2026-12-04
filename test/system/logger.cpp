@@ -36,6 +36,13 @@ TEST(Logger, should_drop_debug_and_info_on_a_disabled_channel) {
     EXPECT_TRUE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Global, LogSeverity::Debug));
 }
 
+TEST(Logger, should_write_trace_only_when_the_minimum_allows_it) {
+    auto channels = std::set<LogChannel> {LogChannel::Script};
+
+    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Script, LogSeverity::Trace));
+    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Trace, channels, LogChannel::Script, LogSeverity::Trace));
+}
+
 TEST(Logger, should_drop_anything_below_the_minimum_severity) {
     auto channels = std::set<LogChannel> {LogChannel::Graphics};
 

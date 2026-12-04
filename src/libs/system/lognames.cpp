@@ -49,6 +49,7 @@ struct SeverityName {
 };
 
 constexpr SeverityName kSeverityNames[] {
+    {LogSeverity::Trace, "trace", "TRACE"},
     {LogSeverity::Debug, "debug", "DEBUG"},
     {LogSeverity::Info, "info", "INFO"},
     {LogSeverity::Warn, "warn", "WARN"},

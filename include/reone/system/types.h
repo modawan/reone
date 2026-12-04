@@ -25,7 +25,9 @@ enum class SeekOrigin {
     End
 };
 
+// Debug stays 0, so a severity stored as a number keeps its meaning.
 enum class LogSeverity {
+    Trace = -1,
     Debug,
     Info,
     Warn,
