@@ -16,31 +16,12 @@
  */
 
 #include "reone/system/logger.h"
+#include "reone/system/lognames.h"
 #include "reone/system/threadutil.h"
 
 #include <SDL3/SDL_time.h>
 
 namespace reone {
-
-static const std::unordered_map<LogSeverity, std::string> kSeverityToName {
-    {LogSeverity::Error, "ERROR"},
-    {LogSeverity::Warn, "WARN"},
-    {LogSeverity::Info, "INFO"},
-    {LogSeverity::Debug, "DEBUG"}};
-
-static const std::unordered_map<LogChannel, std::string> kChannelToName {
-    {LogChannel::Global, "global"},
-    {LogChannel::Resources, "resources"},
-    {LogChannel::Resources2, "resources"},
-    {LogChannel::Graphics, "graphics"},
-    {LogChannel::Audio, "audio"},
-    {LogChannel::GUI, "gui"},
-    {LogChannel::Perception, "perception"},
-    {LogChannel::Conversation, "conversation"},
-    {LogChannel::Combat, "combat"},
-    {LogChannel::Script, "script"},
-    {LogChannel::Script2, "script"},
-    {LogChannel::Script3, "script"}};
 
 static constexpr int kBufferSize = 512;
 
@@ -99,9 +80,9 @@ void Logger::append(std::string message,
     // never out of the order they were placed in.
     auto formatted = str(boost::format("%1%.%2$03d %3$5s [%4%][%5%] %6%\n") %
                          (timeMs / 1000) % (timeMs % 1000) %
-                         kSeverityToName.at(severity) %
+                         logSeverityLabel(severity) %
                          threadName() %
-                         kChannelToName.at(channel) %
+                         logChannelName(channel) %
                          message);
     std::lock_guard<std::mutex> lock {_mutex};
     _buffer.write(&formatted[0], formatted.length());
