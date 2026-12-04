@@ -40,8 +40,9 @@ void PresentationPointer::setPressed(bool pressed) {
 void PresentationPointer::render(const graphics::GraphicsOptions &options, bool hidden) {
     if (!_cursor || hidden)
         return;
-    static constexpr float kCursorSizeScale = 0.5f;
-    float scale = std::min(options.width / 800.0f, options.height / 600.0f) * options.guiScale * kCursorSizeScale;
+    // The pointer grows with the screen and the GUI scale as the HUD does,
+    // times its own scale.
+    float scale = std::min(options.width / 800.0f, options.height / 600.0f) * options.guiScale * options.cursorScale;
     _cursor->render(scale);
 }
 

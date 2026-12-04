@@ -88,6 +88,12 @@ struct GraphicsOptions {
     float guiDialogTextScale {0.6f};
     float guiBorderScale {1.0f};
     float guiListScale {0.5f};
+    /**
+     * The pointer's size: at 1 it is its image's size on an 800x600 screen,
+     * growing with the screen and the GUI scale as the HUD does; by default
+     * half that. Above zero and at most 8.
+     */
+    float cursorScale {0.5f};
 };
 
 } // namespace graphics
