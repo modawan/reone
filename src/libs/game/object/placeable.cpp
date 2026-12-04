@@ -264,7 +264,9 @@ void Placeable::deserializeAll(
         {},
         placedTemplate);
 
-    // FIXME: deserialize EffectList, ActionList
+    // EffectList and ActionList were read with the rest of the runtime state
+    // (deserializeRuntimeState, above); they are published once the module's
+    // objects can be bound.
 }
 
 void Placeable::loadAppearance() {
