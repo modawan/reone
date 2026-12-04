@@ -113,10 +113,14 @@ private:
 
     SaveLoadMode _mode {SaveLoadMode::Save};
     std::vector<SavedGame> _saves;
-    /** The characters the saves name, in list order; the list shows one character's saves at a time. */
+    /**
+     * The characters the saves name, in list order; the list shows one
+     * character's saves at a time. Empty without the character arrows.
+     */
     std::vector<std::string> _characters;
     /** The character whose saves the list shows; none until the list is first built. */
     std::optional<std::string> _character;
+    /** Whether the list keeps to one character's saves: not when the map layout has no BTN_UP for the arrows. */
     bool _characterFilterAvailable {true};
     struct ArchivedCharacter {
         std::filesystem::file_time_type written;
@@ -175,15 +179,24 @@ private:
     void refreshSavedGames(int row = 0);
     /** Fills the list with the shown character's saves, selecting as refreshSavedGames() does. */
     void listSavedGames(int row);
-    /** KotOR has no character selector, so borrow map-layout note arrows for
-     * either side of the title. Without BTN_UP, omit the arrows and show all characters. */
+    /**
+     * KotOR's layout has no control to change the character: arrows are
+     * added either side of the title, made from the map layout's BTN_UP.
+     * A map layout without it adds none, and the list shows every save.
+     */
     void addCharacterArrows();
     void refreshSelection();
-    /** Names the characters afresh, keeping the shown one while saves or the party still name it. */
+    /**
+     * Names the characters afresh, keeping the shown one while saves or the
+     * party still name it. Without the character arrows it names none.
+     */
     void refreshCharacters();
     /** The list moves \p step characters on, wrapping at either end. */
     void showNextCharacter(int step);
-    /** Whether the list shows the save: it names the shown character, or no character at all. */
+    /**
+     * Whether the list shows the save: it names the shown character, or no
+     * character at all. With no character shown, every save is listed.
+     */
     bool isListed(const SavedGame &save) const;
     /** The game of the row tagged \p tag is chosen and shown, as a click on the row does. */
     void chooseGame(const std::string &tag);

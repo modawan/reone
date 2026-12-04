@@ -299,7 +299,8 @@ void SaveLoad::refresh() {
 
 // The saves name their characters. The list opens on the party's character
 // when a game is in progress, whether or not a save names it yet, and
-// otherwise on the character of the first save.
+// otherwise on the character of the first save. Without the character
+// arrows it opens on none, listing every save.
 void SaveLoad::refreshCharacters() {
     _characters.clear();
     if (!_characterFilterAvailable) {
