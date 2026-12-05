@@ -92,6 +92,9 @@ public:
         }
         return it->second;
     }
+
+    /** The shader features (UniformsFeatureFlags) the material is drawn with. */
+    int featureMask() const;
 };
 
 } // namespace graphics
