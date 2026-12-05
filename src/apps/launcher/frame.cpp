@@ -18,6 +18,8 @@
 #include "frame.h"
 
 #include "reone/graphics/types.h"
+#include "reone/system/lognames.h"
+#include "reone/system/logspec.h"
 
 using namespace boost::program_options;
 
@@ -49,6 +51,17 @@ static std::vector<std::filesystem::path> steamWorkshopItems(const std::filesyst
         result.push_back(std::move(item.second));
     }
     return result;
+}
+
+// A log level as the launcher's lists show it, such as "Debug".
+static wxString levelLabel(LogSeverity severity) {
+    return wxString(logSeverityName(severity)).Capitalize();
+}
+
+// Where a log level sits in the launcher's lists, which follow logSeverities.
+static int levelIndex(LogSeverity severity) {
+    auto severities = logSeverities();
+    return static_cast<int>(std::find(severities.begin(), severities.end(), severity) - severities.begin());
 }
 
 LauncherFrame::LauncherFrame() :
@@ -327,49 +340,17 @@ LauncherFrame::LauncherFrame() :
     // Logging
 
     wxArrayString logSeverityChoices;
-    logSeverityChoices.Add("Debug");
-    logSeverityChoices.Add("Info");
-    logSeverityChoices.Add("Warning");
-    logSeverityChoices.Add("Error");
-    logSeverityChoices.Add("None");
+    for (auto severity : logSeverities()) {
+        logSeverityChoices.Add(levelLabel(severity));
+    }
 
-    auto labelLogSeverity = new wxStaticText(this, wxID_ANY, "Minimum Severity", wxDefaultPosition, wxDefaultSize);
+    auto labelLogSeverity = new wxStaticText(this, wxID_ANY, "Level", wxDefaultPosition, wxDefaultSize);
     _choiceLogSeverity = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, logSeverityChoices);
-    _choiceLogSeverity->SetSelection(_config.logsev);
-
-    wxArrayString logChannelChoices;
-    logChannelChoices.Add("Resources");
-    logChannelChoices.Add("Resources (verbose)");
-    logChannelChoices.Add("Graphics");
-    logChannelChoices.Add("Audio");
-    logChannelChoices.Add("GUI");
-    logChannelChoices.Add("Perception");
-    logChannelChoices.Add("Conversation");
-    logChannelChoices.Add("Combat");
-    logChannelChoices.Add("Script");
-    logChannelChoices.Add("Script (verbose)");
-    logChannelChoices.Add("Script (very verbose)");
-
-    auto labelLogChannels = new wxStaticText(this, wxID_ANY, "Channels", wxDefaultPosition, wxDefaultSize);
-
-    _checkListBoxLogChannels = new wxCheckListBox(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, logChannelChoices);
-    _checkListBoxLogChannels->Check(0, _config.logch & static_cast<int>(LogChannel::Resources));
-    _checkListBoxLogChannels->Check(1, _config.logch & static_cast<int>(LogChannel::Resources2));
-    _checkListBoxLogChannels->Check(2, _config.logch & static_cast<int>(LogChannel::Graphics));
-    _checkListBoxLogChannels->Check(3, _config.logch & static_cast<int>(LogChannel::Audio));
-    _checkListBoxLogChannels->Check(4, _config.logch & static_cast<int>(LogChannel::GUI));
-    _checkListBoxLogChannels->Check(5, _config.logch & static_cast<int>(LogChannel::Perception));
-    _checkListBoxLogChannels->Check(6, _config.logch & static_cast<int>(LogChannel::Conversation));
-    _checkListBoxLogChannels->Check(7, _config.logch & static_cast<int>(LogChannel::Combat));
-    _checkListBoxLogChannels->Check(8, _config.logch & static_cast<int>(LogChannel::Script));
-    _checkListBoxLogChannels->Check(9, _config.logch & static_cast<int>(LogChannel::Script2));
-    _checkListBoxLogChannels->Check(10, _config.logch & static_cast<int>(LogChannel::Script3));
+    _choiceLogSeverity->SetSelection(levelIndex(parseLogSpec(_config.logsev).spec.defaultSeverity));
 
     auto loggingSizer = new wxStaticBoxSizer(wxVERTICAL, this, "Logging");
     loggingSizer->Add(labelLogSeverity, wxSizerFlags(0).Expand());
     loggingSizer->Add(_choiceLogSeverity, wxSizerFlags(0).Expand());
-    loggingSizer->Add(labelLogChannels, wxSizerFlags(0).Expand());
-    loggingSizer->Add(_checkListBoxLogChannels, wxSizerFlags(0).Expand());
 
     // END Logging
 
@@ -422,8 +403,7 @@ void LauncherFrame::LoadConfiguration() {
         ("voicevol", value<int>()->default_value(_config.voicevol))       //
         ("soundvol", value<int>()->default_value(_config.soundvol))       //
         ("movievol", value<int>()->default_value(_config.movievol))       //
-        ("logsev", value<int>()->default_value(_config.logsev))           //
-        ("logch", value<int>()->default_value(_config.logch));
+        ("logsev", value<std::string>()->default_value(_config.logsev));
 
     variables_map vars;
     if (!std::filesystem::exists(kConfigFilename)) {
@@ -460,8 +440,7 @@ void LauncherFrame::LoadConfiguration() {
     _config.voicevol = vars["voicevol"].as<int>();
     _config.soundvol = vars["soundvol"].as<int>();
     _config.movievol = vars["movievol"].as<int>();
-    _config.logsev = vars["logsev"].as<int>();
-    _config.logch = vars["logch"].as<int>();
+    _config.logsev = vars["logsev"].as<std::string>();
 }
 
 void LauncherFrame::OnLaunch(wxCommandEvent &event) {
@@ -505,46 +484,12 @@ void LauncherFrame::SaveConfiguration() {
         "soundvol=",
         "movievol=",
         "logsev=",
+        // Older configurations have a logch line, dropped on save.
         "logch="};
 
     std::string resolution(_choiceResolution->GetStringSelection());
     std::vector<std::string> tokens;
     boost::split(tokens, resolution, boost::is_any_of("x"), boost::token_compress_on);
-
-    int logch = static_cast<int>(LogChannel::Global);
-    if (_checkListBoxLogChannels->IsChecked(0)) {
-        logch |= static_cast<int>(LogChannel::Resources);
-    }
-    if (_checkListBoxLogChannels->IsChecked(1)) {
-        logch |= static_cast<int>(LogChannel::Resources2);
-    }
-    if (_checkListBoxLogChannels->IsChecked(2)) {
-        logch |= static_cast<int>(LogChannel::Graphics);
-    }
-    if (_checkListBoxLogChannels->IsChecked(3)) {
-        logch |= static_cast<int>(LogChannel::Audio);
-    }
-    if (_checkListBoxLogChannels->IsChecked(4)) {
-        logch |= static_cast<int>(LogChannel::GUI);
-    }
-    if (_checkListBoxLogChannels->IsChecked(5)) {
-        logch |= static_cast<int>(LogChannel::Perception);
-    }
-    if (_checkListBoxLogChannels->IsChecked(6)) {
-        logch |= static_cast<int>(LogChannel::Conversation);
-    }
-    if (_checkListBoxLogChannels->IsChecked(7)) {
-        logch |= static_cast<int>(LogChannel::Combat);
-    }
-    if (_checkListBoxLogChannels->IsChecked(8)) {
-        logch |= static_cast<int>(LogChannel::Script);
-    }
-    if (_checkListBoxLogChannels->IsChecked(9)) {
-        logch |= static_cast<int>(LogChannel::Script2);
-    }
-    if (_checkListBoxLogChannels->IsChecked(10)) {
-        logch |= static_cast<int>(LogChannel::Script3);
-    }
 
     int winScaleSel = _choiceWinScale->GetSelection();
     auto winScaleSelStr = _choiceWinScale->GetString(winScaleSel).Mid(0, 3);
@@ -581,8 +526,10 @@ void LauncherFrame::SaveConfiguration() {
     _config.voicevol = _sliderVolumeVoice->GetValue();
     _config.soundvol = _sliderVolumeSound->GetValue();
     _config.movievol = _sliderVolumeMovie->GetValue();
-    _config.logsev = _choiceLogSeverity->GetSelection();
-    _config.logch = logch;
+    // Channel levels already in the configuration are kept.
+    auto logSpec = parseLogSpec(_config.logsev).spec;
+    logSpec.defaultSeverity = logSeverities().at(static_cast<size_t>(_choiceLogSeverity->GetSelection()));
+    _config.logsev = formatLogSpec(logSpec);
 
     std::vector<std::string> lines;
 
@@ -629,7 +576,6 @@ void LauncherFrame::SaveConfiguration() {
     config << "soundvol=" << _config.soundvol << std::endl;
     config << "movievol=" << _config.movievol << std::endl;
     config << "logsev=" << _config.logsev << std::endl;
-    config << "logch=" << _config.logch << std::endl;
     for (auto &line : lines) {
         config << line << std::endl;
     }

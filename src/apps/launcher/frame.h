@@ -65,8 +65,7 @@ private:
         int voicevol {85};
         int soundvol {85};
         int movievol {85};
-        int logsev {static_cast<int>(LogSeverity::Info)};
-        int logch {static_cast<int>(LogChannel::Global)};
+        std::string logsev {"info"};
     } _config;
 
     wxTextCtrl *_textCtrlGameDir;
@@ -94,7 +93,6 @@ private:
     wxSlider *_sliderVolumeSound;
     wxSlider *_sliderVolumeMovie;
     wxChoice *_choiceLogSeverity;
-    wxCheckListBox *_checkListBoxLogChannels;
 
     void OnLaunch(wxCommandEvent &event);
     void OnSaveConfig(wxCommandEvent &event);
