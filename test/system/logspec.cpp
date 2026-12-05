@@ -156,3 +156,23 @@ TEST(LogSpec, should_skip_a_level_used_as_a_channel_and_a_channel_used_as_a_leve
     EXPECT_EQ("'debug' in 'debug=trace' is not a log channel", parsed.warnings[0]);
     EXPECT_EQ("'global' in 'script=global' is not a log level; levels are trace, debug, info, warn, error, off", parsed.warnings[1]);
 }
+
+TEST(LogSpec, should_format_the_default_alone) {
+    EXPECT_EQ("info", formatLogSpec(LogSpec {}));
+}
+
+TEST(LogSpec, should_format_the_default_and_each_channels_level) {
+    auto spec = LogSpec {LogSeverity::Warn, {{LogChannel::Script, LogSeverity::Trace}, {LogChannel::Resources, LogSeverity::None}}};
+
+    EXPECT_EQ("warn,resources=off,script=trace", formatLogSpec(spec));
+}
+
+TEST(LogSpec, should_read_back_what_it_formats) {
+    auto spec = LogSpec {LogSeverity::Debug, {{LogChannel::Graphics, LogSeverity::Error}, {LogChannel::Script, LogSeverity::Trace}}};
+
+    auto parsed = parseLogSpec(formatLogSpec(spec));
+
+    EXPECT_EQ(spec.defaultSeverity, parsed.spec.defaultSeverity);
+    EXPECT_EQ(spec.channelSeverities, parsed.spec.channelSeverities);
+    EXPECT_TRUE(parsed.warnings.empty());
+}
