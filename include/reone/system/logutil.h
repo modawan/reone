@@ -54,6 +54,14 @@ inline void debug(const std::string &message, LogChannel channel = LogChannel::G
     debug(message.c_str(), channel);
 }
 
+inline void trace(const char *message, LogChannel channel = LogChannel::Global) {
+    Logger::instance.append(message, channel, LogSeverity::Trace);
+}
+
+inline void trace(const std::string &message, LogChannel channel = LogChannel::Global) {
+    trace(message.c_str(), channel);
+}
+
 // The format overloads build their message only when the line will be written.
 // Their arguments are still evaluated, so anything costly to compute needs its
 // own Logger::instance.isEnabled check.
@@ -76,6 +84,11 @@ void info(LogChannel channel, const char *format, const Args &...args) {
 template <typename... Args>
 void debug(LogChannel channel, const char *format, const Args &...args) {
     Logger::instance.appendFormatted(channel, LogSeverity::Debug, format, args...);
+}
+
+template <typename... Args>
+void trace(LogChannel channel, const char *format, const Args &...args) {
+    Logger::instance.appendFormatted(channel, LogSeverity::Trace, format, args...);
 }
 
 } // namespace reone
