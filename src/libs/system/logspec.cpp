@@ -23,18 +23,9 @@ namespace reone {
 
 namespace {
 
-// Lowest first, the order a warning lists the levels in.
-constexpr LogSeverity kSeverities[] {
-    LogSeverity::Trace,
-    LogSeverity::Debug,
-    LogSeverity::Info,
-    LogSeverity::Warn,
-    LogSeverity::Error,
-    LogSeverity::None};
-
 std::string levelNames() {
     std::string names;
-    for (auto severity : kSeverities) {
+    for (auto severity : logSeverities()) {
         if (!names.empty()) {
             names += ", ";
         }

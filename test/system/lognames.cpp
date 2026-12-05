@@ -58,3 +58,20 @@ TEST(LogNames, should_not_find_an_unknown_name) {
     EXPECT_EQ(std::nullopt, logChannelFromName("nothing-by-this-name"));
     EXPECT_EQ(std::nullopt, logSeverityFromName("nothing-by-this-name"));
 }
+
+TEST(LogNames, should_list_every_channel) {
+    auto channels = logChannels();
+
+    for (auto channel : {LogChannel::Global, LogChannel::Resources, LogChannel::Graphics, LogChannel::Audio,
+                         LogChannel::GUI, LogChannel::Perception, LogChannel::Conversation, LogChannel::Combat,
+                         LogChannel::Script}) {
+        EXPECT_NE(channels.end(), std::find(channels.begin(), channels.end(), channel));
+    }
+}
+
+TEST(LogNames, should_list_severities_lowest_first) {
+    auto expected = std::vector<LogSeverity> {LogSeverity::Trace, LogSeverity::Debug, LogSeverity::Info,
+                                              LogSeverity::Warn, LogSeverity::Error, LogSeverity::None};
+
+    EXPECT_EQ(expected, logSeverities());
+}
