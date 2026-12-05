@@ -18,6 +18,7 @@
 #pragma once
 
 #include "checkutil.h"
+#include "logspec.h"
 #include "types.h"
 
 namespace reone {
@@ -31,9 +32,19 @@ public:
     }
 
     /**
+     * Writes each channel's lines from the spec's default severity up, or from
+     * the channel's own where the spec gives it one. A file, when given, is
+     * emptied and then appended to; without one, lines go to std::clog.
+     * Throws ValidationException when the logger is already initialized.
+     */
+    void init(const LogSpec &spec, std::optional<std::string> filename);
+
+    /** Writes to the given stream rather than a file or the console. */
+    void init(const LogSpec &spec, std::unique_ptr<std::ostream> stream);
+
+    /**
      * Writes warnings and errors from minSeverity up on any channel, and
      * trace, debug and info on the enabled channels from minSeverity up.
-     * setChannelSeverity gives a channel a severity of its own.
      */
     void init(LogSeverity minSeverity,
               const std::set<LogChannel> &enabledChannels,
@@ -46,9 +57,8 @@ public:
 
     /**
      * Writes a channel's lines from the given severity up, warnings and errors
-     * included, and enables the channel if it wasn't. Call it after init and
-     * before other threads log, since the filter reads the severities without
-     * a lock.
+     * included, whatever the default. Call it after init and before other
+     * threads log, since the filter reads the severities without a lock.
      */
     void setChannelSeverity(LogChannel channel, LogSeverity severity) {
         _channelSeverities.insert_or_assign(channel, severity);
@@ -83,23 +93,19 @@ public:
 
     /** Whether a message of this channel and severity would be written. */
     bool isEnabled(LogChannel channel, LogSeverity severity) const {
-        return _inited && passesFilter(_minSeverity, _channelSeverities, channel, severity);
+        return _inited && passesFilter(_defaultSeverity, _channelSeverities, channel, severity);
     }
 
     /**
-     * Whether a message clears its channel's own severity. That decides
-     * everything on an enabled channel, warnings and errors included. Any
-     * other channel writes only warnings and errors, from minSeverity up.
+     * Whether a message clears its channel's own severity, or the default for
+     * a channel without one.
      */
-    static bool passesFilter(LogSeverity minSeverity,
+    static bool passesFilter(LogSeverity defaultSeverity,
                              const std::map<LogChannel, LogSeverity> &channelSeverities,
                              LogChannel channel,
                              LogSeverity severity) {
         auto it = channelSeverities.find(channel);
-        if (it != channelSeverities.end()) {
-            return severity >= it->second;
-        }
-        return severity >= LogSeverity::Warn && severity >= minSeverity;
+        return severity >= (it != channelSeverities.end() ? it->second : defaultSeverity);
     }
 
     /** Whether messages are written yet; before init they are dropped. */
@@ -112,7 +118,7 @@ public:
     int64_t initTimeNs() const { return _initTimeNs; }
 
 private:
-    LogSeverity _minSeverity {LogSeverity::Warn};
+    LogSeverity _defaultSeverity {LogSeverity::Warn};
     std::map<LogChannel, LogSeverity> _channelSeverities;
     std::unique_ptr<std::ostream> _stream;
     std::optional<std::string> _filename;

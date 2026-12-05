@@ -35,6 +35,7 @@ set(SYSTEM_HEADERS
     ${SYSTEM_INCLUDE_DIR}/hexutil.h
     ${SYSTEM_INCLUDE_DIR}/logger.h
     ${SYSTEM_INCLUDE_DIR}/lognames.h
+    ${SYSTEM_INCLUDE_DIR}/logspec.h
     ${SYSTEM_INCLUDE_DIR}/logutil.h
     ${SYSTEM_INCLUDE_DIR}/randomutil.h
     ${SYSTEM_INCLUDE_DIR}/smallset.h

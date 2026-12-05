@@ -21,19 +21,12 @@
 
 using namespace reone;
 
-TEST(Logger, should_write_warnings_and_errors_on_a_disabled_channel) {
+TEST(Logger, should_write_a_channel_without_its_own_severity_from_the_default) {
     auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Global, LogSeverity::Debug}};
 
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Graphics, LogSeverity::Warn));
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Graphics, LogSeverity::Error));
-}
-
-TEST(Logger, should_drop_debug_and_info_on_a_disabled_channel) {
-    auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Global, LogSeverity::Debug}};
-
-    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Graphics, LogSeverity::Debug));
-    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Graphics, LogSeverity::Info));
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Global, LogSeverity::Debug));
+    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Warn, channels, LogChannel::Graphics, LogSeverity::Warn));
+    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Warn, channels, LogChannel::Graphics, LogSeverity::Info));
+    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Warn, channels, LogChannel::Global, LogSeverity::Debug));
 }
 
 TEST(Logger, should_write_trace_only_when_its_channel_allows_it) {
@@ -44,23 +37,22 @@ TEST(Logger, should_write_trace_only_when_its_channel_allows_it) {
     EXPECT_TRUE(Logger::passesFilter(LogSeverity::Debug, withTrace, LogChannel::Script, LogSeverity::Trace));
 }
 
-TEST(Logger, should_write_trace_on_a_channel_set_below_the_minimum) {
-    auto channels = std::map<LogChannel, LogSeverity> {
-        {LogChannel::Global, LogSeverity::Info},
-        {LogChannel::Script, LogSeverity::Trace}};
+TEST(Logger, should_write_a_channel_set_below_the_default_from_its_own_severity) {
+    auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Script, LogSeverity::Trace}};
 
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Info, channels, LogChannel::Script, LogSeverity::Trace));
-    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Info, channels, LogChannel::Global, LogSeverity::Debug));
+    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Script, LogSeverity::Trace));
+    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Script, LogSeverity::Warn));
+    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Graphics, LogSeverity::Warn));
 }
 
-TEST(Logger, should_drop_info_on_a_channel_set_above_the_minimum) {
+TEST(Logger, should_drop_info_on_a_channel_set_above_the_default) {
     auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Resources, LogSeverity::Warn}};
 
     EXPECT_FALSE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Resources, LogSeverity::Info));
     EXPECT_TRUE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Resources, LogSeverity::Warn));
 }
 
-TEST(Logger, should_drop_warnings_on_a_channel_set_above_the_minimum) {
+TEST(Logger, should_drop_warnings_on_a_channel_set_above_the_default) {
     auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Resources, LogSeverity::Error}};
 
     EXPECT_FALSE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Resources, LogSeverity::Warn));
@@ -73,15 +65,8 @@ TEST(Logger, should_drop_errors_on_a_channel_set_to_none) {
     EXPECT_FALSE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Resources, LogSeverity::Error));
 }
 
-TEST(Logger, should_write_warnings_on_a_channel_set_below_the_minimum) {
-    auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Script, LogSeverity::Trace}};
-
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Script, LogSeverity::Warn));
-    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Graphics, LogSeverity::Warn));
-}
-
-TEST(Logger, should_drop_anything_below_the_minimum_severity) {
-    auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Graphics, LogSeverity::Error}};
+TEST(Logger, should_drop_anything_below_the_default) {
+    auto channels = std::map<LogChannel, LogSeverity> {};
 
     EXPECT_FALSE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Graphics, LogSeverity::Warn));
     EXPECT_TRUE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Graphics, LogSeverity::Error));
@@ -223,6 +208,48 @@ TEST(Logger, should_write_lines_from_the_severity_set_for_a_channel) {
 
     EXPECT_TRUE(contains(output, "script trace"));
     EXPECT_FALSE(contains(output, "global debug"));
+}
+
+TEST(Logger, should_write_each_channel_from_the_specs_default_or_its_own_severity) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Debug, {{LogChannel::Script, LogSeverity::Warn}}},
+                std::make_unique<std::ostream>(&output));
+
+    logger.append("graphics debug", LogChannel::Graphics, LogSeverity::Debug);
+    logger.append("script info", LogChannel::Script, LogSeverity::Info);
+    logger.flush();
+
+    EXPECT_TRUE(contains(output, "graphics debug"));
+    EXPECT_FALSE(contains(output, "script info"));
+}
+
+TEST(Logger, should_write_only_warnings_and_errors_outside_the_enabled_channels) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+
+    logger.append("graphics debug", LogChannel::Graphics, LogSeverity::Debug);
+    logger.append("graphics warning", LogChannel::Graphics, LogSeverity::Warn);
+    logger.append("graphics error", LogChannel::Graphics, LogSeverity::Error);
+    logger.flush();
+
+    EXPECT_FALSE(contains(output, "graphics debug"));
+    EXPECT_TRUE(contains(output, "graphics warning"));
+    EXPECT_TRUE(contains(output, "graphics error"));
+}
+
+TEST(Logger, should_drop_warnings_outside_the_enabled_channels_below_the_minimum) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSeverity::Error, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+
+    logger.append("graphics warning", LogChannel::Graphics, LogSeverity::Warn);
+    logger.append("graphics error", LogChannel::Graphics, LogSeverity::Error);
+    logger.flush();
+
+    EXPECT_FALSE(contains(output, "graphics warning"));
+    EXPECT_TRUE(contains(output, "graphics error"));
 }
 
 static void appendFromAnotherThread(Logger &logger, const std::string &message) {
