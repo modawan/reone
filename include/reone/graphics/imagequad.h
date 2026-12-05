@@ -32,8 +32,10 @@ class Texture;
 /**
  * Draws \p texture over the unit quad that \p transform places, with
  * \p program, tinted by \p color and mapped by \p uv, in the blending its
- * TXI asks for, punching through included. A texture of frames shows frame
- * \p frame, with the program for frames.
+ * TXI asks for, punching through included. With \p premultiplied, the
+ * texture's colours are already multiplied by their alpha and are drawn
+ * as such, and \p color must be premultiplied too. A texture of frames
+ * shows frame \p frame, with the program for frames.
  */
 void drawImageQuad(IContext &context,
                    IUniforms &uniforms,
@@ -45,7 +47,8 @@ void drawImageQuad(IContext &context,
                    const glm::vec4 &color,
                    const char *program,
                    const glm::mat3x4 &uv = glm::mat3x4(1.0f),
-                   int frame = 0);
+                   int frame = 0,
+                   bool premultiplied = false);
 
 /** A quad of an image, at \p position, \p size across, mapped by \p uv. */
 struct ImageQuad {

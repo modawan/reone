@@ -41,7 +41,8 @@ void drawImageQuad(IContext &context,
                    const glm::vec4 &color,
                    const char *program,
                    const glm::mat3x4 &uv,
-                   int frame) {
+                   int frame,
+                   bool premultiplied) {
     uniforms.setLocals([&](auto &locals) {
         locals.reset();
         locals.model = transform;
@@ -58,7 +59,7 @@ void drawImageQuad(IContext &context,
         context.useProgram(shaderRegistry.get(program));
         context.bindTexture(texture, TextureUnits::mainTex);
     }
-    context.withBlendMode(texture.imageBlendMode(), [&]() {
+    context.withBlendMode(premultiplied ? BlendMode::Premultiplied : texture.imageBlendMode(), [&]() {
         meshRegistry.get(MeshName::quad).draw(statistic);
     });
 }
