@@ -263,14 +263,14 @@ are found:
 
 ```
 engine.exe --game "<install>" --commands-file <file> --width 640 --height 360 \
-           --dev 1 --logsev 0 --logch 1665
+           --dev 1 --logsev warn,global=debug,conversation=debug,script=debug
 ```
 
 A commands file takes the console commands above plus `pause <frames>`,
-`capture <path>.tga` and `quit`. Log channel 1665 adds the script and
-conversation channels; the script channel logs every routine a script calls
-with its arguments, which is where the authored globals, experience and module
-moves can be read.
+`capture <path>.tga` and `quit`. That `logsev` puts the global, conversation
+and script channels at debug and keeps the rest to warnings; the script channel
+logs every routine a script calls with its arguments, which is where the
+authored globals, experience and module moves can be read.
 
 Run endings that depend on time in a window rather than with `--headless 1`.
 Headless frames are a fixed sixtieth of a second while the world clock follows

@@ -50,12 +50,16 @@ int main(int argc, char **argv) {
         return 1;
     }
     try {
-        Logger::instance.init(options->logging.severity, {}, kLogFilename);
-        for (const auto &[channel, severity] : options->logging.channels) {
-            Logger::instance.setChannelSeverity(channel, severity);
-        }
+        Logger::instance.init(options->logging.spec, kLogFilename);
         installCrashReport(Logger::instance);
         info(kEngineStartupMessage);
+        // A spec quieter than warn on the global channel would hide these, so
+        // they go to the error stream as well.
+        for (const auto &warning : options->logging.warnings) {
+            auto line = "Skipped in logsev: " + warning;
+            std::cerr << line << std::endl;
+            warn(line);
+        }
     } catch (const std::exception &ex) {
         std::cerr << "Error initializing logging: " << ex.what() << std::endl;
         return 2;
