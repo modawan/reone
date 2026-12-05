@@ -42,4 +42,10 @@ const char *logSeverityLabel(LogSeverity severity);
  */
 std::optional<LogSeverity> logSeverityFromName(std::string_view name);
 
+/** Every log channel, in the order the name table lists them. */
+std::vector<LogChannel> logChannels();
+
+/** Every log severity, lowest first. */
+std::vector<LogSeverity> logSeverities();
+
 } // namespace reone

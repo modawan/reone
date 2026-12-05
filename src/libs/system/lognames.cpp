@@ -106,4 +106,20 @@ std::optional<LogSeverity> logSeverityFromName(std::string_view name) {
     return it->severity;
 }
 
+std::vector<LogChannel> logChannels() {
+    std::vector<LogChannel> channels;
+    std::transform(std::begin(kChannelNames), std::end(kChannelNames), std::back_inserter(channels), [](const auto &entry) {
+        return entry.channel;
+    });
+    return channels;
+}
+
+std::vector<LogSeverity> logSeverities() {
+    std::vector<LogSeverity> severities;
+    std::transform(std::begin(kSeverityNames), std::end(kSeverityNames), std::back_inserter(severities), [](const auto &entry) {
+        return entry.severity;
+    });
+    return severities;
+}
+
 } // namespace reone
