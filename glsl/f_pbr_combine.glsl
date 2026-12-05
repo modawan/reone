@@ -145,7 +145,11 @@ void main() {
                     vec3 kD = vec3(1.0) - F;
                     kD *= 1.0 - metallic;
 
-                    directD += kD / PI * radiance * NdotL;
+                    // An unscaled light gives a white surface facing it its
+                    // colour, as in Retro, so its diffuse share is not
+                    // divided by pi; its highlight keeps PBR's scale.
+                    float diffuseScale = unscaledLights ? 1.0 : 1.0 / PI;
+                    directD += kD * diffuseScale * radiance * NdotL;
                     directS += spec * radiance * NdotL;
                 }
             }
