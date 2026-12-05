@@ -23,6 +23,9 @@
 #include "reone/resource/container/keybif.h"
 #include "reone/resource/container/rim.h"
 #include "reone/resource/exception/notfound.h"
+#include "reone/resource/exception/readfailed.h"
+#include "reone/system/exception/filenotfound.h"
+#include "reone/system/exception/fileread.h"
 
 namespace reone {
 
@@ -147,7 +150,14 @@ std::optional<Resource> Resources::find(const ResourceId &id) {
     if (!container) {
         return std::nullopt;
     }
-    return Resource {*container->provider->findResourceData(id), ResourceContainerList::sourceRef(*container)};
+    auto source = ResourceContainerList::sourceRef(*container);
+    try {
+        return Resource {*container->provider->findResourceData(id), std::move(source)};
+    } catch (const FileReadException &e) {
+        throw ResourceReadException("Cannot read " + id.string() + " from " + describe(source) + ": " + e.what());
+    } catch (const FileNotFoundException &e) {
+        throw ResourceReadException("Cannot read " + id.string() + " from " + describe(source) + ": " + e.what());
+    }
 }
 
 std::unique_ptr<IResources> Resources::detached(const std::set<ResourceOwner> &excludedOwners) const {

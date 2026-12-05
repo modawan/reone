@@ -18,6 +18,7 @@
 #include "reone/system/stream/filereader.h"
 
 #include "reone/system/exception/filenotfound.h"
+#include "reone/system/exception/fileread.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -32,6 +33,9 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+// A read names its offset as an off_t, and archives may pass 2 GB.
+static_assert(sizeof(off_t) >= 8, "FileReader needs a 64-bit off_t (_FILE_OFFSET_BITS=64)");
 #endif
 
 namespace reone {
@@ -66,7 +70,7 @@ FileReader::~FileReader() {
     }
 }
 
-void FileReader::readAt(uint64_t offset, char *buf, size_t length) const {
+void FileReader::readSome(uint64_t offset, char *buf, size_t length) const {
     while (length > 0) {
         // Each read says where it starts, so no file position is shared.
         OVERLAPPED at {};
@@ -75,8 +79,8 @@ void FileReader::readAt(uint64_t offset, char *buf, size_t length) const {
         DWORD wanted = static_cast<DWORD>(std::min<size_t>(length, 1u << 30));
         DWORD got = 0;
         if (!ReadFile(static_cast<HANDLE>(_handle), buf, wanted, &got, &at) || got == 0) {
-            throw std::runtime_error("Cannot read " + std::to_string(length) + " bytes at " +
-                                     std::to_string(offset) + " from " + _path.string());
+            throw FileReadException("Cannot read " + std::to_string(length) + " bytes at " +
+                                    std::to_string(offset) + " from " + _path.string());
         }
         buf += got;
         offset += got;
@@ -107,15 +111,15 @@ FileReader::~FileReader() {
     }
 }
 
-void FileReader::readAt(uint64_t offset, char *buf, size_t length) const {
+void FileReader::readSome(uint64_t offset, char *buf, size_t length) const {
     while (length > 0) {
         ssize_t got = ::pread(_fd, buf, length, static_cast<off_t>(offset));
         if (got < 0 && errno == EINTR) {
             continue;
         }
         if (got <= 0) {
-            throw std::runtime_error("Cannot read " + std::to_string(length) + " bytes at " +
-                                     std::to_string(offset) + " from " + _path.string());
+            throw FileReadException("Cannot read " + std::to_string(length) + " bytes at " +
+                                    std::to_string(offset) + " from " + _path.string());
         }
         buf += got;
         offset += static_cast<uint64_t>(got);
@@ -124,6 +128,19 @@ void FileReader::readAt(uint64_t offset, char *buf, size_t length) const {
 }
 
 #endif
+
+void FileReader::readAt(uint64_t offset, char *buf, size_t length) const {
+    // The size is the one taken when the file was opened: a read never
+    // reaches past it, whatever has happened to the file since.
+    if (offset > _size || length > _size - offset) {
+        throw FileReadException("Cannot read " + std::to_string(length) + " bytes at " +
+                                std::to_string(offset) + " from " + _path.string() + ": it holds " +
+                                std::to_string(_size));
+    }
+    if (length > 0) {
+        readSome(offset, buf, length);
+    }
+}
 
 void FileReaderStream::seek(int64_t offset, SeekOrigin origin) {
     int64_t base = 0;
@@ -144,10 +161,14 @@ bool FileReaderStream::fill() {
     if (_position >= _bufferStart && _position < _bufferStart + _bufferLength) {
         return true;
     }
+    // Nothing is held until the read has succeeded: a read that fails must
+    // not leave the bytes of an earlier one standing for this range.
+    _bufferLength = 0;
     _buffer.resize(kBufferSize);
+    auto wanted = static_cast<size_t>(std::min<uint64_t>(kBufferSize, _file.size() - _position));
+    _file.readAt(_position, _buffer.data(), wanted);
     _bufferStart = _position;
-    _bufferLength = static_cast<size_t>(std::min<uint64_t>(kBufferSize, _file.size() - _position));
-    _file.readAt(_bufferStart, _buffer.data(), _bufferLength);
+    _bufferLength = wanted;
     return true;
 }
 

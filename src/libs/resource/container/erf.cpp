@@ -67,7 +67,7 @@ std::optional<ByteBuffer> ErfResourceContainer::findResourceData(const ResourceI
     ByteBuffer buf;
     buf.resize(resource.fileSize);
 
-    _storage.readAt(resource.offset, &buf[0], buf.size());
+    _storage.readAt(resource.offset, buf.data(), buf.size());
 
     return buf;
 }

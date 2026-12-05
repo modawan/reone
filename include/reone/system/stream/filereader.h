@@ -37,7 +37,8 @@ public:
     /**
      * Reads exactly length bytes starting at offset.
      *
-     * @throws std::runtime_error when the file holds fewer bytes from there
+     * @throws FileReadException when the file held fewer bytes from there
+     * when it was opened, or the read fails
      */
     void readAt(uint64_t offset, char *buf, size_t length) const;
 
@@ -49,6 +50,8 @@ private:
 #else
     int _fd {-1};
 #endif
+
+    void readSome(uint64_t offset, char *buf, size_t length) const;
 };
 
 /**

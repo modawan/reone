@@ -29,6 +29,7 @@ set(SYSTEM_HEADERS
     ${SYSTEM_INCLUDE_DIR}/di/services.h
     ${SYSTEM_INCLUDE_DIR}/exception/endofstream.h
     ${SYSTEM_INCLUDE_DIR}/exception/filenotfound.h
+    ${SYSTEM_INCLUDE_DIR}/exception/fileread.h
     ${SYSTEM_INCLUDE_DIR}/exception/notimplemented.h
     ${SYSTEM_INCLUDE_DIR}/exception/validation.h
     ${SYSTEM_INCLUDE_DIR}/fileutil.h

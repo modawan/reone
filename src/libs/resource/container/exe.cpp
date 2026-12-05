@@ -61,7 +61,7 @@ std::optional<ByteBuffer> ExeResourceContainer::findResourceData(const ResourceI
     ByteBuffer buf;
     buf.resize(res.size);
 
-    _exe->readAt(res.offset, &buf[0], buf.size());
+    _exe->readAt(res.offset, buf.data(), buf.size());
 
     return buf;
 }

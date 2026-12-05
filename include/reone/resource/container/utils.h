@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "reone/system/exception/fileread.h"
 #include "reone/system/stream/filereader.h"
 #include "reone/system/stream/memoryinput.h"
 
@@ -40,22 +41,25 @@ public:
         return _file ? _file->size() : _buffer.size();
     }
 
-    /** @throws std::runtime_error when the storage holds fewer bytes from offset */
+    /** @throws FileReadException when the storage holds fewer bytes from offset */
     void readAt(uint64_t offset, char *buf, size_t size) const {
         if (_file) {
             _file->readAt(offset, buf, size);
             return;
         }
         if (offset > _buffer.size() || size > _buffer.size() - offset) {
-            throw std::runtime_error("Read beyond the end of an archive held in memory");
+            throw FileReadException("Read beyond the end of an archive held in memory");
         }
-        std::memcpy(buf, _buffer.data() + offset, size);
+        if (size > 0) {
+            std::memcpy(buf, _buffer.data() + offset, size);
+        }
     }
 
     std::unique_ptr<IInputStream> openStream() const {
         if (_file) {
             return std::make_unique<FileReaderStream>(*_file);
         }
+        // The stream takes a plain pointer but only ever reads through it.
         return std::make_unique<MemoryInputStream>(const_cast<char *>(_buffer.data()), _buffer.size());
     }
 

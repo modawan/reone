@@ -19,6 +19,7 @@
 
 #include "reone/system/logutil.h"
 
+#include "exception/readfailed.h"
 #include "resources.h"
 
 namespace reone {
@@ -36,8 +37,20 @@ namespace resource {
 class ResourceReads {
 public:
     /// Look id up and record which source answered.
+    ///
+    /// A resource whose source cannot give its bytes is reported and treated
+    /// as one that cannot be read: nothing is returned, and the source is
+    /// still recorded as the one that answered, so the value stays current
+    /// until a different source would answer.
     std::optional<Resource> find(IResources &resources, const ResourceId &id) {
-        auto resource = resources.find(id);
+        std::optional<Resource> resource;
+        try {
+            resource = resources.find(id);
+        } catch (const ResourceReadException &e) {
+            error(e.what(), LogChannel::Resources);
+            _reads.push_back(Read {&resources, id, resources.locate(id)});
+            return std::nullopt;
+        }
         _reads.push_back(Read {&resources, id, resource ? std::make_optional(resource->source) : std::nullopt});
         if (Logger::instance.isEnabled(LogChannel::Resources, LogSeverity::Debug)) {
             debug("Read " + id.string() + ": " + (resource ? describe(resource->source) : std::string("not found")), LogChannel::Resources);

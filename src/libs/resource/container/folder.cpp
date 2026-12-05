@@ -69,7 +69,7 @@ std::optional<ByteBuffer> FolderResourceContainer::findResourceData(const Resour
 
     ByteBuffer buf;
     buf.resize(file.size());
-    file.readAt(0, &buf[0], buf.size());
+    file.readAt(0, buf.data(), buf.size());
 
     return buf;
 }

@@ -78,7 +78,7 @@ std::optional<ByteBuffer> KeyBifResourceContainer::findResourceData(const Resour
     ByteBuffer buf;
     buf.resize(resource.fileSize);
 
-    _bifs.at(resource.bifIdx)->readAt(resource.bifOffset, &buf[0], buf.size());
+    _bifs.at(resource.bifIdx)->readAt(resource.bifOffset, buf.data(), buf.size());
 
     return buf;
 }
