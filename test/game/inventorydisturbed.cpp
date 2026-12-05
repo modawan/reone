@@ -249,8 +249,8 @@ TEST(InventoryDisturbed, a_take_within_the_party_inventory_is_not_a_disturbance)
 }
 
 // A placeable keeps who last disturbed its inventory, so GetLastDisturbed
-// answers in a script it runs later (a user-defined event, a delayed command)
-// as well as in OnInvDisturbed, and does so with no OnInvDisturbed script.
+// answers in a later script of its own as well as in OnInvDisturbed, and does
+// so with no OnInvDisturbed script.
 TEST(InventoryDisturbed, a_placeable_keeps_its_last_disturber_for_later_scripts) {
     DisturbedFixture fixture;
     auto container = fixture.game.newPlaceable();
@@ -299,4 +299,45 @@ TEST(InventoryDisturbed, last_disturbed_is_invalid_before_any_disturbance) {
     EXPECT_EQ(2, probeRuns()["disturbed_none"]);
     EXPECT_EQ(1, container->getLocalNumber(kLocalDisturber));
     EXPECT_EQ(1, creature->getLocalNumber(kLocalDisturber));
+}
+
+// The K1 Community Patch moves the Therangen obelisk's script
+// (k_pkor_therangen, korr_m37aa) from OnInvDisturbed to OnClosed. There it
+// reads GetInventoryDisturbItem to check a grenade was given, then destroys it
+// and starts the bridge cutscene. A placeable closed after a Give reports what
+// the Give put in.
+TEST(InventoryDisturbed, a_placeable_closed_after_a_give_reports_the_given_item) {
+    DisturbedFixture fixture;
+    auto giver = fixture.addCreature();
+    auto obelisk = fixture.game.newPlaceable();
+    auto grenade = fixture.addItemTo(*obelisk);
+    obelisk->setOnClosed("disturbed_closed");
+
+    obelisk->runOnInvDisturbed(giver->id(), InventoryDisturbType::Added, grenade->id());
+    fixture.probe("disturbed_closed", giver->id(), grenade->id());
+    obelisk->onClosed(giver->id());
+
+    EXPECT_EQ(1, probeRuns()["disturbed_closed"]);
+    EXPECT_EQ(1, obelisk->getLocalNumber(kLocalDisturber));
+    EXPECT_EQ(1, obelisk->getLocalNumber(kLocalItem));
+    EXPECT_EQ(static_cast<int>(InventoryDisturbType::Added), obelisk->getLocalNumber(kLocalType));
+}
+
+// Taking from a placeable and closing it reports the take: the type is
+// Removed, not the Added that GetInventoryDisturbType returns by default.
+TEST(InventoryDisturbed, a_placeable_closed_after_a_take_reports_the_taken_item_as_removed) {
+    DisturbedFixture fixture;
+    auto taker = fixture.addCreature();
+    auto container = fixture.game.newPlaceable();
+    auto item = fixture.addItemTo(*container);
+    container->setOnClosed("disturbed_closed_take");
+
+    container->runOnInvDisturbed(taker->id(), InventoryDisturbType::Removed, item->id());
+    fixture.probe("disturbed_closed_take", taker->id(), item->id());
+    container->onClosed(taker->id());
+
+    EXPECT_EQ(1, probeRuns()["disturbed_closed_take"]);
+    EXPECT_EQ(1, container->getLocalNumber(kLocalDisturber));
+    EXPECT_EQ(1, container->getLocalNumber(kLocalItem));
+    EXPECT_EQ(static_cast<int>(InventoryDisturbType::Removed), container->getLocalNumber(kLocalType));
 }

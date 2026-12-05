@@ -305,8 +305,18 @@ public:
      * OnInvDisturbed script too; kObjectInvalid before any disturbance.
      */
     uint32_t lastDisturbed() const { return _lastDisturbed; }
+    /**
+     * The item and the kind of this placeable's last inventory disturbance,
+     * which GetInventoryDisturbItem and GetInventoryDisturbType report outside
+     * OnInvDisturbed too: the K1 Community Patch reads them from the Therangen
+     * obelisk's OnClosed (k_pkor_therangen, korr_m37aa). kObjectInvalid and
+     * Added (0) before any disturbance.
+     */
+    uint32_t lastDisturbItem() const { return _lastDisturbItem; }
+    InventoryDisturbType lastDisturbType() const { return _lastDisturbType; }
     void runOnInvDisturbed(uint32_t triggerrer, InventoryDisturbType type, uint32_t item);
     void setOnInvDisturbed(std::string onInvDisturbed) { _onInvDisturbed = std::move(onInvDisturbed); }
+    void setOnClosed(std::string onClosed) { _onClosed = std::move(onClosed); }
     void setOnDialog(std::string onDialog) { _onDialog = std::move(onDialog); }
 
     // END Scripts
@@ -369,6 +379,8 @@ private:
     uint32_t _lastEnteredId {script::kObjectInvalid};
     uint32_t _lastUsedBy {script::kObjectInvalid};
     uint32_t _lastDisturbed {script::kObjectInvalid};
+    uint32_t _lastDisturbItem {script::kObjectInvalid};
+    InventoryDisturbType _lastDisturbType {InventoryDisturbType::Added};
     bool _hasInventory {false};
     bool _useSearch {false};
     bool _partyInteract {false};
