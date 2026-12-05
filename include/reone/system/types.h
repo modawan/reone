@@ -38,16 +38,13 @@ enum class LogSeverity {
 enum class LogChannel {
     Global = 1,
     Resources = 2,
-    Resources2 = 4,
     Graphics = 8,
     Audio = 16,
     GUI = 32,
     Perception = 64,
     Conversation = 128,
     Combat = 256,
-    Script = 512,
-    Script2 = 1024,
-    Script3 = 2048
+    Script = 512
 };
 
 using ByteBuffer = std::vector<char>;

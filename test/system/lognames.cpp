@@ -22,19 +22,9 @@
 using namespace reone;
 
 TEST(LogNames, should_find_each_channel_by_its_own_name) {
-    for (auto channel : {LogChannel::Global, LogChannel::Resources, LogChannel::Graphics, LogChannel::Audio,
-                         LogChannel::GUI, LogChannel::Perception, LogChannel::Conversation, LogChannel::Combat,
-                         LogChannel::Script}) {
+    for (auto channel : logChannels()) {
         EXPECT_EQ(channel, logChannelFromName(logChannelName(channel)));
     }
-}
-
-TEST(LogNames, should_name_each_tier_after_its_base_channel) {
-    EXPECT_STREQ("resources", logChannelName(LogChannel::Resources2));
-    EXPECT_STREQ("script", logChannelName(LogChannel::Script2));
-    EXPECT_STREQ("script", logChannelName(LogChannel::Script3));
-    EXPECT_EQ(LogChannel::Resources, logChannelFromName("resources"));
-    EXPECT_EQ(LogChannel::Script, logChannelFromName("script"));
 }
 
 TEST(LogNames, should_find_each_severity_by_its_own_name) {
@@ -60,13 +50,11 @@ TEST(LogNames, should_not_find_an_unknown_name) {
 }
 
 TEST(LogNames, should_list_every_channel) {
-    auto channels = logChannels();
+    auto expected = std::vector<LogChannel> {LogChannel::Global, LogChannel::Resources, LogChannel::Graphics,
+                                             LogChannel::Audio, LogChannel::GUI, LogChannel::Perception,
+                                             LogChannel::Conversation, LogChannel::Combat, LogChannel::Script};
 
-    for (auto channel : {LogChannel::Global, LogChannel::Resources, LogChannel::Graphics, LogChannel::Audio,
-                         LogChannel::GUI, LogChannel::Perception, LogChannel::Conversation, LogChannel::Combat,
-                         LogChannel::Script}) {
-        EXPECT_NE(channels.end(), std::find(channels.begin(), channels.end(), channel));
-    }
+    EXPECT_EQ(expected, logChannels());
 }
 
 TEST(LogNames, should_list_severities_lowest_first) {
