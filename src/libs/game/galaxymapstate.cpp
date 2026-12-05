@@ -30,12 +30,14 @@ void GalaxyMapState::reset(resource::GameID gameId, int contentRowCount) {
     _available.assign(rowCount, false);
     _selectable.assign(rowCount, false);
     _selected = -1;
+    _travelledTo = -1;
 }
 
 void GalaxyMapState::clear() {
     _available.assign(_available.size(), false);
     _selectable.assign(_selectable.size(), false);
     _selected = -1;
+    _travelledTo = -1;
 }
 
 void GalaxyMapState::setAvailable(int row, bool value) {
@@ -69,6 +71,8 @@ bool GalaxyMapState::trySelectPlanet(int row) {
 }
 
 void GalaxyMapState::loadFromPartyTable(const resource::Gff &ptGff) {
+    // A save does not say where the party last set off for.
+    _travelledTo = -1;
     auto galaxyMap = ptGff.findStruct("GlxyMap");
     if (!galaxyMap) {
         return;

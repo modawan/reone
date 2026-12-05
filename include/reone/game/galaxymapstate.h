@@ -79,9 +79,18 @@ public:
     void restoreSelectedPlanet(int row) { _selected = isValidRow(row) ? row : -1; }
 
     /**
+     * The planet the party last set off for from the map, or -1 when it has
+     * not since the game started or was loaded.
+     */
+    int travelledTo() const { return _travelledTo; }
+
+    /** Record that the party sets off for \p row from the map. */
+    void setTravelledTo(int row) { _travelledTo = isValidRow(row) ? row : -1; }
+
+    /**
      * Apply the GalaxyMap struct of a PARTYTABLE. A save missing the struct or
      * any of its fields leaves planets unavailable, unselectable and nothing
-     * selected.
+     * selected. Where the party last set off for is forgotten.
      */
     void loadFromPartyTable(const resource::Gff &ptGff);
 
@@ -89,6 +98,7 @@ private:
     std::vector<bool> _available;
     std::vector<bool> _selectable;
     int _selected {-1};
+    int _travelledTo {-1};
 };
 
 } // namespace game

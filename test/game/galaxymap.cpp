@@ -319,7 +319,7 @@ TEST_F(GalaxyMapFixture, the_preview_follows_the_chosen_destination) {
     EXPECT_NE(first.get(), second.get());
 }
 
-TEST_F(GalaxyMapFixture, choosing_the_same_destination_again_restarts_its_preview) {
+TEST_F(GalaxyMapFixture, choosing_the_chosen_destination_again_leaves_its_preview_alone) {
     useRealSceneGraph();
     auto planet01 = newPreviewModel("planet_01");
     ON_CALL(_engine.resourceModule().models(), get("planet_01")).WillByDefault(Return(planet01));
@@ -338,11 +338,11 @@ TEST_F(GalaxyMapFixture, choosing_the_same_destination_again_restarts_its_previe
 
     GalaxyMapTestAccess::select(*_map, 0);
 
-    // The same model is still the preview, and its intro is playing from the top.
+    // The same model is still the preview, and its intro is not played again.
     EXPECT_EQ(node.get(), GalaxyMapTestAccess::planetModelNode(*_map).get());
     ASSERT_FALSE(node->animationChannels().empty());
-    EXPECT_FLOAT_EQ(0.0f, node->animationChannels().front().time);
-    EXPECT_FALSE(node->isAnimationFinished());
+    EXPECT_FLOAT_EQ(1.0f, node->animationChannels().front().time);
+    EXPECT_TRUE(node->isAnimationFinished());
 }
 
 TEST_F(GalaxyMapFixture, revisiting_a_destination_reuses_its_cached_preview_and_restarts_it) {
@@ -644,7 +644,8 @@ TEST_F(GalaxyMapFixture, k1_reopening_resets_the_soft_selection_to_the_physical_
 // Selecting is availability-only, so a physical planet that is not on the map
 // is simply not taken, and the persisted destination stays soft-selected. K2
 // content depends on this: the party reaches Onderon while the current
-// location it names is Dxun, which is not on the map yet.
+// location it names is Dxun, which is not on the map yet. The party then
+// counts as being at the planet the map opened on.
 TEST_F(TSLGalaxyMapFixture, an_unavailable_physical_planet_leaves_the_persisted_destination_alone) {
     galaxyMap().setAvailable(kPhysicalPlanet, false);
     galaxyMap().setAvailable(kPersistedDestination, true);
@@ -656,8 +657,9 @@ TEST_F(TSLGalaxyMapFixture, an_unavailable_physical_planet_leaves_the_persisted_
 
     _map->prepare(kPhysicalPlanet);
 
-    EXPECT_EQ(kPhysicalPlanet, GalaxyMapTestAccess::locationAtOpen(*_map));
+    EXPECT_EQ(kPersistedDestination, GalaxyMapTestAccess::locationAtOpen(*_map));
     EXPECT_EQ(kPersistedDestination, galaxyMap().selectedPlanet());
+    EXPECT_EQ(125629, GalaxyMapTestAccess::acceptMessageStrRef(*_map));
 }
 
 TEST_F(TSLGalaxyMapFixture, the_chosen_destination_travels_and_the_party_location_says_so) {
@@ -752,8 +754,8 @@ TEST_F(TSLGalaxyMapFixture, opening_records_where_the_party_already_is) {
     EXPECT_EQ(2, galaxyMap().selectedPlanet());
 }
 
-// Content can open the map without naming a planet at all. That names nowhere
-// for the party to be, so the persisted destination is what stays selected.
+// Content can open the map without naming a planet at all. The persisted
+// destination then stays selected, and the party counts as being there.
 TEST_F(TSLGalaxyMapFixture, opening_on_no_planet_leaves_the_persisted_destination_alone) {
     galaxyMap().setAvailable(3, true);
     galaxyMap().setAvailable(1, true);
@@ -763,7 +765,7 @@ TEST_F(TSLGalaxyMapFixture, opening_on_no_planet_leaves_the_persisted_destinatio
     _map->prepare();
 
     EXPECT_EQ(1, galaxyMap().selectedPlanet());
-    EXPECT_EQ(-1, GalaxyMapTestAccess::locationAtOpen(*_map));
+    EXPECT_EQ(1, GalaxyMapTestAccess::locationAtOpen(*_map));
 }
 
 TEST_F(TSLGalaxyMapFixture, opening_with_no_planet_available_selects_nothing) {

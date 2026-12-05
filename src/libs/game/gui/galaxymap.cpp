@@ -45,10 +45,16 @@ static constexpr char kSceneGalaxy[] = "galaxymap.galaxy";
 static constexpr char kScenePlanet[] = "galaxymap.planet";
 
 static constexpr char kGalaxyModelResRef[] = "galaxy";
+/** The galaxy model loops this animation. */
+static constexpr char kGalaxyAnimation[] = "default";
 static constexpr char kCameraHookNodeName[] = "camerahook";
 
-/** One-shot intro the preview model plays whenever it becomes the destination. */
+/**
+ * One-shot intro the preview model plays whenever it becomes the destination,
+ * and the loop it turns in once the intro is over.
+ */
 static constexpr char kPreviewAnimation[] = "zoomin";
+static constexpr char kPreviewTurnAnimation[] = "rotate";
 
 static constexpr char kTravelScript[] = "k_sup_galaxymap";
 
@@ -89,6 +95,10 @@ void GalaxyMap::onGUILoaded() {
     _description = findControl<gui::Label>("LBL_DESC");
     _galaxyDisplay = findControl<gui::Label>("3D_PlanetDisplay");
     _planetDisplay = findControl<gui::Label>("3D_PlanetModel");
+    // The displays author placeholder text that their views replace.
+    if (_galaxyDisplay) {
+        _galaxyDisplay->setTextMessage("");
+    }
 
     if (_accept) {
         _accept->setOnClick([this]() { accept(); });
@@ -97,7 +107,6 @@ void GalaxyMap::onGUILoaded() {
         _back->setOnClick([this]() { close(); });
     }
     if (_planetDisplay) {
-        // The display control authors placeholder text the preview replaces.
         _planetDisplay->setTextMessage("");
         _services.scene.graphs.reserve(kScenePlanet);
     }
@@ -166,6 +175,9 @@ std::shared_ptr<scene::ModelSceneNode> GalaxyMap::getGalaxyModel(scene::ISceneGr
         return nullptr;
     }
     _galaxyModelNode = sceneGraph.newModel(model, scene::ModelUsage::GUI);
+    if (_galaxyModelNode) {
+        _galaxyModelNode->playAnimation(kGalaxyAnimation, nullptr, scene::AnimationProperties::fromFlags(scene::AnimationFlags::loop));
+    }
     return _galaxyModelNode;
 }
 
@@ -201,9 +213,22 @@ std::string GalaxyMap::planetModelResRef(int row) const {
 void GalaxyMap::showPlanetPreview(scene::ModelSceneNode &node) {
     // The intro is a one-shot animation, so a preview that is already carrying
     // it has to be told to start over rather than merely asked to play again.
-    if (!node.restartAnimation(kPreviewAnimation)) {
-        node.playAnimation(kPreviewAnimation);
+    // A preview without the intro turns at once.
+    if (node.restartAnimation(kPreviewAnimation)) {
+        _previewIntroPlaying = true;
+        return;
     }
+    if (node.model().getAnimation(kPreviewAnimation)) {
+        node.playAnimation(kPreviewAnimation);
+        _previewIntroPlaying = true;
+    } else {
+        _previewIntroPlaying = false;
+        playPreviewTurn(node);
+    }
+}
+
+void GalaxyMap::playPreviewTurn(scene::ModelSceneNode &node) {
+    node.playAnimation(kPreviewTurnAnimation, nullptr, scene::AnimationProperties::fromFlags(scene::AnimationFlags::loop));
 }
 
 void GalaxyMap::refreshPlanetModel(int row) {
@@ -219,6 +244,7 @@ void GalaxyMap::refreshPlanetModel(int row) {
 
     _planetModelNode.reset();
     _planetModelResRef.clear();
+    _previewIntroPlaying = false;
     _planetDisplay->setSceneName("");
     if (resRef.empty()) {
         return;
@@ -278,18 +304,22 @@ void GalaxyMap::detachCameras(scene::ModelSceneNode &model) {
 
 void GalaxyMap::applyOpeningSelection(int initialPlanet) {
     auto &galaxyMap = _game.party().galaxyMap();
-    // initialPlanet is the current physical planet for this opening, and that
-    // is what the panel soft-selects every time. The persisted destination in
-    // GlxyMapSelPnt is a separate thing: it survives cancelling and may name
-    // somewhere the party has never been, so it does not decide what the map
-    // highlights on opening.
-    _locationAtOpen = initialPlanet;
-    // Selecting is availability-only, and a row it rejects changes nothing:
-    // the persisted destination stays selected. Content relies on that. K2
-    // reaches Onderon before Dxun is on the map yet still names Dxun as the
-    // current location, and the map is expected to keep showing Onderon
-    // rather than go hunting for some other planet to highlight.
-    galaxyMap.trySelectPlanet(initialPlanet);
+    // The map opens on the planet the script names. Selecting is
+    // availability-only, and a row it rejects changes nothing: the persisted
+    // destination stays selected. Content relies on that. K2 reaches Onderon
+    // before Dxun is on the map yet still names Dxun, and the map is expected
+    // to keep showing Onderon rather than go hunting for some other planet.
+    // Accept answers the planet the party is at with "already at that
+    // location". That is the planet the script names when the map takes it.
+    // Otherwise it is the planet the party last set off for from the map, and
+    // without one since the game was loaded, the planet the map opens on.
+    if (galaxyMap.trySelectPlanet(initialPlanet)) {
+        _locationAtOpen = initialPlanet;
+    } else if (galaxyMap.travelledTo() >= 0) {
+        _locationAtOpen = galaxyMap.travelledTo();
+    } else {
+        _locationAtOpen = galaxyMap.selectedPlanet();
+    }
 }
 
 // With nothing chosen, the map opens on the first planet on it that travel
@@ -346,7 +376,9 @@ bool GalaxyMap::isSelectableOnMap(int row) const {
 }
 
 void GalaxyMap::select(int row) {
-    if (!isSelectableOnMap(row) || !_game.party().galaxyMap().trySelectPlanet(row)) {
+    // A click on the chosen planet changes nothing, its preview included.
+    auto &galaxyMap = _game.party().galaxyMap();
+    if (row == galaxyMap.selectedPlanet() || !isSelectableOnMap(row) || !galaxyMap.trySelectPlanet(row)) {
         return;
     }
     refreshPresentation();
@@ -465,16 +497,20 @@ bool GalaxyMap::handle(const input::Event &event) {
             }
             return true;
         // The arrows step through the planets, Left and Up back and Right and
-        // Down on, each step sounding.
+        // Down on, each step sounding; a held arrow steps once.
         case input::KeyCode::Left:
         case input::KeyCode::Up:
-            _services.game.guiSounds.play(_services.game.guiSounds.getOnEnter());
-            selectPreviousDestination();
+            if (!event.key.repeat) {
+                _services.game.guiSounds.play(_services.game.guiSounds.getOnEnter());
+                selectPreviousDestination();
+            }
             return true;
         case input::KeyCode::Right:
         case input::KeyCode::Down:
-            _services.game.guiSounds.play(_services.game.guiSounds.getOnEnter());
-            selectNextDestination();
+            if (!event.key.repeat) {
+                _services.game.guiSounds.play(_services.game.guiSounds.getOnEnter());
+                selectNextDestination();
+            }
             return true;
         // Return accepts the planet chosen, as Accept does.
         case input::KeyCode::Return:
@@ -493,6 +529,11 @@ bool GalaxyMap::handle(const input::Event &event) {
 
 void GalaxyMap::update(float dt) {
     GameGUI::update(dt);
+    // Once the preview's intro is over, it turns.
+    if (_previewIntroPlaying && _planetModelNode && _planetModelNode->isAnimationFinished()) {
+        _previewIntroPlaying = false;
+        playPreviewTurn(*_planetModelNode);
+    }
     if (_popup && _popup->isVisible()) {
         _popup->update(dt);
     }
@@ -561,6 +602,7 @@ void GalaxyMap::accept() {
     }
 
     _accepting = true;
+    _game.party().galaxyMap().setTravelledTo(_game.party().galaxyMap().selectedPlanet());
     if (_game.isTSL()) {
         // K2 keeps the panel up until the travel script has been handed over.
         runTravelScript();
