@@ -39,7 +39,7 @@ std::shared_ptr<IGUI> GUIs::doGet(std::string resRef, std::function<void(IGUI &)
     if (preload) {
         preload(*gui);
     }
-    info(LogChannel::GUI, "Loading GUI: %s", resRef);
+    debug(LogChannel::GUI, "Loading GUI: %s", resRef);
     gui->load(*gff);
     return gui;
 }
