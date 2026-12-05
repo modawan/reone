@@ -48,6 +48,11 @@ static constexpr float kUvAnimationSpeed = 250.0f;
 static constexpr float kSaberTrailLife = 0.012f;
 static constexpr float kSaberMinFrameTime = 0.001f;
 
+// A dangly mesh swings in steps of a sixtieth of a second; a long frame is
+// taken as at most eight of them.
+static constexpr float kDanglyStep = 1.0f / 60.0f;
+static constexpr int kDanglyMaxSteps = 8;
+
 void MeshSceneNode::init() {
     _point = false;
     _modelNode.floatValueAtTime(ControllerTypes::alpha, 0.0f, _alpha);
@@ -116,48 +121,76 @@ static std::string vectorToString(const glm::vec3 &vec) {
     return str(boost::format("[%.04f, %.04f, %.04f]") % vec.x % vec.y % vec.z);
 }
 
+// The swing, wind included, is stepped over the time that has passed in
+// steps of one length, so it runs the same at any frame rate. Time short of a
+// step is carried to the next update, and the mesh's move since the last step
+// goes into the first. The mesh is drawn between its last two steps by the
+// time carried, so it moves on every frame.
 void MeshSceneNode::updateDanglyAnimation(float dt, const ModelNode::Danglymesh &mesh) {
-    if (dt < 0.0125f) {
-        dt = 0.0125f;
-    } else if (dt > 0.035f) {
-        dt = 0.035f;
+    _dangly.pendingTime = glm::min(_dangly.pendingTime + glm::max(0.0f, dt), kDanglyMaxSteps * kDanglyStep);
+    const int steps = static_cast<int>(_dangly.pendingTime / kDanglyStep);
+    if (steps > 0) {
+        _dangly.pendingTime = glm::max(0.0f, _dangly.pendingTime - steps * kDanglyStep);
+        stepDanglyAnimation(steps, mesh);
     }
+    _dangly.stepFraction = glm::clamp(_dangly.pendingTime / kDanglyStep, 0.0f, 1.0f);
+}
+
+void MeshSceneNode::stepDanglyAnimation(int steps, const ModelNode::Danglymesh &mesh) {
     glm::vec3 worldPos = _absTransform[3];
+    // The first step starts from where the mesh is.
+    if (!_dangly.started) {
+        _dangly.prevWorldPos = worldPos;
+        _dangly.started = true;
+    }
     glm::vec3 deltaPos {worldPos - _dangly.prevWorldPos};
-    glm::vec3 objSpaceDeltaPos = _absTransformInv * glm::vec4 {worldPos - _dangly.prevWorldPos, 0.0f};
-
-    _windTime = glm::mod(_windTime + dt, glm::two_pi<float>());
-    auto wind = 0.01f * glm::vec3 {glm::abs(glm::sin(_windTime)), 0.0f, 0.0f};
-    glm::vec3 objSpaceWind = _absTransformInv * glm::vec4 {wind, 0.0f};
-
-    float deltaPosMag = glm::length(deltaPos);
-    if (deltaPosMag <= 5.0f) {
-        for (size_t i = 0; i < _dangly.vertices.size(); ++i) {
-            if (mesh.constraints[i] == 0.0f) {
-                continue;
-            }
-            auto &vertex = _dangly.vertices[i];
-            auto displacement = vertex.displacement - objSpaceDeltaPos;
-
-            glm::vec3 acceleration {0.0f};
-            acceleration += -displacement * (0.5f * mesh.tightness * mesh.constraints[i]); // spring force
-            acceleration += -vertex.velocity * (1.5f * mesh.period);                       // damp force
-            vertex.velocity += acceleration * dt;
-            displacement += vertex.velocity * dt;
-
-            auto windScaled = 20.0f * mesh.displacement * (1.0f - mesh.constraints[i] / 255.0f) * objSpaceWind;
-            displacement += windScaled;
-
-            float dispmag = glm::length(displacement);
-            if (dispmag > 0.0f) {
-                float maxdisp = mesh.displacement * (1.0f - mesh.constraints[i] / 255.0f);
-                vertex.displacement = glm::min(dispmag, maxdisp) * displacement / dispmag;
-            } else {
-                vertex.displacement = glm::vec3 {0.0f};
-            }
+    glm::vec3 objSpaceDeltaPos = _absTransformInv * glm::vec4 {deltaPos, 0.0f};
+    // A mesh that jumped starts again at rest.
+    if (glm::length(deltaPos) <= 5.0f) {
+        for (int i = 0; i < steps; ++i) {
+            swingDanglyMesh(kDanglyStep, i == 0 ? objSpaceDeltaPos : glm::vec3 {0.0f}, mesh);
+        }
+    } else {
+        _windTime = glm::mod(_windTime + steps * kDanglyStep, glm::two_pi<float>());
+        for (auto &vertex : _dangly.vertices) {
+            vertex.displacement = glm::vec3 {0.0f};
+            vertex.prevDisplacement = glm::vec3 {0.0f};
+            vertex.velocity = glm::vec3 {0.0f};
         }
     }
     _dangly.prevWorldPos = std::move(worldPos);
+}
+
+void MeshSceneNode::swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPos, const ModelNode::Danglymesh &mesh) {
+    _windTime = glm::mod(_windTime + step, glm::two_pi<float>());
+    auto wind = 0.01f * glm::vec3 {glm::abs(glm::sin(_windTime)), 0.0f, 0.0f};
+    glm::vec3 objSpaceWind = _absTransformInv * glm::vec4 {wind, 0.0f};
+
+    for (size_t i = 0; i < _dangly.vertices.size(); ++i) {
+        if (mesh.constraints[i] == 0.0f) {
+            continue;
+        }
+        auto &vertex = _dangly.vertices[i];
+        vertex.prevDisplacement = vertex.displacement;
+        auto displacement = vertex.displacement - objSpaceDeltaPos;
+
+        glm::vec3 acceleration {0.0f};
+        acceleration += -displacement * (0.5f * mesh.tightness * mesh.constraints[i]); // spring force
+        acceleration += -vertex.velocity * (1.5f * mesh.period);                       // damp force
+        vertex.velocity += acceleration * step;
+        displacement += vertex.velocity * step;
+
+        auto windScaled = 20.0f * mesh.displacement * (1.0f - mesh.constraints[i] / 255.0f) * objSpaceWind;
+        displacement += windScaled;
+
+        float dispmag = glm::length(displacement);
+        if (dispmag > 0.0f) {
+            float maxdisp = mesh.displacement * (1.0f - mesh.constraints[i] / 255.0f);
+            vertex.displacement = glm::min(dispmag, maxdisp) * displacement / dispmag;
+        } else {
+            vertex.displacement = glm::vec3 {0.0f};
+        }
+    }
 }
 
 // A frame's trail starts where the blade was last drawn. Its pose for the frame
@@ -518,7 +551,7 @@ void MeshSceneNode::drawWithMaterial(IRenderPass &pass, Material &material) {
         std::vector<glm::vec4> positions;
         positions.reserve(_dangly.vertices.size());
         for (const auto &vertex : _dangly.vertices) {
-            positions.emplace_back(vertex.position + vertex.displacement, 1.0f);
+            positions.emplace_back(vertex.position + glm::mix(vertex.prevDisplacement, vertex.displacement, _dangly.stepFraction), 1.0f);
         }
         pass.drawDangly(*mesh->mesh,
                         material,

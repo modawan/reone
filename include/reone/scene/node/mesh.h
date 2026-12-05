@@ -114,12 +114,20 @@ private:
     struct DanglyVertex {
         glm::vec3 position {0.0f};
         glm::vec3 displacement {0.0f};
+        /** The displacement before the last step. */
+        glm::vec3 prevDisplacement {0.0f};
         glm::vec3 velocity {0.0f};
     };
 
     struct DanglyMesh {
         std::vector<DanglyVertex> vertices;
         glm::vec3 prevWorldPos {0.0f};
+        /** Whether the swing has stepped from a world position yet. */
+        bool started {false};
+        /** Seconds passed that the swing has not yet been stepped over. */
+        float pendingTime {0.0f};
+        /** How far into the next step the swing is drawn, from 0 to 1. */
+        float stepFraction {0.0f};
     } _dangly;
 
     struct SaberVertex {
@@ -166,6 +174,10 @@ private:
 
     void updateUVAnimation(float dt, const graphics::ModelNode::TriangleMesh &mesh);
     void updateDanglyAnimation(float dt, const graphics::ModelNode::Danglymesh &mesh);
+    /** Steps the swing \p steps times, the mesh's move since the last step going into the first. */
+    void stepDanglyAnimation(int steps, const graphics::ModelNode::Danglymesh &mesh);
+    /** One step of the swing, \p step seconds long. */
+    void swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPos, const graphics::ModelNode::Danglymesh &mesh);
     void updateSaberAnimation(float dt);
 
     // END Animation
