@@ -107,6 +107,7 @@ public:
     MOCK_METHOD(std::optional<Resource>, findResourceReplacement, (const ResourceId &id), (const override));
     MOCK_METHOD(uint64_t, revision, (const ResourceId &id), (const override));
     MOCK_METHOD(uint64_t, generation, (), (const override));
+    MOCK_METHOD(std::shared_ptr<const IResourceReplacements>, snapshot, (), (const override));
 };
 
 class MockStrings : public IStrings, boost::noncopyable {

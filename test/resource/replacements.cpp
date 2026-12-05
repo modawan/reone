@@ -93,6 +93,29 @@ TEST_F(ReplacementResourcesTest, repeated_replacement_uses_the_newest_bytes) {
     EXPECT_EQ("second", dataOf(_resources->find(id("shared"))));
 }
 
+TEST_F(ReplacementResourcesTest, detached_list_keeps_the_replacements_as_they_stood) {
+    addMounted("before", "mounted");
+    addMounted("after", "mounted");
+    addMounted("removed", "mounted");
+    _replacements.replaceResource(id("before"), bytes("replacement"));
+    _replacements.replaceResource(id("removed"), bytes("replacement"));
+
+    auto detached = _resources->detached({});
+    _replacements.replaceResource(id("after"), bytes("replacement"));
+    _replacements.removeResourceReplacement(id("removed"));
+
+    // One set before the list was detached is seen through both.
+    EXPECT_EQ("replacement", dataOf(_resources->find(id("before"))));
+    EXPECT_EQ("replacement", dataOf(detached->find(id("before"))));
+    // One set afterwards reaches the game's list and not the detached one,
+    // which still gives the mounted bytes.
+    EXPECT_EQ("replacement", dataOf(_resources->find(id("after"))));
+    EXPECT_EQ("mounted", dataOf(detached->find(id("after"))));
+    // Nor does one removed afterwards leave the detached list.
+    EXPECT_EQ("mounted", dataOf(_resources->find(id("removed"))));
+    EXPECT_EQ("replacement", dataOf(detached->find(id("removed"))));
+}
+
 TEST_F(ReplacementResourcesTest, removal_restores_the_mounted_resource) {
     addMounted("shared", "mounted");
     _replacements.replaceResource(id("shared"), bytes("replacement"));

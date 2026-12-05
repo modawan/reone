@@ -55,6 +55,15 @@ uint64_t ResourceReplacements::revision(const ResourceId &id) const {
     return it == _revisions.end() ? 0 : it->second;
 }
 
+std::shared_ptr<const IResourceReplacements> ResourceReplacements::snapshot() const {
+    // The payloads are shared, never changed, so only the tables are copied.
+    auto copy = std::make_shared<ResourceReplacements>();
+    copy->_resources = _resources;
+    copy->_revisions = _revisions;
+    copy->_nextRevision = _nextRevision;
+    return copy;
+}
+
 void ResourceReplacements::advanceRevision(const ResourceId &id) {
     _revisions[id] = ++_nextRevision;
 }

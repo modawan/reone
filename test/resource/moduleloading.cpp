@@ -1167,6 +1167,48 @@ TEST_F(K2ModuleLoadingTest, prepared_module_is_private_until_exact_plan_commit) 
     EXPECT_EQ("next_marker", find("next_marker"));
 }
 
+TEST_F(K2ModuleLoadingTest, module_is_prepared_from_what_was_captured_whatever_the_game_does_since) {
+    TmpDir game("reone_test_prepared_from_capture");
+    TmpDir cwd("reone_test_prepared_from_capture_cwd");
+    makeInstallation(game, cwd);
+
+    auto modules = game.path / "modules";
+    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
+    writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
+    writeRim(modules / "other.rim", structuralModule("otherarea", "other_marker"));
+
+    auto director = makeDirector(game.path);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    director->onModuleLoad("old");
+
+    auto input = director->captureModulePreparation("next", nullptr);
+
+    // The game moves on to another module, and then everything the capture
+    // was taken from goes: the director, and every source the game had
+    // mounted.
+    director->onModuleLoad("other");
+    ASSERT_EQ("other_marker", find("other_marker"));
+    director.reset();
+    _resources->clear();
+    ASSERT_FALSE(has("other_marker"));
+
+    auto prepared = ResourceDirector::prepareCapturedModule(std::move(input));
+
+    ASSERT_TRUE(prepared);
+    EXPECT_TRUE(prepared->structurallyValidated());
+    EXPECT_EQ("next", prepared->moduleName());
+    EXPECT_EQ("nextarea", prepared->moduleIfo()->getString("Mod_Entry_Area"));
+    // Preparing mounted nothing where the game reads.
+    EXPECT_FALSE(has("next_marker"));
+}
+
+TEST_F(K2ModuleLoadingTest, module_preparation_cannot_be_captured_without_its_resources) {
+    EXPECT_THROW(ModulePreparationInput(ModulePlanInput {}, nullptr), std::invalid_argument);
+}
+
 TEST_F(K2ModuleLoadingTest, rejected_module_structure_leaves_active_mounts_untouched) {
     TmpDir game("reone_test_prepared_module_reject");
     TmpDir cwd("reone_test_prepared_module_reject_cwd");
