@@ -30,4 +30,23 @@ struct LogSpec {
     std::map<LogChannel, LogSeverity> channelSeverities;
 };
 
+/** A spec read from text, and why any of its entries were skipped. */
+struct ParsedLogSpec {
+    LogSpec spec;
+    std::vector<std::string> warnings;
+};
+
+/**
+ * Reads a spec like "info,script=trace". Entries are separated by commas, and
+ * whitespace around an entry or its '=' doesn't matter. A bare level is the
+ * default for every channel, "channel=level" gives a channel its own level,
+ * and a bare channel, or one with nothing after its '=', logs from trace. An
+ * entry with nothing before its '=' sets the default. A later entry wins over
+ * an earlier one, and names match whatever their case. Without a bare level
+ * the default stays info. An entry is skipped, with a warning saying why, when
+ * it names no known level or channel, '=' on its own included, or has more
+ * than one '='. Throws only if memory runs out.
+ */
+ParsedLogSpec parseLogSpec(std::string_view text);
+
 } // namespace reone
