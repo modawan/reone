@@ -50,6 +50,15 @@ glm::ivec2 getImageSize(const Texture &texture);
 
 Texture::Properties getTextureProperties(TextureUsage usage);
 
+/**
+ * A copy of the 2D \p texture's image in RGBA8, with \p properties, in which
+ * every fully transparent pixel takes the colour of the nearest visible
+ * pixels, so that the image filtered shows no colour its transparency hides.
+ * Null when the texture is not 2D or has no alpha or no pixels to copy. The
+ * copy is not yet initialized.
+ */
+std::shared_ptr<Texture> copyFillingHiddenColor(const Texture &texture, Texture::Properties properties);
+
 inline bool isCompressed(PixelFormat format) {
     return format == PixelFormat::DXT1 || format == PixelFormat::DXT5;
 }

@@ -42,6 +42,9 @@ static float positiveFiniteScale(const variables_map &vars, const char *name) {
     return value;
 }
 
+/** The largest pointer scale: eight times the pointer's own size already fills much of a screen. */
+static constexpr float kMaxCursorScale = 8.0f;
+
 std::unique_ptr<Options> OptionsParser::parse() {
     auto options = std::make_unique<Options>();
 
@@ -88,6 +91,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
         ("guidialogtextscale", value<float>()->default_value(options->graphics.guiDialogTextScale), "dialog text scale")        //
         ("guiborderscale", value<float>()->default_value(options->graphics.guiBorderScale), "GUI border scale")                 //
         ("guilistscale", value<float>()->default_value(options->graphics.guiListScale), "GUI list row scale")                   //
+        ("cursorscale", value<float>()->default_value(options->graphics.cursorScale), "pointer scale")                          //
         ("musicvol", value<int>()->default_value(options->audio.musicVolume), "music volume in percents")                       //
         ("voicevol", value<int>()->default_value(options->audio.voiceVolume), "voice volume in percents")                       //
         ("soundvol", value<int>()->default_value(options->audio.soundVolume), "sound volume in percents")                       //
@@ -167,6 +171,10 @@ std::unique_ptr<Options> OptionsParser::parse() {
     options->graphics.guiDialogTextScale = positiveFiniteScale(vars, "guidialogtextscale");
     options->graphics.guiBorderScale = positiveFiniteScale(vars, "guiborderscale");
     options->graphics.guiListScale = positiveFiniteScale(vars, "guilistscale");
+    options->graphics.cursorScale = positiveFiniteScale(vars, "cursorscale");
+    if (options->graphics.cursorScale > kMaxCursorScale) {
+        throw std::invalid_argument("--cursorscale must be at most 8");
+    }
     options->audio.musicVolume = vars["musicvol"].as<int>();
     options->audio.voiceVolume = vars["voicevol"].as<int>();
     options->audio.soundVolume = vars["soundvol"].as<int>();
