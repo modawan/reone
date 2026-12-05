@@ -36,7 +36,7 @@ public:
 
     // IResourceContainer
 
-    std::optional<ByteBuffer> findResourceData(const ResourceId &id) override;
+    std::optional<ByteBuffer> findResourceData(const ResourceId &id) const override;
 
     const std::unordered_set<ResourceId> &resourceIds() const override { return _resourceIds; }
 

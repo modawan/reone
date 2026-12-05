@@ -37,7 +37,7 @@ public:
 
     // IResourceContainer
 
-    std::optional<ByteBuffer> findResourceData(const ResourceId &id) override {
+    std::optional<ByteBuffer> findResourceData(const ResourceId &id) const override {
         auto it = _idToResource.find(id);
         if (it == _idToResource.end()) {
             return std::nullopt;

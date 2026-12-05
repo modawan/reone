@@ -84,6 +84,12 @@ if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 endif()
 
+# Archives are read by offset and may pass 2 GB: file offsets are 64-bit on
+# every target, 32-bit ones included.
+if(NOT WIN32)
+    add_compile_definitions(_FILE_OFFSET_BITS=64)
+endif()
+
 if(NOT MSVC)
     add_subdirectory(cmake/libbacktrace ${CMAKE_BINARY_DIR}/extern/libbacktrace) # backtrace static library
 endif()

@@ -18,14 +18,14 @@
 #include "reone/resource/container/rim.h"
 
 #include "reone/resource/format/rimreader.h"
-#include "reone/system/stream/fileinput.h"
 
 namespace reone {
 
 namespace resource {
 
 void RimResourceContainer::init() {
-    auto reader = RimReader(_storage.stream());
+    auto stream = _storage.openStream();
+    auto reader = RimReader(*stream);
     reader.load();
 
     for (auto &rimResource : reader.resources()) {
@@ -38,7 +38,7 @@ void RimResourceContainer::init() {
     }
 }
 
-std::optional<ByteBuffer> RimResourceContainer::findResourceData(const ResourceId &id) {
+std::optional<ByteBuffer> RimResourceContainer::findResourceData(const ResourceId &id) const {
     auto it = _idToResource.find(id);
     if (it == _idToResource.end()) {
         return std::nullopt;
@@ -50,9 +50,7 @@ std::optional<ByteBuffer> RimResourceContainer::findResourceData(const ResourceI
     ByteBuffer buf;
     buf.resize(resource.fileSize);
 
-    IInputStream &rim = _storage.stream();
-    rim.seek(resource.offset, SeekOrigin::Begin);
-    rim.read(&buf[0], buf.size());
+    _storage.readAt(resource.offset, buf.data(), buf.size());
 
     return buf;
 }

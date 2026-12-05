@@ -17,7 +17,7 @@
 
 #pragma once
 
-#include "reone/system/stream/fileinput.h"
+#include "reone/system/stream/filereader.h"
 
 #include "../container.h"
 
@@ -35,7 +35,7 @@ public:
 
     // IResourceContainer
 
-    std::optional<ByteBuffer> findResourceData(const ResourceId &id) override;
+    std::optional<ByteBuffer> findResourceData(const ResourceId &id) const override;
 
     const std::unordered_set<ResourceId> &resourceIds() const override { return _resourceIds; }
 
@@ -48,7 +48,7 @@ private:
     };
 
     std::filesystem::path _path;
-    std::unique_ptr<FileInputStream> _exe;
+    std::unique_ptr<FileReader> _exe;
 
     std::unordered_set<ResourceId> _resourceIds;
     std::unordered_map<ResourceId, Resource> _idToResource;
