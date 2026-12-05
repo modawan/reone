@@ -31,11 +31,7 @@ using CmdArgs = boost::program_options::variables_map;
 static int run(const CmdArgs &args) {
     if (args["verbose"].as<bool>()) {
         markMainThread();
-        std::set<LogChannel> channels;
-        channels.insert(LogChannel::Script);
-        channels.insert(LogChannel::Script2);
-        channels.insert(LogChannel::Script3);
-        Logger::instance.init(LogSeverity::Debug, channels, std::nullopt);
+        Logger::instance.init(LogSeverity::Trace, {LogChannel::Script}, std::nullopt);
     }
 
     // Read program from the input NCS file.
