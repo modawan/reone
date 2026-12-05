@@ -68,9 +68,9 @@ static void GLAD_API_PTR onDebugMessage(GLenum, GLenum type, GLuint id, GLenum s
     case GL_DEBUG_SEVERITY_MEDIUM:
         warn(LogChannel::Graphics, format, typeName, id, message);
         break;
+    // Low-severity messages are the driver's hints, kept with notifications so
+    // a log at the default level holds only its errors and warnings.
     case GL_DEBUG_SEVERITY_LOW:
-        info(LogChannel::Graphics, format, typeName, id, message);
-        break;
     case GL_DEBUG_SEVERITY_NOTIFICATION:
     default:
         debug(LogChannel::Graphics, format, typeName, id, message);
