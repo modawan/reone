@@ -247,3 +247,97 @@ TEST(InventoryDisturbed, a_take_within_the_party_inventory_is_not_a_disturbance)
     ASSERT_EQ(player->id(), item->owner());
     EXPECT_EQ(0, probeRuns()["disturbed_party_take"]);
 }
+
+// A placeable keeps who last disturbed its inventory, so GetLastDisturbed
+// answers in a later script of its own as well as in OnInvDisturbed, and does
+// so with no OnInvDisturbed script.
+TEST(InventoryDisturbed, a_placeable_keeps_its_last_disturber_for_later_scripts) {
+    DisturbedFixture fixture;
+    auto container = fixture.game.newPlaceable();
+    auto taker = fixture.addCreature();
+    auto item = fixture.addItemTo(*container);
+    EXPECT_EQ(script::kObjectInvalid, container->lastDisturbed());
+
+    container->runOnInvDisturbed(taker->id(), InventoryDisturbType::Removed, item->id());
+
+    EXPECT_EQ(taker->id(), container->lastDisturbed());
+    fixture.probe("disturbed_later", taker->id(), script::kObjectInvalid);
+    fixture.game.scriptRunner().run("disturbed_later", container->id());
+    EXPECT_EQ(1, probeRuns()["disturbed_later"]);
+    EXPECT_EQ(1, container->getLocalNumber(kLocalDisturber));
+}
+
+// A placeable's OnInvDisturbed names the disturber, and the placeable keeps it
+// after the script.
+TEST(InventoryDisturbed, a_disturbed_placeable_names_and_keeps_its_disturber) {
+    DisturbedFixture fixture;
+    auto giver = fixture.addCreature();
+    auto container = fixture.game.newPlaceable();
+    auto item = fixture.addItemTo(*container);
+    container->setOnInvDisturbed("disturbed_container");
+    fixture.probe("disturbed_container", giver->id(), item->id());
+
+    container->runOnInvDisturbed(giver->id(), InventoryDisturbType::Added, item->id());
+
+    EXPECT_EQ(1, probeRuns()["disturbed_container"]);
+    EXPECT_EQ(1, container->getLocalNumber(kLocalDisturber));
+    EXPECT_EQ(1, container->getLocalNumber(kLocalItem));
+    EXPECT_EQ(static_cast<int>(InventoryDisturbType::Added), container->getLocalNumber(kLocalType));
+    EXPECT_EQ(giver->id(), container->lastDisturbed());
+}
+
+// Outside any disturbance a placeable's GetLastDisturbed is invalid, and a
+// creature caller (whose disturber travels only in its OnDisturbed script)
+// gets invalid outside that script.
+TEST(InventoryDisturbed, last_disturbed_is_invalid_before_any_disturbance) {
+    DisturbedFixture fixture;
+    auto container = fixture.game.newPlaceable();
+    auto creature = fixture.addCreature();
+    fixture.probe("disturbed_none", script::kObjectInvalid, script::kObjectInvalid);
+    fixture.game.scriptRunner().run("disturbed_none", container->id());
+    fixture.game.scriptRunner().run("disturbed_none", creature->id());
+    EXPECT_EQ(2, probeRuns()["disturbed_none"]);
+    EXPECT_EQ(1, container->getLocalNumber(kLocalDisturber));
+    EXPECT_EQ(1, creature->getLocalNumber(kLocalDisturber));
+}
+
+// The K1 Community Patch moves the Therangen obelisk's script
+// (k_pkor_therangen, korr_m37aa) from OnInvDisturbed to OnClosed. There it
+// reads GetInventoryDisturbItem to check a grenade was given, then destroys it
+// and starts the bridge cutscene. A placeable closed after a Give reports what
+// the Give put in.
+TEST(InventoryDisturbed, a_placeable_closed_after_a_give_reports_the_given_item) {
+    DisturbedFixture fixture;
+    auto giver = fixture.addCreature();
+    auto obelisk = fixture.game.newPlaceable();
+    auto grenade = fixture.addItemTo(*obelisk);
+    obelisk->setOnClosed("disturbed_closed");
+
+    obelisk->runOnInvDisturbed(giver->id(), InventoryDisturbType::Added, grenade->id());
+    fixture.probe("disturbed_closed", giver->id(), grenade->id());
+    obelisk->onClosed(giver->id());
+
+    EXPECT_EQ(1, probeRuns()["disturbed_closed"]);
+    EXPECT_EQ(1, obelisk->getLocalNumber(kLocalDisturber));
+    EXPECT_EQ(1, obelisk->getLocalNumber(kLocalItem));
+    EXPECT_EQ(static_cast<int>(InventoryDisturbType::Added), obelisk->getLocalNumber(kLocalType));
+}
+
+// Taking from a placeable and closing it reports the take: the type is
+// Removed, not the Added that GetInventoryDisturbType returns by default.
+TEST(InventoryDisturbed, a_placeable_closed_after_a_take_reports_the_taken_item_as_removed) {
+    DisturbedFixture fixture;
+    auto taker = fixture.addCreature();
+    auto container = fixture.game.newPlaceable();
+    auto item = fixture.addItemTo(*container);
+    container->setOnClosed("disturbed_closed_take");
+
+    container->runOnInvDisturbed(taker->id(), InventoryDisturbType::Removed, item->id());
+    fixture.probe("disturbed_closed_take", taker->id(), item->id());
+    container->onClosed(taker->id());
+
+    EXPECT_EQ(1, probeRuns()["disturbed_closed_take"]);
+    EXPECT_EQ(1, container->getLocalNumber(kLocalDisturber));
+    EXPECT_EQ(1, container->getLocalNumber(kLocalItem));
+    EXPECT_EQ(static_cast<int>(InventoryDisturbType::Removed), container->getLocalNumber(kLocalType));
+}
