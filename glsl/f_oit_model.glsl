@@ -79,11 +79,11 @@ void main() {
         vec3 lightDir = lightPos / max(1e-4, lightDist);
         float diff = max(0.0, dot(normal, lightDir));
         float attenuation = lightAttenuationQuadratic(uLights[i], lightDist);
-        vec3 lightColor = uLights[i].color.rgb;
+        vec3 lightColor = lightScale(uLights[i], isFeatureEnabled(FEATURE_UNSCALEDLIGHTS)) * uLights[i].color.rgb;
         if (uLights[i].ambientOnly) {
-            ambient += uLights[i].multiplier * attenuation * uAmbientColor.rgb * lightColor;
+            ambient += attenuation * uAmbientColor.rgb * lightColor;
         } else {
-            diffuse += uLights[i].multiplier * diff * attenuation * uDiffuseColor.rgb * lightColor;
+            diffuse += diff * attenuation * uDiffuseColor.rgb * lightColor;
         }
     }
     vec3 lighting = min(vec3(1.0), ambient + max(vec3(0.0), diffuse));

@@ -144,6 +144,9 @@ int RetroRenderPass::materialFeatureMask(const Material &material) const {
     if (material.affectedByFog) {
         mask |= UniformsFeatureFlags::fog;
     }
+    if (material.unscaledLights) {
+        mask |= UniformsFeatureFlags::unscaledlights;
+    }
     return mask;
 }
 

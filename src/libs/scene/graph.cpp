@@ -552,6 +552,7 @@ Texture &SceneGraph::render(const glm::ivec2 &dim) {
                 light.radius = _activeLights[i]->radius();
                 light.ambientOnly = static_cast<int>(_activeLights[i]->modelNode().light()->ambientOnly);
                 light.dynamicType = _activeLights[i]->modelNode().light()->dynamicType;
+                light.fade = _activeLights[i]->strength();
             }
             if (hasShadowLight()) {
                 computeLightSpaceMatrices();

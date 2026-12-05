@@ -148,6 +148,9 @@ int PBRRenderPass::materialFeatureMask(const Material &material) const {
     if (material.affectedByFog) {
         mask |= UniformsFeatureFlags::fog;
     }
+    if (material.unscaledLights) {
+        mask |= UniformsFeatureFlags::unscaledlights;
+    }
     if (material.shellOffset != 0.0f) {
         mask |= UniformsFeatureFlags::shell;
     }

@@ -298,6 +298,12 @@ static bool isReceivingShadows(const ModelSceneNode &model, const MeshSceneNode 
     return model.usage() == ModelUsage::Room;
 }
 
+// A creature and what it wears or holds take each light at its colour and
+// fade alone, without its multiplier.
+static bool isLitUnscaled(ModelUsage usage) {
+    return usage == ModelUsage::Creature || usage == ModelUsage::Equipment;
+}
+
 static constexpr float kProjectedBeamDepth = 20.0f;
 static constexpr glm::vec4 kProjectedBeamColor {0.0f, 0.0f, 0.0f, 0.2f};
 static constexpr uint16_t kNoAdjacentFace = 0xffff;
@@ -500,6 +506,7 @@ void MeshSceneNode::render(IRenderPass &pass) {
     if (_sceneGraph.isFogEnabled() && _model.model().isAffectedByFog()) {
         material.affectedByFog = true;
     }
+    material.unscaledLights = isLitUnscaled(_model.usage());
     material.faceCulling = _nodeTextures.diffuse->features().decal ? FaceCullMode::None : FaceCullMode::Back;
     applyForceSight(material);
     drawWithMaterial(pass, material);
