@@ -41,3 +41,24 @@ TEST(TxiReader, should_load_txi) {
     EXPECT_EQ(static_cast<int>(Texture::Blending::Additive), static_cast<int>(features.blending));
     EXPECT_FLOAT_EQ(features.spacingR, 0.015625f);
 }
+
+TEST(TxiReader, preserves_fractional_and_zero_frame_rates) {
+    for (const auto &[text, expected] : {std::pair<const char *, float> {".5", 0.5f}, {"12.5", 12.5f}, {"0", 0.0f}}) {
+        auto bytes = std::string("proceduretype cycle\nfps ") + text + "\n";
+        auto txi = MemoryInputStream(bytes);
+        TxiReader reader;
+        reader.load(txi);
+        EXPECT_FLOAT_EQ(expected, reader.features().fps) << text;
+    }
+}
+
+TEST(TxiReader, skips_malformed_frame_rates_and_keeps_reading) {
+    for (const char *text : {"12.5junk", "nan", "inf", "-0.5", "1e1000"}) {
+        auto bytes = std::string("fps .5\nfps ") + text + "\nnumx 4\n";
+        auto txi = MemoryInputStream(bytes);
+        TxiReader reader;
+        reader.load(txi);
+        EXPECT_FLOAT_EQ(0.5f, reader.features().fps) << text;
+        EXPECT_EQ(4, reader.features().numX) << text;
+    }
+}
