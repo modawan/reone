@@ -46,8 +46,8 @@ std::unique_ptr<Options> OptionsParser::parse() {
     auto options = std::make_unique<Options>();
 
     int defaultLogChannels = 0;
-    for (auto &channel : options->logging.channels) {
-        defaultLogChannels |= static_cast<int>(channel);
+    for (const auto &entry : options->logging.channels) {
+        defaultLogChannels |= static_cast<int>(entry.first);
     }
 
     // Initialize options description
@@ -176,45 +176,48 @@ std::unique_ptr<Options> OptionsParser::parse() {
     options->audio.voices3D = vars["voices3d"].as<int>();
     options->audio.streamedReverb = vars["envstreaming"].as<bool>();
     options->audio.unstreamedReverb = vars["envnonstreaming"].as<bool>();
-    options->logging.severity = static_cast<LogSeverity>(vars["logsev"].as<int>());
+    auto logSeverity = static_cast<LogSeverity>(vars["logsev"].as<int>());
+    options->logging.severity = logSeverity;
 
-    std::set<LogChannel> logChannels;
+    std::map<LogChannel, LogSeverity> logChannels;
     int logChannelsMask = vars["logch"].as<int>();
     if ((logChannelsMask & static_cast<int>(LogChannel::Global)) != 0) {
-        logChannels.insert(LogChannel::Global);
+        logChannels.emplace(LogChannel::Global, logSeverity);
     }
     if ((logChannelsMask & static_cast<int>(LogChannel::Resources)) != 0) {
-        logChannels.insert(LogChannel::Resources);
+        logChannels.emplace(LogChannel::Resources, logSeverity);
     }
     if ((logChannelsMask & static_cast<int>(LogChannel::Resources2)) != 0) {
-        logChannels.insert(LogChannel::Resources2);
+        logChannels.emplace(LogChannel::Resources2, logSeverity);
     }
     if ((logChannelsMask & static_cast<int>(LogChannel::Graphics)) != 0) {
-        logChannels.insert(LogChannel::Graphics);
+        logChannels.emplace(LogChannel::Graphics, logSeverity);
     }
     if ((logChannelsMask & static_cast<int>(LogChannel::Audio)) != 0) {
-        logChannels.insert(LogChannel::Audio);
+        logChannels.emplace(LogChannel::Audio, logSeverity);
     }
     if ((logChannelsMask & static_cast<int>(LogChannel::GUI)) != 0) {
-        logChannels.insert(LogChannel::GUI);
+        logChannels.emplace(LogChannel::GUI, logSeverity);
     }
     if ((logChannelsMask & static_cast<int>(LogChannel::Perception)) != 0) {
-        logChannels.insert(LogChannel::Perception);
+        logChannels.emplace(LogChannel::Perception, logSeverity);
     }
     if ((logChannelsMask & static_cast<int>(LogChannel::Conversation)) != 0) {
-        logChannels.insert(LogChannel::Conversation);
+        logChannels.emplace(LogChannel::Conversation, logSeverity);
     }
     if ((logChannelsMask & static_cast<int>(LogChannel::Combat)) != 0) {
-        logChannels.insert(LogChannel::Combat);
+        logChannels.emplace(LogChannel::Combat, logSeverity);
     }
     if ((logChannelsMask & static_cast<int>(LogChannel::Script)) != 0) {
-        logChannels.insert(LogChannel::Script);
+        logChannels.emplace(LogChannel::Script, logSeverity);
     }
+    // The Script2 bit turns the script channel on. The Script3 bit adds the
+    // VM's instruction trace wherever logsev shows debug lines.
     if ((logChannelsMask & static_cast<int>(LogChannel::Script2)) != 0) {
-        logChannels.insert(LogChannel::Script2);
+        logChannels.emplace(LogChannel::Script, logSeverity);
     }
     if ((logChannelsMask & static_cast<int>(LogChannel::Script3)) != 0) {
-        logChannels.insert(LogChannel::Script3);
+        logChannels.insert_or_assign(LogChannel::Script, logSeverity <= LogSeverity::Debug ? LogSeverity::Trace : logSeverity);
     }
     options->logging.channels = std::move(logChannels);
 

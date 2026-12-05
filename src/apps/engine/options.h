@@ -27,7 +27,7 @@ namespace reone {
 struct Options {
     struct Logging {
         LogSeverity severity {LogSeverity::Info};
-        std::set<LogChannel> channels {LogChannel::Global};
+        std::map<LogChannel, LogSeverity> channels {{LogChannel::Global, LogSeverity::Info}};
     };
 
     game::GameOptions game;

@@ -50,7 +50,10 @@ int main(int argc, char **argv) {
         return 1;
     }
     try {
-        Logger::instance.init(options->logging.severity, options->logging.channels, kLogFilename);
+        Logger::instance.init(options->logging.severity, {}, kLogFilename);
+        for (const auto &[channel, severity] : options->logging.channels) {
+            Logger::instance.setChannelSeverity(channel, severity);
+        }
         installCrashReport(Logger::instance);
         info(kEngineStartupMessage);
     } catch (const std::exception &ex) {

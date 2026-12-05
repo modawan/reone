@@ -94,6 +94,6 @@ The channel mask filters debug and info messages. Warnings and errors are logged
 - 64 - Perception
 - 128 - Conversation
 - 256 - Combat
-- 512 - Script
-- 1024 - Script (verbose)
-- 2048 - Script (very verbose)
+- 512 - Script: script runs and the engine actions they call
+- 1024 - Script, the same as 512
+- 2048 - Script, with every instruction at logsev 0

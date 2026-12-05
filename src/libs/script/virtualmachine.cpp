@@ -40,7 +40,7 @@ VirtualMachine::VirtualMachine(std::shared_ptr<ScriptProgram> program, std::uniq
     _context(std::move(context)),
     _program(std::move(program)) {
 
-    _logEnabled = Logger::instance.isEnabled(LogChannel::Script3, LogSeverity::Debug);
+    _logEnabled = Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Trace);
 
     static std::unordered_map<InstructionType, std::function<void(VirtualMachine *, const Instruction &)>> g_handlers {
         {InstructionType::CPDOWNSP, &VirtualMachine::executeCPDOWNSP},
@@ -276,8 +276,8 @@ int VirtualMachine::execute(uint32_t insOff) {
             halt = true;
         }
 
-        if (Logger::instance.isEnabled(LogChannel::Script3, LogSeverity::Debug)) {
-            debug(LogChannel::Script3, "Instruction: %s %s", describeInstruction(ins, *_context->routines), _logStream.str());
+        if (Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Trace)) {
+            trace(LogChannel::Script, "Instruction: %s %s", describeInstruction(ins, *_context->routines), _logStream.str());
             _logStream.str("");
             _logStream.clear();
         }
@@ -447,13 +447,13 @@ void VirtualMachine::executeACTION(const Instruction &ins) {
     }
 
     Variable retValue = routine.invoke(args, *_context);
-    if (Logger::instance.isEnabled(LogChannel::Script2, LogSeverity::Debug)) {
+    if (Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Debug)) {
         std::vector<std::string> argStrings;
         for (auto &arg : args) {
             argStrings.push_back(arg.toString());
         }
         std::string argsString(boost::join(argStrings, ", "));
-        debug(LogChannel::Script2, "Action: %04x %s(%s) -> %s", ins.offset, routine.name(), argsString, retValue.toString());
+        debug(LogChannel::Script, "Action: %04x %s(%s) -> %s", ins.offset, routine.name(), argsString, retValue.toString());
     }
     switch (routine.returnType()) {
     case VariableType::Void: {
