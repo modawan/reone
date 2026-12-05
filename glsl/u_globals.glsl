@@ -8,6 +8,7 @@ struct Light {
     float radius;
     bool ambientOnly;
     int dynamicType;
+    float fade;
 };
 
 layout(std140) uniform Globals {

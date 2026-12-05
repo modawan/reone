@@ -86,7 +86,8 @@ void main() {
     bool envmapped;
     bool shadowsEnabled;
     bool fogEnabled;
-    unpackGeometryFeatures(lightmapSample.a, envmapped, shadowsEnabled, fogEnabled);
+    bool unscaledLights;
+    unpackGeometryFeatures(lightmapSample.a, envmapped, shadowsEnabled, fogEnabled, unscaledLights);
     environment *= int(envmapped);
 
     float shadow = getShadow(eyePos, fragPosWorld, normal, sShadowMap, sShadowMapCube);
@@ -125,7 +126,7 @@ void main() {
                     continue;
                 }
                 float attenuation = lightAttenuationQuadratic(uLights[i], lightDist);
-                vec3 radiance = uLights[i].multiplier * attenuation * gammaToLinear(uLights[i].color.rgb);
+                vec3 radiance = lightScale(uLights[i], unscaledLights) * attenuation * gammaToLinear(uLights[i].color.rgb);
                 if (uLights[i].ambientOnly) {
                     irradiance += radiance;
                 } else {

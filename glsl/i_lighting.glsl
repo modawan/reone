@@ -4,3 +4,9 @@ const int LIGHT_DYNAMIC_TYPE_DYNAMIC_ONLY = 2;
 float lightAttenuationQuadratic(Light light, float distance) {
     return pow(light.radius, 2.0) / pow(light.radius + distance, 2.0);
 }
+
+// A light shines at its colour times its multiplier, or, on a surface whose
+// lights are unscaled, times only how far it has faded in.
+float lightScale(Light light, bool unscaled) {
+    return unscaled ? light.fade : light.multiplier;
+}
