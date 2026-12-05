@@ -106,8 +106,8 @@ void ResourceDirector::init() {
  * to rebuild the installation or to leave the save that is loaded.
  */
 void ResourceDirector::onModuleLoad(const std::string &name) {
-    commitModuleLoad(planModuleLoad(
-        name, _saveSession ? _saveSession->workingState() : nullptr));
+    commitModuleLoad(planModuleLoad(captureModulePlan(
+        name, _saveSession ? _saveSession->workingState() : nullptr)));
 }
 
 /**
@@ -154,7 +154,26 @@ std::shared_ptr<Gff> decodeModuleGff(
 std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareModuleLoad(
     const std::string &name,
     std::shared_ptr<const SaveWorkingState> workingState) {
-    auto candidate = planModuleLoad(name, std::move(workingState));
+    return prepareModuleLoad(captureModulePreparation(name, std::move(workingState)));
+}
+
+ModulePreparationInput ResourceDirector::captureModulePlan(
+    const std::string &name,
+    std::shared_ptr<const SaveWorkingState> workingState) {
+    ModulePreparationInput input;
+    input.name = name;
+    input.game = _gameId;
+    input.gamePath = _gamePath;
+    input.odysseyRoots = _odysseyRoots;
+    input.workingState = std::move(workingState);
+    input.moduleSaveTable = _twoDas.get(kModuleSaveTableName);
+    return input;
+}
+
+ModulePreparationInput ResourceDirector::captureModulePreparation(
+    const std::string &name,
+    std::shared_ptr<const SaveWorkingState> workingState) {
+    auto input = captureModulePlan(name, std::move(workingState));
 
     // The candidate is inspected in a list of its own: the sources mounted
     // here, open as they are, without the outgoing module's, and the
@@ -164,7 +183,18 @@ std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareModuleLoad(
     static const std::set<ResourceOwner> kOutgoingModuleOwners {
         ResourceOwner::ActiveModule,
         ResourceOwner::ActiveModuleState};
-    auto view = _resources.detached(kOutgoingModuleOwners);
+    input.resources = _resources.detached(kOutgoingModuleOwners);
+    return input;
+}
+
+// A static member: it has no director to read from, only what was captured.
+std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareModuleLoad(
+    ModulePreparationInput input) {
+    if (!input.resources) {
+        throw std::invalid_argument("Module preparation needs its resources captured");
+    }
+    auto candidate = planModuleLoad(input);
+    auto &view = input.resources;
     auto report = mountModuleLoad(*view, *candidate);
     if (report.outcome == ModuleLoadOutcome::Failed) {
         throw ResourceNotFoundException(
@@ -691,10 +721,6 @@ void ResourceDirector::loadGlobalResources() {
     loadLiveResources();
 }
 
-std::vector<ModuleSearchRoot> ResourceDirector::moduleSearchRoots() {
-    return resource::moduleSearchRoots(_gameId, _gamePath, _odysseyRoots);
-}
-
 /**
  * Offer the module's staged active state, when a save archive in scope holds
  * it.
@@ -743,10 +769,9 @@ void ResourceDirector::addStagedModuleSources(const std::string &moduleRoot,
  * table does not describe - no table, no row, or no cell - is included in
  * saves and autosaves on every entry.
  */
-ModuleSaveRules ResourceDirector::moduleSaveRules(const std::string &module) {
+static ModuleSaveRules moduleSaveRulesIn(const TwoDA *table, const std::string &module) {
     ModuleSaveRules rules;
     rules.autosaveOnEnter = ModuleAutosave::Always;
-    auto table = _twoDas.get(kModuleSaveTableName);
     if (!table) {
         return rules;
     }
@@ -767,6 +792,10 @@ ModuleSaveRules ResourceDirector::moduleSaveRules(const std::string &module) {
     return rules;
 }
 
+ModuleSaveRules ResourceDirector::moduleSaveRules(const std::string &module) {
+    return moduleSaveRulesIn(_twoDas.get(kModuleSaveTableName).get(), module);
+}
+
 std::vector<std::string> ResourceDirector::saveGroupModules(int group) {
     std::vector<std::string> modules;
     auto table = _twoDas.get(kModuleSaveTableName);
@@ -783,15 +812,17 @@ std::vector<std::string> ResourceDirector::saveGroupModules(int group) {
 }
 
 std::unique_ptr<PreparedModuleLoad> ResourceDirector::planModuleLoad(
-    const std::string &name,
-    std::shared_ptr<const SaveWorkingState> workingState) {
-    auto discovered = discoverModuleSources(name, moduleSearchRoots());
+    const ModulePreparationInput &input) {
+    const auto &name = input.name;
+    const auto &workingState = input.workingState;
+    auto discovered = discoverModuleSources(
+        name, resource::moduleSearchRoots(input.game, input.gamePath, input.odysseyRoots));
     if (discovered.nameRejection) {
         throw ResourceNotFoundException("Not a supported module name: " + name);
     }
 
     RuntimeModuleSourceIndex index;
-    for (auto &source : discoverRimsModuleAdjuncts(discovered.moduleRoot, _gamePath)) {
+    for (auto &source : discoverRimsModuleAdjuncts(discovered.moduleRoot, input.gamePath)) {
         index.add(RuntimeModuleSource {source.candidate, source.path});
     }
 
@@ -801,9 +832,9 @@ std::unique_ptr<PreparedModuleLoad> ResourceDirector::planModuleLoad(
     addStagedModuleSources(discovered.moduleRoot, workingState, index);
 
     ModulePolicyRequest request;
-    request.game = _gameId;
+    request.game = input.game;
     request.moduleName = discovered.moduleRoot;
-    request.includeInSave = moduleSaveRules(discovered.moduleRoot).includeInSave;
+    request.includeInSave = moduleSaveRulesIn(input.moduleSaveTable.get(), discovered.moduleRoot).includeInSave;
 
     auto inventory = index.inventory();
     // Saved mode is a property of the form the active table takes, not of the
