@@ -93,6 +93,7 @@ private:
     wxSlider *_sliderVolumeSound;
     wxSlider *_sliderVolumeMovie;
     wxChoice *_choiceLogSeverity;
+    std::vector<std::pair<LogChannel, wxChoice *>> _choiceLogChannels;
 
     void OnLaunch(wxCommandEvent &event);
     void OnSaveConfig(wxCommandEvent &event);

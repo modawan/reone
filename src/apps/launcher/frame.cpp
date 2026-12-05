@@ -339,6 +339,10 @@ LauncherFrame::LauncherFrame() :
 
     // Logging
 
+    // Entries the engine would skip, old numbers included, are left out here
+    // and so are gone once the configuration is saved.
+    auto logSpec = parseLogSpec(_config.logsev).spec;
+
     wxArrayString logSeverityChoices;
     for (auto severity : logSeverities()) {
         logSeverityChoices.Add(levelLabel(severity));
@@ -346,11 +350,34 @@ LauncherFrame::LauncherFrame() :
 
     auto labelLogSeverity = new wxStaticText(this, wxID_ANY, "Level", wxDefaultPosition, wxDefaultSize);
     _choiceLogSeverity = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, logSeverityChoices);
-    _choiceLogSeverity->SetSelection(levelIndex(parseLogSpec(_config.logsev).spec.defaultSeverity));
+    _choiceLogSeverity->SetSelection(levelIndex(logSpec.defaultSeverity));
+
+    // A channel's first choice follows the level above.
+    wxArrayString logChannelChoices;
+    logChannelChoices.Add("Default");
+    for (const auto &label : logSeverityChoices) {
+        logChannelChoices.Add(label);
+    }
+
+    auto labelLogChannels = new wxStaticText(this, wxID_ANY, "Channels", wxDefaultPosition, wxDefaultSize);
+    // Two columns, a channel's name and its dropdown, with gaps as wide as the
+    // borders around the window's other controls.
+    auto logChannelsSizer = new wxFlexGridSizer(2, wxSize(3, 3));
+    logChannelsSizer->AddGrowableCol(1);
+    for (auto channel : logChannels()) {
+        auto choice = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, logChannelChoices);
+        auto own = logSpec.channelSeverities.find(channel);
+        choice->SetSelection(own != logSpec.channelSeverities.end() ? levelIndex(own->second) + 1 : 0);
+        logChannelsSizer->Add(new wxStaticText(this, wxID_ANY, logChannelName(channel)), wxSizerFlags(0).CenterVertical());
+        logChannelsSizer->Add(choice, wxSizerFlags(1).Expand());
+        _choiceLogChannels.emplace_back(channel, choice);
+    }
 
     auto loggingSizer = new wxStaticBoxSizer(wxVERTICAL, this, "Logging");
     loggingSizer->Add(labelLogSeverity, wxSizerFlags(0).Expand());
     loggingSizer->Add(_choiceLogSeverity, wxSizerFlags(0).Expand());
+    loggingSizer->Add(labelLogChannels, wxSizerFlags(0).Expand());
+    loggingSizer->Add(logChannelsSizer, wxSizerFlags(0).Expand());
 
     // END Logging
 
@@ -526,9 +553,13 @@ void LauncherFrame::SaveConfiguration() {
     _config.voicevol = _sliderVolumeVoice->GetValue();
     _config.soundvol = _sliderVolumeSound->GetValue();
     _config.movievol = _sliderVolumeMovie->GetValue();
-    // Channel levels already in the configuration are kept.
-    auto logSpec = parseLogSpec(_config.logsev).spec;
+    LogSpec logSpec;
     logSpec.defaultSeverity = logSeverities().at(static_cast<size_t>(_choiceLogSeverity->GetSelection()));
+    for (const auto &[channel, choice] : _choiceLogChannels) {
+        if (choice->GetSelection() > 0) {
+            logSpec.channelSeverities.emplace(channel, logSeverities().at(static_cast<size_t>(choice->GetSelection() - 1)));
+        }
+    }
     _config.logsev = formatLogSpec(logSpec);
 
     std::vector<std::string> lines;
