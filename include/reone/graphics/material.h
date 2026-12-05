@@ -71,6 +71,11 @@ public:
     bool staticObject {false};
     bool affectedByShadows {false};
     bool affectedByFog {false};
+    /**
+     * Whether lights shine on the surface at their colour times how far they
+     * have faded in, leaving out their multiplier.
+     */
+    bool unscaledLights {false};
 
     std::optional<BlendMode> blending;
     std::optional<FaceCullMode> faceCulling;
@@ -87,6 +92,9 @@ public:
         }
         return it->second;
     }
+
+    /** The shader features (UniformsFeatureFlags) the material is drawn with. */
+    int featureMask() const;
 };
 
 } // namespace graphics

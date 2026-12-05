@@ -57,6 +57,7 @@ struct UniformsFeatureFlags {
     static constexpr int forceglow = 1 << 16;
     static constexpr int maintexarray = 1 << 17;
     static constexpr int punchthrough = 1 << 18;
+    static constexpr int unscaledlights = 1 << 19;
 };
 
 struct alignas(16) GlobalUniformsLight {
@@ -66,6 +67,8 @@ struct alignas(16) GlobalUniformsLight {
     float radius {1.0f};
     int ambientOnly {0};
     int dynamicType {0};
+    /** How far the light has faded in, 0 to 1; the multiplier includes it. */
+    float fade {1.0f};
 };
 
 struct GlobalUniforms {
