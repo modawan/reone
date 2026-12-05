@@ -17,6 +17,8 @@
 
 #include "reone/resource/provider/textures.h"
 
+#include <algorithm>
+
 #include "reone/graphics/format/curreader.h"
 #include "reone/graphics/format/tgareader.h"
 #include "reone/graphics/format/tpcreader.h"
@@ -25,6 +27,7 @@
 #include "reone/graphics/texture.h"
 #include "reone/graphics/textureutil.h"
 #include "reone/graphics/types.h"
+#include "reone/resource/modulepolicy.h"
 #include "reone/resource/resources.h"
 #include "reone/system/exception/endofstream.h"
 #include "reone/system/exception/validation.h"
@@ -72,44 +75,34 @@ static std::optional<Texture::Features> tpcFeatures(IResources &resources, const
 }
 
 // The kind of source a texture's format is found in, in the order a texture
-// is looked for: a replacement set while running, then loose files, then
-// resource images, then encapsulated archives of either class, and last the
-// KEY's BIFs. A source the lookup places in one of those groups is ranked by
-// its group; one placed in none, by what it reads from, resources held in
-// memory with loose files and the executable last.
+// is looked for: a replacement set while running, then the buckets in the
+// order the lookup searches them (loose files, class 1 archives such as
+// patch.erf, resource images, class 2 archives such as the texture packs and
+// modules, and last the KEY's BIFs). A source placed in no bucket is ranked
+// by what it reads from: resources held in memory with loose files, RIMs
+// before ERFs, and the executable last.
 static int sourceKindOrder(const ResourceSourceRef &source) {
     if (source.form == ResourceSourceForm::Replacement) {
         return 0;
     }
     if (source.bucket) {
-        switch (*source.bucket) {
-        case ResourceSourceBucket::LooseDirectory:
-            return 1;
-        case ResourceSourceBucket::ResourceImage:
-            return 2;
-        case ResourceSourceBucket::EncapsulatedClass1:
-        case ResourceSourceBucket::EncapsulatedClass2:
-            return 3;
-        case ResourceSourceBucket::KeyBif:
-            return 4;
-        }
+        const auto it = std::find(kRawResourceLookupOrder.begin(), kRawResourceLookupOrder.end(), *source.bucket);
+        return 1 + static_cast<int>(it - kRawResourceLookupOrder.begin());
     }
     switch (source.form) {
     case ResourceSourceForm::Folder:
     case ResourceSourceForm::Memory:
         return 1;
     case ResourceSourceForm::Rim:
-        return 2;
-    case ResourceSourceForm::Erf:
         return 3;
-    default:
+    case ResourceSourceForm::Erf:
         return 4;
+    default:
+        return 5;
     }
 }
 
-// A texture found as both a TGA and a TPC takes the one found in the kind of
-// source looked in first; within one kind, the TPC.
-static bool takesTga(const std::optional<ResourceSourceRef> &tga, const std::optional<ResourceSourceRef> &tpc) {
+bool takesTga(const std::optional<ResourceSourceRef> &tga, const std::optional<ResourceSourceRef> &tpc) {
     return tga && (!tpc || sourceKindOrder(*tga) < sourceKindOrder(*tpc));
 }
 

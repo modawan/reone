@@ -44,6 +44,14 @@ public:
     virtual std::shared_ptr<graphics::Texture> get(const std::string &resRef, graphics::TextureUsage usage = graphics::TextureUsage::Default) = 0;
 };
 
+/**
+ * Whether a texture found both as a TGA and as a TPC is read from the TGA:
+ * the one in the kind of source looked in first wins, and within one kind
+ * the TPC does, as in the original game. So an override TGA comes before a
+ * texture pack's TPC, and an override TPC before a TGA there.
+ */
+bool takesTga(const std::optional<ResourceSourceRef> &tga, const std::optional<ResourceSourceRef> &tpc);
+
 class Textures : public ITextures, boost::noncopyable {
 public:
     Textures(graphics::GraphicsOptions &options, IResources &resources) :
