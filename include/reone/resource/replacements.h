@@ -37,6 +37,10 @@ public:
 
     /// Changes whenever any replacement is set or removed.
     virtual uint64_t generation() const = 0;
+
+    /// The replacements as they stand now, in a store of their own that
+    /// nothing changes afterwards.
+    virtual std::shared_ptr<const IResourceReplacements> snapshot() const = 0;
 };
 
 class ResourceReplacements : public IResourceReplacements, boost::noncopyable {
@@ -48,6 +52,7 @@ public:
     std::optional<Resource> findResourceReplacement(const ResourceId &id) const override;
     uint64_t revision(const ResourceId &id) const override;
     uint64_t generation() const override { return _nextRevision; }
+    std::shared_ptr<const IResourceReplacements> snapshot() const override;
 
 private:
     std::unordered_map<ResourceId, std::shared_ptr<const ByteBuffer>> _resources;

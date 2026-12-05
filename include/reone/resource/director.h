@@ -37,6 +37,7 @@ namespace resource {
 class Gff;
 class IResources;
 class ITwoDAs;
+class TwoDA;
 class PreparedModuleLoadTestFactory;
 
 /**
@@ -119,6 +120,48 @@ struct ModuleSaveRules {
     /** Entering the module discards the saved state of every module in this group. */
     std::optional<int> deleteSaveGroupOnEnter;
     ModuleAutosave autosaveOnEnter {ModuleAutosave::Never};
+};
+
+/**
+ * What planning a module reads, taken from the game at one moment: enough to
+ * say which sources the module is made of, without opening any of them.
+ *
+ * Nothing here changes once it is taken: the saved state is frozen and the
+ * save table is the decoded one in use then.
+ */
+struct ModulePlanInput {
+    std::string name;
+    GameID game {GameID::KotOR};
+    std::filesystem::path gamePath;
+    OdysseyResourceRoots odysseyRoots;
+    std::shared_ptr<const SaveWorkingState> workingState;
+    /** The module save table, or none where the game has none. */
+    std::shared_ptr<const TwoDA> moduleSaveTable;
+};
+
+/**
+ * Everything preparing a module reads, taken from the game at one moment:
+ * what its plan needs, and the resources the module is inspected through.
+ *
+ * Preparation works from this alone, so it can be handed to another thread.
+ * One cannot be made without its resources.
+ */
+struct ModulePreparationInput {
+    ModulePlanInput plan;
+    /**
+     * The mounted sources without the outgoing module's: a detached list
+     * with the replacements as they stood.
+     */
+    std::unique_ptr<IResources> resources;
+
+    /** @throws std::invalid_argument when given no resources */
+    ModulePreparationInput(ModulePlanInput plan, std::unique_ptr<IResources> resources) :
+        plan(std::move(plan)),
+        resources(std::move(resources)) {
+        if (!this->resources) {
+            throw std::invalid_argument("Module preparation needs its resources captured");
+        }
+    }
 };
 
 class IResourceDirector {
@@ -219,6 +262,19 @@ public:
         std::shared_ptr<const SaveWorkingState> workingState) override;
     void commitModuleLoad(
         std::unique_ptr<PreparedModuleLoad> candidate) override;
+
+    /** Takes what preparing the named module will read. Reads the game; preparing does not. */
+    ModulePreparationInput captureModulePreparation(
+        const std::string &name,
+        std::shared_ptr<const SaveWorkingState> workingState);
+    /**
+     * Prepares a module from what was captured for it and nothing else, so it
+     * is unaffected by anything the game does meanwhile. It has no director
+     * to read from: prepareModuleLoad is the one that reads the game.
+     */
+    static std::unique_ptr<PreparedModuleLoad> prepareCapturedModule(
+        ModulePreparationInput input);
+
     std::optional<Resource> findSaveMetadata(const ResourceId &id) override;
     std::optional<Resource> findSaveWorking(const ResourceId &id) override;
     std::unordered_set<ResourceId> saveWorkingResourceIds() const override;
@@ -268,19 +324,21 @@ private:
     std::unique_ptr<SaveSessionState> buildSaveSession(const SaveSlotDescriptor &slot);
     void commitSaveSession(std::unique_ptr<SaveSessionState> candidate);
 
-    std::unique_ptr<PreparedModuleLoad> planModuleLoad(
+    /** Takes what planning the named module will read. */
+    ModulePlanInput captureModulePlan(
         const std::string &name,
         std::shared_ptr<const SaveWorkingState> workingState);
+    static std::unique_ptr<PreparedModuleLoad> planModuleLoad(
+        const ModulePlanInput &input);
     /** Mounts the candidate's plan into a list: the game's at a commit, a detached one while preparing. */
-    ModuleMountReport mountModuleLoad(
+    static ModuleMountReport mountModuleLoad(
         IResources &resources,
         const PreparedModuleLoad &candidate);
     void logModuleMount(
         const PreparedModuleLoad &candidate,
         const ModuleMountReport &report) const;
 
-    std::vector<ModuleSearchRoot> moduleSearchRoots();
-    void addStagedModuleSources(
+    static void addStagedModuleSources(
         const std::string &moduleRoot,
         const std::shared_ptr<const SaveWorkingState> &workingState,
         RuntimeModuleSourceIndex &index);
