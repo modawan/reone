@@ -54,7 +54,7 @@ constexpr SeverityName kSeverityNames[] {
     {LogSeverity::Info, "info", "INFO"},
     {LogSeverity::Warn, "warn", "WARN"},
     {LogSeverity::Error, "error", "ERROR"},
-    {LogSeverity::None, "none", "NONE"}};
+    {LogSeverity::None, "off", "OFF"}};
 
 const SeverityName &severityEntry(LogSeverity severity) {
     auto it = std::find_if(std::begin(kSeverityNames), std::end(kSeverityNames), [severity](const auto &entry) {

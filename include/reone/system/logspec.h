@@ -1,0 +1,52 @@
+/*
+ * Copyright (c) 2026 The reone project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+#include "types.h"
+
+namespace reone {
+
+/**
+ * The severities a log writes from: a default for every channel, and the
+ * channels that have one of their own.
+ */
+struct LogSpec {
+    LogSeverity defaultSeverity {LogSeverity::Info};
+    std::map<LogChannel, LogSeverity> channelSeverities;
+};
+
+/** A spec read from text, and why any of its entries were skipped. */
+struct ParsedLogSpec {
+    LogSpec spec;
+    std::vector<std::string> warnings;
+};
+
+/**
+ * Reads a spec like "info,script=trace". Entries are separated by commas, and
+ * whitespace around an entry or its '=' doesn't matter. A bare level is the
+ * default for every channel, "channel=level" gives a channel its own level,
+ * and a bare channel, or one with nothing after its '=', logs from trace. An
+ * entry with nothing before its '=' sets the default. A later entry wins over
+ * an earlier one, and names match whatever their case. Without a bare level
+ * the default stays info. An entry is skipped, with a warning saying why, when
+ * it names no known level or channel, '=' on its own included, or has more
+ * than one '='. Throws only if memory runs out.
+ */
+ParsedLogSpec parseLogSpec(std::string_view text);
+
+} // namespace reone
