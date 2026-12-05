@@ -90,4 +90,15 @@ ParsedLogSpec parseLogSpec(std::string_view text) {
     }
 }
 
+std::string formatLogSpec(const LogSpec &spec) {
+    std::string text(logSeverityName(spec.defaultSeverity));
+    for (const auto &[channel, severity] : spec.channelSeverities) {
+        text += ",";
+        text += logChannelName(channel);
+        text += "=";
+        text += logSeverityName(severity);
+    }
+    return text;
+}
+
 } // namespace reone
