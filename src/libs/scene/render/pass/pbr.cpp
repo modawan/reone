@@ -182,18 +182,18 @@ void PBRRenderPass::drawBillboard(Texture &texture,
 
 void PBRRenderPass::drawParticles(Texture &texture,
                                   FaceCullMode faceCulling,
-                                  bool premultipliedAlpha,
+                                  bool additive,
                                   const glm::ivec2 &gridSize,
                                   const std::vector<ParticleInstance> &particles) {
     _context.useProgram(_shaderRegistry.get(ShaderProgramId::oitParticles));
     _context.bindTexture(texture, TextureUnits::mainTex);
-    _uniforms.setLocals([&premultipliedAlpha](auto &locals) {
+    _uniforms.setLocals([&additive](auto &locals) {
         locals.reset();
-        if (premultipliedAlpha) {
-            locals.featureMask |= UniformsFeatureFlags::premulalpha;
+        if (additive) {
+            locals.featureMask |= UniformsFeatureFlags::additive;
         }
     });
-    _uniforms.setParticles([&gridSize, &premultipliedAlpha, &particles](auto &p) {
+    _uniforms.setParticles([&gridSize, &particles](auto &p) {
         p.gridSize = gridSize;
         for (size_t i = 0; i < particles.size(); ++i) {
             const auto &particle = particles[i];

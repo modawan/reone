@@ -22,6 +22,7 @@
 
 layout(location = 0) out vec4 fragColor1;
 layout(location = 1) out vec4 fragColor2;
+layout(location = 2) out vec4 fragAdditive;
 
 void main() {
     float alpha = uColor.a;
@@ -32,4 +33,5 @@ void main() {
     float w = OIT_weight(gl_FragCoord.z, alpha);
     fragColor1 = vec4(uColor.rgb * w, alpha);
     fragColor2 = vec4(w);
+    fragAdditive = vec4(0.0);
 }

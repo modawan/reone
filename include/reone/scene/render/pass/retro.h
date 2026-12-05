@@ -78,7 +78,7 @@ public:
 
     void drawParticles(graphics::Texture &texture,
                        graphics::FaceCullMode faceCulling,
-                       bool premultipliedAlpha,
+                       bool additive,
                        const glm::ivec2 &gridSize,
                        const std::vector<ParticleInstance> &particles) override;
 

@@ -3,12 +3,15 @@
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/options.h"
+#include "reone/graphics/texture.h"
+#include "reone/gui/sceneinitializer.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/node/camera.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/particle.h"
 #include "reone/system/randomutil.h"
-#include "reone/gui/sceneinitializer.h"
+
 #include "../fixtures/audio.h"
 #include "../fixtures/graphics.h"
 #include "../fixtures/resource.h"
@@ -19,6 +22,9 @@ using namespace reone::graphics;
 using namespace reone::audio;
 using namespace reone::scene;
 using namespace reone::resource;
+
+using testing::_;
+using testing::Return;
 
 TEST(EmitterSceneNode, looping_model_animation_rearms_single_emitter_after_particle_expires) {
     auto graphicsOpt = GraphicsOptions();
@@ -576,4 +582,141 @@ TEST(EmitterPrewarm, no_seeded_particle_is_born_already_expired) {
         EXPECT_EQ(seeded, emitter->children().size())
             << "birthrate " << birthrate << " life " << lifeExpectancy;
     }
+}
+
+namespace {
+
+/** Records the blend and the particles of the last particle draw. */
+class ParticleDrawRecorder : public IRenderPass {
+public:
+    bool drawn {false};
+    bool additive {false};
+    std::vector<ParticleInstance> particles;
+
+    void drawParticles(Texture &, FaceCullMode, bool additive, const glm::ivec2 &, const std::vector<ParticleInstance> &particles) override {
+        drawn = true;
+        this->additive = additive;
+        this->particles = particles;
+    }
+
+    void draw(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &) override {}
+    void drawSkinned(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &) override {}
+    void drawDangly(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
+    void drawSaber(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
+    void drawBillboard(Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
+    void drawProjectedBeam(Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
+    void drawGrass(float, float, Texture &, std::optional<std::reference_wrapper<Texture>> &, const std::vector<GrassInstance> &) override {}
+    void drawAABB(const std::vector<glm::vec4> &) override {}
+    void drawImage(Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4, ImageAlphaMode, int) override {}
+    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
+    void drawImages(Texture *, const std::vector<ImageQuad> &, glm::vec4, ImageAlphaMode, int) override {}
+};
+
+/**
+ * A scene with a camera and one single emitter of the given blend, whose one
+ * particle is keyed with the given colour and alpha for its whole life.
+ */
+struct ParticleDrawScene {
+    GraphicsOptions graphicsOpt;
+    MockRenderPipelineFactory pipelineFactory;
+    TestGraphicsModule graphicsModule;
+    TestAudioModule audioModule;
+    TestResourceModule resourceModule;
+    std::unique_ptr<SceneGraph> graph;
+    std::shared_ptr<CameraSceneNode> camera;
+    std::shared_ptr<ModelSceneNode> model;
+    EmitterSceneNode *emitter {nullptr};
+
+    ParticleDrawScene(ModelNode::Emitter::BlendMode blendMode, glm::vec3 color, float alpha) {
+        graphicsModule.init();
+        audioModule.init();
+        resourceModule.init();
+        graph = std::make_unique<SceneGraph>(
+            "test",
+            pipelineFactory,
+            graphicsOpt,
+            graphicsModule.services(),
+            audioModule.services(),
+            resourceModule.services());
+        auto texture = std::make_shared<Texture>("fx_spark", TextureType::TwoDim, Texture::Properties());
+        EXPECT_CALL(resourceModule.textures(), get(_, _)).WillRepeatedly(Return(texture));
+        camera = graph->newCamera();
+        camera->setOrthographicProjection(-1.0f, 1.0f, -1.0f, 1.0f, 0.0f, -3.0f);
+        graph->setActiveCamera(camera.get());
+
+        auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        auto emitterData = std::make_shared<ModelNode::Emitter>();
+        emitterData->updateMode = ModelNode::Emitter::UpdateMode::Single;
+        emitterData->renderMode = ModelNode::Emitter::RenderMode::Normal;
+        emitterData->blendMode = blendMode;
+        emitterData->textureName = "fx_spark";
+        auto emitterNode = std::make_shared<ModelNode>(1, "emitter", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
+        emitterNode->setEmitter(emitterData);
+        emitterNode->floatTracks()[ControllerTypes::lifeExp].add(0.0f, 1.0f);
+        emitterNode->floatTracks()[ControllerTypes::alphaStart].add(0.0f, alpha);
+        emitterNode->floatTracks()[ControllerTypes::alphaMid].add(0.0f, alpha);
+        emitterNode->floatTracks()[ControllerTypes::alphaEnd].add(0.0f, alpha);
+        emitterNode->vectorTracks()[ControllerTypes::colorStart].add(0.0f, color);
+        emitterNode->vectorTracks()[ControllerTypes::colorMid].add(0.0f, color);
+        emitterNode->vectorTracks()[ControllerTypes::colorEnd].add(0.0f, color);
+        rootNode->addChild(emitterNode);
+        auto modelData = std::make_shared<Model>("particle_draw", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
+        modelData->init();
+
+        model = graph->newModel(modelData, ModelUsage::GUI);
+        model->init();
+        graph->addRoot(model);
+        emitter = static_cast<EmitterSceneNode *>(model->getNodeByName("emitter"));
+        // The first update spawns the particle, the second gives it its keys.
+        graph->update(0.0f);
+        graph->update(0.0f);
+    }
+
+    ParticleDrawRecorder draw() {
+        ParticleDrawRecorder pass;
+        std::vector<SceneNode *> leafs(emitter->children().begin(), emitter->children().end());
+        emitter->renderLeafs(pass, leafs);
+        return pass;
+    }
+};
+
+} // namespace
+
+TEST(EmitterParticleDraw, only_normal_and_punch_through_blends_cover_what_is_behind) {
+    const std::vector<std::pair<ModelNode::Emitter::BlendMode, bool>> blends {
+        {ModelNode::Emitter::BlendMode::Normal, false},
+        {ModelNode::Emitter::BlendMode::PunchThrough, false},
+        {ModelNode::Emitter::BlendMode::Lighten, true},
+        {ModelNode::Emitter::BlendMode::Invalid, true}};
+    for (const auto &[blendMode, additive] : blends) {
+        SCOPED_TRACE(static_cast<int>(blendMode));
+        ParticleDrawScene scene(blendMode, glm::vec3(1.0f), 1.0f);
+        ASSERT_TRUE(scene.emitter);
+
+        auto pass = scene.draw();
+
+        ASSERT_TRUE(pass.drawn);
+        EXPECT_EQ(additive, pass.additive);
+    }
+}
+
+TEST(EmitterParticleDraw, a_colour_and_alpha_below_0_are_drawn_as_0) {
+    // The Star Map's sun flares are keyed with an alpha of about -34.
+    ParticleDrawScene scene(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(-0.5f, 0.25f, -2.0f), -34.0f);
+    ASSERT_TRUE(scene.emitter);
+
+    auto pass = scene.draw();
+
+    ASSERT_EQ(1, pass.particles.size());
+    EXPECT_EQ(glm::vec4(0.0f, 0.25f, 0.0f, 0.0f), pass.particles[0].color);
+}
+
+TEST(EmitterParticleDraw, a_colour_and_alpha_above_1_are_drawn_as_1) {
+    ParticleDrawScene scene(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(1.5f, 0.75f, 3.0f), 2.0f);
+    ASSERT_TRUE(scene.emitter);
+
+    auto pass = scene.draw();
+
+    ASSERT_EQ(1, pass.particles.size());
+    EXPECT_EQ(glm::vec4(1.0f, 0.75f, 1.0f, 1.0f), pass.particles[0].color);
 }

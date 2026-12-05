@@ -271,6 +271,7 @@ std::shared_ptr<ShaderProgram> Shaders::initShaderProgram(std::vector<std::share
     program->setUniform("sHilights", TextureUnits::hilights);
     program->setUniform("sOITAccum", TextureUnits::oitAccum);
     program->setUniform("sOITRevealage", TextureUnits::oitRevealage);
+    program->setUniform("sOITAdditive", TextureUnits::oitAdditive);
     program->setUniform("sNoise", TextureUnits::noise);
     program->setUniform("sEnvMapCube", TextureUnits::envMapCube);
     program->setUniform("sShadowMapCube", TextureUnits::shadowMapCube);

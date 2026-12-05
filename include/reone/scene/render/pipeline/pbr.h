@@ -60,6 +60,7 @@ private:
         std::shared_ptr<graphics::Texture> cbDeferredOpaque2;
         std::shared_ptr<graphics::Texture> cbTransparentGeometry1;
         std::shared_ptr<graphics::Texture> cbTransparentGeometry2;
+        std::shared_ptr<graphics::Texture> cbTransparentGeometryAdditive;
         std::shared_ptr<graphics::Texture> cbSSAO;
         std::shared_ptr<graphics::Texture> cbSSR;
         std::shared_ptr<graphics::Texture> cbPing;

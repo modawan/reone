@@ -185,6 +185,25 @@ TEST(MeshSceneNode, should_cull_mesh_with_render_flag_off_despite_runtime_textur
     EXPECT_FALSE(fixture.meshNode("body_g").shouldRender());
 }
 
+TEST(MeshSceneNode, should_cull_mesh_at_an_alpha_of_a_thousandth_or_below) {
+    // A mesh keyed below zero would otherwise take light away, if additive.
+    const std::vector<std::pair<float, bool>> alphas {{-1.0f, false}, {0.0f, false}, {0.0005f, false}, {0.001f, false}, {0.002f, true}, {1.0f, true}};
+    for (const auto &[alpha, rendered] : alphas) {
+        SCOPED_TRACE(alpha);
+        // given
+        MeshFixture fixture;
+        fixture.addMesh(1, "body_g", "c_mk1_drd");
+        fixture.build();
+        auto &mesh = fixture.meshNode("body_g");
+
+        // when
+        mesh.setAlpha(alpha);
+
+        // then
+        EXPECT_EQ(rendered, mesh.shouldRender());
+    }
+}
+
 TEST(MeshSceneNode, should_cull_aabb_mesh_despite_runtime_texture) {
     // given
     MeshFixture fixture;

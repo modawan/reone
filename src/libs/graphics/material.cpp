@@ -35,7 +35,7 @@ int Material::featureMask() const {
         case Texture::Blending::Additive:
             if (textures.count(TextureUnits::envMap) == 0 &&
                 textures.count(TextureUnits::envMapCube) == 0) {
-                mask |= UniformsFeatureFlags::premulalpha;
+                mask |= UniformsFeatureFlags::additive;
             }
             break;
         default:
