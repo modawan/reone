@@ -221,8 +221,13 @@ TEST(MdlReader, should_map_only_skin_bone_map_entries_that_are_bones) {
     EXPECT_EQ((std::vector<uint16_t> {1}), skin.boneNodeNumber);
 }
 
-TEST(MdlReader, should_read_emitter_header_at_its_field_widths) {
-    // given
+namespace {
+
+/**
+ * An MDL of a root node and one Fountain emitter with the given blend, at
+ * render order 3, looping, point to point along a straight line.
+ */
+ByteBuffer emitterModelBytes(const std::string &blend) {
     // Offsets in the MDL are relative to the end of the 12-byte file header.
     ByteBuffer mdlBytes;
     MemoryOutputStream mdlStream(mdlBytes);
@@ -261,7 +266,7 @@ TEST(MdlReader, should_read_emitter_header_at_its_field_widths) {
     writer.write(4, 0);             // unknown
     writer.writeString(std::string("Fountain").append(32 - 8, '\0'));
     writer.writeString(std::string("Normal").append(32 - 6, '\0'));
-    writer.writeString(std::string("Normal").append(32 - 6, '\0'));
+    writer.writeString(std::string(blend).append(32 - blend.size(), '\0'));
     writer.writeString(std::string("fx_smoke").append(32 - 8, '\0'));
     writer.write(16, 0);                                          // chunk name
     writer.writeUint32(0);                                        // two-sided
@@ -272,23 +277,51 @@ TEST(MdlReader, should_read_emitter_header_at_its_field_widths) {
     writer.write(1, 0);                                           // unknown
     writer.writeUint32(1);                                        // flags: point to point, along a straight line
 
+    return mdlBytes;
+}
+
+std::shared_ptr<ModelNode::Emitter> readEmitter(const std::string &blend) {
+    auto mdlBytes = emitterModelBytes(blend);
     auto mdl = MemoryInputStream(mdlBytes);
     auto mdxBytes = ByteBuffer();
     auto mdx = MemoryInputStream(mdxBytes);
     Statistic statistic;
     auto reader = MdlMdxReader(mdl, mdx, statistic);
-
-    // when
     reader.load();
+    auto emitterNode = reader.model()->getNodeByName("emitter");
+    return emitterNode ? emitterNode->emitter() : nullptr;
+}
+
+} // namespace
+
+TEST(MdlReader, should_read_emitter_header_at_its_field_widths) {
+    // when
+    auto emitter = readEmitter("Normal");
 
     // then
-    auto emitterNode = reader.model()->getNodeByName("emitter");
-    ASSERT_TRUE(static_cast<bool>(emitterNode));
-    const auto &emitter = *emitterNode->emitter();
-    EXPECT_EQ(3, emitter.renderOrder);
-    EXPECT_TRUE(emitter.loop);
-    EXPECT_TRUE(emitter.p2p);
-    EXPECT_FALSE(emitter.p2pBezier);
+    ASSERT_TRUE(emitter);
+    EXPECT_EQ(3, emitter->renderOrder);
+    EXPECT_TRUE(emitter->loop);
+    EXPECT_TRUE(emitter->p2p);
+    EXPECT_FALSE(emitter->p2pBezier);
+}
+
+TEST(MdlReader, should_read_emitter_blend_with_or_without_the_hyphen_in_any_case) {
+    const std::vector<std::pair<std::string, ModelNode::Emitter::BlendMode>> blends {
+        {"Normal", ModelNode::Emitter::BlendMode::Normal},
+        {"Punch-Through", ModelNode::Emitter::BlendMode::PunchThrough},
+        {"PunchThrough", ModelNode::Emitter::BlendMode::PunchThrough},
+        {"punchthrough", ModelNode::Emitter::BlendMode::PunchThrough},
+        {"Lighten", ModelNode::Emitter::BlendMode::Lighten},
+        {"Unknown", ModelNode::Emitter::BlendMode::Invalid}};
+    for (const auto &[name, blendMode] : blends) {
+        SCOPED_TRACE(name);
+
+        auto emitter = readEmitter(name);
+
+        ASSERT_TRUE(emitter);
+        EXPECT_EQ(blendMode, emitter->blendMode);
+    }
 }
 
 TEST(MdlReader, should_read_compressed_orientation_keys) {

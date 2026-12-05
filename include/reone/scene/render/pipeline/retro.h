@@ -61,6 +61,7 @@ private:
 
         std::shared_ptr<graphics::Texture> transparentAccum;
         std::shared_ptr<graphics::Texture> transparentRevealage;
+        std::shared_ptr<graphics::Texture> transparentAdditive;
         std::shared_ptr<graphics::Renderbuffer> transparentDepth;
         std::shared_ptr<graphics::Framebuffer> transparent;
 

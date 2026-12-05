@@ -223,9 +223,18 @@ void PBRRenderPipeline::initRenderTargets() {
     _targets.cbTransparentGeometry2->clear(_targetSize.x, _targetSize.y, PixelFormat::R16F);
     _targets.cbTransparentGeometry2->init();
 
+    _targets.cbTransparentGeometryAdditive = std::make_unique<Texture>(
+        "transparent_geometry_additive",
+        TextureType::TwoDim,
+        getTextureProperties(TextureUsage::ColorBuffer));
+    _targets.cbTransparentGeometryAdditive->clear(_targetSize.x, _targetSize.y, PixelFormat::RGBA16F);
+    _targets.cbTransparentGeometryAdditive->init();
+
     _targets.fbTransparentGeometry = std::make_shared<Framebuffer>();
     _targets.fbTransparentGeometry->attachColorsDepth(
-        {_targets.cbTransparentGeometry1, _targets.cbTransparentGeometry2},
+        {_targets.cbTransparentGeometry1,
+         _targets.cbTransparentGeometry2,
+         _targets.cbTransparentGeometryAdditive},
         _targets.dbCommon);
     _targets.fbTransparentGeometry->init();
 
@@ -524,7 +533,7 @@ void PBRRenderPipeline::combineOpaqueGeometry(const glm::vec3 &clearColor) {
 }
 
 void PBRRenderPipeline::beginTransparentGeometryPass() {
-    _context.bindDrawFramebuffer(*_targets.fbTransparentGeometry, {0, 1});
+    _context.bindDrawFramebuffer(*_targets.fbTransparentGeometry, {0, 1, 2});
     _context.clearColor({0.0f, 0.0f, 0.0f, 1.0f});
     _context.pushBlendMode(BlendMode::OIT_Transparent);
     _context.pushDepthMask(false);
@@ -542,6 +551,7 @@ void PBRRenderPipeline::blendTransparentGeometry() {
     _context.bindTexture(*_targets.cbDeferredOpaque2, TextureUnits::hilights);
     _context.bindTexture(*_targets.cbTransparentGeometry1, TextureUnits::oitAccum);
     _context.bindTexture(*_targets.cbTransparentGeometry2, TextureUnits::oitRevealage);
+    _context.bindTexture(*_targets.cbTransparentGeometryAdditive, TextureUnits::oitAdditive);
     _context.clearColorDepth();
     _meshRegistry.get(MeshName::quadNDC).draw(_statistic);
 }

@@ -2,7 +2,6 @@
 #include "u_locals.glsl"
 
 #include "i_forcesight.glsl"
-#include "i_luma.glsl"
 #include "i_math.glsl"
 #include "i_lighting.glsl"
 #include "i_normalmap.glsl"
@@ -26,6 +25,7 @@ in mat3 fragTBN;
 
 layout(location = 0) out vec4 fragColor1;
 layout(location = 1) out vec4 fragColor2;
+layout(location = 2) out vec4 fragAdditive;
 
 vec3 getNormal(vec2 uv) {
     if (isFeatureEnabled(FEATURE_NORMALMAP)) {
@@ -103,6 +103,7 @@ void main() {
         float glowWeight = OIT_weight(gl_FragCoord.z, objectAlpha);
         fragColor1 = vec4(objectColor * glowWeight, objectAlpha);
         fragColor2 = vec4(glowWeight);
+        fragAdditive = vec4(0.0);
         return;
     }
     if (uForceSight != 0) {
@@ -120,18 +121,21 @@ void main() {
         }
     }
 
-    if (isFeatureEnabled(FEATURE_PREMULALPHA)) {
-        // Convert the lit SRC_ALPHA contribution, not unlit texture RGB.
-        // Zero-light additive surfaces must contribute neither color nor opacity.
-        objectColor *= objectAlpha;
-        objectAlpha = clamp(rgbToLuma(objectColor), 0.0, 1.0);
-        if (objectAlpha == 0.0) {
+    if (isFeatureEnabled(FEATURE_ADDITIVE)) {
+        // An additive surface adds its lit colour, weighted by its alpha, and
+        // covers nothing.
+        vec3 added = objectColor * objectAlpha;
+        if (added == vec3(0.0)) {
             discard;
         }
-        objectColor /= objectAlpha;
+        fragColor1 = vec4(0.0);
+        fragColor2 = vec4(0.0);
+        fragAdditive = vec4(added, 0.0);
+        return;
     }
 
     float w = OIT_weight(gl_FragCoord.z, objectAlpha);
     fragColor1 = vec4(objectColor * w, objectAlpha);
     fragColor2 = vec4(w);
+    fragAdditive = vec4(0.0);
 }

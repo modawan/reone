@@ -344,7 +344,10 @@ void EmitterSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNod
         particles[i].frame = particle->frame();
         particles[i].position = particle->origin();
         particles[i].size = glm::vec2(particle->size());
-        particles[i].color = glm::vec4(particle->color(), particle->alpha());
+        // Colour and alpha are held to 0..1, so that a key outside it, like
+        // the Star Map's flares' alpha of -34, neither takes light away nor
+        // adds more than full.
+        particles[i].color = glm::clamp(glm::vec4(particle->color(), particle->alpha()), 0.0f, 1.0f);
         switch (emitter->renderMode) {
         case ModelNode::Emitter::RenderMode::BillboardToLocalZ:
             particles[i].right = glm::vec4(emitterUp, 0.0f);
@@ -389,8 +392,10 @@ void EmitterSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNod
     }
     bool twosided = _modelNode.emitter()->twosided || _modelNode.emitter()->renderMode == ModelNode::Emitter::RenderMode::MotionBlur;
     auto faceCulling = twosided ? FaceCullMode::None : FaceCullMode::Back;
-    bool premultipliedAlpha = emitter->blendMode == ModelNode::Emitter::BlendMode::Lighten;
-    pass.drawParticles(*texture, faceCulling, premultipliedAlpha, emitter->gridSize, particles);
+    // Any blend but normal and punch-through adds light.
+    bool additive = emitter->blendMode != ModelNode::Emitter::BlendMode::Normal &&
+                    emitter->blendMode != ModelNode::Emitter::BlendMode::PunchThrough;
+    pass.drawParticles(*texture, faceCulling, additive, emitter->gridSize, particles);
 }
 
 } // namespace scene

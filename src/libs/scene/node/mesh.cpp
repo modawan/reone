@@ -48,6 +48,9 @@ namespace scene {
 static constexpr float kUvAnimationSpeed = 250.0f;
 static constexpr float kSaberTrailLife = 0.012f;
 static constexpr float kSaberMinFrameTime = 0.001f;
+// A mesh at this alpha or below is not drawn, so that one keyed below zero
+// takes no light away.
+static constexpr float kMinRenderedAlpha = 0.001f;
 
 // A dangly mesh swings in steps of a reference frame; a long frame is taken
 // as at most eight of them.
@@ -218,7 +221,7 @@ bool MeshSceneNode::shouldRender() const {
     if (_projectedBeam) {
         return mesh && mesh->beaming && _projectedBeam->target;
     }
-    if (!mesh || !mesh->render || _alpha * _model.fadeAlpha() == 0.0f) {
+    if (!mesh || !mesh->render || _alpha * _model.fadeAlpha() <= kMinRenderedAlpha) {
         return false;
     }
     // Renderability depends on the diffuse texture effectively bound to this node,

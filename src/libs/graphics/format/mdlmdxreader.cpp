@@ -608,7 +608,7 @@ static ModelNode::Emitter::BlendMode parseEmitterBlend(const std::string &str) {
     auto result = ModelNode::Emitter::BlendMode::Invalid;
     if (str == "normal") {
         result = ModelNode::Emitter::BlendMode::Normal;
-    } else if (str == "punch-through") {
+    } else if (str == "punch-through" || str == "punchthrough") {
         result = ModelNode::Emitter::BlendMode::PunchThrough;
     } else if (str == "lighten") {
         result = ModelNode::Emitter::BlendMode::Lighten;

@@ -109,13 +109,21 @@ void RetroRenderPipeline::initRenderTargets() {
     _targets.transparentRevealage->clear(_targetSize.x, _targetSize.y, PixelFormat::R16F);
     _targets.transparentRevealage->init();
 
+    _targets.transparentAdditive = std::make_unique<Texture>(
+        "retro_transparent_additive",
+        TextureType::TwoDim,
+        getTextureProperties(TextureUsage::ColorBuffer));
+    _targets.transparentAdditive->clear(_targetSize.x, _targetSize.y, PixelFormat::RGBA16F);
+    _targets.transparentAdditive->init();
+
     _targets.transparentDepth = std::make_unique<Renderbuffer>();
     _targets.transparentDepth->configure(_targetSize.x, _targetSize.y, PixelFormat::Depth24);
     _targets.transparentDepth->init();
 
     _targets.transparent = std::make_unique<Framebuffer>();
     _targets.transparent->attachColorsDepth({_targets.transparentAccum,
-                                             _targets.transparentRevealage},
+                                             _targets.transparentRevealage,
+                                             _targets.transparentAdditive},
                                             _targets.transparentDepth);
     _targets.transparent->init();
 
@@ -248,7 +256,7 @@ Texture &RetroRenderPipeline::render(const FrameEffects &effects) {
                 _context.bindDrawFramebuffer(*_targets.transparent, {});
                 _passCallbacks.at(RenderPassName::BlendedGeometryDepth)(pass);
             }
-            _context.bindDrawFramebuffer(*_targets.transparent, {0, 1});
+            _context.bindDrawFramebuffer(*_targets.transparent, {0, 1, 2});
             _context.clearColor({0.0f, 0.0f, 0.0f, 1.0f});
             _context.withBlendMode(BlendMode::OIT_Transparent, [this, &pass]() {
                 _context.withDepthMask(false, [this, &pass]() {
@@ -264,6 +272,7 @@ Texture &RetroRenderPipeline::render(const FrameEffects &effects) {
         _context.bindTexture(*_targets.opaqueHilights, TextureUnits::hilights);
         _context.bindTexture(*_targets.transparentAccum, TextureUnits::oitAccum);
         _context.bindTexture(*_targets.transparentRevealage, TextureUnits::oitRevealage);
+        _context.bindTexture(*_targets.transparentAdditive, TextureUnits::oitAdditive);
         _context.clearColorDepth();
         _meshRegistry.get(MeshName::quadNDC).draw(_statistic);
 

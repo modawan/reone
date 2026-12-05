@@ -3,7 +3,6 @@
 #include "u_particles.glsl"
 
 #include "i_forcesight.glsl"
-#include "i_luma.glsl"
 #include "i_oit.glsl"
 
 uniform sampler2D sMainTex;
@@ -13,6 +12,7 @@ flat in int fragInstanceID;
 
 layout(location = 0) out vec4 fragColor1;
 layout(location = 1) out vec4 fragColor2;
+layout(location = 2) out vec4 fragAdditive;
 
 void main() {
     float oneOverGridX = 1.0 / uGridSize.x;
@@ -29,22 +29,26 @@ void main() {
     }
 
     vec4 mainTexSample = texture(sMainTex, uv);
-    vec3 mainTexColor = mainTexSample.rgb;
-    float mainTexAlpha = mainTexSample.a;
-    if (isFeatureEnabled(FEATURE_PREMULALPHA)) {
-        mainTexAlpha = rgbToLuma(mainTexSample.rgb);
-        mainTexColor *= 1.0 / max(0.0001, mainTexAlpha);
-    }
-    vec3 objectColor = uParticles[fragInstanceID].color.rgb * mainTexColor;
+    vec3 objectColor = uParticles[fragInstanceID].color.rgb * mainTexSample.rgb;
     if (uForceSight != 0) {
         objectColor = forceSightGrey(objectColor);
     }
-    float objectAlpha = uParticles[fragInstanceID].color.a * mainTexAlpha;
+    float objectAlpha = uParticles[fragInstanceID].color.a * mainTexSample.a;
     if (objectAlpha == 0.0) {
         discard;
+    }
+
+    if (isFeatureEnabled(FEATURE_ADDITIVE)) {
+        // A lightening particle adds its colour, weighted by its alpha, and
+        // covers nothing.
+        fragColor1 = vec4(0.0);
+        fragColor2 = vec4(0.0);
+        fragAdditive = vec4(objectColor * objectAlpha, 0.0);
+        return;
     }
 
     float w = OIT_weight(gl_FragCoord.z, objectAlpha);
     fragColor1 = vec4(objectColor * w, objectAlpha);
     fragColor2 = vec4(w);
+    fragAdditive = vec4(0.0);
 }
