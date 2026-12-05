@@ -19,6 +19,7 @@
 
 #include "reone/graphics/cursor.h"
 #include "reone/graphics/texture.h"
+#include "reone/graphics/textureutil.h"
 #include "reone/resource/provider/textures.h"
 
 using namespace reone::graphics;
@@ -35,6 +36,18 @@ static std::unordered_map<CursorType, std::pair<std::string, std::string>> g_gro
     {CursorType::DisableMine, {"gui_mp_dismineu", "gui_mp_dismined"}},
     {CursorType::RecoverMine, {"gui_mp_recmineu", "gui_mp_recmined"}},
     {CursorType::Attack, {"gui_mp_killu", "gui_mp_killd"}}};
+
+// A cursor is drawn scaled and filtered, so its hidden pixels take the
+// colour of those beside them: the colour under the transparency round a
+// pointer's edges, green in KotOR's, no longer fringes it.
+static std::shared_ptr<Texture> withHiddenColorFilled(std::shared_ptr<Texture> texture) {
+    auto filled = copyFillingHiddenColor(*texture, getTextureProperties(TextureUsage::GUI));
+    if (!filled) {
+        return texture;
+    }
+    filled->init();
+    return filled;
+}
 
 void Cursors::deinit() {
     _cache.clear();
@@ -60,8 +73,8 @@ std::shared_ptr<Cursor> Cursors::get(CursorType type) {
     }
 
     auto cursor = std::make_shared<Cursor>(
-        up,
-        down,
+        withHiddenColorFilled(std::move(up)),
+        withHiddenColorFilled(std::move(down)),
         _context,
         _meshRegistry,
         _shaderRegistry,
