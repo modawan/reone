@@ -135,14 +135,41 @@ void CharGenStepPanel::cancel() {
     _charGen.openQuickOrCustom();
 }
 
-// The points screens tell their minus and plus buttons and their rows' values
-// from their other controls by tag.
+bool CharGenPointsScreen::handle(const input::Event &event) {
+    if (event.type == input::EventType::KeyDown &&
+        (event.key.code == input::KeyCode::Left || event.key.code == input::KeyCode::Right)) {
+        // A held arrow steps once.
+        if (!event.key.repeat) {
+            if (event.key.code == input::KeyCode::Left) {
+                lowerSelected();
+            } else {
+                raiseSelected();
+            }
+        }
+        return true;
+    }
+    if (clickOnEnter(*this, event, "BTN_ACCEPT")) {
+        return true;
+    }
+    return GameGUI::handle(event);
+}
+
+// The points screens tell their rows' values from their other controls by
+// tag.
 void CharGenPointsScreen::onClick(const std::string &control) {
-    if (boost::ends_with(control, "_MINUS_BTN") || boost::ends_with(control, "_PLUS_BTN")) {
-        playEnterSound();
-    } else if (!boost::ends_with(control, "_POINTS_BTN")) {
+    if (!boost::ends_with(control, "_POINTS_BTN")) {
         GameGUI::onClick(control);
     }
+}
+
+void CharGenPointsScreen::lowerSelected() {
+    playEnterSound();
+    onMinusButtonClick();
+}
+
+void CharGenPointsScreen::raiseSelected() {
+    playEnterSound();
+    onPlusButtonClick();
 }
 
 void setUpChargenDescription(
