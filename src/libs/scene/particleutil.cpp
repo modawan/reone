@@ -26,6 +26,10 @@ namespace particleutil {
 static constexpr float kMinVectorLength = 1e-6f;
 static constexpr float kMotionBlurTrailTime = 0.25f;
 
+LocalZBillboardBasis buildLocalZBillboardBasis(const glm::mat4 &emitterTransform) {
+    return {glm::vec3(emitterTransform[0]), glm::vec3(emitterTransform[1])};
+}
+
 MotionBlurBasis buildMotionBlurBasis(
     const glm::mat4 &emitterTransform,
     const glm::vec3 &localVelocity,

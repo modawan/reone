@@ -348,10 +348,14 @@ void EmitterSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNod
         particles[i].size = glm::vec2(particle->size());
         particles[i].color = glm::vec4(particle->color(), particle->alpha());
         switch (emitter->renderMode) {
-        case ModelNode::Emitter::RenderMode::BillboardToLocalZ:
-            particles[i].right = glm::vec4(emitterUp, 0.0f);
-            particles[i].up = glm::vec4(emitterRight, 0.0f);
+        case ModelNode::Emitter::RenderMode::BillboardToLocalZ: {
+            // The quad lies in the emitter's X-Y plane and faces along its +Z,
+            // otherwise back face culling removes it (class selection smoke).
+            auto basis = particleutil::buildLocalZBillboardBasis(_absTransform);
+            particles[i].right = glm::vec4(basis.right, 0.0f);
+            particles[i].up = glm::vec4(basis.up, 0.0f);
             break;
+        }
         case ModelNode::Emitter::RenderMode::MotionBlur: {
             auto basis = particleutil::buildMotionBlurBasis(
                 _absTransform,

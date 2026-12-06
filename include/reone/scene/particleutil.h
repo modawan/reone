@@ -31,6 +31,17 @@ struct MotionBlurBasis {
     float lengthScale {1.0f};
 };
 
+struct LocalZBillboardBasis {
+    glm::vec3 right {1.0f, 0.0f, 0.0f};
+    glm::vec3 up {0.0f, 1.0f, 0.0f};
+};
+
+/**
+ * Builds the quad axes of a Billboard_to_Local_Z emitter: the emitter's X and
+ * Y axes in world space, so that the front face looks along its +Z.
+ */
+LocalZBillboardBasis buildLocalZBillboardBasis(const glm::mat4 &emitterTransform);
+
 MotionBlurBasis buildMotionBlurBasis(
     const glm::mat4 &emitterTransform,
     const glm::vec3 &localVelocity,
