@@ -213,6 +213,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/system/smallvector.cpp
     ${TESTS_SOURCE_DIR}/system/stream/fileinput.cpp
     ${TESTS_SOURCE_DIR}/system/stream/fileoutput.cpp
+    ${TESTS_SOURCE_DIR}/system/stream/filereader.cpp
     ${TESTS_SOURCE_DIR}/system/stream/memoryinput.cpp
     ${TESTS_SOURCE_DIR}/system/stream/memoryoutput.cpp
     ${TESTS_SOURCE_DIR}/system/stringbuilder.cpp
