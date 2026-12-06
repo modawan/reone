@@ -249,7 +249,7 @@ void CombatTables::init(ITwoDAs &twoDas, GameID gameId) {
 
     auto icons = getRequiredTwoDA(twoDas, "effecticon");
     for (int row = 0; row < icons->getRowCount(); ++row) {
-        _effectIcons.push_back({!icons->getString(row, "iconresref").empty(),
+        _effectIcons.push_back({icons->getString(row, "iconresref"),
                                 icons->getIntOpt(row, "priority"),
                                 icons->getBoolOpt(row, "good"),
                                 icons->getIntOpt(row, "namestrref")});

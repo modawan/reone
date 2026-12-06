@@ -8918,6 +8918,31 @@ static ArmorClassEffectData armorClassEffectData(const EffectInstance &effect) {
             effect.type() == EffectType::ACDecrease};
 }
 
+int Creature::getArmorClassEffectTotal() const {
+    int total = 0;
+    for (const auto &effect : effects()) {
+        if (!isArmorClassEffect(effect) || !effect.hasLiveRuntimeSource()) {
+            continue;
+        }
+        const int amount = effect.integerParameter(1);
+        total += effect.type() == EffectType::ACDecrease ? -amount : amount;
+    }
+    return total;
+}
+
+// Battle Precognition adds a positive Wisdom modifier while no armour with
+// base Defense is worn.
+int Creature::battlePrecognitionDefenseBonus() const {
+    if (!_game.isTSL() || !_attributes.hasSpell(SpellType::BattlePrecognition)) {
+        return 0;
+    }
+    auto armor = getEquippedItem(InventorySlots::body);
+    if (armor && armor->baseDefense() != 0) {
+        return 0;
+    }
+    return std::max(0, getEffectiveAbilityModifier(Ability::Wisdom));
+}
+
 // The line telling the controlled creature that a natural, armour, shield or
 // deflection bonus of the same kind is already in place: this string reference
 // plus the kind's armour class bonus type.
@@ -9010,14 +9035,7 @@ DefenseBreakdown Creature::getDefenseBreakdown(std::optional<std::reference_wrap
             rightHandWeapon && rightHandWeapon->isLightsaber(),
             currentForm(),
             attackerIsCombatTarget);
-        // Battle Precognition adds a positive Wisdom modifier while no armour
-        // with base Defense is worn.
-        if (_game.isTSL() && _attributes.hasSpell(SpellType::BattlePrecognition) && armorDefense == 0) {
-            const int wisdom = getEffectiveAbilityModifier(Ability::Wisdom);
-            if (wisdom > 0) {
-                breakdown.dodgeAndDeflection += wisdom;
-            }
-        }
+        breakdown.dodgeAndDeflection += battlePrecognitionDefenseBonus();
     }
     breakdown.debilitationPenalty = isDebilitated(true) ? -4 : 0;
     breakdown.total = kBaseDefense + breakdown.armor + breakdown.dexterity +
@@ -9218,6 +9236,10 @@ LevelUpPreview Creature::previewLevelUp(const CreatureAttributes &levelled, int 
 int Creature::getSavingThrow(SavingThrow save) const {
     return getSavingThrowStat(getSavingThrowBase(save),
                               getSavingThrowEffectBonus(save, SavingThrowType::All, std::nullopt));
+}
+
+int Creature::getSavingThrowEffectBonus(SavingThrow save) const {
+    return getSavingThrowEffectBonus(save, SavingThrowType::All, std::nullopt);
 }
 
 SavingThrowBreakdown Creature::getSavingThrowBreakdown(
@@ -13428,18 +13450,40 @@ void Creature::clearInternalStateEffect(uint64_t effectId) {
     restoreMovementAfterState();
 }
 
+// A new icon goes before the first with a higher priority.
 void Creature::addEffectIcon(int iconId) {
-    ++_effectIconCounts[iconId];
+    auto it = std::find_if(_effectIconCounts.begin(), _effectIconCounts.end(),
+                           [iconId](const auto &entry) { return entry.first == iconId; });
+    if (it != _effectIconCounts.end()) {
+        ++it->second;
+        return;
+    }
+    const auto &tables = _services.game.combatTables;
+    const int priority = tables.effectIcon(iconId).priority.value_or(0);
+    auto position = std::find_if(_effectIconCounts.begin(), _effectIconCounts.end(), [&](const auto &entry) {
+        return tables.effectIcon(entry.first).priority.value_or(0) > priority;
+    });
+    _effectIconCounts.insert(position, {iconId, 1});
 }
 
 void Creature::removeEffectIcon(int iconId) {
-    auto it = _effectIconCounts.find(iconId);
+    auto it = std::find_if(_effectIconCounts.begin(), _effectIconCounts.end(),
+                           [iconId](const auto &entry) { return entry.first == iconId; });
     if (it == _effectIconCounts.end()) {
         return;
     }
     if (--it->second == 0) {
         _effectIconCounts.erase(it);
     }
+}
+
+std::vector<EffectIconRow> Creature::effectIcons() const {
+    std::vector<EffectIconRow> result;
+    result.reserve(_effectIconCounts.size());
+    for (const auto &[iconId, count] : _effectIconCounts) {
+        result.push_back(_services.game.combatTables.effectIcon(iconId));
+    }
+    return result;
 }
 
 void Creature::onStateRootApplied(const EffectInstance &pending) {

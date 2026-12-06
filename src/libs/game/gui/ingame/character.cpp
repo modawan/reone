@@ -17,10 +17,13 @@
 
 #include "reone/game/gui/ingame/character.h"
 
+#include <array>
 #include <optional>
 
+#include "reone/game/combattables.h"
 #include "reone/game/d20/classes.h"
 #include "reone/game/di/services.h"
+#include "reone/game/forcerules.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/ingame.h"
 #include "reone/game/object/creature.h"
@@ -336,10 +339,6 @@ void CharacterMenu::showScriptDescription(int row) {
         _services.resource.strings.getText(_scriptRows[static_cast<size_t>(row)].descriptionStrRef));
 }
 
-static std::string toStringOrEmptyIfZero(int value) {
-    return value != 0 ? std::to_string(value) : "";
-}
-
 static std::string describeAbilityModifier(int value) {
     return value > 0 ? "+" + std::to_string(value) : std::to_string(value);
 }
@@ -360,56 +359,143 @@ void CharacterMenu::confirmAutoLevelUp() {
     });
 }
 
+// Each value is coloured as raised, plain or lowered.
 void CharacterMenu::refreshControls() {
     std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
-    CreatureAttributes &attributes = partyLeader->attributes();
+    const Creature &leader = *partyLeader;
+    const CreatureAttributes &attributes = leader.attributes();
     // The meter's value grows downwards, so the light side sits at the top.
-    _controls.SLD_ALIGN->setValue(kMaxGoodEvil - partyLeader->goodEvil());
+    _controls.SLD_ALIGN->setValue(kMaxGoodEvil - leader.goodEvil());
 
+    // KotOR names the character, and with two classes puts the newer first.
+    // Each class shows its level.
     if (!_game.isTSL()) {
-        _controls.LBL_CLASS1->setTextMessage(describeClass(attributes.getClassByPosition(1)));
-        _controls.LBL_CLASS2->setTextMessage(describeClass(attributes.getClassByPosition(2)));
-        _controls.LBL_LEVEL1->setTextMessage(toStringOrEmptyIfZero(attributes.getLevelByPosition(1)));
-        _controls.LBL_LEVEL2->setTextMessage(toStringOrEmptyIfZero(attributes.getLevelByPosition(2)));
+        _controls.LBL_NAME->setTextMessage(leader.name());
+        const int first = attributes.getClassByPosition(2) == ClassType::Invalid ? 1 : 2;
+        const int second = first == 1 ? 2 : 1;
+        auto describeLevel = [&attributes](int position) {
+            return attributes.getClassByPosition(position) != ClassType::Invalid
+                       ? std::to_string(attributes.getLevelByPosition(position))
+                       : std::string();
+        };
+        _controls.LBL_CLASS1->setTextMessage(describeClass(attributes.getClassByPosition(first)));
+        _controls.LBL_CLASS2->setTextMessage(describeClass(attributes.getClassByPosition(second)));
+        _controls.LBL_LEVEL1->setTextMessage(describeLevel(first));
+        _controls.LBL_LEVEL2->setTextMessage(describeLevel(second));
     }
 
-    _controls.LBL_VITALITY_STAT->setTextMessage(str(boost::format("%d/%d") % partyLeader->currentHitPoints() % partyLeader->maxHitPoints()));
-    _controls.LBL_DEFENSE_STAT->setTextMessage(std::to_string(partyLeader->getDefense()));
-    _controls.LBL_FORCE_STAT->setTextMessage("");
+    refreshPools(leader);
+    refreshAbilities(leader);
+    refreshSavingThrows(leader);
+    refreshExperience(leader);
 
-    _controls.LBL_STR->setTextMessage(std::to_string(partyLeader->getEffectiveAbilityScore(Ability::Strength)));
-    _controls.LBL_STR_MOD->setTextMessage(describeAbilityModifier(partyLeader->getEffectiveAbilityModifier(Ability::Strength)));
-    _controls.LBL_DEX->setTextMessage(std::to_string(partyLeader->getEffectiveAbilityScore(Ability::Dexterity)));
-    _controls.LBL_DEX_MOD->setTextMessage(describeAbilityModifier(partyLeader->getEffectiveAbilityModifier(Ability::Dexterity)));
-    _controls.LBL_CON->setTextMessage(std::to_string(partyLeader->getEffectiveAbilityScore(Ability::Constitution)));
-    _controls.LBL_CON_MOD->setTextMessage(describeAbilityModifier(partyLeader->getEffectiveAbilityModifier(Ability::Constitution)));
-    _controls.LBL_INT->setTextMessage(std::to_string(partyLeader->getEffectiveAbilityScore(Ability::Intelligence)));
-    _controls.LBL_INT_MOD->setTextMessage(describeAbilityModifier(partyLeader->getEffectiveAbilityModifier(Ability::Intelligence)));
-    _controls.LBL_WIS->setTextMessage(std::to_string(partyLeader->getEffectiveAbilityScore(Ability::Wisdom)));
-    _controls.LBL_WIS_MOD->setTextMessage(describeAbilityModifier(partyLeader->getEffectiveAbilityModifier(Ability::Wisdom)));
-    _controls.LBL_CHA->setTextMessage(std::to_string(partyLeader->getEffectiveAbilityScore(Ability::Charisma)));
-    _controls.LBL_CHA_MOD->setTextMessage(describeAbilityModifier(partyLeader->getEffectiveAbilityModifier(Ability::Charisma)));
+    if (_game.isTSL()) {
+        refreshForceMastery(leader);
+    } else {
+        refreshEffectIcons(leader);
+    }
+    refreshPortraits();
+    refresh3D();
+}
 
-    _controls.LBL_FORTITUDE_STAT->setTextMessage(std::to_string(partyLeader->getSavingThrow(SavingThrow::Fortitude)));
-    _controls.LBL_REFLEX_STAT->setTextMessage(std::to_string(partyLeader->getSavingThrow(SavingThrow::Reflex)));
-    _controls.LBL_WILL_STAT->setTextMessage(std::to_string(partyLeader->getSavingThrow(SavingThrow::Will)));
+void CharacterMenu::refreshPools(const Creature &leader) {
+    const bool tsl = _game.isTSL();
+    _controls.LBL_VITALITY_STAT->setTextMessage(str(boost::format("%d/%d") % leader.currentHitPoints() % leader.maxHitPoints()));
+    _controls.LBL_VITALITY_STAT->setTextColor(
+        bonusPenaltyColor(tsl, leader.currentHitPoints() - leader.currentHitPointsWithoutTemporary()));
 
-    _controls.LBL_EXPERIENCE_STAT->setTextMessage(std::to_string(partyLeader->xp()));
-    // The experience table's amount at the leader's level prints signed; it
-    // is hidden when the table holds the unreachable amount there.
-    const auto needed = partyLeader->getNeededXP();
+    // KotOR colours Defense by its effects; TSL adds Battle Precognition and
+    // keeps the plain colour.
+    if (tsl) {
+        _controls.LBL_DEFENSE_STAT->setTextMessage(std::to_string(leader.getDefense() + leader.battlePrecognitionDefenseBonus()));
+        _controls.LBL_DEFENSE_STAT->setTextColor(kTSLColorNewText);
+    } else {
+        _controls.LBL_DEFENSE_STAT->setTextMessage(std::to_string(leader.getDefense()));
+        _controls.LBL_DEFENSE_STAT->setTextColor(bonusPenaltyColor(tsl, leader.getArmorClassEffectTotal()));
+    }
+
+    // Force points show for a Force-using last class, temporary points
+    // included and coloured; TSL shows none without a maximum.
+    const bool forceUser = isForceUsingClass(leader.attributes().getEffectiveClass(), tsl);
+    _controls.LBL_FORCE->setVisible(forceUser);
+    _controls.LBL_FORCE_STAT->setVisible(forceUser);
+    if (forceUser) {
+        const int temporary = leader.currentForce() - leader.currentForceWithoutTemporary();
+        const int maximum = leader.maxForcePoints();
+        const int shown = tsl && maximum <= 0 ? 0 : leader.currentForce();
+        _controls.LBL_FORCE_STAT->setTextMessage(str(boost::format("%d/%d") % shown % maximum));
+        _controls.LBL_FORCE_STAT->setTextColor(bonusPenaltyColor(tsl, temporary));
+    }
+}
+
+// A score and its modifier are coloured by what effects add to the score;
+// the Dexterity modifier is the one armour caps, and with nothing added it
+// is coloured by what armour takes away.
+void CharacterMenu::refreshAbilities(const Creature &leader) {
+    struct AbilityLabels {
+        Ability ability;
+        std::shared_ptr<Label> score;
+        std::shared_ptr<Label> modifier;
+    };
+    const std::array<AbilityLabels, 6> abilities {{
+        {Ability::Strength, _controls.LBL_STR, _controls.LBL_STR_MOD},
+        {Ability::Dexterity, _controls.LBL_DEX, _controls.LBL_DEX_MOD},
+        {Ability::Constitution, _controls.LBL_CON, _controls.LBL_CON_MOD},
+        {Ability::Intelligence, _controls.LBL_INT, _controls.LBL_INT_MOD},
+        {Ability::Wisdom, _controls.LBL_WIS, _controls.LBL_WIS_MOD},
+        {Ability::Charisma, _controls.LBL_CHA, _controls.LBL_CHA_MOD},
+    }};
+    const bool tsl = _game.isTSL();
+    for (const auto &labels : abilities) {
+        const int effective = leader.getEffectiveAbilityScore(labels.ability);
+        const int change = effective - leader.attributes().getAbilityScore(labels.ability);
+        const bool dexterity = labels.ability == Ability::Dexterity;
+        const int modifier = dexterity ? leader.getDexterityModifier(true) : leader.getEffectiveAbilityModifier(labels.ability);
+        labels.score->setTextMessage(std::to_string(effective));
+        labels.score->setTextColor(bonusPenaltyColor(tsl, change));
+        labels.modifier->setTextMessage(describeAbilityModifier(modifier));
+        const int modifierChange = dexterity && change == 0
+                                       ? modifier - leader.getDexterityModifier(false)
+                                       : change;
+        labels.modifier->setTextColor(bonusPenaltyColor(tsl, modifierChange));
+    }
+}
+
+void CharacterMenu::refreshSavingThrows(const Creature &leader) {
+    const std::array<std::pair<SavingThrow, std::shared_ptr<Label>>, 3> saves {{
+        {SavingThrow::Fortitude, _controls.LBL_FORTITUDE_STAT},
+        {SavingThrow::Reflex, _controls.LBL_REFLEX_STAT},
+        {SavingThrow::Will, _controls.LBL_WILL_STAT},
+    }};
+    for (const auto &[save, label] : saves) {
+        label->setTextMessage(std::to_string(leader.getSavingThrow(save)));
+        label->setTextColor(bonusPenaltyColor(_game.isTSL(), leader.getSavingThrowEffectBonus(save)));
+    }
+}
+
+// The experience table's amount at the leader's level prints signed; it is
+// hidden when the table holds the unreachable amount there.
+void CharacterMenu::refreshExperience(const Creature &leader) {
+    _controls.LBL_EXPERIENCE_STAT->setTextMessage(std::to_string(leader.xp()));
+    const auto needed = leader.getNeededXP();
     if (needed) {
         _controls.LBL_NEEDED_XP->setTextMessage(std::to_string(static_cast<int>(*needed)));
     }
     const bool neededShown = needed && *needed != kUnreachableExperience;
     _controls.LBL_NEEDED_XP->setVisible(neededShown);
     _controls.LBL_NEXT_LEVEL->setVisible(neededShown);
+}
 
-    if (_game.isTSL()) {
-        refreshForceMastery(*partyLeader);
+// KotOR shows the first effect icons the slots hold, and marks more.
+void CharacterMenu::refreshEffectIcons(const Creature &leader) {
+    const auto icons = leader.effectIcons();
+    for (size_t i = 0; i < _lblGood.size(); ++i) {
+        _lblGood[i]->setVisible(i < icons.size());
+        if (i < icons.size()) {
+            _lblGood[i]->setBorderFill(icons[i].iconResRef);
+        }
     }
-    refreshPortraits();
-    refresh3D();
+    _controls.LBL_MORE->setVisible(icons.size() > _lblGood.size());
 }
 
 // The Force mastery line describes the leader's Pure Good or Pure Evil powers
