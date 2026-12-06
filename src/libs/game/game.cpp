@@ -11706,7 +11706,8 @@ void Game::consoleSelectObjectById(const ConsoleArgs &args) {
 
 void Game::consoleSelectObjectByTag(const ConsoleArgs &args) {
     consoleCheckUsage(args, 1, 1, "tag");
-    std::string_view tag = args[1].value();
+    // Objects keep their tags in lower case, as a script routine looks them up.
+    std::string tag(boost::to_lower_copy(std::string(args[1].value())));
 
     auto area = getConsoleArea();
     for (auto &object : area->objects()) {
