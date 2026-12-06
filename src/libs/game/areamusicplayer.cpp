@@ -228,6 +228,13 @@ void AreaMusicPlayer::load(std::shared_ptr<const Area> area) {
 // entered, as changed since.
 void AreaMusicPlayer::start() {
     _started = true;
+    // The track of the area just left may still be fading out. It is on its
+    // way to silence, not playing: it ends here, so that this area's music
+    // starts now and not after the fade and the area's music delay.
+    if (_fadeEnd && _music) {
+        _music->stop();
+        _fadeEnd.reset();
+    }
     if (_battleOn) {
         switchBattleMusic(true, battleTrack());
     } else {
