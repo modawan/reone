@@ -66,6 +66,10 @@ static constexpr int kOffsetToReticle = 8;
 static constexpr int kTitleBarWidth = 250;
 static constexpr int kTitleBarPadding = 6;
 static constexpr int kHealthBarHeight = 6;
+/** The black behind the health bar in TSL, as the HUD layout's LBL_HEALTHBG fills it (texture dialog2, alpha 128 of 255). */
+static constexpr float kHealthBarBackingAlpha = 0.5f;
+/** The black behind the health bar in KotOR, as its LBL_HEALTHBG fills it (texture lbl_miindpc01bk, alpha 217 of 255). */
+static constexpr float kK1HealthBarBackingAlpha = 217.0f / 255.0f;
 static constexpr float kObjectTitleScale = 2.0f / 3.0f;
 static constexpr float kMenuHeight = 1.75f;
 static constexpr float kTallMenuHeight = 2.0f;
@@ -743,24 +747,33 @@ void SelectionOverlay::renderTitleBar() {
     }
 }
 
-void SelectionOverlay::renderHealthBar() {
+std::array<SelectionOverlay::BarQuad, 2> SelectionOverlay::healthBarQuads() const {
     const glm::vec4 rect = healthBarRect();
     // A target without hit points shows an empty bar.
     const int maxHitPoints = _selectedObject->maxHitPoints();
     const float fraction = maxHitPoints > 0 ? glm::clamp(_selectedObject->currentHitPoints() / static_cast<float>(maxHitPoints), 0.0f, 1.0f) : 0.0f;
-    const float w = fraction * rect.z;
+    return {{
+        // The backing: the bar at its full width, so that the part without
+        // hit points left reads as a dark bar.
+        {rect, glm::vec4(0.0f, 0.0f, 0.0f, _game.isTSL() ? kHealthBarBackingAlpha : kK1HealthBarBackingAlpha)},
+        {{rect.x, rect.y, fraction * rect.z, rect.w}, glm::vec4(getColorFromSelectedObject(), 1.0f)},
+    }};
+}
 
-    glm::mat4 transform(1.0f);
-    transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
-    transform = glm::scale(transform, glm::vec3(w, rect.w, 1.0f));
+void SelectionOverlay::renderHealthBar() {
+    for (const BarQuad &quad : healthBarQuads()) {
+        glm::mat4 transform(1.0f);
+        transform = glm::translate(transform, glm::vec3(quad.rect.x, quad.rect.y, 0.0f));
+        transform = glm::scale(transform, glm::vec3(quad.rect.z, quad.rect.w, 1.0f));
 
-    _services.graphics.uniforms.setLocals([this, transform](auto &locals) {
-        locals.reset();
-        locals.model = std::move(transform);
-        locals.color = glm::vec4(getColorFromSelectedObject(), 1.0f);
-    });
-    _services.graphics.context.useProgram(_services.graphics.shaderRegistry.get(ShaderProgramId::mvpColor));
-    _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
+        _services.graphics.uniforms.setLocals([transform, color = quad.color](auto &locals) {
+            locals.reset();
+            locals.model = std::move(transform);
+            locals.color = color;
+        });
+        _services.graphics.context.useProgram(_services.graphics.shaderRegistry.get(ShaderProgramId::mvpColor));
+        _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
+    }
 }
 
 void SelectionOverlay::renderActionBar(bool leaderDown) {

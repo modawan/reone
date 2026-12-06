@@ -368,6 +368,8 @@ public:
     static glm::ivec2 hudTargetMenuColumn(const HUD &hud, int column);
     /** The target menu column under the pointer, or -1. */
     static int hudTargetMenuHover(const HUD &hud);
+    /** The target menu's health bar quads, back to front: left, top, width, height, then colour. */
+    static std::vector<std::pair<glm::vec4, glm::vec4>> hudTargetMenuHealthBar(const HUD &hud);
     // Game::stopMovement is private and its public callers need in-game
     // menus that only exist once a module has been loaded.
     static void stopMovement(Game &game);

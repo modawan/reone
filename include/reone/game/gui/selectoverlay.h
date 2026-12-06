@@ -196,6 +196,13 @@ private:
     glm::vec4 healthBarRect() const;
     /** The name the title bar gives \p object. */
     std::string nameLabel(const Object &object) const;
+    /** A filled rectangle of the health bar: left, top, width, height, and colour with alpha. */
+    struct BarQuad {
+        glm::vec4 rect;
+        glm::vec4 color;
+    };
+    /** The health bar's quads, back to front: the backing at the bar's full width, then the fill at the hit-point fraction. */
+    std::array<BarQuad, 2> healthBarQuads() const;
     void renderHealthBar();
     void renderActionBar(bool leaderDown);
 

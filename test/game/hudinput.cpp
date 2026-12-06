@@ -27,6 +27,7 @@
 #include "reone/game/object/area.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
+#include "reone/game/object/placeable.h"
 #include "reone/game/party.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/gui.h"
@@ -67,6 +68,14 @@ glm::ivec2 reone::game::TestGameModule::hudTargetMenuColumn(const HUD &hud, int 
 
 int reone::game::TestGameModule::hudTargetMenuHover(const HUD &hud) {
     return hud._select._selectedActionSlot;
+}
+
+std::vector<std::pair<glm::vec4, glm::vec4>> reone::game::TestGameModule::hudTargetMenuHealthBar(const HUD &hud) {
+    std::vector<std::pair<glm::vec4, glm::vec4>> quads;
+    for (const auto &quad : hud._select.healthBarQuads()) {
+        quads.emplace_back(quad.rect, quad.color);
+    }
+    return quads;
 }
 
 namespace {
@@ -282,4 +291,53 @@ TEST_F(HUDInputTest, asking_to_quit_pauses_play_unless_a_conversation_is_under_w
     _game->setDialogUnderWay(false);
     _game->queryExit();
     EXPECT_TRUE(_game->isPausedAtFrameEnd());
+}
+
+TEST_F(HUDInputTest, the_target_menu_backs_the_health_bar_at_its_full_width_behind_the_fill) {
+    std::shared_ptr<Object> target = _game->newPlaceable();
+    target->setMaxHitPoints(100);
+    target->setCurrentHitPoints(30);
+    TestGameModule::showHUDTargetMenu(*_hud, target);
+
+    const auto quads = TestGameModule::hudTargetMenuHealthBar(*_hud);
+
+    ASSERT_EQ(2u, quads.size());
+    const glm::vec4 backing = quads[0].first;
+    const glm::vec4 fill = quads[1].first;
+    EXPECT_GT(backing.z, 0.0f);
+    EXPECT_EQ(glm::vec4(0.0f, 0.0f, 0.0f, 217.0f / 255.0f), quads[0].second);
+    EXPECT_FLOAT_EQ(1.0f, quads[1].second.a);
+    EXPECT_FLOAT_EQ(0.3f * backing.z, fill.z);
+    EXPECT_FLOAT_EQ(backing.x, fill.x);
+    EXPECT_FLOAT_EQ(backing.y, fill.y);
+    EXPECT_FLOAT_EQ(backing.w, fill.w);
+}
+
+TEST_F(HUDInputTest, the_target_menu_backs_the_health_bar_of_a_target_without_hit_points) {
+    std::shared_ptr<Object> target = _game->newPlaceable();
+    target->setMaxHitPoints(0);
+    target->setCurrentHitPoints(0);
+    TestGameModule::showHUDTargetMenu(*_hud, target);
+
+    const auto quads = TestGameModule::hudTargetMenuHealthBar(*_hud);
+
+    ASSERT_EQ(2u, quads.size());
+    EXPECT_GT(quads[0].first.z, 0.0f);
+    EXPECT_FLOAT_EQ(217.0f / 255.0f, quads[0].second.a);
+    EXPECT_FLOAT_EQ(0.0f, quads[1].first.z);
+}
+
+TEST_F(HUDInputTest, the_target_menu_backs_the_health_bar_of_tsl_at_half_strength) {
+    Game tsl(GameID::TSL, std::filesystem::path {}, _engine.options(), _engine.services(), _console);
+    HUD &hud = TestGameModule::installHUD(tsl, _gui);
+    std::shared_ptr<Object> target = tsl.newPlaceable();
+    target->setMaxHitPoints(100);
+    target->setCurrentHitPoints(30);
+    TestGameModule::showHUDTargetMenu(hud, target);
+
+    const auto quads = TestGameModule::hudTargetMenuHealthBar(hud);
+
+    ASSERT_EQ(2u, quads.size());
+    EXPECT_EQ(glm::vec4(0.0f, 0.0f, 0.0f, 0.5f), quads[0].second);
+    EXPECT_FLOAT_EQ(0.3f * quads[0].first.z, quads[1].first.z);
 }
