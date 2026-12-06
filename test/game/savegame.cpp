@@ -1641,6 +1641,33 @@ TEST_P(LoadTransactionFixture, diskRestoreClearsSpawnedDetachedNpcActions) {
     EXPECT_TRUE(npc->actions().empty());
 }
 
+// Quitting as a save's loading screen comes up finds the session it came from
+// already ended, so the half-restored one is retired rather than shown under
+// the screen the load started from.
+TEST_P(LoadTransactionFixture, quittingAsADiskRestoreStartsRetiresIt) {
+    writeTemplateAutosaveMetadata();
+    destinationIfo = Gff::Builder()
+                         .field(Gff::Field::newResRef(
+                             "Mod_Entry_Area", "module_b"))
+                         .build();
+    destinationGit = Gff::Builder()
+                         .field(Gff::Field::newByte("UseTemplates", 1))
+                         .build();
+
+    auto &director = engine.resourceModule().director();
+    EXPECT_CALL(director, prepareGameLoad(_))
+        .WillOnce(Invoke([](const SaveSlotDescriptor &descriptor) {
+            return std::make_unique<SaveSessionState>(descriptor);
+        }));
+    EXPECT_CALL(director, commitGameLoad(_)).Times(1);
+    game->setLoadFramePump([]() { return false; });
+
+    EXPECT_FALSE(game->loadGame(slot));
+
+    EXPECT_EQ(Game::Screen::MainMenu, game->currentScreen());
+    EXPECT_FALSE(game->module());
+}
+
 TEST_P(LoadTransactionFixture, aCommittedLoadReplacesTheRunningSessionInOrder) {
     // given a candidate that gets past validation
     auto nfo = Gff::Builder()
