@@ -184,6 +184,29 @@ bool PazaakSession::removeChosenCard(size_t chosenIndex) {
     return true;
 }
 
+bool PazaakSession::replaceChosenCard(size_t chosenIndex, size_t collectionIndex) {
+    if (_screen != PazaakFlowScreen::Setup || chosenIndex >= _chosenCards.size() ||
+        _chosenCards[chosenIndex] == collectionIndex || remainingCopies(collectionIndex) == 0) {
+        return false;
+    }
+    _chosenCards[chosenIndex] = collectionIndex;
+    return true;
+}
+
+bool PazaakSession::moveChosenCard(size_t from, size_t to) {
+    if (_screen != PazaakFlowScreen::Setup || from >= _chosenCards.size() || from == to) {
+        return false;
+    }
+    if (to < _chosenCards.size()) {
+        std::swap(_chosenCards[from], _chosenCards[to]);
+    } else {
+        std::rotate(_chosenCards.begin() + static_cast<ptrdiff_t>(from),
+                    _chosenCards.begin() + static_cast<ptrdiff_t>(from) + 1,
+                    _chosenCards.end());
+    }
+    return true;
+}
+
 void PazaakSession::clearChosenCards() {
     if (_screen == PazaakFlowScreen::Setup) {
         _chosenCards.clear();
@@ -408,26 +431,29 @@ PazaakBoardProjection PazaakSession::boardProjection() const {
     return projection;
 }
 
-bool PazaakSession::selectPlayerCardSign(size_t handIndex, CardSign sign) {
+// A held card's sign or value can be chosen on either side's turn, until the
+// set ends.
+std::optional<std::reference_wrapper<const HandCard>> PazaakSession::heldHandCard(size_t handIndex) const {
     if (_screen != PazaakFlowScreen::Board ||
         !_match ||
         terminal() ||
-        handIndex >= kHandSize) {
-        return false;
+        handIndex >= kHandSize ||
+        _match->set().result() != SetResult::InProgress) {
+        return std::nullopt;
     }
+    const auto &hand = _match->participant(Participant::One).hand();
+    if (handIndex >= hand.size() || hand[handIndex].used) {
+        return std::nullopt;
+    }
+    return std::cref(hand[handIndex]);
+}
+
+bool PazaakSession::selectPlayerCardSign(size_t handIndex, CardSign sign) {
     if (sign != CardSign::Positive && sign != CardSign::Negative) {
         return false;
     }
-    const auto &hand = _match->participant(Participant::One).hand();
-    LegalActions legal(_match->legalActions(Participant::One));
-    bool playable = std::find(
-                        legal.playableHandCards.begin(),
-                        legal.playableHandCards.end(),
-                        handIndex) != legal.playableHandCards.end();
-    if (handIndex >= hand.size() ||
-        !hand[handIndex].definition.isSignSelectable() ||
-        hand[handIndex].used ||
-        !playable) {
+    const auto card = heldHandCard(handIndex);
+    if (!card || !card->get().definition.isSignSelectable()) {
         return false;
     }
     _selectedSigns[handIndex] = sign;
@@ -435,26 +461,12 @@ bool PazaakSession::selectPlayerCardSign(size_t handIndex, CardSign sign) {
 }
 
 bool PazaakSession::selectPlayerCardValue(size_t handIndex, int value) {
-    if (_screen != PazaakFlowScreen::Board ||
-        !_match ||
-        terminal() ||
-        handIndex >= kHandSize) {
-        return false;
-    }
     const auto &states = valueChangeStates();
     if (std::find(states.begin(), states.end(), value) == states.end()) {
         return false;
     }
-    const auto &hand = _match->participant(Participant::One).hand();
-    LegalActions legal(_match->legalActions(Participant::One));
-    bool playable = std::find(
-                        legal.playableHandCards.begin(),
-                        legal.playableHandCards.end(),
-                        handIndex) != legal.playableHandCards.end();
-    if (handIndex >= hand.size() ||
-        !hand[handIndex].definition.isValueSelectable() ||
-        hand[handIndex].used ||
-        !playable) {
+    const auto card = heldHandCard(handIndex);
+    if (!card || !card->get().definition.isValueSelectable()) {
         return false;
     }
     _selectedValues[handIndex] = value;

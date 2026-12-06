@@ -487,7 +487,7 @@ TEST(PazaakFlowBoard, ForfeitMakesEveryMutationTerminalAndStatePreserving) {
     EXPECT_EQ(resultBefore, session.completedResult());
 }
 
-TEST(PazaakFlowBoard, SignSelectionRejectsInactiveAndStandingPlayerAtomically) {
+TEST(PazaakFlowBoard, SignSelectionStaysOpenForInactiveAndStandingPlayer) {
     std::vector<PazaakCollectionCard> selectable {
         {CardDefinition::signSelectable(3), kSideDeckSize},
     };
@@ -499,17 +499,15 @@ TEST(PazaakFlowBoard, SignSelectionRejectsInactiveAndStandingPlayerAtomically) {
     ASSERT_TRUE(session.selectPlayerCardSign(0, CardSign::Negative));
     ASSERT_EQ(ActionError::None, session.endPlayerTurn());
 
-    PazaakBoardProjection before(session.boardProjection());
-    EXPECT_FALSE(session.selectPlayerCardSign(0, CardSign::Positive));
-    EXPECT_EQ(before, session.boardProjection());
+    EXPECT_TRUE(session.selectPlayerCardSign(0, CardSign::Positive));
+    EXPECT_EQ(CardSign::Positive, session.boardProjection().playerHand[0].selectedSign);
 
     ASSERT_EQ(ActionError::None, session.applyOpponentCommand(DrawCommand {Participant::Two}));
     ASSERT_EQ(ActionError::None, session.applyOpponentCommand(StandCommand {Participant::Two}));
     ASSERT_EQ(PazaakOpponentEvent::PlayerDraw, session.advanceOpponentEvent());
     ASSERT_EQ(ActionError::None, session.standPlayer());
-    before = session.boardProjection();
-    EXPECT_FALSE(session.selectPlayerCardSign(0, CardSign::Positive));
-    EXPECT_EQ(before, session.boardProjection());
+    EXPECT_TRUE(session.selectPlayerCardSign(0, CardSign::Negative));
+    EXPECT_EQ(CardSign::Negative, session.boardProjection().playerHand[0].selectedSign);
 }
 
 TEST(PazaakOpponentPolicy, RecoversAProvisionalBustWithDeterministicNegativeCard) {

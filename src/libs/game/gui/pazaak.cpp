@@ -19,6 +19,7 @@
 #include "reone/resource/strings.h"
 #include "reone/system/logutil.h"
 
+#include <algorithm>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -538,6 +539,10 @@ void PazaakSetupGUI::onGUILoaded() {
             }
             refresh();
         });
+        _controls.availableButtons[i]->setDragCarried({*_controls.availableLabels[i]});
+        _controls.availableButtons[i]->setOnDrop([this, i]() {
+            dropAvailable(i);
+        });
     }
     for (size_t i = 0; i < _controls.chosenButtons.size(); ++i) {
         std::string suffix(std::to_string(i));
@@ -553,6 +558,10 @@ void PazaakSetupGUI::onGUILoaded() {
                 session->removeChosenCard(i);
                 refresh();
             }
+        });
+        _controls.chosenButtons[i]->setDragCarried({*_controls.chosenLabels[i]});
+        _controls.chosenButtons[i]->setOnDrop([this, i]() {
+            dropChosen(i);
         });
     }
     if (_controls.clear) {
@@ -594,6 +603,50 @@ void PazaakSetupGUI::onGUILoaded() {
     refresh();
 }
 
+std::optional<size_t> PazaakSetupGUI::chosenSlotUnderPointer() const {
+    for (size_t i = 0; i < _controls.chosenButtons.size(); ++i) {
+        if (_gui->isPointerOver(*_controls.chosenButtons[i])) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+void PazaakSetupGUI::dropAvailable(size_t collectionIndex) {
+    auto session = _game.pazaakSession();
+    auto slot = chosenSlotUnderPointer();
+    if (!session || !slot) {
+        return;
+    }
+    // A filled slot gives its card back; an empty one takes the card as
+    // the next chosen.
+    if (*slot < session->chosenCards().size()) {
+        session->replaceChosenCard(*slot, collectionIndex);
+    } else {
+        session->selectCard(collectionIndex);
+    }
+    refresh();
+}
+
+void PazaakSetupGUI::dropChosen(size_t chosenIndex) {
+    auto session = _game.pazaakSession();
+    if (!session) {
+        return;
+    }
+    if (auto slot = chosenSlotUnderPointer()) {
+        session->moveChosenCard(chosenIndex, *slot);
+        refresh();
+        return;
+    }
+    const bool onCollection = std::any_of(
+        _controls.availableButtons.begin(), _controls.availableButtons.end(),
+        [this](const auto &button) { return button && _gui->isPointerOver(*button); });
+    if (onCollection) {
+        session->removeChosenCard(chosenIndex);
+        refresh();
+    }
+}
+
 void PazaakSetupGUI::refresh() {
     auto session = _game.pazaakSession();
     if (!session) {
@@ -623,8 +676,9 @@ void PazaakSetupGUI::refresh() {
             *_controls.availableLabels[i],
             handCardTexture(collection[i].definition, CardSign::Positive, _game.isTSL()),
             text,
-            remaining > 0 && session->chosenCards().size() < kSideDeckSize,
+            remaining > 0,
             _game.isTSL());
+        _controls.availableButtons[i]->setDraggable(remaining > 0);
         _controls.availableButtons[i]->setSelected(
             _selectedAvailable && *_selectedAvailable == i);
         _controls.availableCounts[i]->setTextMessage(std::to_string(remaining));
@@ -634,6 +688,7 @@ void PazaakSetupGUI::refresh() {
     const auto &chosen = session->chosenCards();
     for (size_t i = 0; i < _controls.chosenButtons.size(); ++i) {
         bool present = i < chosen.size();
+        _controls.chosenButtons[i]->setDraggable(present);
         if (!present) {
             clearCard(*_controls.chosenButtons[i], *_controls.chosenLabels[i]);
             continue;
@@ -748,34 +803,27 @@ void PazaakBoardGUI::onGUILoaded() {
 
         if (_controls.flip[i]) {
             _controls.flip[i]->setOnClick([this, i]() {
-                auto session = _game.pazaakSession();
-                if (!session) {
-                    return;
-                }
-                auto projection = session->boardProjection();
-                CardSign next = projection.playerHand[i].selectedSign == CardSign::Positive
-                                    ? CardSign::Negative
-                                    : CardSign::Positive;
-                session->selectPlayerCardSign(i, next);
-                refresh();
+                flipHandCard(i);
             });
         }
-        _controls.playerHandButtons[i]->setOnClick([this, i]() {
-            auto session = _game.pazaakSession();
-            if (!session) {
-                return;
+        auto &hand = *_controls.playerHandButtons[i];
+        hand.setOnClick([this, i]() {
+            playHandCard(i);
+        });
+        // A right click turns the card's sign, as its switch does.
+        hand.setOnRightClick([this, i]() {
+            if (flipHandCard(i)) {
+                _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
             }
-            auto play = [this, i]() {
-                if (auto session = _game.pazaakSession()) {
-                    refreshAfterCommand(session->playPlayerHandCard(i));
-                }
-            };
-            // The tutorial asks before a side card is played at 12 or less.
-            const auto projection = session->boardProjection();
-            if (projection.playerHand[i].playable && projection.playerTotal <= kTutorialPlayCardMaximum) {
-                _game.askPazaakTutorial(kTutorialPlayCardHelp, kPlayCardStrRef, play);
-            } else {
-                play();
+        });
+        // A card dragged onto the player's side of the board is played.
+        hand.setDragCarried({*_controls.playerHandLabels[i]});
+        hand.setOnDrop([this, i]() {
+            const bool onBoard = std::any_of(
+                _controls.playerBoardButtons.begin(), _controls.playerBoardButtons.end(),
+                [this](const auto &slot) { return slot && _gui->isPointerOver(*slot); });
+            if (onBoard) {
+                playHandCard(i);
             }
         });
         _controls.opponentHandButtons[i]->setDisabled(true);
@@ -867,6 +915,49 @@ void PazaakBoardGUI::onGUILoaded() {
     }
     // The buttons keep the layout's text.
     refresh();
+}
+
+void PazaakBoardGUI::playHandCard(size_t handIndex) {
+    auto session = _game.pazaakSession();
+    if (!session) {
+        return;
+    }
+    auto play = [this, handIndex]() {
+        if (auto session = _game.pazaakSession()) {
+            refreshAfterCommand(session->playPlayerHandCard(handIndex));
+        }
+    };
+    // The tutorial asks before a side card is played at 12 or less.
+    const auto projection = session->boardProjection();
+    if (projection.playerHand[handIndex].playable && projection.playerTotal <= kTutorialPlayCardMaximum) {
+        _game.askPazaakTutorial(kTutorialPlayCardHelp, kPlayCardStrRef, play);
+    } else {
+        play();
+    }
+}
+
+// A Value Change card turns its sign keeping its size.
+bool PazaakBoardGUI::flipHandCard(size_t handIndex) {
+    auto session = _game.pazaakSession();
+    if (!session) {
+        return false;
+    }
+    const auto projection = session->boardProjection();
+    const auto &card = projection.playerHand[handIndex];
+    if (!card.definition) {
+        return false;
+    }
+    bool flipped = false;
+    if (card.definition->isSignSelectable()) {
+        const CardSign next = card.selectedSign == CardSign::Positive ? CardSign::Negative : CardSign::Positive;
+        flipped = session->selectPlayerCardSign(handIndex, next);
+    } else if (card.definition->isValueSelectable()) {
+        flipped = session->selectPlayerCardValue(handIndex, -card.selectedValue);
+    }
+    if (flipped) {
+        refresh();
+    }
+    return flipped;
 }
 
 void PazaakBoardGUI::refreshAfterCommand(ActionError error) {
@@ -962,11 +1053,13 @@ void PazaakBoardGUI::refresh() {
                 *_controls.playerHandButtons[i],
                 *_controls.playerHandLabels[i]);
         }
+        const bool held = player.occupied && !player.used && player.definition;
+        _controls.playerHandButtons[i]->setDraggable(held);
 
-        bool live = player.occupied && !player.used && player.playable && player.definition;
         // Only a sign-selectable card carries a sign switch; fixed cards and the
         // non-switchable specials (Double, both flips, Tiebreaker) carry none.
-        if (live &&
+        // The switches stay on whoever's turn it is.
+        if (held &&
             player.definition->behavior() == CardBehavior::SignSelectable &&
             _controls.flip[i]) {
             _controls.flip[i]->setVisible(true);
@@ -976,7 +1069,7 @@ void PazaakBoardGUI::refresh() {
             anyFlipShown = true;
         }
         // Only a Value Change card carries a value switch.
-        if (live && player.definition->isValueSelectable() && _controls.change[i]) {
+        if (held && player.definition->isValueSelectable() && _controls.change[i]) {
             _controls.change[i]->setVisible(true);
             _controls.change[i]->setDisabled(false);
             anyChangeShown = true;
