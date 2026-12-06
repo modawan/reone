@@ -119,6 +119,7 @@ void OptionsMenu::onGUILoaded() {
 }
 
 void OptionsMenu::loadFrontPage() {
+    followKeyboard(*_gui, {_inGame ? "BTN_EXIT" : "BTN_BACK"});
     const bool tsl = _game.isTSL();
     if (tsl) {
         fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
@@ -270,6 +271,7 @@ void OptionsMenu::saveOptions() {
 
 void OptionsMenu::loadFeedbackPanel() {
     _feedbackGUI = loadPage("optfeedback");
+    followKeyboard(*_feedbackGUI, {"BTN_BACK", "BTN_DEFAULT"});
     auto find = [this](const std::string &tag) { return _feedbackGUI->findControl(tag); };
     auto &controls = _feedbackControls;
     controls.BTN_BACK = std::static_pointer_cast<Button>(find("BTN_BACK"));
@@ -371,6 +373,8 @@ static constexpr int kMouseSettingsDescriptionStrRefTSL = 48720;
 
 void OptionsMenu::loadGameplayPanel() {
     _gameplayGUI = loadPage("optgameplay");
+    // The arrows hand the difficulty the keyboard, as its row's parts.
+    followKeyboard(*_gameplayGUI, {"BTN_BACK", "BTN_DEFAULT", "BTN_DIFFLEFT", "BTN_DIFFRIGHT", "BTN_KEYMAP", "BTN_MOUSE"});
     auto find = [this](const std::string &tag) { return _gameplayGUI->findControl(tag); };
     auto &controls = _gameplayControls;
     controls.BTN_BACK = std::static_pointer_cast<Button>(find("BTN_BACK"));
@@ -526,6 +530,7 @@ static constexpr int kStrRefEndOfRoundDescription = 42445;
 
 void OptionsMenu::loadAutoPausePanel() {
     _autoPauseGUI = loadPage("optautopause");
+    followKeyboard(*_autoPauseGUI, {"BTN_BACK", "BTN_DEFAULT"});
     auto find = [this](const std::string &tag) { return _autoPauseGUI->findControl(tag); };
     auto &controls = _autoPauseControls;
     controls.BTN_BACK = std::static_pointer_cast<Button>(find("BTN_BACK"));
@@ -615,6 +620,10 @@ static constexpr int kForceSpeedDescriptionCustomString = 1;
 
 void OptionsMenu::loadGraphicsPanel() {
     _graphicsGUI = loadPage("optgraphics");
+    followKeyboard(*_graphicsGUI, {"BTN_BACK", "BTN_DEFAULT", "BTN_ADVANCED"});
+    if (_game.isTSL()) {
+        followKeyboard(*_graphicsGUI, {"BTN_RESOLUTION", "CB_GRASS", "CB_SHADOWS"});
+    }
     auto find = [this](const std::string &tag) { return _graphicsGUI->findControl(tag); };
     auto &controls = _graphicsControls;
     controls.BTN_ADVANCED = std::static_pointer_cast<Button>(find("BTN_ADVANCED"));
@@ -644,6 +653,7 @@ void OptionsMenu::loadGraphicsPanel() {
         _game.setBrightness(value);
     });
     controls.SLI_GAMMA->setOnSelectionChanged([this](bool selected) {
+        _graphicsControls.SLI_GAMMA->setThumbPulsing(selected);
         if (selected) {
             describe(*_graphicsControls.LB_DESC, kGammaDescriptionStrRef);
         }
@@ -765,6 +775,7 @@ static constexpr int kWideModeWidth = 2000;
 
 void OptionsMenu::loadResolutionPanel() {
     _resolutionGUI = loadPage("optresolution");
+    followKeyboard(*_resolutionGUI, {"BTN_OK", "BTN_CANCEL"});
     auto find = [this](const std::string &tag) { return _resolutionGUI->findControl(tag); };
     auto &controls = _resolutionControls;
     controls.BTN_CANCEL = std::static_pointer_cast<Button>(find("BTN_CANCEL"));
@@ -896,6 +907,12 @@ static constexpr int kTextureQualityLevels = 3;
 
 void OptionsMenu::loadAdvancedGraphicsPanel() {
     _advancedGraphicsGUI = loadPage(_game.isTSL() ? "optgraphicadv" : "optgraphicsadv");
+    // The arrows hand their value the keyboard, as its row's parts.
+    followKeyboard(*_advancedGraphicsGUI,
+                   {"BTN_BACK", "BTN_DEFAULT", "BTN_CANCEL",
+                    "BTN_ANISOTROPYLEFT", "BTN_ANISOTROPYRIGHT",
+                    "BTN_ANTIALIASLEFT", "BTN_ANTIALIASRIGHT",
+                    "BTN_TEXQUALLEFT", "BTN_TEXQUALRIGHT"});
     auto find = [this](const std::string &tag) { return _advancedGraphicsGUI->findControl(tag); };
     auto &controls = _advancedGraphicsControls;
     controls.BTN_ANISOTROPY = std::static_pointer_cast<Button>(find("BTN_ANISOTROPY"));
@@ -978,8 +995,11 @@ void OptionsMenu::loadAdvancedGraphicsPanel() {
     describeOnFocus(controls.CB_VSYNC, [this, tsl]() {
         describe(*_advancedGraphicsControls.LB_DESC, tsl ? kVSyncDescriptionStrRefTSL : kVSyncDescriptionStrRef);
     });
-    describeOnFocus(controls.SLI_GUISCALE, [this]() {
-        describeForNextStart(*_advancedGraphicsControls.LB_DESC, kGUIScaleDescription);
+    controls.SLI_GUISCALE->setOnSelectionChanged([this](bool selected) {
+        _advancedGraphicsControls.SLI_GUISCALE->setThumbPulsing(selected);
+        if (selected) {
+            describeForNextStart(*_advancedGraphicsControls.LB_DESC, kGUIScaleDescription);
+        }
     });
 
     controls.BTN_DEFAULT->setOnClick([this]() {
@@ -1133,6 +1153,7 @@ static constexpr int kAdvancedSoundDescriptionStrRefTSL = 48717;
 
 void OptionsMenu::loadSoundPanel() {
     _soundGUI = loadPage("optsound");
+    followKeyboard(*_soundGUI, {"BTN_BACK", "BTN_DEFAULT"});
     auto find = [this](const std::string &tag) { return _soundGUI->findControl(tag); };
     auto &controls = _soundControls;
     controls.BTN_ADVANCED = std::static_pointer_cast<Button>(find("BTN_ADVANCED"));
@@ -1156,7 +1177,8 @@ void OptionsMenu::loadSoundPanel() {
         slider->setOnValueChanged([this, type = type](int value) {
             _services.audio.mixer.setVolume(type, value);
         });
-        slider->setOnSelectionChanged([this, strRef = strRef](bool selected) {
+        slider->setOnSelectionChanged([this, slider = slider.get(), strRef = strRef](bool selected) {
+            slider->setThumbPulsing(selected);
             if (selected) {
                 describe(*_soundControls.LB_DESC, strRef);
             }
@@ -1219,6 +1241,7 @@ static const std::string kNoEnvironmentalEffectsNote {"Unavailable: this sound s
 
 void OptionsMenu::loadAdvancedSoundPanel() {
     _advancedSoundGUI = loadPage("optsoundadv");
+    followKeyboard(*_advancedSoundGUI, {"BTN_BACK", "BTN_DEFAULT", "BTN_CANCEL"});
     auto find = [this](const std::string &tag) { return _advancedSoundGUI->findControl(tag); };
     auto &controls = _advancedSoundControls;
     controls.BTN_BACK = std::static_pointer_cast<Button>(find("BTN_BACK"));
@@ -1293,6 +1316,7 @@ static constexpr int kReverseButtonsDescriptionStrRefTSL = 48722;
 
 void OptionsMenu::loadMousePanel() {
     _mouseGUI = loadPage("optmouse");
+    followKeyboard(*_mouseGUI, {"BTN_BACK", "BTN_DEFAULT"});
     auto find = [this](const std::string &tag) { return _mouseGUI->findControl(tag); };
     auto &controls = _mouseControls;
     controls.BTN_BACK = std::static_pointer_cast<Button>(find("BTN_BACK"));
@@ -1310,6 +1334,7 @@ void OptionsMenu::loadMousePanel() {
     const bool tsl = _game.isTSL();
     const int descriptionStrRef = tsl ? kMouseSensitivityDescriptionStrRefTSL : kMouseSensitivityDescriptionStrRef;
     controls.SLI_MOUSESEN->setOnSelectionChanged([this, descriptionStrRef](bool selected) {
+        _mouseControls.SLI_MOUSESEN->setThumbPulsing(selected);
         if (selected) {
             describe(*_mouseControls.LB_DESC, descriptionStrRef);
         }
