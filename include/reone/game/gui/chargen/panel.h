@@ -127,16 +127,67 @@ private:
 
 /** The ability and skill points screens: rows of values, each with a minus and a plus button. */
 class CharGenPointsScreen : public GameGUI {
+public:
+    /**
+     * Left and Right lower and raise the selected row as its minus and plus
+     * do (lowerSelected, raiseSelected), once however long they are held,
+     * and Return clicks Accept.
+     */
+    bool handle(const input::Event &event) override;
+
 protected:
+    /** The controls of one row: its name, and its value with the minus and plus buttons that belong to it. */
+    struct PointsRow {
+        gui::Label &name;
+        gui::Button &value;
+        gui::Button &minus;
+        gui::Button &plus;
+    };
+
     CharGenPointsScreen(Game &game, ServicesView &services) :
         GameGUI(game, services) {
     }
 
+    /** The rows, in the order the screen lists them. */
+    const std::vector<PointsRow> &rows() const { return _rows; }
+
     /**
-     * A minus or plus button sounds as an entry gaining focus, and a row's
-     * value makes no sound; other controls click as usual.
+     * Sets the screen's rows up. Selecting a row's value, as pointing at it
+     * or the keyboard does, selects the row (onRowSelected), and the row's
+     * name and value pulse while the value is selected. Pointing at the row's
+     * name, minus or plus selects its value, as they belong to it; they never
+     * take the keyboard themselves, and the name is not lit. Every minus and
+     * plus lowers or raises the selected row (lowerSelected, raiseSelected).
+     * A value keeps the keyboard, and its hilight, until another takes it.
      */
+    void initRows(std::vector<PointsRow> rows);
+
+    /** A row's value or name makes no sound; other controls click as usual. */
     void onClick(const std::string &control) override;
+    /** A row's name sounds as its value does when pointing at it selects the value. */
+    void onEntered(const std::string &control) override;
+
+    /**
+     * Lowers or raises the selected row's value, sounding as an entry gaining
+     * focus: what every minus or plus button does after its click, and Left
+     * or Right does.
+     */
+    void lowerSelected();
+    void raiseSelected();
+
+    /** Runs as the row at \p index in rows() is selected. */
+    virtual void onRowSelected(size_t index) = 0;
+    /** Lowers the selected row's value. */
+    virtual void onMinusButtonClick() = 0;
+    /** Raises the selected row's value. */
+    virtual void onPlusButtonClick() = 0;
+
+private:
+    std::vector<PointsRow> _rows;
+
+    /** Gives the keyboard and the hilight to the row's value, sounding when \p sound and the value had neither. */
+    void selectValue(PointsRow &row, bool sound);
+    bool isRowName(const std::string &control) const;
 };
 
 /**

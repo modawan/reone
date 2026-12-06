@@ -18,6 +18,7 @@
 #include "reone/game/gui/chargen/panel.h"
 
 #include <algorithm>
+#include <initializer_list>
 
 #include "reone/game/game.h"
 #include "reone/game/gui/chargen.h"
@@ -135,14 +136,106 @@ void CharGenStepPanel::cancel() {
     _charGen.openQuickOrCustom();
 }
 
-// The points screens tell their minus and plus buttons and their rows' values
-// from their other controls by tag.
-void CharGenPointsScreen::onClick(const std::string &control) {
-    if (boost::ends_with(control, "_MINUS_BTN") || boost::ends_with(control, "_PLUS_BTN")) {
+bool CharGenPointsScreen::handle(const input::Event &event) {
+    if (event.type == input::EventType::KeyDown &&
+        (event.key.code == input::KeyCode::Left || event.key.code == input::KeyCode::Right)) {
+        // A held arrow steps once.
+        if (!event.key.repeat) {
+            if (event.key.code == input::KeyCode::Left) {
+                lowerSelected();
+            } else {
+                raiseSelected();
+            }
+        }
+        return true;
+    }
+    if (clickOnEnter(*this, event, "BTN_ACCEPT")) {
+        return true;
+    }
+    return GameGUI::handle(event);
+}
+
+void CharGenPointsScreen::initRows(std::vector<PointsRow> rows) {
+    _rows = std::move(rows);
+    _gui->setHilightFollowsKeyboard(true);
+    for (size_t index = 0; index < _rows.size(); ++index) {
+        auto &row = _rows[index];
+        row.value.setOnSelectionChanged([this, index](bool selected) {
+            _rows[index].name.setTextPulsing(selected);
+            _rows[index].value.setTextPulsing(selected);
+            if (selected) {
+                onRowSelected(index);
+            }
+        });
+        // The name is pointed at but not lit: it hands its selection on to
+        // the value at once.
+        row.name.setSelectable(true);
+        row.name.setOnSelectionChanged([this, index](bool selected) {
+            if (selected) {
+                _rows[index].name.setSelected(false);
+                selectValue(_rows[index], true);
+            }
+        });
+        // A minus or plus sounds as the pointer comes onto it, so its value
+        // takes the selection silently.
+        for (gui::Button *button : {&row.minus, &row.plus}) {
+            button->setOnSelectionChanged([this, index](bool selected) {
+                if (selected) {
+                    selectValue(_rows[index], false);
+                }
+            });
+        }
+        row.minus.setOnClick([this]() {
+            lowerSelected();
+        });
+        row.plus.setOnClick([this]() {
+            raiseSelected();
+        });
+        for (gui::Control *part : std::initializer_list<gui::Control *> {&row.name, &row.minus, &row.plus}) {
+            part->setTakesKeyboardOnHover(false);
+        }
+    }
+}
+
+void CharGenPointsScreen::selectValue(PointsRow &row, bool sound) {
+    auto active = _gui->activeControl();
+    if (active && &active->get() == &row.value) {
+        return;
+    }
+    if (sound) {
         playEnterSound();
-    } else if (!boost::ends_with(control, "_POINTS_BTN")) {
+    }
+    _gui->selectActiveControl(row.value);
+}
+
+bool CharGenPointsScreen::isRowName(const std::string &control) const {
+    return std::any_of(_rows.begin(), _rows.end(), [&control](const PointsRow &row) {
+        return row.name.tag() == control;
+    });
+}
+
+// The points screens tell their rows' values by tag, and their names by
+// the rows.
+void CharGenPointsScreen::onClick(const std::string &control) {
+    if (!boost::ends_with(control, "_POINTS_BTN") && !isRowName(control)) {
         GameGUI::onClick(control);
     }
+}
+
+void CharGenPointsScreen::onEntered(const std::string &control) {
+    if (!isRowName(control)) {
+        GameGUI::onEntered(control);
+    }
+}
+
+void CharGenPointsScreen::lowerSelected() {
+    playEnterSound();
+    onMinusButtonClick();
+}
+
+void CharGenPointsScreen::raiseSelected() {
+    playEnterSound();
+    onPlusButtonClick();
 }
 
 void setUpChargenDescription(
