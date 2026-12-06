@@ -162,7 +162,9 @@ bool IconChain::handleClick(int x, int y, int clicks) {
     if (_onItemFocus) {
         _onItemFocus(_items[itemIdx].tag);
     }
-    if (clicks > 1 && _onItemDoubleClick) {
+    // Every second click of a quick run is a double click: a third click
+    // straight after one does not take back the feat it chose.
+    if (isDoubleClick(clicks) && _onItemDoubleClick) {
         _onItemDoubleClick(_items[itemIdx].tag);
     }
     return true;

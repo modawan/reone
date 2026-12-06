@@ -98,6 +98,8 @@ void CharGenFeats::onGUILoaded() {
     };
     callbacks.onItemFocusCleared = [this]() {
         resetFocusedFeatName();
+        // Select chooses the focused feat: with none, it has nothing to do.
+        _controls.BTN_SELECT->setDisabled(true);
     };
     callbacks.onItemDoubleClick = [this](const std::string &item) {
         onFeatActivated(item);

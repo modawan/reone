@@ -111,6 +111,11 @@ public:
     bool handleMouseWheel(int x, int y) override;
     bool handleClick(int x, int y, int clicks = 1) override;
     /**
+     * @return whether click number \p clicks of a quick run on one place
+     * completes a double click: the second, the fourth and so on
+     */
+    static constexpr bool isDoubleClick(int clicks) { return clicks > 1 && clicks % 2 == 0; }
+    /**
      * The arrow keys step the focus, which the chart scrolls to show: Up and
      * Down to the row above or below, the last row above the first and the
      * first below the last, onto that row's nearest item at or before the
