@@ -35,7 +35,9 @@ private:
     enum class State {
         None,
         UpperLeftCoords,
-        LowerRightCoords
+        LowerRightCoords,
+        ChannelScale,
+        ChannelTranslate
     };
 
     Texture::Features _features;
@@ -48,6 +50,7 @@ private:
     void processLine(const std::vector<std::string> &tokens);
     void beginCoords(State state, const std::vector<std::string> &tokens);
     void processCoordLine(const std::vector<std::string> &tokens);
+    void processChannelLine(const std::vector<std::string> &tokens);
     Texture::Blending parseBlending(const std::string &s) const;
 };
 

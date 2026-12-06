@@ -167,6 +167,7 @@ void RetroRenderPipeline::initRenderTargets() {
 }
 
 Texture &RetroRenderPipeline::render(const FrameEffects &effects) {
+    ++_frameNumber;
     auto pass = RetroRenderPass {_options,
                                  _context,
                                  _shaderRegistry,

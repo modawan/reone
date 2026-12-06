@@ -227,6 +227,12 @@ std::shared_ptr<Texture> Textures::doGet(const std::string &resRef, TextureUsage
         }
     }
 
+    // A TXI that asks for random noise and has no image beside it is the
+    // whole texture, as the grain of the security camera view is.
+    if (!texture && !tgaSource && !tpcSource && features && features->procedureType == Texture::ProcedureType::Random) {
+        texture = newRandomNoiseTexture(resRef, *features);
+    }
+
     if (texture) {
         // A lightmap, an environment map, a bump map of colour and a sprite
         // are drawn as one image, so one made of frames is kept as its first

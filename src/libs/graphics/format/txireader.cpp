@@ -56,6 +56,8 @@ static Texture::ProcedureType parseProcedureType(const std::string &str) {
         result = Texture::ProcedureType::Arturo;
     } else if (str == "water") {
         result = Texture::ProcedureType::Water;
+    } else if (str == "random") {
+        result = Texture::ProcedureType::Random;
     } else {
         warn("TXI: invalid procedure type: " + str);
     }
@@ -74,6 +76,14 @@ void TxiReader::processLine(const std::vector<std::string> &tokens) {
         }
         if (key == "lowerrightcoords") {
             beginCoords(State::LowerRightCoords, tokens);
+            break;
+        }
+        if (key == "channelscale") {
+            beginCoords(State::ChannelScale, tokens);
+            break;
+        }
+        if (key == "channeltranslate") {
+            beginCoords(State::ChannelTranslate, tokens);
             break;
         }
         // Every other key takes a value.
@@ -111,6 +121,10 @@ void TxiReader::processLine(const std::vector<std::string> &tokens) {
             _features.numY = std::max(1, stoi(tokens[1]));
         } else if (key == "fps") {
             _features.fps = stof(tokens[1]);
+        } else if (key == "defaultwidth") {
+            _features.defaultWidth = stoi(tokens[1]);
+        } else if (key == "defaultheight") {
+            _features.defaultHeight = stoi(tokens[1]);
         } else if (key == "decal") {
             _features.decal = stoi(tokens[1]) != 0;
         }
@@ -119,6 +133,11 @@ void TxiReader::processLine(const std::vector<std::string> &tokens) {
     case State::UpperLeftCoords:
     case State::LowerRightCoords:
         processCoordLine(tokens);
+        break;
+
+    case State::ChannelScale:
+    case State::ChannelTranslate:
+        processChannelLine(tokens);
         break;
     }
 }
@@ -161,6 +180,30 @@ void TxiReader::processCoordLine(const std::vector<std::string> &tokens) {
     }
     auto &coords = _state == State::UpperLeftCoords ? _features.upperLeftCoords : _features.lowerRightCoords;
     coords.push_back(coord);
+    if (!_coordsToEndList && --_coordLinesLeft == 0) {
+        _state = State::None;
+    }
+}
+
+// Every line of a channel list is one number, for the channel of the same
+// place in the list: red, green, blue, then alpha. A line that does not read
+// is 0, and lines past the fourth are not kept. The list ends at a line
+// starting with "endlist" even when a count was given.
+void TxiReader::processChannelLine(const std::vector<std::string> &tokens) {
+    if (boost::starts_with(tokens[0], "endlist")) {
+        _state = State::None;
+        return;
+    }
+    const char *text = tokens[0].c_str();
+    char *end = nullptr;
+    double value = std::strtod(text, &end);
+    if (end == text) {
+        value = 0.0;
+    }
+    auto &values = _state == State::ChannelScale ? _features.channelScale : _features.channelTranslate;
+    if (values.size() < 4) {
+        values.push_back(static_cast<float>(value));
+    }
     if (!_coordsToEndList && --_coordLinesLeft == 0) {
         _state = State::None;
     }

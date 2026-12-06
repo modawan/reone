@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <random>
 
 #include "reone/graphics/dxtutil.h"
 #include "reone/system/checkutil.h"
@@ -276,6 +277,66 @@ Texture::Properties getTextureProperties(TextureUsage usage) {
     }
 
     return properties;
+}
+
+std::array<uint8_t, 4> getRandomNoiseTexel(const Texture::Features &features, int value) {
+    std::array<uint8_t, 4> texel;
+    for (size_t i = 0; i < texel.size(); ++i) {
+        const double scale = i < features.channelScale.size() ? features.channelScale[i] : 1.0;
+        const double translate = i < features.channelTranslate.size() ? features.channelTranslate[i] : 0.0;
+        int sum = 0;
+        if (scale > 0.0) {
+            sum += static_cast<int>(value * scale);
+        }
+        if (translate > 0.0) {
+            sum += static_cast<int>(translate * 255.0);
+        }
+        texel[i] = static_cast<uint8_t>(sum & 0xff);
+    }
+    return texel;
+}
+
+static constexpr int kMaxRandomNoiseSize = 1024;
+
+std::shared_ptr<Texture> newRandomNoiseTexture(const std::string &name, const Texture::Features &features) {
+    const int width = features.defaultWidth;
+    const int height = features.defaultHeight;
+    if (width < 1 || width > kMaxRandomNoiseSize || height < 1 || height > kMaxRandomNoiseSize) {
+        return nullptr;
+    }
+    Texture::Properties properties;
+    properties.minFilter = Texture::Filtering::Linear;
+    properties.magFilter = Texture::Filtering::Linear;
+    properties.wrap = Texture::Wrapping::Repeat;
+    auto texture = std::make_shared<Texture>(name, TextureType::TwoDim, std::move(properties));
+    texture->setFeatures(features);
+    auto pixels = std::make_shared<ByteBuffer>(static_cast<size_t>(width) * height * 4);
+    texture->setPixels(width, height, PixelFormat::RGBA8, Texture::Layer {std::move(pixels)});
+    renewRandomNoiseTexture(*texture, false);
+    return texture;
+}
+
+void renewRandomNoiseTexture(Texture &texture, bool upload, const std::function<int()> &source) {
+    // The noise has a generator of its own, so that drawing it never moves
+    // the game's random numbers, which scripted runs reseed.
+    static std::mt19937 generator {std::random_device {}()};
+
+    auto &layers = texture.layers();
+    if (layers.empty() || !layers.front().pixels) {
+        return;
+    }
+    auto &pixels = *layers.front().pixels;
+    std::uniform_int_distribution<int> distribution {0, 255};
+    for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
+        const int value = source ? source() : distribution(generator);
+        const auto texel = getRandomNoiseTexel(texture.features(), value);
+        for (size_t j = 0; j < 4; ++j) {
+            pixels[i + j] = static_cast<char>(texel[j]);
+        }
+    }
+    if (upload) {
+        texture.setPixels(texture.width(), texture.height(), texture.pixelFormat(), layers, true);
+    }
 }
 
 } // namespace graphics

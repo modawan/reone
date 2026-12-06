@@ -287,6 +287,7 @@ void PBRRenderPipeline::initSSAOSamples() {
 }
 
 Texture &PBRRenderPipeline::render(const FrameEffects &effects) {
+    ++_frameNumber;
     auto pass = PBRRenderPass {_options,
                                _context,
                                _shaderRegistry,

@@ -17,6 +17,12 @@
 
 #pragma once
 
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+
 #include "texture.h"
 
 namespace reone {
@@ -49,6 +55,33 @@ int getCycleFrame(const Texture &texture, double time);
 glm::ivec2 getImageSize(const Texture &texture);
 
 Texture::Properties getTextureProperties(TextureUsage usage);
+
+/**
+ * The four bytes, red to alpha, that a texel of random noise takes from the
+ * random number \p value, 0 to 255. A channel is the whole part of the
+ * number times the channel's scale (when above 0) plus the whole part of its
+ * translation times 255 (when above 0), kept as one byte, so that a sum past
+ * 255 wraps round. A channel past the end of the TXI's lists is scaled by 1
+ * and translated by 0.
+ */
+std::array<uint8_t, 4> getRandomNoiseTexel(const Texture::Features &features, int value);
+
+/**
+ * A texture of random noise as its TXI describes it, for one that ships no
+ * image: RGBA8, of the size the TXI gives, repeating and filtered linearly
+ * without mipmaps, filled as renewRandomNoiseTexture fills it. Null when the
+ * TXI gives no size from 1 to 1024 across and down. Not yet initialized.
+ */
+std::shared_ptr<Texture> newRandomNoiseTexture(const std::string &name, const Texture::Features &features);
+
+/**
+ * Gives every texel of the random noise \p texture a new random number's
+ * colour, and sends the pixels to the GPU when \p upload is set, in which
+ * case the texture must be bound. Numbers come from \p source, 0 to 255, or
+ * from a generator of the noise's own, apart from the game's, when none is
+ * given.
+ */
+void renewRandomNoiseTexture(Texture &texture, bool upload, const std::function<int()> &source = nullptr);
 
 /**
  * A copy of the 2D \p texture's image in RGBA8, with \p properties, in which

@@ -61,7 +61,8 @@ public:
         Invalid,
         Cycle,
         Arturo,
-        Water
+        Water,
+        Random
     };
 
     struct Properties {
@@ -109,6 +110,18 @@ public:
         float fps {1.0f};
 
         // END Animation
+
+        // Random noise
+
+        /** The size of a texture of random noise, which has no image to take it from. */
+        int defaultWidth {0};
+        int defaultHeight {0};
+        /** What each channel's random number is multiplied by; a channel past the end of the list takes 1. */
+        std::vector<float> channelScale;
+        /** What each channel adds, as a share of 255; a channel past the end of the list takes 0. */
+        std::vector<float> channelTranslate;
+
+        // END Random noise
     };
 
     struct Layer {

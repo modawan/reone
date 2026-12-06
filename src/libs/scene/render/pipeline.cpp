@@ -225,6 +225,12 @@ void RenderPipelineBase::applyVideoEffect(const FrameEffects &effects, Framebuff
     _context.bindTexture(outputColor, TextureUnits::mainTex);
     if (effect.scanNoise) {
         _context.bindTexture(*effect.scanNoise, TextureUnits::lightmap);
+        // Random noise is made anew once in each frame, however many times
+        // the effect is drawn in it.
+        if (effect.scanNoise->features().procedureType == Texture::ProcedureType::Random && _scanNoiseFrameNumber != _frameNumber) {
+            renewRandomNoiseTexture(*effect.scanNoise, true);
+            _scanNoiseFrameNumber = _frameNumber;
+        }
     }
     _context.withViewport(glm::ivec4(0, 0, _targetSize), [this]() {
         _context.clearColorDepth();

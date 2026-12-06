@@ -146,6 +146,11 @@ protected:
     std::map<RenderPassName, RenderPassCallback> _passCallbacks;
 
     bool _previousFrameWasSpeed {false};
+
+    /** Counts the frames rendered, so that animated noise changes once in each. */
+    uint64_t _frameNumber {0};
+    /** The frame the video effect's scan noise was last renewed in. */
+    uint64_t _scanNoiseFrameNumber {0};
     std::shared_ptr<graphics::Texture> _speedBlurHistoryColor;
     std::unique_ptr<graphics::Framebuffer> _speedBlurHistory;
 
