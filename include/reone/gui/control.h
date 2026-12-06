@@ -480,6 +480,15 @@ public:
      * @return whether the release clicks the control
      */
     virtual bool handleMouseUp(int x, int y, bool over, int clicks) { return over; }
+    /**
+     * A right click on this control: the right button pressed and released
+     * over it.
+     *
+     * @return whether the control takes right clicks
+     */
+    bool handleRightClick();
+    /** The dragged control was released, which drops it rather than clicking it. */
+    void handleDrop();
 
     // END User input
 
@@ -488,6 +497,11 @@ public:
     void setOnClick(std::function<void()> fn) { _onClick = std::move(fn); }
     void setOnSelectionChanged(std::function<void(bool)> fn) { _onSelectedChanged = std::move(fn); }
     void setOnMouseWheel(std::function<void(int, int)> fn) { _onMouseWheel = std::move(fn); }
+    /** Called on a right click; a control without one takes no right press. */
+    void setOnRightClick(std::function<void()> fn) { _onRightClick = std::move(fn); }
+    bool takesRightClick() const { return static_cast<bool>(_onRightClick); }
+    /** Called when the dragged control is released, wherever the pointer is. */
+    void setOnDrop(std::function<void()> fn) { _onDrop = std::move(fn); }
     /**
      * Sets how the owner of this control places it again each time the GUI
      * lays its controls out again, once the layout is done: a control the
@@ -496,6 +510,17 @@ public:
     void setOnLayoutRefreshed(std::function<void()> fn) { _onLayoutRefreshed = std::move(fn); }
 
     // END Event listeners
+
+    /**
+     * Whether the control can be dragged: pressed and moved far enough, it
+     * is drawn under the pointer, with the controls carried with it, until
+     * the release drops it (setOnDrop) instead of clicking it.
+     */
+    bool isDraggable() const { return _draggable; }
+    void setDraggable(bool draggable) { _draggable = draggable; }
+    /** The controls drawn with this one while it is dragged, such as its text. */
+    const std::vector<std::reference_wrapper<Control>> &dragCarried() const { return _dragCarried; }
+    void setDragCarried(std::vector<std::reference_wrapper<Control>> carried) { _dragCarried = std::move(carried); }
 
     /** The GUI laid its controls out again; the owner places this control again. */
     void handleLayoutRefreshed() {
@@ -558,6 +583,9 @@ protected:
 
     std::vector<std::reference_wrapper<Control>> _children;
 
+    bool _draggable {false};
+    std::vector<std::reference_wrapper<Control>> _dragCarried;
+
     // Services
 
     graphics::GraphicsServices &_graphicsSvc;
@@ -571,6 +599,8 @@ protected:
     std::function<void()> _onClick;
     std::function<void(bool)> _onSelectedChanged;
     std::function<void(int, int)> _onMouseWheel;
+    std::function<void()> _onRightClick;
+    std::function<void()> _onDrop;
     std::function<void()> _onLayoutRefreshed;
 
     // END Event listeners
