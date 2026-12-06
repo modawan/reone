@@ -2700,6 +2700,7 @@ void Game::retireRuntimeSession() {
     _fadeArrivalModule.reset();
     _runtimeSessionPlayable = false;
     _screen = Screen::None;
+    _containerPointerReturn.reset();
     _stationReturnScreens.clear();
     releasePopupsUnderStation();
     _lastRenderedSceneOutput = nullptr;
@@ -6922,6 +6923,11 @@ void Game::updateMouseLookPointer() {
     }
 }
 
+void Game::movePointerTo(glm::ivec2 position) {
+    _pointer->setPosition(position);
+    _pointerWarp = position;
+}
+
 void Game::withLoadingScreen(const std::string &moduleName, const std::function<void()> &block) {
     if (!_loadScreen) {
         _loadScreen = tryLoadGUI<LoadingScreen>();
@@ -9073,6 +9079,18 @@ void Game::openContainer(const std::shared_ptr<Object> &container) {
     setRelativeMouseMode(false);
     setCursorType(CursorType::Default);
     _container->open(container);
+    // The pointer goes to the middle of the OK button as the screen opens,
+    // and back where it was as the screen closes. A mouse look the screen
+    // ends gives its own return spot to the screen, so the pointer stays on
+    // the button.
+    if (_screen != Screen::Container) {
+        _containerPointerReturn.reset();
+        if (auto ok = _container->screenExtentOf("BTN_OK")) {
+            _containerPointerReturn = _mouseLookPointer.value_or(pointerPosition());
+            _mouseLookPointer.reset();
+            movePointerTo({ok->left + ok->width / 2, ok->top + ok->height / 2});
+        }
+    }
     changeScreen(Screen::Container);
 }
 
@@ -10569,6 +10587,10 @@ void Game::changeScreen(Screen screen) {
     if (_tutorial) {
         _tutorialPopup->hide();
         finishTutorialWindow(false);
+    }
+    if (_screen == Screen::Container && screen != Screen::Container && _containerPointerReturn) {
+        movePointerTo(*_containerPointerReturn);
+        _containerPointerReturn.reset();
     }
     _screen = screen;
     if (auto opened = getScreenGUI()) {
