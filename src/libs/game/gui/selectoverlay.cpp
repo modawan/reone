@@ -169,9 +169,13 @@ SelectionOverlay::SelectionOverlay(
     layOutColumns({});
 }
 
-void SelectionOverlay::init(std::shared_ptr<gui::Control> arrowMargin, const std::array<ColumnControls, kNumActionSlots> &columns) {
+void SelectionOverlay::init(
+    std::shared_ptr<gui::Control> arrowMargin,
+    std::shared_ptr<gui::Control> healthBackground,
+    const std::array<ColumnControls, kNumActionSlots> &columns) {
     layOutColumns(columns);
     _arrowMargin = std::move(arrowMargin);
+    _healthBackground = std::move(healthBackground);
     _font = _services.resource.fonts.get("dialogfont16x16");
     _friendlyReticle = _services.resource.textures.get("friendlyreticle", TextureUsage::GUI);
     _friendlyReticle2 = _services.resource.textures.get("friendlyreticle2", TextureUsage::GUI);
@@ -182,6 +186,9 @@ void SelectionOverlay::init(std::shared_ptr<gui::Control> arrowMargin, const std
     _hilightedScroll = _services.resource.textures.get("lbl_miscroll_hi", TextureUsage::GUI);
     _actionArrow = _services.resource.textures.get("lbl_miarr_1", TextureUsage::GUI);
     _hilightedActionArrow = _services.resource.textures.get("lbl_miarr_2", TextureUsage::GUI);
+    _friendBar = _services.resource.textures.get("friend_bar", TextureUsage::GUI);
+    _enemyBar = _services.resource.textures.get("enemy_bar", TextureUsage::GUI);
+    _poisonBar = _services.resource.textures.get("poison_bar", TextureUsage::GUI);
     _reticleHeight = _friendlyReticle2->height();
 }
 
@@ -750,10 +757,32 @@ void SelectionOverlay::renderHealthBar() {
     const float fraction = maxHitPoints > 0 ? glm::clamp(_selectedObject->currentHitPoints() / static_cast<float>(maxHitPoints), 0.0f, 1.0f) : 0.0f;
     const float w = fraction * rect.z;
 
+    // The whole bar stands on the backing the layout gives it, its fill
+    // stretched over the bar in the layout's colour, so the share without
+    // hit points left reads as an empty bar.
+    if (_healthBackground && _healthBackground->hasBorder() && _healthBackground->border().fill) {
+        const auto &backing = _healthBackground->border();
+        glm::mat4 backingTransform(1.0f);
+        backingTransform = glm::translate(backingTransform, glm::vec3(rect.x, rect.y, 0.0f));
+        backingTransform = glm::scale(backingTransform, glm::vec3(rect.z, rect.w, 1.0f));
+        drawImageQuad(_services.graphics, *backing.fill, backingTransform, glm::vec4(backing.color, backing.alpha), ShaderProgramId::mvpTexture);
+    }
+
     glm::mat4 transform(1.0f);
     transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
     transform = glm::scale(transform, glm::vec3(w, rect.w, 1.0f));
 
+    // The share is filled with the art of a poisoned target, or else of a
+    // hostile or a friendly one, stretched over it; without the art, in the
+    // title's colour.
+    const auto creature = std::dynamic_pointer_cast<Creature>(_selectedObject);
+    const bool poisoned = creature && creature->isPoisoned();
+    const auto &art = poisoned ? _poisonBar : _selectedHostile ? _enemyBar
+                                                               : _friendBar;
+    if (art) {
+        drawImageQuad(_services.graphics, *art, transform, glm::vec4(1.0f), ShaderProgramId::mvpTexture);
+        return;
+    }
     _services.graphics.uniforms.setLocals([this, transform](auto &locals) {
         locals.reset();
         locals.model = std::move(transform);

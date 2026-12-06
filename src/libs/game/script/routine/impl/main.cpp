@@ -7225,7 +7225,7 @@ static Variable SetGoodEvilValue(const std::vector<Variable> &args, const Routin
 static Variable GetIsPoisoned(const std::vector<Variable> &args, const RoutineContext &ctx) {
     auto object = getObject(args, 0, ctx);
     const auto *creature = dyn_cast<Creature>(object.get());
-    return Variable::ofInt(creature && creature->activePoisonEffectId() != kUnassignedEffectId);
+    return Variable::ofInt(creature && creature->isPoisoned());
 }
 
 static Variable GetSpellTarget(const std::vector<Variable> &args, const RoutineContext &ctx) {

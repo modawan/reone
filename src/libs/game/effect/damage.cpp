@@ -742,7 +742,7 @@ EffectApplicationResult DamageEffect::onApply(Object &object, EffectInstance &in
     // except for the damage of its own poison.
     auto *creature = dyn_cast<Creature>(&object);
     if (creature) {
-        const bool ownPoison = creature->activePoisonEffectId() != kUnassignedEffectId &&
+        const bool ownPoison = creature->isPoisoned() &&
                                std::any_of(creature->effects().begin(), creature->effects().end(), [&](const auto &record) {
                                    return record.type() == EffectType::Poison && record.id == instance.id;
                                });

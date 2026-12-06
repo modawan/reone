@@ -2056,6 +2056,8 @@ public:
      */
     bool isUnableToReact() const;
     EffectId activePoisonEffectId() const { return _activePoisonEffectId; }
+    /** Whether a poison effect holds the creature. */
+    bool isPoisoned() const { return _activePoisonEffectId != kUnassignedEffectId; }
     void setActivePoisonEffectId(EffectId id) { _activePoisonEffectId = id; }
     void clearActivePoisonEffectId(EffectId id) {
         if (_activePoisonEffectId == id) {

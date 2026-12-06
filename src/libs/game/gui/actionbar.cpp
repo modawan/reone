@@ -114,7 +114,7 @@ static PowerMenuStatus itemEntryStatus(Game &game, const Creature &leader, const
     const bool tsl = game.isTSL();
     const int type = item.itemType();
     if (!tsl && (type == Item::kMedicalItemType || type == Item::kDroidRepairItemType) && !isHurt(leader)) {
-        if (leader.activePoisonEffectId() == kUnassignedEffectId) {
+        if (!leader.isPoisoned()) {
             status.disallow(PowerUnavailableReason::NoOneToHeal);
         }
         return status;
