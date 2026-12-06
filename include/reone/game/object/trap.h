@@ -78,9 +78,6 @@ struct MineBlast {
  */
 class Trap {
 public:
-    /** A trap goes off only on a creature that regards it at this standing or below. */
-    static constexpr int kHostileStanding = 89;
-
     /** The object that carries the trap. */
     enum class Carrier {
         Door,
@@ -93,7 +90,11 @@ public:
     /** Reads every trap type in traps.2da, by row. */
     static std::vector<TrapTypeRow> readTypes(resource::ITwoDAs &twoDas);
 
-    /** Whether the trap on an object of the faction is hostile to the creature. */
+    /**
+     * Whether the trap on an object of the faction is hostile to the
+     * creature: the object does not regard it as a friend, and is not of its
+     * faction. A trap goes off only on a creature it is hostile to.
+     */
     static bool isHostileTo(const Object &trapped, Faction faction, const Creature &creature);
 
     /** Tell the player that a trap went off. */

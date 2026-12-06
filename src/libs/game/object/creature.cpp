@@ -3031,7 +3031,7 @@ void Creature::updateMineCheck(float dt) {
             continue;
         }
         // A trap of the creature's own faction, or of one it regards as friendly, is not searched for.
-        if (reputes.getReputation(target->faction, faction()) > Trap::kHostileStanding || target->faction == faction()) {
+        if (isFriendReputation(reputes.getReputation(target->faction, faction())) || target->faction == faction()) {
             continue;
         }
         const int dc = trap.detectDC(_game);

@@ -23,12 +23,12 @@
 #include <limits>
 
 #include "reone/game/action/attackobject.h"
-#include "reone/game/contextorder.h"
 #include "reone/game/action/castspellatobject.h"
 #include "reone/game/action/doorsaber.h"
 #include "reone/game/action/unlockobject.h"
 #include "reone/game/action/usefeat.h"
 #include "reone/game/action/useskill.h"
+#include "reone/game/contextorder.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
 #include "reone/game/gui.h"
@@ -38,6 +38,7 @@
 #include "reone/game/object/item.h"
 #include "reone/game/object/module.h"
 #include "reone/game/object/placeable.h"
+#include "reone/game/object/trigger.h"
 #include "reone/game/party.h"
 #include "reone/game/reputes.h"
 #include "reone/graphics/context.h"
@@ -120,9 +121,10 @@ static bool isKnownHostileTrap(const TrappedObject &object, const Creature &lead
            (detection.flagged || detection.isDetectedBy(leader.id()));
 }
 
-// The hover reticle is hostile for a hostile creature, for a door or placeable
-// whose trap is hostile to the leader and known to it, and for a placeable of
-// a hostile appearance that regards the leader at 10 or less.
+// A target, pointed at or selected, is hostile when it is a hostile creature,
+// a door or placeable whose trap is hostile to the leader and known to it, a
+// placeable of a hostile appearance that regards the leader at 10 or less, or
+// a mine hostile to the leader.
 static bool isHoverHostile(const Object &object, const Creature &leader, const Module &module, const Game &game) {
     switch (object.type()) {
     case ObjectType::Creature:
@@ -134,6 +136,8 @@ static bool isHoverHostile(const Object &object, const Creature &leader, const M
         return isKnownHostileTrap(placeable, leader) ||
                (placeable.isHostileAppearance() && isEnemyReputation(getObjectReputation(placeable, leader, game)));
     }
+    case ObjectType::Trigger:
+        return static_cast<const Trigger &>(object).isTrapHostileTo(leader);
     default:
         return false;
     }
@@ -520,6 +524,10 @@ void SelectionOverlay::update(float dt) {
             // offered as hostile.
             if (selectedCreature) {
                 _selectedHostile = module->isHostileToPartyLeader(*selectedCreature) || _game.isDeadTargetHoldRunning();
+            } else if (const auto leader = _game.party().getLeader()) {
+                // A door, placeable or mine selected is hostile as it is when
+                // pointed at.
+                _selectedHostile = isHoverHostile(*selectedObject, *leader, *module, _game);
             }
 
             // Hostile creatures share their column entries; so do the other
