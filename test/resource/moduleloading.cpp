@@ -42,6 +42,7 @@
 #include "reone/resource/format/gffwriter.h"
 #include "reone/resource/format/rimwriter.h"
 #include "reone/resource/resources.h"
+#include "reone/system/jobs.h"
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stream/memoryoutput.h"
 
@@ -212,7 +213,8 @@ protected:
     std::unique_ptr<ResourceDirector> makeDirector(
         const std::filesystem::path &gamePath,
         OdysseyResourceRoots roots = {},
-        GameID game = GameID::TSL) {
+        GameID game = GameID::TSL,
+        IJobService *jobs = nullptr) {
         return std::make_unique<ResourceDirector>(
             game,
             gamePath,
@@ -220,7 +222,8 @@ protected:
             *_resources,
             *_auxResources,
             _twoDas,
-            std::move(roots));
+            std::move(roots),
+            jobs);
     }
 
     std::string find(const std::string &resRef, ResType type = ResType::Txt) {
@@ -1326,6 +1329,95 @@ TEST_F(K2ModuleLoadingTest, a_preparation_is_stale_only_when_the_modules_own_sav
     // A saved form of the module itself, which preparing it now would mount.
     EXPECT_TRUE(director->isPreparationStale(*prepared, stateWith("next", ResType::Sav)));
     EXPECT_TRUE(director->isPreparationStale(*prepared, stateWith("next", ResType::Rsv)));
+}
+
+TEST_F(K2ModuleLoadingTest, module_prepared_on_a_worker_is_entered_through_what_preparation_opened) {
+    TmpDir game("reone_test_prepared_on_worker");
+    TmpDir cwd("reone_test_prepared_on_worker_cwd");
+    makeInstallation(game, cwd);
+
+    auto modules = game.path / "modules";
+    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
+    writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
+
+    JobService jobs;
+    auto director = makeDirector(game.path, {}, GameID::TSL, &jobs);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    director->onModuleLoad("old");
+
+    auto prepared = director->prepareModuleLoad("next", nullptr);
+
+    ASSERT_TRUE(prepared);
+    EXPECT_EQ(1u, jobs.stats().done);
+    EXPECT_TRUE(prepared->structurallyValidated());
+    EXPECT_EQ("nextarea", prepared->moduleIfo()->getString("Mod_Entry_Area"));
+    EXPECT_EQ("old_marker", find("old_marker"));
+    EXPECT_FALSE(has("next_marker"));
+
+    // The archive is no longer where the commit would look to open it: what
+    // is mounted is the archive preparation opened.
+    std::filesystem::rename(modules / "next.rim", modules / "moved.rim");
+    director->commitModuleLoad(std::move(prepared));
+
+    EXPECT_FALSE(has("old_marker"));
+    EXPECT_EQ("next_marker", find("next_marker"));
+}
+
+TEST_F(K2ModuleLoadingTest, module_is_prepared_on_the_calling_thread_when_the_workers_refuse_it) {
+    TmpDir game("reone_test_prepared_refused");
+    TmpDir cwd("reone_test_prepared_refused_cwd");
+    makeInstallation(game, cwd);
+    writeRim(game.path / "modules" / "next.rim", structuralModule("nextarea", "next_marker"));
+
+    JobService jobs;
+    jobs.shutdown();
+    auto director = makeDirector(game.path, {}, GameID::TSL, &jobs);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+
+    auto prepared = director->prepareModuleLoad("next", nullptr);
+
+    ASSERT_TRUE(prepared);
+    EXPECT_EQ(1u, jobs.stats().refused);
+    EXPECT_TRUE(prepared->structurallyValidated());
+}
+
+TEST_F(K2ModuleLoadingTest, what_preparing_on_a_worker_threw_reaches_the_caller_as_it_was) {
+    TmpDir game("reone_test_prepared_worker_reject");
+    TmpDir cwd("reone_test_prepared_worker_reject_cwd");
+    makeInstallation(game, cwd);
+
+    auto modules = game.path / "modules";
+    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
+    auto malformed = structuralModule("brokenarea", "broken_marker");
+    malformed.erase(
+        std::remove_if(
+            malformed.begin(), malformed.end(),
+            [](const NamedRes &resource) {
+                return resource.type == ResType::Git;
+            }),
+        malformed.end());
+    writeRim(modules / "broken.rim", malformed);
+
+    JobService jobs;
+    auto director = makeDirector(game.path, {}, GameID::TSL, &jobs);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    director->onModuleLoad("old");
+
+    EXPECT_THROW(
+        (void)director->prepareModuleLoad("broken", nullptr),
+        ResourceNotFoundException);
+    EXPECT_EQ(1u, jobs.stats().failed);
+    EXPECT_EQ("old_marker", find("old_marker"));
+    EXPECT_FALSE(has("broken_marker"));
 }
 
 TEST_F(K2ModuleLoadingTest, rejected_module_structure_leaves_active_mounts_untouched) {
