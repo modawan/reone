@@ -89,10 +89,10 @@ struct MeshFixture {
         return mesh;
     }
 
-    void build() {
-        model = std::make_shared<Model>("some_model", 0, rootNode,
+    void build(ModelUsage usage = ModelUsage::Creature, int classification = 0) {
+        model = std::make_shared<Model>("some_model", classification, rootNode,
                                         std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
-        node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, *scene,
+        node = std::make_shared<ModelSceneNode>(model, usage, *scene,
                                                 graphicsModule.services(),
                                                 audioModule.services(),
                                                 resourceModule.services());
@@ -190,4 +190,74 @@ TEST(MeshSceneNode, should_propagate_runtime_texture_to_every_mesh_of_a_model) {
     // then
     EXPECT_TRUE(fixture.meshNode("torso_g").shouldRender());
     EXPECT_TRUE(fixture.meshNode("head_g").shouldRender());
+}
+
+TEST(MeshSceneNode, should_not_cast_shadow_from_effect_classified_placeable_mesh) {
+    // given
+    MeshFixture fixture;
+    auto dome = fixture.addMesh(1, "dome_g", "some_texture");
+    dome->shadow = false;
+    auto body = fixture.addMesh(2, "body_g", "some_texture");
+    body->shadow = true;
+    fixture.build(ModelUsage::Placeable, MdlClassification::effect);
+
+    // then
+    EXPECT_FALSE(fixture.meshNode("dome_g").shouldCastShadows());
+    EXPECT_FALSE(fixture.meshNode("body_g").shouldCastShadows());
+}
+
+TEST(MeshSceneNode, should_cast_shadow_from_placeable_classified_placeable_mesh_with_render_flag) {
+    // given
+    MeshFixture fixture;
+    auto mesh = fixture.addMesh(1, "chair_g", "some_texture");
+    mesh->shadow = false;
+    fixture.build(ModelUsage::Placeable, MdlClassification::placeable);
+
+    // then
+    EXPECT_TRUE(fixture.meshNode("chair_g").shouldCastShadows());
+}
+
+TEST(MeshSceneNode, should_not_cast_shadow_from_placeable_mesh_without_render_flag) {
+    // given
+    MeshFixture fixture;
+    fixture.addMesh(1, "chair_g", "some_texture", false);
+    fixture.build(ModelUsage::Placeable, MdlClassification::placeable);
+
+    // then
+    EXPECT_FALSE(fixture.meshNode("chair_g").shouldCastShadows());
+}
+
+TEST(MeshSceneNode, should_cast_shadow_from_character_classified_placeable_mesh) {
+    // given
+    MeshFixture fixture;
+    fixture.addMesh(1, "body_g", "some_texture");
+    fixture.build(ModelUsage::Placeable, MdlClassification::character);
+
+    // then
+    EXPECT_TRUE(fixture.meshNode("body_g").shouldCastShadows());
+}
+
+TEST(MeshSceneNode, should_cast_shadow_from_creature_mesh_only_with_shadow_flag) {
+    // given
+    MeshFixture fixture;
+    auto lit = fixture.addMesh(1, "lit_g", "some_texture");
+    lit->shadow = true;
+    auto unlit = fixture.addMesh(2, "unlit_g", "some_texture");
+    unlit->shadow = false;
+    fixture.build(ModelUsage::Creature, MdlClassification::character);
+
+    // then
+    EXPECT_TRUE(fixture.meshNode("lit_g").shouldCastShadows());
+    EXPECT_FALSE(fixture.meshNode("unlit_g").shouldCastShadows());
+}
+
+TEST(MeshSceneNode, should_not_cast_shadow_from_door_mesh) {
+    // given
+    MeshFixture fixture;
+    auto mesh = fixture.addMesh(1, "door_g", "some_texture");
+    mesh->shadow = true;
+    fixture.build(ModelUsage::Door, MdlClassification::door);
+
+    // then
+    EXPECT_FALSE(fixture.meshNode("door_g").shouldCastShadows());
 }

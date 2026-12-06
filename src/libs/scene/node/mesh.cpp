@@ -241,6 +241,11 @@ bool MeshSceneNode::shouldCastShadows() const {
     if (_model.usage() == ModelUsage::Creature) {
         return mesh->shadow && !_modelNode.isSkinMesh();
     } else if (_model.usage() == ModelUsage::Placeable) {
+        // Models classified as effects, such as the mines and their translucent
+        // blast domes, cast no shadow onto the floor.
+        if ((_model.model().classification() & MdlClassification::effect) != 0) {
+            return false;
+        }
         return mesh->render;
     } else {
         return false;
