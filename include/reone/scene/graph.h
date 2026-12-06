@@ -293,6 +293,12 @@ public:
     virtual void setRoomTest(std::weak_ptr<const RoomTest> test) = 0;
 
     virtual void setActiveCamera(CameraSceneNode *camera) = 0;
+    /**
+     * The point the shadow light is chosen around: where the party leader
+     * stands. While there is none the active camera's position is used.
+     */
+    virtual void setShadowPoint(glm::vec3 point) = 0;
+    virtual void clearShadowPoint() = 0;
     virtual void setUpdateRoots(bool update) = 0;
 
     virtual void setRenderAABB(bool render) = 0;
@@ -375,6 +381,8 @@ public:
     }
 
     void setActiveCamera(CameraSceneNode *camera) override { _activeCamera = camera; }
+    void setShadowPoint(glm::vec3 point) override { _shadowPoint = point; }
+    void clearShadowPoint() override { _shadowPoint.reset(); }
     void setUpdateRoots(bool update) override { _updateRoots = update; }
 
     void setRenderAABB(bool render) override { _renderAABB = render; }
@@ -598,6 +606,7 @@ private:
     float _shadowStrength {0.0f};
 
     LightSceneNode *_shadowLight {nullptr};
+    std::optional<glm::vec3> _shadowPoint;
 
     glm::mat4 _shadowLightSpace[graphics::kNumShadowLightSpace] {glm::mat4(1.0f)};
     glm::vec4 _shadowCascadeFarPlanes {glm::vec4(0.0f)};
@@ -664,6 +673,7 @@ private:
     void updateWalkmeshRevision();
     void updateLighting();
     void updateShadowLight(float dt);
+    LightSceneNode *chooseShadowLight() const;
     void updateFlareLights();
     void updateSounds();
 

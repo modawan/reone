@@ -6252,6 +6252,13 @@ void Game::updateSceneGraph(float dt) {
     }
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
     sceneGraph.setActiveCamera(camera->cameraSceneNode().get());
+    // The party leader's feet decide which light casts shadows, so that they
+    // do not shift as the camera moves.
+    if (auto leader = _party.getLeader()) {
+        sceneGraph.setShadowPoint(leader->position());
+    } else {
+        sceneGraph.clearShadowPoint();
+    }
     const bool areaFrozen = pausesWorld(_screen);
     sceneGraph.setUpdateRoots(!_paused && !_timeStopped && !areaFrozen);
     // While time is stopped only the excluded objects' models animate; a

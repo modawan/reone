@@ -87,6 +87,8 @@ public:
     MOCK_METHOD(void, setCameraSurfaces, (std::set<uint32_t>), (override));
 
     MOCK_METHOD(void, setActiveCamera, (CameraSceneNode *), (override));
+    MOCK_METHOD(void, setShadowPoint, (glm::vec3), (override));
+    MOCK_METHOD(void, clearShadowPoint, (), (override));
     MOCK_METHOD(void, setUpdateRoots, (bool), (override));
 
     MOCK_METHOD(void, setRenderAABB, (bool), (override));
