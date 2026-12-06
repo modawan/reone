@@ -49,6 +49,13 @@ public:
     /** Whether the screen has a text box that takes typing now. */
     virtual bool wantsTextInput() const { return false; }
 
+    /**
+     * Moves the pointer to the middle of the named control as the screen or
+     * panel opens, and returns where it is to go back to as that closes;
+     * none when the layout lacks the control.
+     */
+    std::optional<glm::ivec2> pointAtControl(const std::string &tag);
+
 protected:
     /**
      * The screen's safe margin, in screen pixels: panels that keep clear of

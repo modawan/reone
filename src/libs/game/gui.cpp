@@ -73,6 +73,14 @@ void GameGUI::showOnlyNamedControls(
     }
 }
 
+std::optional<glm::ivec2> GameGUI::pointAtControl(const std::string &tag) {
+    const auto extent = screenExtentOf(tag);
+    if (!extent) {
+        return std::nullopt;
+    }
+    return _game.movePointerForOpening({extent->left + extent->width / 2, extent->top + extent->height / 2});
+}
+
 std::shared_ptr<Creature> GameGUI::newShownCreature(ISceneGraph &sceneGraph, const Creature &shown) const {
     auto creature = _game.newPresentationCreature(sceneGraph.name());
     creature->setFacing(-glm::half_pi<float>());

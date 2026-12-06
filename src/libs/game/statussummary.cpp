@@ -38,16 +38,16 @@ std::vector<StatusSummaryCategory> StatusSummaryBatch::activeCategories() const 
     return result;
 }
 
-bool StatusSummaryBatch::flashes(StatusSummaryCategory category, bool tsl) const {
+bool StatusSummaryBatch::flashes(StatusSummaryCategory category) const {
     const int dark = entry(StatusSummaryCategory::DarkSideShift).amount;
     const int light = entry(StatusSummaryCategory::LightSideShift).amount;
     switch (category) {
     case StatusSummaryCategory::NetShift:
         return false;
     case StatusSummaryCategory::DarkSideShift:
-        return !tsl || light < dark;
+        return light < dark;
     case StatusSummaryCategory::LightSideShift:
-        return !tsl || dark < light;
+        return dark < light;
     default:
         return true;
     }

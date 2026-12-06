@@ -55,11 +55,15 @@ private:
     gui::Control::Extent _okExtent;
     bool _loaded {false};
     bool _visible {false};
+    /** Where the pointer stood when the summary opened; it goes back there as the summary closes. */
+    std::optional<glm::ivec2> _pointerReturn;
     std::function<void(StatusSummaryCategory)> _flash;
 
     void onGUILoaded() override;
     void acknowledge();
     void clearPresentation();
+    /** Puts the pointer back where it stood when the summary opened. */
+    void returnPointer();
     void layoutDisplayedBatch();
     std::string descriptionText(
         StatusSummaryCategory category,
