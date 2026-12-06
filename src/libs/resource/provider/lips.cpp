@@ -20,6 +20,9 @@
 
 #include "reone/graphics/format/lipreader.h"
 #include "reone/resource/resources.h"
+#include "reone/system/exception/endofstream.h"
+#include "reone/system/exception/validation.h"
+#include "reone/system/logutil.h"
 #include "reone/system/stream/memoryinput.h"
 
 using namespace reone::graphics;
@@ -35,7 +38,18 @@ std::shared_ptr<LipAnimation> Lips::doGet(const std::string &resRef, ResourceRea
     }
     auto stream = MemoryInputStream(res->data);
     auto reader = LipReader(stream, resRef);
-    reader.load();
+    // A file that is empty, ends before its entries do, or does not start with
+    // the LIP signature gives no animation, so the line is spoken without
+    // mouth movement instead of ending the engine.
+    try {
+        reader.load();
+    } catch (const EndOfStreamException &) {
+        warn("Lip sync cut off: " + resRef, LogChannel::Resources);
+        return nullptr;
+    } catch (const ValidationException &e) {
+        warn(std::string("Lip sync unreadable (") + e.what() + "): " + resRef, LogChannel::Resources);
+        return nullptr;
+    }
     return reader.animation();
 }
 

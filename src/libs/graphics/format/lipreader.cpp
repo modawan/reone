@@ -34,7 +34,9 @@ void LipReader::load() {
     for (uint32_t i = 0; i < entryCount; ++i) {
         LipAnimation::Keyframe keyframe;
         keyframe.time = _lip.readFloat();
-        keyframe.shape = _lip.readByte();
+        // readByte gives 255 past the end instead of throwing, which would
+        // keep an entry cut off before its shape.
+        keyframe.shape = static_cast<uint8_t>(_lip.readChar());
         keyframes.push_back(std::move(keyframe));
     }
 
