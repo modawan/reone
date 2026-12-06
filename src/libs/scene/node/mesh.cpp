@@ -44,7 +44,9 @@ namespace reone {
 
 namespace scene {
 
-static constexpr float kUvAnimationSpeed = 250.0f;
+// A scrolling texture moves by its direction once per step, 60 steps a
+// second (the frame rate of a 60 Hz display), whatever reone's own frame rate.
+static constexpr float kUvAnimationStepsPerSecond = 60.0f;
 static constexpr float kSaberTrailLife = 0.012f;
 static constexpr float kSaberMinFrameTime = 0.001f;
 
@@ -112,7 +114,7 @@ void MeshSceneNode::update(float dt) {
 
 void MeshSceneNode::updateUVAnimation(float dt, const ModelNode::TriangleMesh &mesh) {
     if (mesh.uvAnimation.dir.x != 0.0f || mesh.uvAnimation.dir.y != 0.0f) {
-        _uvOffset += kUvAnimationSpeed * mesh.uvAnimation.dir * dt;
+        _uvOffset += kUvAnimationStepsPerSecond * mesh.uvAnimation.dir * dt;
         _uvOffset -= glm::floor(_uvOffset);
     }
 }

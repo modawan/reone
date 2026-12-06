@@ -191,3 +191,83 @@ TEST(MeshSceneNode, should_propagate_runtime_texture_to_every_mesh_of_a_model) {
     EXPECT_TRUE(fixture.meshNode("torso_g").shouldRender());
     EXPECT_TRUE(fixture.meshNode("head_g").shouldRender());
 }
+
+namespace {
+
+// Runs a mesh with the given texture scroll direction through the given
+// updates and returns where its texture ended up.
+glm::vec2 scrollMesh(const glm::vec2 &dir, int updates, float dt) {
+    MeshFixture fixture;
+    auto mesh = fixture.addMesh(1, "scroll_g", "some_texture");
+    mesh->uvAnimation.dir = dir;
+    fixture.build();
+    auto &meshNode = fixture.meshNode("scroll_g");
+    for (int i = 0; i < updates; ++i) {
+        meshNode.update(dt);
+    }
+    return meshNode.uvOffset();
+}
+
+constexpr float kSixtieth = 1.0f / 60.0f;
+
+} // namespace
+
+TEST(MeshSceneNode, should_scroll_texture_by_direction_per_sixtieth_of_a_second) {
+    auto offset = scrollMesh(glm::vec2(0.01f, 0.0f), 1, kSixtieth);
+
+    EXPECT_NEAR(0.01f, offset.x, 1e-6f);
+    EXPECT_NEAR(0.0f, offset.y, 1e-6f);
+}
+
+TEST(MeshSceneNode, should_scroll_texture_by_sixty_directions_per_second) {
+    auto offset = scrollMesh(glm::vec2(0.01f, 0.0f), 60, kSixtieth);
+
+    EXPECT_NEAR(0.6f, offset.x, 1e-4f);
+}
+
+TEST(MeshSceneNode, should_scroll_texture_by_same_amount_in_one_long_update) {
+    auto offset = scrollMesh(glm::vec2(0.01f, 0.0f), 1, 1.0f);
+
+    EXPECT_NEAR(0.6f, offset.x, 1e-4f);
+}
+
+TEST(MeshSceneNode, should_repeat_texture_scroll_every_hundred_sixtieths_of_a_second) {
+    auto offset = scrollMesh(glm::vec2(0.01f, 0.0f), 100, kSixtieth);
+
+    // near 1 is the same place as near 0
+    EXPECT_NEAR(0.0f, glm::min(offset.x, 1.0f - offset.x), 1e-4f);
+}
+
+TEST(MeshSceneNode, should_scroll_slow_texture_in_both_axes) {
+    auto offset = scrollMesh(glm::vec2(0.0007f, 0.0008f), 1, 1.0f);
+
+    EXPECT_NEAR(0.042f, offset.x, 1e-4f);
+    EXPECT_NEAR(0.048f, offset.y, 1e-4f);
+}
+
+TEST(MeshSceneNode, should_scroll_texture_over_half_a_second) {
+    auto offset = scrollMesh(glm::vec2(0.02f, 0.01f), 1, 0.5f);
+
+    EXPECT_NEAR(0.6f, offset.x, 1e-4f);
+    EXPECT_NEAR(0.3f, offset.y, 1e-4f);
+}
+
+TEST(MeshSceneNode, should_not_scroll_texture_when_no_time_passes) {
+    auto offset = scrollMesh(glm::vec2(0.01f, 0.02f), 10, 0.0f);
+
+    EXPECT_EQ(0.0f, offset.x);
+    EXPECT_EQ(0.0f, offset.y);
+}
+
+TEST(MeshSceneNode, should_not_scroll_texture_without_direction) {
+    auto offset = scrollMesh(glm::vec2(0.0f), 500, kSixtieth);
+
+    EXPECT_EQ(0.0f, offset.x);
+    EXPECT_EQ(0.0f, offset.y);
+}
+
+TEST(MeshSceneNode, should_wrap_negative_texture_scroll_into_range) {
+    auto offset = scrollMesh(glm::vec2(-0.1f, 0.0f), 1, kSixtieth);
+
+    EXPECT_NEAR(0.9f, offset.x, 1e-4f);
+}
