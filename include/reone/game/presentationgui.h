@@ -168,7 +168,8 @@ protected:
     /**
      * An item list's rows are item entries: KotOR's 56 high, TSL's 36, each
      * stack count in its font, in the variant the GUIs show, and in its box
-     * at the icon's lower right.
+     * at the icon's lower right. Each row draws its item's icon, even where
+     * the layout makes it a button.
      */
     void useItemEntryLayout(gui::ListBox &listBox) const;
     /**

@@ -330,6 +330,8 @@ void PresentationGUI::useItemEntryLayout(ListBox &listBox) const {
         listBox.setIconTextBox({kK1ItemRowHeight, kItemCountWidth, kK1ItemCountWideWidth, 0.0f, false});
         listBox.setItemAuthoredHeight(static_cast<int>(kK1ItemRowHeight));
     }
+    // The layouts make the rows buttons, and each draws its item's icon.
+    listBox.setRenderItemIconsForButtonProto(true);
 }
 
 void PresentationGUI::useUpgradeListLayout(ListBox &listBox) const {
