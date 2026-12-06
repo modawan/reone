@@ -224,7 +224,27 @@ void Engine::init() {
         *_services,
         *_console,
         _pointer);
+    _game->setLoadFramePump([this]() { return showLoadFrame(); });
     _game->init();
+}
+
+// A frame while the game is in the middle of a load. The game's world is not
+// updated and nothing typed or clicked reaches it: what arrives waits in the
+// queue for the frame after the load, as it always has.
+bool Engine::showLoadFrame() {
+    bool quit = false;
+    _inLoadFrame = true;
+    processEvents(quit);
+    _inLoadFrame = false;
+    if (quit) {
+        _quitDuringLoad = true;
+        return false;
+    }
+    _services->graphics.context.clearColorDepth();
+    _game->renderLoadFrame();
+    _window->swapNow();
+    _services->audio.mixer.render();
+    return true;
 }
 
 void Engine::deinit() {
@@ -273,8 +293,12 @@ int Engine::run() {
         // means a crash loses at most the ones from the frame it happens in.
         Logger::instance.flush();
         processEvents(quit);
-        if (quit) {
+        if (quit || _quitDuringLoad) {
             break;
+        }
+        if (_exitQueryAfterLoad) {
+            _exitQueryAfterLoad = false;
+            _game->queryExit();
         }
         // Sounds wait while the window has lost focus.
         const bool unfocused = !_options.graphics.headless && !_window->isInFocus();
@@ -496,7 +520,12 @@ void Engine::processEvents(bool &quit) {
             continue;
         }
         if (sdlEvent.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && _window->isAssociatedWith(sdlEvent)) {
-            _game->queryExit();
+            // Asked once the load is done: the question needs a game to pause.
+            if (_inLoadFrame) {
+                _exitQueryAfterLoad = true;
+            } else {
+                _game->queryExit();
+            }
             continue;
         }
         if (imguiHandle(sdlEvent)) {

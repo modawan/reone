@@ -1781,6 +1781,67 @@ void Game::render() {
     renderGamma();
 }
 
+void Game::renderLoadFrame() {
+    if (_movie) {
+        _movie->render();
+    } else {
+        renderGUI();
+    }
+    renderGamma();
+}
+
+// How often a frame is shown during a load: about thirty a second, enough for
+// the bar and the pointer to move smoothly. Work between two yields that runs
+// longer than this is shown late; it is never interrupted.
+static constexpr std::chrono::milliseconds kLoadFrameInterval {33};
+
+namespace {
+
+// The application is quitting; the load under way is given up.
+class LoadAbandonedException : public std::runtime_error {
+public:
+    LoadAbandonedException() :
+        std::runtime_error("the application is quitting") {
+    }
+};
+
+} // namespace
+
+void Game::loadYield() {
+    if (std::chrono::steady_clock::now() - _lastLoadFrame < kLoadFrameInterval) {
+        return;
+    }
+    presentLoadFrame();
+}
+
+void Game::loadProgress(int progress) {
+    if (_loadScreen) {
+        _loadScreen->setProgress(progress);
+    }
+    loadYield();
+}
+
+// A game run without an engine, as the tests run one, has no frames to show.
+void Game::presentLoadFrame() {
+    if (!_loadFramePump) {
+        return;
+    }
+    const auto before = std::chrono::steady_clock::now();
+    if (_loadFrames > 0) {
+        _longestLoadGap = std::max(_longestLoadGap, before - _lastLoadFrame);
+    }
+    const bool carryOn = _loadFramePump();
+    ++_loadFrames;
+    // Counted from the end of the frame, so drawing it is not part of the
+    // interval and a slow frame cannot crowd out the load.
+    _lastLoadFrame = std::chrono::steady_clock::now();
+    // Only a module load is given up. Character generation's screen has no
+    // load to end: the engine quits once the frame that asked is over.
+    if (!carryOn && _transitionInProgress) {
+        throw LoadAbandonedException();
+    }
+}
+
 // The finished frame is drawn over itself with each colour channel raised to
 // the gamma, unless that leaves it unchanged.
 void Game::renderGamma() {
@@ -2308,6 +2369,8 @@ bool Game::loadPreparedModule(
         phaseStart = now;
     };
     _transitionInProgress = true;
+    _loadFrames = 0;
+    _longestLoadGap = {};
     struct TransitionGuard {
         bool &value;
         ~TransitionGuard() { value = false; }
@@ -2457,6 +2520,7 @@ bool Game::loadPreparedModule(
                     _loadScreen->setProgress(50);
                 }
                 render();
+                presentLoadFrame();
 
                 _services.scene.graphs.get(kSceneMain).clear();
                 // A module starts with no conversation under way or asked for.
@@ -2581,6 +2645,9 @@ bool Game::loadPreparedModule(
                     _loadScreen->setProgress(100);
                 }
                 render();
+                presentLoadFrame();
+                debug(LogChannel::Loading, "Module '%s' showed %d frames while loading, the longest gap %d ms",
+                      name, _loadFrames, toMillis(_longestLoadGap));
 
                 // The area's music replaces any menu music. It starts on arrival.
                 playMusic("");
@@ -2594,6 +2661,9 @@ bool Game::loadPreparedModule(
                 // A module whose area declares a swoop race starts it. Its
                 // scripts run the race, and end it by leaving the module.
                 startSwoopRace();
+            } catch (const LoadAbandonedException &) {
+                info(LogChannel::Loading, "Module '%s' was given up part-way: the application is quitting", name);
+                retireToMainMenu();
             } catch (const std::exception &e) {
                 error("Failed loading module '" + name + "': " + std::string(e.what()));
                 // Source retirement is the commit boundary for an ordinary
@@ -2603,6 +2673,12 @@ bool Game::loadPreparedModule(
                 retireToMainMenu();
             }
         });
+    } catch (const LoadAbandonedException &) {
+        // Only the loading screen's first frame comes before the block, so
+        // nothing has been committed.
+        info(LogChannel::Loading, "Module '%s' was given up before it started: the application is quitting", name);
+        _screen = sourceScreen;
+        return false;
     } catch (const std::exception &e) {
         error("Module load escaped its failure boundary for '" + name +
               "': " + e.what());
@@ -6956,6 +7032,8 @@ void Game::withLoadingScreen(const std::string &moduleName, const std::function<
     applySoundMode();
     render();
     startLoadMusic();
+    // The screen is up before the work starts.
+    presentLoadFrame();
     block();
     // KotOR's loading screen takes its music with it; TSL's plays on until
     // the area's sounds start. The transition list is cleared at the load's

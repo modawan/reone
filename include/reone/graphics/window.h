@@ -53,6 +53,11 @@ public:
 
     /** Present the frame, waiting for the display's refresh while the V-Sync option is on. */
     void swap();
+    /**
+     * Present the frame at once, whatever the V-Sync option says: a loading
+     * frame, whose wait would be added to the load.
+     */
+    void swapNow();
 
     /**
      * Turns on or off the text the system translates the keys into: on, the
@@ -99,6 +104,7 @@ private:
     bool _closeRequested {false};
 
     bool handleKeyDownEvent(const SDL_KeyboardEvent &event);
+    void present(bool vsync);
 };
 
 } // namespace graphics
