@@ -26,6 +26,8 @@
 
 namespace reone {
 
+class IJobService;
+
 namespace graphics {
 
 struct GraphicsOptions;
@@ -105,6 +107,11 @@ private:
     bool _structurallyValidated {false};
     /** None for a plan that was never inspected. */
     std::optional<ModulePreparationIdentity> _identity;
+    // The sources preparation mounted, open, in the order it mounted them,
+    // and what mounting them reported. Set only on an inspected candidate;
+    // the commit mounts these and opens nothing again.
+    std::optional<std::vector<ResourceContainerPair>> _mounts;
+    ModuleMountReport _mountReport;
 };
 
 /**
@@ -269,14 +276,16 @@ public:
                      IResources &resources,
                      IResources &auxResources,
                      ITwoDAs &twoDas,
-                     OdysseyResourceRoots odysseyRoots = {}) :
+                     OdysseyResourceRoots odysseyRoots = {},
+                     IJobService *jobs = nullptr) :
         _gameId(gameId),
         _gamePath(gamePath),
         _odysseyRoots(std::move(odysseyRoots)),
         _graphicsOpt(graphicsOpt),
         _resources(resources),
         _auxResources(auxResources),
-        _twoDas(twoDas) {
+        _twoDas(twoDas),
+        _jobs(jobs) {
         if (!_odysseyRoots.nwmFiles) {
             _odysseyRoots.nwmFiles = defaultOdysseyResourceRoots(_gamePath).nwmFiles;
         }
@@ -336,6 +345,8 @@ private:
     IResources &_resources;
     IResources &_auxResources;
     ITwoDAs &_twoDas;
+    /** Where a module is prepared; none prepares it on the calling thread. */
+    IJobService *_jobs;
 
     std::unique_ptr<SaveSessionState> _saveSession;
 

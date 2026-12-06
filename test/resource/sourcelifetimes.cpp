@@ -407,6 +407,15 @@ public:
     ResourceViewIdentity viewIdentity(const std::set<ResourceOwner> &excludedOwners) const override {
         return _backend->viewIdentity(excludedOwners);
     }
+    std::vector<ResourceContainerPair> mountsSince(ResourceMountToken token) const override {
+        return _backend->mountsSince(token);
+    }
+    // A prepared module's sources arrive already opened; the one this list
+    // rejects is rejected here as it would be when opened.
+    void adopt(ResourceContainerPair mount) override {
+        reject(mount.path);
+        _backend->adopt(std::move(mount));
+    }
 
 private:
     void reject(const std::filesystem::path &path) const {

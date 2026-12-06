@@ -149,6 +149,20 @@ public:
      * detached.
      */
     virtual ResourceViewIdentity viewIdentity(const std::set<ResourceOwner> &excludedOwners) const = 0;
+
+    /**
+     * The sources mounted at or after the token, in the order they were
+     * mounted, each with the container it reads through.
+     */
+    virtual std::vector<ResourceContainerPair> mountsSince(ResourceMountToken token) const = 0;
+    /**
+     * Mounts a source another list has already opened, under the owner and in
+     * the bucket it has there. It is mounted as any other source is, and
+     * takes a token of this list; the container is shared, not opened again.
+     * Adopting what mountsSince gave, in that order, leaves the sources
+     * ranked as they were in the list they came from.
+     */
+    virtual void adopt(ResourceContainerPair mount) = 0;
 };
 
 class Resources : public IResources, boost::noncopyable {
@@ -204,6 +218,11 @@ public:
     std::uint64_t generation() const override { return _containers.generation(); }
     ResourceViewIdentity viewIdentity(const std::set<ResourceOwner> &excludedOwners) const override {
         return ResourceViewIdentity {_containers.catalogue(), _containers.mounts(excludedOwners), 0};
+    }
+
+    std::vector<ResourceContainerPair> mountsSince(ResourceMountToken token) const override;
+    void adopt(ResourceContainerPair mount) override {
+        _containers.add(std::move(mount));
     }
 
     const ResourceContainerList &containers() const { return _containers; }

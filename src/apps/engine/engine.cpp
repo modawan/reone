@@ -151,7 +151,8 @@ void Engine::init() {
         _options.audio,
         *_graphicsModule,
         *_audioModule,
-        std::move(roots));
+        std::move(roots),
+        _systemModule.get());
     _sceneModule = std::make_unique<SceneModule>(
         _options.graphics,
         *_resourceModule,

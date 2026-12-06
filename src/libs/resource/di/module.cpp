@@ -17,6 +17,8 @@
 
 #include "reone/resource/di/module.h"
 
+#include "reone/system/di/module.h"
+
 #include "reone/resource/replacementresources.h"
 #include "reone/resource/replacements.h"
 
@@ -73,7 +75,8 @@ void ResourceModule::init() {
         *_resources,
         *_auxResources,
         *_twoDas,
-        _odysseyRoots);
+        _odysseyRoots,
+        _system ? &_system->services().jobs : nullptr);
 
     _strings->init(talkTableRoot(_gameId, _gamePath, _odysseyRoots));
     loadLiveTalkTables(*_strings, _odysseyRoots);

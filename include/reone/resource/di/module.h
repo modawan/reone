@@ -44,6 +44,8 @@
 
 namespace reone {
 
+class SystemModule;
+
 namespace audio {
 
 class AudioModule;
@@ -68,7 +70,9 @@ public:
                    audio::AudioOptions &audioOpt,
                    graphics::GraphicsModule &graphics,
                    audio::AudioModule &audio,
-                   OdysseyResourceRoots odysseyRoots = {}) :
+                   OdysseyResourceRoots odysseyRoots = {},
+                   SystemModule *system = nullptr) :
+        _system(system),
         _gameId(gameId),
         _gamePath(std::move(gamePath)),
         _graphicsOpt(graphicsOpt),
@@ -120,6 +124,8 @@ public:
     }
 
 private:
+    /** Where background work goes; none keeps it on the calling thread. */
+    SystemModule *_system;
     GameID _gameId;
     std::filesystem::path _gamePath;
     graphics::GraphicsOptions &_graphicsOpt;

@@ -95,6 +95,8 @@ public:
     MOCK_METHOD(std::vector<ResourceSourceRef>, explain, (const ResourceId &id), (const, override));
     MOCK_METHOD(std::uint64_t, generation, (), (const, override));
     MOCK_METHOD(ResourceViewIdentity, viewIdentity, (const std::set<ResourceOwner> &excludedOwners), (const, override));
+    MOCK_METHOD(std::vector<ResourceContainerPair>, mountsSince, (ResourceMountToken token), (const, override));
+    MOCK_METHOD(void, adopt, (ResourceContainerPair mount), (override));
 };
 
 class MockResourceReplacements : public IResourceReplacements, boost::noncopyable {
