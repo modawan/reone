@@ -31,7 +31,7 @@ using CmdArgs = boost::program_options::variables_map;
 static int run(const CmdArgs &args) {
     if (args["verbose"].as<bool>()) {
         markMainThread();
-        Logger::instance.init(LogSeverity::Trace, {LogChannel::Script}, std::nullopt);
+        Logger::instance.init(LogSpec {LogSeverity::Warn, {{LogChannel::Script, LogSeverity::Trace}}}, std::nullopt);
     }
 
     // Read program from the input NCS file.

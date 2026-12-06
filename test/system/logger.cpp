@@ -79,7 +79,7 @@ static bool contains(const std::stringbuf &output, const std::string &text) {
 TEST(Logger, should_hold_a_line_until_flushed) {
     std::stringbuf output;
     Logger logger;
-    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
 
     logger.append("held line", LogChannel::Global, LogSeverity::Debug);
     EXPECT_FALSE(contains(output, "held line"));
@@ -91,7 +91,7 @@ TEST(Logger, should_hold_a_line_until_flushed) {
 TEST(Logger, should_write_lines_once_its_buffer_fills) {
     std::stringbuf output;
     Logger logger;
-    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
 
     // Longer than the logger's buffer on its own.
     logger.append(std::string(600, 'x'), LogChannel::Global, LogSeverity::Debug);
@@ -103,7 +103,7 @@ TEST(Logger, should_write_held_lines_when_destroyed) {
     std::stringbuf output;
     {
         Logger logger;
-        logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+        logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
         logger.append("held line", LogChannel::Global, LogSeverity::Debug);
     }
 
@@ -115,8 +115,8 @@ TEST(Logger, should_keep_two_loggers_lines_apart_on_one_thread) {
     std::stringbuf secondOutput;
     Logger first;
     Logger second;
-    first.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&firstOutput));
-    second.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&secondOutput));
+    first.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&firstOutput));
+    second.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&secondOutput));
 
     first.append("from first", LogChannel::Global, LogSeverity::Debug);
     second.append("from second", LogChannel::Global, LogSeverity::Debug);
@@ -132,7 +132,7 @@ TEST(Logger, should_keep_two_loggers_lines_apart_on_one_thread) {
 TEST(Logger, should_write_a_warning_and_the_lines_before_it_at_once) {
     std::stringbuf output;
     Logger logger;
-    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
 
     logger.append("earlier line", LogChannel::Global, LogSeverity::Debug);
     logger.append("the warning", LogChannel::Global, LogSeverity::Warn);
@@ -144,7 +144,7 @@ TEST(Logger, should_write_a_warning_and_the_lines_before_it_at_once) {
 TEST(Logger, should_write_an_info_line_at_once) {
     std::stringbuf output;
     Logger logger;
-    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
 
     logger.append("the info line", LogChannel::Global, LogSeverity::Info);
 
@@ -154,7 +154,7 @@ TEST(Logger, should_write_an_info_line_at_once) {
 TEST(Logger, should_write_an_error_at_once) {
     std::stringbuf output;
     Logger logger;
-    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
 
     logger.append("the error", LogChannel::Global, LogSeverity::Error);
 
@@ -174,7 +174,7 @@ static std::ostream &operator<<(std::ostream &out, const CountedArgument &argume
 TEST(Logger, should_format_a_line_that_is_written) {
     std::stringbuf output;
     Logger logger;
-    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
 
     logger.appendFormatted(LogChannel::Global, LogSeverity::Debug, "%s has %d", "area", 3);
     logger.flush();
@@ -185,7 +185,8 @@ TEST(Logger, should_format_a_line_that_is_written) {
 TEST(Logger, should_not_format_a_line_that_is_off) {
     std::stringbuf output;
     Logger logger;
-    logger.init(LogSeverity::Info, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+    logger.init(LogSpec {LogSeverity::Info, {{LogChannel::Graphics, LogSeverity::Warn}}},
+                std::make_unique<std::ostream>(&output));
     CountedArgument argument;
 
     logger.appendFormatted(LogChannel::Global, LogSeverity::Debug, "%s", argument);
@@ -199,8 +200,8 @@ TEST(Logger, should_not_format_a_line_that_is_off) {
 TEST(Logger, should_write_lines_from_the_severity_set_for_a_channel) {
     std::stringbuf output;
     Logger logger;
-    logger.init(LogSeverity::Info, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
-    logger.setChannelSeverity(LogChannel::Script, LogSeverity::Trace);
+    logger.init(LogSpec {LogSeverity::Info, {{LogChannel::Script, LogSeverity::Trace}}},
+                std::make_unique<std::ostream>(&output));
 
     logger.append("script trace", LogChannel::Script, LogSeverity::Trace);
     logger.append("global debug", LogChannel::Global, LogSeverity::Debug);
@@ -259,7 +260,7 @@ static void appendFromAnotherThread(Logger &logger, const std::string &message) 
 TEST(Logger, should_write_lines_from_two_threads_in_the_order_they_were_logged) {
     std::stringbuf output;
     Logger logger;
-    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
 
     appendFromAnotherThread(logger, "first, from a worker");
     logger.append("second, from the main thread", LogChannel::Global, LogSeverity::Debug);
@@ -284,7 +285,7 @@ TEST(Logger, should_write_lines_from_two_threads_in_the_order_they_were_logged) 
 TEST(Logger, should_write_another_threads_earlier_lines_with_a_warning) {
     std::stringbuf output;
     Logger logger;
-    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
 
     appendFromAnotherThread(logger, "from a worker");
     logger.append("the warning", LogChannel::Global, LogSeverity::Warn);

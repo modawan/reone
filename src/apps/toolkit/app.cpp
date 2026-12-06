@@ -35,8 +35,11 @@ bool ToolkitApp::OnInit() {
 #endif
     markMainThread();
     Logger::instance.init(
-        LogSeverity::Debug,
-        std::set<LogChannel> {LogChannel::Global, LogChannel::Resources, LogChannel::Graphics, LogChannel::Audio},
+        LogSpec {LogSeverity::Warn,
+                 {{LogChannel::Global, LogSeverity::Debug},
+                  {LogChannel::Resources, LogSeverity::Debug},
+                  {LogChannel::Graphics, LogSeverity::Debug},
+                  {LogChannel::Audio, LogSeverity::Debug}}},
         "toolkit.log");
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
