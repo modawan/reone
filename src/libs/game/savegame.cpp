@@ -678,9 +678,9 @@ void Game::advancePlayedTime(float dt) {
     auto whole = static_cast<uint32_t>(std::floor(_playedTimeFraction));
     if (whole == 0) return;
     _playedTimeFraction -= whole;
-    auto state = _party.persistedState();
-    state.playedSeconds += whole;
-    _party.setPersistedState(std::move(state));
+    // Only the played-seconds number changes. Handing the whole record back
+    // would also reset live party state (such as solo mode) from the last save.
+    _party.addPlayedSeconds(whole);
 }
 
 bool Game::autosavesOnEntering(const std::string &module) {

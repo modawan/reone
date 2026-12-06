@@ -297,6 +297,8 @@ public:
      */
     void setControlledMember(int npc, const std::shared_ptr<Creature> &creature);
     void setPersistedState(PersistedState state);
+    /** Adds whole seconds to the played time in the saved record, leaving all live state alone. */
+    void addPlayedSeconds(uint32_t seconds) { _persistedState.playedSeconds += seconds; }
     /** Persisted party-table fields replace all bindings. */
     void loadPersistedState(PersistedState state);
 
