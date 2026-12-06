@@ -31,8 +31,11 @@
 #include "reone/system/stream/memoryoutput.h"
 #include "reone/system/stringbuilder.h"
 
+#include "../../fixtures/archive.h"
+
 using namespace reone;
 using namespace reone::resource;
+using namespace reone::test;
 
 namespace {
 
@@ -111,4 +114,87 @@ TEST(AudioClips, reports_a_clip_that_neither_location_holds) {
     AudioClips clips(ordinary, streams);
 
     EXPECT_FALSE(static_cast<bool>(clips.get("missing")));
+}
+
+namespace {
+
+/// Writes an archive of one resource into the directory and gives its path.
+std::filesystem::path writeStreamArchive(const TmpDir &dir, const std::string &resRef, ResType type, const ByteBuffer &data) {
+    auto path = dir.path / "stream.erf";
+    writeErf(path, ErfWriter::FileType::ERF, {{resRef, type, std::string(data.begin(), data.end())}});
+    return path;
+}
+
+/// Cuts the end off an archive: its last resource can no longer be read.
+void cutShort(const std::filesystem::path &path) {
+    std::filesystem::resize_file(path, std::filesystem::file_size(path) - 4);
+}
+
+} // namespace
+
+TEST(AudioClips, does_not_play_the_ordinary_copy_of_a_streamed_clip_that_cannot_be_read) {
+    // The streaming location is the authority for what it holds. A streamed
+    // copy that is there and cannot be read is a clip that cannot be played,
+    // not one to be looked for among the ordinary sources.
+    TmpDir dir("reone_test_audio_clips_unreadable_wav");
+    auto archive = writeStreamArchive(dir, "vo", ResType::Wav, wavBytes(kStreamRate));
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("vo", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    streams.addERF(archive, ResourceOwner::Global);
+    cutShort(archive);
+
+    AudioClips clips(ordinary, streams);
+
+    EXPECT_FALSE(static_cast<bool>(clips.get("vo")));
+}
+
+TEST(AudioClips, does_not_play_an_ordinary_copy_in_the_other_format_either) {
+    TmpDir dir("reone_test_audio_clips_unreadable_mp3");
+    auto archive = writeStreamArchive(dir, "vo", ResType::Mp3, wavBytes(kStreamRate));
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("vo", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    streams.addERF(archive, ResourceOwner::Global);
+    cutShort(archive);
+
+    AudioClips clips(ordinary, streams);
+
+    EXPECT_FALSE(static_cast<bool>(clips.get("vo")));
+}
+
+TEST(AudioClips, plays_the_streamed_copy_in_the_other_format_when_one_cannot_be_read) {
+    // MP3 and WAV are two formats of one clip: the WAV is still tried when
+    // the MP3 gives no clip, within the streaming location.
+    TmpDir dir("reone_test_audio_clips_unreadable_mp3_streamed_wav");
+    auto archive = writeStreamArchive(dir, "vo", ResType::Mp3, wavBytes(kOrdinaryRate));
+    Resources ordinary;
+    Resources streams;
+    streams.addERF(archive, ResourceOwner::Global);
+    streams.addMemERF(erfWith("vo", ResType::Wav, wavBytes(kStreamRate)), ResourceOwner::Global);
+    cutShort(archive);
+
+    AudioClips clips(ordinary, streams);
+    auto clip = clips.get("vo");
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(kStreamRate, clip->getFrame(0).sampleRate);
+}
+
+TEST(AudioClips, still_falls_back_to_ordinary_resources_when_the_ordinary_copy_is_what_cannot_be_read) {
+    // Nothing streamed: the ordinary MP3 cannot be read, and the ordinary
+    // WAV is the clip's other format.
+    TmpDir dir("reone_test_audio_clips_unreadable_ordinary_mp3");
+    auto archive = writeStreamArchive(dir, "sfx", ResType::Mp3, wavBytes(kStreamRate));
+    Resources ordinary;
+    Resources streams;
+    ordinary.addERF(archive, ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("sfx", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    cutShort(archive);
+
+    AudioClips clips(ordinary, streams);
+    auto clip = clips.get("sfx");
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).sampleRate);
 }

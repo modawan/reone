@@ -213,7 +213,11 @@ std::shared_ptr<Texture> Textures::doGet(const std::string &resRef, TextureUsage
 
     // The format taken first is read, and the other when it gives no
     // texture: a TPC that cannot be read leaves its TGA to be read in its
-    // place. A file that cannot be read says so as it is read.
+    // place. A file that cannot be read says so as it is read. So does one
+    // whose source cannot give its bytes, and the other format is read in
+    // its place the same way: the two are formats of one texture, and either
+    // source still answers only for its own format. What the original games
+    // do with a damaged texture file has not been observed.
     std::shared_ptr<Texture> texture;
     if (tgaFirst) {
         texture = readTga(_resources, resRef, usage, features, reads);
