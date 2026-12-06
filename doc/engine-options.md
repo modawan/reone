@@ -39,6 +39,7 @@ soundvol | sound volume in percents | 85
 movievol | movie volume in percents | 85
 voices2d | number of 2D voices, half for streams | 24
 voices3d | number of 3D voices | 16
+workers | worker threads for background jobs, at most 64; 0 picks a number from the hardware | 0
 logsev | log levels, see [Logging](logging.md#log-levels) | info
 logbacktraces | least severe log level whose lines carry a backtrace, see [Logging](logging.md#backtraces) | error
 

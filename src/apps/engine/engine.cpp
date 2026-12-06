@@ -137,7 +137,7 @@ void Engine::init() {
     _clock = std::make_unique<Clock>();
     _clock->init();
 
-    _systemModule = std::make_unique<SystemModule>(*_clock);
+    _systemModule = std::make_unique<SystemModule>(*_clock, _options.workers);
     _graphicsModule = std::make_unique<GraphicsModule>(_options.graphics);
     _audioModule = std::make_unique<AudioModule>(_options.audio);
     _movieModule = std::make_unique<MovieModule>();
@@ -171,6 +171,7 @@ void Engine::init() {
         *_sceneModule,
         *_scriptModule);
     _systemModule->init();
+    debug(LogChannel::Global, "Background workers: %d", _systemModule->services().jobs.stats().workers);
     _graphicsModule->init();
     _audioModule->init();
     _movieModule->init();
@@ -226,6 +227,10 @@ void Engine::init() {
 }
 
 void Engine::deinit() {
+    // Before anything a background job may be using goes.
+    if (_systemModule) {
+        _systemModule->stopJobs();
+    }
     _console.reset();
     _profiler.reset();
     _game.reset();
