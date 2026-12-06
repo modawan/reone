@@ -26,7 +26,7 @@ TEST(OITModelShader, transparent_material_keeps_authored_alpha_and_lighting) {
     auto applyTextureAlpha = shader.find("objectAlpha *= diffuseAlpha;");
     auto lightLoop = shader.find("for (int i = 0; i < uNumLights; ++i)");
     auto litColor = shader.find("vec3 objectColor = lighting * uColor.rgb * diffuseColor;");
-    auto addedColor = shader.find("vec3 added = objectColor * objectAlpha;");
+    auto addedColor = shader.find("vec3 added = objectColor * objectAlpha * (1.0 - fog);");
     auto writeAdded = shader.find("fragAdditive = vec4(added, 0.0);");
 
     EXPECT_NE(std::string::npos, textureAlpha);

@@ -1,6 +1,7 @@
 #include "u_globals.glsl"
 #include "u_locals.glsl"
 
+#include "i_fog.glsl"
 #include "i_forcesight.glsl"
 #include "i_math.glsl"
 #include "i_lighting.glsl"
@@ -121,10 +122,13 @@ void main() {
         }
     }
 
+    float fog = isFeatureEnabled(FEATURE_FOG) ? getFog(fragPosWorld.xyz) : 0.0;
+
     if (isFeatureEnabled(FEATURE_ADDITIVE)) {
         // An additive surface adds its lit colour, weighted by its alpha, and
-        // covers nothing.
-        vec3 added = objectColor * objectAlpha;
+        // covers nothing. In fog it adds less, and nothing past the fog's far
+        // distance.
+        vec3 added = objectColor * objectAlpha * (1.0 - fog);
         if (added == vec3(0.0)) {
             discard;
         }
@@ -133,6 +137,10 @@ void main() {
         fragAdditive = vec4(added, 0.0);
         return;
     }
+
+    // A see-through surface takes on the fog's colour with distance, as an
+    // opaque one does.
+    objectColor = mix(objectColor, uFogColor.rgb, fog);
 
     float w = OIT_weight(gl_FragCoord.z, objectAlpha);
     fragColor1 = vec4(objectColor * w, objectAlpha);
