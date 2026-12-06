@@ -25,7 +25,8 @@ namespace reone {
 namespace resource {
 
 void ErfResourceContainer::init() {
-    auto reader = ErfReader(_storage.stream());
+    auto stream = _storage.openStream();
+    auto reader = ErfReader(*stream);
     reader.load();
 
     auto &keys = reader.keys();
@@ -34,7 +35,7 @@ void ErfResourceContainer::init() {
     if (keys.size() != erfResources.size()) {
         throw ValidationException("ERF key and resource counts differ");
     }
-    auto archiveSize = static_cast<uint64_t>(_storage.stream().length());
+    auto archiveSize = _storage.length();
     for (auto i = 0; i < keys.size(); ++i) {
         const auto &entry = erfResources[i];
         auto offset = static_cast<uint64_t>(entry.offset);
@@ -54,7 +55,7 @@ void ErfResourceContainer::init() {
     }
 }
 
-std::optional<ByteBuffer> ErfResourceContainer::findResourceData(const ResourceId &id) {
+std::optional<ByteBuffer> ErfResourceContainer::findResourceData(const ResourceId &id) const {
     auto it = _idToResource.find(id);
     if (it == _idToResource.end()) {
         return std::nullopt;
@@ -66,9 +67,7 @@ std::optional<ByteBuffer> ErfResourceContainer::findResourceData(const ResourceI
     ByteBuffer buf;
     buf.resize(resource.fileSize);
 
-    IInputStream &erf = _storage.stream();
-    erf.seek(resource.offset, SeekOrigin::Begin);
-    erf.read(&buf[0], buf.size());
+    _storage.readAt(resource.offset, buf.data(), buf.size());
 
     return buf;
 }

@@ -17,14 +17,18 @@
 
 #include <gtest/gtest.h>
 
+#include "reone/resource/container/utils.h"
 #include "reone/resource/resources.h"
+#include "reone/system/exception/fileread.h"
 #include "reone/system/logutil.h"
 #include "reone/system/stream/fileoutput.h"
 
 #include "../checkutil.h"
+#include "../fixtures/archive.h"
 
 using namespace reone;
 using namespace reone::resource;
+using namespace reone::test;
 
 TEST(Resources, should_index_providers_and_get_resources_without_caching) {
     // given
@@ -126,4 +130,25 @@ TEST(Resources, should_not_index_folder_files_with_unknown_resource_extensions) 
     EXPECT_FALSE(resources.find(ResourceId("foo", ResType::Invalid)));
 
     std::filesystem::remove_all(tmpDirPath);
+}
+
+TEST(Storage, reads_an_archive_held_in_memory_by_offset_and_says_where_a_read_fell_short) {
+    Storage storage(toBytes("0123456789"));
+    ByteBuffer buf(4, 'x');
+
+    storage.readAt(6, buf.data(), 4);
+    EXPECT_EQ(toBytes("6789"), buf);
+    EXPECT_NO_THROW(storage.readAt(10, buf.data(), 0));
+
+    try {
+        storage.readAt(8, buf.data(), 4);
+        FAIL() << "the read was not refused";
+    } catch (const FileReadException &e) {
+        std::string message = e.what();
+        EXPECT_NE(std::string::npos, message.find("4 bytes at 8")) << message;
+        EXPECT_NE(std::string::npos, message.find("held in memory")) << message;
+        EXPECT_NE(std::string::npos, message.find("holds 10")) << message;
+    }
+    // A refused read writes nothing.
+    EXPECT_EQ(toBytes("6789"), buf);
 }

@@ -30,7 +30,8 @@ public:
     virtual ~IResourceContainer() {
     }
 
-    virtual std::optional<ByteBuffer> findResourceData(const ResourceId &id) = 0;
+    /** Safe to call from any number of threads at once. */
+    virtual std::optional<ByteBuffer> findResourceData(const ResourceId &id) const = 0;
 
     virtual const std::unordered_set<ResourceId> &resourceIds() const = 0;
 };
