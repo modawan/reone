@@ -56,6 +56,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/game/area.cpp
     ${TESTS_SOURCE_DIR}/game/assigncommand.cpp
     ${TESTS_SOURCE_DIR}/game/avoidance.cpp
+    ${TESTS_SOURCE_DIR}/game/chargenfeats.cpp
     ${TESTS_SOURCE_DIR}/game/chargenpoints.cpp
     ${TESTS_SOURCE_DIR}/game/cheats.cpp
     ${TESTS_SOURCE_DIR}/game/classselect.cpp

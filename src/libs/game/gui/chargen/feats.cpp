@@ -61,6 +61,11 @@ static constexpr int kUnavailableFeatStrRef = 42184;
 static constexpr int kK1FeatsLeftStrRef = 48215;
 static constexpr int kTSLFeatsLeftStrRef = 48730;
 
+// The captions of Select: "Add" for a feat that is not chosen on the screen,
+// "Remove" for one that is.
+static constexpr int kAddStrRef = 38455;
+static constexpr int kRemoveStrRef = 38456;
+
 static IconChain::State getIconState(CharGenFeats::FeatStatus status) {
     switch (status) {
     case CharGenFeats::FeatStatus::Owned:
@@ -227,6 +232,7 @@ void CharGenFeats::recommend() {
     }
     refreshSelectionControls();
     refreshIconChainStates();
+    refreshSelectButton();
 }
 
 CharGenFeats::FeatStatus CharGenFeats::getFeatStatus(FeatType feat) const {
@@ -316,6 +322,11 @@ void CharGenFeats::refreshControls() {
     refreshSelectionControls();
     refreshIconChain();
     refreshListBox();
+}
+
+void CharGenFeats::refreshSelectButton() {
+    bool chosen = _focusedFeat != FeatType::Invalid && _selectedFeats.count(_focusedFeat) > 0;
+    _controls.BTN_SELECT->setTextMessage(_services.resource.strings.getText(chosen ? kRemoveStrRef : kAddStrRef));
 }
 
 void CharGenFeats::refreshSelectionControls() {
@@ -461,17 +472,23 @@ void CharGenFeats::showFeatDescription(FeatType feat) {
 
 void CharGenFeats::resetFocusedFeatName() {
     _controls.LBL_NAME->setTextMessage(_defaultFeatNameText);
+    _focusedFeat = FeatType::Invalid;
+    refreshSelectButton();
 }
 
 void CharGenFeats::onFeatFocused(const std::string &feat) {
-    showFeatDescription(static_cast<FeatType>(std::stoi(feat)));
+    _focusedFeat = static_cast<FeatType>(std::stoi(feat));
+    showFeatDescription(_focusedFeat);
     _controls.BTN_SELECT->setDisabled(false);
+    refreshSelectButton();
 }
 
 void CharGenFeats::onFeatActivated(const std::string &feat) {
     auto featType = static_cast<FeatType>(std::stoi(feat));
+    _focusedFeat = featType;
     showFeatDescription(featType);
     pickFeat(featType);
+    refreshSelectButton();
 }
 
 void CharGenFeats::selectFirstEntryForCapture() {

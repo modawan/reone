@@ -120,6 +120,8 @@ private:
     std::set<FeatType> _effectFeats;
     /** The feats that can be chosen; a choice adds to them and a removal rebuilds them. */
     std::set<FeatType> _availableFeats;
+    /** The feat whose name and description show, or Invalid when none does. */
+    FeatType _focusedFeat {FeatType::Invalid};
     std::string _defaultFeatNameText;
     std::string _defaultMainTitleText;
     std::string _defaultSubTitleText;
@@ -170,6 +172,8 @@ private:
     /** Shows the message in a message box. */
     void showMessage(int strRef);
     void refreshControls();
+    /** Captions Select "Remove" while the shown feat is chosen on the screen, "Add" otherwise. */
+    void refreshSelectButton();
     void refreshSelectionControls();
     void refreshIconChain();
     /** Updates the icon chain's states and selection after a pick, keeping its focus. */
