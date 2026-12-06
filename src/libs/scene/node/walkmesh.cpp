@@ -41,6 +41,13 @@ void WalkmeshSceneNode::initBounds() {
 }
 
 void WalkmeshSceneNode::init() {
+    // A walkmesh without faces has nothing to draw, and a mesh without vertex
+    // data has no buffer for its attributes to point at. The walkmesh stays, for
+    // its use points.
+    if (_walkmesh->faces.empty()) {
+        return;
+    }
+
     std::vector<float> vertices;
     std::vector<Mesh::Face> faces;
 
@@ -82,6 +89,9 @@ void WalkmeshSceneNode::init() {
 }
 
 void WalkmeshSceneNode::render(IRenderPass &pass) {
+    if (!_mesh) {
+        return;
+    }
     Material material;
     material.type = MaterialType::Walkmesh;
     material.faceCulling = FaceCullMode::Back;
