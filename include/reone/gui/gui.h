@@ -298,7 +298,10 @@ public:
 
     virtual std::shared_ptr<Control> findControl(const std::string &tag) const = 0;
 
-    /** Whether a visible, enabled control that takes clicks lies under the screen point. */
+    /**
+     * Whether a visible, enabled control that takes clicks lies under the
+     * screen point, or a control that hands its presses to one.
+     */
     virtual bool hasSelectableControlAt(int x, int y) const = 0;
     /** An ID no control of the GUI has, for a control the GUI's layout lacks: one above the highest. */
     virtual int unusedControlId() const = 0;
@@ -521,6 +524,8 @@ private:
     /** The controls by tag; of two with one tag, the first loaded. */
     std::unordered_map<std::string, std::shared_ptr<Control>> _tagToControl;
     std::unordered_map<std::string, std::vector<std::reference_wrapper<Control>>> _controlTagToChildren;
+    /** The control each control of the layout is placed in (its Obj_Parent), but the root's. */
+    std::unordered_map<const Control *, Control *> _layoutParents;
 
     std::optional<std::reference_wrapper<Control>> _rootControl;
     std::optional<std::reference_wrapper<Control>> _selection;
@@ -588,10 +593,13 @@ private:
     void updateSelection(int screenX, int screenY);
     /**
      * The pointer is on \p control, or on none, when the hilight follows the
-     * keyboard: a control that takes it on hover, other than a list, takes
-     * the keyboard, on every move; the control the pointer comes onto is
-     * hilighted; the control it leaves keeps its hilight while that follows
-     * the keyboard, unless the pointer came onto another such control.
+     * keyboard: a control that takes no clicks stands for its selectable
+     * parent; a control that takes the keyboard on hover, other than a list,
+     * takes the keyboard, on every move, and for one that takes no keyboard
+     * so does its selectable parent, sounding as it is entered unless it is
+     * hilighted; the control the pointer comes onto is hilighted; the
+     * control it leaves keeps its hilight while that follows the keyboard,
+     * unless the pointer came onto another such control.
      */
     void followPointer(const std::optional<std::reference_wrapper<Control>> &control);
     /**
@@ -607,7 +615,10 @@ private:
      * is hilighted and entered, a list only by its rows.
      */
     void enterHovered(Control &control);
-    /** Whether the hilight of \p control follows the keyboard. */
+    /**
+     * Whether the hilight of \p control follows the keyboard: on such a GUI,
+     * a control other than a list that takes clicks and the keyboard on hover.
+     */
     bool hilightFollowsKeyboard(const Control &control) const;
     /** \p control is hilighted, which it is told of. */
     void hilight(Control &control);
@@ -641,6 +652,40 @@ private:
 
     std::optional<std::reference_wrapper<Control>> findControlAt(int x, int y,
                                                                  const std::function<bool(const Control &)> &test) const;
+
+    /**
+     * The nearest control the layout places \p control in, at any depth,
+     * that takes clicks, while it is visible and enabled; none when that
+     * control is hidden or disabled, or when none takes clicks.
+     */
+    std::optional<std::reference_wrapper<Control>> selectableParent(const Control &control) const;
+    /**
+     * Whether a press stops at \p control: a control that takes clicks, or
+     * one that takes none but hands its presses to its selectable parent.
+     */
+    bool takesPress(const Control &control) const;
+    /**
+     * Whether a release at the screen point is over the pressed control, or
+     * over a control whose selectable parent it is, and so clicks it.
+     */
+    bool releasedOver(const Control &pressed, int x, int y) const;
+    /**
+     * Whether the pointer stops at \p control: a control that takes clicks
+     * and is hovered by the pointer, or one that takes none but hands the
+     * pointer to its selectable parent, as a row's name hands it to the row,
+     * when that parent lights under the pointer.
+     */
+    bool takesPointer(const Control &control) const;
+    /**
+     * The control that takes the keyboard for the pointer on \p hovered: \p hovered
+     * when it follows the keyboard, otherwise its selectable parent when that
+     * does; none when neither does.
+     */
+    std::optional<std::reference_wrapper<Control>> keyboardOwner(Control &hovered) const;
+    /** The control the pointer acts on for \p hit: \p hit when it takes clicks, otherwise its selectable parent. */
+    std::optional<std::reference_wrapper<Control>> pointerTarget(const std::optional<std::reference_wrapper<Control>> &hit) const;
+    /** The control whose tooltip shows for \p hit: the nearest of \p hit and the controls it is placed in that has one. */
+    std::optional<std::reference_wrapper<Control>> tooltipSource(const std::optional<std::reference_wrapper<Control>> &hit) const;
 
     // User input
 
