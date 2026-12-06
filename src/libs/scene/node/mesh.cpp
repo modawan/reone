@@ -639,6 +639,9 @@ void MeshSceneNode::setMainTexture(std::shared_ptr<Texture> texture) {
 void MeshSceneNode::setEnvironmentMap(std::shared_ptr<Texture> texture) {
     ModelNodeSceneNode::setEnvironmentMap(texture);
     _nodeTextures.envmap = std::move(texture);
+    // The texture's own TXI envmap keeps precedence over the object's, as it
+    // does on a body whose texture is set after its envmap.
+    refreshAdditionalTextures();
 }
 
 void MeshSceneNode::initDanglyMesh() {
