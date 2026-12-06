@@ -681,6 +681,16 @@ public:
     // END Turret minigame
 
     void openInGameMenu(InGameMenuTab tab);
+    /** The page of the in-game menu that a key is bound to open, if any. */
+    std::optional<InGameMenuTab> menuPageForKey(input::KeyCode code) const;
+    /**
+     * The page that a key opens from play: none while the player's input is
+     * held, a conversation is under way, a movie plays, the game is over or
+     * the screen is not the game's.
+     */
+    std::optional<InGameMenuTab> menuPageToOpen(input::KeyCode code) const;
+    /** The page that the menu's fifth button opens: TSL's party selection or KotOR's messages. */
+    InGameMenuTab messagesMenuTab() const;
     /** The roster index whose inventory the menu shows, or -1 when it is closed. */
     int inventoryMenuCharacter() const;
     /** The SUBSCREEN_ID_* of the open in-game menu tab; 0 when the menu is closed. */

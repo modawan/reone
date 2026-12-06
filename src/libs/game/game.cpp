@@ -888,7 +888,7 @@ Game::~Game() {
 void Game::init() {
     _options.game.activeKeybindsIndex = loadActiveKeybinds(_options.game.configurationPath, _options.game.activeKeybindsIndex);
     for (int i = 0; i < _options.game.keybinds.size(); ++i) {
-        _options.game.keybinds.at(i) = KeybindOptions::load(_options.game.configurationPath, i);
+        _options.game.keybinds.at(i) = KeybindOptions::load(_options.game.configurationPath, i, isTSL());
     }
     _options.game.autoPause = AutoPauseOptions::load(_options.game.configurationPath, isTSL());
     _options.game.feedback = FeedbackOptions::load(_options.game.configurationPath);
@@ -1826,6 +1826,11 @@ bool Game::handleKeyDown(const input::KeyEvent &event) {
     }
 
     if (handleDeveloperKeyDown(event)) {
+        return true;
+    }
+
+    if (auto page = menuPageToOpen(event.code)) {
+        openInGameMenu(*page);
         return true;
     }
 
@@ -7328,7 +7333,7 @@ void Game::saveGameplayOptions() const {
 
 void Game::saveKeybindOptions() const {
     for (int i = 0; i < _options.game.keybinds.size(); ++i) {
-        _options.game.keybinds[i].save(_options.game.configurationPath, i);
+        _options.game.keybinds[i].save(_options.game.configurationPath, i, isTSL());
     }
 }
 
@@ -9023,6 +9028,40 @@ void Game::finishTurretLifecycle() {
  * return button offers: whether it is shown, its label and its question.
  */
 static constexpr char kInGameMenuOpenScript[] = "k_sup_guiopen";
+
+std::optional<InGameMenuTab> Game::menuPageForKey(input::KeyCode code) const {
+    if (code == input::KeyCode::Unknown) {
+        return std::nullopt;
+    }
+    auto &keybinds = _options.game.activeKeybinds();
+    const std::pair<const Keybind &, InGameMenuTab> pages[] {
+        {keybinds.openEquipment, InGameMenuTab::Equipment},
+        {keybinds.openInventory, InGameMenuTab::Inventory},
+        {keybinds.openCharacter, InGameMenuTab::Character},
+        {keybinds.openAbilities, InGameMenuTab::Abilities},
+        {keybinds.openMessages, messagesMenuTab()},
+        {keybinds.openJournal, InGameMenuTab::Journal},
+        {keybinds.openMap, InGameMenuTab::Map},
+        {keybinds.openOptions, InGameMenuTab::Options},
+    };
+    for (const auto &[keybind, tab] : pages) {
+        if (keybind.keyCode == code || keybind.keyCodeAlt == code) {
+            return tab;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<InGameMenuTab> Game::menuPageToOpen(input::KeyCode code) const {
+    if (_screen != Screen::InGame || _playerInputBlocked || _dialogUnderWay || _movie || _gameOver) {
+        return std::nullopt;
+    }
+    return menuPageForKey(code);
+}
+
+InGameMenuTab Game::messagesMenuTab() const {
+    return isTSL() ? InGameMenuTab::Party : InGameMenuTab::Messages;
+}
 
 void Game::openInGameMenu(InGameMenuTab tab) {
     // The menu runs its opening script with no caller when it opens over the

@@ -454,11 +454,7 @@ void HUD::onGUILoaded() {
         _game.openInGameMenu(InGameMenuTab::Abilities);
     });
     _controls.BTN_MSG->setOnClick([this]() {
-        if (_game.isTSL()) {
-            _game.openInGameMenu(InGameMenuTab::Party);
-        } else {
-            _game.openInGameMenu(InGameMenuTab::Messages);
-        }
+        _game.openInGameMenu(_game.messagesMenuTab());
     });
     _controls.BTN_JOU->setOnClick([this]() {
         _game.openInGameMenu(InGameMenuTab::Journal);

@@ -65,9 +65,22 @@ struct KeybindOptions {
     Keybind cancelCombat {input::KeyCode::F};
     Keybind defaultAction {input::KeyCode::R};
     Keybind pause {input::KeyCode::Space, input::KeyCode::Pause};
+    // The keys that open the in-game menu's pages, with KotOR's defaults; see defaults().
+    Keybind openEquipment {input::KeyCode::U};
+    Keybind openInventory {input::KeyCode::I};
+    Keybind openCharacter {input::KeyCode::P};
+    Keybind openAbilities {input::KeyCode::K};
+    Keybind openMessages {input::KeyCode::J};
+    Keybind openJournal {input::KeyCode::L};
+    Keybind openMap {input::KeyCode::M};
+    Keybind openOptions {input::KeyCode::O};
 
-    static KeybindOptions load(const std::filesystem::path &path, const int index);
-    void save(const std::filesystem::path &path, const int index) const;
+    /** The binds a game starts with: TSL swaps the Messages and Journal keys. */
+    static KeybindOptions defaults(bool tsl);
+    /** The binds in the configuration; a bind it does not set keeps the game's default. */
+    static KeybindOptions load(const std::filesystem::path &path, const int index, bool tsl);
+    /** Write the binds into the configuration; a page key still at the game's default is left out, as the other game would not share it. */
+    void save(const std::filesystem::path &path, const int index, bool tsl) const;
 };
 
 /**

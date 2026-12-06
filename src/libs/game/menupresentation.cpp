@@ -121,6 +121,17 @@ const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 15> kKe
     {"pause", &KeybindOptions::pause},
 }};
 
+const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 8> kPageKeybindOptionsKeys {{
+    {"openEquipment", &KeybindOptions::openEquipment},
+    {"openInventory", &KeybindOptions::openInventory},
+    {"openCharacter", &KeybindOptions::openCharacter},
+    {"openAbilities", &KeybindOptions::openAbilities},
+    {"openMessages", &KeybindOptions::openMessages},
+    {"openJournal", &KeybindOptions::openJournal},
+    {"openMap", &KeybindOptions::openMap},
+    {"openOptions", &KeybindOptions::openOptions},
+}};
+
 std::string trim(const std::string &s) {
     auto begin = s.find_first_not_of(" \t\r");
     return begin == std::string::npos ? "" : s.substr(begin, s.find_last_not_of(" \t\r") - begin + 1);
@@ -236,15 +247,14 @@ public:
     }
 
     std::optional<Keybind> keybind(const std::string &section, const std::string &keyPrefix) const {
-        auto value = Keybind();
-
-        if (exists(section)) {
-            value.keyCode = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCode") % keyPrefix)).value_or(0));
-            value.keyCodeAlt = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCodeAlt") % keyPrefix)).value_or(0));
-        } else {
+        // A bind the section does not name keeps its default.
+        auto keyCode = number(section, str(boost::format("%sKeyCode") % keyPrefix));
+        if (!keyCode) {
             return std::nullopt;
         }
-
+        auto value = Keybind();
+        value.keyCode = static_cast<input::KeyCode>(*keyCode);
+        value.keyCodeAlt = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCodeAlt") % keyPrefix)).value_or(0));
         return value;
     }
 
@@ -422,25 +432,52 @@ void MenuPresentation::save(const std::filesystem::path &path) const {
     configuration.write(path);
 }
 
-KeybindOptions KeybindOptions::load(const std::filesystem::path &path, const int index) {
-    const auto configuration = ConfigurationFile::read(path);
-    const std::string kKeybindsSection = str(boost::format(kKeybindsSectionTemplate) % index);
+KeybindOptions KeybindOptions::defaults(bool tsl) {
     KeybindOptions result;
-    for (const auto &[key, option] : kKeybindOptionsKeys) {
-        auto keybind = configuration.keybind(kKeybindsSection, std::string(key));
-        if (keybind.has_value())
-            result.*option = keybind.value();
+    if (tsl) {
+        std::swap(result.openMessages, result.openJournal);
     }
     return result;
 }
 
-void KeybindOptions::save(const std::filesystem::path &path, const int index) const {
+KeybindOptions KeybindOptions::load(const std::filesystem::path &path, const int index, bool tsl) {
+    const auto configuration = ConfigurationFile::read(path);
+    const std::string kKeybindsSection = str(boost::format(kKeybindsSectionTemplate) % index);
+    KeybindOptions result = defaults(tsl);
+    auto read = [&](const auto &keys) {
+        for (const auto &[key, option] : keys) {
+            auto keybind = configuration.keybind(kKeybindsSection, std::string(key));
+            if (keybind.has_value())
+                result.*option = keybind.value();
+        }
+    };
+    read(kKeybindOptionsKeys);
+    read(kPageKeybindOptionsKeys);
+    return result;
+}
+
+void KeybindOptions::save(const std::filesystem::path &path, const int index, bool tsl) const {
     auto configuration = ConfigurationFile::read(path);
     const std::string kKeybindsSection = str(boost::format(kKeybindsSectionTemplate) % index);
     std::vector<ConfigurationValue> values;
+    auto add = [&](std::string_view key, const Keybind &keybind) {
+        values.emplace_back(str(boost::format("%sKeyCode") % key), static_cast<int>(keybind.keyCode));
+        values.emplace_back(str(boost::format("%sKeyCodeAlt") % key), static_cast<int>(keybind.keyCodeAlt));
+    };
     for (const auto &[key, option] : kKeybindOptionsKeys) {
-        values.emplace_back(str(boost::format("%sKeyCode") % key), static_cast<int>((this->*option).keyCode));
-        values.emplace_back(str(boost::format("%sKeyCodeAlt") % key), static_cast<int>((this->*option).keyCodeAlt));
+        add(key, this->*option);
+    }
+    const KeybindOptions kDefaults = defaults(tsl);
+    for (const auto &[key, option] : kPageKeybindOptionsKeys) {
+        const Keybind &keybind = this->*option;
+        const Keybind &standard = kDefaults.*option;
+        if (keybind.keyCode != standard.keyCode || keybind.keyCodeAlt != standard.keyCodeAlt) {
+            add(key, keybind);
+        } else {
+            // No number removes a line left by an earlier, different choice.
+            values.emplace_back(str(boost::format("%sKeyCode") % key), std::nullopt);
+            values.emplace_back(str(boost::format("%sKeyCodeAlt") % key), std::nullopt);
+        }
     }
     configuration.set(kKeybindsSection, values);
     configuration.write(path);

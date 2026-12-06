@@ -235,7 +235,22 @@ void InGameMenu::openOptions() {
 
 void InGameMenu::clearSelection() { if (_host) _host->clearSelection(); }
 
-bool InGameMenu::handle(const input::Event &event) { return _host->handle(event); }
+// The page on show takes a key first, so that a page's own keys and its text
+// entry come before the menu's; a page key then switches to its page.
+bool InGameMenu::handle(const input::Event &event) {
+    if (_host->handle(event)) {
+        return true;
+    }
+    if (event.type != input::EventType::KeyDown || event.key.repeat) {
+        return false;
+    }
+    auto page = _game.menuPageForKey(event.key.code);
+    if (!page || *page == activeTab() || !_host->available(*page)) {
+        return false;
+    }
+    navigate(*page);
+    return true;
+}
 void InGameMenu::update(float dt) { _host->update(dt); }
 void InGameMenu::render() { _host->render(); }
 std::shared_ptr<Button> InGameMenu::getBtnChange2() { return _host->getBtnChange2(); }

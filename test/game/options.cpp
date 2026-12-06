@@ -7,6 +7,7 @@
  * (at your option) any later version.
  */
 
+#include <array>
 #include <chrono>
 #include <fstream>
 #include <gmock/gmock.h>
@@ -18,6 +19,7 @@
 
 #include "reone/game/game.h"
 #include "reone/game/menupresentation.h"
+#include "reone/game/options.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -142,4 +144,174 @@ TEST(EnvironmentalEffectsOption, the_choice_is_kept_and_reaches_the_mixer) {
     game.setEnvironmentalEffects(true);
     EXPECT_TRUE(game.options().audio.environmentalEffects);
     EXPECT_EQ(*calls, (std::vector<bool> {false, true}));
+}
+
+namespace {
+
+using input::KeyCode;
+
+// The engine's options outlive a test: put the binds back as they were.
+class KeybindsRestorer {
+public:
+    explicit KeybindsRestorer(GameOptions &options) :
+        _options(options), _saved(options.keybinds) {
+    }
+
+    ~KeybindsRestorer() {
+        _options.keybinds = _saved;
+    }
+
+private:
+    GameOptions &_options;
+    std::array<KeybindOptions, 1> _saved;
+};
+
+} // namespace
+
+// The keys that open the menu's pages are the games' own: KotOR has Messages
+// on J and the journal on L, TSL the other way round.
+TEST(KeybindOptionsPageKeys, each_game_starts_with_its_own_keys) {
+    const auto kotor = KeybindOptions::defaults(false);
+    EXPECT_EQ(KeyCode::U, kotor.openEquipment.keyCode);
+    EXPECT_EQ(KeyCode::I, kotor.openInventory.keyCode);
+    EXPECT_EQ(KeyCode::P, kotor.openCharacter.keyCode);
+    EXPECT_EQ(KeyCode::K, kotor.openAbilities.keyCode);
+    EXPECT_EQ(KeyCode::J, kotor.openMessages.keyCode);
+    EXPECT_EQ(KeyCode::L, kotor.openJournal.keyCode);
+    EXPECT_EQ(KeyCode::M, kotor.openMap.keyCode);
+    EXPECT_EQ(KeyCode::O, kotor.openOptions.keyCode);
+
+    const auto tsl = KeybindOptions::defaults(true);
+    EXPECT_EQ(KeyCode::U, tsl.openEquipment.keyCode);
+    EXPECT_EQ(KeyCode::I, tsl.openInventory.keyCode);
+    EXPECT_EQ(KeyCode::P, tsl.openCharacter.keyCode);
+    EXPECT_EQ(KeyCode::K, tsl.openAbilities.keyCode);
+    EXPECT_EQ(KeyCode::L, tsl.openMessages.keyCode);
+    EXPECT_EQ(KeyCode::J, tsl.openJournal.keyCode);
+    EXPECT_EQ(KeyCode::M, tsl.openMap.keyCode);
+    EXPECT_EQ(KeyCode::O, tsl.openOptions.keyCode);
+}
+
+TEST(KeybindOptionsPageKeys, a_configuration_without_page_keys_gives_the_games_defaults) {
+    TemporaryConfiguration configuration;
+    configuration.write("[Keybinds 0]\r\nmoveForwardKeyCode=119\r\nmoveForwardKeyCodeAlt=0\r\n");
+
+    EXPECT_EQ(KeyCode::J, KeybindOptions::load(configuration.path, 0, false).openMessages.keyCode);
+    EXPECT_EQ(KeyCode::L, KeybindOptions::load(configuration.path, 0, true).openMessages.keyCode);
+}
+
+TEST(KeybindOptionsPageKeys, a_chosen_page_key_is_kept_and_a_default_one_is_not_written) {
+    TemporaryConfiguration configuration;
+    auto binds = KeybindOptions::defaults(false);
+    binds.openMap = Keybind {KeyCode::N, KeyCode::M};
+
+    binds.save(configuration.path, 0, false);
+
+    const auto content = configuration.read();
+    EXPECT_NE(std::string::npos, content.find("openMapKeyCode=" + std::to_string(static_cast<int>(KeyCode::N))));
+    EXPECT_EQ(std::string::npos, content.find("openMessages"));
+    EXPECT_EQ(std::string::npos, content.find("openJournal"));
+    const auto loaded = KeybindOptions::load(configuration.path, 0, false);
+    EXPECT_EQ(KeyCode::N, loaded.openMap.keyCode);
+    EXPECT_EQ(KeyCode::M, loaded.openMap.keyCodeAlt);
+    // Saved by KotOR, the file leaves TSL its own Messages and journal keys.
+    const auto tsl = KeybindOptions::load(configuration.path, 0, true);
+    EXPECT_EQ(KeyCode::L, tsl.openMessages.keyCode);
+    EXPECT_EQ(KeyCode::J, tsl.openJournal.keyCode);
+}
+
+TEST(KeybindOptionsPageKeys, a_page_key_put_back_to_its_default_leaves_no_stale_line) {
+    TemporaryConfiguration configuration;
+    auto binds = KeybindOptions::defaults(false);
+    binds.openMap = Keybind {KeyCode::N, KeyCode::Unknown};
+    binds.save(configuration.path, 0, false);
+    ASSERT_NE(std::string::npos, configuration.read().find("openMapKeyCode="));
+
+    binds.openMap = KeybindOptions::defaults(false).openMap;
+    binds.save(configuration.path, 0, false);
+
+    EXPECT_EQ(std::string::npos, configuration.read().find("openMap"));
+    EXPECT_EQ(KeyCode::M, KeybindOptions::load(configuration.path, 0, false).openMap.keyCode);
+}
+
+class MenuPageKeysTest : public testing::Test {
+protected:
+    MenuPageKeysTest() :
+        _restorer(testEngine().options().game) {
+    }
+
+    std::unique_ptr<Game> newGame(resource::GameID id) {
+        TestEngine &engine = testEngine();
+        engine.options().game.keybinds[0] = KeybindOptions::defaults(id == resource::GameID::TSL);
+        auto game = std::make_unique<Game>(id, "", engine.options(), engine.services(), _console);
+        TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGame));
+        return game;
+    }
+
+    KeybindsRestorer _restorer;
+    StubConsole _console;
+};
+
+TEST_F(MenuPageKeysTest, a_page_key_opens_its_page_in_play) {
+    auto game = newGame(resource::GameID::KotOR);
+
+    EXPECT_EQ(InGameMenuTab::Equipment, game->menuPageToOpen(KeyCode::U));
+    EXPECT_EQ(InGameMenuTab::Inventory, game->menuPageToOpen(KeyCode::I));
+    EXPECT_EQ(InGameMenuTab::Character, game->menuPageToOpen(KeyCode::P));
+    EXPECT_EQ(InGameMenuTab::Abilities, game->menuPageToOpen(KeyCode::K));
+    EXPECT_EQ(InGameMenuTab::Messages, game->menuPageToOpen(KeyCode::J));
+    EXPECT_EQ(InGameMenuTab::Journal, game->menuPageToOpen(KeyCode::L));
+    EXPECT_EQ(InGameMenuTab::Map, game->menuPageToOpen(KeyCode::M));
+    EXPECT_EQ(InGameMenuTab::Options, game->menuPageToOpen(KeyCode::O));
+}
+
+TEST_F(MenuPageKeysTest, other_keys_open_no_page) {
+    auto game = newGame(resource::GameID::KotOR);
+
+    for (auto code : {KeyCode::R, KeyCode::W, KeyCode::Q, KeyCode::Escape, KeyCode::Tab, KeyCode::Unknown}) {
+        EXPECT_FALSE(game->menuPageToOpen(code).has_value());
+    }
+}
+
+TEST_F(MenuPageKeysTest, tsl_has_the_messages_and_journal_keys_the_other_way_round) {
+    auto game = newGame(resource::GameID::TSL);
+
+    // The fifth button of TSL's menu strip leads to the party selection.
+    EXPECT_EQ(InGameMenuTab::Party, game->menuPageToOpen(KeyCode::L));
+    EXPECT_EQ(InGameMenuTab::Journal, game->menuPageToOpen(KeyCode::J));
+    EXPECT_EQ(InGameMenuTab::Inventory, game->menuPageToOpen(KeyCode::I));
+}
+
+TEST_F(MenuPageKeysTest, a_rebound_page_key_replaces_the_default_one) {
+    auto game = newGame(resource::GameID::KotOR);
+    testEngine().options().game.keybinds[0].openMap = Keybind {KeyCode::N};
+
+    EXPECT_EQ(InGameMenuTab::Map, game->menuPageToOpen(KeyCode::N));
+    EXPECT_FALSE(game->menuPageToOpen(KeyCode::M).has_value());
+}
+
+TEST_F(MenuPageKeysTest, no_page_opens_while_play_does_not_take_keys) {
+    auto game = newGame(resource::GameID::KotOR);
+
+    game->setPlayerInputBlocked(true);
+    EXPECT_FALSE(game->menuPageToOpen(KeyCode::I).has_value());
+    game->setPlayerInputBlocked(false);
+
+    game->setDialogUnderWay(true);
+    EXPECT_FALSE(game->menuPageToOpen(KeyCode::I).has_value());
+    game->setDialogUnderWay(false);
+
+    EXPECT_TRUE(game->menuPageToOpen(KeyCode::I).has_value());
+    for (auto screen : {Game::Screen::MainMenu, Game::Screen::InGameMenu, Game::Screen::SwoopRace, Game::Screen::Turret, Game::Screen::Conversation}) {
+        TestGameModule::setCurrentScreen(*game, static_cast<int>(screen));
+        EXPECT_FALSE(game->menuPageToOpen(KeyCode::I).has_value());
+    }
+}
+
+TEST_F(MenuPageKeysTest, inside_the_menu_the_binds_name_the_page_to_switch_to) {
+    auto game = newGame(resource::GameID::KotOR);
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGameMenu));
+
+    EXPECT_EQ(InGameMenuTab::Inventory, game->menuPageForKey(KeyCode::I));
+    EXPECT_FALSE(game->menuPageForKey(KeyCode::R).has_value());
 }
