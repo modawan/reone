@@ -50,6 +50,10 @@ static constexpr int kMissStrRef = 1373;
 static constexpr int kExperienceStrRef = 38551;
 static constexpr int kLevelUpStrRef = 32154;
 
+// The black edge around floating text is one screen pixel thick at every
+// resolution; it does not scale with the GUI.
+static constexpr float kFloatingTextEdgeSize = 1.0f;
+
 static const glm::vec3 kDamageColor(0.74f, 0.11f, 0.0f);
 static const glm::vec3 kHealColor(0.28f, 0.92f, 0.11f);
 static const glm::vec3 kMissColor(1.0f);
@@ -68,6 +72,25 @@ static glm::vec2 projectToScreen(
     return glm::vec2(
         width * screen.x,
         height * (1.0f - screen.y));
+}
+
+void FloatingText::drawWithEdge(
+    const std::function<void(const glm::vec3 &, const glm::vec4 &)> &draw,
+    const glm::vec2 &position,
+    const glm::vec3 &color,
+    float alpha) {
+
+    static const glm::vec2 kEdgeOffsets[] = {
+        {-kFloatingTextEdgeSize, kFloatingTextEdgeSize},
+        {kFloatingTextEdgeSize, kFloatingTextEdgeSize},
+        {kFloatingTextEdgeSize, -kFloatingTextEdgeSize},
+        {-kFloatingTextEdgeSize, -kFloatingTextEdgeSize},
+    };
+    const glm::vec4 black(0.0f, 0.0f, 0.0f, alpha);
+    for (const glm::vec2 &offset : kEdgeOffsets) {
+        draw(glm::vec3(position + offset, 0.0f), black);
+    }
+    draw(glm::vec3(position, 0.0f), glm::vec4(color, alpha));
 }
 
 void FloatingText::addDamage(
@@ -295,12 +318,18 @@ void FloatingText::render() {
                                           (entry.stack - 0.5f) * lineHeight;
                                 float alpha = entry.remaining / getDuration(entry.style);
 
-                                _font->render(
-                                    entry.text,
-                                    glm::vec3(x, y, 0.0f),
-                                    glm::vec4(color, alpha),
-                                    TextGravity::CenterCenter,
-                                    textScale);
+                                drawWithEdge(
+                                    [this, &entry, textScale](const glm::vec3 &position, const glm::vec4 &drawColor) {
+                                        _font->render(
+                                            entry.text,
+                                            position,
+                                            drawColor,
+                                            TextGravity::CenterCenter,
+                                            textScale);
+                                    },
+                                    glm::vec2(x, y),
+                                    color,
+                                    alpha);
                             }
                         });
                 });

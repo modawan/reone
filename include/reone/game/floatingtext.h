@@ -18,10 +18,13 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include <glm/glm.hpp>
 
 namespace reone {
 
@@ -69,6 +72,23 @@ public:
     void update(float dt);
     void render();
     void reset();
+
+    /**
+     * Draws one floating text with a black edge: four black copies, each
+     * shifted by one screen pixel towards a different diagonal, then the text
+     * itself in its own colour on top. The copies share the text's alpha, so
+     * the edge fades together with the text.
+     *
+     * @param draw draws the text at a position in a colour with alpha
+     * @param position where the text itself is drawn
+     * @param color the colour of the text itself
+     * @param alpha the opacity of the text and of its edge
+     */
+    static void drawWithEdge(
+        const std::function<void(const glm::vec3 &position, const glm::vec4 &color)> &draw,
+        const glm::vec2 &position,
+        const glm::vec3 &color,
+        float alpha);
 
 private:
     enum class Style {
