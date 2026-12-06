@@ -110,6 +110,8 @@ private:
     /** Preview models are kept once loaded, so revisiting a planet is free. */
     std::map<std::string, std::shared_ptr<scene::ModelSceneNode>> _planetModelNodes;
     std::string _planetModelResRef;
+    /** Whether the preview plays its intro, to turn once the intro is over. */
+    bool _previewIntroPlaying {false};
 
     int _hoveredPlanet {-1};
     bool _accepting {false};
@@ -129,6 +131,7 @@ private:
     std::string planetModelResRef(int row) const;
     void refreshPlanetModel(int row);
     void showPlanetPreview(scene::ModelSceneNode &node);
+    void playPreviewTurn(scene::ModelSceneNode &node);
     void detachCameras(scene::ModelSceneNode &model);
 
     bool isTravelDestination(int row) const;
