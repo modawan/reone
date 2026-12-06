@@ -297,6 +297,13 @@ private:
     void turnShownCreature(int way, float degrees);
     /** Show, in TSL, the line describing the leader's Pure Good or Pure Evil Force mastery. */
     void refreshForceMastery(const Creature &leader);
+    /** Vitality, Defense and, for a Force user, Force points. */
+    void refreshPools(const Creature &leader);
+    void refreshAbilities(const Creature &leader);
+    void refreshSavingThrows(const Creature &leader);
+    void refreshExperience(const Creature &leader);
+    /** KotOR: the leader's effect icons. */
+    void refreshEffectIcons(const Creature &leader);
 
     std::string describeClass(ClassType clazz) const;
 };

@@ -295,6 +295,7 @@ class ModuleSnapshotBuilder;
 struct Race;
 struct AttackBonusBreakdown;
 struct DefenseBreakdown;
+struct EffectIconRow;
 struct DeflectionBreakdown;
 struct DamageBreakdown;
 struct PhysicalDamageBonus;
@@ -747,6 +748,8 @@ public:
     void addEffectIcon(int icon);
     /** Counts one effect showing \p icon fewer. */
     void removeEffectIcon(int icon);
+    /** The creature's effect icons (effecticon.2da rows), by ascending priority and then in the order applied. */
+    std::vector<EffectIconRow> effectIcons() const;
     /** Each damage shield of the creature strikes back at \p attacker. */
     void resolveDamageShields(Creature &attacker);
 
@@ -2250,6 +2253,10 @@ public:
     DefenseBreakdown getDefenseBreakdown(std::optional<std::reference_wrapper<const Creature>> attacker, int damageFlags, bool touch = false) const;
     int getDefense(std::optional<std::reference_wrapper<const Creature>> attacker, int damageFlags) const;
     int getDefense() const;
+    /** TSL: Battle Precognition's positive Wisdom modifier while no armour with base Defense is worn. */
+    int battlePrecognitionDefenseBonus() const;
+    /** The Defense increase effects' amounts less the decrease effects', uncapped. */
+    int getArmorClassEffectTotal() const;
     /** Ordinary ranged defense consumes the same permission as active saber throws. */
     bool canParryRangedWeapon(const Creature &shooter, int damageFlags, bool &canReturn) const;
     /**
@@ -2273,6 +2280,8 @@ public:
         std::optional<std::reference_wrapper<const Object>> versus = std::nullopt) const;
     /** The saving throw \p save as the character sheet shows it. */
     int getSavingThrow(SavingThrow save) const;
+    /** What effects add to \p save against anything. */
+    int getSavingThrowEffectBonus(SavingThrow save) const;
     /** Add \p delta to the creature's own bonus to \p save. */
     void modifySavingThrowBonus(SavingThrow save, int delta);
     /**
@@ -3079,7 +3088,8 @@ private:
     bool _throwParryBlocked {false};
     EffectId _internalStateEffectId {0};
     EffectId _activeStateRootId {0};
-    std::map<int, int> _effectIconCounts;
+    /** Each effect icon shown and how many effects hold it, in the order the icons are shown. */
+    std::vector<std::pair<int, int>> _effectIconCounts;
     CombatState _combatState;
     std::weak_ptr<Action> _currentCombatAction;
     bool _partyCombatMode {false};

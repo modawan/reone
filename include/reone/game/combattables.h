@@ -157,8 +157,8 @@ struct RegenerationRates {
 
 /** An effect icon (effecticon.2da). A blank cell, or an icon outside the table, has no value. */
 struct EffectIconRow {
-    /** The row names a picture. */
-    bool hasIcon {false};
+    /** The picture the row names; empty when it names none. */
+    std::string iconResRef;
     std::optional<int> priority;
     /** Whether the effect helps the creature. */
     std::optional<bool> good;

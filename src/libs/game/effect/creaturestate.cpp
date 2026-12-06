@@ -380,7 +380,7 @@ EffectApplicationResult EffectIconMarkerEffect::onApply(Object &object, EffectIn
     // also needs its side and name.
     const int row = instance.integerParameter(0);
     const auto icon = object.services().game.combatTables.effectIcon(row);
-    if (!icon.hasIcon || !icon.priority || (object.game().isTSL() && (!icon.good || !icon.nameStrRef))) {
+    if (icon.iconResRef.empty() || !icon.priority || (object.game().isTSL() && (!icon.good || !icon.nameStrRef))) {
         return EffectApplicationResult::Rejected;
     }
     creature->addEffectIcon(row);
