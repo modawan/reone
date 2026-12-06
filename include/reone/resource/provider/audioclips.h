@@ -85,7 +85,7 @@ private:
     DecodedCache<std::string, audio::AudioClip> _objects;
 
     std::shared_ptr<audio::AudioClip> doGet(const std::string &resRef, ResourceReads &reads);
-    std::optional<Resource> findClipData(const std::string &resRef, ResType type, ResourceReads &reads);
+    std::optional<Resource> findClipData(const std::string &resRef, ResType type, ResourceReads &reads, bool &streamedUnreadable);
 };
 
 } // namespace resource

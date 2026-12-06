@@ -19,6 +19,7 @@
 
 #include "reone/system/logutil.h"
 
+#include "exception/readfailed.h"
 #include "resources.h"
 
 namespace reone {
@@ -35,14 +36,45 @@ namespace resource {
  */
 class ResourceReads {
 public:
+    /// What a lookup that reads gave.
+    struct ResourceLookup {
+        /// The resource; none when no source holds it, or it is unreadable.
+        std::optional<Resource> resource;
+        /// The source that answers for the resource holds it and could not
+        /// give its bytes: its file is cut short, gone or cannot be read.
+        bool unreadable {false};
+    };
+
     /// Look id up and record which source answered.
-    std::optional<Resource> find(IResources &resources, const ResourceId &id) {
-        auto resource = resources.find(id);
+    ///
+    /// The result tells a resource no source holds from one whose source
+    /// could not give its bytes. The second is reported here, and its source
+    /// is still recorded as the one that answered, so a value decoded
+    /// without it stays current until a different source would answer.
+    ResourceLookup read(IResources &resources, const ResourceId &id) {
+        ResourceLookup lookup;
+        try {
+            lookup.resource = resources.find(id);
+        } catch (const ResourceReadException &e) {
+            error(e.what(), LogChannel::Resources);
+            _reads.push_back(Read {&resources, id, e.source()});
+            lookup.unreadable = true;
+            return lookup;
+        }
+        auto &resource = lookup.resource;
         _reads.push_back(Read {&resources, id, resource ? std::make_optional(resource->source) : std::nullopt});
         if (Logger::instance.isEnabled(LogChannel::Resources, LogSeverity::Debug)) {
             debug("Read " + id.string() + ": " + (resource ? describe(resource->source) : std::string("not found")), LogChannel::Resources);
         }
-        return resource;
+        return lookup;
+    }
+
+    /// As read, for a caller with nowhere else to look: a resource whose
+    /// source could not give its bytes gives nothing, as a missing one does.
+    /// A caller that would look somewhere else on a miss asks read, and
+    /// decides what an unreadable resource means for it.
+    std::optional<Resource> find(IResources &resources, const ResourceId &id) {
+        return read(resources, id).resource;
     }
 
     /// Record which source would answer id, without reading the resource.

@@ -18,10 +18,14 @@
 #include <gtest/gtest.h>
 
 #include "reone/resource/container/utils.h"
+#include "reone/resource/decodedcache.h"
+#include "reone/resource/exception/readfailed.h"
+#include "reone/resource/format/erfwriter.h"
 #include "reone/resource/resources.h"
 #include "reone/system/exception/fileread.h"
 #include "reone/system/logutil.h"
 #include "reone/system/stream/fileoutput.h"
+#include "reone/system/stream/memoryoutput.h"
 
 #include "../checkutil.h"
 #include "../fixtures/archive.h"
@@ -151,4 +155,139 @@ TEST(Storage, reads_an_archive_held_in_memory_by_offset_and_says_where_a_read_fe
     }
     // A refused read writes nothing.
     EXPECT_EQ(toBytes("6789"), buf);
+}
+
+namespace {
+
+ByteBuffer memErfOf(const std::string &resRef, ResType type, const std::string &text) {
+    ErfWriter writer;
+    writer.add(ErfWriter::Resource {resRef, type, toBytes(text)});
+    ByteBuffer buffer;
+    MemoryOutputStream stream(buffer);
+    writer.save(ErfWriter::FileType::ERF, stream);
+    return buffer;
+}
+
+} // namespace
+
+// A source that answers a lookup and cannot give the bytes fails the lookup.
+// The source under it does not answer in its place: which source wins must
+// not depend on whether a file happened to be readable.
+
+TEST(Resources, fails_a_lookup_whose_winning_archive_was_cut_short_and_does_not_fall_through) {
+    TmpDir dir("reone_test_resources_cut_archive");
+    auto erfPath = dir.path / "winner.erf";
+    writeErf(erfPath, ErfWriter::FileType::ERF, {{"sample", ResType::Txt, "from the archive on top"}});
+    const auto id = ResourceId("sample", ResType::Txt);
+
+    Resources resources;
+    resources.addMemERF(memErfOf("sample", ResType::Txt, "from underneath"), ResourceOwner::Global, ResourceSourceBucket::KeyBif);
+    resources.addERF(erfPath, ResourceOwner::Global, ResourceSourceBucket::EncapsulatedClass1);
+
+    // The archive on disk answers while it can be read.
+    auto before = resources.find(id);
+    ASSERT_TRUE(static_cast<bool>(before));
+    ASSERT_EQ(toBytes("from the archive on top"), before->data);
+    const auto winner = resources.locate(id);
+    ASSERT_TRUE(static_cast<bool>(winner));
+    ASSERT_EQ(erfPath, winner->path);
+
+    // It loses the resource's bytes; its table, read when it was mounted,
+    // still names the resource.
+    std::filesystem::resize_file(erfPath, std::filesystem::file_size(erfPath) - 4);
+
+    try {
+        auto after = resources.find(id);
+        FAIL() << "the lookup gave " << (after ? std::string(after->data.begin(), after->data.end()) : "nothing");
+    } catch (const ResourceReadException &e) {
+        // The failure names the resource, the source, and what the read was.
+        EXPECT_EQ(id, e.id());
+        EXPECT_EQ(*winner, e.source());
+        std::string message = e.what();
+        EXPECT_NE(std::string::npos, message.find("sample")) << message;
+        EXPECT_NE(std::string::npos, message.find("winner.erf")) << message;
+        EXPECT_NE(std::string::npos, message.find(" bytes at ")) << message;
+    }
+    EXPECT_THROW(resources.get(id), ResourceReadException);
+    // The same source still answers for the resource.
+    EXPECT_EQ(winner, resources.locate(id));
+}
+
+TEST(Resources, fails_a_lookup_whose_winning_loose_file_is_gone_and_does_not_fall_through) {
+    TmpDir dir("reone_test_resources_gone_file");
+    auto filePath = dir.path / "sample.txt";
+    detail::writeFile(filePath, "from the folder");
+    const auto id = ResourceId("sample", ResType::Txt);
+
+    Resources resources;
+    resources.addMemERF(memErfOf("sample", ResType::Txt, "from underneath"), ResourceOwner::Global, ResourceSourceBucket::KeyBif);
+    resources.addFolder(dir.path, ResourceOwner::Global, ResourceSourceBucket::LooseDirectory);
+    ASSERT_EQ(toBytes("from the folder"), resources.get(id).data);
+    const auto winner = resources.locate(id);
+
+    std::filesystem::remove(filePath);
+
+    try {
+        resources.find(id);
+        FAIL() << "the lookup did not fail";
+    } catch (const ResourceReadException &e) {
+        EXPECT_EQ(id, e.id());
+        EXPECT_EQ(*winner, e.source());
+        EXPECT_NE(std::string::npos, std::string(e.what()).find("sample.txt")) << e.what();
+    }
+}
+
+// What a provider is told of a lookup.
+
+TEST(ResourceReads, tells_a_missing_resource_from_one_that_cannot_be_read) {
+    TmpDir dir("reone_test_resources_reads");
+    auto erfPath = dir.path / "winner.erf";
+    writeErf(erfPath, ErfWriter::FileType::ERF, {{"cut", ResType::Txt, "0123456789"}});
+
+    Resources resources;
+    resources.addERF(erfPath, ResourceOwner::Global);
+    resources.addMemERF(memErfOf("whole", ResType::Txt, "whole"), ResourceOwner::Global);
+    std::filesystem::resize_file(erfPath, std::filesystem::file_size(erfPath) - 4);
+
+    ResourceReads reads;
+    auto whole = reads.read(resources, ResourceId("whole", ResType::Txt));
+    auto missing = reads.read(resources, ResourceId("missing", ResType::Txt));
+    auto cut = reads.read(resources, ResourceId("cut", ResType::Txt));
+
+    ASSERT_TRUE(static_cast<bool>(whole.resource));
+    EXPECT_EQ(toBytes("whole"), whole.resource->data);
+    EXPECT_FALSE(whole.unreadable);
+
+    EXPECT_FALSE(static_cast<bool>(missing.resource));
+    EXPECT_FALSE(missing.unreadable);
+
+    EXPECT_FALSE(static_cast<bool>(cut.resource));
+    EXPECT_TRUE(cut.unreadable);
+
+    // For a caller with nowhere else to look, both give nothing.
+    EXPECT_FALSE(static_cast<bool>(reads.find(resources, ResourceId("missing", ResType::Txt))));
+    EXPECT_FALSE(static_cast<bool>(reads.find(resources, ResourceId("cut", ResType::Txt))));
+}
+
+TEST(ResourceReads, stays_current_after_an_unreadable_resource_until_another_source_answers) {
+    TmpDir dir("reone_test_resources_reads_current");
+    auto erfPath = dir.path / "winner.erf";
+    writeErf(erfPath, ErfWriter::FileType::ERF, {{"cut", ResType::Txt, "0123456789"}});
+    const auto id = ResourceId("cut", ResType::Txt);
+
+    Resources resources;
+    resources.addERF(erfPath, ResourceOwner::Global, ResourceSourceBucket::EncapsulatedClass1);
+    std::filesystem::resize_file(erfPath, std::filesystem::file_size(erfPath) - 4);
+
+    ResourceReads reads;
+    ASSERT_TRUE(reads.read(resources, id).unreadable);
+
+    // The unreadable source is the one recorded as having answered.
+    EXPECT_TRUE(reads.current());
+
+    TmpDir folder("reone_test_resources_reads_current_folder");
+    detail::writeFile(folder.path / "cut.txt", "from the folder");
+    resources.addFolder(folder.path, ResourceOwner::Global, ResourceSourceBucket::LooseDirectory);
+
+    EXPECT_FALSE(reads.current());
 }

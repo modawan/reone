@@ -67,8 +67,8 @@ void LoadingScreen::setModuleImage(const std::string &moduleName) {
     if (auto named = row != -1 ? _loadScreens->getStringOpt(row, kImageColumn) : std::nullopt) {
         image = *named;
     } else if (const std::string own = "load_" + moduleName;
-               _services.resource.resources.find(ResourceId(own, ResType::Tga)) ||
-               _services.resource.resources.find(ResourceId(own, ResType::Tpc))) {
+               _services.resource.resources.locate(ResourceId(own, ResType::Tga)) ||
+               _services.resource.resources.locate(ResourceId(own, ResType::Tpc))) {
         image = own;
     } else {
         image = _loadScreens->getString(_loadScreens->indexByLabel(kDefaultRow), kImageColumn);
