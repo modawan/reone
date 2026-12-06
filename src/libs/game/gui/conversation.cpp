@@ -738,14 +738,17 @@ void Conversation::loadEntry(int index, bool start) {
                                 : _currentEntry->voResRef;
             }
             const auto speaker = currentEntrySpeaker();
+            std::shared_ptr<audio::AudioSource> voice;
             if (speaker) {
-                _game.playBarkSound(*speaker, barkSound);
+                voice = _game.playBarkSound(*speaker, barkSound);
             }
             // The bark shows only near its speaker, unless the conversation
             // ignores its start range.
             const float barkDuration = spokenLineSeconds(entryText);
             setBarkText(std::move(entryText), barkDuration, speaker ? speaker->id() : script::kObjectInvalid,
                         _game.conversationIgnoresStartRange());
+            // A bark whose sound plays lasts as long as the sound.
+            _game.setBarkBubbleVoice(std::move(voice));
             if (auto owner = _owner.resolve()) {
                 runEndScript(*_dialog, *owner);
                 if (!isCurrent(generation)) {

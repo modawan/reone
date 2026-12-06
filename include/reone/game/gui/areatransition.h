@@ -42,6 +42,8 @@ public:
      */
     void show(const std::string &destination, bool travelOpen);
     void hide();
+    /** Puts the banner's top at \p screenTop on screen, as under a bark; none puts it where the layout has it. */
+    void setTop(std::optional<int> screenTop);
 
     bool isVisible() const { return _visible; }
 
@@ -65,6 +67,8 @@ private:
     glm::vec3 _travelOpenTextColor {1.0f};
     /** The destination's colour while travel is refused. */
     glm::vec3 _travelRefusedTextColor {1.0f};
+    /** Where the layout puts the banner's top, in the GUI's coordinates. */
+    int _laidOutTop {0};
 
     void onGUILoaded() override;
 

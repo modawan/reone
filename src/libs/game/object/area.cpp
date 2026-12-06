@@ -4846,8 +4846,7 @@ std::vector<TransitionPortal> Area::transitionPresentationPortals() const {
         }
         portals.push_back(std::move(portal));
     };
-    // A transition trigger, and a linked door leading to another module while
-    // it is open, by its outline.
+    // A transition trigger, by its outline.
     if (auto triggers = _objectsByType.find(ObjectType::Trigger); triggers != _objectsByType.end()) {
         for (auto &object : triggers->second) {
             const auto &trigger = static_cast<const Trigger &>(*object);
@@ -4856,11 +4855,26 @@ std::vector<TransitionPortal> Area::transitionPresentationPortals() const {
             }
         }
     }
+    // A linked door leading to another module while it is open, by the line
+    // across its model, from one side of the model's box to the other where
+    // the door stands; without a model, by where it stands.
     for (auto &object : _objectsByType.at(ObjectType::Door)) {
         const auto &door = static_cast<const Door &>(*object);
-        if (door.isLinked() && !door.linkedToModule().empty() && door.isOpen()) {
-            addPortal(door, door.transitionDestin(), door.outline());
+        if (!door.isLinked() || door.linkedToModule().empty() || !door.isOpen()) {
+            continue;
         }
+        TransitionPortal portal;
+        portal.objectId = door.id();
+        portal.destination = door.transitionDestin();
+        portal.doorPosition = door.position();
+        const auto model = door.sceneNode();
+        if (model && !model->aabb().isDegenerate()) {
+            const auto &box = model->aabb();
+            portal.doorSpan = std::make_pair(
+                glm::vec3(door.transform() * glm::vec4(box.min().x, 0.0f, 0.0f, 1.0f)),
+                glm::vec3(door.transform() * glm::vec4(box.max().x, 0.0f, 0.0f, 1.0f)));
+        }
+        portals.push_back(std::move(portal));
     }
     return portals;
 }

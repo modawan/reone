@@ -10918,34 +10918,42 @@ void Game::setBarkBubblePlace(int x, int y) {
     }
 }
 
+void Game::setBarkBubbleVoice(std::shared_ptr<audio::AudioSource> voice) {
+    if (_hud) {
+        _hud->barkBubble().setVoice(std::move(voice));
+    }
+}
+
 void Game::bark(Object &speaker, int strRef) {
     const std::string text = getInterfaceText(strRef);
     setBarkBubbleText(text, Conversation::spokenLineSeconds(text), speaker.id());
-    playBarkSound(speaker, _services.resource.strings.getSound(strRef));
+    setBarkBubbleVoice(playBarkSound(speaker, _services.resource.strings.getSound(strRef)));
 }
 
 void Game::bark(int strRef) {
     const std::string text = getInterfaceText(strRef);
     setBarkBubbleText(text, Conversation::spokenLineSeconds(text));
-    startBarkVoice(_services.resource.strings.getSound(strRef), std::nullopt);
+    setBarkBubbleVoice(startBarkVoice(_services.resource.strings.getSound(strRef), std::nullopt));
 }
 
-void Game::startBarkVoice(const std::string &sound, std::optional<glm::vec3> position) {
+std::shared_ptr<audio::AudioSource> Game::startBarkVoice(const std::string &sound, std::optional<glm::vec3> position) {
     if (_barkVoice) {
         _barkVoice->stop();
     }
     auto clip = _services.resource.audioClips.get(sound);
     _barkVoice = clip ? _services.audio.mixer.play(std::move(clip), AudioType::Voice, kBarkSoundGroup, 1.0f, false, position)
                       : nullptr;
+    return _barkVoice;
 }
 
-void Game::playBarkSound(Object &speaker, const std::string &sound) {
-    startBarkVoice(sound, speaker.position());
+std::shared_ptr<audio::AudioSource> Game::playBarkSound(Object &speaker, const std::string &sound) {
+    auto voice = startBarkVoice(sound, speaker.position());
     if (auto *creature = dyn_cast<Creature>(&speaker)) {
         if (auto lip = _services.resource.lips.get(sound)) {
             creature->talkOnce(lip);
         }
     }
+    return voice;
 }
 
 void Game::addFeedbackMessage(int strRef, const std::map<int, std::string> &tokens) {
