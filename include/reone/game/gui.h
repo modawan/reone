@@ -62,10 +62,14 @@ protected:
     /**
      * The screen's safe margin, in screen pixels: panels that keep clear of
      * the screen's edges stay this far in from its left and right sides, and
-     * from its top.
+     * from its top. A panel laid out at its GUI's scale takes the margin at
+     * that scale.
      */
     static constexpr int kSafeMarginX = 48;
     static constexpr int kSafeMarginY = 36;
+    /** The HUD's canvas, in layout pixels; the panels shown over the HUD are laid out on it too. */
+    static constexpr int kHUDCanvasWidth = 800;
+    static constexpr int kHUDCanvasHeight = 600;
 
     Game &_game;
     ServicesView &_services;

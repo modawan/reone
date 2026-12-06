@@ -959,6 +959,8 @@ public:
      */
     void setBarkBubbleText(std::string text, float duration, uint32_t speaker = script::kObjectInvalid,
                            bool ignoresDistance = false);
+    /** The bark the bubble shows lasts as long as \p voice, its sound, plays, in place of its time; none keeps its time. */
+    void setBarkBubbleVoice(std::shared_ptr<audio::AudioSource> voice);
     /**
      * TSL: the bark bubble's left and top edges, in the interface's authored
      * canvas units, each unless -1, for every bark until they are set again.
@@ -982,8 +984,10 @@ public:
      * Plays \p sound, a barked line's sound, from where \p speaker stands,
      * cutting off the bark sound before it. A creature's head speaks the line
      * once when the sound has lip data.
+     *
+     * @return the sound playing; none when it could not be played
      */
-    void playBarkSound(Object &speaker, const std::string &sound);
+    std::shared_ptr<audio::AudioSource> playBarkSound(Object &speaker, const std::string &sound);
     /** Show a combat-mode line for the controlled character. */
     void presentCombatMessage(int strref);
     /** End the choice of a party member to use an item on, if the main interface is making one. */
@@ -2825,8 +2829,11 @@ private:
     /** The sound of the last line barked, while it plays; every bark plays here. */
     std::shared_ptr<audio::AudioSource> _barkVoice;
 
-    /** Plays a barked line's sound in place of the one before, at \p position or where the listener is. */
-    void startBarkVoice(const std::string &sound, std::optional<glm::vec3> position);
+    /**
+     * Plays a barked line's sound in place of the one before, at \p position
+     * or where the listener is; returns it, or none when it could not be played.
+     */
+    std::shared_ptr<audio::AudioSource> startBarkVoice(const std::string &sound, std::optional<glm::vec3> position);
 
     // END Audio
 

@@ -265,9 +265,6 @@ static std::shared_ptr<graphics::Texture> castIcon(const Spell &spell, const std
     return *item && (*item)->isRuntimeLive() ? (*item)->icon() : nullptr;
 }
 
-/** Authored-canvas gap between the minimap frame and the TSL bark bubble. */
-static constexpr int kBarkBubbleMapGap = 8;
-
 /**
  * TSL's box of the action bar's announcements and prompts: its place on the
  * authored canvas, its frame in the interface's green, its fill tinted like
@@ -297,7 +294,7 @@ static void tintHUDMenuButton(const std::shared_ptr<Button> &button, const glm::
 }
 
 void HUD::preload(IGUI &gui) {
-    gui.setResolution(800, 600);
+    gui.setResolution(kHUDCanvasWidth, kHUDCanvasHeight);
     gui.setScaling(GUI::ScalingMode::PositionRelativeToCenter);
     gui.setImageButtonTextPulses(isTSL());
 
@@ -555,12 +552,6 @@ void HUD::onGUILoaded() {
                   SelectionOverlay::ColumnControls {_controls.BTN_TARGET2, _controls.BTN_TARGETUP2, _controls.BTN_TARGETDOWN2, _controls.LBL_TARGET2}});
 
     _barkBubble = std::make_unique<BarkBubble>(_game, _services);
-    if (_game.isTSL()) {
-        // TSL authors the bark bubble over the minimap frame. Keep it below;
-        // both GUIs share the 800x600 authored canvas.
-        const auto &mapBorder = _controls.LBL_MAPBORDER->authoredExtent();
-        _barkBubble->setAuthoredTop(mapBorder.top + mapBorder.height + kBarkBubbleMapGap);
-    }
     _barkBubble->init();
 
     _statusSummary = std::make_unique<StatusSummary>(_game, _services, _game.statusSummary());
@@ -1205,17 +1196,19 @@ void HUD::update(float dt) {
 
     _select.update(dt);
     _actionBar.update(dt);
-    updateTransitionPresentation();
-    _barkBubble->update(worldStep);
-    if (_statusSummary && _statusSummary->isVisible()) {
-        _statusSummary->update(dt);
-    }
-
     // The minimap and its button show only while there is a map to show and
-    // the party's map isn't disabled.
+    // the party's map isn't disabled. The bark bubble takes its width from
+    // whether it shows this frame.
     const bool minimap = _game.map().isLoaded() && !_game.map().isDisabled();
     _controls.LBL_MAPBORDER->setVisible(minimap);
     _controls.BTN_MINIMAP->setVisible(minimap);
+    _barkBubble->setMinimapVisible(minimap);
+    _barkBubble->update(worldStep);
+    // The banner goes under the bubble as it stands this frame.
+    updateTransitionPresentation();
+    if (_statusSummary && _statusSummary->isVisible()) {
+        _statusSummary->update(dt);
+    }
 
     if (_capturePresentation) {
         _controls.LBL_CHAR1->setVisible(true);
@@ -1275,6 +1268,8 @@ void HUD::updateTransitionPresentation() {
     } else {
         _areaTransition->hide();
     }
+    // While a bark shows, the banner stands under its bubble.
+    _areaTransition->setTop(_barkBubble->shownBottom());
 }
 
 std::optional<TransitionPortal> HUD::currentTransitionCandidate() const {
@@ -1296,11 +1291,34 @@ std::optional<TransitionPortal> HUD::currentTransitionCandidate() const {
     }
     auto &graphicsCamera = *cameraSceneNode->camera();
 
-    TransitionView view;
-    view.leaderPosition = leader->position();
-    view.cameraViewProjection = graphicsCamera.projection() * graphicsCamera.view();
+    // The sight runs from the leader along the camera's view across the
+    // ground.
+    const glm::mat4 &view = graphicsCamera.view();
+    const glm::vec2 forward(-view[0][2], -view[1][2]);
+    if (glm::dot(forward, forward) == 0.0f) {
+        return std::nullopt;
+    }
+    TransitionSight sight;
+    sight.leaderPosition = leader->position();
+    sight.direction = glm::normalize(forward);
 
-    return pickTransitionPortal(module->area()->transitionPresentationPortals(), view);
+    // The point found must be in the leader's sight from its head, past
+    // nothing in the scene and no wall on the ground.
+    const Area &area = *module->area();
+    auto visible = [&](const TransitionPortal &portal, const glm::vec3 &point) {
+        const glm::vec3 &position = leader->position();
+        const float eyeHeight = position.z + leader->headHeight();
+        const glm::vec3 eye(position.x, position.y, eyeHeight);
+        const glm::vec3 to(point.x, point.y, eyeHeight);
+        std::optional<std::reference_wrapper<const Object>> target;
+        const auto object = _game.getObjectById(portal.objectId);
+        if (object) {
+            target = *object;
+        }
+        return area.isEyeLineClear(eye, to, *leader, target) &&
+               !area.isWalkLineBlocked(*leader, position, glm::vec3(point.x, point.y, position.z));
+    };
+    return pickTransitionPortal(area.transitionPresentationPortals(), sight, visible);
 }
 
 void HUD::render() {

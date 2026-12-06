@@ -22,6 +22,7 @@
 
 #include <glm/geometric.hpp>
 
+#include "reone/audio/source.h"
 #include "reone/game/game.h"
 #include "reone/game/object/creature.h"
 #include "reone/graphics/font.h"
@@ -35,11 +36,16 @@ namespace reone {
 
 namespace game {
 
+/** How far inside the bubble its text is placed from each side, in layout pixels. */
+static constexpr int kTextInset = 5;
 /** The bark shows while the party leader is within 6 m of its speaker: the distance squared. */
 static constexpr float kBarkRangeSquared = 36.0f;
 
 void BarkBubble::preload(IGUI &gui) {
     GameGUI::preload(gui);
+    // Laid out on the HUD's canvas, so the bubble keeps its size and place
+    // against the HUD.
+    gui.setResolution(kHUDCanvasWidth, kHUDCanvasHeight);
     gui.setScaling(GUI::ScalingMode::PositionRelativeToCenter);
 }
 
@@ -51,15 +57,12 @@ void BarkBubble::onGUILoaded() {
 }
 
 void BarkBubble::place() {
-    // Unlike the HUD, the bubble's text extent is authored relative to its
-    // panel. PositionRelativeToCenter otherwise anchors both controls as
+    // Unlike the HUD, the bubble's text is placed relative to the bubble.
+    // PositionRelativeToCenter otherwise anchors both controls as
     // independent screen-space objects and separates them after scaling.
     float scale = _gui->scale();
     auto &root = _gui->rootControl();
-    auto rootAuthored = root.authoredExtent();
-    if (_authoredTopOverride) {
-        rootAuthored.top = *_authoredTopOverride;
-    }
+    const auto &rootAuthored = root.authoredExtent();
     Control::Extent rootExtent {
         static_cast<int>(std::lround(rootAuthored.left * scale)),
         static_cast<int>(std::lround(rootAuthored.top * scale)),
@@ -75,16 +78,38 @@ void BarkBubble::place() {
             rootExtent.top = static_cast<int>(std::lround(_placeY * scale));
         }
     }
+    // While the minimap does not show, the bubble spans the screen less the
+    // safe margin on either side, at the GUI's scale as its left edge is,
+    // and wherever it starts it ends that margin short of the right edge,
+    // but is never narrower than its layout's width.
+    if (!_minimapVisible) {
+        const int screenWidth {_game.options().graphics.width};
+        const int margin {static_cast<int>(std::lround(kSafeMarginX * scale))};
+        const int wide {std::min(screenWidth - 2 * margin, screenWidth - margin - rootExtent.left)};
+        rootExtent.width = std::max(rootExtent.width, wide);
+    }
     root.setExtent(rootExtent);
     root.setPresentationScale(scale);
 
-    auto labelAuthored = _controls.LBL_BARKTEXT->authoredExtent();
-    _controls.LBL_BARKTEXT->setExtent({
-        rootExtent.left + static_cast<int>(std::lround(labelAuthored.left * scale)),
-        rootExtent.top + static_cast<int>(std::lround(labelAuthored.top * scale)),
-        static_cast<int>(std::lround(labelAuthored.width * scale)),
-        static_cast<int>(std::lround(labelAuthored.height * scale))});
+    // The text is placed inside the bubble by its inset on every side.
+    const int inset {textInset()};
+    _controls.LBL_BARKTEXT->setExtent({rootExtent.left + inset,
+                                       rootExtent.top + inset,
+                                       rootExtent.width - 2 * inset,
+                                       rootExtent.height - 2 * inset});
     _controls.LBL_BARKTEXT->setPresentationScale(scale);
+}
+
+int BarkBubble::textInset() const {
+    return static_cast<int>(std::lround(kTextInset * _gui->scale()));
+}
+
+void BarkBubble::setMinimapVisible(bool visible) {
+    if (_minimapVisible == visible) {
+        return;
+    }
+    _minimapVisible = visible;
+    refit();
 }
 
 void BarkBubble::setPlace(int x, int y) {
@@ -93,23 +118,31 @@ void BarkBubble::setPlace(int x, int y) {
     }
     _placeX = x;
     _placeY = y;
+    refit();
+}
+
+// A bark under way is measured again in the bubble's new place and width,
+// its sound kept.
+void BarkBubble::refit() {
     if (!_controls.LBL_BARKTEXT) {
         return;
     }
     place();
-    // A bark under way is measured again in its new place.
     if (_barking) {
+        auto voice = _voice;
         setBarkText(_barkText, 0.0f, _speaker, _ignoresDistance);
+        _voice = std::move(voice);
     }
 }
 
-// A bark ends when its time is up, and the bubble hides once.
+// A bark ends when its sound stops, or without one when its time is up, and
+// the bubble hides once.
 void BarkBubble::update(float dt) {
     _timer.update(dt);
     if (!_barking) {
         return;
     }
-    if (_timer.elapsed()) {
+    if (_voice ? !_voice->isPlaying() : _timer.elapsed()) {
         setBarkText("", 0.0f);
     } else {
         updateShown();
@@ -151,7 +184,21 @@ void BarkBubble::updateShown() {
     _controls.LBL_BARKTEXT->setVisible(_barking);
 }
 
+void BarkBubble::setVoice(std::shared_ptr<audio::AudioSource> voice) {
+    _voice = voice && voice->isPlaying() ? std::move(voice) : nullptr;
+}
+
+std::optional<int> BarkBubble::shownBottom() const {
+    if (!_barking) {
+        return std::nullopt;
+    }
+    // The bubble is drawn at its extent on the screen.
+    const auto &root = _gui->rootControl().extent();
+    return root.top + root.height;
+}
+
 void BarkBubble::setBarkText(const std::string &text, float duration, uint32_t speaker, bool ignoresDistance) {
+    _voice.reset();
     if (text.empty()) {
         _barkText.clear();
         _barking = false;
@@ -162,15 +209,17 @@ void BarkBubble::setBarkText(const std::string &text, float duration, uint32_t s
         _barkText = text;
         _controls.LBL_BARKTEXT->setTextMessage(text);
 
-        // The text is its lines' block height, at least a line's.
-        const int lineCount = std::max(1, static_cast<int>(_controls.LBL_BARKTEXT->textLines().size()));
-        const int textHeight = _controls.LBL_BARKTEXT->textBlockHeight(lineCount);
-        // Baked into the control extents by place.
-        int padding = std::max(0, _controls.LBL_BARKTEXT->extent().left - _gui->rootControl().extent().left);
+        // The bubble is the text's ideal height, the text's border on both
+        // sides and a margin high.
+        static constexpr int kBubbleMargin = 10;
+        auto &root = _gui->rootControl();
+        const int textHeight {_controls.LBL_BARKTEXT->idealTextHeight(static_cast<int>(_controls.LBL_BARKTEXT->textLines().size()))};
+        const int border {_controls.LBL_BARKTEXT->borderDimension()};
 
-        _gui->rootControl().setExtentHeight(textHeight + 2 * padding);
+        root.setExtentHeight(textHeight + 2 * border + static_cast<int>(std::lround(kBubbleMargin * _gui->scale())));
 
-        _controls.LBL_BARKTEXT->setExtentHeight(textHeight);
+        // The text fills the bubble less its inset above and below.
+        _controls.LBL_BARKTEXT->setExtentHeight(root.extent().height - 2 * textInset());
         _barking = true;
         _speaker = speaker;
         _ignoresDistance = ignoresDistance;

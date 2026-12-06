@@ -38,8 +38,6 @@ public:
 
     void update(float dt) override;
 
-    /** Overrides the authored top edge, in the GUI's authored canvas units. */
-    void setAuthoredTop(int top) { _authoredTopOverride = top; }
     /**
      * Shows \p text for \p duration seconds, barked by \p speaker, or with
      * no speaker. A bark with a speaker ends once the party leader stands
@@ -49,14 +47,31 @@ public:
     void setBarkText(const std::string &text, float duration, uint32_t speaker = script::kObjectInvalid,
                      bool ignoresDistance = false);
     /**
+     * The bark under way lasts as long as \p voice, its sound, plays rather
+     * than for its time. With none, or one that did not start, it lasts its
+     * time. A new bark has none.
+     */
+    void setVoice(std::shared_ptr<audio::AudioSource> voice);
+    /** The bottom of the bubble on screen while a bark shows; none otherwise. */
+    std::optional<int> shownBottom() const;
+    /**
      * TSL: places the bubble's left and top edges at \p x and \p y, in the
      * GUI's authored canvas units, each unless -1. The place holds for every
      * bark until it is set again.
      */
     void setPlace(int x, int y);
+    /**
+     * Sets whether the minimap shows. While it does not, the bubble spans
+     * the screen less its safe margin on either side, and wherever it starts
+     * it ends that margin short of the screen's right edge, but is never
+     * narrower than its authored width; while the minimap shows, it keeps
+     * its authored width.
+     */
+    void setMinimapVisible(bool visible);
 
 private:
-    std::optional<int> _authoredTopOverride;
+    /** The minimap shows, and the bubble keeps its authored width. */
+    bool _minimapVisible {true};
     struct Controls {
         std::shared_ptr<gui::Label> LBL_BARKTEXT;
     };
@@ -71,14 +86,24 @@ private:
     uint32_t _speaker {script::kObjectInvalid};
     /** The bark shows whatever the leader's distance from its speaker. */
     bool _ignoresDistance {false};
+    /** The bark's sound, while the bark lasts as long as it plays. */
+    std::shared_ptr<audio::AudioSource> _voice;
     /** TSL's left and top edges for the bubble, in authored canvas units; -1 for the layout's. */
     int _placeX {-1};
     int _placeY {-1};
 
     void preload(gui::IGUI &gui) override;
     void onGUILoaded() override;
-    /** Places the bubble and its text from their authored extents at the GUI's scale. */
+    /**
+     * Places the bubble from its authored extent at the GUI's scale,
+     * spanning the screen while the minimap does not show, and its text
+     * inside it by its inset on every side.
+     */
     void place();
+    /** How far inside the bubble its text is placed from each side, at the GUI's scale. */
+    int textInset() const;
+    /** Places the bubble again, and measures a bark under way again, its sound kept. */
+    void refit();
     /** Whether the bark's speaker is close enough to the party leader for the bark to show. */
     bool speakerInRange() const;
     /** Ends a bark whose speaker is out of range, and shows the bubble while a bark is up. */

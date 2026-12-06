@@ -2817,7 +2817,7 @@ TEST(TransitionPresentationLayout, should_top_anchor_and_horizontally_center_aut
     // The game-GUI base applies the scaled-mode default first; the
     // transition presentation then overrides it with its own anchoring.
     EXPECT_CALL(gui, setScaling(gui::GUI::ScalingMode::Scaled));
-    EXPECT_CALL(gui, setResolution(640, 480));
+    EXPECT_CALL(gui, setResolution(800, 600));
     EXPECT_CALL(gui, setScaling(gui::GUI::ScalingMode::ScaledTopCenter));
 
     presentation.preload(gui);

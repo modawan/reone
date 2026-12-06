@@ -35,14 +35,21 @@ AreaTransition::AreaTransition(Game &game, ServicesView &services) :
 void AreaTransition::preload(IGUI &gui) {
     GameGUI::preload(gui);
 
-    // Authored for 640x480 in both games. Scale every axis by the same
-    // limiting-axis factor while retaining the authored top anchor.
-    gui.setResolution(640, 480);
+    // Laid out on the HUD's canvas, so the banner keeps its size against the
+    // HUD, every axis scaled by the same limiting-axis factor and the
+    // authored top kept.
+    gui.setResolution(kHUDCanvasWidth, kHUDCanvasHeight);
     gui.setScaling(GUI::ScalingMode::ScaledTopCenter);
 }
 
 void AreaTransition::onGUILoaded() {
     bindControls();
+    // The banner is centred across the screen at its authored top.
+    auto &root = _gui->rootControl();
+    auto panel = root.authoredExtent();
+    panel.left = (kHUDCanvasWidth - panel.width) / 2;
+    root.setAuthoredExtent(panel);
+    _gui->refreshLayout();
     // The banner's colour tints its images as well as their frames. A dimmed
     // banner draws both in the refused colour.
     _controls.LBL_TEXTBG->setBorderColorOverride(kTravelRefusedBorderColor);
@@ -58,7 +65,31 @@ void AreaTransition::onGUILoaded() {
     }
     _travelOpenTextColor = _controls.LBL_DESCRIPTION->text().color;
     _travelOpen = true;
+    _laidOutTop = root.extent().top;
     hide();
+}
+
+// The banner and its pieces move together. The banner is drawn at its
+// extent from the root offset, and its pieces from the offset of its laid-out
+// top, so each moves by the same amount.
+void AreaTransition::setTop(std::optional<int> screenTop) {
+    auto &root = _gui->rootControl();
+    const int top = screenTop ? *screenTop - _gui->rootOffset().y : _laidOutTop;
+    const int shift = top - root.extent().top;
+    if (shift == 0) {
+        return;
+    }
+    for (gui::Control *control : {&root,
+                                  static_cast<gui::Control *>(_controls.LBL_TEXTBG.get()),
+                                  static_cast<gui::Control *>(_controls.LBL_ICON.get()),
+                                  static_cast<gui::Control *>(_controls.LBL_DESCRIPTION.get())}) {
+        if (!control) {
+            continue;
+        }
+        auto extent = control->extent();
+        extent.top += shift;
+        control->setExtent(extent);
+    }
 }
 
 void AreaTransition::show(const std::string &destination, bool travelOpen) {

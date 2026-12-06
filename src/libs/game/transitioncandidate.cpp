@@ -21,18 +21,26 @@ namespace reone {
 
 namespace game {
 
-static float segmentParameter2D(const glm::vec2 &point, const glm::vec2 &a, const glm::vec2 &b) {
-    glm::vec2 ab(b - a);
-    float lengthSq = glm::dot(ab, ab);
-    if (lengthSq <= 0.0f) {
-        return 0.0f;
-    }
-    return glm::clamp(glm::dot(point - a, ab) / lengthSq, 0.0f, 1.0f);
-}
+/** A door without a model is found within 30 degrees of the sight: the cosine of that angle. */
+static constexpr float kModellessDoorCosine = 0.866f;
 
-static float distanceToSegment2D(const glm::vec2 &point, const glm::vec2 &a, const glm::vec2 &b) {
-    float t = segmentParameter2D(point, a, b);
-    return glm::distance(point, a + t * (b - a));
+/** Where two segments in the XY plane cross, at the first segment's height; none when they don't. */
+static std::optional<glm::vec3> crossing2D(const glm::vec3 &from, const glm::vec3 &to, const glm::vec3 &a, const glm::vec3 &b) {
+    const glm::vec2 p(from);
+    const glm::vec2 r(glm::vec2(to) - p);
+    const glm::vec2 q(a);
+    const glm::vec2 e(glm::vec2(b) - q);
+    const float denominator = r.x * e.y - r.y * e.x;
+    if (denominator == 0.0f) {
+        return std::nullopt;
+    }
+    const glm::vec2 offset(q - p);
+    const float t = (offset.x * e.y - offset.y * e.x) / denominator;
+    const float u = (offset.x * r.y - offset.y * r.x) / denominator;
+    if (t < 0.0f || t > 1.0f || u < 0.0f || u > 1.0f) {
+        return std::nullopt;
+    }
+    return glm::vec3(p + t * r, from.z);
 }
 
 bool isInPolygon2D(const glm::vec2 &point, const std::vector<glm::vec3> &points) {
@@ -49,67 +57,41 @@ bool isInPolygon2D(const glm::vec2 &point, const std::vector<glm::vec3> &points)
     return inside;
 }
 
-float distanceToTransitionPortal(const glm::vec2 &point, const std::vector<glm::vec3> &portalPoints) {
-    if (portalPoints.empty()) {
-        return std::numeric_limits<float>::max();
+std::optional<glm::vec3> findTransitionPortal(const TransitionPortal &portal, const TransitionSight &sight) {
+    const glm::vec3 from(sight.leaderPosition);
+    const glm::vec3 to(from + glm::vec3(sight.direction * kTransitionSightLength, 0.0f));
+    if (portal.doorPosition) {
+        const glm::vec2 across(*portal.doorPosition - from);
+        const float ahead = glm::dot(across, sight.direction);
+        if (ahead <= 0.0f) {
+            return std::nullopt;
+        }
+        // A door without a model is measured straight, its height included.
+        if (!portal.doorSpan) {
+            const glm::vec3 offset(*portal.doorPosition - from);
+            if (glm::dot(offset, offset) <= kTransitionSightLength * kTransitionSightLength &&
+                ahead >= kModellessDoorCosine * glm::length(across)) {
+                return *portal.doorPosition;
+            }
+            return std::nullopt;
+        }
+        return crossing2D(from, to, portal.doorSpan->first, portal.doorSpan->second);
     }
-    if (portalPoints.size() >= 3 && isInPolygon2D(point, portalPoints)) {
-        return 0.0f;
-    }
-    float minDistance = std::numeric_limits<float>::max();
-    size_t count = portalPoints.size();
+    // A trigger is found where the sight first crosses its outline.
+    std::optional<glm::vec3> nearest;
+    float nearestDistance2 = std::numeric_limits<float>::max();
+    const size_t count = portal.points.size();
     for (size_t i = 0; i < count; ++i) {
-        glm::vec2 a(portalPoints[i]);
-        glm::vec2 b(portalPoints[(i + 1) % count]);
-        minDistance = glm::min(minDistance, distanceToSegment2D(point, a, b));
-    }
-    return minDistance;
-}
-
-static glm::vec3 nearestPointOnTransitionPortal(const glm::vec3 &leaderPosition,
-                                                const std::vector<glm::vec3> &portalPoints) {
-    glm::vec3 nearest(portalPoints.front());
-    float minDistance = std::numeric_limits<float>::max();
-    size_t count = portalPoints.size();
-    for (size_t i = 0; i < count; ++i) {
-        const glm::vec3 &a = portalPoints[i];
-        const glm::vec3 &b = portalPoints[(i + 1) % count];
-        float t = segmentParameter2D(glm::vec2(leaderPosition), glm::vec2(a), glm::vec2(b));
-        glm::vec3 point(a + t * (b - a));
-        float distance = glm::distance(glm::vec2(leaderPosition), glm::vec2(point));
-        if (distance < minDistance) {
-            minDistance = distance;
-            nearest = point;
+        if (auto point = crossing2D(from, to, portal.points[i], portal.points[(i + 1) % count])) {
+            const glm::vec2 offset(glm::vec2(*point) - glm::vec2(from));
+            const float distance2 = glm::dot(offset, offset);
+            if (distance2 < nearestDistance2) {
+                nearestDistance2 = distance2;
+                nearest = point;
+            }
         }
     }
     return nearest;
-}
-
-static bool isPointInView(const glm::vec3 &point,
-                          const glm::mat4 &viewProjection,
-                          float horizontalNdcLimit) {
-    glm::vec4 clip(viewProjection * glm::vec4(point, 1.0f));
-    if (clip.w <= 0.0f) {
-        return false;
-    }
-    float x = clip.x / clip.w;
-    float y = clip.y / clip.w;
-    float z = clip.z / clip.w;
-    return x >= -horizontalNdcLimit && x <= horizontalNdcLimit &&
-           y >= -1.0f && y <= 1.0f &&
-           z >= -1.0f && z <= 1.0f;
-}
-
-bool isTransitionPortalInView(const std::vector<glm::vec3> &portalPoints,
-                              const glm::vec3 &leaderPosition,
-                              const glm::mat4 &cameraViewProjection,
-                              float horizontalNdcLimit) {
-    if (portalPoints.empty()) {
-        return false;
-    }
-    glm::vec3 aimPoint(nearestPointOnTransitionPortal(leaderPosition, portalPoints));
-    aimPoint.z += kTransitionPortalAimHeight;
-    return isPointInView(aimPoint, cameraViewProjection, horizontalNdcLimit);
 }
 
 std::string transitionDestinationDisplayName(const std::string &destination) {
@@ -125,24 +107,24 @@ std::string transitionDestinationDisplayName(const std::string &destination) {
 
 std::optional<TransitionPortal> pickTransitionPortal(
     std::vector<TransitionPortal> portals,
-    const TransitionView &view,
-    float maxDistance) {
-
+    const TransitionSight &sight,
+    const std::function<bool(const TransitionPortal &, const glm::vec3 &)> &visible) {
     std::optional<TransitionPortal> best;
-    float bestDistance = std::numeric_limits<float>::max();
-
+    float bestDistance2 = std::numeric_limits<float>::max();
     for (auto &portal : portals) {
-        float distance = distanceToTransitionPortal(glm::vec2(view.leaderPosition), portal.points);
-        if (distance > maxDistance) {
+        // A door without a model is found where it stands, with no test of
+        // the leader's sight.
+        const auto point = findTransitionPortal(portal, sight);
+        const bool modelless = portal.doorPosition && !portal.doorSpan;
+        if (!point || (!modelless && !visible(portal, *point))) {
             continue;
         }
-        if (!isTransitionPortalInView(portal.points, view.leaderPosition, view.cameraViewProjection)) {
-            continue;
-        }
-        bool closer = distance < bestDistance;
-        bool tieBreak = distance == bestDistance && best && portal.objectId < best->objectId;
+        const glm::vec2 offset(glm::vec2(*point) - glm::vec2(sight.leaderPosition));
+        const float distance2 = glm::dot(offset, offset);
+        const bool closer = distance2 < bestDistance2;
+        const bool tieBreak = distance2 == bestDistance2 && best && portal.objectId < best->objectId;
         if (closer || tieBreak) {
-            bestDistance = distance;
+            bestDistance2 = distance2;
             best = std::move(portal);
         }
     }
