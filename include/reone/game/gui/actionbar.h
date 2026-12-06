@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "reone/gui/control.h"
 #include "reone/script/types.h"
 
 #include "actionslot.h"
@@ -121,6 +122,8 @@ private:
 
     std::shared_ptr<gui::Label> _desc;
     std::shared_ptr<gui::Label> _descBg;
+    /** Where the layout places the description, whose bottom the description and its background keep. */
+    gui::Control::Extent _descExtent;
     std::shared_ptr<gui::Button> _notice;
 
     std::vector<Slot> _slots;
@@ -137,6 +140,11 @@ private:
 
     /** Scroll \p guiSlot to its previous entry for a positive \p y, otherwise to its next. */
     void handleMouseWheel(Slot &guiSlot, int x, int y);
+    /**
+     * Gives the description and its background the description's width and
+     * the height its lines want, ending at the description's layout bottom.
+     */
+    void fitDescription();
     void handleMouseButtonDown(size_t slotIndex);
     /** Select the entry of \p guiSlot that is the leader's current form, implant mode or behaviour. */
     void showCurrentSelection(Slot &guiSlot, const Creature &leader) const;

@@ -675,6 +675,14 @@ int Control::textBlockHeight(int lineCount) const {
     return _text.font->blockHeight(lineCount, _scale);
 }
 
+int Control::idealTextHeight(int lineCount) const {
+    if (!_text.font) {
+        return 0;
+    }
+    const int extra = _text.font->height() < 16.0f ? std::max(1, static_cast<int>(std::lround(_scale))) : 0;
+    return textBlockHeight(lineCount) + extra;
+}
+
 float Control::textLineAdvance() const {
     return _text.font ? _text.font->lineAdvance(_scale) : 0.0f;
 }

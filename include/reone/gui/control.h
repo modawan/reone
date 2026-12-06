@@ -335,6 +335,12 @@ public:
      */
     int textBlockHeight(int lineCount) const;
     /**
+     * The height \p lineCount lines of the control's text want: their block
+     * height, and a pixel more, at the control's text scale, for a font under
+     * 16 pixels high; 0 for a control without a font.
+     */
+    int idealTextHeight(int lineCount) const;
+    /**
      * The control's text line unit: how far apart its lines are drawn, at
      * its text scale, rounded; 0 for a control without a font.
      */
