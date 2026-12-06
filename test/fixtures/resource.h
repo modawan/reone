@@ -94,6 +94,7 @@ public:
     MOCK_METHOD(std::optional<ResourceSourceRef>, locate, (const ResourceId &id), (const, override));
     MOCK_METHOD(std::vector<ResourceSourceRef>, explain, (const ResourceId &id), (const, override));
     MOCK_METHOD(std::uint64_t, generation, (), (const, override));
+    MOCK_METHOD(ResourceViewIdentity, viewIdentity, (const std::set<ResourceOwner> &excludedOwners), (const, override));
 };
 
 class MockResourceReplacements : public IResourceReplacements, boost::noncopyable {
@@ -291,6 +292,7 @@ public:
     MOCK_METHOD(std::optional<Resource>, findSaveMetadata, (const ResourceId &id), (override));
     MOCK_METHOD(std::optional<Resource>, findSaveWorking, (const ResourceId &id), (override));
     MOCK_METHOD(std::unordered_set<ResourceId>, saveWorkingResourceIds, (), (const, override));
+    MOCK_METHOD(bool, isPreparationStale, (const PreparedModuleLoad &, const std::shared_ptr<const SaveWorkingState> &), (const, override));
     MOCK_METHOD(std::shared_ptr<const SaveWorkingState>, committedSaveWorkingState, (), (const, override));
     MOCK_METHOD(std::optional<SaveSlotDescriptor>, saveSlotDescriptor, (), (const, override));
     MOCK_METHOD(void, adoptSaveWorkingState, (std::shared_ptr<const SaveWorkingState> state), (override));

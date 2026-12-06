@@ -33,6 +33,7 @@ set(RESOURCE_HEADERS
     ${RESOURCE_INCLUDE_DIR}/director.h
     ${RESOURCE_INCLUDE_DIR}/exception/notfound.h
     ${RESOURCE_INCLUDE_DIR}/exception/readfailed.h
+    ${RESOURCE_INCLUDE_DIR}/exception/stalepreparation.h
     ${RESOURCE_INCLUDE_DIR}/replacementresources.h
     ${RESOURCE_INCLUDE_DIR}/replacements.h
     ${RESOURCE_INCLUDE_DIR}/format/2dareader.h

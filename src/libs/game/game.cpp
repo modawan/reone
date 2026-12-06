@@ -2368,9 +2368,25 @@ bool Game::loadPreparedModule(
         // not the previously committed visit, and a module that discards its
         // own saved state on entry is built afresh. Other destinations are
         // unaffected because the candidate changed only the source archive
-        // and the discarded group.
+        // and the discarded group. The director is asked all the same, now
+        // that the state the game enters with is settled: a destination
+        // prepared from anything else is prepared again here, with the exit
+        // script already run and the module being left still whole.
+        //
+        // A candidate whose resources are already committed has nothing left
+        // to inspect: restoreSaveLoad moved them into its commit, and only
+        // reaches here with no module to leave. This check is also the last
+        // point before the commit where the mounted sources may change. The
+        // entry autosave below publishes without adopting, which keeps it
+        // that way: if anything mounted after it, the commit's own refusal
+        // would fire with the source session already ended, and the catch
+        // would retire to the main menu even though the director kept the
+        // module being left whole.
         if (boost::iequals(_module->name(), name) ||
-            modulesDiscardedOnEntering(name).count(boost::to_lower_copy(name)) > 0) {
+            modulesDiscardedOnEntering(name).count(boost::to_lower_copy(name)) > 0 ||
+            (!resourcesCommitted &&
+             _services.resource.director.isPreparationStale(
+                 *prepared.resources, sourceWorkingState))) {
             try {
                 prepared = prepareDestinationModule(
                     name, initialSaveRestore, sourceWorkingState);

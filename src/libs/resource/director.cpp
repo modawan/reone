@@ -21,6 +21,7 @@
 #include "reone/graphics/types.h"
 #include "reone/resource/di/services.h"
 #include "reone/resource/exception/notfound.h"
+#include "reone/resource/exception/stalepreparation.h"
 #include "reone/resource/format/gffreader.h"
 #include "reone/resource/format/lytreader.h"
 #include "reone/resource/modulediscovery.h"
@@ -151,6 +152,32 @@ std::shared_ptr<Gff> decodeModuleGff(
 
 } // namespace
 
+// The two forms a module can take in a saved state, the image first because
+// the policy ranks it first. One table serves both of its readers: the staging
+// that mounts the forms and the staleness check that compares them, so what is
+// mounted and what is compared cannot drift apart.
+struct SavedModuleForm {
+    ResType type;
+    ModuleArchiveFamily family;
+    const char *extension;
+};
+static constexpr std::array<SavedModuleForm, 2> kSavedModuleForms {{
+    {ResType::Rsv, ModuleArchiveFamily::SavedResourceImage, ".rsv"},
+    {ResType::Sav, ModuleArchiveFamily::SavedArchive, ".sav"},
+}};
+
+// The ids those forms give one module in a saved state, in the same order.
+static std::array<ResourceId, 2> savedModuleForms(const std::string &moduleRoot) {
+    return {ResourceId(moduleRoot, kSavedModuleForms[0].type),
+            ResourceId(moduleRoot, kSavedModuleForms[1].type)};
+}
+
+// The owners a module transition retires. A destination is prepared, and
+// later judged still current, as though they were already gone.
+static const std::set<ResourceOwner> kOutgoingModuleOwners {
+    ResourceOwner::ActiveModule,
+    ResourceOwner::ActiveModuleState};
+
 std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareModuleLoad(
     const std::string &name,
     std::shared_ptr<const SaveWorkingState> workingState) {
@@ -180,10 +207,51 @@ ModulePreparationInput ResourceDirector::captureModulePreparation(
     // candidate's on top. A lookup there sees globals and overrides plus the
     // candidate, never the outgoing module's generic module.ifo, and the list
     // the game reads from is not touched until the commit.
-    static const std::set<ResourceOwner> kOutgoingModuleOwners {
-        ResourceOwner::ActiveModule,
-        ResourceOwner::ActiveModuleState};
-    return ModulePreparationInput(std::move(plan), _resources.detached(kOutgoingModuleOwners));
+    return ModulePreparationInput(
+        std::move(plan),
+        _resources.detached(kOutgoingModuleOwners),
+        _resources.viewIdentity(kOutgoingModuleOwners));
+}
+
+bool ResourceDirector::sourcesChangedSince(const PreparedModuleLoad &candidate) const {
+    if (!candidate._identity ||
+        candidate._identity->view == _resources.viewIdentity(kOutgoingModuleOwners)) {
+        return false;
+    }
+    debug(LogChannel::Resources,
+          "Module '%s' was prepared with sources or replacements that have since changed",
+          candidate._moduleName);
+    return true;
+}
+
+bool ResourceDirector::isPreparationStale(
+    const PreparedModuleLoad &candidate,
+    const std::shared_ptr<const SaveWorkingState> &enteringWith) const {
+    if (!candidate._identity) {
+        return false;
+    }
+    if (sourcesChangedSince(candidate)) {
+        return true;
+    }
+    // Only the module's own saved forms reach its preparation, so a state
+    // that differs elsewhere, as it does after any module is left, changes
+    // nothing here.
+    const auto &preparedWith = candidate._identity->workingState;
+    if (preparedWith == enteringWith) {
+        return false;
+    }
+    static const SaveWorkingState kNoState;
+    const auto &before = preparedWith ? *preparedWith : kNoState;
+    const auto &now = enteringWith ? *enteringWith : kNoState;
+    for (const auto &id : savedModuleForms(candidate._moduleName)) {
+        if (!before.holdsSameEntry(now, id)) {
+            debug(LogChannel::Resources,
+                  "Module '%s' was prepared with saved state that has since changed",
+                  candidate._moduleName);
+            return true;
+        }
+    }
+    return false;
 }
 
 std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareCapturedModule(
@@ -226,6 +294,8 @@ std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareCapturedModule(
     layoutReader.load(layoutStream);
 
     candidate->_structurallyValidated = true;
+    candidate->_identity = ModulePreparationIdentity {
+        std::move(input.view), input.plan.workingState};
     return candidate;
 }
 
@@ -233,6 +303,13 @@ void ResourceDirector::commitModuleLoad(
     std::unique_ptr<PreparedModuleLoad> candidate) {
     if (!candidate) {
         throw ValidationException("Prepared module load is missing");
+    }
+    // Refused before anything is retired, so the sources mounted now stay as
+    // they are.
+    if (sourcesChangedSince(*candidate)) {
+        throw StaleModulePreparationException(
+            "Module '" + candidate->_moduleName +
+            "' was prepared against sources that have since changed");
     }
 
     // Retiring the outgoing module's sources is what retires everything
@@ -727,20 +804,10 @@ void ResourceDirector::loadGlobalResources() {
 void ResourceDirector::addStagedModuleSources(const std::string &moduleRoot,
                                               const std::shared_ptr<const SaveWorkingState> &workingState,
                                               RuntimeModuleSourceIndex &index) {
-    struct Probe {
-        ResType type;
-        ModuleArchiveFamily family;
-        const char *extension;
-    };
-    static const std::array<Probe, 2> kProbes {{
-        {ResType::Rsv, ModuleArchiveFamily::SavedResourceImage, ".rsv"},
-        {ResType::Sav, ModuleArchiveFamily::SavedArchive, ".sav"},
-    }};
-
     if (!workingState) {
         return;
     }
-    for (const auto &probe : kProbes) {
+    for (const auto &probe : kSavedModuleForms) {
         auto id = ResourceId(moduleRoot, probe.type);
         if (!workingState->contains(id)) {
             continue;

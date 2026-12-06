@@ -141,6 +141,14 @@ public:
      * module being left stays mounted here.
      */
     virtual std::unique_ptr<IResources> detached(const std::set<ResourceOwner> &excludedOwners) const = 0;
+
+    /**
+     * What lookups through this list rest on when the excluded owners'
+     * sources are passed over. Something prepared from a detached list is
+     * still good for this one while this stays what it was when the list was
+     * detached.
+     */
+    virtual ResourceViewIdentity viewIdentity(const std::set<ResourceOwner> &excludedOwners) const = 0;
 };
 
 class Resources : public IResources, boost::noncopyable {
@@ -194,6 +202,9 @@ public:
     std::optional<ResourceSourceRef> locate(const ResourceId &id) const override;
     std::vector<ResourceSourceRef> explain(const ResourceId &id) const override;
     std::uint64_t generation() const override { return _containers.generation(); }
+    ResourceViewIdentity viewIdentity(const std::set<ResourceOwner> &excludedOwners) const override {
+        return ResourceViewIdentity {_containers.catalogue(), _containers.mounts(excludedOwners), 0};
+    }
 
     const ResourceContainerList &containers() const { return _containers; }
 

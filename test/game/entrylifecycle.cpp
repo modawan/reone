@@ -711,6 +711,38 @@ TEST_P(EntryLifecycleFixture, transition_during_a_conversation_releases_its_part
     EXPECT_FALSE(game->globalFade().dialogPending());
 }
 
+TEST_P(EntryLifecycleFixture, destination_whose_preparation_went_stale_is_prepared_again_before_entry) {
+    serveModule(/*savedModuleSnapshot=*/false);
+    ASSERT_TRUE(game->loadModule("module_b"));
+
+    // The engine is shared by the whole binary, so what is taught here holds
+    // nothing of this test once it is over.
+    auto &director = engine.resourceModule().director();
+    auto preparations = std::make_shared<int>(0);
+    EXPECT_CALL(director, prepareModuleLoad(testing::AnyOf("module_c", "module_d"), _))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([preparations, ifo = moduleIfo, are = areaAre, git = areaGit](
+                                   const std::string &name,
+                                   std::shared_ptr<const SaveWorkingState>) {
+            ++*preparations;
+            return PreparedModuleLoadTestFactory::validated(name, ifo, are, git);
+        }));
+
+    ASSERT_TRUE(game->loadModule("module_c"));
+    EXPECT_EQ(1, *preparations);
+
+    // Stale once, and not stale to whoever asks after that.
+    *preparations = 0;
+    EXPECT_CALL(director, isPreparationStale(_, _))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(false));
+    EXPECT_CALL(director, isPreparationStale(_, _))
+        .WillOnce(Return(true))
+        .RetiresOnSaturation();
+    ASSERT_TRUE(game->loadModule("module_d"));
+    EXPECT_EQ(2, *preparations);
+}
+
 TEST_P(EntryLifecycleFixture, rejected_destination_preserves_source_fade_and_admission) {
     serveModule(/*savedModuleSnapshot=*/false);
     ASSERT_TRUE(game->loadModule("module_b"));
