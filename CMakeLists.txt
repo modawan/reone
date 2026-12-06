@@ -128,6 +128,23 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-Xclang -fno-pch-timestamp>")
 endif()
 
+# Clang and MSVC refuse a precompiled header that another version of them made,
+# GCC skips it and compiles without, and nothing tells the build that the
+# headers depend on the compiler. So pch.h includes a header holding the
+# compiler's version, which every build rewrites when the version has changed,
+# rebuilding the precompiled headers. Configure writes it first, so it exists
+# before any build.
+set(COMPILER_VERSION_HEADER ${CMAKE_BINARY_DIR}/generated/compilerversion.h)
+set(COMPILER_VERSION_COMMAND
+    ${CMAKE_COMMAND}
+    -DCOMPILER=${CMAKE_CXX_COMPILER}
+    -DCOMPILER_ID=${CMAKE_CXX_COMPILER_ID}
+    -DOUTPUT=${COMPILER_VERSION_HEADER}
+    -P ${CMAKE_SOURCE_DIR}/cmake/CompilerVersion.cmake)
+execute_process(COMMAND ${COMPILER_VERSION_COMMAND})
+add_custom_target(compiler_version COMMAND ${COMPILER_VERSION_COMMAND} BYPRODUCTS ${COMPILER_VERSION_HEADER} VERBATIM)
+include_directories(${CMAKE_BINARY_DIR}/generated)
+
 # END Compile options
 
 # Libraries
@@ -180,6 +197,23 @@ if(BUILD_TESTS)
     enable_testing()
     add_subdirectory(test) # tests executable
 endif()
+
+# Ninja runs the version check because a precompiled header includes its output.
+# Make and Visual Studio have to be told, so every compiled target waits for it.
+function(depend_on_compiler_version directory)
+    get_property(targets DIRECTORY ${directory} PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target IN LISTS targets)
+        get_property(type TARGET ${target} PROPERTY TYPE)
+        if(type MATCHES "^(EXECUTABLE|STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY)$")
+            add_dependencies(${target} compiler_version)
+        endif()
+    endforeach()
+    get_property(subdirectories DIRECTORY ${directory} PROPERTY SUBDIRECTORIES)
+    foreach(subdirectory IN LISTS subdirectories)
+        depend_on_compiler_version(${subdirectory})
+    endforeach()
+endfunction()
+depend_on_compiler_version(${CMAKE_SOURCE_DIR})
 
 # END Applications
 
