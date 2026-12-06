@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <unordered_map>
+
 #include "reone/scene/node/model.h"
 
 #include "../../gui.h"
@@ -55,6 +57,12 @@ public:
      * the list starts here.
      */
     void updatePortraits();
+
+    /**
+     * Drops the portrait view's scene, as character creation ends; the next
+     * opening of the list builds it again.
+     */
+    void releaseHeadView();
 
     /**
      * Now and then the character fidgets: every one to four seconds, from
@@ -105,6 +113,9 @@ private:
     int _currentPortrait {0};
     /** The character the portrait view shows pausing and fidgeting. */
     IdleCycle _characterIdle {portraitIdle()};
+    /** The creatures the portrait view has shown since the list opened, by appearance. */
+    std::unordered_map<int, std::shared_ptr<Creature>> _headCreatures;
+    std::shared_ptr<Creature> _headCreature;
 
     void onGUILoaded() override;
 
@@ -140,8 +151,16 @@ private:
      */
     bool resetCurrentPortrait();
     void loadCurrentPortrait();
-    /** Shows the current portrait's creature in the portrait view. */
-    void loadHeadModel();
+    /**
+     * Builds the portrait view, as the list opens, and shows the current
+     * portrait's creature in it.
+     */
+    void buildHeadView();
+    /**
+     * Shows the current portrait's creature in the portrait view, in place
+     * of the one shown, with the camera at its camera hook height.
+     */
+    void showHeadCreature();
     /**
      * How the portrait view's character idles: it pauses in pause1, and
      * every one to four seconds, in hundredths, fidgets: pause2 or listen.

@@ -57,12 +57,24 @@ public:
      * its render targets again.
      */
     virtual void renew(std::string name) = 0;
+    /**
+     * Drops one scene, with its render pipeline unless another scene renders
+     * through it; a scene of that name is made again by reserve, reset or
+     * renew.
+     */
+    virtual void remove(const std::string &name) = 0;
 
     virtual ISceneGraph &get(const std::string &name) = 0;
 
     virtual std::set<std::string> sceneNames() const = 0;
 };
 
+/**
+ * The scenes by name. A scene renders through the pipeline every scene of
+ * its renderer and size shares, unless it is given one of its own
+ * (keepOwnRenderPipeline): scenes render one after another, and each output
+ * is drawn before the next scene renders.
+ */
 class SceneGraphs : public ISceneGraphs, boost::noncopyable {
 public:
     SceneGraphs(
@@ -81,8 +93,15 @@ public:
     void reserve(std::string name) override;
     void reset(std::string name) override;
     void renew(std::string name) override;
+    void remove(const std::string &name) override;
 
     ISceneGraph &get(const std::string &name) override;
+
+    /**
+     * Makes scene \p name render through a pipeline of its own, kept from one
+     * frame to the next for what it carries over, such as the speed blur.
+     */
+    void keepOwnRenderPipeline(std::string name) { _ownRenderPipelines.insert(std::move(name)); }
 
     std::set<std::string> sceneNames() const override {
         auto names = std::set<std::string>();
@@ -100,6 +119,12 @@ private:
     resource::ResourceServices &_resourceSvc;
 
     std::unordered_map<std::string, std::shared_ptr<SceneGraph>> _scenes;
+    std::set<std::string> _ownRenderPipelines;
+    /** The pipelines the scenes share, by renderer and size, while a scene renders through one. */
+    std::map<std::tuple<RendererType, int, int>, std::weak_ptr<IRenderPipeline>> _sharedRenderPipelines;
+
+    std::shared_ptr<IRenderPipeline> sharedRenderPipeline(RendererType type, glm::ivec2 size);
+    void dropFramebufferBindings();
 };
 
 } // namespace scene

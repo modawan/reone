@@ -121,7 +121,7 @@ void PortraitSelection::stepPortrait(int step) {
     playEnterSound();
     _currentPortrait = ((_currentPortrait + step) % count + count) % count;
     loadCurrentPortrait();
-    loadHeadModel();
+    showHeadCreature();
 }
 
 void PortraitSelection::setButtonColors(Control &control) {
@@ -137,31 +137,65 @@ void PortraitSelection::setButtonColors(Control &control) {
     control.setHilight(std::move(hilight));
 }
 
-void PortraitSelection::loadHeadModel() {
+void PortraitSelection::buildHeadView() {
     // The portrait view shows the character on its own at the scene's
     // origin, pausing, beside the view's light model, which loops its
     // default animation. The camera hangs from the light's hook for the
-    // gender, raised along the hook's own up axis by the character's camera
-    // hook height. Without the light model the view is not set up.
+    // gender. Without the light model the view is not set up.
     auto light = _services.resource.models.get(kPortraitLightModel);
     if (!light) {
         return;
     }
     _characterIdle.stop();
+    _headCreatures.clear();
+    _headCreature.reset();
     auto &sceneGraph = newViewGraph(kScenePortraitSelect);
-    auto creature = newPreviewCreature(_game, sceneGraph, getAppearanceFromCurrentPortrait(),
-                                       _charGen.character().attributes.getEffectiveClass());
     showLightView(
         *_controls.LBL_HEAD, sceneGraph, light,
         [](ModelSceneNode &model) {
             model.playAnimation(kPortraitLightAnimation, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
         },
         _charGen.character().gender == Gender::Male ? kMaleCameraHook : kFemaleCameraHook,
-        glm::translate(glm::vec3 {0.0f, creature->cameraHookHeight(), 0.0f}), glm::vec3 {0.0f});
+        glm::mat4 {1.0f}, glm::vec3 {0.0f});
+    showHeadCreature();
+}
+
+void PortraitSelection::showHeadCreature() {
+    if (_controls.LBL_HEAD->sceneName().empty()) {
+        return;
+    }
+    auto &sceneGraph = _services.scene.graphs.get(kScenePortraitSelect);
+    if (_headCreature) {
+        if (auto shownModel = std::static_pointer_cast<ModelSceneNode>(_headCreature->sceneNode())) {
+            sceneGraph.removeRoot(*shownModel);
+        }
+    }
+    // A body is built the first time the list shows it, and kept while the
+    // list is open.
+    const int appearance = getAppearanceFromCurrentPortrait();
+    auto &creature = _headCreatures[appearance];
+    if (!creature) {
+        creature = newPreviewCreature(_game, sceneGraph, appearance, _charGen.character().attributes.getEffectiveClass());
+    }
+    _headCreature = creature;
+    // The camera rises along the hook's own up axis by the character's camera
+    // hook height.
+    if (auto camera = sceneGraph.camera(); camera && camera->get().parent()) {
+        camera->get().setLocalTransform(glm::translate(glm::vec3 {0.0f, creature->cameraHookHeight(), 0.0f}));
+    }
     if (auto creatureModel = std::static_pointer_cast<ModelSceneNode>(creature->sceneNode())) {
         _characterIdle.start(creatureModel);
         sceneGraph.addRoot(std::move(creatureModel));
+    } else {
+        _characterIdle.stop();
     }
+}
+
+void PortraitSelection::releaseHeadView() {
+    _characterIdle.stop();
+    _headCreatures.clear();
+    _headCreature.reset();
+    releaseView(*_controls.LBL_HEAD, kScenePortraitSelect);
 }
 
 // The character fidgets again after one second and up to 2.99 seconds more,
@@ -208,7 +242,7 @@ void PortraitSelection::updatePortraits() {
     if (!resetCurrentPortrait()) {
         _currentPortrait = 0;
         loadCurrentPortrait();
-        loadHeadModel();
+        buildHeadView();
     }
 }
 
@@ -223,7 +257,7 @@ bool PortraitSelection::resetCurrentPortrait() {
     }
     _currentPortrait = static_cast<int>(std::distance(_portraitRows.begin(), maybeRow));
     loadCurrentPortrait();
-    loadHeadModel();
+    buildHeadView();
     return true;
 }
 

@@ -153,6 +153,12 @@ protected:
     scene::ISceneGraph &newViewGraph(const std::string &name) const;
 
     /**
+     * Drops scene \p sceneName, which the 3D view \p view was built in, and
+     * leaves the view showing no scene.
+     */
+    void releaseView(gui::Control &view, const std::string &sceneName) const;
+
+    /**
      * Fits the camera of the 3D view \p view to the view's extent as it is
      * now, seeing as the GUI views do (gui::kGUIViewAngle, between
      * gui::kGUIViewClipNear and gui::kGUIViewClipFar). A view that shows no
