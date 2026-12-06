@@ -100,6 +100,9 @@ void Door::deserialize(
     }
     if (utd) {
         deserializeAll(*utd, SerializedIdentityContext::templateResource(templateRes));
+        // A door made from its template holds no more vitality than its
+        // maximum, whatever current vitality the template records.
+        _currentHitPoints = std::min(_currentHitPoints, _hitPoints);
         std::vector<std::string> entryFields {kEntryFields};
         if (_game.isTSL()) {
             entryFields.insert(entryFields.end(), kEntryFieldsTSL.begin(), kEntryFieldsTSL.end());
