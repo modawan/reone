@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -43,6 +44,18 @@ namespace game {
 
 class CreatureAttributes;
 class CreatureClass;
+
+/**
+ * A row of a power chart. The first slot holds a power that starts a menu
+ * slot; the second and third hold the powers of the same group and menu
+ * slot at priority 1 and 2. A slot without such a power stays empty, and the
+ * others keep their column.
+ */
+struct PowerChartRow {
+    std::array<std::optional<SpellType>, 3> slots;
+    /** TSL: a power the character lacks, shown alone as a secret. */
+    bool secret {false};
+};
 
 enum class SpellAvailability {
     Hidden,
@@ -93,14 +106,37 @@ public:
     virtual std::optional<std::reference_wrapper<const RangeRow>> findRange(int row) const = 0;
     /**
      * The powers a menu offers from \p candidates, one per slot in slot
-     * order: of those \p offered admits, the highest priority of each slot,
-     * the earlier candidate on equal priority. With \p mergeTiers a slot-21
-     * power takes the place of a slot-20 entry and a slot-17 power that of a
-     * slot-16 entry.
+     * order: of those \p offered admits, each menu place in the menu's group
+     * (hostile 1, friendly 3) puts the power at the place's slot, and each
+     * slot keeps the highest priority, the earlier place on equal priority.
+     * A power can so take more than one slot. With \p mergeTiers a slot-21
+     * power takes the place of a slot-20 entry and a slot-17 power that of
+     * a slot-16 entry.
      */
     std::vector<std::shared_ptr<Spell>> getActionSpells(
         const std::vector<SpellType> &candidates, bool hostileMenu,
         const std::function<bool(const Spell &)> &offered, bool mergeTiers) const;
+    /**
+     * The rows of the level-up power chart of a character whose newest class
+     * is \p clazz: the friendly powers first, then the passive, then the
+     * hostile, each in menu slot order, by the first menu place of each
+     * power. A row starts with each priority-0 power that has a name, on TSL
+     * only one the class has a level for; its other slots take the powers of
+     * the same group and slot at priority 1 and 2, whatever their level. The
+     * chart takes the Force powers of user type 1 and 5, on TSL also the
+     * forms of user type 6; powers without a menu slot are never charted.
+     */
+    virtual std::vector<PowerChartRow> getPowerChart(const CreatureClass &clazz) const = 0;
+    /**
+     * The rows of the abilities screen's power chart, in the same order: the
+     * roots and followers known(power) passes. With secretPowers, a root it
+     * refuses that isSecretPower holds is a secret row of its own.
+     */
+    virtual std::vector<PowerChartRow> getKnownPowerChart(
+        const std::function<bool(const Spell &power)> &known,
+        bool secretPowers) const = 0;
+    /** TSL: the powers a player-made character is shown as secrets while it lacks them. */
+    static bool isSecretPower(SpellType type);
     /**
      * Whether a level-up can choose the power, the number of picks aside: a
      * named Force power (user type 1 or 5) the level-up screen offers, with a
@@ -121,16 +157,11 @@ public:
     /**
      * The entries of the powers screens: every spell, those the level-up
      * screen offers to \p clazz visible.
-     *
-     * @param ownedForms true to show also the forms a TSL character owns, as
-     *        known, as the abilities screen does; the level-up screen leaves
-     *        them out, having no level for any class
      */
     virtual std::vector<SpellDisplayEntry> getLevelUpDisplayEntries(
         const CreatureAttributes &attributes,
         const CreatureClass &clazz,
-        const std::set<SpellType> &chosen,
-        bool ownedForms = false) const = 0;
+        const std::set<SpellType> &chosen) const = 0;
     /**
      * The powers an automatic level-up chooses, at most \p count of them, as
      * recommended for the character's side (recommendPowers), the lowest row
@@ -206,14 +237,19 @@ public:
     /**
      * Loads every spells.2da row.
      *
-     * @param gameId the title, which decides the CastAnim codes it knows and
-     *        whether powers are granted at a level
+     * @param gameId the title, which decides the CastAnim codes it knows,
+     *        whether powers are granted at a level and the power chart's
+     *        rules
      */
     void init(resource::GameID gameId);
 
     std::shared_ptr<Spell> get(SpellType type) const override;
     const RangeRow &range(int row) const override;
     std::optional<std::reference_wrapper<const RangeRow>> findRange(int row) const override;
+    std::vector<PowerChartRow> getPowerChart(const CreatureClass &clazz) const override;
+    std::vector<PowerChartRow> getKnownPowerChart(
+        const std::function<bool(const Spell &power)> &known,
+        bool secretPowers) const override;
     bool isLevelUpCandidate(
         SpellType type,
         const CreatureAttributes &attributes,
@@ -226,8 +262,7 @@ public:
     std::vector<SpellDisplayEntry> getLevelUpDisplayEntries(
         const CreatureAttributes &attributes,
         const CreatureClass &clazz,
-        const std::set<SpellType> &chosen,
-        bool ownedForms = false) const override;
+        const std::set<SpellType> &chosen) const override;
     std::vector<SpellType> getAutoLevelUpPowers(
         const CreatureAttributes &attributes,
         const CreatureClass &clazz,
@@ -239,12 +274,21 @@ public:
     std::vector<SpellType> addGrantedPowers(CreatureAttributes &attributes) const override;
 
 private:
-    /** The spells.2da rows, by spell. */
+    /** The spells.2da rows, by spell: one per row of the table. */
     std::unordered_map<SpellType, std::shared_ptr<Spell>> _spells;
     /** The ranges.2da rows, by row. */
     std::vector<RangeRow> _ranges;
-    /** Whether the table is TSL's, which grants powers at a level. */
+    /** Whether the table is TSL's, whose power chart rules KotOR does not have. */
     bool _tsl {false};
+
+    /**
+     * The chart rows: a root shown by rootShown and the followers shown by
+     * followerShown; a refused root secretRoot holds is a secret row.
+     */
+    std::vector<PowerChartRow> chartRows(
+        const std::function<bool(const Spell &root)> &rootShown,
+        const std::function<bool(const Spell &follower)> &followerShown,
+        const std::function<bool(const Spell &root)> &secretRoot) const;
 
     // Services
 

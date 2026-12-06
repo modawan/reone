@@ -773,6 +773,13 @@ public:
      * partyModifiers counts the party terms.
      */
     int adjustedSpellForcePointCost(const Spell &spell, bool partyModifiers) const;
+    /**
+     * The Force point cost the abilities screen shows for \p spell: in TSL
+     * what a cast costs a party member; in KotOR the base cost times the
+     * alignment's multiplier, rounded to the nearest point, which can be a
+     * point more than a cast is charged.
+     */
+    int shownSpellForcePointCost(const Spell &spell) const;
     /** What the Force point cost of \p spell is worked out from; \p partyModifiers counts the party terms. */
     ForcePointCostTerms spellForcePointCostTerms(const Spell &spell, bool partyModifiers) const;
     /** Whether the power menu offers \p spell as ready against \p target, or why not. */

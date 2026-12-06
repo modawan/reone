@@ -289,6 +289,10 @@ int CreatureClass::getFeatListValue(FeatType feat) const {
     return maybeFeatListValue != _featListValues.end() ? maybeFeatListValue->second : kOffListFeatListValue;
 }
 
+bool CreatureClass::isInFeatTable(FeatType feat) const {
+    return getFeatListValue(feat) != kOffListFeatListValue;
+}
+
 std::optional<int> CreatureClass::getSkillRecommendation(SkillType skill) const {
     return findRecommendation(_skillRecommendations, skill);
 }

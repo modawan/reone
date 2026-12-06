@@ -89,7 +89,6 @@ private:
         std::shared_ptr<gui::Label> LBL_BONUS_STR;
         std::shared_ptr<gui::Label> LBL_BONUS_WIS;
         std::shared_ptr<gui::Label> LBL_MODIFIER;
-        std::shared_ptr<gui::Label> LBL_PORTRAIT;
         std::shared_ptr<gui::ListBox> LB_DESC;
         std::shared_ptr<gui::Label> MAIN_TITLE_LBL;
         std::shared_ptr<gui::Label> REMAINING_SELECTIONS_LBL;
@@ -167,7 +166,6 @@ private:
         _controls.LBL_BONUS_STR = findControl<gui::Label>("LBL_BONUS_STR");
         _controls.LBL_BONUS_WIS = findControl<gui::Label>("LBL_BONUS_WIS");
         _controls.LBL_MODIFIER = findControl<gui::Label>("LBL_MODIFIER");
-        _controls.LBL_PORTRAIT = findControl<gui::Label>("LBL_PORTRAIT");
         _controls.LB_DESC = findControl<gui::ListBox>("LB_DESC");
         _controls.MAIN_TITLE_LBL = findControl<gui::Label>("MAIN_TITLE_LBL");
         _controls.REMAINING_SELECTIONS_LBL = findControl<gui::Label>("REMAINING_SELECTIONS_LBL");

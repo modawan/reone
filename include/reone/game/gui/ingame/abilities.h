@@ -107,13 +107,24 @@ private:
 
     std::unordered_map<SkillType, SkillInfo> _skills;
     View _view {View::Skills};
+    /**
+     * Each view's place, kept across the views until the character changes:
+     * the skill list's row, and the focused feat's and power's tags; -1 and
+     * empty for the first.
+     */
+    int _skillRow {-1};
+    std::string _featFocus;
+    std::string _powerFocus;
 
     void onGUILoaded() override;
+    void onEntered(const std::string &control) override;
 
     void setView(View view);
     void showSkillsView();
     void showFeatsView(const Creature &character);
     void showPowersView(const Creature &character);
+    /** Focuses the chart's entry tagged \p last, or with none, the one tagged \p topLeft. */
+    void focusChart(const std::string &last, const std::string &topLeft);
     void showSkill(SkillType skill);
     void showFeat(FeatType feat);
     void showPower(SpellType power);

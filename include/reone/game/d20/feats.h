@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <set>
@@ -51,6 +52,13 @@ struct FeatDisplayEntry {
     int tier {0};
     int visualIndex {0};
 };
+
+/**
+ * A row of the feat chart: a feat without prerequisites, then a feat that
+ * follows it with no second prerequisite and one that follows it with a
+ * second prerequisite. An empty column holds FeatType::Invalid.
+ */
+using FeatChartRow = std::array<FeatType, 3>;
 
 /** A character choosing feats, on the feats screen or by recommendation. */
 struct FeatChoice {
@@ -117,6 +125,42 @@ public:
     virtual std::vector<FeatDisplayEntry> getLevelUpDisplayEntries(const CreatureAttributes &attributes, const CreatureClass &clazz) const = 0;
 
     /**
+     * The rows of the feat chart, ordered by their first feat.
+     *
+     * A feat without prerequisites starts a row when the character owns it or
+     * it is in the class's table (every list value but 4), and also it is a
+     * granted feat the character owns, a normal pick of the class (a bonus
+     * pick on the bonus feats screen), or, for one of TSL's companions,
+     * marked in that companion's column. Its followers are the feats whose
+     * first prerequisite it is that the character owns or that are in the
+     * class's table, or, in a row a companion's column starts, all of them. A
+     * feat named by string 0 is never shown, nor in TSL are Complex Unarmed
+     * Animations and Mine Immunity; TSL's Bao-Dur and Kreia never see the
+     * feats their columns mark as never granted.
+     * KotOR has none of the companion rules.
+     *
+     * @param clazz the class the character gains its new level in
+     * @param tag the character's tag, for TSL's companion rules
+     * @param bonus true on the bonus feats screen
+     */
+    virtual std::vector<FeatChartRow> getFeatChart(
+        const CreatureAttributes &attributes,
+        const CreatureClass &clazz,
+        const std::string &tag,
+        bool bonus) const = 0;
+
+    /**
+     * The rows of the abilities screen's feat chart, in the same order: each
+     * owned feat without a prerequisite, then the owned feats that follow it,
+     * in the second column with no second prerequisite and the third with one.
+     * A feat the character's effects give it counts as owned. TSL's chart
+     * leaves out the feats no character chooses.
+     *
+     * @param effectFeats the feats the character's effects give it
+     */
+    virtual std::vector<FeatChartRow> getOwnedFeatChart(const CreatureAttributes &attributes, const std::set<FeatType> &effectFeats) const = 0;
+
+    /**
      * Adds the feats a character is granted with its newest level, which is
      * in the last of its classes. A character at its first level with no
      * experience is granted the race's first-level feats as well, when a
@@ -163,9 +207,22 @@ public:
     std::vector<FeatType> getChoosableFeats(const FeatChoice &choice) const override;
     bool hasPrerequisites(FeatType type, const CreatureAttributes &attributes, const std::set<FeatType> &effectFeats, const std::set<FeatType> &chosen) const override;
     std::vector<FeatDisplayEntry> getLevelUpDisplayEntries(const CreatureAttributes &attributes, const CreatureClass &clazz) const override;
+    std::vector<FeatChartRow> getFeatChart(
+        const CreatureAttributes &attributes,
+        const CreatureClass &clazz,
+        const std::string &tag,
+        bool bonus) const override;
+    std::vector<FeatChartRow> getOwnedFeatChart(const CreatureAttributes &attributes, const std::set<FeatType> &effectFeats) const override;
     std::vector<FeatType> addGrantedFeats(CreatureAttributes &attributes, std::optional<RacialType> race, int experience, const std::string &tag, bool newCharacter) const override;
 
 private:
+    /**
+     * The feats a chart walks, in feat order: without prerequisites, then
+     * with one, then with two. A feat named by string 0 is left out, and in
+     * TSL so are the feats no character chooses.
+     */
+    std::vector<FeatType> chartOrder() const;
+
     std::unordered_map<FeatType, std::shared_ptr<Feat>> _feats;
     /** The feats in feat order. */
     std::vector<FeatType> _featOrder;

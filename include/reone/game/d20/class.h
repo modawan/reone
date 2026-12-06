@@ -124,6 +124,12 @@ public:
     /** @return the feat's list value; the off-list value, 4, for a feat without a row */
     int getFeatListValue(FeatType feat) const;
 
+    /**
+     * @return whether the feat is in the class's feat table: on any of its
+     *         lists but the off-list value
+     */
+    bool isInFeatTable(FeatType feat) const;
+
     /** @return whether a character of the class can take the feat as one of its normal feats */
     bool isNormalFeat(FeatType feat) const {
         int listValue = getFeatListValue(feat);

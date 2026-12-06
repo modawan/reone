@@ -12814,6 +12814,14 @@ int Creature::adjustedSpellForcePointCost(const Spell &spell, bool partyModifier
     return adjustedForcePointCost(spellForcePointCostTerms(spell, partyModifiers));
 }
 
+int Creature::shownSpellForcePointCost(const Spell &spell) const {
+    const ForcePointCostTerms terms {spellForcePointCostTerms(spell, true)};
+    if (_game.isTSL()) {
+        return adjustedForcePointCost(terms);
+    }
+    return static_cast<int>(static_cast<float>(terms.base) * terms.alignmentMultiplier + 0.5f);
+}
+
 PowerMenuStatus Creature::powerMenuStatus(const Spell &spell, std::optional<std::reference_wrapper<const Object>> target) const {
     // The power menu only reports a power's status; it neither admits nor
     // pays for a cast. Menus count the party cost modifiers for every subject.
