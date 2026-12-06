@@ -70,6 +70,8 @@ public:
     virtual bool isOverlay(const std::string &) const = 0;
     /** The row loops. */
     virtual bool isLoopingById(uint32_t) const = 0;
+    /** The named row loops; a name with no row does not. */
+    virtual bool isLoopingByName(const std::string &) const = 0;
     /** The row plays once and then gives way to the loop. */
     virtual bool isFireForgetById(uint32_t) const = 0;
     /** The named row is a parry. */
@@ -99,6 +101,7 @@ public:
     int getMeleeImpactTime(const std::string &attackAnim, size_t attackIndex) const override;
     bool isOverlay(const std::string &name) const override;
     bool isLoopingById(uint32_t id) const override;
+    bool isLoopingByName(const std::string &name) const override;
     bool isFireForgetById(uint32_t id) const override;
     bool isParry(const std::string &name) const override;
     bool hidesEquippedItems(const std::string &name) const override;

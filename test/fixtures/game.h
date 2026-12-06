@@ -300,6 +300,7 @@ public:
     MOCK_METHOD(int, getMeleeImpactTime, (const std::string &attackAnim, size_t attackIndex), (const override));
     MOCK_METHOD(bool, isOverlay, (const std::string &), (const override));
     MOCK_METHOD(bool, isLoopingById, (uint32_t), (const override));
+    MOCK_METHOD(bool, isLoopingByName, (const std::string &), (const override));
     MOCK_METHOD(bool, isFireForgetById, (uint32_t), (const override));
     MOCK_METHOD(bool, isParry, (const std::string &), (const override));
     MOCK_METHOD(bool, hidesEquippedItems, (const std::string &), (const override));

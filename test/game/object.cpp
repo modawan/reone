@@ -7756,3 +7756,114 @@ TEST(StopMovement, should_halt_the_player_with_a_module) {
 
     EXPECT_FALSE(player.isMovementRequested());
 }
+
+// A queued one-shot starts while the pause or ready pose shows, by the pose's
+// row of the animations table, even for a model that has no clip for the pose.
+namespace {
+
+struct QueuedOneShotFixture {
+    TestEngine engine;
+    bool initialised {(engine.init(), true)};
+    StubConsole console;
+    Game game;
+    graphics::GraphicsOptions graphicsOptions;
+    std::unique_ptr<scene::SceneGraph> graph;
+    std::shared_ptr<scene::ModelSceneNode> node;
+    TestCreature creature;
+
+    static std::shared_ptr<graphics::Model> makeModelWithClips(const std::vector<std::string> &names) {
+        auto modelRoot = std::make_shared<graphics::ModelNode>(
+            0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        std::vector<std::shared_ptr<graphics::Animation>> animations;
+        for (const auto &name : names) {
+            animations.push_back(makeAnimation(name));
+        }
+        return std::make_shared<graphics::Model>("creature", 0, modelRoot, std::move(animations), "", 1.0f);
+    }
+
+    explicit QueuedOneShotFixture(const std::vector<std::string> &clips) :
+        game(GameID::KotOR, "", engine.options(), engine.services(), console),
+        creature(1, "test", game, engine.services()) {
+        auto &animations = static_cast<MockAnimations &>(engine.services().game.animations);
+        ON_CALL(animations, isLoopingByName(_)).WillByDefault(Return(false));
+        ON_CALL(animations, isLoopingByName("cpause1")).WillByDefault(Return(true));
+        ON_CALL(animations, isLoopingByName("creadyr")).WillByDefault(Return(true));
+        graph = std::make_unique<scene::SceneGraph>(
+            "test",
+            engine.sceneModule().renderPipelineFactory(),
+            graphicsOptions,
+            engine.services().graphics,
+            engine.services().audio,
+            engine.services().resource);
+        node = graph->newModel(makeModelWithClips(clips), scene::ModelUsage::Creature);
+        creature.setSceneNode(node);
+        creature.resumeStateDrivenAnimation();
+    }
+
+    // Runs frames of 100 ms and notes each clip the creature starts.
+    std::vector<std::string> run(int frames) {
+        std::vector<std::string> started;
+        for (int i = 0; i < frames; ++i) {
+            creature.animateFireAndForget(0.1f);
+            node->update(0.1f);
+            const std::string active = node->activeAnimationName();
+            if (!active.empty() && (started.empty() || started.back() != active) &&
+                (active.rfind("swing", 0) == 0 || active == "missing")) {
+                started.push_back(active);
+            }
+        }
+        return started;
+    }
+};
+
+} // namespace
+
+TEST(Creature, should_start_every_queued_swing_of_a_model_without_a_ready_clip) {
+    QueuedOneShotFixture fixture({"swing1", "swing2", "swing3"});
+    ASSERT_FALSE(fixture.node->baseAnimationChannel());
+    for (const char *clip : {"swing1", "swing2", "swing3"}) {
+        fixture.creature.addFireForgetAnimation(clip, 1500, 1.0f, false);
+    }
+
+    // 1500 ms apiece, so three starts within 5 seconds.
+    EXPECT_THAT(fixture.run(50), ElementsAre("swing1", "swing2", "swing3"));
+}
+
+TEST(Creature, should_loop_by_the_pause_row_whatever_clip_the_model_has) {
+    QueuedOneShotFixture fixture({"swing1"});
+    ASSERT_FALSE(fixture.node->baseAnimationChannel());
+
+    EXPECT_TRUE(fixture.creature.currentClipLoops());
+
+    fixture.creature.setMovementType(Creature::MovementType::Run);
+    EXPECT_FALSE(fixture.creature.currentClipLoops());
+    fixture.creature.setMovementType(Creature::MovementType::None);
+
+    fixture.creature.addFireForgetAnimation("swing1", 1500, 1.0f, false);
+    fixture.creature.animateFireAndForget(0.1f);
+    ASSERT_TRUE(fixture.creature.isPlayingOneShotAnimation());
+    EXPECT_FALSE(fixture.creature.currentClipLoops());
+}
+
+TEST(Creature, should_not_loop_when_the_pause_row_does_not_loop) {
+    QueuedOneShotFixture fixture({"swing1"});
+    auto &animations = static_cast<MockAnimations &>(fixture.engine.services().game.animations);
+    ON_CALL(animations, isLoopingByName("cpause1")).WillByDefault(Return(false));
+
+    EXPECT_FALSE(fixture.creature.currentClipLoops());
+}
+
+TEST(Creature, should_run_a_queued_clip_the_model_lacks_for_the_shortest_time) {
+    QueuedOneShotFixture fixture({"swing1"});
+    fixture.creature.addFireForgetAnimation("missing", 0, 1.0f, false);
+    fixture.creature.addFireForgetAnimation("swing1", 1500, 1.0f, false);
+
+    fixture.creature.animateFireAndForget(0.0f);
+    ASSERT_TRUE(fixture.creature.isPlayingOneShotAnimation());
+    EXPECT_FALSE(fixture.creature.currentClipLoops());
+
+    // 50 ms later, plus a frame, the clip is over and the next swing starts.
+    fixture.creature.animateFireAndForget(0.06f);
+    fixture.node->update(0.0f);
+    EXPECT_EQ("swing1", fixture.node->activeAnimationName());
+}

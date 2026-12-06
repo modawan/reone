@@ -3864,11 +3864,28 @@ bool Creature::currentClipLoops() const {
     }
     auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
     const auto base = model->baseAnimationChannel();
+    if (base && liesDead() && boost::iequals(base->get().anim->name(), getDeadAnimation())) {
+        return true;
+    }
+    // The pause and ready poses loop by their rows of the animations table,
+    // whether or not the model has the clip: a droid or turret without a
+    // ready clip still stands in its pose between swings.
+    const int shown = _animationSource.id;
+    if (shown == kPauseAnimationId || shown == kInjuredPauseAnimationId) {
+        return _services.game.animations.isLoopingByName(getPauseAnimation(shown == kInjuredPauseAnimationId));
+    }
+    if (shown == kReadyAnimationId) {
+        return _services.game.animations.isLoopingByName(getReadyAnimation());
+    }
+    // The looping cut clips loop without a row of the table.
+    if ((shown >= 1400 && shown <= 1527) || (shown >= 1600 && shown <= 1727)) {
+        return true;
+    }
+    if (shown >= 0 && !_services.game.animations.getNameById(static_cast<uint32_t>(shown)).empty()) {
+        return _services.game.animations.isLoopingById(static_cast<uint32_t>(shown));
+    }
     if (!base) {
         return false;
-    }
-    if (liesDead() && boost::iequals(base->get().anim->name(), getDeadAnimation())) {
-        return true;
     }
     return (base->get().properties.flags & AnimationFlags::loop) != 0;
 }

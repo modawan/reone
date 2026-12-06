@@ -262,6 +262,11 @@ bool Animations::isLoopingById(uint32_t id) const {
     return id < _anims.size() && _anims[id].looping;
 }
 
+bool Animations::isLoopingByName(const std::string &name) const {
+    const auto anim = findByName(name);
+    return anim && anim->get().looping;
+}
+
 bool Animations::isFireForgetById(uint32_t id) const {
     return id < _anims.size() && _anims[id].fireForget;
 }
