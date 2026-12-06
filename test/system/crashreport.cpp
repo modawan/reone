@@ -112,7 +112,7 @@ static void installReportToStderr() {
     // Without a file, the report goes to standard error, which death tests
     // read.
     static Logger logger;
-    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::nullopt);
+    logger.init(LogSpec {LogSeverity::Debug}, std::nullopt);
     installCrashReport(logger);
 }
 
@@ -265,7 +265,7 @@ TEST(CrashReportDeathTest, should_report_while_another_thread_is_stuck_in_the_lo
         {
             static StuckBuffer buffer;
             static Logger logger;
-            logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&buffer));
+            logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&buffer));
             installCrashReport(logger);
             auto stuck = buffer.stuck();
             std::thread([] { logger.append("held", LogChannel::Global, LogSeverity::Error); }).detach();

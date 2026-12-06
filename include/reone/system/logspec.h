@@ -27,7 +27,7 @@ namespace reone {
  */
 struct LogSpec {
     LogSeverity defaultSeverity {LogSeverity::Info};
-    std::map<LogChannel, LogSeverity> channelSeverities;
+    std::map<LogChannel, LogSeverity> channelSeverities {};
 };
 
 /** A spec read from text, and why any of its entries were skipped. */
