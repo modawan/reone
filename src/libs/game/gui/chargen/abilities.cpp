@@ -130,7 +130,8 @@ void CharGenAbilities::reset(bool newGame) {
         _startingScores[static_cast<size_t>(ability)] = _attributes.getAbilityScore(ability);
     }
 
-    if (_game.isTSL()) {
+    // The Steam release's abchrgen_p.gui has no portrait label.
+    if (_game.isTSL() && _controls.LBL_PORTRAIT) {
         _controls.LBL_PORTRAIT->setBorderFill(_charGen.characterPortrait(false));
     }
 

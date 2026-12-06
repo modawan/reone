@@ -136,6 +136,21 @@ TEST_F(CharGenPointsScreens, a_new_characters_score_costs_its_modifier_and_lower
     EXPECT_EQ("3", text("abchrgen", "COST_POINTS_LBL"));
 }
 
+// The Steam release's abchrgen_p.gui has no LBL_PORTRAIT.
+TEST_F(CharGenPointsScreens, the_abilities_screen_opens_in_tsl_without_a_portrait_label) {
+    guis.absent = {"LBL_PORTRAIT"};
+    Game tsl(GameID::TSL, std::filesystem::path(), optionView, *view, console);
+    CharacterGeneration tslCharGen(tsl, *view);
+
+    CharGenAbilities abilities(tslCharGen, tsl, *view);
+    abilities.init();
+    ASSERT_EQ(nullptr, guis.screens.at("abchrgen_p")->findControl("LBL_PORTRAIT"));
+    abilities.reset(true);
+
+    EXPECT_EQ("30", text("abchrgen_p", "REMAINING_SELECTIONS_LBL"));
+    EXPECT_EQ("STR_POINTS_BTN", keyboardHolder("abchrgen_p"));
+}
+
 TEST_F(CharGenPointsScreens, pointing_at_a_skills_name_or_plus_selects_its_rank) {
     // A class and skills that refuse nothing.
     Classes classes(resources.strings(), resources.twoDas());
