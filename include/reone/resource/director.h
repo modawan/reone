@@ -41,6 +41,18 @@ class TwoDA;
 class PreparedModuleLoadTestFactory;
 
 /**
+ * What a module was prepared against.
+ *
+ * The view is the game's source list as it stood, past the outgoing module's
+ * sources, when the list preparation read from was detached from it. The
+ * saved state is the one preparation was given.
+ */
+struct ModulePreparationIdentity {
+    ResourceViewIdentity view;
+    std::shared_ptr<const SaveWorkingState> workingState;
+};
+
+/**
  * A module mount and its required structural records, prepared without
  * retiring the active module's resource owners.
  *
@@ -91,6 +103,8 @@ private:
     std::shared_ptr<Gff> _areaAre;
     std::shared_ptr<Gff> _areaGit;
     bool _structurallyValidated {false};
+    /** None for a plan that was never inspected. */
+    std::optional<ModulePreparationIdentity> _identity;
 };
 
 /**
@@ -153,11 +167,16 @@ struct ModulePreparationInput {
      * with the replacements as they stood.
      */
     std::unique_ptr<IResources> resources;
+    /** What the game's list rested on when resources was detached from it. */
+    ResourceViewIdentity view;
 
     /** @throws std::invalid_argument when given no resources */
-    ModulePreparationInput(ModulePlanInput plan, std::unique_ptr<IResources> resources) :
+    ModulePreparationInput(ModulePlanInput plan,
+                           std::unique_ptr<IResources> resources,
+                           ResourceViewIdentity view) :
         plan(std::move(plan)),
-        resources(std::move(resources)) {
+        resources(std::move(resources)),
+        view(std::move(view)) {
         if (!this->resources) {
             throw std::invalid_argument("Module preparation needs its resources captured");
         }
@@ -209,6 +228,20 @@ public:
     /** Publish a previously prepared module mount. */
     virtual void commitModuleLoad(
         std::unique_ptr<PreparedModuleLoad> candidate) = 0;
+
+    /**
+     * Whether preparing the candidate now, for a game entering its module
+     * with the given saved state, could give a different result: the sources
+     * or replacements have changed, or the saved state holds different saved
+     * forms of that module from the state it was prepared with.
+     *
+     * Asked once the state the game will enter with is settled and before the
+     * commit, so a stale candidate is prepared again while the module being
+     * left is still whole.
+     */
+    virtual bool isPreparationStale(
+        const PreparedModuleLoad &candidate,
+        const std::shared_ptr<const SaveWorkingState> &enteringWith) const = 0;
     virtual std::optional<Resource> findSaveMetadata(const ResourceId &id) = 0;
     virtual std::optional<Resource> findSaveWorking(const ResourceId &id) = 0;
     virtual std::unordered_set<ResourceId> saveWorkingResourceIds() const = 0;
@@ -274,6 +307,9 @@ public:
      */
     static std::unique_ptr<PreparedModuleLoad> prepareCapturedModule(
         ModulePreparationInput input);
+    bool isPreparationStale(
+        const PreparedModuleLoad &candidate,
+        const std::shared_ptr<const SaveWorkingState> &enteringWith) const override;
 
     std::optional<Resource> findSaveMetadata(const ResourceId &id) override;
     std::optional<Resource> findSaveWorking(const ResourceId &id) override;
@@ -302,6 +338,14 @@ private:
     ITwoDAs &_twoDas;
 
     std::unique_ptr<SaveSessionState> _saveSession;
+
+    /**
+     * Whether the game's sources or replacements have changed since the
+     * candidate was prepared, or it was prepared for another list, so that
+     * preparing it now could give a different result. The saved state is not
+     * part of this question: the commit asks it, and has no state to compare.
+     */
+    bool sourcesChangedSince(const PreparedModuleLoad &candidate) const;
 
     bool bucketed() const { return usesBucketedLookup(_gameId); }
 

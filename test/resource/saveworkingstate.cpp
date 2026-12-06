@@ -626,6 +626,37 @@ TEST(SaveWorkingStateCandidateTest, frozen_overlay_retains_unchanged_base_backin
     EXPECT_EQ("owned", dataOf(frozen->find(added)));
 }
 
+TEST(SaveWorkingStateCandidateTest, later_state_holds_the_same_entry_until_it_is_put_again) {
+    TmpDir directory("reone_same_entry");
+    ResourceId archived("archived", ResType::Txt);
+    ResourceId owned("owned", ResType::Txt);
+    ResourceId added("added", ResType::Txt);
+    ResourceId absent("absent", ResType::Txt);
+    auto base = makeWorkingState(directory, {{"archived", ResType::Txt, "one"}});
+    auto first = SaveWorkingStateCandidate::fromCommitted(base);
+    first.put(owned, bytes("two"));
+    auto before = first.freeze();
+
+    auto second = SaveWorkingStateCandidate::fromCommitted(before);
+    second.put(added, bytes("three"));
+    auto after = second.freeze();
+
+    // Left alone by the later state: one from the archive, one put earlier,
+    // and one neither holds.
+    EXPECT_TRUE(before->holdsSameEntry(*after, archived));
+    EXPECT_TRUE(before->holdsSameEntry(*after, owned));
+    EXPECT_TRUE(before->holdsSameEntry(*after, absent));
+    EXPECT_FALSE(before->holdsSameEntry(*after, added));
+
+    // Put again with the bytes they already had, they are other entries.
+    auto third = SaveWorkingStateCandidate::fromCommitted(before);
+    third.put(archived, bytes("one"));
+    third.put(owned, bytes("two"));
+    auto again = third.freeze();
+    EXPECT_FALSE(before->holdsSameEntry(*again, archived));
+    EXPECT_FALSE(before->holdsSameEntry(*again, owned));
+}
+
 TEST(SaveWorkingStateCandidateTest, module_replacement_retains_inactive_neighbors_lazily) {
     TmpDir directory("reone_e3a_module_retention");
     ResourceId aSav("module_a", ResType::Sav);

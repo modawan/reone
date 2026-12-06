@@ -119,6 +119,12 @@ std::vector<ResourceSourceRef> ReplacementResources::explain(const ResourceId &i
     return sources;
 }
 
+ResourceViewIdentity ReplacementResources::viewIdentity(const std::set<ResourceOwner> &excludedOwners) const {
+    auto identity = _backend->viewIdentity(excludedOwners);
+    identity.replacements = _replacements.generation();
+    return identity;
+}
+
 std::uint64_t ReplacementResources::generation() const {
     // Both counters only ever grow, so their sum changes whenever either does.
     return _backend->generation() + _replacements.generation();

@@ -36,6 +36,7 @@
 #include "reone/graphics/options.h"
 #include "reone/resource/director.h"
 #include "reone/resource/exception/notfound.h"
+#include "reone/resource/exception/stalepreparation.h"
 #include "reone/resource/gff.h"
 #include "reone/resource/format/erfwriter.h"
 #include "reone/resource/format/gffwriter.h"
@@ -1206,7 +1207,125 @@ TEST_F(K2ModuleLoadingTest, module_is_prepared_from_what_was_captured_whatever_t
 }
 
 TEST_F(K2ModuleLoadingTest, module_preparation_cannot_be_captured_without_its_resources) {
-    EXPECT_THROW(ModulePreparationInput(ModulePlanInput {}, nullptr), std::invalid_argument);
+    EXPECT_THROW(ModulePreparationInput(ModulePlanInput {}, nullptr, ResourceViewIdentity {}), std::invalid_argument);
+}
+
+TEST_F(K2ModuleLoadingTest, commit_refuses_a_module_prepared_before_the_sources_changed) {
+    TmpDir game("reone_test_stale_sources");
+    TmpDir cwd("reone_test_stale_sources_cwd");
+    makeInstallation(game, cwd);
+
+    auto modules = game.path / "modules";
+    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
+    writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
+
+    auto director = makeDirector(game.path);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    director->onModuleLoad("old");
+
+    auto prepared = director->prepareModuleLoad("next", nullptr);
+    EXPECT_FALSE(director->isPreparationStale(*prepared, nullptr));
+
+    // A source the destination's lookups could now be answered from.
+    _resources->addMemERF(
+        erfBytes(ErfWriter::FileType::ERF, {{"late", ResType::Txt, "late"}}),
+        ResourceOwner::Global,
+        ResourceSourceBucket::EncapsulatedClass1);
+
+    EXPECT_TRUE(director->isPreparationStale(*prepared, nullptr));
+    EXPECT_THROW(director->commitModuleLoad(std::move(prepared)), StaleModulePreparationException);
+    // Refused before anything was retired: the module being left is whole.
+    EXPECT_EQ("old_marker", find("old_marker"));
+    EXPECT_FALSE(has("next_marker"));
+
+    // Prepared again, it is entered.
+    director->commitModuleLoad(director->prepareModuleLoad("next", nullptr));
+    EXPECT_FALSE(has("old_marker"));
+    EXPECT_EQ("next_marker", find("next_marker"));
+}
+
+TEST_F(K2ModuleLoadingTest, commit_refuses_a_module_prepared_for_another_list) {
+    TmpDir game("reone_test_stale_other_list");
+    TmpDir cwd("reone_test_stale_other_list_cwd");
+    makeInstallation(game, cwd);
+    writeRim(game.path / "modules" / "next.rim", structuralModule("nextarea", "next_marker"));
+
+    // A second list mounted the same way, as another game in the process
+    // would hold: its mounts carry the same tokens.
+    Resources otherResources;
+    ResourceDirector other(
+        GameID::TSL, game.path, _graphicsOpt, otherResources, *_auxResources, _twoDas, {});
+    auto director = makeDirector(game.path);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+        other.init();
+    }
+    ASSERT_EQ(_resources->viewIdentity({}).mounts, otherResources.viewIdentity({}).mounts);
+
+    auto prepared = other.prepareModuleLoad("next", nullptr);
+
+    EXPECT_TRUE(director->isPreparationStale(*prepared, nullptr));
+    EXPECT_THROW(director->commitModuleLoad(std::move(prepared)), StaleModulePreparationException);
+    EXPECT_FALSE(has("next_marker"));
+}
+
+TEST_F(K2ModuleLoadingTest, leaving_the_outgoing_modules_sources_does_not_make_a_preparation_stale) {
+    TmpDir game("reone_test_stale_outgoing");
+    TmpDir cwd("reone_test_stale_outgoing_cwd");
+    makeInstallation(game, cwd);
+
+    auto modules = game.path / "modules";
+    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
+    writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
+
+    auto director = makeDirector(game.path);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    director->onModuleLoad("old");
+    auto prepared = director->prepareModuleLoad("next", nullptr);
+
+    // The destination was prepared as though the module being left were
+    // already gone, so a change among that module's own sources is not one
+    // its preparation rested on.
+    _resources->addMemERF(
+        erfBytes(ErfWriter::FileType::ERF, {{"late", ResType::Txt, "late"}}),
+        ResourceOwner::ActiveModule,
+        ResourceSourceBucket::EncapsulatedClass1);
+
+    EXPECT_FALSE(director->isPreparationStale(*prepared, nullptr));
+    EXPECT_NO_THROW(director->commitModuleLoad(std::move(prepared)));
+}
+
+TEST_F(K2ModuleLoadingTest, a_preparation_is_stale_only_when_the_modules_own_saved_forms_differ) {
+    TmpDir game("reone_test_stale_state");
+    TmpDir cwd("reone_test_stale_state_cwd");
+    makeInstallation(game, cwd);
+    writeRim(game.path / "modules" / "next.rim", structuralModule("nextarea", "next_marker"));
+
+    auto director = makeDirector(game.path);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    auto prepared = director->prepareModuleLoad("next", nullptr);
+
+    auto stateWith = [](const std::string &resRef, ResType type) {
+        auto candidate = SaveWorkingStateCandidate::fromCommitted(std::make_shared<SaveWorkingState>());
+        candidate.put(ResourceId(resRef, type), bytes("saved"));
+        return candidate.freeze();
+    };
+
+    // Another module's saved form, as any module left on the way leaves one.
+    EXPECT_FALSE(director->isPreparationStale(*prepared, stateWith("other", ResType::Sav)));
+    // A saved form of the module itself, which preparing it now would mount.
+    EXPECT_TRUE(director->isPreparationStale(*prepared, stateWith("next", ResType::Sav)));
+    EXPECT_TRUE(director->isPreparationStale(*prepared, stateWith("next", ResType::Rsv)));
 }
 
 TEST_F(K2ModuleLoadingTest, rejected_module_structure_leaves_active_mounts_untouched) {

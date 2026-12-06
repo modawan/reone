@@ -146,6 +146,22 @@ bool SaveWorkingState::contains(const ResourceId &id) const {
     return _resourceIds.find(id) != _resourceIds.end();
 }
 
+bool SaveWorkingState::holdsSameEntry(const SaveWorkingState &other, const ResourceId &id) const {
+    bool here = contains(id);
+    bool there = other.contains(id);
+    if (!here || !there) {
+        return here == there;
+    }
+    auto mine = _replacements.find(id);
+    auto theirs = other._replacements.find(id);
+    bool mineReplaced = mine != _replacements.end();
+    bool theirsReplaced = theirs != other._replacements.end();
+    if (mineReplaced || theirsReplaced) {
+        return mineReplaced && theirsReplaced && mine->second == theirs->second;
+    }
+    return _backing == other._backing;
+}
+
 SaveResourceView::SaveResourceView(
     std::shared_ptr<const SaveWorkingState> base,
     ResourceId id) :

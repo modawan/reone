@@ -116,6 +116,19 @@ TEST_F(ReplacementResourcesTest, detached_list_keeps_the_replacements_as_they_st
     EXPECT_EQ("replacement", dataOf(detached->find(id("removed"))));
 }
 
+TEST_F(ReplacementResourcesTest, setting_or_removing_a_replacement_changes_what_lookups_rest_on) {
+    addMounted("shared", "mounted");
+    auto mounted = _resources->viewIdentity({});
+    EXPECT_TRUE(mounted == _resources->viewIdentity({}));
+
+    _replacements.replaceResource(id("shared"), bytes("replacement"));
+    auto replaced = _resources->viewIdentity({});
+    EXPECT_TRUE(mounted != replaced);
+
+    _replacements.removeResourceReplacement(id("shared"));
+    EXPECT_TRUE(replaced != _resources->viewIdentity({}));
+}
+
 TEST_F(ReplacementResourcesTest, removal_restores_the_mounted_resource) {
     addMounted("shared", "mounted");
     _replacements.replaceResource(id("shared"), bytes("replacement"));

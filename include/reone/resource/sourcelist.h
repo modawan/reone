@@ -22,6 +22,7 @@
 #include "reone/system/exception/validation.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -42,6 +43,16 @@ namespace resource {
  * failed operation removable without knowing what it tried to mount.
  */
 using ResourceMountToken = std::uint64_t;
+
+/**
+ * One mount sequence for the process: every mount in every list takes the
+ * next value, so a token names one mount in one list, and a list copied from
+ * another mounts above everything it inherited.
+ */
+inline std::atomic<ResourceMountToken> &resourceMountSequence() {
+    static std::atomic<ResourceMountToken> next {0};
+    return next;
+}
 
 /// What a source reads its resources from.
 enum class ResourceSourceForm {
@@ -98,6 +109,34 @@ struct ResourceSourceRef {
 /// A source in words: what it reads from, the bucket that placed it and the
 /// owner that retires it.
 std::string describe(const ResourceSourceRef &source);
+
+/// A number no other source list in the process has: which list is which.
+inline std::uint64_t nextResourceCatalogue() {
+    static std::atomic<std::uint64_t> next {0};
+    return ++next;
+}
+
+/**
+ * What every lookup through a list rests on, besides the id asked for: which
+ * list it is, the mounts it can see in lookup order, and the state of the
+ * replacements above them. While this stays equal, every lookup through that
+ * list past the same owners is answered as before.
+ */
+struct ResourceViewIdentity {
+    std::uint64_t catalogue {0};
+    std::vector<ResourceMountToken> mounts;
+    std::uint64_t replacements {0};
+
+    bool operator==(const ResourceViewIdentity &other) const {
+        return catalogue == other.catalogue &&
+               mounts == other.mounts &&
+               replacements == other.replacements;
+    }
+
+    bool operator!=(const ResourceViewIdentity &other) const {
+        return !(*this == other);
+    }
+};
 
 /**
  * How a source list orders what it holds.
@@ -162,6 +201,14 @@ public:
     using iterator = typename Entries::iterator;
     using const_iterator = typename Entries::const_iterator;
 
+    ResourceSourceList() = default;
+    // detached() is the only way to copy a list. A plain copy would take the
+    // catalogue with it, and two lists would answer as one.
+    ResourceSourceList(const ResourceSourceList &) = delete;
+    ResourceSourceList &operator=(const ResourceSourceList &) = delete;
+    ResourceSourceList(ResourceSourceList &&) = default;
+    ResourceSourceList &operator=(ResourceSourceList &&) = default;
+
     ResourceSourceOrder order() const {
         if (_entries.empty()) {
             return ResourceSourceOrder::Empty;
@@ -189,7 +236,7 @@ public:
                     ? "Cannot mount a bucketed source into an insertion-ordered resource source list"
                     : "Cannot mount an unbucketed source into a bucketed resource source list");
         }
-        entry.sequence = _nextSequence++;
+        entry.sequence = ++resourceMountSequence();
         ++_generation;
         if (current == ResourceSourceOrder::Empty ||
             current == ResourceSourceOrder::Insertion) {
@@ -226,7 +273,7 @@ public:
 
     /// The token a mount would take next. Read it before an operation to be
     /// able to undo exactly that operation.
-    ResourceMountToken mountToken() const { return _nextSequence; }
+    ResourceMountToken mountToken() const { return resourceMountSequence() + 1; }
 
     /**
      * Drop every source mounted at or after the token, whatever its owner.
@@ -266,8 +313,13 @@ public:
 
     /**
      * A list of its own with the entries of every owner but the excluded
-     * ones, in this list's order and with its tokens. Mounting into the copy
-     * or retiring from it leaves this list as it is.
+     * ones, in this list's order. Mounting into the copy or retiring from it
+     * leaves this list as it is.
+     *
+     * The entries copied keep their tokens, since they are the same mounts.
+     * What the copy mounts itself takes tokens from the process-wide
+     * sequence, above every token it was given, so a rollback in the copy
+     * covers exactly what the copy added.
      */
     ResourceSourceList detached(const std::set<ResourceOwner> &excludedOwners) const {
         ResourceSourceList copy;
@@ -276,9 +328,22 @@ public:
                 copy._entries.push_back(entry);
             }
         }
-        copy._nextSequence = _nextSequence;
         copy._generation = _generation;
         return copy;
+    }
+
+    /// Which list this is. A detached copy is a list of its own.
+    std::uint64_t catalogue() const { return _catalogue; }
+
+    /// The tokens of the mounts of every owner but the excluded ones, in lookup order.
+    std::vector<ResourceMountToken> mounts(const std::set<ResourceOwner> &excludedOwners) const {
+        std::vector<ResourceMountToken> tokens;
+        for (const auto &entry : _entries) {
+            if (excludedOwners.count(entry.owner) == 0) {
+                tokens.push_back(entry.sequence);
+            }
+        }
+        return tokens;
     }
 
     /// Every source that holds the resource, in lookup order. The first is the
@@ -315,7 +380,7 @@ public:
 
 private:
     Entries _entries;
-    ResourceMountToken _nextSequence {0};
+    std::uint64_t _catalogue {nextResourceCatalogue()};
     std::uint64_t _generation {0};
 
     template <class Predicate>

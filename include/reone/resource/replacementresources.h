@@ -79,6 +79,7 @@ public:
     std::optional<ResourceSourceRef> locate(const ResourceId &id) const override;
     std::vector<ResourceSourceRef> explain(const ResourceId &id) const override;
     std::uint64_t generation() const override;
+    ResourceViewIdentity viewIdentity(const std::set<ResourceOwner> &excludedOwners) const override;
 
 private:
     std::unique_ptr<IResources> _backend;

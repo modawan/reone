@@ -404,6 +404,9 @@ public:
     std::optional<ResourceSourceRef> locate(const ResourceId &id) const override { return _backend->locate(id); }
     std::vector<ResourceSourceRef> explain(const ResourceId &id) const override { return _backend->explain(id); }
     std::uint64_t generation() const override { return _backend->generation(); }
+    ResourceViewIdentity viewIdentity(const std::set<ResourceOwner> &excludedOwners) const override {
+        return _backend->viewIdentity(excludedOwners);
+    }
 
 private:
     void reject(const std::filesystem::path &path) const {

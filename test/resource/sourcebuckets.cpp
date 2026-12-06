@@ -180,6 +180,26 @@ TEST(ResourceSourceList, should_release_its_mode_once_empty) {
     EXPECT_NO_THROW(add(list, "unplaced again"));
 }
 
+TEST(ResourceSourceList, should_give_a_detached_copy_tokens_of_its_own) {
+    ResourceSourceList<TestSource> list;
+    add(list, "shared");
+    auto copy = list.detached({});
+
+    EXPECT_NE(list.catalogue(), copy.catalogue());
+    EXPECT_EQ(list.mounts({}), copy.mounts({})) << "a mount copied is the same mount, and keeps its token";
+
+    add(list, "mounted here");
+    add(copy, "mounted in the copy");
+
+    // Newest first: each list's own mount, then the one they share.
+    auto here = list.mounts({});
+    auto there = copy.mounts({});
+    ASSERT_EQ(2u, here.size());
+    ASSERT_EQ(2u, there.size());
+    EXPECT_EQ(here.back(), there.back());
+    EXPECT_NE(here.front(), there.front()) << "one token would name a mount in each list";
+}
+
 TEST(ResourceSourceList, should_clear_one_kind_across_every_bucket) {
     ResourceSourceList<TestSource> list;
     add(list, "global_loose", ResourceSourceBucket::LooseDirectory, ResourceOwner::Global);
