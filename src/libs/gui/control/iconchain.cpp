@@ -22,6 +22,7 @@
 #include "reone/input/event.h"
 #include "reone/scene/render/pass.h"
 
+using namespace reone::graphics;
 using namespace reone::scene;
 
 namespace reone {
@@ -250,45 +251,58 @@ void IconChain::render(const glm::ivec2 &screenSize,
     }
     Control::render(screenSize, offset, pass);
 
-    for (auto &item : _items) {
-        if (!hasValidPosition(item)) {
-            continue;
+    // The cell backgrounds are drawn in their order, each run of one colour
+    // together.
+    if (_cellStyle.backgroundTexture) {
+        std::vector<ImageQuad> run;
+        glm::vec4 runColor {1.0f};
+        for (auto &item : _items) {
+            if (!hasValidPosition(item)) {
+                continue;
+            }
+            Extent itemExtent(getItemExtent(item));
+            if (!isItemVisible(itemExtent)) {
+                continue;
+            }
+            glm::vec4 color = getCellBackgroundColor(item);
+            if (!run.empty() && color != runColor) {
+                pass.drawImages(_cellStyle.backgroundTexture.get(), run, runColor);
+                run.clear();
+            }
+            runColor = color;
+            run.push_back({{offset.x + itemExtent.left, offset.y + itemExtent.top},
+                           {itemExtent.width, itemExtent.height}});
         }
-
-        Extent itemExtent(getItemExtent(item));
-        if (!isItemVisible(itemExtent)) {
-            continue;
-        }
-
-        if (_cellStyle.backgroundTexture) {
-            pass.drawImage(
-                *_cellStyle.backgroundTexture,
-                {offset.x + itemExtent.left, offset.y + itemExtent.top},
-                {itemExtent.width, itemExtent.height},
-                getCellBackgroundColor(item));
+        if (!run.empty()) {
+            pass.drawImages(_cellStyle.backgroundTexture.get(), run, runColor);
         }
     }
 
-    for (auto &link : _links) {
-        renderLink(link, offset, pass);
+    // The links' arrows are drawn together.
+    if (_cellStyle.linkTexture) {
+        std::vector<ImageQuad> arrows;
+        for (auto &link : _links) {
+            if (auto arrow = getLinkQuad(link, offset)) {
+                arrows.push_back(*arrow);
+            }
+        }
+        if (!arrows.empty()) {
+            pass.drawImages(_cellStyle.linkTexture.get(), arrows, glm::vec4(1.0f));
+        }
     }
 
+    std::vector<std::pair<size_t, Extent>> cells;
     for (size_t i = 0; i < _items.size(); ++i) {
         const Item &item = _items[i];
         if (!hasValidPosition(item)) {
             continue;
         }
-
         Extent itemExtent(getItemExtent(item));
-        if (!isItemVisible(itemExtent)) {
-            continue;
+        if (isItemVisible(itemExtent)) {
+            cells.emplace_back(i, itemExtent);
         }
-
-        bool focused = static_cast<int>(i) == _focusedItemIndex;
-        if (_cellStyle.drawItemBorderBeforeIcon) {
-            renderItemBorder(item, focused, itemExtent, offset, pass);
-            renderFocusedBorder(item, focused, itemExtent, offset, pass);
-        }
+    }
+    auto renderIcon = [this, &offset, &pass](const Item &item, const Extent &itemExtent) {
         if (item.iconTexture) {
             Extent iconExtent(getItemIconExtent(itemExtent));
             pass.drawIcon(
@@ -297,12 +311,87 @@ void IconChain::render(const glm::ivec2 &screenSize,
                 {iconExtent.width, iconExtent.height},
                 getItemIconColor(item));
         }
+    };
+    const bool frameFirst = _cellStyle.drawItemBorderBeforeIcon;
 
-        if (!_cellStyle.drawItemBorderBeforeIcon) {
-            renderItemBorder(item, focused, itemExtent, offset, pass);
-            renderFocusedBorder(item, focused, itemExtent, offset, pass);
+    // Cells that may overlap draw their frame and icon a cell at a time.
+    if (!cellsApart()) {
+        for (const auto &[index, itemExtent] : cells) {
+            const Item &item = _items[index];
+            const BorderBatches frame {getCellFrame(item, static_cast<int>(index) == _focusedItemIndex, itemExtent, offset)};
+            if (frameFirst) {
+                drawBorderBatches(frame, pass);
+            }
+            renderIcon(item, itemExtent);
+            if (!frameFirst) {
+                drawBorderBatches(frame, pass);
+            }
+        }
+        return;
+    }
+
+    // Otherwise every frame is drawn before or after every icon, the frames'
+    // pieces of one art, colour and pulse together, corners, then edges,
+    // then fills.
+    if (!frameFirst) {
+        for (const auto &[index, itemExtent] : cells) {
+            renderIcon(_items[index], itemExtent);
         }
     }
+    std::vector<ImageBatch> corners;
+    std::vector<ImageBatch> edges;
+    std::vector<ImageBatch> fills;
+    for (const auto &[index, itemExtent] : cells) {
+        BorderBatches frame {getCellFrame(_items[index], static_cast<int>(index) == _focusedItemIndex, itemExtent, offset)};
+        addToBatches(corners, std::move(frame.corners));
+        addToBatches(edges, std::move(frame.edges));
+        addToBatches(fills, std::move(frame.fill));
+    }
+    for (const auto *batches : {&corners, &edges, &fills}) {
+        for (const auto &batch : *batches) {
+            drawImageBatch(batch, pass);
+        }
+    }
+    if (frameFirst) {
+        for (const auto &[index, itemExtent] : cells) {
+            renderIcon(_items[index], itemExtent);
+        }
+    }
+}
+
+bool IconChain::cellsApart() const {
+    if (getCellStepX() < _cellSize) {
+        return false;
+    }
+    if (_rowOffsets.empty()) {
+        return getCellStepY() >= _cellSize;
+    }
+    for (size_t row = 1; row < _rowOffsets.size(); ++row) {
+        if (_rowOffsets[row] - _rowOffsets[row - 1] < _cellSize) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void IconChain::addToBatches(std::vector<ImageBatch> &batches, ImageBatch batch) {
+    if (batch.quads.empty()) {
+        return;
+    }
+    for (auto &existing : batches) {
+        if (existing.texture == batch.texture && existing.color == batch.color &&
+            existing.sharpen == batch.sharpen && existing.frame == batch.frame) {
+            existing.quads.insert(existing.quads.end(), batch.quads.begin(), batch.quads.end());
+            return;
+        }
+    }
+    batches.push_back(std::move(batch));
+}
+
+void IconChain::drawBorderBatches(const BorderBatches &batches, IRenderPass &pass) {
+    drawImageBatch(batches.corners, pass);
+    drawImageBatch(batches.edges, pass);
+    drawImageBatch(batches.fill, pass);
 }
 
 // The chart's scroll arrows pulse, as a list's do.
@@ -500,15 +589,7 @@ glm::vec4 IconChain::getItemIconColor(const Item &item) const {
     return glm::vec4(1.0f);
 }
 
-void IconChain::renderLink(
-    const Link &link,
-    const glm::ivec2 &offset,
-    IRenderPass &pass) const {
-
-    if (!_cellStyle.linkTexture) {
-        return;
-    }
-
+std::optional<ImageQuad> IconChain::getLinkQuad(const Link &link, const glm::ivec2 &offset) const {
     auto source = findItem(link.sourceTag);
     auto target = findItem(link.targetTag);
     if (!source || !target ||
@@ -516,13 +597,13 @@ void IconChain::renderLink(
         target->column != source->column + 1 ||
         !hasValidPosition(*source) ||
         !hasValidPosition(*target)) {
-        return;
+        return std::nullopt;
     }
 
     Extent sourceExtent(getItemExtent(*source));
     Extent targetExtent(getItemExtent(*target));
     if (!isItemVisible(sourceExtent) || !isItemVisible(targetExtent)) {
-        return;
+        return std::nullopt;
     }
 
     // Without a size of its own, the link's art is drawn at the chart's
@@ -540,10 +621,7 @@ void IconChain::renderLink(
     int gapWidth = targetExtent.left - sourceRight;
     int linkLeft = sourceRight + (gapWidth - linkSize.x) / 2;
     int linkTop = sourceExtent.top + (sourceExtent.height - linkSize.y) / 2;
-    pass.drawImage(
-        *_cellStyle.linkTexture,
-        {offset.x + linkLeft, offset.y + linkTop},
-        linkSize);
+    return ImageQuad {{offset.x + linkLeft, offset.y + linkTop}, linkSize};
 }
 
 std::optional<glm::vec3> IconChain::getFocusedBorderColor(const Item &item, bool focused) const {
@@ -594,74 +672,48 @@ int IconChain::getCellOriginY() const {
     return _cellOrigin.y >= 0 ? _cellOrigin.y : _padding;
 }
 
-void IconChain::renderItemBorder(
+Control::BorderBatches IconChain::getCellFrame(
     const Item &item,
     bool focused,
     const Extent &extent,
-    const glm::ivec2 &offset,
-    IRenderPass &pass) {
+    const glm::ivec2 &offset) {
 
-    if (!_cellStyle.drawItemBorder || (_cellStyle.onlyDrawItemBorderWhenBright && !isItemBright(item))) {
-        return;
+    // A node with a focused frame has that one frame only, which pulses.
+    const auto focusedColor = getFocusedBorderColor(item, focused);
+    std::shared_ptr<Border> border;
+    if (focusedColor) {
+        border = _cellStyle.itemBorder ? _cellStyle.itemBorder : _border;
+    } else if (_cellStyle.drawItemBorder && (!_cellStyle.onlyDrawItemBorderWhenBright || isItemBright(item))) {
+        border = _cellStyle.itemBorder   ? _cellStyle.itemBorder
+                 : (focused && _hilight) ? _hilight
+                                         : _border;
     }
-    // A node with a focused frame has that one frame only.
-    if (getFocusedBorderColor(item, focused)) {
-        return;
-    }
-
-    const std::shared_ptr<Border> &border = _cellStyle.itemBorder
-                                               ? _cellStyle.itemBorder
-                                               : (focused && _hilight) ? _hilight : _border;
     if (!border) {
-        return;
+        return {};
     }
 
     Extent originalExtent(_extent);
     _extent = extent;
-    setBorderColorOverride(getItemBorderColor(item, focused));
-    setUseBorderColorOverride(true);
-    if (_cellStyle.drawItemBorderFill || !border->hasFill()) {
-        renderBorder(*border, offset, {extent.width, extent.height}, pass);
+    BorderBatches batches;
+    if (focusedColor) {
+        batches = borderBatches(
+            *border,
+            offset,
+            {extent.width, extent.height},
+            _cellStyle.drawItemBorderFill ? BorderRenderPart::All : BorderRenderPart::Frame,
+            true,
+            *focusedColor);
     } else {
-        Border borderWithoutFill(*border);
-        borderWithoutFill.clearFill();
-        renderBorder(borderWithoutFill, offset, {extent.width, extent.height}, pass);
+        batches = borderBatches(
+            *border,
+            offset,
+            {extent.width, extent.height},
+            _cellStyle.drawItemBorderFill || !border->hasFill() ? BorderRenderPart::All : BorderRenderPart::Frame,
+            false,
+            getItemBorderColor(item, focused));
     }
-    setUseBorderColorOverride(false);
     _extent = originalExtent;
-}
-
-void IconChain::renderFocusedBorder(
-    const Item &item,
-    bool focused,
-    const Extent &extent,
-    const glm::ivec2 &offset,
-    IRenderPass &pass) {
-
-    auto maybeColor = getFocusedBorderColor(item, focused);
-    if (!maybeColor) {
-        return;
-    }
-
-    const std::shared_ptr<Border> &border = _cellStyle.itemBorder ? _cellStyle.itemBorder : _border;
-    if (!border) {
-        return;
-    }
-
-    Extent originalExtent(_extent);
-    _extent = extent;
-    setBorderColorOverride(*maybeColor);
-    setUseBorderColorOverride(true);
-    // The focused frame pulses.
-    renderBorder(
-        *border,
-        offset,
-        {extent.width, extent.height},
-        pass,
-        _cellStyle.drawItemBorderFill ? BorderRenderPart::All : BorderRenderPart::Frame,
-        true);
-    setUseBorderColorOverride(false);
-    _extent = originalExtent;
+    return batches;
 }
 
 } // namespace gui

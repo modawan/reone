@@ -20,6 +20,7 @@
 #include <array>
 #include <optional>
 
+#include "reone/graphics/imagequad.h"
 #include "reone/graphics/texture.h"
 #include "reone/graphics/types.h"
 #include "reone/input/event.h"
@@ -605,6 +606,32 @@ protected:
                       BorderRenderPart part = BorderRenderPart::All,
                       bool pulsing = false,
                       const std::optional<glm::vec3> &color = std::nullopt);
+
+    /** Quads of one art, colour, alpha mode and frame, drawn in one call; without art, plain quads. */
+    struct ImageBatch {
+        graphics::Texture *texture {nullptr};
+        glm::vec4 color {1.0f};
+        /** Whether the art is drawn with its alpha sharpened (ImageAlphaMode::Sharpen). */
+        bool sharpen {false};
+        int frame {0};
+        std::vector<graphics::ImageQuad> quads;
+    };
+    /** The batches of a border, in the order renderBorder draws them. */
+    struct BorderBatches {
+        ImageBatch corners;
+        ImageBatch edges;
+        ImageBatch fill;
+    };
+
+    /** What renderBorder draws for the same arguments, without drawing it. */
+    BorderBatches borderBatches(const Border &border,
+                                const glm::ivec2 &offset,
+                                const glm::ivec2 &size,
+                                BorderRenderPart part = BorderRenderPart::All,
+                                bool pulsing = false,
+                                const std::optional<glm::vec3> &color = std::nullopt) const;
+    /** Draws \p batch, unless it has no quads. */
+    static void drawImageBatch(const ImageBatch &batch, scene::IRenderPass &pass);
 
     /**
      * The size of frame or fill art at the frame's scale: the whole image,
