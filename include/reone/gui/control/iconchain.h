@@ -77,8 +77,6 @@ public:
          * has, in its focused colours (focusedBorderColors).
          */
         bool drawItemBorder {true};
-        /** Whether scrolling keeps the focused item focused. */
-        bool keepFocusOnScroll {false};
         bool onlyDrawItemBorderWhenBright {false};
         bool drawItemBorderBeforeIcon {false};
     };
@@ -104,12 +102,14 @@ public:
     void addLink(Link link);
     void setItemSelected(const std::string &tag, bool selected);
     void setItemState(const std::string &tag, State state);
+    /** Focuses the item tagged \p tag, scrolling its row into view. */
     void focusItem(const std::string &tag);
     const Item *focusedItem() const;
+    /** Whether a press moved the focus to another item since the last call. */
+    bool takeFocusEntered();
 
     bool handleMouseMotion(int x, int y) override;
     bool handleMouseWheel(int x, int y) override;
-    bool handleClick(int x, int y, int clicks = 1) override;
     /**
      * The arrow keys step the focus, which the chart scrolls to show: Up and
      * Down to the row above or below, the last row above the first and the
@@ -124,15 +124,18 @@ public:
      * A press on the scroll bar, shown whether or not every row fits, keeps
      * the mouse until the release: an arrow scrolls a row as the wheel does,
      * the track before or after the thumb a page of the rows shown back or
-     * on, and the thumb drags (ScrollBar::press). A press elsewhere is left
-     * to the click.
+     * on, and the thumb drags (ScrollBar::press). A press on an item
+     * focuses it.
      *
      * @return whether the press was on the scroll bar
      */
     bool handleMouseDown(int x, int y) override;
     /** While a press on the scroll bar keeps the mouse it takes every move; a dragged thumb scrolls the rows. */
     bool handleMouseDrag(int x, int y) override;
-    /** The release after a press on the scroll bar clicks nothing. */
+    /**
+     * A release clicks nothing. The release of a double click on the item
+     * the press focused chooses it, when it was focused before the press.
+     */
     bool handleMouseUp(int x, int y, bool over, int clicks) override;
     /** While the chart is shown, an arrow or the track of the scroll bar held pressed acts again (ScrollBar::hold). */
     void update(float dt) override;
@@ -171,6 +174,9 @@ private:
 
     int _rowOffset {0};
     int _focusedItemIndex {-1};
+    int _pressedItemIndex {-1}; /**< the item the left button was pressed on */
+    int _focusBeforePress {-1}; /**< the focused item before that press */
+    bool _focusEntered {false}; /**< a press moved the focus to another item */
 
     // Event listeners
 
@@ -194,7 +200,7 @@ private:
     ScrollBar::ScrollState getScrollState() const override;
     /** The first row shown. */
     int getScrollPosition() const override { return _rowOffset; }
-    /** Shows the rows from \p rowOffset on; scrolling drops the focus unless the cell style keeps it. */
+    /** Shows the rows from \p rowOffset on, keeping the focus. */
     void scrollToPosition(int rowOffset) override;
     /** Scrolls a page of the rows shown back or on, not past the last position. */
     void scrollPage(bool next) override;

@@ -429,14 +429,12 @@ bool GUI::handleKeyDown(const input::KeyEvent &key) {
         return false;
     }
     // An arrow the control takes, as a slider's along it, moves the
-    // keyboard nowhere. A chart's focus stepping to the side sounds as it
-    // lands; its steps up and down are silent.
+    // keyboard nowhere. A chart's focus sounds as it lands on another item.
     const IconChain *chart {control.type() == ControlType::IconChain ? static_cast<const IconChain *>(&control) : nullptr};
     const IconChain::Item *chartFocus {chart ? chart->focusedItem() : nullptr};
     if (!control.handleKeyDown(key.code)) {
         moveKeyboard(control, *direction);
-    } else if (chart && (*direction == Control::MoveDirection::Left || *direction == Control::MoveDirection::Right) &&
-               chart->focusedItem() != chartFocus) {
+    } else if (chart && chart->focusedItem() != chartFocus) {
         onEntered(chart->tag());
     }
     return true;
@@ -606,6 +604,9 @@ void GUI::selectActiveControl(Control &control) {
 
 void GUI::enterListSelection(Control &control) {
     if (control.type() == ControlType::ListBox && static_cast<ListBox &>(control).takeSelectionEntered()) {
+        onEntered(control.tag());
+    }
+    if (control.type() == ControlType::IconChain && static_cast<IconChain &>(control).takeFocusEntered()) {
         onEntered(control.tag());
     }
 }

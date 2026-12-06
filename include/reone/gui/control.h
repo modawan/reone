@@ -475,7 +475,7 @@ public:
      * over the control clicks it.
      *
      * @param over whether the pointer is over the control
-     * @param clicks the number of clicks the release ends
+     * @param clicks 2 when the release ends a double click, 1 otherwise
      * @return whether the release clicks the control
      */
     virtual bool handleMouseUp(int x, int y, bool over, int clicks) { return over; }
