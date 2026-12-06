@@ -1218,8 +1218,16 @@ public:
         uint32_t actor = script::kObjectInvalid,
         uint32_t subject = script::kObjectInvalid,
         uint32_t param = 0);
-    /** As above, for a window that hands its action back to \p onClosed once dismissed. */
+    /**
+     * Asks for tutorial window id ahead of what it holds back: onClosed runs
+     * once the window is dismissed, or on the next frame should the window
+     * not show after all (tutorial windows turned off, the window shown
+     * meanwhile, or another window asked for in the same frame). False,
+     * keeping nothing, when the window will not show.
+     */
     bool requestTutorialWindow(int id, std::function<void()> onClosed);
+    /** Drops tutorial window id, asked for but not yet open, with what it holds back. */
+    void cancelTutorialRequest(int id);
     /** The string of a feedbacktext.2da row; none for a blank cell or a row outside the table. */
     std::optional<int> feedbackTextStrRef(int row) const;
     /** ChemicalCreate: what the lab station makes. It has no rows when the table is missing, as in KotOR. */
@@ -2289,11 +2297,14 @@ private:
         uint32_t actor {script::kObjectInvalid};
         uint32_t subject {script::kObjectInvalid};
         uint32_t param {0};
+        /** Runs once the window is dismissed. */
         std::function<void()> onClosed;
     };
 
     /** The window asked for this frame; it opens on the next. */
     std::optional<TutorialRequest> _tutorialPending;
+    /** What windows a later request in the same frame replaced held back; it goes ahead on the next frame. */
+    std::vector<std::function<void()>> _tutorialsReplaced;
     /** The window open, if any. */
     std::optional<TutorialRequest> _tutorial;
     int _tutorialPage {0};

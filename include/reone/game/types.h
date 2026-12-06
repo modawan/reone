@@ -148,6 +148,11 @@ inline glm::vec3 bonusPenaltyColor(bool tsl, int change) {
     return tsl ? kTSLColorNewText : kK1ColorBlue;
 }
 /**
+ * The grey both titles give a disabled icon or button's highlight and border,
+ * as KotOR's workbench button's frame with nothing to act on.
+ */
+constexpr glm::vec3 kColorDisabledIcon = kK1ColorDisabledIcon;
+/**
  * The white both titles' screens give a highlight or border that stands out,
  * as KotOR's workbench button's frame with something to act on.
  */

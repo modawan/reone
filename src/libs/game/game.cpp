@@ -2832,6 +2832,7 @@ void Game::resetGame() {
     _hostileHilites.clear();
     _nearestObjects.clear();
     _tutorialPending.reset();
+    _tutorialsReplaced.clear();
     if (_tutorial) {
         _tutorialPopup->hide();
         finishTutorialWindow(false);
@@ -4058,6 +4059,7 @@ void Game::runDeathSequence() {
     _gameOver = true;
     // Every panel closes, a tutorial window about to open included.
     _tutorialPending.reset();
+    _tutorialsReplaced.clear();
     stopMovement();
     const Camera *view = getActiveCamera();
     const glm::mat4 viewTransform {view ? view->sceneNode()->absoluteTransform() : glm::mat4 {1.0f}};
@@ -7400,9 +7402,19 @@ bool Game::requestTutorialWindow(int id, uint32_t actor, uint32_t subject, uint3
     if (_party.isTutorialShown(id) || _dialogUnderWay || !isTutorialWindowValid(id)) {
         return false;
     }
-    // One slot: a later request before the next frame replaces this one.
+    // One slot: a later request before the next frame replaces this one,
+    // and what the one replaced held back goes ahead without it.
+    if (_tutorialPending && _tutorialPending->onClosed) {
+        _tutorialsReplaced.push_back(std::move(_tutorialPending->onClosed));
+    }
     _tutorialPending = TutorialRequest {id, actor, subject, param};
     return true;
+}
+
+void Game::cancelTutorialRequest(int id) {
+    if (_tutorialPending && _tutorialPending->id == id) {
+        _tutorialPending.reset();
+    }
 }
 
 bool Game::requestTutorialWindow(int id, std::function<void()> onClosed) {
@@ -7414,12 +7426,21 @@ bool Game::requestTutorialWindow(int id, std::function<void()> onClosed) {
 }
 
 void Game::commitTutorialWindow() {
+    auto replaced = std::move(_tutorialsReplaced);
+    _tutorialsReplaced.clear();
+    for (const auto &onClosed : replaced) {
+        onClosed();
+    }
     if (!_tutorialPending) {
         return;
     }
     const auto request = *_tutorialPending;
     _tutorialPending.reset();
     if (!tutorialWindowsEnabled() || _party.isTutorialShown(request.id)) {
+        // What the window held back goes ahead without it.
+        if (request.onClosed) {
+            request.onClosed();
+        }
         return;
     }
     _party.setTutorialShown(request.id);

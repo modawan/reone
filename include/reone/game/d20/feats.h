@@ -46,13 +46,6 @@ class CreatureClass;
 class IRaces;
 class ISkills;
 
-struct FeatDisplayEntry {
-    FeatType type {FeatType::Invalid};
-    FeatType chainRoot {FeatType::Invalid};
-    int tier {0};
-    int visualIndex {0};
-};
-
 /**
  * A row of the feat chart: a feat without prerequisites, then a feat that
  * follows it with no second prerequisite and one that follows it with a
@@ -121,8 +114,6 @@ public:
      *         has any
      */
     virtual bool hasPrerequisites(FeatType type, const CreatureAttributes &attributes, const std::set<FeatType> &effectFeats, const std::set<FeatType> &chosen) const = 0;
-
-    virtual std::vector<FeatDisplayEntry> getLevelUpDisplayEntries(const CreatureAttributes &attributes, const CreatureClass &clazz) const = 0;
 
     /**
      * The rows of the feat chart, ordered by their first feat.
@@ -206,7 +197,6 @@ public:
     int getLevelUpChoiceCount(const CreatureAttributes &attributes, const CreatureClass &clazz) const override;
     std::vector<FeatType> getChoosableFeats(const FeatChoice &choice) const override;
     bool hasPrerequisites(FeatType type, const CreatureAttributes &attributes, const std::set<FeatType> &effectFeats, const std::set<FeatType> &chosen) const override;
-    std::vector<FeatDisplayEntry> getLevelUpDisplayEntries(const CreatureAttributes &attributes, const CreatureClass &clazz) const override;
     std::vector<FeatChartRow> getFeatChart(
         const CreatureAttributes &attributes,
         const CreatureClass &clazz,

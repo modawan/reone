@@ -48,6 +48,13 @@ public:
         _resRef = guiResRef("qorcpnl");
     }
 
+    /**
+     * Readies the panel to be shown: as new, Quick holding the keyboard and
+     * described, after a class is chosen; otherwise as it was left, the
+     * button holding the keyboard lit again.
+     */
+    void open(bool afresh);
+
 private:
     struct Controls {
         std::shared_ptr<gui::Button> BTN_BACK;

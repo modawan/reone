@@ -66,16 +66,16 @@ public:
      *        that of its normal feats
      * @param originalFeats the feats the character held before the screen
      *        granted the level's feats
-     * @param grantedFeats the feats the screen's grant lists as granted;
-     *        those among the original feats do not count as granted
+     * @param grantedFeats the feats the screen's grant listed that are not
+     *        among the original feats, each once
      */
-    void reset(bool levelUp, bool bonus, std::set<FeatType> originalFeats, const std::vector<FeatType> &grantedFeats);
+    void reset(bool levelUp, bool bonus, std::set<FeatType> originalFeats, std::vector<FeatType> grantedFeats);
 
     /** @return the feats still to choose */
     int remainingPicks() const { return _remaining; }
 
-    /** Chooses the feats the class recommends, taking back those chosen on the screen. */
-    void recommend();
+    /** @return the feats the screen's grant listed that are not among the original feats, each once, in the grant's order */
+    const std::vector<FeatType> &grantedFeats() const { return _grantedFeats; }
 
     /**
      * Accepts the chosen feats, unless feats are still to choose and one can
@@ -86,6 +86,9 @@ public:
 
     /** Selects the first selectable grid entry, for scripted captures. */
     void selectFirstEntryForCapture();
+
+    /** Return clicks Select, picking the focused feat; the arrows go on to the chart. */
+    bool handle(const input::Event &event) override;
 
 private:
     struct Controls {
@@ -109,13 +112,14 @@ private:
     Controls _controls;
 
     CharacterGeneration &_charGen;
-    std::vector<FeatDisplayEntry> _displayEntries;
+    /** The feat chart, a row per chain of feats. */
+    std::vector<FeatChartRow> _chart;
     /** The feats chosen on the screen. */
     std::set<FeatType> _selectedFeats;
-    /** The feats held before the screen granted the level's feats; TSL leaves out the feats no character chooses. */
+    /** The feats held before the screen granted the level's feats. */
     std::set<FeatType> _originalFeats;
-    /** The feats the screen's grant listed that are not among the original feats. */
-    std::set<FeatType> _grantedFeats;
+    /** The feats the screen's grant listed that are not among the original feats, each once, in the grant's order. */
+    std::vector<FeatType> _grantedFeats;
     /** The feats the character's effects give it. */
     std::set<FeatType> _effectFeats;
     /** The feats that can be chosen; a choice adds to them and a removal rebuilds them. */
@@ -123,6 +127,10 @@ private:
     std::string _defaultFeatNameText;
     std::string _defaultMainTitleText;
     std::string _defaultSubTitleText;
+    std::string _selectText;
+    std::string _removeText;
+    /** The Select button's own highlighted text colour. */
+    std::optional<glm::vec3> _selectHilightTextColor;
     /** The level's normal and bonus feats. */
     int _normalFeats {0};
     int _bonusFeats {0};
@@ -152,11 +160,10 @@ private:
         _controls.SUB_TITLE_LBL = findControl<gui::Label>("SUB_TITLE_LBL");
     }
 
-    void loadDisplayEntries();
+    /** Loads the level's picks and the feat chart. */
+    void loadChart();
     /** @return the character as the feats screen counts it: with its coming level on a level-up */
     CreatureAttributes choiceAttributes() const;
-    /** @return the choice the screen offers the character with \p attributes, with the feats chosen on it */
-    FeatChoice makeChoice(const CreatureAttributes &attributes) const;
     /** Adds the feats that can now be chosen to those that could. */
     void buildAvailableFeats();
     /** @return the feat's place on the screen */
@@ -169,13 +176,26 @@ private:
     void removeChosenFeat(FeatType feat);
     /** Shows the message in a message box. */
     void showMessage(int strRef);
+    /**
+     * @return the choice of the screen's feats, with the chosen feats as
+     *         \p chosen and the normal and bonus picks counted as given
+     */
+    FeatChoice makeChoice(const CreatureAttributes &attributes, const std::set<FeatType> &chosen, int normalPicks, int bonusPicks) const;
+    /** @return the tag of the character choosing: the levelled leader's, or the new player character's */
+    std::string choiceTag() const;
+    /** Replaces the chosen feats with the recommended ones, and names them in a box. */
+    void recommendFeats();
     void refreshControls();
     void refreshSelectionControls();
     void refreshIconChain();
-    /** Updates the icon chain's states and selection after a pick, keeping its focus. */
+    /**
+     * Updates the icon chain's states, selection and links after a pick,
+     * keeping its focus, which it scrolls into view and describes again. A
+     * feat's arrow is hidden while it is unavailable.
+     */
     void refreshIconChainStates();
-    void refreshIconChainLinks();
-    void refreshListBox();
+    /** Shows the select button as selecting or removing the feat, dimmed when it can do neither. */
+    void refreshSelectButton(FeatStatus status);
     void updateCharacter();
     void showFeatDescription(FeatType feat);
     void resetFocusedFeatName();

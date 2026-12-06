@@ -306,6 +306,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/gui/pazaak.h
     ${GAME_INCLUDE_DIR}/gui/saveload.h
     ${GAME_INCLUDE_DIR}/gui/selectoverlay.h
+    ${GAME_INCLUDE_DIR}/gui/skillinfobox.h
     ${GAME_INCLUDE_DIR}/gui/sounds.h
     ${GAME_INCLUDE_DIR}/gui/statussummary.h
     ${GAME_INCLUDE_DIR}/gui/store.h
@@ -478,6 +479,7 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/gui/pazaak.cpp
     ${GAME_SOURCE_DIR}/gui/saveload.cpp
     ${GAME_SOURCE_DIR}/gui/selectoverlay.cpp
+    ${GAME_SOURCE_DIR}/gui/skillinfobox.cpp
     ${GAME_SOURCE_DIR}/gui/sounds.cpp
     ${GAME_SOURCE_DIR}/gui/statussummary.cpp
     ${GAME_SOURCE_DIR}/gui/store.cpp

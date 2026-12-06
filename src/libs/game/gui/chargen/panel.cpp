@@ -41,6 +41,9 @@ void CharGenStepControls::light(bool current, bool tsl) const {
                                    : (tsl ? kTSLColorDisabledControlText : kK1ColorDisabledText);
     number.setTextColor(text);
     name.setTextColor(text);
+    if (tsl) {
+        name.setSelectedTextColor(text);
+    }
 }
 
 bool clickOnEnter(GameGUI &screen, const input::Event &event, const std::string &control) {
@@ -62,7 +65,7 @@ void showCharGenBackButton(Control &back, bool tsl, bool enabled, bool custom) {
     if (tsl) {
         back.setTextColor(enabled ? kTSLColorNewText : (custom ? kTSLColorNewGreen : kTSLColorDisabledText));
         if (custom) {
-            back.setHilightColor(enabled ? kTSLColorNewGreen : kTSLColorDisabledText);
+            back.setBorderColor(enabled ? kTSLColorNewGreen : kTSLColorDisabledText);
         }
     } else {
         back.setTextColor(enabled ? kK1ColorBlue : kK1ColorDisabledText);
@@ -118,13 +121,13 @@ void CharGenStepPanel::doSetStep(int step) {
         const auto &controls = _steps[index];
         const bool current = index == _step;
         controls.light(current, tsl);
-        // In TSL an earlier step's name keeps a green hilight and a later
+        // In TSL an earlier step's name keeps a green frame and a later
         // one's a dimmed one.
         if (tsl) {
-            const glm::vec3 hilight = current         ? kTSLColorNewHighlight
-                                      : index < _step ? kTSLColorNewGreen
-                                                      : kTSLColorDisabledText;
-            controls.name.setHilightColor(hilight);
+            const glm::vec3 border = current         ? kTSLColorNewHighlight
+                                     : index < _step ? kTSLColorNewGreen
+                                                     : kTSLColorDisabledText;
+            controls.name.setBorderColor(border);
         }
     }
     _gui->setActiveControl(_steps.at(_step).name);

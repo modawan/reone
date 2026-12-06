@@ -18,8 +18,9 @@
 #include "reone/game/gui/chargen/feats.h"
 
 #include "reone/game/gui/chargen/iconselection.h"
+#include "reone/game/gui/chargen/panel.h"
 
-#include "reone/game/d20/classes.h"
+#include "reone/game/d20/class.h"
 #include "reone/game/d20/feats.h"
 #include "reone/game/d20/recommended.h"
 #include "reone/game/game.h"
@@ -29,13 +30,9 @@
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/iconchain.h"
 #include "reone/gui/control/listbox.h"
-#include "reone/resource/provider/textures.h"
 #include "reone/resource/strings.h"
 
 #include <algorithm>
-#include <cmath>
-
-using namespace reone::audio;
 
 using namespace reone::gui;
 using namespace reone::graphics;
@@ -45,19 +42,26 @@ namespace reone {
 
 namespace game {
 
-// The screen's titles: the main title of a level-up, and the subtitle of the
-// choice of bonus feats.
-static constexpr int kLevelUpTitleStrRef = 1071;
+/** The subtitle of the choice of bonus feats. */
 static constexpr int kBonusFeatsTitleStrRef = 1316;
 
-// The messages for a pick: no feats left to choose, a feat the level grants,
-// a feat already held, and one that cannot be chosen.
+/**
+ * The word the select button names a feat with, and the title of the box
+ * naming the recommended feats.
+ */
+static constexpr int kFeatStrRef = 42487;
+static constexpr int kRecommendedFeatsStrRef = 42256;
+
+/**
+ * The messages for a pick: no feats left to choose, a feat the level grants,
+ * a feat already held, and one that cannot be chosen.
+ */
 static constexpr int kNoPicksLeftStrRef = 42530;
 static constexpr int kGrantedFeatStrRef = 42183;
 static constexpr int kOwnedFeatStrRef = 42182;
 static constexpr int kUnavailableFeatStrRef = 42184;
 
-// The message for an accept while a feat can still be chosen.
+/** The message for an accept while a feat can still be chosen. */
 static constexpr int kK1FeatsLeftStrRef = 48215;
 static constexpr int kTSLFeatsLeftStrRef = 48730;
 
@@ -89,6 +93,10 @@ void CharGenFeats::onGUILoaded() {
     _defaultFeatNameText = _controls.LBL_NAME->text().text;
     _defaultMainTitleText = _controls.MAIN_TITLE_LBL->text().text;
     _defaultSubTitleText = _controls.SUB_TITLE_LBL->text().text;
+    std::string featText(_services.resource.strings.getText(kFeatStrRef));
+    _selectText = _services.resource.strings.getText(CharacterGeneration::kSelectStrRef) + " " + featText;
+    _removeText = _services.resource.strings.getText(CharacterGeneration::kRemoveStrRef) + " " + featText;
+    _selectHilightTextColor = _controls.BTN_SELECT->text().selectedColor;
 
     setUpChargenDescription(_game, *_controls.STD_SELECTIONS_REMAINING_LBL, *_controls.LB_DESC);
 
@@ -98,6 +106,7 @@ void CharGenFeats::onGUILoaded() {
     };
     callbacks.onItemFocusCleared = [this]() {
         resetFocusedFeatName();
+        refreshSelectButton(FeatStatus::Unavailable);
     };
     callbacks.onItemDoubleClick = [this](const std::string &item) {
         onFeatActivated(item);
@@ -112,15 +121,7 @@ void CharGenFeats::onGUILoaded() {
         std::move(callbacks));
     _controls.ICONCHAIN_FEATS->setVisible(false);
 
-    _controls.LB_DESC->setProtoMatchContent(true);
-    _controls.LB_FEATS->setSelectionMode(ListBox::SelectionMode::OnClick);
-    _controls.LB_FEATS->setRenderItemIconsForButtonProto(true);
-    _controls.LB_FEATS->setOnItemClick([this](const std::string &item) {
-        onFeatFocused(item);
-    });
-    _controls.LB_FEATS->setOnItemDoubleClick([this](const std::string &item) {
-        onFeatActivated(item);
-    });
+    _controls.LB_FEATS->setVisible(false);
 
     _controls.BTN_ACCEPT->setOnClick([this]() {
         accept();
@@ -135,52 +136,53 @@ void CharGenFeats::onGUILoaded() {
     _controls.BTN_SELECT->setOnClick([this]() {
         activateFocusedFeat();
     });
-    _controls.BTN_SELECT->setDisabled(true);
     _controls.BTN_RECOMMENDED->setOnClick([this]() {
-        recommend();
+        recommendFeats();
     });
+    followKeyboard(*_gui, {"BTN_ACCEPT", "BTN_RECOMMENDED", "BTN_BACK", "BTN_SELECT"});
 }
 
-void CharGenFeats::reset(bool levelUp, bool bonus, std::set<FeatType> originalFeats, const std::vector<FeatType> &grantedFeats) {
+void CharGenFeats::reset(bool levelUp, bool bonus, std::set<FeatType> originalFeats, std::vector<FeatType> grantedFeats) {
     _levelUp = levelUp;
     _bonus = bonus;
     _originalFeats = std::move(originalFeats);
-    // TSL does not count Complex Unarmed Anims and Mine Immunity among the
-    // feats held before the screen.
-    if (_game.isTSL()) {
-        _originalFeats.erase(FeatType::ComplexUnarmedAnims);
-        _originalFeats.erase(FeatType::MineImmunity);
-    }
-    _grantedFeats.clear();
-    for (auto feat : grantedFeats) {
-        if (_originalFeats.count(feat) == 0) {
-            _grantedFeats.insert(feat);
-        }
-    }
+    _grantedFeats = std::move(grantedFeats);
     // A level-up character's effects give it feats; a new character has none.
     _effectFeats = levelUp ? _game.party().getLeader()->effectFeats() : std::set<FeatType>();
-    _displayEntries.clear();
+    _chart.clear();
     _selectedFeats.clear();
     _availableFeats.clear();
     _controls.LB_DESC->clearItems();
     resetFocusedFeatName();
 
     auto &strings = _services.resource.strings;
-    _controls.MAIN_TITLE_LBL->setTextMessage(levelUp ? strings.getText(kLevelUpTitleStrRef) : _defaultMainTitleText);
+    _controls.MAIN_TITLE_LBL->setTextMessage(levelUp ? strings.getText(CharacterGeneration::kLevelUpTitleStrRef) : _defaultMainTitleText);
     _controls.SUB_TITLE_LBL->setTextMessage(bonus ? strings.getText(kBonusFeatsTitleStrRef) : _defaultSubTitleText);
 
-    loadDisplayEntries();
+    loadChart();
     buildAvailableFeats();
 
     refreshControls();
-    _controls.BTN_SELECT->setDisabled(true);
+
+    // The top-left feat is focused and described from the start, and the
+    // chart holds the keyboard, so the arrows move through it.
+    if (!_chart.empty()) {
+        std::string topLeft(chartTag(static_cast<int>(_chart.front()[0])));
+        _controls.ICONCHAIN_FEATS->focusItem(topLeft);
+    }
+    _gui->clearActiveControl();
+    _gui->selectActiveControl(*_controls.ICONCHAIN_FEATS);
+}
+
+bool CharGenFeats::handle(const input::Event &event) {
+    return clickOnEnter(*this, event, "BTN_SELECT") || GameGUI::handle(event);
 }
 
 CreatureAttributes CharGenFeats::choiceAttributes() const {
     return _levelUp ? _charGen.levelledAttributes() : _charGen.character().attributes;
 }
 
-void CharGenFeats::loadDisplayEntries() {
+void CharGenFeats::loadChart() {
     CreatureAttributes attributes(choiceAttributes());
     const auto &[clazz, classLevel] = attributes.classLevels().back();
 
@@ -190,43 +192,56 @@ void CharGenFeats::loadDisplayEntries() {
     _bonusFeats = clazz->getBonusFeatGain(classLevel);
     _points = _bonus ? _bonusFeats : _normalFeats;
     _remaining = _points;
-    _displayEntries = _services.game.feats.getLevelUpDisplayEntries(attributes, *clazz);
+    _chart = _services.game.feats.getFeatChart(attributes, *clazz, choiceTag(), _bonus);
 }
 
-FeatChoice CharGenFeats::makeChoice(const CreatureAttributes &attributes) const {
-    // A feat can be chosen while there is a pick of its kind, counting one
-    // more than the level gains, so feats still show as available once the
-    // picks are spent.
+std::string CharGenFeats::choiceTag() const {
+    return _levelUp ? _game.party().getLeader()->tag() : kObjectTagPlayer;
+}
+
+FeatChoice CharGenFeats::makeChoice(const CreatureAttributes &attributes, const std::set<FeatType> &chosen, int normalPicks, int bonusPicks) const {
     return FeatChoice {
         attributes,
         *attributes.classLevels().back().first,
-        _normalFeats > 0 ? _normalFeats + 1 : 0,
-        _bonusFeats > 0 ? _bonusFeats + 1 : 0,
+        normalPicks,
+        bonusPicks,
         _effectFeats,
-        _selectedFeats,
-        _levelUp ? _game.party().getLeader()->tag() : kObjectTagPlayer};
+        chosen,
+        choiceTag()};
 }
 
 void CharGenFeats::buildAvailableFeats() {
     CreatureAttributes attributes(choiceAttributes());
-    for (auto feat : _services.game.feats.getChoosableFeats(makeChoice(attributes))) {
+    // A feat can be chosen while there is a pick of the screen's kind,
+    // counting one more than the level gains, so feats still show as
+    // available once the picks are spent. The other kind's picks are its own
+    // screen's.
+    const int picks = _points > 0 ? _points + 1 : 0;
+    for (auto feat : _services.game.feats.getChoosableFeats(makeChoice(attributes, _selectedFeats, _bonus ? 0 : picks, _bonus ? picks : 0))) {
         _availableFeats.insert(feat);
     }
 }
 
-void CharGenFeats::recommend() {
-    // The recommendation starts over from the feats the screen opened with.
+void CharGenFeats::recommendFeats() {
+    // The recommendation takes back every chosen feat, then chooses the
+    // class's recommended feats for the screen's normal or bonus picks, and
+    // a box names them.
     _selectedFeats.clear();
     _remaining = _points;
     _availableFeats.clear();
     buildAvailableFeats();
 
     CreatureAttributes attributes(choiceAttributes());
-    for (auto feat : recommendFeats(_services.game.feats, makeChoice(attributes), _remaining)) {
+    const std::set<FeatType> noFeats;
+    const int picks = _bonus ? _bonusFeats : _normalFeats;
+    auto recommended = reone::game::recommendFeats(
+        _services.game.feats, makeChoice(attributes, noFeats, _bonus ? 0 : _normalFeats, _bonus ? _bonusFeats : 0), picks);
+    for (auto feat : recommended) {
         addChosenFeat(feat);
     }
     refreshSelectionControls();
     refreshIconChainStates();
+    _charGen.infoBox().showFeats(kRecommendedFeatsStrRef, recommended);
 }
 
 CharGenFeats::FeatStatus CharGenFeats::getFeatStatus(FeatType feat) const {
@@ -239,7 +254,7 @@ CharGenFeats::FeatStatus CharGenFeats::getFeatStatus(FeatType feat) const {
     if (_originalFeats.count(feat) > 0) {
         return FeatStatus::Owned;
     }
-    if (_grantedFeats.count(feat) > 0) {
+    if (std::find(_grantedFeats.begin(), _grantedFeats.end(), feat) != _grantedFeats.end()) {
         return FeatStatus::Granted;
     }
     return FeatStatus::Unavailable;
@@ -315,7 +330,6 @@ void CharGenFeats::accept() {
 void CharGenFeats::refreshControls() {
     refreshSelectionControls();
     refreshIconChain();
-    refreshListBox();
 }
 
 void CharGenFeats::refreshSelectionControls() {
@@ -323,121 +337,37 @@ void CharGenFeats::refreshSelectionControls() {
 }
 
 void CharGenFeats::refreshIconChain() {
-    _controls.ICONCHAIN_FEATS->clearItems();
     _controls.ICONCHAIN_FEATS->setVisible(true);
-
-    _controls.ICONCHAIN_FEATS->setColumnCount(kIconSelectionColumnCount);
-
-    auto itemPositions = getFeatIconPositions(_displayEntries);
-
-    for (auto &entry : _displayEntries) {
-        std::shared_ptr<Feat> feat(_services.game.feats.get(entry.type));
-        if (!feat) {
-            continue;
-        }
-
-        IconChain::Item item;
-        item.tag = std::to_string(static_cast<int>(entry.type));
-        item.column = itemPositions.at(entry.type).x;
-        item.row = itemPositions.at(entry.type).y;
-        item.iconTexture = feat->icon;
-        item.selected = _selectedFeats.count(entry.type) > 0;
-        item.state = getIconState(getFeatStatus(entry.type));
-        _controls.ICONCHAIN_FEATS->addItem(std::move(item));
-    }
-
-    refreshIconChainLinks();
+    addFeatChartItems(*_controls.ICONCHAIN_FEATS, _chart, _services.game.feats);
+    refreshIconChainStates();
 }
 
 void CharGenFeats::refreshIconChainStates() {
-    for (auto &entry : _displayEntries) {
-        std::string tag(std::to_string(static_cast<int>(entry.type)));
-        _controls.ICONCHAIN_FEATS->setItemState(tag, getIconState(getFeatStatus(entry.type)));
-        _controls.ICONCHAIN_FEATS->setItemSelected(tag, _selectedFeats.count(entry.type) > 0);
+    for (auto &row : _chart) {
+        for (auto feat : row) {
+            if (feat == FeatType::Invalid) {
+                continue;
+            }
+            std::string tag(chartTag(static_cast<int>(feat)));
+            _controls.ICONCHAIN_FEATS->setItemState(tag, getIconState(getFeatStatus(feat)));
+            _controls.ICONCHAIN_FEATS->setItemSelected(tag, _selectedFeats.count(feat) > 0);
+        }
     }
 
-    refreshIconChainLinks();
-}
-
-void CharGenFeats::refreshIconChainLinks() {
-    _controls.ICONCHAIN_FEATS->clearLinks();
-    if (_points == 0) {
-        return;
-    }
-
-    auto isHeldOrChosen = [this](FeatType feat) {
-        return _charGen.character().attributes.hasFeat(feat) || _selectedFeats.count(feat) > 0;
-    };
-    auto itemPositions = getFeatIconPositions(_displayEntries);
-
-    for (size_t i = 1; i < _displayEntries.size(); ++i) {
-        const FeatDisplayEntry &source = _displayEntries[i - 1];
-        const FeatDisplayEntry &target = _displayEntries[i];
-        FeatType sourceChainRoot = source.chainRoot != FeatType::Invalid ? source.chainRoot : source.type;
-        FeatType targetChainRoot = target.chainRoot != FeatType::Invalid ? target.chainRoot : target.type;
-        if (sourceChainRoot != targetChainRoot ||
-            target.visualIndex != source.visualIndex + 1) {
-            continue;
-        }
-
-        auto sourcePosition = itemPositions.find(source.type);
-        auto targetPosition = itemPositions.find(target.type);
-        if (sourcePosition == itemPositions.end() ||
-            targetPosition == itemPositions.end() ||
-            sourcePosition->second.y != targetPosition->second.y ||
-            targetPosition->second.x != sourcePosition->second.x + 1) {
-            continue;
-        }
-
-        bool sourceEffectivelyOwned = isHeldOrChosen(source.type);
-        bool targetEffectivelyOwned = isHeldOrChosen(target.type);
-        bool targetSelectable = _availableFeats.count(target.type) > 0;
-        if (!sourceEffectivelyOwned || (!targetEffectivelyOwned && !targetSelectable)) {
-            continue;
-        }
-
-        IconChain::Link link;
-        link.sourceTag = std::to_string(static_cast<int>(source.type));
-        link.targetTag = std::to_string(static_cast<int>(target.type));
-        _controls.ICONCHAIN_FEATS->addLink(std::move(link));
+    // The arrow into a slot is hidden when its feat is unavailable.
+    addFeatChartLinks(*_controls.ICONCHAIN_FEATS, _chart, [this](FeatType feat) {
+        return getFeatStatus(feat) != FeatStatus::Unavailable;
+    });
+    if (const IconChain::Item *item = _controls.ICONCHAIN_FEATS->focusedItem()) {
+        _controls.ICONCHAIN_FEATS->focusItem(item->tag);
     }
 }
 
-void CharGenFeats::refreshListBox() {
-    _controls.LB_FEATS->setVisible(false);
-    _controls.LB_FEATS->clearItems();
-    for (auto &entry : _displayEntries) {
-        std::shared_ptr<Feat> feat(_services.game.feats.get(entry.type));
-        if (!feat) {
-            continue;
-        }
-
-        std::string availabilityText;
-        switch (getFeatStatus(entry.type)) {
-        case FeatStatus::Owned:
-        case FeatStatus::Granted:
-            availabilityText = "[OWNED] ";
-            break;
-        case FeatStatus::Available:
-        case FeatStatus::Chosen:
-            availabilityText = "[CAN PICK] ";
-            break;
-        case FeatStatus::Unavailable:
-            availabilityText = "[LOCKED] ";
-            break;
-        }
-
-        std::string tierIndent;
-        if (entry.tier > 1) {
-            tierIndent = std::string(static_cast<size_t>(entry.tier - 1) * 2, ' ');
-        }
-
-        ListBox::Item item;
-        item.tag = std::to_string(static_cast<int>(entry.type));
-        item.text = tierIndent + (_selectedFeats.count(entry.type) > 0 ? "* " : "") + availabilityText + feat->name;
-        item.iconTexture = feat->icon;
-        _controls.LB_FEATS->addItem(std::move(item));
-    }
+void CharGenFeats::refreshSelectButton(FeatStatus status) {
+    bool pickable = status == FeatStatus::Available || status == FeatStatus::Chosen;
+    bool removes = status == FeatStatus::Chosen || status == FeatStatus::Granted || status == FeatStatus::Owned;
+    _controls.BTN_SELECT->setTextMessage(removes ? _removeText : _selectText);
+    styleSelectButton(*_controls.BTN_SELECT, _game.isTSL(), pickable, _selectHilightTextColor);
 }
 
 void CharGenFeats::updateCharacter() {
@@ -464,21 +394,23 @@ void CharGenFeats::resetFocusedFeatName() {
 }
 
 void CharGenFeats::onFeatFocused(const std::string &feat) {
-    showFeatDescription(static_cast<FeatType>(std::stoi(feat)));
-    _controls.BTN_SELECT->setDisabled(false);
+    auto featType = static_cast<FeatType>(std::stoi(feat));
+    showFeatDescription(featType);
+    refreshSelectButton(getFeatStatus(featType));
 }
 
 void CharGenFeats::onFeatActivated(const std::string &feat) {
-    auto featType = static_cast<FeatType>(std::stoi(feat));
-    showFeatDescription(featType);
-    pickFeat(featType);
+    pickFeat(static_cast<FeatType>(std::stoi(feat)));
 }
 
 void CharGenFeats::selectFirstEntryForCapture() {
-    for (auto &entry : _displayEntries) {
-        if (getFeatStatus(entry.type) == FeatStatus::Available) {
-            onFeatActivated(std::to_string(static_cast<int>(entry.type)));
-            return;
+    for (auto &row : _chart) {
+        for (auto feat : row) {
+            if (feat != FeatType::Invalid && getFeatStatus(feat) == FeatStatus::Available) {
+                _controls.ICONCHAIN_FEATS->focusItem(chartTag(static_cast<int>(feat)));
+                onFeatActivated(chartTag(static_cast<int>(feat)));
+                return;
+            }
         }
     }
 }

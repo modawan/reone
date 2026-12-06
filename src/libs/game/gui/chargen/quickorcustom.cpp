@@ -81,6 +81,13 @@ void QuickOrCustom::onGUILoaded() {
     _gui->selectActiveControl(*_controls.QUICK_CHAR_BTN);
 }
 
+void QuickOrCustom::open(bool afresh) {
+    auto active = _gui->activeControl();
+    gui::Control &holder = afresh || !active ? *_controls.QUICK_CHAR_BTN : active->get();
+    _gui->clearActiveControl();
+    _gui->selectActiveControl(holder);
+}
+
 void QuickOrCustom::describe(int strRef) {
     _controls.LB_DESC->clearItems();
     _controls.LB_DESC->addTextLinesAsItems(_services.resource.strings.getText(strRef));

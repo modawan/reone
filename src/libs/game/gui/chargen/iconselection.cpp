@@ -19,6 +19,7 @@
 
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/gui/control/button.h"
 #include "reone/resource/di/services.h"
 #include "reone/resource/provider/textures.h"
 
@@ -211,79 +212,20 @@ std::shared_ptr<IconChain> addIconSelectionChain(
     return chain;
 }
 
-std::map<FeatType, glm::ivec2> getFeatIconPositions(
-    const std::vector<FeatDisplayEntry> &entries) {
-
-    std::map<FeatType, int> chainRowCounts;
-    std::vector<FeatType> chainRoots;
-    for (auto &entry : entries) {
-        FeatType chainRoot = entry.chainRoot != FeatType::Invalid ? entry.chainRoot : entry.type;
-        int wrappedRowCount = entry.visualIndex / kIconSelectionColumnCount + 1;
-
-        auto maybeChainRows = chainRowCounts.insert({chainRoot, wrappedRowCount});
-        if (maybeChainRows.second) {
-            chainRoots.push_back(chainRoot);
-        } else {
-            maybeChainRows.first->second = std::max(maybeChainRows.first->second, wrappedRowCount);
-        }
+// The border shows while the button is not highlighted, and its highlight
+// keeps its usual colours. The text of an entry that can be neither picked
+// nor taken back stays dimmed while the button is highlighted.
+void styleSelectButton(gui::Button &button, bool tsl, bool pickable, std::optional<glm::vec3> selectedTextColor) {
+    glm::vec3 textColor;
+    if (tsl) {
+        textColor = pickable ? kTSLColorNewText : kTSLColorNewGreen;
+        button.setBorderColor(pickable ? kTSLColorNewGreen : kColorDisabledIcon);
+    } else {
+        textColor = pickable ? kK1ColorBlue : kK1ColorDisabledText;
+        button.setBorderColor(pickable ? kColorWhite : kColorDisabledIcon);
     }
-
-    std::map<FeatType, int> chainRowBases;
-    int nextRow = 0;
-    for (auto chainRoot : chainRoots) {
-        chainRowBases.insert({chainRoot, nextRow});
-        nextRow += chainRowCounts.at(chainRoot);
-    }
-
-    std::map<FeatType, glm::ivec2> result;
-    for (auto &entry : entries) {
-        FeatType chainRoot = entry.chainRoot != FeatType::Invalid ? entry.chainRoot : entry.type;
-        result.insert({
-            entry.type,
-            {
-                entry.visualIndex % kIconSelectionColumnCount,
-                chainRowBases.at(chainRoot) + entry.visualIndex / kIconSelectionColumnCount
-            }});
-    }
-    return result;
-}
-
-std::map<SpellType, glm::ivec2> getPowerIconPositions(
-    const std::vector<SpellDisplayEntry> &entries) {
-
-    std::map<SpellType, int> nextIndexByRoot;
-    std::vector<SpellType> chainRoots;
-    std::map<SpellType, glm::ivec2> result;
-    for (const auto &entry : entries) {
-        if (!entry.visible) {
-            continue;
-        }
-
-        SpellType root = entry.chainRoot != SpellType::All ? entry.chainRoot : entry.type;
-        auto maybeIndex = nextIndexByRoot.insert({root, 0});
-        if (maybeIndex.second) {
-            chainRoots.push_back(root);
-        }
-        int index = maybeIndex.first->second++;
-        result.emplace(entry.type, glm::ivec2(index % kIconSelectionColumnCount, index / kIconSelectionColumnCount));
-    }
-
-    std::map<SpellType, int> rowBases;
-    int nextRow = 0;
-    for (auto root : chainRoots) {
-        int count = nextIndexByRoot.at(root);
-        rowBases.emplace(root, nextRow);
-        nextRow += (count + kIconSelectionColumnCount - 1) / kIconSelectionColumnCount;
-    }
-
-    for (const auto &entry : entries) {
-        if (!entry.visible) {
-            continue;
-        }
-        SpellType root = entry.chainRoot != SpellType::All ? entry.chainRoot : entry.type;
-        result.at(entry.type).y += rowBases.at(root);
-    }
-    return result;
+    button.setTextColor(textColor);
+    button.setSelectedTextColor(pickable ? selectedTextColor : std::optional<glm::vec3>(textColor));
 }
 
 std::string chartTag(int id) {

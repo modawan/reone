@@ -69,7 +69,9 @@ void NameEntry::onGUILoaded() {
 void NameEntry::reset() {
     _gui->clearActiveControl();
     playEnterSound();
-    _gui->selectActiveControl(*_controls.NAME_BOX_EDIT);
+    // The box takes the keyboard without being highlighted: an edit box is
+    // drawn with its border and text alone.
+    _gui->setActiveControl(*_controls.NAME_BOX_EDIT);
     const std::string &name = _charGen.character().name;
     setText(name);
     if (name.empty()) {

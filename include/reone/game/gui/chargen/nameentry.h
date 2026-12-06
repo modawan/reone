@@ -61,8 +61,8 @@ public:
 
     /**
      * The panel comes up: the box takes the keyboard, sounding as it is
-     * entered, and shows the accepted name, or a random name when none is
-     * accepted yet. Edits reach the character only on Done.
+     * entered but not highlighted, and shows the accepted name, or a random
+     * name when none is accepted yet. Edits reach the character only on Done.
      */
     void reset();
 
