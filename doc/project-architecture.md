@@ -146,4 +146,4 @@ Engine is predominantly single-threaded at the moment. Desired state however is 
 
 - Rendering and audio playback should happen on the main thread
 - Game updates should happen on a dedicated thread
-- IO and arbitrary computations should be executed by a thread pool
+- IO and arbitrary computations should be executed by the job service (`JobService`): one pool of named workers, where a job carries a priority and the world it belongs to, may follow other jobs, and hands its value or exception back to whoever asked

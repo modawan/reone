@@ -34,6 +34,7 @@ set(SYSTEM_HEADERS
     ${SYSTEM_INCLUDE_DIR}/exception/validation.h
     ${SYSTEM_INCLUDE_DIR}/fileutil.h
     ${SYSTEM_INCLUDE_DIR}/hexutil.h
+    ${SYSTEM_INCLUDE_DIR}/jobs.h
     ${SYSTEM_INCLUDE_DIR}/logger.h
     ${SYSTEM_INCLUDE_DIR}/lognames.h
     ${SYSTEM_INCLUDE_DIR}/logspec.h
@@ -53,7 +54,6 @@ set(SYSTEM_HEADERS
     ${SYSTEM_INCLUDE_DIR}/textbuffer.h
     ${SYSTEM_INCLUDE_DIR}/textreader.h
     ${SYSTEM_INCLUDE_DIR}/textwriter.h
-    ${SYSTEM_INCLUDE_DIR}/threadpool.h
     ${SYSTEM_INCLUDE_DIR}/threadutil.h
     ${SYSTEM_INCLUDE_DIR}/timeevents.h
     ${SYSTEM_INCLUDE_DIR}/timer.h
@@ -70,6 +70,7 @@ set(SYSTEM_SOURCES
     ${SYSTEM_SOURCE_DIR}/di/module.cpp
     ${SYSTEM_SOURCE_DIR}/fileutil.cpp
     ${SYSTEM_SOURCE_DIR}/hexutil.cpp
+    ${SYSTEM_SOURCE_DIR}/jobs.cpp
     ${SYSTEM_SOURCE_DIR}/logger.cpp
     ${SYSTEM_SOURCE_DIR}/lognames.cpp
     ${SYSTEM_SOURCE_DIR}/logspec.cpp
@@ -80,7 +81,6 @@ set(SYSTEM_SOURCES
     ${SYSTEM_SOURCE_DIR}/textbuffer.cpp
     ${SYSTEM_SOURCE_DIR}/textreader.cpp
     ${SYSTEM_SOURCE_DIR}/textwriter.cpp
-    ${SYSTEM_SOURCE_DIR}/threadpool.cpp
     ${SYSTEM_SOURCE_DIR}/threadutil.cpp
     ${SYSTEM_SOURCE_DIR}/timeevents.cpp
     ${SYSTEM_SOURCE_DIR}/unicodeutil.cpp)
