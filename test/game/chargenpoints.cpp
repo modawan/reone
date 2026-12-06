@@ -17,14 +17,19 @@
 
 #include "../fixtures/engine.h"
 #include "../fixtures/itempresentation.h"
+#include "reone/game/d20/class.h"
+#include "reone/game/d20/classes.h"
+#include "reone/game/d20/skill.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/chargen.h"
 #include "reone/game/gui/chargen/abilities.h"
+#include "reone/game/gui/chargen/skills.h"
 #include "reone/gui/di/services.h"
 
 namespace {
 
-// The points screens of a new KotOR character, on synthetic controls.
+// The ability and skill points screens of a new KotOR character, on
+// synthetic controls.
 class CharGenPointsScreens : public SharedPresentation {
 protected:
     void SetUp() override {
@@ -129,6 +134,28 @@ TEST_F(CharGenPointsScreens, a_new_characters_score_costs_its_modifier_and_lower
     EXPECT_EQ("17", text("abchrgen", "WIS_POINTS_BTN"));
     EXPECT_EQ("17", text("abchrgen", "REMAINING_SELECTIONS_LBL"));
     EXPECT_EQ("3", text("abchrgen", "COST_POINTS_LBL"));
+}
+
+TEST_F(CharGenPointsScreens, pointing_at_a_skills_name_or_plus_selects_its_rank) {
+    // A class and skills that refuse nothing.
+    Classes classes(resources.strings(), resources.twoDas());
+    auto soldier = std::make_shared<CreatureClass>(ClassType::Soldier, classes, resources.strings(), resources.twoDas());
+    ON_CALL(dynamic_cast<MockClasses &>(view->game.classes), get(_)).WillByDefault(Return(soldier));
+    ON_CALL(dynamic_cast<MockSkills &>(view->game.skills), get(_)).WillByDefault(Return(std::make_shared<Skill>()));
+
+    CharGenSkills skills(*charGen, *game, *view);
+    skills.init();
+    skills.reset(true);
+    ASSERT_EQ("COMPUTER_USE_POINTS_BTN", keyboardHolder("skchrgen"));
+
+    pointAt("skchrgen", "STEALTH_LBL");
+    EXPECT_EQ("STEALTH_POINTS_BTN", keyboardHolder("skchrgen"));
+    EXPECT_FALSE(control("skchrgen", "STEALTH_LBL").isSelected());
+    EXPECT_FALSE(control("skchrgen", "COMPUTER_USE_POINTS_BTN").isSelected());
+
+    pointAt("skchrgen", "REP_PLUS_BTN");
+    EXPECT_EQ("REPAIR_POINTS_BTN", keyboardHolder("skchrgen"));
+    EXPECT_FALSE(control("skchrgen", "STEALTH_POINTS_BTN").isSelected());
 }
 
 } // namespace

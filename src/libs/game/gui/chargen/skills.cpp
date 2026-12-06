@@ -17,10 +17,8 @@
 
 #include "reone/game/gui/chargen/skills.h"
 
-#include "reone/game/gui/chargen/iconselection.h"
-
+#include "reone/game/d20/class.h"
 #include "reone/game/d20/classes.h"
-#include "reone/game/d20/recommended.h"
 #include "reone/game/d20/skills.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
@@ -42,15 +40,14 @@ namespace reone {
 
 namespace game {
 
-static const std::unordered_map<SkillType, int> g_descStrRefBySkill {
-    {SkillType::ComputerUse, 244},
-    {SkillType::Demolitions, 246},
-    {SkillType::Stealth, 248},
-    {SkillType::Awareness, 250},
-    {SkillType::Persuade, 252},
-    {SkillType::Repair, 254},
-    {SkillType::Security, 256},
-    {SkillType::TreatInjury, 258}};
+static constexpr int kClassSkillStrRef = 38152;
+static constexpr int kCrossClassSkillStrRef = 38153;
+static constexpr int kUnspentPointsStrRef = 41815;
+static constexpr int kMaxClassSkillRankStrRef = 42178;
+static constexpr int kMaxCrossClassSkillRankStrRef = 42179;
+static constexpr int kNotEnoughPointsStrRef = 42464;
+static constexpr int kNotForNPCStrRef = 42469;
+static constexpr int kNotForDroidStrRef = 42471;
 
 /** The controls the panel shows in both titles. */
 static const std::unordered_set<std::string> kPanelControls {
@@ -71,224 +68,147 @@ void CharGenSkills::onGUILoaded() {
     bindControls();
     showOnlyNamedControls(kPanelControls, _game.isTSL() ? kTSLPanelControls : kK1PanelControls);
 
-    std::vector<Label *> skillLabels {
-        _controls.COMPUTER_USE_LBL.get(),
-        _controls.DEMOLITIONS_LBL.get(),
-        _controls.STEALTH_LBL.get(),
-        _controls.AWARENESS_LBL.get(),
-        _controls.PERSUADE_LBL.get(),
-        _controls.REPAIR_LBL.get(),
-        _controls.SECURITY_LBL.get(),
-        _controls.TREAT_INJURY_LBL.get()};
-    for (auto &label : skillLabels) {
-        label->setSelectable(true);
-        label->setHilightColor(_baseColor);
-    }
+    _mainTitle = _controls.MAIN_TITLE_LBL->text().text;
+
+    // The rows in kSkills' order.
+    initRows({{*_controls.COMPUTER_USE_LBL, *_controls.COMPUTER_USE_POINTS_BTN, *_controls.COM_MINUS_BTN, *_controls.COM_PLUS_BTN},
+              {*_controls.DEMOLITIONS_LBL, *_controls.DEMOLITIONS_POINTS_BTN, *_controls.DEM_MINUS_BTN, *_controls.DEM_PLUS_BTN},
+              {*_controls.STEALTH_LBL, *_controls.STEALTH_POINTS_BTN, *_controls.STE_MINUS_BTN, *_controls.STE_PLUS_BTN},
+              {*_controls.AWARENESS_LBL, *_controls.AWARENESS_POINTS_BTN, *_controls.AWA_MINUS_BTN, *_controls.AWA_PLUS_BTN},
+              {*_controls.PERSUADE_LBL, *_controls.PERSUADE_POINTS_BTN, *_controls.PER_MINUS_BTN, *_controls.PER_PLUS_BTN},
+              {*_controls.REPAIR_LBL, *_controls.REPAIR_POINTS_BTN, *_controls.REP_MINUS_BTN, *_controls.REP_PLUS_BTN},
+              {*_controls.SECURITY_LBL, *_controls.SECURITY_POINTS_BTN, *_controls.SEC_MINUS_BTN, *_controls.SEC_PLUS_BTN},
+              {*_controls.TREAT_INJURY_LBL, *_controls.TREAT_INJURY_POINTS_BTN, *_controls.TRE_MINUS_BTN, *_controls.TRE_PLUS_BTN}});
 
     setUpChargenDescription(_game, *_controls.SELECTIONS_REMAINING_LBL, *_controls.LB_DESC);
-    _controls.LB_DESC->setProtoMatchContent(true);
-
-    _controls.COMPUTER_USE_POINTS_BTN->setDisabled(true);
-    _controls.DEMOLITIONS_POINTS_BTN->setDisabled(true);
-    _controls.STEALTH_POINTS_BTN->setDisabled(true);
-    _controls.AWARENESS_POINTS_BTN->setDisabled(true);
-    _controls.PERSUADE_POINTS_BTN->setDisabled(true);
-    _controls.REPAIR_POINTS_BTN->setDisabled(true);
-    _controls.SECURITY_POINTS_BTN->setDisabled(true);
-    _controls.TREAT_INJURY_POINTS_BTN->setDisabled(true);
-
-    _controls.COST_POINTS_LBL->setTextMessage("");
 
     _controls.BTN_RECOMMENDED->setOnClick([this]() {
-        recommend();
+        onRecommendedButtonClick();
     });
     _controls.BTN_ACCEPT->setOnClick([this]() {
+        // Points may be left unspent once the player confirms; they are
+        // kept for the next level-up.
+        if (_points > 0) {
+            _game.showConfirmPopup(
+                _services.resource.strings.getText(kUnspentPointsStrRef),
+                [this]() { accept(); });
+            return;
+        }
         accept();
     });
     _controls.BTN_BACK->setOnClick([this]() {
         _charGen.openSteps();
     });
-
-    _controls.COMPUTER_USE_LBL->setOnSelectionChanged([this](bool selected) {
-        onSkillLabelSelectionChanged(SkillType::ComputerUse, *_controls.COMPUTER_USE_LBL, *_controls.COMPUTER_USE_POINTS_BTN, selected);
-    });
-    _controls.DEMOLITIONS_LBL->setOnSelectionChanged([this](bool selected) {
-        onSkillLabelSelectionChanged(SkillType::Demolitions, *_controls.DEMOLITIONS_LBL, *_controls.DEMOLITIONS_POINTS_BTN, selected);
-    });
-    _controls.STEALTH_LBL->setOnSelectionChanged([this](bool selected) {
-        onSkillLabelSelectionChanged(SkillType::Stealth, *_controls.STEALTH_LBL, *_controls.STEALTH_POINTS_BTN, selected);
-    });
-    _controls.AWARENESS_LBL->setOnSelectionChanged([this](bool selected) {
-        onSkillLabelSelectionChanged(SkillType::Awareness, *_controls.AWARENESS_LBL, *_controls.AWARENESS_POINTS_BTN, selected);
-    });
-    _controls.PERSUADE_LBL->setOnSelectionChanged([this](bool selected) {
-        onSkillLabelSelectionChanged(SkillType::Persuade, *_controls.PERSUADE_LBL, *_controls.PERSUADE_POINTS_BTN, selected);
-    });
-    _controls.REPAIR_LBL->setOnSelectionChanged([this](bool selected) {
-        onSkillLabelSelectionChanged(SkillType::Repair, *_controls.REPAIR_LBL, *_controls.REPAIR_POINTS_BTN, selected);
-    });
-    _controls.SECURITY_LBL->setOnSelectionChanged([this](bool selected) {
-        onSkillLabelSelectionChanged(SkillType::Security, *_controls.SECURITY_LBL, *_controls.SECURITY_POINTS_BTN, selected);
-    });
-    _controls.TREAT_INJURY_LBL->setOnSelectionChanged([this](bool selected) {
-        onSkillLabelSelectionChanged(SkillType::TreatInjury, *_controls.TREAT_INJURY_LBL, *_controls.TREAT_INJURY_POINTS_BTN, selected);
-    });
-
-    _controls.COM_MINUS_BTN->setOnClick([this]() {
-        onMinusButtonClick(SkillType::ComputerUse);
-    });
-    _controls.DEM_MINUS_BTN->setOnClick([this]() {
-        onMinusButtonClick(SkillType::Demolitions);
-    });
-    _controls.STE_MINUS_BTN->setOnClick([this]() {
-        onMinusButtonClick(SkillType::Stealth);
-    });
-    _controls.AWA_MINUS_BTN->setOnClick([this]() {
-        onMinusButtonClick(SkillType::Awareness);
-    });
-    _controls.PER_MINUS_BTN->setOnClick([this]() {
-        onMinusButtonClick(SkillType::Persuade);
-    });
-    _controls.REP_MINUS_BTN->setOnClick([this]() {
-        onMinusButtonClick(SkillType::Repair);
-    });
-    _controls.SEC_MINUS_BTN->setOnClick([this]() {
-        onMinusButtonClick(SkillType::Security);
-    });
-    _controls.TRE_MINUS_BTN->setOnClick([this]() {
-        onMinusButtonClick(SkillType::TreatInjury);
-    });
-
-    _controls.COM_PLUS_BTN->setOnClick([this]() {
-        onPlusButtonClick(SkillType::ComputerUse);
-    });
-    _controls.DEM_PLUS_BTN->setOnClick([this]() {
-        onPlusButtonClick(SkillType::Demolitions);
-    });
-    _controls.STE_PLUS_BTN->setOnClick([this]() {
-        onPlusButtonClick(SkillType::Stealth);
-    });
-    _controls.AWA_PLUS_BTN->setOnClick([this]() {
-        onPlusButtonClick(SkillType::Awareness);
-    });
-    _controls.PER_PLUS_BTN->setOnClick([this]() {
-        onPlusButtonClick(SkillType::Persuade);
-    });
-    _controls.REP_PLUS_BTN->setOnClick([this]() {
-        onPlusButtonClick(SkillType::Repair);
-    });
-    _controls.SEC_PLUS_BTN->setOnClick([this]() {
-        onPlusButtonClick(SkillType::Security);
-    });
-    _controls.TRE_PLUS_BTN->setOnClick([this]() {
-        onPlusButtonClick(SkillType::TreatInjury);
-    });
+    followKeyboard(*_gui, {"BTN_ACCEPT", "BTN_RECOMMENDED", "BTN_BACK"});
 }
 
 void CharGenSkills::reset(bool newGame) {
     const CreatureAttributes &attributes = _charGen.character().attributes;
     std::shared_ptr<CreatureClass> clazz(_services.game.classes.get(attributes.getEffectiveClass()));
-    // A level-up starts from the leader's ranks and unspent points, so opening
-    // the screen again during the level-up starts the level's skills over.
-    const CreatureAttributes &start = newGame ? attributes : _game.party().getLeader()->attributes();
-
+    _attributes = attributes;
     _allocationLevel = attributes.getAggregateLevel() + (newGame ? 0 : 1);
-    // A level that makes the total level 1 gives the first level's points in
-    // place of any left unspent; a later level adds its points to those left
-    // unspent before.
-    const bool firstLevel = _allocationLevel == 1;
-    const int levelPoints = clazz->skillPointsForLevel(
-        attributes.getAbilityModifier(Ability::Intelligence), firstLevel, _game.isTSL());
-    _points = firstLevel ? levelPoints : start.unspentSkillPoints() + levelPoints;
 
-    _attributes = start;
+    // A level that makes the total level 1 gives the first level's points in
+    // place of any left unspent.
+    const bool firstLevel = _allocationLevel == 1;
+    int levelPoints = clazz->skillPointsForLevel(
+        attributes.getAbilityModifier(Ability::Intelligence), firstLevel, _game.isTSL());
+
     if (newGame) {
-        _effectFeats.clear();
+        for (SkillType skill : kSkills) {
+            _attributes.setSkillRank(skill, 0);
+        }
+        _startingPoints = levelPoints;
         _levelled = kNewCharacterLevelling;
-        _attributes.setSkillRank(SkillType::ComputerUse, 0);
-        _attributes.setSkillRank(SkillType::Demolitions, 0);
-        _attributes.setSkillRank(SkillType::Stealth, 0);
-        _attributes.setSkillRank(SkillType::Awareness, 0);
-        _attributes.setSkillRank(SkillType::Persuade, 0);
-        _attributes.setSkillRank(SkillType::Repair, 0);
-        _attributes.setSkillRank(SkillType::Security, 0);
-        _attributes.setSkillRank(SkillType::TreatInjury, 0);
+        _effectFeats.clear();
+        _controls.MAIN_TITLE_LBL->setTextMessage(_mainTitle);
     } else {
+        // A level-up adds this level's points to those left unspent before.
         // A creature other than the player character in control levels
         // under the non-player rules.
+        _startingPoints = firstLevel ? levelPoints : attributes.unspentSkillPoints() + levelPoints;
         std::shared_ptr<Creature> creature(_game.party().getLeader());
         _levelled = LevellingCreature {creature->levelsAsPlayerCharacter(), creature->racialType() == RacialType::Droid, creature->tag()};
         _effectFeats = creature->effectFeats();
+        _controls.MAIN_TITLE_LBL->setTextMessage(_services.resource.strings.getText(CharacterGeneration::kLevelUpTitleStrRef));
     }
-    _startAttributes = _attributes;
-    _startPoints = _points;
+    _points = _startingPoints;
 
+    _startingRanks.clear();
+    for (SkillType skill : kSkills) {
+        _startingRanks[skill] = _attributes.getSkillRank(skill);
+    }
+
+    _focusedSkill = SkillType::ComputerUse;
     refreshControls();
-}
-
-void CharGenSkills::recommend() {
-    // The recommendation starts over from the screen's opening ranks.
-    _attributes = _startAttributes;
-    _points = _startPoints;
-    const ClassType clazz = _charGen.character().attributes.getEffectiveClass();
-    addRecommendedSkills(
-        _services.game.skills, _attributes, *_services.game.classes.get(clazz), _points, _allocationLevel,
-        _levelled, _effectFeats, _game.isTSL());
-    refreshControls();
-}
-
-void CharGenSkills::accept() {
-    updateCharacter();
-    _charGen.acceptScreen();
+    refreshFocus();
+    // The first skill's rank holds the keyboard as the panel opens.
+    _gui->clearActiveControl();
+    _gui->selectActiveControl(rows().front().value);
 }
 
 void CharGenSkills::refreshControls() {
     _controls.REMAINING_SELECTIONS_LBL->setTextMessage(std::to_string(_points));
 
-    _controls.COMPUTER_USE_POINTS_BTN->setTextMessage(std::to_string(_attributes.getSkillRank(SkillType::ComputerUse)));
-    _controls.DEMOLITIONS_POINTS_BTN->setTextMessage(std::to_string(_attributes.getSkillRank(SkillType::Demolitions)));
-    _controls.STEALTH_POINTS_BTN->setTextMessage(std::to_string(_attributes.getSkillRank(SkillType::Stealth)));
-    _controls.AWARENESS_POINTS_BTN->setTextMessage(std::to_string(_attributes.getSkillRank(SkillType::Awareness)));
-    _controls.PERSUADE_POINTS_BTN->setTextMessage(std::to_string(_attributes.getSkillRank(SkillType::Persuade)));
-    _controls.REPAIR_POINTS_BTN->setTextMessage(std::to_string(_attributes.getSkillRank(SkillType::Repair)));
-    _controls.SECURITY_POINTS_BTN->setTextMessage(std::to_string(_attributes.getSkillRank(SkillType::Security)));
-    _controls.TREAT_INJURY_POINTS_BTN->setTextMessage(std::to_string(_attributes.getSkillRank(SkillType::TreatInjury)));
-
-    // Minus takes back only the ranks this screen placed: a new character's
-    // start at zero, a level-up's at the character's own, so a level-up
-    // cannot trade one skill's ranks for another's.
-    _controls.COM_MINUS_BTN->setVisible(canDecreaseSkill(SkillType::ComputerUse));
-    _controls.DEM_MINUS_BTN->setVisible(canDecreaseSkill(SkillType::Demolitions));
-    _controls.STE_MINUS_BTN->setVisible(canDecreaseSkill(SkillType::Stealth));
-    _controls.AWA_MINUS_BTN->setVisible(canDecreaseSkill(SkillType::Awareness));
-    _controls.PER_MINUS_BTN->setVisible(canDecreaseSkill(SkillType::Persuade));
-    _controls.REP_MINUS_BTN->setVisible(canDecreaseSkill(SkillType::Repair));
-    _controls.SEC_MINUS_BTN->setVisible(canDecreaseSkill(SkillType::Security));
-    _controls.TRE_MINUS_BTN->setVisible(canDecreaseSkill(SkillType::TreatInjury));
-
-    _controls.COM_PLUS_BTN->setVisible(canIncreaseSkill(SkillType::ComputerUse));
-    _controls.DEM_PLUS_BTN->setVisible(canIncreaseSkill(SkillType::Demolitions));
-    _controls.STE_PLUS_BTN->setVisible(canIncreaseSkill(SkillType::Stealth));
-    _controls.AWA_PLUS_BTN->setVisible(canIncreaseSkill(SkillType::Awareness));
-    _controls.PER_PLUS_BTN->setVisible(canIncreaseSkill(SkillType::Persuade));
-    _controls.REP_PLUS_BTN->setVisible(canIncreaseSkill(SkillType::Repair));
-    _controls.SEC_PLUS_BTN->setVisible(canIncreaseSkill(SkillType::Security));
-    _controls.TRE_PLUS_BTN->setVisible(canIncreaseSkill(SkillType::TreatInjury));
-}
-
-bool CharGenSkills::canDecreaseSkill(SkillType skill) const {
-    return _attributes.getSkillRank(skill) > _startAttributes.getSkillRank(skill);
-}
-
-bool CharGenSkills::canIncreaseSkill(SkillType skill) const {
-    if (isRestricted(skill)) {
-        return false;
+    for (size_t index = 0; index < kSkills.size(); ++index) {
+        const SkillType skill = kSkills[index];
+        const auto &row = rows()[index];
+        int rank = _attributes.getSkillRank(skill);
+        row.value.setTextMessage(std::to_string(rank));
+        row.minus.setVisible(rank > _startingRanks.at(skill));
+        row.plus.setVisible(!isRestricted(skill) && rank != panelMaxSkillRank(skill));
     }
-    // A skill the creature's classes cannot use takes no rank.
+}
+
+void CharGenSkills::refreshFocus() {
+    bool tsl = _game.isTSL();
+
+    for (size_t index = 0; index < kSkills.size(); ++index) {
+        const SkillType skill = kSkills[index];
+        const auto &row = rows()[index];
+        bool restricted = isRestricted(skill);
+        glm::vec3 color;
+        glm::vec3 focusedColor;
+        if (tsl) {
+            // TSL draws a skill the creature may not raise greyed, selected
+            // or not, and a class skill in its bonus colour; the selected
+            // skill otherwise takes the highlight colour.
+            bool classSkill = _attributes.isClassSkill(skill, _effectFeats, tsl);
+            color = restricted ? kTSLColorDisabledText : (classSkill ? kTSLColorBonus : kTSLColorNewText);
+            focusedColor = restricted ? kTSLColorDisabledText : (classSkill ? kTSLColorBonus : kTSLColorNewHighlight);
+        } else {
+            // KotOR draws a skill the creature may not raise greyed, selected
+            // or not, the selected skill yellow and the others blue.
+            color = restricted ? kK1ColorDisabledText : kK1ColorBlue;
+            focusedColor = restricted ? kK1ColorDisabledText : kColorYellow;
+        }
+        if (skill == _focusedSkill) {
+            color = focusedColor;
+        }
+        row.name.setTextColor(color);
+        row.value.setTextColor(color);
+    }
+
+    bool classSkill = _attributes.isClassSkill(_focusedSkill, _effectFeats, tsl);
+    _controls.CLASSSKL_LBL->setTextMessage(_services.resource.strings.getText(
+        classSkill ? kClassSkillStrRef : kCrossClassSkillStrRef));
+    if (tsl) {
+        _controls.CLASSSKL_LBL->setTextColor(classSkill ? kTSLColorBonus : kTSLColorNewText);
+    }
+    const Skill &skill = *_services.game.skills.get(_focusedSkill);
+    _controls.COST_POINTS_LBL->setTextMessage(std::to_string(_attributes.getSkillPointCost(skill, _focusedSkill, _effectFeats, tsl)));
+
+    _controls.LB_DESC->clearItems();
+    _controls.LB_DESC->addTextLinesAsItems(skill.description);
+}
+
+int CharGenSkills::panelMaxSkillRank(SkillType skill) const {
+    return CreatureAttributes::maxSkillRank(_attributes.isClassSkill(skill, _effectFeats, _game.isTSL()), _allocationLevel);
+}
+
+bool CharGenSkills::isRestricted(SkillType skill) const {
     const Skill &rules = *_services.game.skills.get(skill);
-    const bool classSkill = _attributes.isClassSkill(skill, _effectFeats, _game.isTSL());
-    return canClassesUseSkill(rules, _attributes) &&
-           _attributes.canRaiseSkillRank(skill, classSkill, _allocationLevel, _points);
+    return !canRaiseSkill(rules, skill, _levelled, _game.isTSL());
 }
 
 void CharGenSkills::updateCharacter() {
@@ -300,44 +220,75 @@ void CharGenSkills::updateCharacter() {
     _charGen.setCharacter(std::move(character));
 }
 
-bool CharGenSkills::isRestricted(SkillType skill) const {
+void CharGenSkills::accept() {
+    updateCharacter();
+    _charGen.acceptScreen();
+}
+
+void CharGenSkills::onRecommendedButtonClick() {
+    _points = _startingPoints;
+    for (auto &[skill, rank] : _startingRanks) {
+        _attributes.setSkillRank(skill, rank);
+    }
+    std::shared_ptr<CreatureClass> clazz(_services.game.classes.get(_attributes.getEffectiveClass()));
+    addRecommendedSkills(
+        _services.game.skills, _attributes, *clazz, _points, _allocationLevel,
+        _levelled, _effectFeats, _game.isTSL());
+    refreshControls();
+}
+
+void CharGenSkills::onMinusButtonClick() {
+    const SkillType skill = _focusedSkill;
+    int rank = _attributes.getSkillRank(skill);
+    if (rank <= _startingRanks.at(skill)) {
+        return;
+    }
+    _attributes.setSkillRank(skill, rank - 1);
+    _points += _attributes.getSkillPointCost(*_services.game.skills.get(skill), skill, _effectFeats, _game.isTSL());
+    refreshControls();
+}
+
+void CharGenSkills::onPlusButtonClick() {
+    bool tsl = _game.isTSL();
+    const SkillType skill = _focusedSkill;
+
+    switch (skillRaiseRefusal(*_services.game.skills.get(skill), skill, _levelled, tsl)) {
+    case SkillRaiseRefusal::NotPlayerCharacter:
+        _game.showMessagePopup(_services.resource.strings.getText(kNotForNPCStrRef));
+        return;
+    case SkillRaiseRefusal::Droid:
+        _game.showMessagePopup(_services.resource.strings.getText(kNotForDroidStrRef));
+        return;
+    case SkillRaiseRefusal::None:
+        break;
+    }
+
+    // Below the panel's maximum a rank the points cover is bought;
+    // otherwise the message says what is short, the points or the rank.
     const Skill &rules = *_services.game.skills.get(skill);
-    return !canRaiseSkill(rules, skill, _levelled, _game.isTSL());
-}
-
-int CharGenSkills::getPointCost(SkillType skill) const {
-    return _attributes.getSkillPointCost(*_services.game.skills.get(skill), skill, _effectFeats, _game.isTSL());
-}
-
-void CharGenSkills::onMinusButtonClick(SkillType skill) {
-    _attributes.setSkillRank(skill, _attributes.getSkillRank(skill) - 1);
-    _points += getPointCost(skill);
-    refreshControls();
-}
-
-void CharGenSkills::onPlusButtonClick(SkillType skill) {
-    _attributes.increaseSkillRank(*_services.game.skills.get(skill), skill, _points, _allocationLevel, _effectFeats, _game.isTSL());
-    refreshControls();
-}
-
-void CharGenSkills::onSkillLabelSelectionChanged(SkillType skill, Label &label, Button &points, bool selected) {
-    // The hovered row's name and points pulse.
-    label.setTextPulsing(selected);
-    points.setTextPulsing(selected);
-    if (!selected)
+    const int maxRank = panelMaxSkillRank(skill);
+    const bool affordable = _points >= _attributes.getSkillPointCost(rules, skill, _effectFeats, tsl);
+    if (_attributes.getSkillRank(skill) < maxRank && affordable) {
+        _attributes.increaseSkillRank(rules, skill, _points, _allocationLevel, _effectFeats, tsl);
+        refreshControls();
         return;
-
-    auto maybeDescription = g_descStrRefBySkill.find(skill);
-    if (maybeDescription == g_descStrRefBySkill.end())
+    }
+    if (!affordable) {
+        _game.showMessagePopup(_services.resource.strings.getText(kNotEnoughPointsStrRef));
         return;
+    }
+    // The message names the maximum rank.
+    int strRef = _attributes.isClassSkill(skill, _effectFeats, tsl) ? kMaxClassSkillRankStrRef : kMaxCrossClassSkillRankStrRef;
+    _game.showMessagePopup(_game.getInterfaceText(strRef, {{0, std::to_string(maxRank)}}));
+}
 
-    std::string description(_services.resource.strings.getText(maybeDescription->second));
-    _controls.LB_DESC->clearItems();
-    _controls.LB_DESC->addTextLinesAsItems(description);
+void CharGenSkills::onRowSelected(size_t index) {
+    _focusedSkill = kSkills[index];
+    refreshFocus();
 }
 
 void CharGenSkills::selectFirstEntryForCapture() {
-    _controls.COMPUTER_USE_LBL->setSelected(true);
+    _controls.COMPUTER_USE_POINTS_BTN->setSelected(true);
 }
 
 } // namespace game

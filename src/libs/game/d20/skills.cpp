@@ -137,15 +137,23 @@ bool canCreatureUseSkill(
 // The TSL companion G0-T0, a droid that may still raise Stealth.
 static constexpr char kG0T0Tag[] = "g0t0";
 
-bool canRaiseSkill(const Skill &skill, SkillType type, const LevellingCreature &creature, bool tsl) {
+SkillRaiseRefusal skillRaiseRefusal(const Skill &skill, SkillType type, const LevellingCreature &creature, bool tsl) {
+    // Player character rules open every skill.
     if (creature.pcRules) {
-        return true;
+        return SkillRaiseRefusal::None;
     }
     if (!skill.npcCanUse) {
-        return false;
+        return SkillRaiseRefusal::NotPlayerCharacter;
     }
     const bool g0t0Stealth {tsl && type == SkillType::Stealth && boost::iequals(creature.tag, kG0T0Tag)};
-    return !creature.droid || skill.droidCanUse || g0t0Stealth;
+    if (creature.droid && !skill.droidCanUse && !g0t0Stealth) {
+        return SkillRaiseRefusal::Droid;
+    }
+    return SkillRaiseRefusal::None;
+}
+
+bool canRaiseSkill(const Skill &skill, SkillType type, const LevellingCreature &creature, bool tsl) {
+    return skillRaiseRefusal(skill, type, creature, tsl) == SkillRaiseRefusal::None;
 }
 
 void addRecommendedSkills(
