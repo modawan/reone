@@ -75,6 +75,7 @@ void GUI::load(const Gff &gui) {
         auto &parent = *maybeParent->second;
         for (auto &child : children) {
             parent.addChildToBack(child);
+            _layoutParents[&child.get()] = &parent;
         }
     }
 
@@ -284,9 +285,11 @@ bool GUI::handle(const input::Event &event) {
     case input::EventType::MouseButtonDown:
         _tooltip.press();
         if (event.button.button == input::MouseButton::Left) {
-            auto control = findControlAt(
+            // A press on a control that takes no clicks is its selectable
+            // parent's.
+            auto control = pointerTarget(findControlAt(
                 event.button.x, event.button.y,
-                [](const auto &control) { return control.isSelectable(); });
+                [this](const auto &control) { return takesPress(control); }));
             _mouseCapture = control;
             if (control) {
                 auto ctrlCoords = controlCoordinates(control->get(), event.button.x, event.button.y);
@@ -301,13 +304,11 @@ bool GUI::handle(const input::Event &event) {
     case input::EventType::MouseButtonUp:
         if (_mouseCapture && event.button.button == input::MouseButton::Left) {
             // The release goes to the pressed control alone, which it clicks
-            // when the pointer is still over it.
+            // when the pointer is still over it, or over a control placed in
+            // it.
             auto &pressed = _mouseCapture->get();
             _mouseCapture.reset();
-            auto control = findControlAt(
-                event.button.x, event.button.y,
-                [](const auto &control) { return control.isSelectable(); });
-            const bool over = control && &control->get() == &pressed;
+            const bool over = releasedOver(pressed, event.button.x, event.button.y);
             auto ctrlCoords = controlCoordinates(pressed, event.button.x, event.button.y);
             if (!pressed.handleMouseUp(ctrlCoords.x, ctrlCoords.y, over, event.button.clicks)) {
                 break;
@@ -452,14 +453,16 @@ bool GUI::handleKeyUp(input::KeyCode key) {
 }
 
 void GUI::updateSelection(int screenX, int screenY) {
-    auto control = findControlAt(
+    auto hit = findControlAt(
         screenX, screenY,
-        [](const auto &control) { return control.isSelectable() && control.isSelectedOnHover(); });
-    _tooltip.hover(*this, control);
+        [this](const auto &control) { return takesPointer(control); });
+    _tooltip.hover(*this, tooltipSource(hit));
     if (_hilightFollowsKeyboard) {
-        followPointer(control);
+        followPointer(hit);
         return;
     }
+    // A control that takes no clicks stands for its selectable parent.
+    auto control = pointerTarget(hit);
     if (isHovered(control)) {
         return;
     }
@@ -478,27 +481,30 @@ void GUI::updateSelection(int screenX, int screenY) {
 }
 
 void GUI::followPointer(const std::optional<std::reference_wrapper<Control>> &control) {
-    if (control && hilightFollowsKeyboard(control->get()) && !holdsKeyboard(control->get())) {
-        auto &target = control->get();
+    // A control that takes no clicks stands for its selectable parent.
+    auto hovered = pointerTarget(control);
+    auto owner = hovered ? keyboardOwner(hovered->get()) : std::nullopt;
+    if (owner && !holdsKeyboard(owner->get())) {
+        auto &target = owner->get();
         if (!target.isSelected()) {
             onEntered(target.tag());
         }
         setActiveControl(target);
         hilight(target);
     }
-    if (isHovered(control)) {
+    if (isHovered(hovered)) {
         return;
     }
-    if (control) {
-        enterHovered(control->get());
+    if (hovered) {
+        enterHovered(hovered->get());
     }
     if (_selection) {
         auto &left = _selection->get();
-        if (!hilightFollowsKeyboard(left) || (control && hilightFollowsKeyboard(control->get()))) {
+        if (!hilightFollowsKeyboard(left) || (hovered && hilightFollowsKeyboard(hovered->get()))) {
             unhilight(left);
         }
     }
-    setHovered(control);
+    setHovered(hovered);
 }
 
 bool GUI::isHovered(const std::optional<std::reference_wrapper<Control>> &control) const {
@@ -527,14 +533,16 @@ void GUI::enterHovered(Control &control) {
 }
 
 bool GUI::hilightFollowsKeyboard(const Control &control) const {
-    return _hilightFollowsKeyboard && control.takesKeyboardOnHover() && control.type() != ControlType::ListBox;
+    return _hilightFollowsKeyboard && control.isSelectable() && control.takesKeyboardOnHover() &&
+           control.type() != ControlType::ListBox;
 }
 
 void GUI::hoverOnOpening(glm::ivec2 pointer) {
     _pointerPosition = pointer;
-    auto control = findControlAt(
+    // A control that takes no clicks stands for its selectable parent.
+    auto control = pointerTarget(findControlAt(
         pointer.x, pointer.y,
-        [](const auto &control) { return control.isSelectable() && control.isSelectedOnHover(); });
+        [this](const auto &control) { return takesPointer(control); }));
     if (_selection && !isHovered(control)) {
         auto &left = _selection->get();
         if (!holdsKeyboard(left) || !hilightFollowsKeyboard(left)) {
@@ -696,7 +704,67 @@ std::optional<std::reference_wrapper<Control>> GUI::moveTarget(const Control &co
 }
 
 bool GUI::hasSelectableControlAt(int x, int y) const {
-    return findControlAt(x, y, [](const auto &control) { return control.isSelectable(); }).has_value();
+    return findControlAt(x, y, [this](const auto &control) { return takesPress(control); }).has_value();
+}
+
+std::optional<std::reference_wrapper<Control>> GUI::selectableParent(const Control &control) const {
+    for (auto parent = _layoutParents.find(&control); parent != _layoutParents.end(); parent = _layoutParents.find(parent->second)) {
+        auto &candidate = *parent->second;
+        if (candidate.isSelectable()) {
+            if (!candidate.isVisible() || candidate.isDisabled()) {
+                return std::nullopt;
+            }
+            return candidate;
+        }
+    }
+    return std::nullopt;
+}
+
+bool GUI::releasedOver(const Control &pressed, int x, int y) const {
+    auto control = findControlAt(x, y, [this](const auto &control) { return takesPress(control); });
+    auto owner = control ? selectableParent(control->get()) : std::nullopt;
+    return control && (&control->get() == &pressed || (owner && &owner->get() == &pressed));
+}
+
+bool GUI::takesPress(const Control &control) const {
+    return control.isSelectable() || selectableParent(control).has_value();
+}
+
+bool GUI::takesPointer(const Control &control) const {
+    if (control.isSelectable()) {
+        return control.isSelectedOnHover();
+    }
+    auto parent = selectableParent(control);
+    return parent && parent->get().isSelectedOnHover();
+}
+
+std::optional<std::reference_wrapper<Control>> GUI::keyboardOwner(Control &hovered) const {
+    if (hilightFollowsKeyboard(hovered)) {
+        return hovered;
+    }
+    if (auto parent = selectableParent(hovered); parent && hilightFollowsKeyboard(parent->get())) {
+        return parent;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::reference_wrapper<Control>> GUI::pointerTarget(const std::optional<std::reference_wrapper<Control>> &hit) const {
+    if (!hit || hit->get().isSelectable()) {
+        return hit;
+    }
+    return selectableParent(hit->get());
+}
+
+std::optional<std::reference_wrapper<Control>> GUI::tooltipSource(const std::optional<std::reference_wrapper<Control>> &hit) const {
+    if (!hit || !hit->get().tooltip().empty()) {
+        return hit;
+    }
+    for (auto parent = _layoutParents.find(&hit->get()); parent != _layoutParents.end(); parent = _layoutParents.find(parent->second)) {
+        if (!parent->second->tooltip().empty()) {
+            return *parent->second;
+        }
+    }
+    return hit;
 }
 
 std::optional<std::reference_wrapper<Control>> GUI::findControlAt(int x, int y,
