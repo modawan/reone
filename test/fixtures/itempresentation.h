@@ -97,7 +97,7 @@ public:
             return nullptr;
         auto self = const_cast<RecordingGUI *>(this);
         ControlType type = ControlType::Label;
-        if (tag.rfind("BTN_", 0) == 0)
+        if (tag.rfind("BTN_", 0) == 0 || (tag.size() > 4 && tag.compare(tag.size() - 4, 4, "_BTN") == 0))
             type = ControlType::Button;
         else if (tag.rfind("LBLH_", 0) == 0)
             type = ControlType::ImageButton;
