@@ -125,6 +125,9 @@ void PortraitSelection::stepPortrait(int step) {
 }
 
 void PortraitSelection::setButtonColors(Control &control) {
+    if (_game.isTSL()) {
+        return;
+    }
     Control::Text text(control.text());
     text.color = _baseColor;
     control.setText(std::move(text));

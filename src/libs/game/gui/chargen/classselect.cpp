@@ -213,6 +213,14 @@ void ClassSelection::setupClassButtons() {
     }
 }
 
+void ClassSelection::relightChosenClass() {
+    if (!_selectedButton) {
+        return;
+    }
+    _gui->clearActiveControl();
+    _gui->selectActiveControl(*_classButtons[*_selectedButton].control);
+}
+
 void ClassSelection::update(float dt) {
     GameGUI::update(dt);
     for (int index = 0; index < kClassButtonCount; ++index) {
@@ -271,6 +279,9 @@ void ClassSelection::loadClassButtonModel(int index) {
 }
 
 void ClassSelection::setButtonColors(Control &control) {
+    if (_game.isTSL()) {
+        return;
+    }
     control.setBorderColor(_baseColor);
     control.setHilightColor(_hilightColor);
 }

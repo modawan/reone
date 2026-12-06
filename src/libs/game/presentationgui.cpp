@@ -52,6 +52,8 @@ static constexpr float kTSLItemCountGrowth = 1.0f;
 // The workbench's item and upgrade lists box a stack count as an item list
 // does, or this wide for a count of three or more digits in both titles.
 static constexpr float kUpgradeListCountWideWidth = 42.0f;
+// A skill entry is this high in each title.
+static constexpr int kSkillRowHeight = 42;
 
 PresentationGUI::PresentationGUI(resource::GameID gameId,
                                  const graphics::GraphicsOptions &options,
@@ -339,6 +341,10 @@ void PresentationGUI::useUpgradeListLayout(ListBox &listBox) const {
     } else {
         listBox.setIconTextBox({kK1ItemRowHeight, kItemCountWidth, kUpgradeListCountWideWidth, 0.0f, false});
     }
+}
+
+void PresentationGUI::useSkillEntryHeight(ListBox &listBox) const {
+    listBox.setItemAuthoredHeight(kSkillRowHeight);
 }
 
 void PresentationGUI::centerRootInCanvas(int canvasWidth, int canvasHeight) {

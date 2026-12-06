@@ -81,10 +81,6 @@ static bool isUnarmedSpecialistFeat(FeatType type) {
     return value >= first && value < first + kUnarmedSpecialistRanks;
 }
 
-static bool hasPrerequisite(const Feat &feat, FeatType prerequisite) {
-    return feat.preReqFeat1 == prerequisite || feat.preReqFeat2 == prerequisite;
-}
-
 // A feat is acquired when it is held, given by an effect or chosen.
 static bool isAcquired(
     FeatType type,
@@ -123,176 +119,8 @@ static bool isExcludedForCompanion(const Feat &feat, const std::string &companio
     return level != feat.companionLevels.end() && !level->second;
 }
 
-static std::vector<FeatType> getValidPrerequisites(
-    const Feat &feat,
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats) {
-
-    std::vector<FeatType> result;
-    for (const auto &prerequisite : {feat.preReqFeat1, feat.preReqFeat2}) {
-        if (prerequisite && feats.count(*prerequisite) > 0) {
-            result.push_back(*prerequisite);
-        }
-    }
-    return result;
-}
-
-static bool dependsOn(
-    FeatType type,
-    FeatType prerequisite,
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats,
-    std::set<FeatType> &visited) {
-
-    if (!visited.insert(type).second) {
-        return false;
-    }
-
-    auto maybeFeat = feats.find(type);
-    if (maybeFeat == feats.end()) {
-        return false;
-    }
-
-    for (auto directPrerequisite : getValidPrerequisites(*maybeFeat->second, feats)) {
-        if (directPrerequisite == prerequisite ||
-            dependsOn(directPrerequisite, prerequisite, feats, visited)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool dependsOn(
-    FeatType type,
-    FeatType prerequisite,
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats) {
-
-    std::set<FeatType> visited;
-    return dependsOn(type, prerequisite, feats, visited);
-}
-
-static bool isCoherentSuccessor(
-    const Feat &parent,
-    FeatType parentType,
-    const Feat &child,
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats) {
-
-    if (hasPrerequisite(child, parentType)) {
-        return true;
-    }
-
-    auto childPrerequisites = getValidPrerequisites(child, feats);
-    return childPrerequisites.empty() && child.pips == parent.pips + 1;
-}
-
-static std::optional<FeatType> getPrerequisiteParent(
-    const Feat &feat,
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats) {
-
-    auto prerequisites = getValidPrerequisites(feat, feats);
-    if (prerequisites.size() == 1) {
-        return prerequisites.front();
-    }
-    if (prerequisites.size() != 2) {
-        return std::nullopt;
-    }
-
-    if (dependsOn(prerequisites[0], prerequisites[1], feats)) {
-        return prerequisites[0];
-    }
-    if (dependsOn(prerequisites[1], prerequisites[0], feats)) {
-        return prerequisites[1];
-    }
-    return std::nullopt;
-}
-
-static std::unordered_map<FeatType, FeatType> getDisplayParents(
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats) {
-
-    std::unordered_map<FeatType, std::vector<FeatType>> successorParents;
-    for (auto &feat : feats) {
-        if (!isValidFeat(feat.second->successor) || feats.count(feat.second->successor) == 0) {
-            continue;
-        }
-
-        const Feat &child = *feats.at(feat.second->successor);
-        if (isCoherentSuccessor(*feat.second, feat.first, child, feats)) {
-            successorParents[feat.second->successor].push_back(feat.first);
-        }
-    }
-
-    std::unordered_map<FeatType, FeatType> result;
-    for (auto &feat : feats) {
-        auto maybeSuccessorParents = successorParents.find(feat.first);
-        if (maybeSuccessorParents != successorParents.end() && maybeSuccessorParents->second.size() == 1) {
-            result.insert({feat.first, maybeSuccessorParents->second.front()});
-            continue;
-        }
-
-        auto prerequisiteParent = getPrerequisiteParent(*feat.second, feats);
-        if (prerequisiteParent) {
-            result.insert({feat.first, *prerequisiteParent});
-        }
-    }
-    return result;
-}
-
-static FeatType getChainRoot(
-    FeatType type,
-    const std::unordered_map<FeatType, FeatType> &parents) {
-
-    FeatType result = type;
-    std::set<FeatType> visited;
-    while (visited.insert(result).second) {
-        auto maybeParent = parents.find(result);
-        if (maybeParent == parents.end()) {
-            break;
-        }
-        result = maybeParent->second;
-    }
-    return result;
-}
-
-static int getVisualIndex(
-    FeatType type,
-    const std::unordered_map<FeatType, FeatType> &parents) {
-
-    int result = 0;
-    FeatType current = type;
-    std::set<FeatType> visited;
-    while (visited.insert(current).second) {
-        auto maybeParent = parents.find(current);
-        if (maybeParent == parents.end()) {
-            break;
-        }
-        ++result;
-        current = maybeParent->second;
-    }
-    return result;
-}
-
-static bool hasOwnedChainMember(
-    FeatType type,
-    const CreatureAttributes &attributes,
-    const std::unordered_map<FeatType, FeatType> &parents) {
-
-    FeatType current = type;
-    std::set<FeatType> visited;
-    while (visited.insert(current).second) {
-        if (attributes.hasFeat(current)) {
-            return true;
-        }
-
-        auto maybeParent = parents.find(current);
-        if (maybeParent == parents.end()) {
-            break;
-        }
-        current = maybeParent->second;
-    }
-    return false;
-}
-
 void Feats::init(resource::GameID gameId) {
     _tsl = gameId == resource::GameID::TSL;
-
     std::shared_ptr<TwoDA> feats(_twoDas.get("feat"));
     if (!feats) {
         return;
@@ -347,7 +175,6 @@ void Feats::init(resource::GameID gameId) {
         // The next rank of the feat's chain is a row too; none when blank or
         // below zero.
         const FeatType successor = featOrNone("successor").value_or(FeatType::Invalid);
-        int pips = feats->getInt(row, "pips");
         std::optional<int> spellId = feats->getIntOpt(row, "spellid");
 
         auto feat = std::make_shared<Feat>();
@@ -367,7 +194,6 @@ void Feats::init(resource::GameID gameId) {
         feat->minAbilityScores = std::move(minAbilityScores);
         feat->requiredSkill = requiredSkill;
         feat->successor = successor;
-        feat->pips = pips;
         feat->spellId = spellId;
         for (auto column : kCompanionColumns) {
             int level = feats->getInt(row, column);
@@ -510,42 +336,6 @@ bool Feats::meetsRequirements(const Feat &feat, const FeatChoice &choice) const 
 
 bool Feats::hasPrerequisites(FeatType type, const CreatureAttributes &attributes, const std::set<FeatType> &effectFeats, const std::set<FeatType> &chosen) const {
     return meetsPrerequisites(*_feats.at(type), attributes, effectFeats, chosen);
-}
-
-std::vector<FeatDisplayEntry> Feats::getLevelUpDisplayEntries(const CreatureAttributes &attributes, const CreatureClass &clazz) const {
-    auto parents = getDisplayParents(_feats);
-
-    std::vector<FeatDisplayEntry> result;
-    for (auto &feat : _feats) {
-        FeatType chainRoot = getChainRoot(feat.first, parents);
-
-        bool owned = attributes.hasFeat(feat.first);
-        bool chainVisible = clazz.isFeatSelectable(chainRoot);
-        bool manualFeatVisible = clazz.isFeatSelectable(feat.first) &&
-                                 (chainVisible || hasOwnedChainMember(feat.first, attributes, parents));
-        bool visible = owned || manualFeatVisible;
-        if (!visible) {
-            continue;
-        }
-
-        FeatDisplayEntry entry;
-        entry.type = feat.first;
-        entry.chainRoot = chainRoot;
-        entry.tier = feat.second->pips;
-        entry.visualIndex = getVisualIndex(feat.first, parents);
-        result.push_back(std::move(entry));
-    }
-
-    std::sort(result.begin(), result.end(), [](const auto &left, const auto &right) {
-        if (left.chainRoot != right.chainRoot) {
-            return static_cast<int>(left.chainRoot) < static_cast<int>(right.chainRoot);
-        }
-        if (left.visualIndex != right.visualIndex) {
-            return left.visualIndex < right.visualIndex;
-        }
-        return static_cast<int>(left.type) < static_cast<int>(right.type);
-    });
-    return result;
 }
 
 // The feats in feat order: first those without prerequisites, then those

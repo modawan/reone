@@ -17,6 +17,7 @@
 
 #include "reone/game/gui/chargen.h"
 
+#include <set>
 #include <unordered_set>
 
 #include "reone/game/d20/classes.h"
@@ -51,9 +52,8 @@ namespace game {
 /** The tutorial windows that the attribute, skill and power screens bring. */
 static constexpr int kAttributesTutorial = 16;
 static constexpr int kSkillsTutorial = 17;
+static constexpr int kGrantedFeatsTutorial = 18;
 static constexpr int kPowersTutorial = 19;
-/** A new character starts balanced between the light and dark sides. */
-static constexpr int kNewCharacterGoodEvil = 50;
 /** The TSL globals that record the player character's alignment and level. */
 static constexpr char kPlayerAlignmentGlobal[] = "G_PC_Align_Val";
 static constexpr char kPlayerLevelGlobal[] = "G_PC_LEVEL";
@@ -78,6 +78,21 @@ static const std::unordered_set<std::string> kK1PanelControls {"LBL_LEVEL"};
 /** The controls the panel also shows in TSL: its statistics frame and captions. */
 static const std::unordered_set<std::string> kTSLPanelControls {
     "LBL_STATSBACK", "LBL_STATSBORDER", "LBL_PORTBORDER", "LBL_VIT_NAME", "LBL_DEF_NAME", "LBL_BAR1"};
+
+/**
+ * The grants of \p granted that were not held before, each named once, in
+ * the order granted.
+ */
+template <class Type>
+static std::vector<Type> newGrants(const std::vector<Type> &granted, std::set<Type> held) {
+    std::vector<Type> result;
+    for (Type type : granted) {
+        if (held.insert(type).second) {
+            result.push_back(type);
+        }
+    }
+    return result;
+}
 
 CharacterGeneration::CharacterGeneration(Game &game, ServicesView &services) :
     GameGUI(game, services) {
@@ -110,6 +125,7 @@ void CharacterGeneration::onGUILoaded() {
     loadFeats();
     loadPowers();
     loadLevelUp();
+    loadInfoBox();
 }
 
 void CharacterGeneration::loadClassSelection() {
@@ -167,7 +183,17 @@ void CharacterGeneration::loadLevelUp() {
     _levelUp->init();
 }
 
+void CharacterGeneration::loadInfoBox() {
+    _infoBox = std::make_unique<SkillInfoBox>(_game, _services);
+    _infoBox->init();
+}
+
 bool CharacterGeneration::handle(const input::Event &event) {
+    // The box takes all input while it is up.
+    if (_infoBox->isVisible()) {
+        _infoBox->handle(event);
+        return true;
+    }
     // Escape acts as the back button of the panel in front; its repeats do
     // nothing.
     if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
@@ -220,6 +246,9 @@ void CharacterGeneration::update(float dt) {
     GameGUI::update(dt);
     _characterIdle.update(dt);
     getSubGUI()->update(dt);
+    if (_infoBox->isVisible()) {
+        _infoBox->update(dt);
+    }
 }
 
 void CharacterGeneration::render() {
@@ -227,14 +256,22 @@ void CharacterGeneration::render() {
         GameGUI::render();
     }
     getSubGUI()->render();
+    if (_infoBox->isVisible()) {
+        _infoBox->render();
+    }
 }
 
+// Coming back from the panel a class opened, the class chosen stays lit.
 void CharacterGeneration::openClassSelection() {
     _controls.MODEL_LBL->setVisible(false);
+    if (_screen != CharGenScreen::ClassSelection) {
+        _classSelection->relightChosenClass();
+    }
     changeScreen(CharGenScreen::ClassSelection);
 }
 
 void CharacterGeneration::changeScreen(CharGenScreen screen) {
+    dropTutorialRequests();
     getSubGUI()->clearSelection();
     _screen = screen;
     getSubGUI()->hoverOnOpening(_game.pointerPosition());
@@ -247,9 +284,12 @@ void CharacterGeneration::hoverOnOpening(glm::ivec2 pointer) {
     getSubGUI()->hoverOnOpening(pointer);
 }
 
+// Opened by a class, the panel starts anew; returned to from a cancelled
+// character, it is as it was left.
 void CharacterGeneration::openQuickOrCustom() {
     setAttributesVisible(false);
     _controls.MODEL_LBL->setVisible(true);
+    _quickOrCustom->open(_screen == CharGenScreen::ClassSelection);
     changeScreen(CharGenScreen::QuickOrCustom);
 }
 
@@ -272,6 +312,8 @@ void CharacterGeneration::setAttributesVisible(bool visible) {
 }
 
 void CharacterGeneration::startCreation() {
+    // A box left up when the screens were last left goes with them.
+    _infoBox->hide();
     _type = Type::Quick;
     _character = Character();
     _characterIdle.stop();
@@ -310,6 +352,7 @@ void CharacterGeneration::startQuick() {
 }
 
 void CharacterGeneration::startLevelUp(bool forced) {
+    _infoBox->hide();
     _type = Type::LevelUp;
 
     std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
@@ -331,12 +374,17 @@ void CharacterGeneration::startLevelUp(bool forced) {
     showLevelUpTitle(true);
 
     // The coming level grants its feats and powers at once when it offers no
-    // choice of them, and otherwise when their screens open.
+    // choice of them, and otherwise when their screens open. The panel
+    // names those not held before.
+    const std::set<FeatType> featsBefore = _character.attributes.feats();
+    const std::set<SpellType> powersBefore = _character.attributes.spells();
+    std::vector<FeatType> grantedFeats;
     if (!_levelUp->hasFeatChoices()) {
-        addLevelFeats();
+        grantedFeats = newGrants(addLevelFeats(), featsBefore);
     }
+    std::vector<SpellType> grantedPowers;
     if (!_levelUp->hasPowerChoices()) {
-        addLevelPowers();
+        grantedPowers = newGrants(addLevelPowers(), powersBefore);
     }
 
     // Only a TSL level-up that was not forced can be cancelled.
@@ -344,6 +392,20 @@ void CharacterGeneration::startLevelUp(bool forced) {
     _levelUp->start(_game.isTSL() && !forced);
 
     openSteps();
+
+    // The level-up panel names the feats and then the powers it granted at
+    // once, as it opens; KotOR grants no powers at once.
+    std::function<void()> showPowers;
+    if (!grantedPowers.empty()) {
+        showPowers = [this, grantedPowers]() {
+            _infoBox->showPowers(kGrantedPowersStrRef, grantedPowers);
+        };
+    }
+    if (!grantedFeats.empty()) {
+        _infoBox->showFeats(kGrantedFeatsStrRef, grantedFeats, std::move(showPowers));
+    } else if (showPowers) {
+        showPowers();
+    }
 }
 
 void CharacterGeneration::clearLevelUpStep(LevelUpStep step) {
@@ -471,7 +533,8 @@ void CharacterGeneration::openFeatsScreen(bool bonus) {
         // grants, taking back any it was given before.
         grantedFeats = regrantCreationFeats(true);
     }
-    _charGenFeats->reset(_type == Type::LevelUp, bonus, std::move(originalFeats), grantedFeats);
+    std::vector<FeatType> listedFeats = newGrants(grantedFeats, originalFeats);
+    _charGenFeats->reset(_type == Type::LevelUp, bonus, std::move(originalFeats), std::move(listedFeats));
     // With nothing to choose the screen is accepted unseen, and the step
     // after it follows as when it is accepted.
     if (_charGenFeats->remainingPicks() == 0) {
@@ -481,18 +544,42 @@ void CharacterGeneration::openFeatsScreen(bool bonus) {
     }
     _controls.MODEL_LBL->setVisible(false);
     changeScreen(CharGenScreen::Feats);
+    // The feats the screen's grant listed that were not held before are
+    // named after the granted feats tutorial; with none, neither shows.
+    if (!_charGenFeats->grantedFeats().empty()) {
+        showAfterTutorial(kGrantedFeatsTutorial, [this, listed = _charGenFeats->grantedFeats()]() {
+            _infoBox->showFeats(kGrantedFeatsStrRef, listed);
+        });
+    }
 }
 
 void CharacterGeneration::openPowers() {
+    const std::set<SpellType> knownBefore = _character.attributes.spells();
+    std::vector<SpellType> granted;
     if (_type == Type::LevelUp) {
-        addLevelPowers();
+        granted = addLevelPowers();
     }
-    _charGenPowers->reset();
+    _charGenPowers->reset(_type == Type::LevelUp);
     _controls.MODEL_LBL->setVisible(false);
     changeScreen(CharGenScreen::Powers);
-    // TSL asks only when powers are granted, which is not presented yet.
+    // KotOR shows the powers tutorial on every opening. TSL shows it only
+    // when the screen's grant listed powers not known before, ahead of
+    // naming them, each once.
     if (!_game.isTSL()) {
         _game.requestTutorialWindow(kPowersTutorial);
+        return;
+    }
+    const std::vector<SpellType> listed = newGrants(granted, knownBefore);
+    if (!listed.empty()) {
+        showAfterTutorial(kPowersTutorial, [this, listed]() {
+            _infoBox->showPowers(kGrantedPowersStrRef, listed);
+        });
+    }
+}
+
+void CharacterGeneration::showAfterTutorial(int tutorial, const std::function<void()> &show) {
+    if (!_game.requestTutorialWindow(tutorial, show)) {
+        show();
     }
 }
 
@@ -552,13 +639,23 @@ std::vector<FeatType> addCreationFeats(CreatureAttributes &attributes, const IFe
     return feats.addGrantedFeats(attributes, kNewCharacterRace, 0, kObjectTagPlayer, newCharacter);
 }
 
+// A tutorial window a screen asked for, and what it holds back, go with the
+// screen when it is left before the window opens.
+void CharacterGeneration::dropTutorialRequests() {
+    for (int tutorial : {kAttributesTutorial, kSkillsTutorial, kGrantedFeatsTutorial, kPowersTutorial}) {
+        _game.cancelTutorialRequest(tutorial);
+    }
+}
+
 void CharacterGeneration::cancel() {
     if (_type == Type::LevelUp) {
         if (!_levelUp->canCancel()) {
             return;
         }
+        dropTutorialRequests();
         _game.closeLevelUp(false);
     } else {
+        dropTutorialRequests();
         // The class selection's loading music ends with it.
         _game.stopLoadMusic();
         _game.openMainMenu();
@@ -571,6 +668,7 @@ void CharacterGeneration::confirmCancel(std::function<void()> onConfirm) {
 }
 
 void CharacterGeneration::finish() {
+    dropTutorialRequests();
     if (_type == Type::LevelUp) {
         CreatureClass &clazz = *levelledClass().first;
         std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
@@ -660,9 +758,11 @@ void CharacterGeneration::finish() {
 }
 
 void CharacterGeneration::setCharacter(Character character, bool reloadView) {
+    // A new character's clothing follows its class too.
     bool viewChanged = reloadView ||
                        character.appearance != _character.appearance ||
-                       character.portraitId != _character.portraitId;
+                       character.portraitId != _character.portraitId ||
+                       character.attributes.getEffectiveClass() != _character.attributes.getEffectiveClass();
 
     _character = std::move(character);
     _controls.LBL_NAME->setTextMessage(_character.name);
@@ -835,9 +935,9 @@ std::vector<FeatType> CharacterGeneration::addLevelFeats() {
     return addLevelGrantedFeats(_character.attributes, _services.game.feats, partyLeader->racialType(), partyLeader->xp(), partyLeader->tag());
 }
 
-void CharacterGeneration::addLevelPowers() {
+std::vector<SpellType> CharacterGeneration::addLevelPowers() {
     auto partyLeader = _game.party().getLeader();
-    addLevelGrantedPowers(_character.attributes, _services.game.spells, [&partyLeader](SpellType power, ClassType clazz) {
+    return addLevelGrantedPowers(_character.attributes, _services.game.spells, [&partyLeader](SpellType power, ClassType clazz) {
         return partyLeader->canLearnPower(power, clazz);
     });
 }

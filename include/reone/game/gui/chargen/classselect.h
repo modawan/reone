@@ -74,6 +74,12 @@ public:
     void setupClassButtons();
 
     /**
+     * Lights the button last chosen again and gives it the keyboard, as the
+     * selection comes back from the panel the button opened.
+     */
+    void relightChosenClass();
+
+    /**
      * Keep the portrait, body and voice chosen for the character of the
      * button last chosen; the rest of that button's character stays as the
      * class starts it.

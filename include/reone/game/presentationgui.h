@@ -177,6 +177,8 @@ protected:
      * lower right, centred whatever its length.
      */
     void useUpgradeListLayout(gui::ListBox &listBox) const;
+    /** A list of skill entries: each row is 42 high. */
+    void useSkillEntryHeight(gui::ListBox &listBox) const;
 
     void fillK2SectionStrip(const std::shared_ptr<gui::Control> &topBar, const std::shared_ptr<gui::Control> &bottomBar);
     void useK2ShellTitle(const std::shared_ptr<gui::Control> &control);

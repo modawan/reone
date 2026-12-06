@@ -67,8 +67,6 @@ struct Feat {
     std::optional<SkillType> requiredSkill;
     /** The next rank of the feat's chain; Invalid for none. */
     FeatType successor {FeatType::Invalid};
-    /** The feat's position in its chain, from 1. */
-    int pips {1};
     std::optional<int> spellId; /**< the spell whose effects count as this feat's effects */
     /**
      * TSL companion columns by lower-case companion tag: the character level
