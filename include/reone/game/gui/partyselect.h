@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -30,6 +31,8 @@
 namespace reone {
 
 namespace game {
+
+class Creature;
 
 constexpr int kKotorNpcCount = 9;
 constexpr int kTSLNpcCount = 12;
@@ -48,6 +51,8 @@ public:
 
     /** Called whenever the screen is left, however it is left. */
     void clearSelection() override;
+
+    bool handle(const input::Event &event) override;
 
 private:
     friend class PartySelectionTestAccess;
@@ -113,11 +118,17 @@ private:
 
     PartySelectionContext _context;
     int _selectedNpc {-1};
+    /**
+     * The clicks the mouse release being handled ends, as the engine pairs
+     * them: 1 for a single click, 2 for one that ends a double click. 0 for a
+     * click no release gives, as Return's.
+     */
+    int _releaseClicks {0};
     bool _added[kMaxNpcCount] {false};
     /** Companions this opening of the screen brought into being to show them. */
     bool _materialized[kMaxNpcCount] {false};
     int _availableCount {0};
-    /** The colour the Add/Remove caption is authored with. */
+    /** The colour the Add/Remove caption is authored with, the games' enabled one. */
     glm::vec3 _acceptTextColor {0.0f};
 
     void onGUILoaded() override;
@@ -216,7 +227,33 @@ private:
     std::optional<int> companionLockStrRef(int npc) const;
 
     void onAcceptButtonClick();
+    /**
+     * A click on a companion's portrait makes it the one Add or Remove acts
+     * on. A double click, or Return on it, also adds the companion or takes
+     * it out, as Add or Remove does; on an empty slot it says that the party
+     * cannot change, or that no companion can join.
+     */
     void onNpcButtonClick(int npc);
+    /** A single click on a portrait makes no sound. */
+    void onClick(const std::string &control) override;
+    /**
+     * Whether the click being given is a single click's release, rather than
+     * one that ends a double click or one Return gives.
+     */
+    bool isSingleClick() const { return _releaseClicks == 1; }
+    /**
+     * Makes the companion's portrait the one Add or Remove acts on, and shows
+     * the companion; a companion not available leaves Add or Remove with no
+     * one to act on.
+     */
+    void chooseNpc(int npc);
+    /**
+     * Shows \p member's name, and its level with its last class; in KotOR also
+     * its picture. With no member, none of them shows.
+     */
+    void showMemberDetails(std::optional<std::reference_wrapper<const Creature>> member);
+    /** KotOR's picture of a companion: its portrait's "3" image, dark at low good/evil when there is one. */
+    std::string memberPicture(const Creature &member) const;
     /** Runs the exit script a script gave, if any; \p accepted when the selection was accepted. */
     void runExitScript(bool accepted);
 };
