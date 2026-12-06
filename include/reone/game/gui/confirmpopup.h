@@ -48,17 +48,23 @@ public:
     /**
      * Shows \p message, dismissed with OK, in the given colours or in those
      * the box has. A box given an icon resref shows the icon above the
-     * message, blank when the resref names no texture.
+     * message, blank when the resref names no texture. It sounds as it opens
+     * unless \p openSound is false.
      */
     void show(const std::string &message, const std::string &iconResRef = "",
               std::function<void()> onConfirm = {},
-              const std::optional<PopupColors> &colors = std::nullopt);
-    /** Shows an OK/Cancel box, in the given colours or in those it has. */
+              const std::optional<PopupColors> &colors = std::nullopt,
+              bool openSound = true);
+    /**
+     * Shows an OK/Cancel box, in the given colours or in those it has. It
+     * sounds as it opens unless \p openSound is false.
+     */
     void showConfirm(
         const std::string &message,
         std::function<void()> onConfirm,
         std::function<void()> onCancel = {},
-        const std::optional<PopupColors> &colors = std::nullopt);
+        const std::optional<PopupColors> &colors = std::nullopt,
+        bool openSound = true);
     /**
      * Shows an OK box with pages, in the colours it has. OK, and closing the
      * box as its key would, first turn to the next page, which replaces the
@@ -178,9 +184,11 @@ private:
      * @param iconResRef the icon shown above the message, if any; blank when its texture is missing
      * @param allowCancel whether Cancel is offered
      * @param colors the colours the box is drawn in; none for those it has
+     * @param openSound whether the box sounds as it opens, which a page
+     *        turned by opening the box again does not
      */
     void open(const std::string &message, const std::string &iconResRef, bool allowCancel,
-              const std::optional<PopupColors> &colors);
+              const std::optional<PopupColors> &colors, bool openSound = true);
 
     /**
      * Lays the message out from the box as loaded. An icon makes the box

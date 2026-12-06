@@ -65,6 +65,7 @@ public:
     GUISound getAlignmentShift(bool) const override { return {}; }
     GUISound getPanelAdded() const override { return {}; }
     GUISound getPanelRemoved() const override { return {}; }
+    GUISound getMessageBoxOpened(bool) const override { return {}; }
     std::shared_ptr<audio::AudioSource> play(GUISound) override { return nullptr; }
 };
 

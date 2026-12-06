@@ -188,6 +188,7 @@ public:
     MOCK_METHOD(GUISound, getAlignmentShift, (bool light), (const override));
     MOCK_METHOD(GUISound, getPanelAdded, (), (const override));
     MOCK_METHOD(GUISound, getPanelRemoved, (), (const override));
+    MOCK_METHOD(GUISound, getMessageBoxOpened, (bool withCancel), (const override));
     MOCK_METHOD(std::shared_ptr<audio::AudioSource>, play, (GUISound sound), (override));
 };
 

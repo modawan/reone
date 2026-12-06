@@ -9834,22 +9834,24 @@ void Game::queuePazaakHelp(std::vector<std::vector<int>> groups, std::vector<Paz
     });
 }
 
-// A run's page that cannot be shown ends it.
-bool Game::showPazaakHelpPage(const std::shared_ptr<PazaakHelp> &help, size_t page) {
+// A run's page that cannot be shown ends it. A page turned to within its
+// group turns in the box shown, so the box does not sound again; a group
+// is a box of its own.
+bool Game::showPazaakHelpPage(const std::shared_ptr<PazaakHelp> &help, size_t page, bool turned) {
     const auto &pages = help->groups[help->group];
     const bool first = help->group == 0 && page == 0;
     auto &strings = _services.resource.strings;
-    auto turn = [this, help](size_t to) {
-        if (!showPazaakHelpPage(help, to) && help->onDone) {
+    auto turn = [this, help](size_t to, bool withinGroup) {
+        if (!showPazaakHelpPage(help, to, withinGroup) && help->onDone) {
             help->onDone();
         }
     };
     auto next = [this, help, page, turn]() {
         if (page + 1 < help->groups[help->group].size()) {
-            turn(page + 1);
+            turn(page + 1, true);
         } else if (help->group + 1 < help->groups.size()) {
             ++help->group;
-            turn(0);
+            turn(0, false);
         } else if (help->onDone) {
             help->onDone();
         }
@@ -9859,17 +9861,17 @@ bool Game::showPazaakHelpPage(const std::shared_ptr<PazaakHelp> &help, size_t pa
     if (page > 0 || (first && help->cancelStrRef >= 0)) {
         auto back = [help, page, turn]() {
             if (page > 0) {
-                turn(page - 1);
+                turn(page - 1, true);
             } else if (help->onCancel) {
                 help->onCancel();
             }
         };
-        shown = showConfirmPopup(text, next, back);
+        shown = showConfirmPopup(text, next, back, std::nullopt, !turned);
         if (shown) {
             _confirmPopup->setCancelText(strings.getText(page > 0 ? kPazaakBackStrRef : help->cancelStrRef));
         }
     } else {
-        shown = showMessagePopup(text, "", next);
+        shown = showMessagePopup(text, "", next, std::nullopt, !turned);
     }
     if (shown) {
         _confirmPopup->setConfirmText(strings.getText(kPazaakContinueStrRef));
@@ -11315,7 +11317,8 @@ bool Game::showMessagePopup(
     const std::string &message,
     const std::string &iconResRef,
     std::function<void()> onConfirm,
-    const std::optional<PopupColors> &colors) {
+    const std::optional<PopupColors> &colors,
+    bool openSound) {
     if (!_confirmPopup) {
         _confirmPopup = tryLoadGUI<ConfirmPopup>();
     }
@@ -11326,7 +11329,7 @@ bool Game::showMessagePopup(
     // steering and mouse-look held when it opens stop now.
     stopMovement();
     putMessagePopupOnTop();
-    _confirmPopup->show(message, iconResRef, std::move(onConfirm), colors);
+    _confirmPopup->show(message, iconResRef, std::move(onConfirm), colors, openSound);
     return true;
 }
 
@@ -11369,7 +11372,8 @@ bool Game::showConfirmPopup(
     const std::string &message,
     std::function<void()> onConfirm,
     std::function<void()> onCancel,
-    const std::optional<PopupColors> &colors) {
+    const std::optional<PopupColors> &colors,
+    bool openSound) {
     if (!_confirmPopup) {
         _confirmPopup = tryLoadGUI<ConfirmPopup>();
     }
@@ -11378,7 +11382,7 @@ bool Game::showConfirmPopup(
     }
     stopMovement();
     putMessagePopupOnTop();
-    _confirmPopup->showConfirm(message, std::move(onConfirm), std::move(onCancel), colors);
+    _confirmPopup->showConfirm(message, std::move(onConfirm), std::move(onCancel), colors, openSound);
     return true;
 }
 

@@ -77,6 +77,8 @@ public:
     /** The sounds of a full-screen panel shown and taken away. */
     virtual GUISound getPanelAdded() const = 0;
     virtual GUISound getPanelRemoved() const = 0;
+    /** The sound of a message box opening, with Cancel (true) or without. */
+    virtual GUISound getMessageBoxOpened(bool withCancel) const = 0;
 
     /**
      * Plays one of these sounds, as playInterfaceSound does. Each row plays
@@ -118,6 +120,7 @@ public:
     GUISound getUpgrade() const override;
     GUISound getInventoryDrop() const override;
     GUISound getAlignmentShift(bool light) const override;
+    GUISound getMessageBoxOpened(bool withCancel) const override;
     GUISound getPanelAdded() const override;
     GUISound getPanelRemoved() const override;
 

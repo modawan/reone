@@ -535,13 +535,15 @@ public:
     /**
      * Show a message box dismissed with OK, with the icon \p iconResRef names
      * if any (see ConfirmPopup::show), in the given colours or in those the
-     * box has. False when the popup cannot be loaded.
+     * box has, sounding as it opens unless \p openSound is false. False when
+     * the popup cannot be loaded.
      */
     bool showMessagePopup(
         const std::string &message,
         const std::string &iconResRef = "",
         std::function<void()> onConfirm = {},
-        const std::optional<PopupColors> &colors = std::nullopt);
+        const std::optional<PopupColors> &colors = std::nullopt,
+        bool openSound = true);
     /**
      * TSL: a script's message box, showing \p text with the icon
      * \p iconResRef when it names one. Play pauses while it shows, unless it
@@ -550,13 +552,15 @@ public:
     void showScriptMessageBox(const std::string &text, const std::string &iconResRef = "");
     /**
      * Show a Yes/No message box, in the given colours or in those the box
-     * has. False when the popup cannot be loaded.
+     * has, sounding as it opens unless \p openSound is false. False when the
+     * popup cannot be loaded.
      */
     bool showConfirmPopup(
         const std::string &message,
         std::function<void()> onConfirm,
         std::function<void()> onCancel = {},
-        const std::optional<PopupColors> &colors = std::nullopt);
+        const std::optional<PopupColors> &colors = std::nullopt,
+        bool openSound = true);
     /**
      * TSL: show a datapad's identified description in the datapad box, with
      * OK only, and mark the datapad shown. Play pauses while it shows, as for
@@ -3051,8 +3055,12 @@ private:
     void queuePazaakHelp(std::vector<std::vector<int>> groups, std::vector<PazaakHelpPlace> places = {});
     /** The tutorial introduces the side deck once a match, as it first opens. */
     void introducePazaakSideDeck();
-    /** Shows page \p page of the run's current group; false when the box cannot be shown. */
-    bool showPazaakHelpPage(const std::shared_ptr<PazaakHelp> &help, size_t page);
+    /**
+     * Shows page \p page of the run's current group, without the box's open
+     * sound when \p turned, a page of the same group turned to; false when
+     * the box cannot be shown.
+     */
+    bool showPazaakHelpPage(const std::shared_ptr<PazaakHelp> &help, size_t page, bool turned = false);
     /** Shows a set's or the match's result; false when it cannot be shown or its set has passed. */
     bool showPazaakResultBox(int strRef, std::function<void()> closed);
     /** A result box closed: the tutorial's help for the next set or the match's end, then either. */

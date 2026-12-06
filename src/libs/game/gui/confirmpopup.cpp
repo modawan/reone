@@ -19,6 +19,7 @@
 
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/gui/sounds.h"
 #include "reone/graphics/font.h"
 #include "reone/resource/di/services.h"
 #include "reone/resource/provider/fonts.h"
@@ -153,13 +154,14 @@ void ConfirmPopup::applyColors(const PopupColors &colors) {
 }
 
 void ConfirmPopup::show(const std::string &message, const std::string &iconResRef,
-                        std::function<void()> onConfirm, const std::optional<PopupColors> &colors) {
-    open(message, iconResRef, false, colors);
+                        std::function<void()> onConfirm, const std::optional<PopupColors> &colors,
+                        bool openSound) {
+    open(message, iconResRef, false, colors, openSound);
     _onConfirm = std::move(onConfirm);
 }
 
 void ConfirmPopup::open(const std::string &message, const std::string &iconResRef, bool allowCancel,
-                        const std::optional<PopupColors> &colors) {
+                        const std::optional<PopupColors> &colors, bool openSound) {
     // A box without colours of its own keeps those it has.
     if (colors) {
         applyColors(*colors);
@@ -186,6 +188,9 @@ void ConfirmPopup::open(const std::string &message, const std::string &iconResRe
     hoverOnOpening(_game.pointerPosition());
     _gui->clearActiveControl();
     _gui->selectActiveControl(*_controls.BTN_OK);
+    if (openSound) {
+        _services.game.guiSounds.play(_services.game.guiSounds.getMessageBoxOpened(allowCancel));
+    }
 }
 
 int ConfirmPopup::buttonWidth(const Button &button) const {
@@ -424,8 +429,9 @@ void ConfirmPopup::showConfirm(
     const std::string &message,
     std::function<void()> onConfirm,
     std::function<void()> onCancel,
-    const std::optional<PopupColors> &colors) {
-    open(message, "", true, colors);
+    const std::optional<PopupColors> &colors,
+    bool openSound) {
+    open(message, "", true, colors, openSound);
     _onConfirm = std::move(onConfirm);
     _onCancel = std::move(onCancel);
 }
