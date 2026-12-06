@@ -25,6 +25,7 @@
 #include "reone/scene/graph.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
+#include "reone/scene/render/pass.h"
 
 #include "../fixtures/audio.h"
 #include "../fixtures/graphics.h"
@@ -103,6 +104,27 @@ struct MeshFixture {
         auto sceneNode = node->getNodeByName(name);
         return *static_cast<MeshSceneNode *>(sceneNode);
     }
+};
+
+// Keeps the bone transforms of each skinned draw.
+class SkinRecordingRenderPass : public IRenderPass {
+public:
+    void draw(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &) override {}
+    void drawSkinned(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &bones) override {
+        skinnedBones.push_back(bones);
+    }
+    void drawDangly(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
+    void drawSaber(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
+    void drawBillboard(Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
+    void drawParticles(Texture &, FaceCullMode, bool, const glm::ivec2 &, const std::vector<ParticleInstance> &) override {}
+    void drawProjectedBeam(Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
+    void drawGrass(float, float, Texture &, std::optional<std::reference_wrapper<Texture>> &, const std::vector<GrassInstance> &) override {}
+    void drawAABB(const std::vector<glm::vec4> &) override {}
+    void drawImage(Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4, ImageAlphaMode, int) override {}
+    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
+    void drawImages(Texture *, const std::vector<ImageQuad> &, glm::vec4, ImageAlphaMode, int) override {}
+
+    std::vector<std::vector<glm::mat4>> skinnedBones;
 };
 
 } // namespace
@@ -190,4 +212,48 @@ TEST(MeshSceneNode, should_propagate_runtime_texture_to_every_mesh_of_a_model) {
     // then
     EXPECT_TRUE(fixture.meshNode("torso_g").shouldRender());
     EXPECT_TRUE(fixture.meshNode("head_g").shouldRender());
+}
+
+TEST(MeshSceneNode, should_take_a_skin_bone_from_the_node_its_bone_map_names_when_numbers_repeat) {
+    // given: the skin's only bone is "bone", resting at (1, 2, 3); "fixture",
+    // after it in the tree, rests at (5, 6, 7) and has the same number, as
+    // some modded creature models have.
+    MeshFixture fixture;
+    auto addNode = [&fixture](uint16_t number, const std::string &name, glm::vec3 position) {
+        auto node = std::make_shared<ModelNode>(number, name, position,
+                                                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, fixture.rootNode.get());
+        fixture.rootNode->addChild(node);
+        return node;
+    };
+    auto bone = addNode(1, "bone", glm::vec3(1.0f, 2.0f, 3.0f));
+    auto skinMesh = fixture.addMesh(2, "skin_g", "c_skin");
+    addNode(1, "fixture", glm::vec3(5.0f, 6.0f, 7.0f));
+
+    Mesh::VertexLayout layout;
+    layout.stride = 3 * sizeof(float);
+    layout.offPosition = 0;
+    std::vector<Mesh::Vertex> vertices(3);
+    vertices[1].position = glm::vec3(1.0f, 0.0f, 0.0f);
+    vertices[2].position = glm::vec3(0.0f, 1.0f, 0.0f);
+    std::vector<Mesh::Face> faces {Mesh::Face({0, 1, 2})};
+    skinMesh->mesh = std::make_shared<Mesh>(std::move(vertices), layout, std::move(faces));
+    auto skin = std::make_shared<ModelNode::Skin>();
+    skin->boneSerial = {1};
+    skin->boneNodeNumber = {1};
+    skin->boneMatrices = std::vector<glm::mat4>(4, glm::mat4(1.0f));
+    skin->boneNodes = {bone.get()};
+    skinMesh->skin = std::move(skin);
+
+    fixture.build();
+
+    // when
+    SkinRecordingRenderPass pass;
+    fixture.meshNode("skin_g").render(pass);
+
+    // then: bone 0 follows "bone", not "fixture"
+    ASSERT_EQ(1u, pass.skinnedBones.size());
+    const glm::mat4 &boneTransform = pass.skinnedBones[0][0];
+    EXPECT_NEAR(1.0f, boneTransform[3].x, 1e-5);
+    EXPECT_NEAR(2.0f, boneTransform[3].y, 1e-5);
+    EXPECT_NEAR(3.0f, boneTransform[3].z, 1e-5);
 }

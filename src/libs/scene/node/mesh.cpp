@@ -588,7 +588,10 @@ std::vector<glm::mat4> MeshSceneNode::buildSkinBoneTransforms() const {
         if (nodeNumber == 0xffff) {
             continue;
         }
-        auto bone = _model.getNodeByNumber(nodeNumber);
+        // The bone is the node the bone map names. Another node may carry
+        // its number, so the number finds it only when the map names none.
+        const ModelNode *boneNode = i < skin.boneNodes.size() ? skin.boneNodes[i] : nullptr;
+        auto bone = boneNode ? _model.getNodeByModelNode(*boneNode) : _model.getNodeByNumber(nodeNumber);
         if (!bone) {
             continue;
         }

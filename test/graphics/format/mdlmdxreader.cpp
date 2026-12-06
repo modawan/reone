@@ -122,16 +122,20 @@ static void writeArrayDefinition(BinaryWriter &writer, uint32_t offset, uint32_t
     writer.writeUint32(count);
 }
 
-static void writeNodeHeader(BinaryWriter &writer, uint16_t flags, uint16_t number, uint32_t offChildren, uint32_t numChildren) {
+static void writeNodeHeader(BinaryWriter &writer, uint16_t flags, uint16_t number, uint16_t nameIndex, uint32_t offChildren, uint32_t numChildren) {
     writer.writeUint16(flags);
     writer.writeUint16(number);
-    writer.writeUint16(number);         // name index
+    writer.writeUint16(nameIndex);
     writer.write(2 + 4 + 4 + 3 * 4, 0); // padding, root and parent offsets, position
     writer.writeFloat(1.0f);            // orientation (W)
     writer.write(3 * 4, 0);             // orientation (X, Y, Z)
     writeArrayDefinition(writer, offChildren, numChildren);
     writeArrayDefinition(writer, 0, 0); // controller keys
     writeArrayDefinition(writer, 0, 0); // controller values
+}
+
+static void writeNodeHeader(BinaryWriter &writer, uint16_t flags, uint16_t number, uint32_t offChildren, uint32_t numChildren) {
+    writeNodeHeader(writer, flags, number, number, offChildren, numChildren);
 }
 
 TEST(MdlReader, should_map_only_skin_bone_map_entries_that_are_bones) {
@@ -217,6 +221,109 @@ TEST(MdlReader, should_map_only_skin_bone_map_entries_that_are_bones) {
     const auto &skin = *skinNode->mesh()->skin;
     EXPECT_EQ((std::vector<uint32_t> {1}), skin.boneSerial);
     EXPECT_EQ((std::vector<uint16_t> {1}), skin.boneNodeNumber);
+}
+
+TEST(MdlReader, should_name_each_skin_bone_by_its_node_when_node_numbers_repeat) {
+    // given: the bone map makes "bone" bone 0; "fixture", after it in the
+    // tree, has the same node number, as some modded models have.
+    ByteBuffer mdlBytes;
+    MemoryOutputStream mdlStream(mdlBytes);
+    BinaryWriter writer(mdlStream);
+    // File Header
+    writer.write(12, 0);
+    // Geometry Header (0)
+    writer.write(2 * 4, 0); // model function pointers
+    writer.writeString(std::string("skinned_model").append(32 - 13, '\0'));
+    writer.writeUint32(235);        // offset to root node
+    writer.writeUint32(4);          // number of nodes
+    writer.write(6 * 4 + 4 + 4, 0); // unknown, reference counter, model type
+    // Model Header (80)
+    writer.write(4 + 4, 0);             // classification, fog, number of child models
+    writeArrayDefinition(writer, 0, 0); // animations
+    writer.write(4 + 6 * 4 + 4 + 4, 0); // supermodel reference, bounding box, radius, animation scale
+    writer.writeString(std::string("NULL").append(32 - 4, '\0'));
+    writer.write(4 * 4, 0);               // animation root, unknown, MDX size, MDX offset
+    writeArrayDefinition(writer, 196, 4); // names
+    // Name Offsets (196)
+    writer.writeUint32(212);
+    writer.writeUint32(217);
+    writer.writeUint32(222);
+    writer.writeUint32(227);
+    // Names (212)
+    writer.writeCString("root");
+    writer.writeCString("bone");
+    writer.writeCString("skin");
+    writer.writeCString("fixture");
+    // Root Node (235)
+    writeNodeHeader(writer, 0x1, 0, 0, 315, 3);
+    // Root Node Children (315): bone, skin, fixture
+    writer.writeUint32(327);
+    writer.writeUint32(487);
+    writer.writeUint32(407);
+    // Bone Node (327)
+    writeNodeHeader(writer, 0x1, 1, 1, 0, 0);
+    // Fixture Node (407)
+    writeNodeHeader(writer, 0x1, 1, 3, 0, 0);
+    // Skin Node (487)
+    writeNodeHeader(writer, 0x61, 2, 2, 0, 0);
+    // Mesh Header (567)
+    writer.write(2 * 4, 0);                     // mesh function pointers
+    writeArrayDefinition(writer, 0, 0);         // faces
+    writer.write(6 * 4 + 4 + 3 * 3 * 4 + 4, 0); // bounding box, radius, average, diffuse, ambient, transparency
+    writer.write(32 + 32 + 12 + 12, 0);         // textures
+    writeArrayDefinition(writer, 0, 0);         // indices count
+    writeArrayDefinition(writer, 0, 0);         // indices offset
+    writeArrayDefinition(writer, 0, 0);         // inverted counter
+    writer.write(3 * 4 + 8 + 5 * 4, 0);         // unknown, UV animation
+    writer.writeUint32(12);                     // MDX vertex size
+    writer.writeUint32(0);                      // MDX data flags
+    writer.writeInt32(0);                       // MDX offset to vertices
+    for (int i = 0; i < 7; ++i) {
+        writer.writeInt32(-1); // MDX offsets to normals, colors, texture coordinates and tangent space
+    }
+    writer.write(3 * 4 + 2 + 2 + 6 + 2 + 4 + 4 + 4 + 4, 0); // unknown, vertex and texture counts, flags, area, MDX and vertex offsets
+    // Skin Header (899)
+    writer.write(3 * 4 + 4 + 4, 0);        // unknown, MDX offsets to bone weights and indices
+    writer.writeUint32(999);               // offset to bone map
+    writer.writeUint32(4);                 // number of bones
+    writeArrayDefinition(writer, 1015, 4); // bone orientations
+    writeArrayDefinition(writer, 1079, 4); // bone positions
+    writer.write(3 * 4 + 16 * 2 + 4, 0);   // unknown, bone node serials, padding
+    // Bone Map (999): in depth-first order root, bone, skin, fixture; only
+    // "bone" is a bone.
+    writer.writeFloat(-1.0f);
+    writer.writeFloat(0.0f);
+    writer.writeFloat(-1.0f);
+    writer.writeFloat(-1.0f);
+    // Bone Orientations (1015)
+    for (int i = 0; i < 4; ++i) {
+        writer.writeFloat(1.0f);
+        writer.write(3 * 4, 0);
+    }
+    // Bone Positions (1079)
+    writer.write(4 * 3 * 4, 0);
+
+    auto mdl = MemoryInputStream(mdlBytes);
+    auto mdxBytes = ByteBuffer();
+    auto mdx = MemoryInputStream(mdxBytes);
+    Statistic statistic;
+    auto reader = MdlMdxReader(mdl, mdx, statistic);
+
+    // when
+    reader.load();
+
+    // then
+    auto model = reader.model();
+    auto boneNode = model->getNodeByName("bone");
+    auto fixtureNode = model->getNodeByName("fixture");
+    auto skinNode = model->getNodeByName("skin");
+    ASSERT_TRUE(static_cast<bool>(boneNode));
+    ASSERT_TRUE(static_cast<bool>(fixtureNode));
+    ASSERT_TRUE(static_cast<bool>(skinNode));
+    ASSERT_EQ(boneNode->number(), fixtureNode->number());
+    const auto &skin = *skinNode->mesh()->skin;
+    EXPECT_EQ((std::vector<uint16_t> {1}), skin.boneNodeNumber);
+    EXPECT_EQ((std::vector<const ModelNode *> {boneNode.get()}), skin.boneNodes);
 }
 
 TEST(MdlReader, should_read_emitter_header_at_its_field_widths) {

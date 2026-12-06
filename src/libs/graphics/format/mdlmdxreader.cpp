@@ -718,10 +718,12 @@ void MdlMdxReader::prepareSkinMeshes() {
             if (boneIdx >= skin->boneNodeNumber.size()) {
                 skin->boneSerial.resize(boneIdx + 1);
                 skin->boneNodeNumber.resize(boneIdx + 1);
+                skin->boneNodes.resize(boneIdx + 1, nullptr);
             }
             auto boneNode = _nodes[i];
             skin->boneSerial[boneIdx] = i;
             skin->boneNodeNumber[boneIdx] = boneNode->number();
+            skin->boneNodes[boneIdx] = boneNode.get();
         }
     }
 }

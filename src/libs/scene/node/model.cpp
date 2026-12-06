@@ -89,6 +89,7 @@ void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
     }
     _nodeByNumber[node.number()] = sceneNode.get();
     _nodeByName[node.name()] = sceneNode.get();
+    _nodeByModelNode[&node] = sceneNode.get();
 
     if (node.isReference()) {
         auto reference = node.reference();
@@ -204,6 +205,11 @@ ModelNodeSceneNode *ModelSceneNode::getNodeByNumber(uint16_t number) {
 ModelNodeSceneNode *ModelSceneNode::getNodeByName(const std::string &name) {
     auto it = _nodeByName.find(name);
     return it != _nodeByName.end() ? it->second : nullptr;
+}
+
+ModelNodeSceneNode *ModelSceneNode::getNodeByModelNode(const ModelNode &modelNode) {
+    auto it = _nodeByModelNode.find(&modelNode);
+    return it != _nodeByModelNode.end() ? it->second : nullptr;
 }
 
 std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, const glm::vec3 &to, bool opaqueOnly) const {
@@ -424,7 +430,7 @@ void ModelSceneNode::playLayer(Animation &anim, std::shared_ptr<LipAnimation> li
         if (running.finished) {
             if (!(running.properties.flags & AnimationFlags::loop) || !(properties.flags & AnimationFlags::loop)) {
                 running.time = 0.0f;
-                running.stateByNodeNumber.clear();
+                running.stateByNode.clear();
             }
             running.finished = false;
         }
@@ -570,7 +576,7 @@ bool ModelSceneNode::restartAnimation(const std::string &name) {
     }
 
     channel->time = 0.0f;
-    channel->stateByNodeNumber.clear();
+    channel->stateByNode.clear();
     channel->finished = false;
     return true;
 }
@@ -786,7 +792,7 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
     // Compute animation states only when this model is not culled. An
     // animation without nodes animates none.
     if (!_culled) {
-        channel.stateByNodeNumber.clear();
+        channel.stateByNode.clear();
         if (const auto &animRoot = channel.anim->rootNode()) {
             computeAnimationStates(channel, channel.time, *_model->rootNode(), *animRoot);
         }
@@ -902,7 +908,7 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float tim
         if (animNode.floatValueAtTime(ControllerTypes::birthrate, time, state.birthrate)) {
             state.flags |= AnimationStateFlags::birthrate;
         }
-        channel.stateByNodeNumber[modelNode.number()] = std::move(state);
+        channel.stateByNode[&modelNode] = std::move(state);
     }
 
     for (auto &child : modelNode.children()) {
@@ -926,9 +932,11 @@ static glm::mat4 blendTransforms(const glm::mat4 &from, const glm::mat4 &to, flo
     return transform;
 }
 
+// Each model node takes the states computed for it, and they go to its own
+// scene node: a node that only shares another's number keeps its own values.
 void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t layers) {
-    auto maybeSceneNode = _nodeByNumber.find(modelNode.number());
-    if (maybeSceneNode != _nodeByNumber.end()) {
+    auto maybeSceneNode = _nodeByModelNode.find(&modelNode);
+    if (maybeSceneNode != _nodeByModelNode.end()) {
         auto sceneNode = maybeSceneNode->second;
         AnimationState combined;
 
@@ -940,16 +948,16 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
             }
             const AnimationChannel &channel1 = _animChannels[layers];
             AnimationState state1;
-            auto state1Iter = channel1.stateByNodeNumber.find(modelNode.number());
-            if (state1Iter != channel1.stateByNodeNumber.end()) {
+            auto state1Iter = channel1.stateByNode.find(&modelNode);
+            if (state1Iter != channel1.stateByNode.end()) {
                 state1 = state1Iter->second;
             }
             bool blend = _animBlendMode == AnimationBlendMode::Blend && channel1.transition && _animChannels.size() > layers + 1;
             if (blend) {
                 const AnimationChannel &channel2 = _animChannels[layers + 1];
                 AnimationState state2;
-                auto state2Iter = channel2.stateByNodeNumber.find(modelNode.number());
-                if (state2Iter != channel2.stateByNodeNumber.end()) {
+                auto state2Iter = channel2.stateByNode.find(&modelNode);
+                if (state2Iter != channel2.stateByNode.end()) {
                     state2 = state2Iter->second;
                 }
                 // A channel blending in pulls each node it animates from where
@@ -990,8 +998,8 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
         case AnimationBlendMode::Overlay:
             for (size_t i = layers; i < _animChannels.size(); ++i) {
                 const AnimationChannel &channel = _animChannels[i];
-                auto maybeState = channel.stateByNodeNumber.find(modelNode.number());
-                if (maybeState == channel.stateByNodeNumber.end()) {
+                auto maybeState = channel.stateByNode.find(&modelNode);
+                if (maybeState == channel.stateByNode.end()) {
                     continue;
                 }
                 const AnimationState &state = maybeState->second;
@@ -1031,8 +1039,8 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                 if (i > layers && _animBlendMode != AnimationBlendMode::Overlay) {
                     break;
                 }
-                const auto &states = _animChannels[i].stateByNodeNumber;
-                auto state = states.find(modelNode.number());
+                const auto &states = _animChannels[i].stateByNode;
+                auto state = states.find(&modelNode);
                 moved = state != states.end() && (state->second.flags & AnimationStateFlags::transform);
             }
             if (!moved) {
@@ -1048,8 +1056,8 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
         // beneath.
         for (size_t i = layers; i-- > 0;) {
             const AnimationChannel &channel = _animChannels[i];
-            auto maybeState = channel.stateByNodeNumber.find(modelNode.number());
-            if (maybeState == channel.stateByNodeNumber.end()) {
+            auto maybeState = channel.stateByNode.find(&modelNode);
+            if (maybeState == channel.stateByNode.end()) {
                 continue;
             }
             const AnimationState &state = maybeState->second;
@@ -1165,6 +1173,7 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
 
     _nodeByName.clear();
     _nodeByNumber.clear();
+    _nodeByModelNode.clear();
     _attachments.clear();
 
     _animChannels.clear();

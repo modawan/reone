@@ -684,6 +684,146 @@ TEST(ModelSceneNode, should_not_animate_nodes_above_the_models_animation_root) {
     EXPECT_NEAR(3.0f, bodySceneNode->localTransform()[3].z, 1e-5);
 }
 
+TEST(ModelSceneNode, should_keep_a_static_node_at_rest_when_it_shares_a_number_with_an_animated_one) {
+    // given: a room whose "screen", below its animation root, is animated;
+    // its "fixture", outside the animation root and after it in the tree,
+    // has the same number, as some modded room models have.
+    auto graphicsOpt = GraphicsOptions();
+    auto pipelineFactory = MockRenderPipelineFactory();
+
+    auto graphicsModule = TestGraphicsModule();
+    graphicsModule.init();
+
+    auto audioModule = TestAudioModule();
+    audioModule.init();
+
+    auto resourceModule = TestResourceModule();
+    resourceModule.init();
+
+    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    auto makeNode = [](uint16_t number, const std::string &name, glm::vec3 position, bool animated, ModelNode *parent) {
+        auto node = std::make_shared<ModelNode>(
+            number, name, position,
+            glm::quat(1.0f, 0.0f, 0.0f, 0.0f), animated, parent);
+        if (parent) {
+            parent->addChild(node);
+        }
+        return node;
+    };
+
+    auto rootNode = makeNode(0, "room", glm::vec3(0.0f), false, nullptr);
+    auto animRoot = makeNode(1, "room_a", glm::vec3(0.0f), true, rootNode.get());
+    makeNode(2, "screen", glm::vec3(0.0f), true, animRoot.get());
+    makeNode(2, "fixture", glm::vec3(5.0f, 6.0f, 7.0f), false, rootNode.get());
+
+    auto animRootNode = makeNode(0, "room", glm::vec3(0.0f), false, nullptr);
+    auto animAnimRoot = makeNode(1, "room_a", glm::vec3(0.0f), false, animRootNode.get());
+    auto animScreen = makeNode(2, "screen", glm::vec3(0.0f), false, animAnimRoot.get());
+    animScreen->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
+    animScreen->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
+
+    auto animations = std::vector<std::shared_ptr<Animation>> {
+        std::make_shared<Animation>("animloop1", 1.0f, 0.0f, "room_a", animRootNode, std::vector<Animation::Event>())};
+    auto model = std::make_shared<Model>("some_room", 0, rootNode, animations, "", 1.0f);
+    auto modelSceneNode = std::make_shared<ModelSceneNode>(
+        model,
+        ModelUsage::Room,
+        *scene,
+        graphicsModule.services(),
+        audioModule.services(),
+        resourceModule.services());
+
+    // when
+    modelSceneNode->init();
+    modelSceneNode->playAnimation("animloop1", nullptr, AnimationProperties());
+    modelSceneNode->update(1.0f);
+
+    // then: the screen moves and the fixture stays where it rests
+    auto screenSceneNode = modelSceneNode->getNodeByName("screen");
+    auto fixtureSceneNode = modelSceneNode->getNodeByName("fixture");
+    ASSERT_TRUE(static_cast<bool>(screenSceneNode));
+    ASSERT_TRUE(static_cast<bool>(fixtureSceneNode));
+    EXPECT_NEAR(1.0f, screenSceneNode->localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(2.0f, screenSceneNode->localTransform()[3].y, 1e-5);
+    EXPECT_NEAR(3.0f, screenSceneNode->localTransform()[3].z, 1e-5);
+    EXPECT_NEAR(5.0f, fixtureSceneNode->localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(6.0f, fixtureSceneNode->localTransform()[3].y, 1e-5);
+    EXPECT_NEAR(7.0f, fixtureSceneNode->localTransform()[3].z, 1e-5);
+}
+
+TEST(ModelSceneNode, should_give_each_animated_node_its_own_track_when_numbers_repeat) {
+    // given: two branches of a model each end in an animated node numbered 3,
+    // and the animation moves each of them its own way.
+    auto graphicsOpt = GraphicsOptions();
+    auto pipelineFactory = MockRenderPipelineFactory();
+
+    auto graphicsModule = TestGraphicsModule();
+    graphicsModule.init();
+
+    auto audioModule = TestAudioModule();
+    audioModule.init();
+
+    auto resourceModule = TestResourceModule();
+    resourceModule.init();
+
+    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    auto makeNode = [](uint16_t number, const std::string &name, bool animated, ModelNode *parent) {
+        auto node = std::make_shared<ModelNode>(
+            number, name, glm::vec3(0.0f),
+            glm::quat(1.0f, 0.0f, 0.0f, 0.0f), animated, parent);
+        if (parent) {
+            parent->addChild(node);
+        }
+        return node;
+    };
+    auto addPositionTrack = [](ModelNode &node, glm::vec3 end) {
+        node.vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
+        node.vectorTracks()[ControllerTypes::position].add(1.0f, end);
+    };
+
+    auto rootNode = makeNode(0, "root_node", false, nullptr);
+    auto left = makeNode(1, "left", true, rootNode.get());
+    makeNode(3, "left_light", true, left.get());
+    auto right = makeNode(2, "right", true, rootNode.get());
+    makeNode(3, "right_light", true, right.get());
+
+    auto animRootNode = makeNode(0, "root_node", false, nullptr);
+    auto animLeft = makeNode(1, "left", false, animRootNode.get());
+    auto animLeftLight = makeNode(3, "left_light", false, animLeft.get());
+    auto animRight = makeNode(2, "right", false, animRootNode.get());
+    auto animRightLight = makeNode(3, "right_light", false, animRight.get());
+    addPositionTrack(*animLeftLight, glm::vec3(1.0f, 0.0f, 0.0f));
+    addPositionTrack(*animRightLight, glm::vec3(0.0f, 1.0f, 0.0f));
+
+    auto animations = std::vector<std::shared_ptr<Animation>> {
+        std::make_shared<Animation>("animloop1", 1.0f, 0.0f, "", animRootNode, std::vector<Animation::Event>())};
+    auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
+    auto modelSceneNode = std::make_shared<ModelSceneNode>(
+        model,
+        ModelUsage::Placeable,
+        *scene,
+        graphicsModule.services(),
+        audioModule.services(),
+        resourceModule.services());
+
+    // when
+    modelSceneNode->init();
+    modelSceneNode->playAnimation("animloop1", nullptr, AnimationProperties());
+    modelSceneNode->update(1.0f);
+
+    // then
+    auto leftLight = modelSceneNode->getNodeByName("left_light");
+    auto rightLight = modelSceneNode->getNodeByName("right_light");
+    ASSERT_TRUE(static_cast<bool>(leftLight));
+    ASSERT_TRUE(static_cast<bool>(rightLight));
+    EXPECT_NEAR(1.0f, leftLight->localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(0.0f, leftLight->localTransform()[3].y, 1e-5);
+    EXPECT_NEAR(0.0f, rightLight->localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(1.0f, rightLight->localTransform()[3].y, 1e-5);
+}
+
 TEST(ModelSceneNode, should_apply_external_stunt_tracks_to_an_attached_appearance_head) {
     // given: Game 5's cut003w proxy has no local clip on pmhb05, but carries
     // matching facial nodes whose tracks close the player's eyes.
@@ -1136,7 +1276,7 @@ TEST(ModelSceneNode, should_restart_a_completed_queued_animation_explicitly) {
     ASSERT_TRUE(modelSceneNode->restartAnimation("presentation"));
     ASSERT_FALSE(modelSceneNode->isAnimationFinished());
     ASSERT_FLOAT_EQ(0.0f, modelSceneNode->animationChannels().front().time);
-    ASSERT_TRUE(modelSceneNode->animationChannels().front().stateByNodeNumber.empty());
+    ASSERT_TRUE(modelSceneNode->animationChannels().front().stateByNode.empty());
 
     modelSceneNode->update(0.25f);
     EXPECT_FALSE(modelSceneNode->isAnimationFinished());

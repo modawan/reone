@@ -85,7 +85,11 @@ public:
         std::shared_ptr<graphics::LipAnimation> lipAnim;
         AnimationProperties properties;
         float time {0.0f};
-        std::unordered_map<uint16_t, AnimationState> stateByNodeNumber;
+        /**
+         * States by the model node they were computed for. Node numbers are
+         * not unique in every model, so they cannot key the states.
+         */
+        std::unordered_map<const graphics::ModelNode *, AnimationState> stateByNode;
         bool freeze {false};     /**< channel time is not to be updated */
         bool transition {false}; /**< blending in over the channel beneath */
         bool finished {false};   /**< finished channels will be erased from the queue */
@@ -156,6 +160,8 @@ public:
 
     ModelNodeSceneNode *getNodeByNumber(uint16_t number);
     ModelNodeSceneNode *getNodeByName(const std::string &name);
+    /** The scene node of a node of this model; none for a node of another model. */
+    ModelNodeSceneNode *getNodeByModelNode(const graphics::ModelNode &modelNode);
 
     /**
      * Where the segment from \p from to \p to first meets a triangle of the
@@ -360,6 +366,8 @@ private:
 
     std::unordered_map<uint16_t, ModelNodeSceneNode *> _nodeByNumber;
     std::unordered_map<std::string, ModelNodeSceneNode *> _nodeByName;
+    /** The scene node of each model node, which a repeated number cannot hide. */
+    std::unordered_map<const graphics::ModelNode *, ModelNodeSceneNode *> _nodeByModelNode;
     std::unordered_map<std::string, SceneNode *> _attachments;
 
     // END Lookups
