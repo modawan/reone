@@ -303,6 +303,8 @@ public:
      * screen point, or a control that hands its presses to one.
      */
     virtual bool hasSelectableControlAt(int x, int y) const = 0;
+    /** Whether the pointer lies on the control, shown, whether it takes clicks or not. */
+    virtual bool isPointerOver(const Control &control) const = 0;
     /** An ID no control of the GUI has, for a control the GUI's layout lacks: one above the highest. */
     virtual int unusedControlId() const = 0;
     /** The control of the layout ID, none for a negative ID or one no control has; of two with one ID, the first loaded. */
@@ -492,6 +494,7 @@ public:
     std::optional<std::reference_wrapper<Control>> findControlById(int id) const override;
 
     bool hasSelectableControlAt(int x, int y) const override;
+    bool isPointerOver(const Control &control) const override;
 
 private:
     graphics::GraphicsOptions &_options;
@@ -543,6 +546,12 @@ private:
     bool _arrowWalkVisibleOnly {false};
     /** The control the left button was pressed on, which keeps the mouse until the release. */
     std::optional<std::reference_wrapper<Control>> _mouseCapture;
+    /** Where the left button was pressed. */
+    glm::ivec2 _pressPosition {0};
+    /** Whether the pressed control is being dragged (Control::isDraggable). */
+    bool _dragging {false};
+    /** The control the right button was pressed on, clicked by a release over it. */
+    std::optional<std::reference_wrapper<Control>> _rightCapture;
 
     // END Controls
 
@@ -649,6 +658,8 @@ private:
     bool holdsKeyboard(const Control &control) const;
 
     void renderBackground(scene::IRenderPass &pass);
+    /** Draws the dragged control, and what it carries, centred on the pointer. */
+    void renderDragged(const glm::ivec2 &screenSize, scene::IRenderPass &pass);
 
     std::optional<std::reference_wrapper<Control>> findControlAt(int x, int y,
                                                                  const std::function<bool(const Control &)> &test) const;

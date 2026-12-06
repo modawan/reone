@@ -245,6 +245,20 @@ bool Control::handleClick(int x, int y, int clicks) {
     return true;
 }
 
+bool Control::handleRightClick() {
+    if (!_onRightClick) {
+        return false;
+    }
+    _onRightClick();
+    return true;
+}
+
+void Control::handleDrop() {
+    if (_onDrop) {
+        _onDrop();
+    }
+}
+
 void Control::update(float dt) {
     if (!_visible) {
         return;

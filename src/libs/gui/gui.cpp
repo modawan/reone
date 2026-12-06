@@ -53,6 +53,9 @@ namespace reone {
 
 namespace gui {
 
+/** How far, in pixels along either axis, a pressed control moves before it is dragged. */
+static constexpr int kDragThreshold = 12;
+
 void GUI::load(const Gff &gui) {
     auto guiParsed = resource::generated::parseGUI(gui);
     auto type = Control::getType(guiParsed);
@@ -269,6 +272,11 @@ bool GUI::handle(const input::Event &event) {
         _pointerPosition = {event.motion.x, event.motion.y};
         _tooltip.setPointer(_pointerPosition);
         if (_mouseCapture) {
+            if (!_dragging && _mouseCapture->get().isDraggable() &&
+                (std::abs(event.motion.x - _pressPosition.x) > kDragThreshold ||
+                 std::abs(event.motion.y - _pressPosition.y) > kDragThreshold)) {
+                _dragging = true;
+            }
             auto ctrlCoords = controlCoordinates(_mouseCapture->get(), event.motion.x, event.motion.y);
             if (_mouseCapture->get().handleMouseDrag(ctrlCoords.x, ctrlCoords.y)) {
                 return true;
@@ -291,12 +299,25 @@ bool GUI::handle(const input::Event &event) {
                 event.button.x, event.button.y,
                 [this](const auto &control) { return takesPress(control); }));
             _mouseCapture = control;
+            _pressPosition = {event.button.x, event.button.y};
+            _dragging = false;
             if (control) {
                 auto ctrlCoords = controlCoordinates(control->get(), event.button.x, event.button.y);
                 control->get().handleMouseDown(ctrlCoords.x, ctrlCoords.y);
                 enterListSelection(control->get());
                 // A press on a control is the GUI's: whatever lies behind it,
                 // such as an object in the world, takes no click.
+                return true;
+            }
+        }
+        if (event.button.button == input::MouseButton::Right && !_mouseCapture) {
+            // A control with a right click, or one that hands it the
+            // pointer, takes the right press until the release.
+            auto control = pointerTarget(findControlAt(
+                event.button.x, event.button.y,
+                [this](const auto &control) { return takesPress(control); }));
+            if (control && control->get().takesRightClick()) {
+                _rightCapture = control;
                 return true;
             }
         }
@@ -308,14 +329,31 @@ bool GUI::handle(const input::Event &event) {
             // it.
             auto &pressed = _mouseCapture->get();
             _mouseCapture.reset();
-            const bool over = releasedOver(pressed, event.button.x, event.button.y);
             auto ctrlCoords = controlCoordinates(pressed, event.button.x, event.button.y);
+            if (_dragging) {
+                // A dragged control is dropped where it is released, and
+                // clicks nothing.
+                _dragging = false;
+                _pointerPosition = {event.button.x, event.button.y};
+                pressed.handleMouseUp(ctrlCoords.x, ctrlCoords.y, false, event.button.clicks);
+                pressed.handleDrop();
+                return true;
+            }
+            const bool over = releasedOver(pressed, event.button.x, event.button.y);
             if (!pressed.handleMouseUp(ctrlCoords.x, ctrlCoords.y, over, event.button.clicks)) {
                 break;
             }
             debug(LogChannel::GUI, "Control clicked: %s", pressed.tag());
             onClick(pressed.tag());
             return pressed.handleClick(ctrlCoords.x, ctrlCoords.y, event.button.clicks);
+        }
+        if (_rightCapture && event.button.button == input::MouseButton::Right) {
+            auto &pressed = _rightCapture->get();
+            _rightCapture.reset();
+            if (releasedOver(pressed, event.button.x, event.button.y)) {
+                pressed.handleRightClick();
+            }
+            return true;
         }
         break;
 
@@ -703,6 +741,11 @@ std::optional<std::reference_wrapper<Control>> GUI::moveTarget(const Control &co
     return std::nullopt;
 }
 
+bool GUI::isPointerOver(const Control &control) const {
+    auto ctrlCoords = controlCoordinates(control, _pointerPosition.x, _pointerPosition.y);
+    return control.isVisible() && control.extent().contains(ctrlCoords.x, ctrlCoords.y);
+}
+
 bool GUI::hasSelectableControlAt(int x, int y) const {
     return findControlAt(x, y, [this](const auto &control) { return takesPress(control); }).has_value();
 }
@@ -825,17 +868,35 @@ void GUI::render() {
                 controls.pop();
             }
         };
-        if (!_clipToRoot) {
+        if (_clipToRoot) {
+            const Control &root = _rootControl->get();
+            const glm::ivec2 offset = renderOffset(root);
+            const auto &extent = root.extent();
+            withScissorRect(_graphicsSvc.context, screenSize,
+                            {extent.left + offset.x, extent.top + offset.y, extent.width, extent.height},
+                            renderControls);
+        } else {
             renderControls();
-            return;
         }
-        const Control &root = _rootControl->get();
-        const glm::ivec2 offset = renderOffset(root);
-        const auto &extent = root.extent();
-        withScissorRect(_graphicsSvc.context, screenSize,
-                        {extent.left + offset.x, extent.top + offset.y, extent.width, extent.height},
-                        renderControls);
+        renderDragged(screenSize, pass);
     });
+}
+
+void GUI::renderDragged(const glm::ivec2 &screenSize, IRenderPass &pass) {
+    if (!_dragging || !_mouseCapture) {
+        return;
+    }
+    // The control stays drawn where it lies, and is drawn again with its
+    // centre on the pointer; what it carries keeps its place on it.
+    auto &dragged = _mouseCapture->get();
+    const auto &extent = dragged.extent();
+    const glm::ivec2 offset = renderOffset(dragged);
+    const glm::ivec2 centre = offset + glm::ivec2(extent.left + extent.width / 2, extent.top + extent.height / 2);
+    const glm::ivec2 shift = _pointerPosition - centre;
+    dragged.render(screenSize, offset + shift, pass);
+    for (auto &carried : dragged.dragCarried()) {
+        carried.get().render(screenSize, renderOffset(carried.get()) + shift, pass);
+    }
 }
 
 void GUI::withRenderPass(const std::function<void(IRenderPass &)> &block) {
@@ -882,6 +943,8 @@ void GUI::clearSelection() {
     // A GUI put away mid-press gives the press up with its selection: the
     // pressed control is released away from itself, so it clicks nothing and
     // a scroll bar held on it lets go.
+    _dragging = false;
+    _rightCapture.reset();
     if (_mouseCapture) {
         auto &pressed = _mouseCapture->get();
         _mouseCapture.reset();
