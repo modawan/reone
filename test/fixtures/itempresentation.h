@@ -98,7 +98,12 @@ public:
             return nullptr;
         auto self = const_cast<RecordingGUI *>(this);
         ControlType type = ControlType::Label;
-        if (tag.rfind("BTN_", 0) == 0 || (tag.size() > 4 && tag.compare(tag.size() - 4, 4, "_BTN") == 0))
+        // Party selection's portraits, BTN_NPC and a number, are toggle buttons.
+        const bool portrait = tag.rfind("BTN_NPC", 0) == 0 && tag.size() > 7 &&
+                              tag.find_first_not_of("0123456789", 7) == std::string::npos;
+        if (portrait)
+            type = ControlType::ToggleButton;
+        else if (tag.rfind("BTN_", 0) == 0 || (tag.size() > 4 && tag.compare(tag.size() - 4, 4, "_BTN") == 0))
             type = ControlType::Button;
         else if (tag.rfind("LBLH_", 0) == 0)
             type = ControlType::ImageButton;
