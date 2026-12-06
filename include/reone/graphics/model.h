@@ -102,6 +102,7 @@ private:
     bool _affectedByFog;
     std::shared_ptr<Model> _superModel;
 
+    std::vector<std::shared_ptr<ModelNode>> _nodes; /**< every node of the tree, depth-first; numbers may repeat in modded files */
     std::unordered_map<uint16_t, std::shared_ptr<ModelNode>> _nodeByNumber;
     std::unordered_map<std::string, std::shared_ptr<ModelNode>> _nodeByName;
     std::shared_ptr<ModelNode> _aabbNode;

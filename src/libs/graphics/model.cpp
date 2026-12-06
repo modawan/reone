@@ -44,9 +44,9 @@ Model::Model(
         fillLookups(_rootNode);
     }
     computeAABB();
-    for (auto &node : _nodeByNumber) {
-        if (node.second->isAABBMesh()) {
-            _aabbNode = node.second;
+    for (auto &node : _nodes) {
+        if (node->isAABBMesh()) {
+            _aabbNode = node;
             break;
         }
     }
@@ -57,6 +57,7 @@ Model::Model(
 }
 
 void Model::fillLookups(const std::shared_ptr<ModelNode> &node) {
+    _nodes.push_back(node);
     _nodeByNumber[node->number()] = node;
     _nodeByName[node->name()] = node;
 
@@ -69,10 +70,10 @@ void Model::computeAABB() {
     _aabb.reset();
     _meshBox.reset();
 
-    for (auto &node : _nodeByNumber) {
-        auto mesh = node.second->mesh();
+    for (auto &node : _nodes) {
+        auto mesh = node->mesh();
         if (mesh && mesh->mesh) {
-            const AABB box {mesh->mesh->aabb() * node.second->absoluteTransform()};
+            const AABB box {mesh->mesh->aabb() * node->absoluteTransform()};
             _aabb.expand(box);
             if (!mesh->saber) {
                 _meshBox.expand(box);
