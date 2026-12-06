@@ -18,6 +18,7 @@
 #include "reone/game/d20/feats.h"
 
 #include <algorithm>
+#include <iterator>
 
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/2das.h"
@@ -544,6 +545,121 @@ std::vector<FeatDisplayEntry> Feats::getLevelUpDisplayEntries(const CreatureAttr
         }
         return static_cast<int>(left.type) < static_cast<int>(right.type);
     });
+    return result;
+}
+
+// The feats in feat order: first those without prerequisites, then those
+// with only a first prerequisite, then those with both. A feat whose name is
+// string 0 is left out, and so in TSL are the feats no character chooses.
+std::vector<FeatType> Feats::chartOrder() const {
+    std::vector<FeatType> order;
+    order.reserve(_featOrder.size());
+    std::copy_if(_featOrder.begin(), _featOrder.end(), std::back_inserter(order), [this](FeatType type) {
+        return _feats.at(type)->nameStrRef != 0 && !(_tsl && isUnchoosableFeat(type));
+    });
+    auto prerequisiteCount = [this](FeatType type) {
+        const Feat &feat = *_feats.at(type);
+        if (!feat.preReqFeat1) {
+            return 0;
+        }
+        return feat.preReqFeat2 ? 2 : 1;
+    };
+    std::stable_sort(order.begin(), order.end(), [&prerequisiteCount](FeatType left, FeatType right) {
+        return prerequisiteCount(left) < prerequisiteCount(right);
+    });
+    return order;
+}
+
+std::vector<FeatChartRow> Feats::getOwnedFeatChart(const CreatureAttributes &attributes, const std::set<FeatType> &effectFeats) const {
+    const auto order = chartOrder();
+    // A feat an effect gives counts as owned.
+    auto owned = [&attributes, &effectFeats](FeatType type) { return attributes.hasFeat(type, effectFeats); };
+    std::vector<FeatChartRow> result;
+    for (size_t i = 0; i < order.size(); ++i) {
+        const FeatType root = order[i];
+        if (_feats.at(root)->preReqFeat1) {
+            break;
+        }
+        if (!owned(root)) {
+            continue;
+        }
+        FeatChartRow row {root, FeatType::Invalid, FeatType::Invalid};
+        for (size_t j = i + 1; j < order.size() && !(isValidFeat(row[1]) && isValidFeat(row[2])); ++j) {
+            const FeatType follower = order[j];
+            const Feat &followerFeat = *_feats.at(follower);
+            if (followerFeat.preReqFeat1 != root || !owned(follower)) {
+                continue;
+            }
+            // A later follower takes the column of an earlier one.
+            row[followerFeat.preReqFeat2 ? 2 : 1] = follower;
+        }
+        result.push_back(row);
+    }
+    return result;
+}
+
+std::vector<FeatChartRow> Feats::getFeatChart(
+    const CreatureAttributes &attributes,
+    const CreatureClass &clazz,
+    const std::string &tag,
+    bool bonus) const {
+
+    // KotOR's chart has no companion rules.
+    const std::string companion = _tsl ? boost::to_lower_copy(tag) : std::string();
+    const auto order = chartOrder();
+
+    std::vector<FeatChartRow> result;
+    for (size_t i = 0; i < order.size(); ++i) {
+        FeatType root = order[i];
+        const Feat &rootFeat = *_feats.at(root);
+        if (rootFeat.preReqFeat1) {
+            break;
+        }
+        bool owned = attributes.hasFeat(root);
+        if (!owned && !clazz.isInFeatTable(root)) {
+            continue;
+        }
+        // The bonus feats screen starts rows with the class's bonus feats,
+        // the other screens with its normal feats.
+        bool shown = (owned && clazz.getFeatGrantedLevel(root)) || (bonus ? clazz.isBonusFeat(root) : clazz.isNormalFeat(root));
+        // A row shown for a companion's own feat shows every follower,
+        // whether or not the character owns it or it is in the class's table.
+        bool companionRow = false;
+        if (rootFeat.companionLevels.count(companion) > 0) {
+            if (isExcludedForCompanion(rootFeat, companion)) {
+                continue;
+            }
+            // Kreia's column never shows a row.
+            if (companion != kKreiaColumn) {
+                companionRow = true;
+                shown = true;
+            }
+        }
+        if (!shown) {
+            continue;
+        }
+
+        FeatChartRow row {root, FeatType::Invalid, FeatType::Invalid};
+        for (size_t j = i + 1; j < order.size(); ++j) {
+            if (isValidFeat(row[1]) && isValidFeat(row[2])) {
+                break;
+            }
+            FeatType follower = order[j];
+            const Feat &followerFeat = *_feats.at(follower);
+            if (followerFeat.preReqFeat1 != root) {
+                continue;
+            }
+            if (!attributes.hasFeat(follower) && !clazz.isInFeatTable(follower) && !companionRow) {
+                continue;
+            }
+            if (isExcludedForCompanion(followerFeat, companion)) {
+                continue;
+            }
+            // A later follower takes the column of an earlier one.
+            row[followerFeat.preReqFeat2 ? 2 : 1] = follower;
+        }
+        result.push_back(row);
+    }
     return result;
 }
 

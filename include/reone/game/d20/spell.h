@@ -158,7 +158,7 @@ struct Spell {
     /**
      * The places on the menus the power is on, one for each filled slot cell
      * in the order friendly, hostile and passive, each with the power's
-     * priority.
+     * priority. The power charts place the power by its first.
      */
     std::vector<SpellMenuPlace> menuPlaces;
     std::shared_ptr<graphics::Model> projModel;

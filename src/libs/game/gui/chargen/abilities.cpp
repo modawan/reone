@@ -71,7 +71,7 @@ static const std::unordered_set<std::string> kK1PanelControls {"DESC_LBL", "LBL_
 /** The controls the panel also shows in TSL. */
 static const std::unordered_set<std::string> kTSLPanelControls {
     "LBL_BAR1", "LBL_BAR2", "LBL_BAR3", "LBL_BAR4", "LBL_BONUS_STR", "LBL_BONUS_DEX",
-    "LBL_BONUS_CON", "LBL_BONUS_INT", "LBL_BONUS_WIS", "LBL_BONUS_CHA", "LBL_PORTRAIT"};
+    "LBL_BONUS_CON", "LBL_BONUS_INT", "LBL_BONUS_WIS", "LBL_BONUS_CHA"};
 
 void CharGenAbilities::onGUILoaded() {
     bindControls();
@@ -128,10 +128,6 @@ void CharGenAbilities::reset(bool newGame) {
         !newGame && _game.isTSL() ? _services.resource.strings.getText(kLevelUpPointsRemainingStrRef) : _selectionsRemainingTitle);
     for (Ability ability : kAbilities) {
         _startingScores[static_cast<size_t>(ability)] = _attributes.getAbilityScore(ability);
-    }
-
-    if (_game.isTSL()) {
-        _controls.LBL_PORTRAIT->setBorderFill(_charGen.characterPortrait(false));
     }
 
     _focusedAbility = Ability::Strength;

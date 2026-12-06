@@ -326,6 +326,8 @@ public:
     void shareProtoItem(ListBox &list);
     Control &scrollBar() const { return *_scrollBar; }
     std::shared_ptr<Control> scrollBarOrNull() const { return _scrollBar; }
+    /** Whether the layout puts the scroll bar on the list's left. */
+    bool hasLeftScrollBar() const { return _leftScrollBar; }
     int selectedItemIndex() const { return _selectedItemIndex; }
 
     // Event listeners

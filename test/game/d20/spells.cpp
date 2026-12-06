@@ -92,6 +92,18 @@ protected:
         EXPECT_NE(maybeEntry, entries.end());
         return *maybeEntry;
     }
+
+    static std::vector<std::vector<int>> getChartTypes(const std::vector<PowerChartRow> &chart) {
+        std::vector<std::vector<int>> result;
+        for (const auto &row : chart) {
+            std::vector<int> types;
+            for (const auto &slot : row.slots) {
+                types.push_back(slot ? static_cast<int>(*slot) : -1);
+            }
+            result.push_back(std::move(types));
+        }
+        return result;
+    }
 };
 
 class GrantedPowersTest : public SpellsTest {
@@ -255,6 +267,64 @@ TEST_F(SpellsTest, should_build_k1_display_chains_from_prerequisites_in_source_r
     EXPECT_EQ(storm.visualDepth, 2);
 }
 
+TEST_F(SpellsTest, should_chart_friendly_then_passive_then_hostile_powers_by_slot_with_fixed_columns) {
+    const std::vector<std::string> columns {"name", "usertype", "guardian", "sithlord", "forcefriendly", "forcehostile", "forcepassive", "forcepriority", "prerequisites"};
+    auto power = [](std::string usertype, std::string guardian, std::string group, std::string slot, std::string priority) {
+        SpellRow row {{"name", "1"}, {"usertype", std::move(usertype)}, {"guardian", std::move(guardian)}, {"forcepriority", std::move(priority)}};
+        if (!group.empty()) {
+            row[group] = std::move(slot);
+        }
+        return row;
+    };
+    std::unordered_map<int, SpellRow> rows {
+        {static_cast<int>(SpellType::AffectMind), power("1", "0", "forcepassive", "0", "0")},
+        {static_cast<int>(SpellType::Dominate), power("1", "6", "forcepassive", "0", "1")},
+        {static_cast<int>(SpellType::SpeedBurst), power("1", "0", "forcefriendly", "2", "0")},
+        {static_cast<int>(SpellType::Cure), power("1", "6", "forcefriendly", "0", "0")},
+        {static_cast<int>(SpellType::Heal), power("1", "12", "forcefriendly", "0", "1")},
+        {static_cast<int>(SpellType::MasterHeal), power("1", "18", "forcefriendly", "0", "2")},
+        {static_cast<int>(SpellType::ForceAura), power("1", "0", "forcefriendly", "1", "0")},
+        {static_cast<int>(SpellType::ForceShield), power("1", "6", "forcefriendly", "1", "1")},
+        {static_cast<int>(SpellType::ForceArmor), power("1", "12", "forcefriendly", "1", "2")},
+        {static_cast<int>(SpellType::Stun), power("1", "0", "forcehostile", "0", "0")},
+        {static_cast<int>(SpellType::DroidStun), power("1", "0", "forcehostile", "1", "0")},
+        {static_cast<int>(SpellType::Slow), power("1", "0", "forcehostile", "3", "0")},
+        {static_cast<int>(SpellType::Plague), power("1", "12", "forcehostile", "3", "2")},
+        {static_cast<int>(SpellType::MindTrick), power("1", "1", "forcehostile", "27", "0")},
+        {static_cast<int>(SpellType::Confusion), power("1", "-1", "forcehostile", "27", "1")},
+        {static_cast<int>(SpellType::CrushOppositionI), power("1", "-1", "forcehostile", "20", "0")},
+        {static_cast<int>(SpellType::CrushOppositionII), power("1", "-1", "forcehostile", "20", "1")},
+        {static_cast<int>(SpellType::CrushOppositionIII), power("1", "-1", "forcehostile", "20", "2")},
+        {static_cast<int>(SpellType::CrushOppositionIV), power("1", "-1", "forcehostile", "21", "0")},
+        // Without a menu slot, without a name or not a power, nothing is charted.
+        {static_cast<int>(SpellType::DroidTrick), power("1", "1", "", "", "0")},
+        {271, power("1", "0", "forcefriendly", "30", "0")},
+        {static_cast<int>(SpellType::FormSaberIShiiCho), power("6", "-1", "forcefriendly", "22", "0")},
+        {static_cast<int>(SpellType::ForcePush), power("4", "0", "forcehostile", "6", "0")}};
+    rows[271].erase("name");
+    rows[static_cast<int>(SpellType::CrushOppositionI)]["sithlord"] = "1";
+    rows[static_cast<int>(SpellType::MindTrick)]["sithlord"] = "1";
+    rows[static_cast<int>(SpellType::Confusion)]["sithlord"] = "1";
+    load(makeSpellsTable(columns, 272, rows), GameID::TSL);
+
+    EXPECT_THAT(getChartTypes(spells->getPowerChart(getGuardian())), ElementsAre(
+                                                                         ElementsAre(static_cast<int>(SpellType::Cure), static_cast<int>(SpellType::Heal), static_cast<int>(SpellType::MasterHeal)),
+                                                                         ElementsAre(static_cast<int>(SpellType::ForceAura), static_cast<int>(SpellType::ForceShield), static_cast<int>(SpellType::ForceArmor)),
+                                                                         ElementsAre(static_cast<int>(SpellType::SpeedBurst), -1, -1),
+                                                                         ElementsAre(static_cast<int>(SpellType::AffectMind), static_cast<int>(SpellType::Dominate), -1),
+                                                                         ElementsAre(static_cast<int>(SpellType::Stun), -1, -1),
+                                                                         ElementsAre(static_cast<int>(SpellType::DroidStun), -1, -1),
+                                                                         ElementsAre(static_cast<int>(SpellType::Slow), -1, static_cast<int>(SpellType::Plague)),
+                                                                         // Confusion follows Mind Trick though a Guardian has no level for it.
+                                                                         ElementsAre(static_cast<int>(SpellType::MindTrick), static_cast<int>(SpellType::Confusion), -1)));
+
+    Classes classList {strings, twoDas};
+    CreatureClass sithLord(ClassType::SithLord, classList, strings, twoDas);
+    EXPECT_THAT(getChartTypes(spells->getPowerChart(sithLord)), ElementsAre(
+                                                                    ElementsAre(static_cast<int>(SpellType::CrushOppositionI), static_cast<int>(SpellType::CrushOppositionII), static_cast<int>(SpellType::CrushOppositionIII)),
+                                                                    ElementsAre(static_cast<int>(SpellType::MindTrick), static_cast<int>(SpellType::Confusion), -1)));
+}
+
 TEST_F(SpellsTest, should_expose_known_and_chosen_prerequisites_as_candidate_context) {
     auto table = makeSpellsTable(
         {"name", "prerequisites", "usertype", "guardian"},
@@ -268,15 +338,17 @@ TEST_F(SpellsTest, should_expose_known_and_chosen_prerequisites_as_candidate_con
     auto entries = spells->getLevelUpDisplayEntries(attributes, getGuardian(), {});
     EXPECT_EQ(getEntry(entries, SpellType::ForcePush).availability, SpellAvailability::Selectable);
     EXPECT_EQ(getEntry(entries, SpellType::ForceWhirlwind).availability, SpellAvailability::LockedMissingPrerequisite);
+    EXPECT_TRUE(spells->isLevelUpCandidate(SpellType::ForcePush, attributes, getGuardian(), {}));
     EXPECT_FALSE(spells->isLevelUpCandidate(SpellType::ForceWhirlwind, attributes, getGuardian(), {}));
+    EXPECT_THAT(spells->getLevelUpCandidates(attributes, getGuardian(), {}), ElementsAre(SpellType::ForcePush));
 
-    attributes.addSpell(SpellType::ForcePush);
+    attributes.addSpell(SpellType::ForcePush, ClassType::JediGuardian);
     entries = spells->getLevelUpDisplayEntries(attributes, getGuardian(), {});
     EXPECT_EQ(getEntry(entries, SpellType::ForcePush).availability, SpellAvailability::Known);
     EXPECT_EQ(getEntry(entries, SpellType::ForceWhirlwind).availability, SpellAvailability::Selectable);
     EXPECT_FALSE(spells->isLevelUpCandidate(SpellType::ForcePush, attributes, getGuardian(), {}));
     EXPECT_TRUE(spells->isLevelUpCandidate(SpellType::ForceWhirlwind, attributes, getGuardian(), {}));
-    EXPECT_THAT(spells->getLevelUpCandidates(attributes, getGuardian(), {}), Contains(SpellType::ForceWhirlwind));
+    EXPECT_THAT(spells->getLevelUpCandidates(attributes, getGuardian(), {}), ElementsAre(SpellType::ForceWhirlwind));
 
     std::set<SpellType> chosen {SpellType::ForceWhirlwind};
     entries = spells->getLevelUpDisplayEntries(attributes, getGuardian(), chosen);
@@ -284,6 +356,7 @@ TEST_F(SpellsTest, should_expose_known_and_chosen_prerequisites_as_candidate_con
     EXPECT_EQ(getEntry(entries, SpellType::ForceWave).availability, SpellAvailability::Selectable);
     EXPECT_FALSE(spells->isLevelUpCandidate(SpellType::ForceWhirlwind, attributes, getGuardian(), chosen));
     EXPECT_TRUE(spells->isLevelUpCandidate(SpellType::ForceWave, attributes, getGuardian(), chosen));
+    EXPECT_THAT(spells->getLevelUpCandidates(attributes, getGuardian(), chosen), ElementsAre(SpellType::ForceWave));
 }
 
 TEST_F(SpellsTest, should_build_tsl_chains_from_prerequisites_when_pips_do_not_express_depth) {
@@ -308,6 +381,28 @@ TEST_F(SpellsTest, should_build_tsl_chains_from_prerequisites_when_pips_do_not_e
     EXPECT_EQ(spells->get(SpellType::ForceBarrier)->pips, 3);
     EXPECT_EQ(spells->get(SpellType::ImprovedForceBarrier)->pips, 3);
     EXPECT_EQ(spells->get(SpellType::MasterForceBarrier)->pips, 3);
+}
+
+TEST_F(SpellsTest, should_offer_only_named_powers_the_class_has_a_level_for) {
+    auto table = makeSpellsTable(
+        {"name", "usertype", "guardian"},
+        6,
+        {{0, {{"name", "1"}, {"usertype", "1"}, {"guardian", "0"}}},
+         {1, {{"name", "1"}, {"usertype", "4"}, {"guardian", "0"}}},
+         {2, {{"name", "1"}, {"usertype", "6"}, {"guardian", "0"}}},
+         {3, {{"name", "1"}, {"usertype", "5"}, {"guardian", "0"}}},
+         {4, {{"name", "1"}, {"usertype", "1"}, {"guardian", "-1"}}},
+         {5, {{"usertype", "1"}, {"guardian", "0"}}}});
+    load(std::move(table));
+
+    CreatureAttributes attributes;
+    EXPECT_FALSE(spells->isLevelUpCandidate(static_cast<SpellType>(1), attributes, getGuardian(), {}));
+    EXPECT_FALSE(spells->isLevelUpCandidate(static_cast<SpellType>(2), attributes, getGuardian(), {}));
+    EXPECT_FALSE(spells->isLevelUpCandidate(static_cast<SpellType>(4), attributes, getGuardian(), {}));
+    // An unnamed power is not offered.
+    EXPECT_FALSE(spells->isLevelUpCandidate(static_cast<SpellType>(5), attributes, getGuardian(), {}));
+    EXPECT_THAT(spells->getLevelUpCandidates(attributes, getGuardian(), {}),
+                ElementsAre(static_cast<SpellType>(0), static_cast<SpellType>(3)));
 }
 
 TEST_F(SpellsTest, should_filter_non_picker_rows_and_preserve_class_gate_locking) {
@@ -336,6 +431,29 @@ TEST_F(SpellsTest, should_filter_non_picker_rows_and_preserve_class_gate_locking
     EXPECT_TRUE(spells->isLevelUpCandidate(static_cast<SpellType>(0), attributes, getGuardian(), {}));
 }
 
+TEST_F(SpellsTest, should_take_a_powers_level_from_its_class_and_count_a_chosen_prerequisite) {
+    auto table = makeSpellsTable(
+        {"name", "prerequisites", "usertype", "guardian"},
+        47,
+        {{static_cast<int>(SpellType::Stun), {{"name", "1"}, {"usertype", "1"}, {"guardian", "0"}}},
+         {static_cast<int>(SpellType::Hold), {{"name", "1"}, {"prerequisites", "46"}, {"usertype", "1"}, {"guardian", "0"}}},
+         {static_cast<int>(SpellType::Sleep), {{"name", "1"}, {"prerequisites", "46_29"}, {"usertype", "1"}, {"guardian", "0"}}}});
+    load(std::move(table));
+
+    Classes classList {strings, twoDas};
+    CreatureClass consular(ClassType::JediConsular, classList, strings, twoDas);
+    CreatureAttributes attributes;
+    attributes.addClassLevels(&getGuardian(), 1);
+    attributes.addSpell(SpellType::Stun);
+
+    // The level comes from the class's own column; a class without one has none.
+    EXPECT_TRUE(spells->isLevelUpCandidate(SpellType::Hold, attributes, getGuardian(), {}));
+    EXPECT_FALSE(spells->isLevelUpCandidate(SpellType::Hold, attributes, consular, {}));
+    // A power chosen in the same level-up counts as a prerequisite.
+    EXPECT_FALSE(spells->isLevelUpCandidate(SpellType::Sleep, attributes, getGuardian(), {}));
+    EXPECT_TRUE(spells->isLevelUpCandidate(SpellType::Sleep, attributes, getGuardian(), {SpellType::Hold}));
+}
+
 TEST_F(SpellsTest, should_measure_a_powers_level_by_the_total_level_after_the_level_up) {
     load(makeSpellsTable({"name", "usertype", "guardian"}, 1, {{0, {{"name", "1"}, {"usertype", "1"}, {"guardian", "5"}}}}));
     CreatureClass &guardian = getGuardian();
@@ -355,11 +473,15 @@ TEST_F(SpellsTest, should_measure_a_powers_level_by_the_total_level_after_the_le
 }
 
 TEST_F(SpellsTest, should_offer_a_force_power_of_user_type_5_on_level_up) {
-    load(makeSpellsTable({"name", "usertype", "guardian"}, 1, {{0, {{"name", "1"}, {"usertype", "5"}, {"guardian", "0"}}}}));
+    load(makeSpellsTable(
+        {"name", "usertype", "guardian", "forcehostile", "forcepriority"},
+        1,
+        {{0, {{"name", "1"}, {"usertype", "5"}, {"guardian", "0"}, {"forcehostile", "0"}, {"forcepriority", "0"}}}}));
     CreatureAttributes attributes;
     attributes.addClassLevels(&getGuardian(), 1);
 
     EXPECT_TRUE(getEntry(spells->getLevelUpDisplayEntries(attributes, getGuardian(), {}), static_cast<SpellType>(0)).visible);
+    EXPECT_THAT(getChartTypes(spells->getPowerChart(getGuardian())), ElementsAre(ElementsAre(0, -1, -1)));
     EXPECT_TRUE(spells->isLevelUpCandidate(static_cast<SpellType>(0), attributes, getGuardian(), {}));
 }
 
@@ -461,6 +583,23 @@ TEST_F(GrantedPowersTest, should_show_a_granted_power_as_known_on_the_powers_scr
 
     auto entries = spells->getLevelUpDisplayEntries(sithLord, getClass(ClassType::SithLord), {});
     EXPECT_EQ(getEntry(entries, SpellType::CrushOppositionI).availability, SpellAvailability::Known);
+    EXPECT_TRUE(spells->getLevelUpCandidates(sithLord, getClass(ClassType::SithLord), {}).empty());
+}
+
+TEST_F(GrantedPowersTest, should_chart_a_granted_power_but_not_offer_it) {
+    auto table = makeSpellsTable(
+        {"name", "usertype", "sithlord", "forcehostile", "forcepriority"},
+        static_cast<int>(SpellType::CrushOppositionI) + 1,
+        {{static_cast<int>(SpellType::CrushOppositionI), {{"name", "1"}, {"usertype", "1"}, {"sithlord", "1"}, {"forcehostile", "20"}, {"forcepriority", "0"}}}});
+    load(std::move(table), GameID::TSL);
+
+    CreatureAttributes sithLord;
+    sithLord.addClassLevels(&getClass(ClassType::SithLord), 1);
+    spells->addGrantedPowers(sithLord);
+
+    EXPECT_THAT(getChartTypes(spells->getPowerChart(getClass(ClassType::SithLord))),
+                ElementsAre(ElementsAre(static_cast<int>(SpellType::CrushOppositionI), -1, -1)));
+    EXPECT_TRUE(sithLord.hasSpell(SpellType::CrushOppositionI));
     EXPECT_TRUE(spells->getLevelUpCandidates(sithLord, getClass(ClassType::SithLord), {}).empty());
 }
 
