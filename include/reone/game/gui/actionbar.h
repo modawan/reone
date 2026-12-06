@@ -79,9 +79,15 @@ public:
     void pointAtPartyItemTarget(std::optional<int> memberIndex);
     /** Stop waiting for the party member to use a healing item on. */
     void cancelPartyItemTarget();
+    /**
+     * Run the entry the slot at \p slotIndex is set to, as a click on its
+     * icon does: a slot without entries, or without a leader, does nothing.
+     */
+    void activateSlot(size_t slotIndex);
 
 private:
     friend class ActionBarTestAccess;
+    friend class TestGameModule;
 
     /** A slot's position on the bar: the powers, the healing items, the items used on oneself, the mines. */
     static constexpr size_t kHealingSlot = 1;
@@ -137,7 +143,6 @@ private:
 
     /** Scroll \p guiSlot to its previous entry for a positive \p y, otherwise to its next. */
     void handleMouseWheel(Slot &guiSlot, int x, int y);
-    void handleMouseButtonDown(size_t slotIndex);
     /** Select the entry of \p guiSlot that is the leader's current form, implant mode or behaviour. */
     void showCurrentSelection(Slot &guiSlot, const Creature &leader) const;
     /**

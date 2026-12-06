@@ -100,6 +100,10 @@ public:
     void resetStatusSummaryPresentation();
     /** End the action bar's choice of a party member to use an item on. */
     void cancelPartyItemTarget() { _actionBar.cancelPartyItemTarget(); }
+    /** Run the entry of the action bar's slot \p index, as a click on it does. */
+    void activateActionSlot(size_t index) { _actionBar.activateSlot(index); }
+    /** Run the entry of the target menu's column \p index, as a click on it does. */
+    void activateTargetColumn(size_t index) { _select.activateColumn(index); }
 
     /** Exposes representative HUD state for the scripted gallery fixture. */
     void showCapturePresentation(bool combat);

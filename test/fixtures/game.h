@@ -63,12 +63,14 @@ class WalkmeshSceneNode;
 }
 
 namespace gui {
+class Button;
 class IGUI;
 }
 
 namespace game {
 
 class Area;
+struct ContextAction;
 class Creature;
 struct Pathfinder;
 class Door;
@@ -372,6 +374,14 @@ public:
     static glm::ivec2 hudTargetMenuColumn(const HUD &hud, int column);
     /** The target menu column under the pointer, or -1. */
     static int hudTargetMenuHover(const HUD &hud);
+    /** Adds a slot to the HUD's action bar, drawn by the four controls and set to the first of \p entries. */
+    static void addHUDActionSlot(
+        HUD &hud,
+        std::shared_ptr<gui::Button> button,
+        std::shared_ptr<gui::Button> action,
+        std::shared_ptr<gui::Button> up,
+        std::shared_ptr<gui::Button> down,
+        std::vector<ContextAction> entries);
     // Game::stopMovement is private and its public callers need in-game
     // menus that only exist once a module has been loaded.
     static void stopMovement(Game &game);

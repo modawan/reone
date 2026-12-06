@@ -71,6 +71,11 @@ public:
     void init(std::shared_ptr<gui::Control> arrowMargin, const std::array<ColumnControls, kNumActionSlots> &columns = {});
 
     bool handle(const input::Event &event);
+    /**
+     * Run the entry column \p index is set to on the selected target, as a
+     * click on the column's icon does; without a target menu shown, nothing.
+     */
+    void activateColumn(size_t index);
     /** Drop the pointer's hover of a target menu column, as when it moves off the menu. */
     void clearHover();
     void update(float dt);
@@ -177,6 +182,8 @@ private:
     bool hoverAt(float x, float y);
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);
     bool handleMouseWheel(const input::MouseWheelEvent &event);
+    /** Run the entry column \p index is set to on the selected target; whether the press is taken. */
+    bool runColumnEntry(size_t index);
 
     void renderReticle(graphics::Texture &texture, const glm::vec3 &screenCoords, float width, float height, float alpha);
     /**

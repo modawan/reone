@@ -942,6 +942,18 @@ public:
     void presentCombatMessage(int strref);
     /** End the choice of a party member to use an item on, if the main interface is making one. */
     void cancelPartyItemTarget();
+    /**
+     * Run the entry the personal action bar's slot \p index (0 to 3) is set to,
+     * as a click on the slot does. Nothing runs unless play is on the screen
+     * with no conversation or game over.
+     */
+    void activateActionSlot(size_t index);
+    /**
+     * Run the entry the target menu's column \p index (0 to 2) is set to, as a
+     * click on the column does. Nothing runs without a target menu shown, or
+     * unless play is on the screen with no conversation or game over.
+     */
+    void activateTargetColumn(size_t index);
     /** Append a feedback line from a string reference, filling the given custom tokens. */
     void addFeedbackMessage(int strRef, const std::map<int, std::string> &tokens = {});
 

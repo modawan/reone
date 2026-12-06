@@ -10695,6 +10695,18 @@ void Game::cancelPartyItemTarget() {
     }
 }
 
+void Game::activateActionSlot(size_t index) {
+    if (_hud && _screen == Screen::InGame && !_dialogUnderWay && !_gameOver) {
+        _hud->activateActionSlot(index);
+    }
+}
+
+void Game::activateTargetColumn(size_t index) {
+    if (_hud && _screen == Screen::InGame && !_dialogUnderWay && !_gameOver) {
+        _hud->activateTargetColumn(index);
+    }
+}
+
 void Game::submitStatusSummary(
     StatusSummaryCategory category,
     int amount,

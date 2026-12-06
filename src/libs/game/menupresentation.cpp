@@ -103,7 +103,7 @@ const std::array<std::pair<std::string_view, bool AutoPauseOptions::*>, 6> kAuto
     {"New Target Selected", &AutoPauseOptions::newTargetSelected},
 }};
 
-const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 15> kKeybindOptionsKeys {{
+const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 22> kKeybindOptionsKeys {{
     {"moveForward", &KeybindOptions::moveForward},
     {"moveBackward", &KeybindOptions::moveBackward},
     {"moveLeft", &KeybindOptions::moveLeft},
@@ -119,6 +119,13 @@ const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 15> kKe
     {"cancelCombat", &KeybindOptions::cancelCombat},
     {"defaultAction", &KeybindOptions::defaultAction},
     {"pause", &KeybindOptions::pause},
+    {"targetLeftAction", &KeybindOptions::targetLeftAction},
+    {"targetMiddleAction", &KeybindOptions::targetMiddleAction},
+    {"targetRightAction", &KeybindOptions::targetRightAction},
+    {"personalPowerAction", &KeybindOptions::personalPowerAction},
+    {"personalMedicalAction", &KeybindOptions::personalMedicalAction},
+    {"personalOtherAction", &KeybindOptions::personalOtherAction},
+    {"personalMinesAction", &KeybindOptions::personalMinesAction},
 }};
 
 std::string trim(const std::string &s) {
@@ -236,15 +243,14 @@ public:
     }
 
     std::optional<Keybind> keybind(const std::string &section, const std::string &keyPrefix) const {
-        auto value = Keybind();
-
-        if (exists(section)) {
-            value.keyCode = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCode") % keyPrefix)).value_or(0));
-            value.keyCodeAlt = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCodeAlt") % keyPrefix)).value_or(0));
-        } else {
+        // A bind the section does not name keeps its default.
+        auto keyCode = number(section, str(boost::format("%sKeyCode") % keyPrefix));
+        if (!keyCode) {
             return std::nullopt;
         }
-
+        auto value = Keybind();
+        value.keyCode = static_cast<input::KeyCode>(*keyCode);
+        value.keyCodeAlt = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCodeAlt") % keyPrefix)).value_or(0));
         return value;
     }
 

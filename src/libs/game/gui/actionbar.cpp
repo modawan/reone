@@ -189,7 +189,7 @@ void ActionBar::addSlot(std::shared_ptr<gui::Button> button,
     down->setOnMouseWheel(cycleOnMouseWheel);
 
     action->setOnClick([slotIndex, this]() {
-        handleMouseButtonDown(slotIndex);
+        activateSlot(slotIndex);
     });
     up->setOnClick([slotIndex, this]() {
         handleMouseWheel(_slots[slotIndex], 0, 1);
@@ -231,9 +231,12 @@ void ActionBar::handleMouseWheel(Slot &guiSlot, int x, int y) {
     _feedback.scroll(_services);
 }
 
-void ActionBar::handleMouseButtonDown(size_t slotIndex) {
+void ActionBar::activateSlot(size_t slotIndex) {
     // Any entry ends the choice of a party member to use an item on.
     cancelPartyItemTarget();
+    if (slotIndex >= _slots.size()) {
+        return;
+    }
     ActionSlot &slot = _slots[slotIndex].slot;
     if (slot.actions.empty()) {
         return;

@@ -362,6 +362,19 @@ bool SelectionOverlay::handleMouseButtonDown(const input::MouseButtonEvent &even
         return true;
     }
 
+    return runColumnEntry(_selectedActionSlot);
+}
+
+void SelectionOverlay::activateColumn(size_t index) {
+    if (!columnsShown() || index >= _actionSlots.size()) {
+        return;
+    }
+    _game.cancelPartyItemTarget();
+    runColumnEntry(index);
+}
+
+bool SelectionOverlay::runColumnEntry(size_t index) {
+    ActionSlot &slot = _actionSlots[index];
     std::shared_ptr<Creature> leader(_game.party().getLeader());
     if (!leader)
         return false;

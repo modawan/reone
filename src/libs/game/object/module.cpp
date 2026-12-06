@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <sstream>
 #include <utility>
@@ -1873,6 +1874,28 @@ bool Module::handleKeyDown(const input::KeyEvent &event) {
             _game.requestAutoPause(AutoPauseReason::NewTargetSelected);
         }
         return true;
+    }
+
+    // The target menu's three columns and the personal action bar's four
+    // slots run the entry they show. Their keys act on the press, not on a
+    // repeat.
+    Keybind *columnKeys[] {&keybinds.targetLeftAction, &keybinds.targetMiddleAction, &keybinds.targetRightAction};
+    for (size_t i = 0; i < std::size(columnKeys); ++i) {
+        if (columnKeys[i]->check(event.code)) {
+            if (!event.repeat) {
+                _game.activateTargetColumn(i);
+            }
+            return true;
+        }
+    }
+    Keybind *slotKeys[] {&keybinds.personalPowerAction, &keybinds.personalMedicalAction, &keybinds.personalOtherAction, &keybinds.personalMinesAction};
+    for (size_t i = 0; i < std::size(slotKeys); ++i) {
+        if (slotKeys[i]->check(event.code)) {
+            if (!event.repeat) {
+                _game.activateActionSlot(i);
+            }
+            return true;
+        }
     }
 
     return false;

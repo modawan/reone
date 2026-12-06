@@ -127,6 +127,45 @@ TEST(OptionsConfiguration, the_game_completed_record_round_trips_without_losing_
     EXPECT_NE(std::string::npos, configuration.read().find("Difficulty Level=2"));
 }
 
+TEST(KeybindOptionsConfiguration, the_action_keys_default_to_the_keys_of_the_keymap) {
+    const KeybindOptions keybinds;
+    EXPECT_EQ(input::KeyCode::Key1, keybinds.targetLeftAction.keyCode);
+    EXPECT_EQ(input::KeyCode::Key2, keybinds.targetMiddleAction.keyCode);
+    EXPECT_EQ(input::KeyCode::Key3, keybinds.targetRightAction.keyCode);
+    EXPECT_EQ(input::KeyCode::Key4, keybinds.personalPowerAction.keyCode);
+    EXPECT_EQ(input::KeyCode::Key5, keybinds.personalMedicalAction.keyCode);
+    EXPECT_EQ(input::KeyCode::Key6, keybinds.personalOtherAction.keyCode);
+    EXPECT_EQ(input::KeyCode::Key7, keybinds.personalMinesAction.keyCode);
+}
+
+TEST(KeybindOptionsConfiguration, a_configuration_saved_before_the_action_keys_keeps_their_defaults) {
+    TemporaryConfiguration configuration;
+    configuration.write("[Keybinds 0]\r\npauseKeyCode=" + std::to_string(static_cast<int>(input::KeyCode::P)) +
+                        "\r\npauseKeyCodeAlt=0\r\n");
+
+    const auto keybinds = KeybindOptions::load(configuration.path, 0);
+
+    EXPECT_EQ(input::KeyCode::P, keybinds.pause.keyCode);
+    EXPECT_EQ(input::KeyCode::Key4, keybinds.personalPowerAction.keyCode);
+    EXPECT_EQ(input::KeyCode::Key7, keybinds.personalMinesAction.keyCode);
+    EXPECT_EQ(input::KeyCode::Key1, keybinds.targetLeftAction.keyCode);
+}
+
+TEST(KeybindOptionsConfiguration, a_changed_action_key_round_trips) {
+    TemporaryConfiguration configuration;
+    KeybindOptions keybinds;
+    keybinds.personalMinesAction = {input::KeyCode::Key9, input::KeyCode::F1};
+    keybinds.targetMiddleAction = {input::KeyCode::H, input::KeyCode::Unknown};
+    keybinds.save(configuration.path, 0);
+
+    const auto loaded = KeybindOptions::load(configuration.path, 0);
+
+    EXPECT_EQ(input::KeyCode::Key9, loaded.personalMinesAction.keyCode);
+    EXPECT_EQ(input::KeyCode::F1, loaded.personalMinesAction.keyCodeAlt);
+    EXPECT_EQ(input::KeyCode::H, loaded.targetMiddleAction.keyCode);
+    EXPECT_EQ(input::KeyCode::Key4, loaded.personalPowerAction.keyCode);
+}
+
 TEST(EnvironmentalEffectsOption, the_choice_is_kept_and_reaches_the_mixer) {
     TestEngine &engine = testEngine();
     StubConsole console;

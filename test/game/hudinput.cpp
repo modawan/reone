@@ -15,6 +15,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <iterator>
+#include <string>
+#include <vector>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -22,6 +26,7 @@
 #include "../fixtures/game.h"
 #include "../fixtures/scene.h"
 
+#include "reone/game/contextaction.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/hud.h"
 #include "reone/game/object/area.h"
@@ -67,6 +72,20 @@ glm::ivec2 reone::game::TestGameModule::hudTargetMenuColumn(const HUD &hud, int 
 
 int reone::game::TestGameModule::hudTargetMenuHover(const HUD &hud) {
     return hud._select._selectedActionSlot;
+}
+
+void reone::game::TestGameModule::addHUDActionSlot(
+    HUD &hud,
+    std::shared_ptr<gui::Button> button,
+    std::shared_ptr<gui::Button> action,
+    std::shared_ptr<gui::Button> up,
+    std::shared_ptr<gui::Button> down,
+    std::vector<ContextAction> entries) {
+
+    hud._actionBar.addSlot(std::move(button), std::move(action), std::move(up), std::move(down));
+    for (auto &entry : entries) {
+        hud._actionBar._slots.back().slot.actions.push_back(std::move(entry));
+    }
 }
 
 namespace {
@@ -282,4 +301,161 @@ TEST_F(HUDInputTest, asking_to_quit_pauses_play_unless_a_conversation_is_under_w
     _game->setDialogUnderWay(false);
     _game->queryExit();
     EXPECT_TRUE(_game->isPausedAtFrameEnd());
+}
+
+namespace {
+
+// keymap.2da binds 4, 5, 6 and 7 to the personal action bar's four slots and
+// 1, 2 and 3 to the target menu's three columns.
+class ActionKeysTest : public HUDInputTest {
+protected:
+    void SetUp() override {
+        HUDInputTest::SetUp();
+        // Each of the first three slots sets a behaviour, which takes effect at
+        // once; the fourth, the mines slot, sets a mine.
+        const NPCAIStyle styles[] {NPCAIStyle::PartyRanged, NPCAIStyle::PartyStationary, NPCAIStyle::PartySupport};
+        for (int i = 0; i < 4; ++i) {
+            auto control = [this, i](const char *tag, int dy) {
+                auto button = std::make_shared<gui::Button>(
+                    *_gui, _engine.services().scene.graphs, _engine.services().graphics, _engine.services().resource);
+                button->setTag(tag + std::to_string(i));
+                // The action bar reads the borders it takes the arrows' art from.
+                button->setBorderColor(glm::vec3(1.0f));
+                button->setHilightColor(glm::vec3(1.0f));
+                button->setExtent({100 + 60 * i, 400 + dy, 40, 20});
+                _gui->addControlToFront(button, gui::IGUI::ControlCoordinates::Screen);
+                return button;
+            };
+            auto action = control("BTN_ACTION", 0);
+            std::vector<ContextAction> entries;
+            if (i < 3) {
+                entries.emplace_back(BehaviorEntry {styles[i], 0, ""});
+            } else {
+                entries.emplace_back(SkillType::Demolitions);
+            }
+            _slotButtons.push_back(action);
+            TestGameModule::addHUDActionSlot(*_hud, control("BTN_SLOT", 100), action, control("BTN_UP", 30), control("BTN_DOWN", 60), std::move(entries));
+        }
+        _leader->setAIStyle(NPCAIStyle::PartyAggro);
+        _expectedStyles.assign(std::begin(styles), std::end(styles));
+    }
+
+    static input::Event key(input::KeyCode code, bool repeat = false) {
+        return input::Event::newKeyDown({true, code, 0, repeat});
+    }
+
+    void click(size_t slot) {
+        const auto extent = _slotButtons[slot]->extent();
+        const glm::ivec2 point {extent.left + extent.width / 2, extent.top + extent.height / 2};
+        _game->handle(press(point));
+        _game->handle(release(point));
+    }
+
+    std::vector<std::shared_ptr<gui::Button>> _slotButtons;
+    std::vector<NPCAIStyle> _expectedStyles;
+};
+
+} // namespace
+
+TEST_F(ActionKeysTest, the_number_keys_run_the_personal_action_bars_slots_as_a_click_on_them_does) {
+    const input::KeyCode keys[] {input::KeyCode::Key4, input::KeyCode::Key5, input::KeyCode::Key6};
+    for (size_t slot = 0; slot < 3; ++slot) {
+        click(slot);
+        const auto byClick = _leader->aiStyle();
+        EXPECT_EQ(_expectedStyles[slot], byClick) << slot;
+
+        _leader->setAIStyle(NPCAIStyle::PartyAggro);
+        EXPECT_TRUE(_game->handle(key(keys[slot])));
+        EXPECT_EQ(byClick, _leader->aiStyle()) << slot;
+        _leader->setAIStyle(NPCAIStyle::PartyAggro);
+    }
+}
+
+TEST_F(ActionKeysTest, key_7_sets_the_mine_as_a_click_on_the_mines_slot_does) {
+    EXPECT_FALSE(_leader->hasOrdinaryActionsPending());
+    click(3);
+    EXPECT_TRUE(_leader->hasOrdinaryActionsPending());
+    _leader->clearAllActions();
+    EXPECT_FALSE(_leader->hasOrdinaryActionsPending());
+
+    EXPECT_TRUE(_game->handle(key(input::KeyCode::Key7)));
+    EXPECT_TRUE(_leader->hasOrdinaryActionsPending());
+}
+
+TEST_F(ActionKeysTest, a_key_repeat_does_nothing) {
+    _game->handle(key(input::KeyCode::Key4, true));
+    _game->handle(key(input::KeyCode::Key7, true));
+    EXPECT_EQ(NPCAIStyle::PartyAggro, _leader->aiStyle());
+    EXPECT_FALSE(_leader->hasOrdinaryActionsPending());
+}
+
+TEST_F(ActionKeysTest, the_keys_do_nothing_while_a_conversation_is_under_way) {
+    _game->setDialogUnderWay(true);
+    _game->handle(key(input::KeyCode::Key4));
+    _game->handle(key(input::KeyCode::Key7));
+    EXPECT_EQ(NPCAIStyle::PartyAggro, _leader->aiStyle());
+    EXPECT_FALSE(_leader->hasOrdinaryActionsPending());
+
+    _game->setDialogUnderWay(false);
+    _game->handle(key(input::KeyCode::Key4));
+    EXPECT_EQ(NPCAIStyle::PartyRanged, _leader->aiStyle());
+}
+
+TEST_F(ActionKeysTest, the_keys_do_nothing_while_a_menu_is_open_or_the_player_is_held) {
+    TestGameModule::setCurrentScreen(*_game, static_cast<int>(Game::Screen::InGameMenu));
+    _game->handle(key(input::KeyCode::Key4));
+    _game->handle(key(input::KeyCode::Key7));
+    EXPECT_EQ(NPCAIStyle::PartyAggro, _leader->aiStyle());
+    EXPECT_FALSE(_leader->hasOrdinaryActionsPending());
+
+    TestGameModule::setCurrentScreen(*_game, static_cast<int>(Game::Screen::InGame));
+    _game->setPlayerInputBlocked(true);
+    _game->handle(key(input::KeyCode::Key4));
+    EXPECT_EQ(NPCAIStyle::PartyAggro, _leader->aiStyle());
+
+    _game->setPlayerInputBlocked(false);
+    _game->handle(key(input::KeyCode::Key4));
+    EXPECT_EQ(NPCAIStyle::PartyRanged, _leader->aiStyle());
+}
+
+TEST_F(ActionKeysTest, the_keys_follow_the_binds_in_the_options) {
+    auto &keybinds = _engine.options().game.activeKeybinds();
+    const auto saved = keybinds.personalPowerAction;
+    keybinds.personalPowerAction = {input::KeyCode::H, input::KeyCode::Unknown};
+
+    _game->handle(key(input::KeyCode::Key4));
+    EXPECT_EQ(NPCAIStyle::PartyAggro, _leader->aiStyle());
+    _game->handle(key(input::KeyCode::H));
+    EXPECT_EQ(NPCAIStyle::PartyRanged, _leader->aiStyle());
+
+    keybinds.personalPowerAction = saved;
+}
+
+TEST_F(ActionKeysTest, the_target_keys_do_nothing_without_a_target_menu) {
+    _area->selectObject(_companion);
+    for (auto code : {input::KeyCode::Key1, input::KeyCode::Key2, input::KeyCode::Key3}) {
+        _game->handle(key(code));
+    }
+    EXPECT_FALSE(_leader->hasOrdinaryActionsPending());
+}
+
+TEST_F(ActionKeysTest, the_target_keys_run_the_columns_of_a_shown_target_menu) {
+    _area->selectObject(_companion);
+    TestGameModule::showHUDTargetMenu(*_hud, _companion);
+    // Each column holds one entry, an attack.
+    for (auto code : {input::KeyCode::Key1, input::KeyCode::Key2, input::KeyCode::Key3}) {
+        _leader->clearAllActions();
+        _game->handle(key(code));
+        EXPECT_TRUE(_leader->hasOrdinaryActionsPending()) << static_cast<int>(code);
+    }
+
+    // A repeat of the key does not run the entry again.
+    _leader->clearAllActions();
+    _game->handle(key(input::KeyCode::Key1, true));
+    EXPECT_FALSE(_leader->hasOrdinaryActionsPending());
+
+    // While a conversation is under way the target menu's keys do nothing.
+    _game->setDialogUnderWay(true);
+    _game->handle(key(input::KeyCode::Key2));
+    EXPECT_FALSE(_leader->hasOrdinaryActionsPending());
 }
