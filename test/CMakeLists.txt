@@ -54,6 +54,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/game/action.cpp
     ${TESTS_SOURCE_DIR}/game/actionactor.cpp
     ${TESTS_SOURCE_DIR}/game/area.cpp
+    ${TESTS_SOURCE_DIR}/game/areamusicplayer.cpp
     ${TESTS_SOURCE_DIR}/game/assigncommand.cpp
     ${TESTS_SOURCE_DIR}/game/avoidance.cpp
     ${TESTS_SOURCE_DIR}/game/chargenpoints.cpp
