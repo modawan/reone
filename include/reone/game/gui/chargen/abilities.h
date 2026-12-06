@@ -21,6 +21,8 @@
 
 #include "../../gui.h"
 
+#include "panel.h"
+
 namespace reone {
 
 namespace gui {
@@ -35,27 +37,23 @@ namespace game {
 
 class CharacterGeneration;
 
-class CharGenAbilities : public GameGUI {
+class CharGenAbilities : public CharGenPointsScreen {
 public:
     CharGenAbilities(
         CharacterGeneration &charGen,
         Game &game,
         ServicesView &services) :
-        GameGUI(game, services),
+        CharGenPointsScreen(game, services),
         _charGen(charGen) {
         _resRef = guiResRef("abchrgen");
     }
 
-    void reset(bool newGame);
-
     /**
-     * Sets the scores the class recommends: a new character's to the class's
-     * scores, and a level-up's point on the class's primary ability.
+     * Start the screen from the character's scores. A new game starts every
+     * score at the minimum with the creation points to spend; a level-up
+     * keeps the scores and has one point.
      */
-    void recommend();
-
-    /** Accepts the scores, once every point is spent, and goes on to the next step. */
-    void accept();
+    void reset(bool newGame);
 
 private:
     struct Controls {
@@ -91,6 +89,7 @@ private:
         std::shared_ptr<gui::Label> LBL_BONUS_STR;
         std::shared_ptr<gui::Label> LBL_BONUS_WIS;
         std::shared_ptr<gui::Label> LBL_MODIFIER;
+        std::shared_ptr<gui::Label> LBL_PORTRAIT;
         std::shared_ptr<gui::ListBox> LB_DESC;
         std::shared_ptr<gui::Label> MAIN_TITLE_LBL;
         std::shared_ptr<gui::Label> REMAINING_SELECTIONS_LBL;
@@ -109,12 +108,29 @@ private:
     Controls _controls;
 
     CharacterGeneration &_charGen;
+    /** The scores being chosen, with the character's other attributes. */
     CreatureAttributes _attributes;
+    /** The points left to spend. */
     int _points {0};
-    /** The scores and points the screen opened with. */
-    CreatureAttributes _startAttributes;
-    int _startPoints {0};
-    bool _newGame {true};
+    /** Whether the screen raises a level-up's scores rather than a new character's. */
+    bool _levelUp {false};
+
+    /** The scores a level-up started from, below which minus does not go. */
+    std::array<int, kAbilities.size()> _startingScores {};
+
+    /** The modifiers shown beside the scores in TSL, in ability order. */
+    std::array<std::shared_ptr<gui::Label>, kAbilities.size()> _bonusLabels;
+
+    /** The selected ability, which every minus and plus button changes. */
+    Ability _focusedAbility {Ability::Strength};
+    /** The text colours of the selected ability's row and of the others. */
+    glm::vec3 _focusedRowColor {0.0f};
+    glm::vec3 _rowColor {0.0f};
+
+    /** The main title the screen is authored with, shown outside a level-up. */
+    std::string _mainTitle;
+    /** The title of the points left the screen is authored with, shown everywhere except on TSL's level-up. */
+    std::string _selectionsRemainingTitle;
 
     void onGUILoaded() override;
 
@@ -151,6 +167,7 @@ private:
         _controls.LBL_BONUS_STR = findControl<gui::Label>("LBL_BONUS_STR");
         _controls.LBL_BONUS_WIS = findControl<gui::Label>("LBL_BONUS_WIS");
         _controls.LBL_MODIFIER = findControl<gui::Label>("LBL_MODIFIER");
+        _controls.LBL_PORTRAIT = findControl<gui::Label>("LBL_PORTRAIT");
         _controls.LB_DESC = findControl<gui::ListBox>("LB_DESC");
         _controls.MAIN_TITLE_LBL = findControl<gui::Label>("MAIN_TITLE_LBL");
         _controls.REMAINING_SELECTIONS_LBL = findControl<gui::Label>("REMAINING_SELECTIONS_LBL");
@@ -167,14 +184,37 @@ private:
     }
 
     void refreshControls();
+    /** Light up the ability's row, and show its description and the cost of its next point. */
+    void focusAbility(Ability ability);
+    /** Selects the row's ability (focusAbility). */
+    void onRowSelected(size_t index) override;
     void updateCharacter();
 
-    int getPointCost(Ability ability) const;
+    /** The points that raising a score from score costs. */
+    int getPointCost(int score) const;
+    /** The ability's modifier as shown: signed, or a dash when zero. */
+    std::string getModifierText(Ability ability) const;
+    /** Shows the string in a message box. */
+    void showMessage(int strRef);
 
-    /** Pulses the row's name and points while the row is hovered, and describes its ability. */
-    void onAbilityLabelSelectionChanged(Ability ability, gui::Label &label, gui::Button &points, bool selected);
-    void onMinusButtonClick(Ability ability);
-    void onPlusButtonClick(Ability ability);
+    /** Keeps the scores and moves on, once every point is spent. */
+    void onAcceptButtonClick();
+    /**
+     * Spends the points as the class recommends: a level-up's point on its
+     * primary ability, a new character's on its class's scores.
+     */
+    void onRecommendedButtonClick();
+    /**
+     * Lowers the selected ability's score, refunding its cost; a new
+     * character's score of 8 is refused with a message.
+     */
+    void onMinusButtonClick() override;
+    /**
+     * Raises the selected ability's score when the points cover its cost. A
+     * new character's score is raised no further than 18, which is said; a
+     * level-up has no maximum.
+     */
+    void onPlusButtonClick() override;
 };
 
 } // namespace game
