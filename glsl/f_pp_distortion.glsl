@@ -34,12 +34,13 @@ const float DISTORTION_REACH = 0.15625;
 // The finished frame (sMainTex) with an overlay texture (sNormalMap) laid over
 // it by the overlay's alpha. Wherever the overlay is not fully transparent it
 // also shows the 128x128 copy of the frame (sLightmap), displaced by the
-// signed normals of the distortion texture (sEnvMap).
+// signed normals of the distortion texture (sEnvMap), or not displaced at all
+// when there is none (uVideoDistortionEnabled is 0).
 void main() {
     vec4 frame = texture(sMainTex, fragUV1);
     vec2 pixel = fragUV1 * uScreenResolution;
     vec2 uv = (pixel + OVERLAY_MARGIN) / (uScreenResolution + 2.0 * OVERLAY_MARGIN);
-    vec3 normal = 2.0 * texture(sEnvMap, uv).rgb - 1.0;
+    vec3 normal = uVideoDistortionEnabled > 0.5 ? 2.0 * texture(sEnvMap, uv).rgb - 1.0 : vec3(0.0, 0.0, 1.0);
     vec2 distortedUV = DISTORTION_REACH * normal.xy + uv * normal.z;
     vec3 shrunk = texture(sLightmap, clamp(distortedUV, 0.0, 1.0)).rgb;
     vec4 overlay = texture(sNormalMap, uv);

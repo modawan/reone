@@ -23,4 +23,5 @@ layout(std140) uniform ScreenEffect {
     float uVideoSaturation;
     float uVideoSaturationEnabled;
     float uVideoScanNoiseEnabled;
+    float uVideoDistortionEnabled;
 };

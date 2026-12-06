@@ -164,22 +164,23 @@ void RenderPipelineBase::applySpeedBlur(const FrameEffects &effects, Framebuffer
 }
 
 void RenderPipelineBase::applyDistortionOverlays(const FrameEffects &effects, Framebuffer &output, Texture &outputColor, Framebuffer &scratch) {
-    if (!effects.videoEffect || !effects.videoEffect->distortion) {
+    if (!effects.videoEffect || !effects.videoEffect->hasDistortionOverlay()) {
         return;
     }
     const VideoEffect &effect = *effects.videoEffect;
     if (effect.clairvoyance) {
-        drawDistortionOverlay(*effect.distortion, *effect.clairvoyance, output, outputColor, scratch);
+        drawDistortionOverlay(effect.distortion, *effect.clairvoyance, output, outputColor, scratch);
     }
     if (effect.fury) {
-        drawDistortionOverlay(*effect.distortion, *effect.fury, output, outputColor, scratch);
+        drawDistortionOverlay(effect.distortion, *effect.fury, output, outputColor, scratch);
     }
 }
 
 // Each overlay first shrinks the frame into the 128x128 history the speed
 // blur also keeps, then lays its texture over the frame, showing the shrunken
-// frame, distorted, where the texture is not transparent.
-void RenderPipelineBase::drawDistortionOverlay(Texture &distortion, Texture &overlay, Framebuffer &output, Texture &outputColor, Framebuffer &scratch) {
+// frame, distorted, where the texture is not transparent. Without a distortion
+// texture the shrunken frame is shown undistorted.
+void RenderPipelineBase::drawDistortionOverlay(const std::shared_ptr<Texture> &distortion, Texture &overlay, Framebuffer &output, Texture &outputColor, Framebuffer &scratch) {
     initSpeedBlurHistory();
     const glm::ivec4 screenRect {0, 0, _targetSize.x, _targetSize.y};
     _context.blitFramebuffer(
@@ -190,15 +191,17 @@ void RenderPipelineBase::drawDistortionOverlay(Texture &distortion, Texture &ove
         0, 0,
         FramebufferBlitFlags::color,
         FramebufferBlitFilter::Linear);
-    _uniforms.setScreenEffect([this](auto &se) {
+    _uniforms.setScreenEffect([this, &distortion](auto &se) {
         se.screenResolution = glm::vec2(_targetSize);
         se.screenResolutionRcp = 1.0f / se.screenResolution;
+        se.videoDistortionEnabled = distortion ? 1.0f : 0.0f;
     });
     _context.useProgram(_shaderRegistry.get(ShaderProgramId::postDistortionOverlay));
     _context.bindDrawFramebuffer(scratch, {0});
     _context.bindTexture(outputColor, TextureUnits::mainTex);
     _context.bindTexture(*_speedBlurHistoryColor, TextureUnits::lightmap);
-    _context.bindTexture(distortion, TextureUnits::envMap);
+    // The overlay stands in for a missing distortion texture, which the shader then does not sample.
+    _context.bindTexture(distortion ? *distortion : overlay, TextureUnits::envMap);
     _context.bindTexture(overlay, TextureUnits::normalMap);
     _context.withViewport(glm::ivec4(0, 0, _targetSize), [this]() {
         _context.clearColorDepth();

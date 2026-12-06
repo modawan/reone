@@ -5310,6 +5310,9 @@ void Game::enableVideoEffect(int row) {
     effect.forceSight = video.forceSight;
     if (video.clairvoyance || furyLevel > 0) {
         effect.distortion = _services.resource.textures.get("distortiontex", TextureUsage::Sprite);
+        if (!effect.distortion) {
+            warn("Game: video effect " + std::to_string(row) + " has no distortion texture, its overlay is laid undistorted");
+        }
     }
     if (video.clairvoyance) {
         effect.clairvoyance = _services.resource.textures.get("fx_clair01", TextureUsage::Sprite);

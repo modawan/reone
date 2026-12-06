@@ -75,6 +75,14 @@ struct VideoEffect {
     std::shared_ptr<graphics::Texture> distortion;
     std::shared_ptr<graphics::Texture> clairvoyance;
     std::shared_ptr<graphics::Texture> fury;
+
+    /**
+     * Whether there is an overlay to lay. The distortion texture only bends
+     * the frame shown through an overlay, so an overlay is laid without it.
+     */
+    bool hasDistortionOverlay() const {
+        return clairvoyance || fury;
+    }
 };
 
 /** The treatments laid over the whole finished frame. */
@@ -180,8 +188,11 @@ protected:
     void applySpeedBlur(const FrameEffects &effects, graphics::Framebuffer &output, graphics::Texture &outputColor, graphics::Framebuffer &scratch);
     /** The 128x128 copy of earlier output the speed blur and the overlays read. */
     void initSpeedBlurHistory();
-    /** Lays \p overlay over \p output, showing the history distorted by \p distortion through it. */
-    void drawDistortionOverlay(graphics::Texture &distortion, graphics::Texture &overlay, graphics::Framebuffer &output, graphics::Texture &outputColor, graphics::Framebuffer &scratch);
+    /**
+     * Lays \p overlay over \p output, showing the history distorted by
+     * \p distortion through it, or not distorted if \p distortion is null.
+     */
+    void drawDistortionOverlay(const std::shared_ptr<graphics::Texture> &distortion, graphics::Texture &overlay, graphics::Framebuffer &output, graphics::Texture &outputColor, graphics::Framebuffer &scratch);
     /** Lays the video effect of \p effects, if any, over \p output through \p scratch. */
     void applyVideoEffect(const FrameEffects &effects, graphics::Framebuffer &output, graphics::Texture &outputColor, graphics::Framebuffer &scratch);
     /**
