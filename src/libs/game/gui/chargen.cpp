@@ -654,11 +654,13 @@ void CharacterGeneration::cancel() {
         }
         dropTutorialRequests();
         _game.closeLevelUp(false);
+        releaseCharacterView();
     } else {
         dropTutorialRequests();
         // The class selection's loading music ends with it.
         _game.stopLoadMusic();
         _game.openMainMenu();
+        releaseCreationViews();
     }
 }
 
@@ -680,12 +682,14 @@ void CharacterGeneration::finish() {
         }
         _game.notifyLevelUpStillAvailable(*partyLeader);
         _game.closeLevelUp(_levelUpForced);
+        releaseCharacterView();
         // The module hears of a player character's level-up.
         _game.signalPlayerLevelUp(*partyLeader);
     } else {
         // Character preview objects belong to the pre-playable character-
         // generation runtime. Retire them before publishing the new game.
         _game.retireRuntimeSession();
+        releaseCreationViews();
 
         std::vector<std::shared_ptr<Object>> noObsolete;
         std::shared_ptr<Creature> player;
@@ -784,6 +788,7 @@ void CharacterGeneration::setCharacterName(std::string name) {
 }
 
 void CharacterGeneration::reloadCharacterModel() {
+    _viewCreature.reset();
     auto &sceneGraph = newViewGraph(kSceneCharGen);
     // A level-up shows the levelled creature as the character sheet does, in
     // what it wears and posed for its good/evil; a new character is not in the
@@ -792,6 +797,7 @@ void CharacterGeneration::reloadCharacterModel() {
     auto creature = subject ? newShownCreature(sceneGraph, *subject)
                             : newPreviewCreature(_game, sceneGraph, _character.appearance,
                                                  _character.attributes.getEffectiveClass());
+    _viewCreature = creature;
     showCreatureView(*_controls.MODEL_LBL, sceneGraph, *creature,
                      subject ? subject->goodEvil() : creature->goodEvil(), subject ? subject->tag() : std::string(),
                      static_cast<bool>(subject));
@@ -803,6 +809,18 @@ void CharacterGeneration::reloadCharacterModel() {
     }
 
     _controls.PORTRAIT_LBL->setBorderFill(characterPortrait(true));
+}
+
+void CharacterGeneration::releaseCreationViews() {
+    _classSelection->releaseViews();
+    _portraitSelection->releaseHeadView();
+    releaseCharacterView();
+}
+
+void CharacterGeneration::releaseCharacterView() {
+    _characterIdle.stop();
+    _viewCreature.reset();
+    releaseView(*_controls.MODEL_LBL, kSceneCharGen);
 }
 
 std::string CharacterGeneration::characterPortrait(bool goodEvilVariant) const {

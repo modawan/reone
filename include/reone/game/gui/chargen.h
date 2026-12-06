@@ -245,6 +245,11 @@ private:
     Character _character;
     /** How the new character the panel shows idles. */
     IdleCycle _characterIdle {newCharacterIdle()};
+    /**
+     * The creature the panel's view shows, kept while the view shows its
+     * model, which tells it of its animations' events.
+     */
+    std::shared_ptr<Creature> _viewCreature;
     /** Whether the level-up was forced, which returns to play when finished. */
     bool _levelUpForced {false};
     /** The panel's title as the layout gives it, which creation shows. */
@@ -294,6 +299,16 @@ private:
     void updateAttributes();
     /** Whether the level-up character's coming level gains no normal feats, only bonus feats if any. */
     bool levelGainsNoNormalFeats() const;
+    /**
+     * Drops the class, portrait and panel views' scenes, as character
+     * creation ends; the next new character builds them again.
+     */
+    void releaseCreationViews();
+    /**
+     * Drops the panel's view scene, as character creation or a level-up ends;
+     * the next one builds it again.
+     */
+    void releaseCharacterView();
     /**
      * Takes back the new character's feats and gives it those its class
      * grants at its first level; \p newCharacter adds the player-character

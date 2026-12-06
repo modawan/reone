@@ -119,7 +119,8 @@ void PBRRenderPipeline::initRenderTargets() {
         "point_light_shadows_color",
         TextureType::TwoDimArray,
         getTextureProperties(TextureUsage::DepthBuffer));
-    _targets.dbDirectionalLightShadows->clear(_options.shadowResolution, _options.shadowResolution, PixelFormat::Depth32F, kNumShadowCascades);
+    // The shadow maps take their full size on the first shadow pass.
+    _targets.dbDirectionalLightShadows->clear(1, 1, PixelFormat::Depth32F, kNumShadowCascades);
     _targets.dbDirectionalLightShadows->init();
 
     _targets.fbDirLightShadows = std::make_shared<Framebuffer>();
@@ -132,7 +133,7 @@ void PBRRenderPipeline::initRenderTargets() {
         "directional_light_shadows_color",
         TextureType::CubeMap,
         getTextureProperties(TextureUsage::DepthBuffer));
-    _targets.dbPointLightShadows->clear(_options.shadowResolution, _options.shadowResolution, PixelFormat::Depth32F);
+    _targets.dbPointLightShadows->clear(1, 1, PixelFormat::Depth32F);
     _targets.dbPointLightShadows->init();
 
     _targets.fbPointLightShadows = std::make_shared<Framebuffer>();
@@ -419,6 +420,7 @@ Texture &PBRRenderPipeline::render(const FrameEffects &effects) {
 }
 
 void PBRRenderPipeline::beginDirLightShadowsPass() {
+    fitShadowMap(*_targets.dbDirectionalLightShadows, TextureUnits::shadowMapArray);
     _context.pushViewport(glm::ivec4(0, 0, _options.shadowResolution, _options.shadowResolution));
     _context.bindDrawFramebuffer(*_targets.fbDirLightShadows);
     _context.clearDepth();
@@ -429,6 +431,7 @@ void PBRRenderPipeline::endDirLightShadowsPass() {
 }
 
 void PBRRenderPipeline::beginPointLightShadowsPass() {
+    fitShadowMap(*_targets.dbPointLightShadows, TextureUnits::shadowMapCube);
     _context.pushViewport(glm::ivec4(0, 0, _options.shadowResolution, _options.shadowResolution));
     _context.bindDrawFramebuffer(*_targets.fbPointLightShadows);
     _context.clearDepth();

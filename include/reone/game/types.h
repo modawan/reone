@@ -31,7 +31,6 @@ constexpr float kDefaultFollowDistance = 5.0f;
 constexpr char kObjectTagPlayer[] = "player";
 /** The tag and blueprint of the clothing a creature without a body item is dressed in. */
 constexpr char kDefaultClothingTag[] = "g_a_clothes01";
-constexpr int kNumClasses = 6;
 /** The good/evil value of pure evil, the dark side's end. */
 constexpr int kMinGoodEvil = 0;
 /** The good/evil value of pure good, the light side's end. */

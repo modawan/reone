@@ -358,6 +358,14 @@ public:
      */
     void takeRenderPipeline(SceneGraph &other);
 
+    using RenderPipelineSource = std::function<std::shared_ptr<IRenderPipeline>(RendererType, glm::ivec2)>;
+
+    /**
+     * Renders through the pipelines \p source hands out for each renderer
+     * and size, rather than through pipelines of its own.
+     */
+    void setRenderPipelineSource(RenderPipelineSource source) { _renderPipelineSource = std::move(source); }
+
     void renderShadows(IRenderPass &pass);
     void renderOpaque(IRenderPass &pass);
     void renderTransparent(IRenderPass &pass);
@@ -527,7 +535,8 @@ private:
     audio::AudioServices &_audioSvc;
     resource::ResourceServices &_resourceSvc;
 
-    std::unique_ptr<IRenderPipeline> _renderPipeline;
+    RenderPipelineSource _renderPipelineSource;
+    std::shared_ptr<IRenderPipeline> _renderPipeline;
     glm::ivec2 _renderPipelineSize {0};
     FrameEffects _frameEffects;
     float _forceSightPhase {0.0f}; /**< seconds into the current Force Sight pulse */

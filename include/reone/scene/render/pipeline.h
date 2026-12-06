@@ -167,6 +167,13 @@ protected:
         _uniforms(uniforms) {
     }
 
+    /**
+     * Gives the shadow map \p depth the shadow resolution, binding it to
+     * \p unit, unless it has it already. A pipeline makes its shadow maps
+     * 1x1, so one whose scene never casts a shadow keeps them that small.
+     */
+    void fitShadowMap(graphics::Texture &depth, int unit);
+
     void applyBoxBlur(graphics::Texture &tex, graphics::Framebuffer &dst, const glm::ivec2 &size);
     void applyGaussianBlur(graphics::Texture &tex, graphics::Framebuffer &dst, const glm::ivec2 &size, const GaussianBlurParams &params);
     void applyMedianFilter(graphics::Texture &tex, graphics::Framebuffer &dst, const glm::ivec2 &size, bool strong = false);
