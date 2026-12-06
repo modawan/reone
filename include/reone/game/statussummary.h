@@ -49,6 +49,14 @@ enum class StatusSummaryCategory : size_t {
 
 constexpr size_t kStatusSummaryCategoryCount = static_cast<size_t>(StatusSummaryCategory::Count);
 constexpr float kStatusSummaryIndicatorDuration = 4.0f;
+/**
+ * Seconds of play-screen time a status summary waits after a conversation
+ * ends. A conversation's end script may start the next one after a short
+ * delay (DelayCommand), and the play screen shows in between. In the chain of
+ * conversations at the medical-bay console on Peragus the gaps measured up to
+ * about 120 ms; the wait is about twice that.
+ */
+constexpr float kStatusSummaryConversationGrace = 0.25f;
 
 /** Party NPC indices the influence rows name. */
 constexpr int kStatusSummaryInfluenceMemberCount = 12;
@@ -123,6 +131,13 @@ public:
      */
     std::optional<StatusSummaryBatch> takeSoundBatch();
 
+    /** The pending batch is not presented until \p seconds of play-screen time have passed. */
+    void hold(float seconds);
+    /** Counts \p dt of play-screen time against a hold. */
+    void advance(float dt);
+    /** Whether a hold keeps the pending batch from being presented. */
+    bool held() const { return _held > 0.0f; }
+
     bool beginPresentation();
     void acknowledge();
     /** Drops what is pending without presenting it. */
@@ -137,6 +152,7 @@ private:
     StatusSummaryBatch _pending;
     std::optional<StatusSummaryBatch> _displayed;
     int _suppressed {0};
+    float _held {0.0f};
 
     /**
      * Uses up one suppression, if any is left.

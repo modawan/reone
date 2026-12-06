@@ -194,6 +194,71 @@ TEST(CombinedStatusSummary, xp_arriving_while_visible_remains_pending) {
     EXPECT_EQ(accumulator.displayed()->entry(StatusSummaryCategory::PlotXP).amount, 350);
 }
 
+TEST(StatusSummaryHold, held_batch_waits_until_the_hold_has_passed) {
+    StatusSummaryAccumulator accumulator;
+    accumulator.submit(StatusSummaryCategory::PlotXP, 150);
+    accumulator.hold(kStatusSummaryConversationGrace);
+
+    EXPECT_TRUE(accumulator.held());
+    EXPECT_FALSE(accumulator.beginPresentation());
+    EXPECT_EQ(accumulator.pending().entry(StatusSummaryCategory::PlotXP).amount, 150);
+
+    accumulator.advance(kStatusSummaryConversationGrace * 0.5f);
+    EXPECT_FALSE(accumulator.beginPresentation());
+
+    accumulator.advance(kStatusSummaryConversationGrace * 0.5f);
+    EXPECT_FALSE(accumulator.held());
+    ASSERT_TRUE(accumulator.beginPresentation());
+    EXPECT_EQ(accumulator.displayed()->entry(StatusSummaryCategory::PlotXP).amount, 150);
+}
+
+TEST(StatusSummaryHold, batch_is_presented_at_once_when_nothing_holds_it) {
+    StatusSummaryAccumulator accumulator;
+    accumulator.submit(StatusSummaryCategory::PlotXP, 150);
+    accumulator.advance(0.016f);
+
+    EXPECT_FALSE(accumulator.held());
+    EXPECT_TRUE(accumulator.beginPresentation());
+}
+
+TEST(StatusSummaryHold, hold_after_each_conversation_in_a_chain_keeps_the_batch_waiting) {
+    StatusSummaryAccumulator accumulator;
+    accumulator.submit(StatusSummaryCategory::Journal);
+    constexpr float kGap = 0.118f;
+
+    // A conversation ends, the play screen shows for the delay of the end
+    // script, the next conversation runs and ends in turn.
+    accumulator.hold(kStatusSummaryConversationGrace);
+    accumulator.advance(kGap);
+    EXPECT_FALSE(accumulator.beginPresentation());
+    accumulator.hold(kStatusSummaryConversationGrace);
+    accumulator.advance(kGap);
+    EXPECT_FALSE(accumulator.beginPresentation());
+
+    // The chain has ended: the batch shows once, with its rows.
+    accumulator.advance(kStatusSummaryConversationGrace);
+    ASSERT_TRUE(accumulator.beginPresentation());
+    EXPECT_TRUE(accumulator.displayed()->entry(StatusSummaryCategory::Journal).active);
+}
+
+TEST(StatusSummaryHold, shorter_hold_does_not_cut_a_longer_one_short) {
+    StatusSummaryAccumulator accumulator;
+    accumulator.hold(0.25f);
+    accumulator.hold(0.1f);
+    accumulator.advance(0.2f);
+
+    EXPECT_TRUE(accumulator.held());
+}
+
+TEST(StatusSummaryHold, reset_lifts_the_hold) {
+    StatusSummaryAccumulator accumulator;
+    accumulator.hold(kStatusSummaryConversationGrace);
+
+    accumulator.reset();
+
+    EXPECT_FALSE(accumulator.held());
+}
+
 TEST(PlotXPIndicator, plot_xp_and_journal_timers_are_independent) {
     StatusSummaryIndicator journal;
     StatusSummaryIndicator plotXP;

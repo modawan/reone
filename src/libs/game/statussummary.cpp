@@ -171,8 +171,16 @@ void StatusSummaryAccumulator::suppress(int count) {
     }
 }
 
+void StatusSummaryAccumulator::hold(float seconds) {
+    _held = std::max(_held, seconds);
+}
+
+void StatusSummaryAccumulator::advance(float dt) {
+    _held = std::max(_held - dt, 0.0f);
+}
+
 bool StatusSummaryAccumulator::beginPresentation() {
-    if (_displayed || _pending.empty()) {
+    if (_displayed || _pending.empty() || held()) {
         return false;
     }
     _displayed = std::move(_pending);
@@ -192,6 +200,7 @@ void StatusSummaryAccumulator::reset() {
     _pending = StatusSummaryBatch();
     _displayed.reset();
     _suppressed = 0;
+    _held = 0.0f;
 }
 
 void StatusSummaryIndicator::activate() {

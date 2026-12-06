@@ -584,6 +584,10 @@ void Conversation::finish(bool runsEndScript, bool aborted) {
         return;
     }
 
+    // The end script may start the next conversation after a short delay, and
+    // the summary of what changed waits for the whole exchange.
+    _game.statusSummary().hold(kStatusSummaryConversationGrace);
+
     // A reply script can hand the screen to something else before the
     // conversation ends -- PlayPazaak opens the pazaak board from a dialogue
     // action -- so only return to the world if the conversation still owns it.

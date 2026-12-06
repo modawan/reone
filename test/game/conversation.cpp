@@ -514,6 +514,18 @@ TEST_F(ConversationTest, finishing_a_paused_conversation_does_not_leak_pause_to_
     EXPECT_EQ(3, _conversation->entryEndCount());
 }
 
+TEST_F(ConversationTest, finishing_holds_the_status_summary_for_the_next_conversation_in_a_chain) {
+    startSilent();
+    _conversation->update(1.0f);
+    // The second entry's reply is listed when it ends.
+    _conversation->update(100.0f);
+    EXPECT_FALSE(_game->statusSummary().held());
+
+    _conversation->pickReplyForTest(0);
+
+    EXPECT_TRUE(_game->statusSummary().held());
+}
+
 TEST_F(ConversationTest, finishing_leaves_a_screen_opened_by_a_reply_script_alone) {
     // A reply script can hand the screen to something else before the
     // conversation ends -- PlayPazaak opens the pazaak board from a dialogue

@@ -952,6 +952,7 @@ void HUD::update(float dt) {
     // A pending level-up chime plays when its batch is presented, or at once
     // when the batch has nothing to show.
     auto &summary = _game.statusSummary();
+    summary.advance(dt);
     if (_statusSummary && !_game.feedbackOptions().statusSummary) {
         // With the summary option off, the pending rows only flash their
         // indicators, the pending sounds play, and the batch is dropped.
