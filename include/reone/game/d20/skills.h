@@ -125,13 +125,28 @@ struct LevellingCreature {
     std::string tag;
 };
 
+/** Why a skill of the creature being levelled may not be raised. */
+enum class SkillRaiseRefusal {
+    None,
+    /** A skill closed to non-player characters. */
+    NotPlayerCharacter,
+    /** A skill closed to droids, for a droid. */
+    Droid
+};
+
+/**
+ * @return why the skill may not be raised, by the skills table's flags:
+ *         under player character rules none is refused; otherwise a skill
+ *         closed to non-player characters, and for a droid one closed to
+ *         droids, though on TSL the creature tagged g0t0 may still raise
+ *         Stealth
+ */
+SkillRaiseRefusal skillRaiseRefusal(const Skill &skill, SkillType type, const LevellingCreature &creature, bool tsl);
+
 /**
  * @return whether ranks may be put into the skill by the recommended
  *         spending, an automatic level-up or the skills screen's restriction
- *         marks: every skill under player character rules; otherwise not one
- *         the skills table closes to non-player characters, nor, for a droid,
- *         one it closes to droids, though on TSL the creature tagged g0t0 may
- *         still raise Stealth
+ *         marks: those skillRaiseRefusal does not refuse
  */
 bool canRaiseSkill(const Skill &skill, SkillType type, const LevellingCreature &creature, bool tsl);
 
