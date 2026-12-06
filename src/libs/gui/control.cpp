@@ -446,6 +446,19 @@ void Control::renderBorder(const Border &border,
                            BorderRenderPart part,
                            bool pulsing,
                            const std::optional<glm::vec3> &color) {
+    const BorderBatches batches {borderBatches(border, offset, size, part, pulsing, color)};
+    drawImageBatch(batches.corners, pass);
+    drawImageBatch(batches.edges, pass);
+    drawImageBatch(batches.fill, pass);
+}
+
+Control::BorderBatches Control::borderBatches(const Border &border,
+                                              const glm::ivec2 &offset,
+                                              const glm::ivec2 &size,
+                                              BorderRenderPart part,
+                                              bool pulsing,
+                                              const std::optional<glm::vec3> &color) const {
+    BorderBatches batches;
     const glm::vec3 borderColor {color.value_or(getBorderColor())};
     const auto frameAlpha = pulsing || border.pulseFrame ? _gui.pulsingAlpha() : border.alpha;
     const auto fillAlpha = pulsing || border.pulseFill ? _gui.pulsingAlpha() : border.alpha;
@@ -463,12 +476,11 @@ void Control::renderBorder(const Border &border,
     // corner art has no frame. A piece whose art is missing is a plain quad
     // in the frame's colour. The pieces of one art, its corners, its edges
     // or its fill's tiles, are drawn together.
-    std::vector<ImageQuad> pieces;
     if (part != BorderRenderPart::Fill && border.hasCorner()) {
         const glm::vec4 frameColor {borderColor, frameAlpha};
-        auto drawPiece = [&pieces](const glm::ivec2 &position, const glm::ivec2 &pieceSize, const glm::mat3x4 &pieceUV) {
-            pieces.push_back(ImageQuad {position, pieceSize, pieceUV});
-        };
+        batches.corners.texture = border.corner.get();
+        batches.corners.color = frameColor;
+        auto &corners = batches.corners.quads;
 
         const int left {_extent.left + offset.x};
         const int top {_extent.top + offset.y};
@@ -478,13 +490,15 @@ void Control::renderBorder(const Border &border,
         // The corner art is drawn as the top left corner, and turned, or
         // mirrored, to the others.
         const bool mirrored {_gui.fillRules().mirroredCorners};
-        drawPiece({left, top}, {leftWidth, topHeight}, quarterTurnUV(0));
-        drawPiece({left, bottom}, {leftWidth, bottomHeight}, mirrored ? upsideDownUV() : quarterTurnUV(1));
-        drawPiece({right, bottom}, {rightWidth, bottomHeight}, quarterTurnUV(2));
-        drawPiece({right, top}, {rightWidth, topHeight}, mirrored ? leftToRightUV() : quarterTurnUV(3));
-        pass.drawImages(border.corner.get(), pieces, frameColor);
+        corners.push_back({{left, top}, {leftWidth, topHeight}, quarterTurnUV(0)});
+        corners.push_back({{left, bottom}, {leftWidth, bottomHeight}, mirrored ? upsideDownUV() : quarterTurnUV(1)});
+        corners.push_back({{right, bottom}, {rightWidth, bottomHeight}, quarterTurnUV(2)});
+        corners.push_back({{right, top}, {rightWidth, topHeight}, mirrored ? leftToRightUV() : quarterTurnUV(3)});
 
         if (border.hasEdge()) {
+            batches.edges.texture = border.edge.get();
+            batches.edges.color = frameColor;
+            auto &edges = batches.edges.quads;
             // Each edge is a run of segments, each the whole edge art turned to its
             // side, laid out along the room as tiles of the axis's step are.
             auto segments = [](int count, int room, int step, auto &&draw) {
@@ -497,21 +511,18 @@ void Control::renderBorder(const Border &border,
                 }
                 forEachTileCell(room, step, draw);
             };
-            pieces.clear();
             segments(layout.segments.x, area.width, layout.step, [&](int start, int length) {
-                drawPiece({left + leftWidth + start, top}, {length, topHeight}, quarterTurnUV(0));
-                drawPiece({left + leftWidth + start, bottom}, {length, bottomHeight}, quarterTurnUV(2));
+                edges.push_back({{left + leftWidth + start, top}, {length, topHeight}, quarterTurnUV(0)});
+                edges.push_back({{left + leftWidth + start, bottom}, {length, bottomHeight}, quarterTurnUV(2)});
             });
             segments(layout.segments.y, area.height, layout.step, [&](int start, int length) {
-                drawPiece({left, top + topHeight + start}, {leftWidth, length}, quarterTurnUV(1));
-                drawPiece({right, top + topHeight + start}, {rightWidth, length}, quarterTurnUV(3));
+                edges.push_back({{left, top + topHeight + start}, {leftWidth, length}, quarterTurnUV(1)});
+                edges.push_back({{right, top + topHeight + start}, {rightWidth, length}, quarterTurnUV(3)});
             });
-            pass.drawImages(border.edge.get(), pieces, frameColor);
         }
     }
 
     if (part != BorderRenderPart::Frame) {
-        const glm::vec4 fillColor {borderColor, fillAlpha};
         // The fill turns as authored; quarterTurnUV counts its turns
         // anticlockwise.
         if (border.fill) {
@@ -529,21 +540,30 @@ void Control::renderBorder(const Border &border,
                 break;
             }
         }
-        // A fill that cycles through frames shows the one the GUIs' clock is at.
-        const int frame {border.fill ? getCycleFrame(*border.fill, _gui.textureTime()) : 0};
-        // The fill's pieces take the blending their TXI asks for.
-        pieces.clear();
+        // A fill that cycles through frames shows the one the GUIs' clock is
+        // at. The fill's pieces take the blending their TXI asks for.
+        batches.fill.texture = border.fill.get();
+        batches.fill.color = glm::vec4(borderColor, fillAlpha);
+        batches.fill.sharpen = _sharpenBorderFillAlpha;
+        batches.fill.frame = border.fill ? getCycleFrame(*border.fill, _gui.textureTime()) : 0;
         forEachFillRect(border, size, [&](const Extent &rect) {
             const glm::ivec2 position {_extent.left + rect.left + offset.x, _extent.top + rect.top + offset.y};
-            pieces.push_back(ImageQuad {position, {rect.width, rect.height}, uv});
+            batches.fill.quads.push_back(ImageQuad {position, {rect.width, rect.height}, uv});
         });
-        pass.drawImages(
-            border.fill.get(),
-            pieces,
-            fillColor,
-            _sharpenBorderFillAlpha ? ImageAlphaMode::Sharpen : ImageAlphaMode::Default,
-            frame);
     }
+    return batches;
+}
+
+void Control::drawImageBatch(const ImageBatch &batch, IRenderPass &pass) {
+    if (batch.quads.empty()) {
+        return;
+    }
+    pass.drawImages(
+        batch.texture,
+        batch.quads,
+        batch.color,
+        batch.sharpen ? ImageAlphaMode::Sharpen : ImageAlphaMode::Default,
+        batch.frame);
 }
 
 Control::FrameLayout Control::frameLayout(const Border &border, const glm::ivec2 &size) const {

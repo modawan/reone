@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include "reone/graphics/imagequad.h"
+
 #include "../control.h"
 #include "scrollbar.h"
 
@@ -220,22 +222,29 @@ private:
     glm::vec3 getItemBorderColor(const Item &item, bool focused) const;
     glm::vec4 getItemIconColor(const Item &item) const;
     std::optional<glm::vec3> getFocusedBorderColor(const Item &item, bool focused) const;
-    void renderLink(
-        const Link &link,
-        const glm::ivec2 &offset,
-        scene::IRenderPass &pass) const;
-    void renderItemBorder(
+    /**
+     * Where the arrow of \p link is drawn, from its source's cell to its
+     * target's; none when the link draws no arrow.
+     */
+    std::optional<graphics::ImageQuad> getLinkQuad(const Link &link, const glm::ivec2 &offset) const;
+    /**
+     * The frame of \p item's cell at \p extent: its focused frame when it has
+     * one, otherwise its own frame, if the cell style draws one; none
+     * otherwise.
+     */
+    BorderBatches getCellFrame(
         const Item &item,
         bool focused,
         const Extent &extent,
-        const glm::ivec2 &offset,
-        scene::IRenderPass &pass);
-    void renderFocusedBorder(
-        const Item &item,
-        bool focused,
-        const Extent &extent,
-        const glm::ivec2 &offset,
-        scene::IRenderPass &pass);
+        const glm::ivec2 &offset);
+    /** Whether no two cells overlap, wherever their items are. */
+    bool cellsApart() const;
+    /**
+     * Adds \p batch's quads to the batch of \p batches of the same art,
+     * colour, alpha and frame, or adds \p batch after the others.
+     */
+    static void addToBatches(std::vector<ImageBatch> &batches, ImageBatch batch);
+    static void drawBorderBatches(const BorderBatches &batches, scene::IRenderPass &pass);
 };
 
 } // namespace gui
