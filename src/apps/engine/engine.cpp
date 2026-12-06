@@ -47,6 +47,13 @@ namespace reone {
 
 static const std::string kMainThreadName {"main"};
 
+/**
+ * How far, in the window's units, the pointer may move between the clicks
+ * of a double click: a few pixels, as on the desktop. SDL's own reach is
+ * meant for touch screens and spans neighbouring rows and icons.
+ */
+static constexpr char kDoubleClickRadius[] = "2";
+
 static constexpr int kProfilerInputTimeIndex = 0;
 static constexpr int kProfilerUpdateTimeIndex = 1;
 static constexpr int kProfilerRenderGraphicsTimeIndex = 2;
@@ -102,6 +109,7 @@ void Engine::init() {
     }
     // Closing the window asks the game before anything quits.
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+    SDL_SetHint(SDL_HINT_MOUSE_DOUBLE_CLICK_RADIUS, kDoubleClickRadius);
 
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         warn("Gamepad support unavailable: " + std::string(SDL_GetError()));
@@ -627,6 +635,12 @@ bool Engine::isOverScreen(float x, float y) const {
     return x >= area.x && x < area.x + area.z && y >= area.y && y < area.y + area.w;
 }
 
+// SDL counts every click of a quick run. Of those, every second click is a
+// double click, and the one after it starts the next pair: 1, 2, 1, 2...
+static uint8_t pairedClicks(uint8_t clicks) {
+    return 2 - clicks % 2;
+}
+
 std::optional<input::Event> Engine::eventFromSDLEvent(const SDL_Event &sdlEvent) const {
     switch (sdlEvent.type) {
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
@@ -670,7 +684,7 @@ std::optional<input::Event> Engine::eventFromSDLEvent(const SDL_Event &sdlEvent)
         return input::Event::newMouseButtonDown(input::MouseButtonEvent {
             static_cast<input::MouseButton>(sdlEvent.button.button),
             sdlEvent.button.down,
-            sdlEvent.button.clicks,
+            pairedClicks(sdlEvent.button.clicks),
             position.x,
             position.y});
     }
@@ -679,7 +693,7 @@ std::optional<input::Event> Engine::eventFromSDLEvent(const SDL_Event &sdlEvent)
         return input::Event::newMouseButtonUp(input::MouseButtonEvent {
             static_cast<input::MouseButton>(sdlEvent.button.button),
             sdlEvent.button.down,
-            sdlEvent.button.clicks,
+            pairedClicks(sdlEvent.button.clicks),
             position.x,
             position.y});
     }

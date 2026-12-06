@@ -625,7 +625,7 @@ private:
      * selected. Nothing changes where the links lead to no control.
      */
     void moveKeyboard(const Control &control, Control::MoveDirection direction);
-    /** A list the pointer acted on is entered when the pointer moved its selection to another row. */
+    /** A list or chart the pointer acted on is entered when the pointer moved its selection or focus to another row or item. */
     void enterListSelection(Control &control);
     /**
      * A list the pointer moves on at \p coords, control-space, is entered when

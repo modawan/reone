@@ -68,13 +68,8 @@ void IconChain::setItemState(const std::string &tag, State state) {
 
 void IconChain::focusItem(const std::string &tag) {
     const int index = findItemIndex(tag);
-    if (index == -1) {
-        return;
-    }
-
-    _focusedItemIndex = index;
-    if (_onItemFocus) {
-        _onItemFocus(_items[index].tag);
+    if (index != -1) {
+        stepFocus(index);
     }
 }
 
@@ -152,25 +147,28 @@ bool IconChain::handleMouseWheel(int x, int y) {
     return true;
 }
 
-bool IconChain::handleClick(int x, int y, int clicks) {
-    int itemIdx = getItemIndex(x, y);
-    if (itemIdx == -1) {
-        return false;
-    }
-
-    _focusedItemIndex = itemIdx;
-    if (_onItemFocus) {
-        _onItemFocus(_items[itemIdx].tag);
-    }
-    if (clicks > 1 && _onItemDoubleClick) {
-        _onItemDoubleClick(_items[itemIdx].tag);
-    }
-    return true;
-}
-
 bool IconChain::handleMouseDown(int x, int y) {
     auto scrollBar = ScrollBar::of(_scrollBar);
-    return scrollBar && scrollBar->pressIfOn(x, y, *this);
+    if (scrollBar && scrollBar->pressIfOn(x, y, *this)) {
+        _pressedItemIndex = -1;
+        return true;
+    }
+    _focusBeforePress = _focusedItemIndex;
+    _pressedItemIndex = getItemIndex(x, y);
+    if (_pressedItemIndex != -1) {
+        _focusEntered = _pressedItemIndex != _focusedItemIndex;
+        _focusedItemIndex = _pressedItemIndex;
+        if (_onItemFocus) {
+            _onItemFocus(_items[_pressedItemIndex].tag);
+        }
+    }
+    return false;
+}
+
+bool IconChain::takeFocusEntered() {
+    const bool entered = _focusEntered;
+    _focusEntered = false;
+    return entered;
 }
 
 bool IconChain::handleMouseDrag(int x, int y) {
@@ -178,10 +176,21 @@ bool IconChain::handleMouseDrag(int x, int y) {
     return scrollBar && scrollBar->dragIfHeld(x, y, *this);
 }
 
-// A release that lets the scroll bar go clicks nothing.
+// The press has focused the item, so a release clicks nothing. The first
+// click of a double click focuses the item and the second chooses it, so two
+// quick clicks on neighbouring items choose neither.
 bool IconChain::handleMouseUp(int x, int y, bool over, int clicks) {
+    const int pressedItemIdx = _pressedItemIndex;
+    _pressedItemIndex = -1;
     auto scrollBar = ScrollBar::of(_scrollBar);
-    return !(scrollBar && scrollBar->release()) && over;
+    if (scrollBar && scrollBar->release()) {
+        return false;
+    }
+    if (over && clicks > 1 && pressedItemIdx != -1 && pressedItemIdx == _focusBeforePress &&
+        pressedItemIdx == _focusedItemIndex && getItemIndex(x, y) != -1 && _onItemDoubleClick) {
+        _onItemDoubleClick(_items[pressedItemIdx].tag);
+    }
+    return false;
 }
 
 void IconChain::update(float dt) {
@@ -210,9 +219,6 @@ void IconChain::scrollToPosition(int rowOffset) {
         return;
     }
     _rowOffset = rowOffset;
-    if (!_cellStyle.keepFocusOnScroll) {
-        clearFocusedItem();
-    }
 }
 
 int IconChain::getScrollPositions() const {
