@@ -9,7 +9,15 @@
 
 #include <gtest/gtest.h>
 
+#include "../fixtures/engine.h"
+#include "../fixtures/game.h"
+#include "../fixtures/itempresentation.h"
+#include "reone/game/game.h"
 #include "reone/game/gui/partyselect.h"
+#include "reone/game/object/creature.h"
+#include "reone/game/party.h"
+#include "reone/gui/di/services.h"
+#include "reone/input/event.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -33,6 +41,10 @@ public:
     static std::string count(int count, bool tsl, const std::string &label) {
         return PartySelection::availableCountText(count, tsl, label);
     }
+
+    static int chosen(const PartySelection &selection) { return selection._selectedNpc; }
+
+    static bool added(const PartySelection &selection, int npc) { return selection._added[npc]; }
 };
 
 } // namespace reone::game
@@ -68,3 +80,103 @@ TEST(PartySelectionPresentation, tsl_count_includes_the_available_slots_label) {
     EXPECT_EQ("2", PartySelectionTestAccess::count(2, false, "Available Slots"));
     EXPECT_EQ("2 Available Slots", PartySelectionTestAccess::count(2, true, "Available Slots"));
 }
+
+namespace {
+
+// KotOR's party selection, its layout made up, with two companions available
+// to join and the portraits of the first two slots and Add apart from the rest.
+class PartySelectionClicks : public SharedPresentation {
+protected:
+    TestEngine engine;
+    std::unique_ptr<ScreenResources> guis;
+    std::unique_ptr<gui::GUIServices> guiServices;
+    std::unique_ptr<ServicesView> view;
+    GameOptions gameOptions;
+    audio::AudioOptions audioOptions;
+    std::unique_ptr<OptionsView> optionView;
+    StubConsole console;
+    std::unique_ptr<Game> game;
+    std::shared_ptr<PartySelection> selection;
+
+    void SetUp() override {
+        SharedPresentation::SetUp();
+        engine.init();
+        guis = std::make_unique<ScreenResources>(options, scene, graphics, resources);
+        guiServices = std::make_unique<gui::GUIServices>(*guis);
+        auto &base = engine.services();
+        view = std::make_unique<ServicesView>(base.game, base.movie, audio.services(), graphics.services(),
+                                              scene.services(), *guiServices, base.script, resources.services(), base.system);
+        optionView = std::make_unique<OptionsView>(gameOptions, options, audioOptions);
+        game = std::make_unique<Game>(GameID::KotOR, std::filesystem::path {}, *optionView, *view, console);
+        for (int npc : {0, 1}) {
+            ASSERT_TRUE(game->party().addAvailableMember(npc, game->newCreature()));
+            ASSERT_TRUE(game->party().setRosterSelectable({RosterKind::Npc, npc}, true));
+        }
+        selection = std::make_shared<PartySelection>(*game, *view);
+        selection->init();
+        selection->prepare(PartySelectionContext());
+        // Below the controls the layout leaves where they were made.
+        place("BTN_NPC0", {20, 300});
+        place("BTN_NPC1", {220, 300});
+        place("BTN_ACCEPT", {420, 300});
+    }
+
+    void place(const std::string &tag, glm::ivec2 corner) {
+        guis->screens.at("partyselection")->findControl(tag)->setExtent({corner.x, corner.y, 80, 80});
+    }
+
+    glm::ivec2 centreOf(const std::string &tag) const {
+        const auto extent = selection->screenExtentOf(tag);
+        return {extent->left + extent->width / 2, extent->top + extent->height / 2};
+    }
+
+    void pointAt(const std::string &tag) {
+        const auto point = centreOf(tag);
+        selection->handle(input::Event::newMouseMotion({point.x, point.y, 0.0f, 0.0f}));
+    }
+
+    // The pointer goes to the control, and the primary button is pressed and
+    // released there; \p clicks 2 is the second click of a double click.
+    void click(const std::string &tag, uint8_t clicks) {
+        pointAt(tag);
+        const auto point = centreOf(tag);
+        selection->handle(input::Event::newMouseButtonDown({input::MouseButton::Left, true, clicks, point.x, point.y}));
+        selection->handle(input::Event::newMouseButtonUp({input::MouseButton::Left, false, clicks, point.x, point.y}));
+    }
+
+    int chosen() const { return PartySelectionTestAccess::chosen(*selection); }
+
+    bool added(int npc) const { return PartySelectionTestAccess::added(*selection, npc); }
+};
+
+TEST_F(PartySelectionClicks, a_single_click_chooses_a_portrait_and_a_double_click_adds_its_companion) {
+    ASSERT_EQ(-1, chosen());
+
+    click("BTN_NPC0", 1);
+    EXPECT_EQ(0, chosen());
+    EXPECT_FALSE(added(0));
+
+    click("BTN_NPC0", 2);
+    EXPECT_EQ(0, chosen());
+    EXPECT_TRUE(added(0));
+
+    click("BTN_NPC1", 1);
+    EXPECT_EQ(1, chosen());
+    EXPECT_FALSE(added(1));
+    EXPECT_TRUE(added(0));
+}
+
+TEST_F(PartySelectionClicks, pointing_at_another_portrait_on_the_way_to_add_keeps_the_one_chosen) {
+    click("BTN_NPC0", 1);
+    ASSERT_EQ(0, chosen());
+
+    pointAt("BTN_NPC1");
+    EXPECT_EQ(0, chosen());
+
+    click("BTN_ACCEPT", 1);
+    EXPECT_TRUE(added(0));
+    EXPECT_FALSE(added(1));
+    EXPECT_EQ(0, chosen());
+}
+
+} // namespace
