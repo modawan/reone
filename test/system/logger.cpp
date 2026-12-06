@@ -225,34 +225,6 @@ TEST(Logger, should_write_each_channel_from_the_specs_default_or_its_own_severit
     EXPECT_FALSE(contains(output, "script info"));
 }
 
-TEST(Logger, should_write_only_warnings_and_errors_outside_the_enabled_channels) {
-    std::stringbuf output;
-    Logger logger;
-    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
-
-    logger.append("graphics debug", LogChannel::Graphics, LogSeverity::Debug);
-    logger.append("graphics warning", LogChannel::Graphics, LogSeverity::Warn);
-    logger.append("graphics error", LogChannel::Graphics, LogSeverity::Error);
-    logger.flush();
-
-    EXPECT_FALSE(contains(output, "graphics debug"));
-    EXPECT_TRUE(contains(output, "graphics warning"));
-    EXPECT_TRUE(contains(output, "graphics error"));
-}
-
-TEST(Logger, should_drop_warnings_outside_the_enabled_channels_below_the_minimum) {
-    std::stringbuf output;
-    Logger logger;
-    logger.init(LogSeverity::Error, {LogChannel::Global}, std::make_unique<std::ostream>(&output));
-
-    logger.append("graphics warning", LogChannel::Graphics, LogSeverity::Warn);
-    logger.append("graphics error", LogChannel::Graphics, LogSeverity::Error);
-    logger.flush();
-
-    EXPECT_FALSE(contains(output, "graphics warning"));
-    EXPECT_TRUE(contains(output, "graphics error"));
-}
-
 static void appendFromAnotherThread(Logger &logger, const std::string &message) {
     std::thread([&logger, &message] { logger.append(message, LogChannel::Global, LogSeverity::Debug); }).join();
 }

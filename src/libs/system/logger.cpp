@@ -27,17 +27,6 @@ static constexpr int kBufferSize = 512;
 
 Logger Logger::instance;
 
-// Channels outside the set keep warnings and errors, unless minSeverity is
-// higher still.
-static LogSpec specOfEnabledChannels(LogSeverity minSeverity, const std::set<LogChannel> &enabledChannels) {
-    LogSpec spec;
-    spec.defaultSeverity = std::max(minSeverity, LogSeverity::Warn);
-    for (auto channel : enabledChannels) {
-        spec.channelSeverities.emplace(channel, minSeverity);
-    }
-    return spec;
-}
-
 void Logger::init(const LogSpec &spec, std::optional<std::string> filename) {
     if (filename) {
         // The crash report appends to the same file through a handle of its
@@ -58,18 +47,6 @@ void Logger::init(const LogSpec &spec, std::unique_ptr<std::ostream> stream) {
     _stream = std::move(stream);
     SDL_GetCurrentTime(&_initTimeNs);
     _inited = true;
-}
-
-void Logger::init(LogSeverity minSeverity,
-                  const std::set<LogChannel> &enabledChannels,
-                  std::optional<std::string> filename) {
-    init(specOfEnabledChannels(minSeverity, enabledChannels), std::move(filename));
-}
-
-void Logger::init(LogSeverity minSeverity,
-                  const std::set<LogChannel> &enabledChannels,
-                  std::unique_ptr<std::ostream> stream) {
-    init(specOfEnabledChannels(minSeverity, enabledChannels), std::move(stream));
 }
 
 void Logger::deinit() {

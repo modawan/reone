@@ -35,34 +35,14 @@ public:
      * Writes each channel's lines from the spec's default severity up, or from
      * the channel's own where the spec gives it one. A file, when given, is
      * emptied and then appended to; without one, lines go to std::clog.
-     * Throws ValidationException when the logger is already initialized.
+     * Call it before other threads log, since the filter reads the severities
+     * without a lock. Throws ValidationException when the logger is already
+     * initialized.
      */
     void init(const LogSpec &spec, std::optional<std::string> filename);
 
     /** Writes to the given stream rather than a file or the console. */
     void init(const LogSpec &spec, std::unique_ptr<std::ostream> stream);
-
-    /**
-     * Writes warnings and errors from minSeverity up on any channel, and
-     * trace, debug and info on the enabled channels from minSeverity up.
-     */
-    void init(LogSeverity minSeverity,
-              const std::set<LogChannel> &enabledChannels,
-              std::optional<std::string> filename);
-
-    /** Writes to the given stream rather than a file or the console. */
-    void init(LogSeverity minSeverity,
-              const std::set<LogChannel> &enabledChannels,
-              std::unique_ptr<std::ostream> stream);
-
-    /**
-     * Writes a channel's lines from the given severity up, warnings and errors
-     * included, whatever the default. Call it after init and before other
-     * threads log, since the filter reads the severities without a lock.
-     */
-    void setChannelSeverity(LogChannel channel, LogSeverity severity) {
-        _channelSeverities.insert_or_assign(channel, severity);
-    }
 
     void append(std::string message,
                 LogChannel channel,
@@ -86,10 +66,6 @@ public:
 
     /** Writes out every line buffered so far, from any thread. */
     void flush();
-
-    bool isChannelEnabled(LogChannel channel) const {
-        return _channelSeverities.count(channel) > 0;
-    }
 
     /** Whether a message of this channel and severity would be written. */
     bool isEnabled(LogChannel channel, LogSeverity severity) const {
