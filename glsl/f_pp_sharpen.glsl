@@ -10,13 +10,14 @@ void main() {
     float neighbor = uSharpenAmount * -1.0;
     float center = uSharpenAmount * 4.0 + 1.0;
 
-    vec4 rgbaM = texture(sMainTex, fragUV1);
-    vec3 color =
-        center * rgbaM.rgb +
-        neighbor * textureOffset(sMainTex, fragUV1, ivec2(0, 1)).rgb +
-        neighbor * textureOffset(sMainTex, fragUV1, ivec2(-1, 0)).rgb +
-        neighbor * textureOffset(sMainTex, fragUV1, ivec2(1, 0)).rgb +
-        neighbor * textureOffset(sMainTex, fragUV1, ivec2(0, -1)).rgb;
+    // The colour and its alpha are sharpened alike, so a picture of colours
+    // multiplied by their alpha stays so along its edges.
+    vec4 color =
+        center * texture(sMainTex, fragUV1) +
+        neighbor * textureOffset(sMainTex, fragUV1, ivec2(0, 1)) +
+        neighbor * textureOffset(sMainTex, fragUV1, ivec2(-1, 0)) +
+        neighbor * textureOffset(sMainTex, fragUV1, ivec2(1, 0)) +
+        neighbor * textureOffset(sMainTex, fragUV1, ivec2(0, -1));
 
-    fragColor = vec4(color, rgbaM.a);
+    fragColor = clamp(color, 0.0, 1.0);
 }

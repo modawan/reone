@@ -347,7 +347,8 @@ void RetroRenderPass::drawImage(Texture &texture,
                                 int frame) {
     const glm::mat4 transform = glm::translate(glm::vec3(position.x, position.y, 0.0f)) * glm::scale(glm::vec3(scale.x, scale.y, 1.0f));
     const char *program = alphaMode == ImageAlphaMode::Sharpen ? ShaderProgramId::mvpIcon : ShaderProgramId::mvpTexture;
-    drawImageQuad(_context, _uniforms, _shaderRegistry, _meshRegistry, _statistic, texture, transform, color, program, uv, frame);
+    drawImageQuad(_context, _uniforms, _shaderRegistry, _meshRegistry, _statistic, texture, transform, color, program, uv, frame,
+                  alphaMode == ImageAlphaMode::Premultiplied);
 }
 
 void RetroRenderPass::drawImages(Texture *texture,
