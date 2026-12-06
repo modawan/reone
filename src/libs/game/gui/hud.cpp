@@ -830,6 +830,10 @@ void HUD::flashStatus(StatusSummaryCategory category) {
     label->get().setVisible(true);
 }
 
+bool HUD::isStatusSummaryShown() const {
+    return _statusSummary && _statusSummary->isVisible();
+}
+
 void HUD::resetStatusSummaryPresentation() {
     for (size_t i = 0; i < _statusFlashes.size(); ++i) {
         _statusFlashes[i].reset();
@@ -956,9 +960,12 @@ void HUD::update(float dt) {
     if (_statusSummary && !_game.feedbackOptions().statusSummary) {
         // With the summary option off, the pending rows only flash their
         // indicators, the pending sounds play, and the batch is dropped.
+        // Credits that came back to where they were do not flash.
         const auto &pending = summary.pending();
         for (auto category : pending.activeCategories()) {
-            if (pending.flashes(category, _game.isTSL())) {
+            const bool creditsUnchanged =
+                category == StatusSummaryCategory::Credits && pending.entry(category).amount == 0;
+            if (pending.flashes(category) && !creditsUnchanged) {
                 flashStatus(category);
             }
         }
@@ -972,6 +979,7 @@ void HUD::update(float dt) {
     } else if (_statusSummary && _statusSummary->presentPending()) {
         // The summary takes all input, releases included; steering stops.
         _game.stopMovement();
+        _game.pauseForStatusSummary();
         playSummarySounds(*summary.displayed());
         presentAlignmentShift(*summary.displayed());
     } else if (const auto sounds = summary.takeSoundBatch()) {

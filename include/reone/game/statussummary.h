@@ -85,10 +85,10 @@ struct StatusSummaryBatch {
     std::vector<StatusSummaryCategory> activeCategories() const;
     /**
      * Whether presenting a shown row flashes its indicator on the main
-     * interface. The net shift never does; in TSL a side's shift does only
-     * when it outweighs the other side's.
+     * interface. The net shift never does; a side's shift does only when it
+     * outweighs the other side's.
      */
-    bool flashes(StatusSummaryCategory category, bool tsl) const;
+    bool flashes(StatusSummaryCategory category) const;
 };
 
 /**

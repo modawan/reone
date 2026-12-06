@@ -962,6 +962,13 @@ public:
      * time the player's own character can level up, runs the level-up dialog.
      */
     void finishStatusSummaryCycle();
+    /**
+     * The status summary shows: unless the game is paused already or a
+     * conversation is under way, the game pauses until the summary closes.
+     */
+    void pauseForStatusSummary();
+    /** The status summary closes: the pause it made ends. */
+    void endStatusSummaryPause();
 
     /** Award the whole-number percentage used by the GivePlotXP script routine. */
     void awardPlotXP(const std::string &plotName, int percentage);
@@ -1018,6 +1025,14 @@ public:
     glm::ivec2 pointerPosition() const {
         return _pointer->position();
     }
+    /** Moves the pointer, and the system cursor with it, to \p position. */
+    void movePointerTo(glm::ivec2 position);
+    /**
+     * Moves the pointer to \p position for a screen or panel that opens with
+     * it there, and returns where it is to go back to as that closes: where
+     * it stood, or where a mouse look the opening ends began.
+     */
+    glm::ivec2 movePointerForOpening(glm::ivec2 position);
 
     bool relativeMouseMode() const;
 
@@ -2331,6 +2346,8 @@ private:
     int _tutorialPage {0};
     /** The open window paused play, and resumes it when dismissed. */
     bool _tutorialPausedGame {false};
+    /** The shown status summary paused the game. */
+    bool _statusSummaryPausedGame {false};
     /**
      * A script's message box or the datapad box paused play, which resumes
      * once no box holds the pause.
@@ -3054,8 +3071,6 @@ private:
      * spot as it opened.
      */
     void updateMouseLookPointer();
-    /** Moves the pointer, and the system cursor with it, to \p position. */
-    void movePointerTo(glm::ivec2 position);
     void updateSceneGraph(float dt);
     void updateImGui(float dt);
 
