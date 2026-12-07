@@ -1067,6 +1067,20 @@ void HUD::update(float dt) {
             vitalityBars[i]->setCurValue(maxHitPoints > 0
                                              ? std::clamp(100 * member->currentHitPoints() / maxHitPoints, 0, 100)
                                              : 0);
+            // A poisoned member's vitality bar is green: KotOR's fill image,
+            // TSL's fill colour.
+            const bool poisoned {member->isPoisoned()};
+            if (_portraitPoisoned[i] != poisoned) {
+                _portraitPoisoned[i] = poisoned;
+                if (_game.isTSL()) {
+                    // The interface's green and red, the same in both titles.
+                    vitalityBars[i]->setProgressColor(poisoned ? kK1ColorGreen : kTSLColorRed);
+                } else {
+                    static constexpr char kPoisonedFill[] = "greenfill";
+                    static constexpr char kVitalityFill[] = "redfill";
+                    vitalityBars[i]->setProgressFill(poisoned ? kPoisonedFill : kVitalityFill);
+                }
+            }
 
             int forcePoints = member->maxForcePoints();
             forceBars[i]->setVisible(forcePoints > 0);
