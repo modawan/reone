@@ -17,6 +17,10 @@
 
 #pragma once
 
+// Generated, holding the compiler's version, so a new compiler rebuilds the
+// precompiled headers.
+#include "compilerversion.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
