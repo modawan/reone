@@ -160,7 +160,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildGlobals() const {
     numberValues.reserve(numbers.size());
     for (const auto &[name, value] : numbers) {
         (void)name;
-        if (value < -128 || value > 127) {
+        if (value < Game::kMinGlobalNumber || value > Game::kMaxGlobalNumber) {
             throw ValidationException("global number is outside the signed-byte range");
         }
         // Conversion to uint8_t is defined modulo 256 and therefore preserves

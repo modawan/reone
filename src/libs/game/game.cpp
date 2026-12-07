@@ -583,6 +583,7 @@ static const std::set<int> kPauseKeptSoundGroups {kStingerSoundGroup, kMusicSoun
 static bool isSoundPausingMenu(Game::Screen screen) {
     switch (screen) {
     case Game::Screen::InGameMenu:
+    case Game::Screen::Store:
     case Game::Screen::SaveLoad:
     case Game::Screen::PartySelection:
     case Game::Screen::GalaxyMap:
@@ -590,6 +591,8 @@ static bool isSoundPausingMenu(Game::Screen screen) {
     case Game::Screen::PazaakWager:
     case Game::Screen::PazaakSetup:
     case Game::Screen::PazaakBoard:
+    case Game::Screen::UpgradeSelection:
+    case Game::Screen::LabStation:
         return true;
     default:
         return false;
@@ -3756,10 +3759,8 @@ bool Game::playVideo(const std::string &name, bool streamingMusic) {
 // TSL's end scripts keep the games finished, by side, in this global.
 static constexpr char kGameCompleteGlobal[] = "GBL_GAME_COMPLETE";
 
-// A global number holds a signed byte, so the record stops at the byte's top.
 void Game::tellGameCompleted() {
-    const int top = std::numeric_limits<int8_t>::max();
-    setGlobalNumber(kGameCompleteGlobal, std::clamp(_options.game.gameCompleted, 0, top));
+    setGlobalNumber(kGameCompleteGlobal, std::clamp(_options.game.gameCompleted, 0, kMaxGlobalNumber));
 }
 
 void Game::queueMovie(const std::string &name, bool skippable) {
@@ -6302,11 +6303,8 @@ void Game::setCustomToken(int token, std::string value) {
 
 static constexpr char kUnrecognizedToken[] = "<UNRECOGNIZED TOKEN>";
 
-// The calendar the date and time tokens read: years of 12 months of 28 days,
-// days of 24 hours. A year beyond the last one the calendar counts reads 1340.
-static constexpr uint32_t kCalendarDaysInMonth = 28;
-static constexpr uint32_t kCalendarMonthsInYear = 12;
-static constexpr uint32_t kCalendarHoursInDay = 24;
+// The date and time tokens read the game's calendar. A year beyond the last
+// one the calendar counts reads 1340.
 static constexpr uint32_t kCalendarLastYear = 32767;
 static constexpr uint32_t kCalendarYearPastLast = 1340;
 // SetTime moves the calendar no further than this year.
@@ -6340,7 +6338,7 @@ void Game::advanceToTime(int hours, int minutes, int seconds, int milliseconds) 
     // The days carried are counted on from today, within the years the
     // calendar moves to.
     const uint64_t day = static_cast<uint64_t>(worldTimeDay()) + daysCarried;
-    if (day / (kCalendarDaysInMonth * kCalendarMonthsInYear) > kCalendarLastAdvanceYear) {
+    if (day / kCalendarDaysInYear > kCalendarLastAdvanceYear) {
         return;
     }
     _worldTimeMilliseconds = toWorldMilliseconds(static_cast<uint32_t>(day), timeOfDay);
@@ -6711,16 +6709,16 @@ std::string Game::getTokenValue(const std::string &name, const std::map<int, std
             break;
         }
         case StringTokenAction::GameYear: {
-            const uint32_t year = worldTimeDay() / (kCalendarDaysInMonth * kCalendarMonthsInYear);
+            const uint32_t year = worldTimeYear();
             value = std::to_string(year > kCalendarLastYear ? kCalendarYearPastLast : year);
             break;
         }
         case StringTokenAction::GameTime:
             // A 12-hour clock: midnight and noon read 12.
-            value = std::to_string((worldTimeHour() + kCalendarHoursInDay / 2 - 1) % (kCalendarHoursInDay / 2) + 1);
+            value = std::to_string((worldTimeHour() + kHoursInDay / 2 - 1) % (kHoursInDay / 2) + 1);
             break;
         case StringTokenAction::GameMonth:
-            value = std::to_string(worldTimeDay() / kCalendarDaysInMonth % kCalendarMonthsInYear + 1);
+            value = std::to_string(worldTimeMonth());
             break;
         case StringTokenAction::PartOfDay: {
             // The hours before dawn and after dusk take the first form; the
@@ -6843,11 +6841,7 @@ void Game::setGlobalBoolean(const std::string &name, bool value) {
 
 void Game::setGlobalNumber(const std::string &name, int value) {
     // SetGlobalNumber stores the low byte in its signed-char table.
-    // Express that conversion portably instead of relying on plain-char
-    // signedness or an implementation-defined narrowing conversion.
-    uint8_t raw = static_cast<uint8_t>(value);
-    _globalNumbers[name] = raw <= 0x7f ? static_cast<int>(raw)
-                                       : static_cast<int>(raw) - 0x100;
+    _globalNumbers[name] = resource::GVT::numberFromByte(static_cast<uint8_t>(value));
 }
 
 std::vector<SavedGame> Game::savedGames() const {
@@ -6957,8 +6951,20 @@ void Game::retireToMainMenu() {
     openMainMenu();
 }
 
-// The selector of the TSL menu that shows the party leader.
-static constexpr int kLeaderMenuSelector = 4;
+// Above this completed-game mark, the main menu shows the party leader whoever it is.
+static constexpr int kMenuLeaderGameCompleted = 2;
+
+MenuPresentation Game::sessionMenuPresentation() const {
+    MenuPresentation result;
+    result.selector = MenuPresentation::validateSelector(getGlobalNumber("GBL_MAIN_SITH_LORD"));
+    auto leader = _party.getLeader();
+    if (leader && (leader->isPlayerCreated() || _options.game.gameCompleted > kMenuLeaderGameCompleted)) {
+        result.leader = leader->presentation();
+    } else {
+        result.leader = _options.game.menuPresentation.leader;
+    }
+    return result;
+}
 
 void Game::openMainMenu() {
     // Only a committed playable session may replace the durable menu snapshot.
@@ -6971,15 +6977,8 @@ void Game::openMainMenu() {
             _options.game.gameCompleted = completed;
             saveGameCompleted(_options.game.configurationPath, completed);
         }
-        MenuPresentation state;
-        state.selector = MenuPresentation::validateSelector(getGlobalNumber("GBL_MAIN_SITH_LORD"));
-        if (state.selector == kLeaderMenuSelector) {
-            if (auto leader = _party.getLeader()) {
-                state.leader = leader->presentation();
-            }
-        }
-        _options.game.menuPresentation = state;
-        state.save(_options.game.configurationPath);
+        _options.game.menuPresentation = sessionMenuPresentation();
+        _options.game.menuPresentation.save(_options.game.configurationPath);
     }
     resetGame();
     // The main menu is the game's home screen: failing to load it is an error
@@ -9290,8 +9289,6 @@ bool Game::canPanelTakeScreenFrom(Screen screen) {
     switch (screen) {
     case Screen::None:
     case Screen::InGame:
-    case Screen::InGameMenu:
-    case Screen::Conversation:
         return true;
     default:
         // Every other screen owns the whole display and has somewhere of its

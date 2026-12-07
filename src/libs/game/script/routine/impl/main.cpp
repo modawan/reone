@@ -470,20 +470,17 @@ static Variable GetTimeHour(const std::vector<Variable> &args, const RoutineCont
 
 static Variable GetTimeMinute(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    // An hour lasts Mod_MinPerHour minutes, so the minute within it runs from
-    // 0 to Mod_MinPerHour - 1.
-    uint32_t millisecondsPerHour = ctx.game.millisecondsPerWorldDay() / 24u;
-    return Variable::ofInt(static_cast<int>((ctx.game.worldTimeOfDay() % millisecondsPerHour) / 60000u));
+    return Variable::ofInt(static_cast<int>(ctx.game.worldTimeMinute()));
 }
 
 static Variable GetTimeSecond(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    return Variable::ofInt(static_cast<int>((ctx.game.worldTimeOfDay() % 60000u) / 1000u));
+    return Variable::ofInt(static_cast<int>(ctx.game.worldTimeSecond()));
 }
 
 static Variable GetTimeMillisecond(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    return Variable::ofInt(static_cast<int>(ctx.game.worldTimeOfDay() % 1000u));
+    return Variable::ofInt(static_cast<int>(ctx.game.worldTimeMillisecondOfSecond()));
 }
 
 static Variable GetArea(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -7633,23 +7630,19 @@ static Variable GetRacialSubType(const std::vector<Variable> &args, const Routin
     return Variable::ofInt(creature ? static_cast<int>(creature->subrace()) : -1);
 }
 
-// Number globals are signed 8-bit values. IncrementGlobalNumber and
+// Add a signed delta to a named number global. IncrementGlobalNumber and
 // DecrementGlobalNumber are documented as failing with a warning when the
-// resulting amount would leave that domain, so a rejected call leaves the stored
-// value alone: it neither wraps nor clamps to the bound.
-static constexpr int kMinGlobalNumber = -128;
-static constexpr int kMaxGlobalNumber = 127;
-
-// Add a signed delta to a named number global, rejecting a result outside the
-// domain. Widened to 64-bit so that an extreme amount cannot overflow before the
-// bounds check decides the call.
+// result would leave a global number's range, so a rejected call leaves the
+// stored value alone: it neither wraps nor clamps to the bound. Widened to
+// 64-bit so that an extreme amount cannot overflow before the bounds check
+// decides the call.
 static void applyGlobalNumberDelta(
     const RoutineContext &ctx,
     const std::string &identifier,
     int64_t delta) {
 
     int64_t result = static_cast<int64_t>(ctx.game.getGlobalNumber(identifier)) + delta;
-    if (result < kMinGlobalNumber || result > kMaxGlobalNumber) {
+    if (result < Game::kMinGlobalNumber || result > Game::kMaxGlobalNumber) {
         debug(LogChannel::Script, "Global number out of range: %s %d", identifier, result);
         return;
     }
