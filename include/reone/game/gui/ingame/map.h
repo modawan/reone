@@ -41,6 +41,11 @@ public:
     }
 
     void render() override;
+    /**
+     * A click on a note's marker selects it. The Up and Down arrows step the
+     * notes as the arrow buttons do; Return opens the party selection or says
+     * why it can't.
+     */
     bool handle(const input::Event &event) override;
 
     void refreshControls();
@@ -70,7 +75,7 @@ private:
     std::vector<std::shared_ptr<Waypoint>> _notes;
     /** The selected note, or -1 when the map opened showing none. */
     int _selectedNoteIdx {-1};
-    /** KotOR, as the map opened: why travel is refused, or 0 while it is open. */
+    /** As the map opened: why travel is refused, or 0 while it is open. */
     int _travelRefusal {0};
     /** KotOR, as the map opened: travel is open and the return offered. */
     bool _returnOpen {false};
@@ -80,12 +85,14 @@ private:
 
     void onGUILoaded() override;
 
-    /** KotOR: decides travel and the return, and colours their buttons by it. */
+    /** KotOR: decides the return, and colours the travel and return buttons by it. */
     void refreshTravel();
+    /** Why travel is refused, or 0 while it is open. */
     int travelRefusal() const;
-    float spotDistance(const Creature &creature) const;
     /** Asks whether to return to base, or says why it can't. */
     void offerReturn();
+    /** Opens the party selection while travel is open, or says why it can't. */
+    void offerPartySelection();
 
     void bindControls() {
         _controls.BTN_DOWN = findControl<gui::Button>("BTN_DOWN");

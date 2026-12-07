@@ -217,7 +217,7 @@ void InGameMenu::openMessages() {
 
 void InGameMenu::openJournal() {
     leaveTab(InGameMenuTab::Journal);
-    _journal->refresh();
+    _journal->open();
     _host->changeTab(InGameMenuTab::Journal);
 }
 
