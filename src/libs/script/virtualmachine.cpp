@@ -447,13 +447,13 @@ void VirtualMachine::executeACTION(const Instruction &ins) {
     }
 
     Variable retValue = routine.invoke(args, *_context);
-    if (Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Debug)) {
+    if (Logger::instance.isEnabled(LogChannel::ScriptActions, LogSeverity::Debug)) {
         std::vector<std::string> argStrings;
         for (auto &arg : args) {
             argStrings.push_back(arg.toString());
         }
         std::string argsString(boost::join(argStrings, ", "));
-        debug(LogChannel::Script, "Action: %04x %s(%s) -> %s", ins.offset, routine.name(), argsString, retValue.toString());
+        debug(LogChannel::ScriptActions, "Action: %04x %s(%s) -> %s", ins.offset, routine.name(), argsString, retValue.toString());
     }
     switch (routine.returnType()) {
     case VariableType::Void: {
