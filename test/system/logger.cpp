@@ -225,6 +225,46 @@ TEST(Logger, should_write_each_channel_from_the_specs_default_or_its_own_severit
     EXPECT_FALSE(contains(output, "script info"));
 }
 
+TEST(Logger, should_write_a_child_channels_lines_from_its_parents_level) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Info, {{LogChannel::Script, LogSeverity::Debug}}},
+                std::make_unique<std::ostream>(&output));
+
+    logger.append("action debug", LogChannel::ScriptActions, LogSeverity::Debug);
+    logger.flush();
+
+    EXPECT_TRUE(contains(output, "action debug"));
+}
+
+TEST(Logger, should_write_a_child_channels_lines_from_its_own_level) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Info, {{LogChannel::Script, LogSeverity::Debug}, {LogChannel::ScriptActions, LogSeverity::Info}}},
+                std::make_unique<std::ostream>(&output));
+
+    logger.append("run debug", LogChannel::Script, LogSeverity::Debug);
+    logger.append("action debug", LogChannel::ScriptActions, LogSeverity::Debug);
+    logger.flush();
+
+    EXPECT_TRUE(contains(output, "run debug"));
+    EXPECT_FALSE(contains(output, "action debug"));
+}
+
+TEST(Logger, should_leave_a_parent_channel_alone_when_only_its_child_has_a_level) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Info, {{LogChannel::ScriptActions, LogSeverity::Debug}}},
+                std::make_unique<std::ostream>(&output));
+
+    logger.append("run debug", LogChannel::Script, LogSeverity::Debug);
+    logger.append("action debug", LogChannel::ScriptActions, LogSeverity::Debug);
+    logger.flush();
+
+    EXPECT_FALSE(contains(output, "run debug"));
+    EXPECT_TRUE(contains(output, "action debug"));
+}
+
 static void appendFromAnotherThread(Logger &logger, const std::string &message) {
     std::thread([&logger, &message] { logger.append(message, LogChannel::Global, LogSeverity::Debug); }).join();
 }

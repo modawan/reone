@@ -25,6 +25,13 @@ namespace reone {
 const char *logChannelName(LogChannel channel);
 
 /**
+ * The channel whose level a channel follows when it has none of its own, such
+ * as script for script.actions, or none for a channel at the top. Throws
+ * std::logic_error for a channel the name table doesn't list.
+ */
+std::optional<LogChannel> logChannelParent(LogChannel channel);
+
+/**
  * The channel a name stands for, whatever its case, or none when no channel
  * goes by it.
  */

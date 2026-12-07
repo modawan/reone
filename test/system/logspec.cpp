@@ -188,3 +188,54 @@ TEST(LogSpec, should_read_back_what_it_formats) {
     EXPECT_EQ(spec.channelSeverities, parsed.spec.channelSeverities);
     EXPECT_TRUE(parsed.warnings.empty());
 }
+
+TEST(LogSpec, should_read_a_child_channel) {
+    auto parsed = parseLogSpec("script.actions=info");
+
+    EXPECT_EQ((Severities {{LogChannel::ScriptActions, LogSeverity::Info}}), parsed.spec.channelSeverities);
+    EXPECT_TRUE(parsed.warnings.empty());
+}
+
+TEST(LogSpec, should_give_a_child_its_parents_level) {
+    auto spec = LogSpec {LogSeverity::Info, {{LogChannel::Script, LogSeverity::Debug}}};
+
+    EXPECT_EQ(LogSeverity::Debug, spec.severityOf(LogChannel::ScriptActions));
+}
+
+TEST(LogSpec, should_give_a_child_its_own_level_over_its_parents) {
+    auto spec = LogSpec {LogSeverity::Info, {{LogChannel::Script, LogSeverity::Debug}, {LogChannel::ScriptActions, LogSeverity::Warn}}};
+
+    EXPECT_EQ(LogSeverity::Warn, spec.severityOf(LogChannel::ScriptActions));
+    EXPECT_EQ(LogSeverity::Debug, spec.severityOf(LogChannel::Script));
+}
+
+TEST(LogSpec, should_give_a_channel_without_a_level_the_default) {
+    auto spec = LogSpec {LogSeverity::Error};
+
+    EXPECT_EQ(LogSeverity::Error, spec.severityOf(LogChannel::Global));
+    EXPECT_EQ(LogSeverity::Error, spec.severityOf(LogChannel::ScriptActions));
+}
+
+TEST(LogSpec, should_carry_a_bare_channel_to_its_children) {
+    auto parsed = parseLogSpec("warn,script");
+
+    EXPECT_EQ(LogSeverity::Trace, parsed.spec.severityOf(LogChannel::ScriptActions));
+}
+
+TEST(LogSpec, should_leave_a_parent_alone_when_only_its_child_has_a_level) {
+    auto spec = LogSpec {LogSeverity::Info, {{LogChannel::ScriptActions, LogSeverity::Debug}}};
+
+    EXPECT_EQ(LogSeverity::Info, spec.severityOf(LogChannel::Script));
+    EXPECT_EQ(LogSeverity::Debug, spec.severityOf(LogChannel::ScriptActions));
+}
+
+TEST(LogSpec, should_write_and_read_back_a_child_channel) {
+    auto spec = LogSpec {LogSeverity::Info, {{LogChannel::Script, LogSeverity::Debug}, {LogChannel::ScriptActions, LogSeverity::Info}}};
+
+    auto text = formatLogSpec(spec);
+    auto parsed = parseLogSpec(text);
+
+    EXPECT_EQ("info,script=debug,script.actions=info", text);
+    EXPECT_EQ(spec.channelSeverities, parsed.spec.channelSeverities);
+    EXPECT_TRUE(parsed.warnings.empty());
+}

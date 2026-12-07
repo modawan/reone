@@ -22,12 +22,19 @@
 namespace reone {
 
 /**
- * The severities a log writes from: a default for every channel, and the
- * channels that have one of their own.
+ * The severities a log writes from: a default, and the channels that have one
+ * of their own. A child channel without one follows its parent's.
  */
 struct LogSpec {
     LogSeverity defaultSeverity {LogSeverity::Info};
     std::map<LogChannel, LogSeverity> channelSeverities {};
+
+    /**
+     * The level a channel logs from: its own, or else its parent's, or else the
+     * default. Throws std::logic_error for a channel the name table doesn't
+     * list.
+     */
+    LogSeverity severityOf(LogChannel channel) const;
 };
 
 /** A spec read from text, and why any of its entries were skipped. */
@@ -41,8 +48,8 @@ struct ParsedLogSpec {
  * whitespace around an entry or its '=' doesn't matter. A bare level is the
  * default for every channel, "channel=level" gives a channel its own level,
  * and a bare channel, or one with nothing after its '=', logs from trace. An
- * entry with nothing before its '=' sets the default. A later entry wins over
- * an earlier one, and names match whatever their case. Without a bare level
+ * entry with nothing before its '=' sets the default. A later entry for the
+ * same channel wins, and names match whatever their case. Without a bare level
  * the default stays info. An entry is skipped, with a warning saying why, when
  * it names no known level or channel, '=' on its own included, or has more
  * than one '='. Throws only if memory runs out.

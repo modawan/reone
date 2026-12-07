@@ -46,7 +46,8 @@ enum class LogChannel {
     Perception,
     Conversation,
     Combat,
-    Script
+    Script,
+    ScriptActions
 };
 
 using ByteBuffer = std::vector<char>;

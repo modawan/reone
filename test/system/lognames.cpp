@@ -52,7 +52,8 @@ TEST(LogNames, should_not_find_an_unknown_name) {
 TEST(LogNames, should_list_every_channel) {
     auto expected = std::vector<LogChannel> {LogChannel::Global, LogChannel::Resources, LogChannel::Graphics,
                                              LogChannel::Audio, LogChannel::GUI, LogChannel::Perception,
-                                             LogChannel::Conversation, LogChannel::Combat, LogChannel::Script};
+                                             LogChannel::Conversation, LogChannel::Combat, LogChannel::Script,
+                                             LogChannel::ScriptActions};
 
     EXPECT_EQ(expected, logChannels());
 }
@@ -62,4 +63,44 @@ TEST(LogNames, should_list_severities_lowest_first) {
                                               LogSeverity::Warn, LogSeverity::Error, LogSeverity::Off};
 
     EXPECT_EQ(expected, logSeverities());
+}
+
+TEST(LogNames, should_give_a_child_channel_its_parent) {
+    EXPECT_EQ(LogChannel::Script, logChannelParent(LogChannel::ScriptActions));
+    EXPECT_EQ(std::nullopt, logChannelParent(LogChannel::Script));
+}
+
+TEST(LogNames, should_list_each_child_channel_under_its_parent) {
+    auto channels = logChannels();
+
+    for (size_t i = 0; i < channels.size(); ++i) {
+        auto parent = logChannelParent(channels[i]);
+        if (!parent) {
+            continue;
+        }
+        ASSERT_GT(i, 0u);
+        auto previous = channels[i - 1];
+        EXPECT_TRUE(previous == *parent || logChannelParent(previous) == parent) << logChannelName(channels[i]);
+    }
+}
+
+TEST(LogNames, should_name_a_child_channel_after_its_parent) {
+    for (auto channel : logChannels()) {
+        auto parent = logChannelParent(channel);
+        if (!parent) {
+            continue;
+        }
+        auto name = std::string(logChannelName(channel));
+        auto prefix = std::string(logChannelName(*parent)) + ".";
+        EXPECT_EQ(0u, name.rfind(prefix, 0)) << name;
+        EXPECT_EQ(std::string::npos, name.find('.', prefix.size())) << name;
+    }
+}
+
+TEST(LogNames, should_nest_channels_one_level_deep) {
+    for (auto channel : logChannels()) {
+        if (auto parent = logChannelParent(channel)) {
+            EXPECT_EQ(std::nullopt, logChannelParent(*parent)) << logChannelName(channel);
+        }
+    }
 }

@@ -43,7 +43,14 @@ void Logger::init(const LogSpec &spec, std::optional<std::string> filename) {
 void Logger::init(const LogSpec &spec, std::unique_ptr<std::ostream> stream) {
     checkThat(!_inited, "Logger already initialized");
     _defaultSeverity = spec.defaultSeverity;
-    _channelSeverities = spec.channelSeverities;
+    // Every channel's level is settled here, following parents, so the filter
+    // stays a single lookup. A channel at the default is left out, so the map
+    // stays as small as the spec.
+    for (auto channel : logChannels()) {
+        if (auto severity = spec.severityOf(channel); severity != spec.defaultSeverity) {
+            _channelSeverities.emplace(channel, severity);
+        }
+    }
     _stream = std::move(stream);
     SDL_GetCurrentTime(&_initTimeNs);
     _inited = true;
