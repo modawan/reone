@@ -352,23 +352,31 @@ LauncherFrame::LauncherFrame() :
     _choiceLogSeverity = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, logSeverityChoices);
     _choiceLogSeverity->SetSelection(levelIndex(logSpec.defaultSeverity));
 
-    // A channel's first choice follows the level above.
-    wxArrayString logChannelChoices;
-    logChannelChoices.Add("Default");
-    for (const auto &label : logSeverityChoices) {
-        logChannelChoices.Add(label);
-    }
-
     auto labelLogChannels = new wxStaticText(this, wxID_ANY, "Channels", wxDefaultPosition, wxDefaultSize);
     // Two columns, a channel's name and its dropdown, with gaps as wide as the
     // borders around the window's other controls.
     auto logChannelsSizer = new wxFlexGridSizer(2, wxSize(3, 3));
     logChannelsSizer->AddGrowableCol(1);
     for (auto channel : logChannels()) {
-        auto choice = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, logChannelChoices);
+        // The first choice writes nothing for the channel, so it follows the
+        // Level above, or its parent for a child.
+        auto parent = logChannelParent(channel);
+        wxArrayString choices;
+        choices.Add(parent ? wxString("Same as ") + logChannelName(*parent) : wxString("Default"));
+        for (const auto &label : logSeverityChoices) {
+            choices.Add(label);
+        }
+        auto choice = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, choices);
         auto own = logSpec.channelSeverities.find(channel);
         choice->SetSelection(own != logSpec.channelSeverities.end() ? levelIndex(own->second) + 1 : 0);
-        logChannelsSizer->Add(new wxStaticText(this, wxID_ANY, logChannelName(channel)), wxSizerFlags(0).CenterVertical());
+        // A child sits under its parent, named by the part after the dot.
+        wxString name(logChannelName(channel));
+        auto nameText = new wxStaticText(this, wxID_ANY, parent ? name.AfterLast('.') : name);
+        auto nameFlags = wxSizerFlags(0).CenterVertical();
+        if (parent) {
+            nameFlags.DoubleBorder(wxLEFT);
+        }
+        logChannelsSizer->Add(nameText, nameFlags);
         logChannelsSizer->Add(choice, wxSizerFlags(1).Expand());
         _choiceLogChannels.emplace_back(channel, choice);
     }
