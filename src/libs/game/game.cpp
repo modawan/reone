@@ -2774,6 +2774,9 @@ void Game::retireRuntimeSession() {
     _container.reset();
     _storeGUI.reset();
     _partySelect.reset();
+    // The next session's screens load their layouts afresh, without the
+    // controls and handlers these screens added to them.
+    _services.gui.guis.clear();
 
     if (_map) {
         _map->retireRuntimeSession();
