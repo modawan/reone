@@ -2219,7 +2219,9 @@ public:
      * keeps the two-weapon terms of a melee attack. The hand-specific
      * modifiers counted are the queried hand's: the off hand's for a melee
      * off hand, else the on hand's, except that TSL counts the off hand's for
-     * any off hand and the unarmed ones without a right-hand weapon.
+     * any off hand and the unarmed ones without a right-hand weapon. While a
+     * combat round is under way, the hand of the round's last resolved attack
+     * is counted instead.
      */
     AttackBonusBreakdown getHandAttackBonusBreakdown(
         bool ranged,
@@ -2255,6 +2257,8 @@ public:
     int getDefense() const;
     /** TSL: Battle Precognition's positive Wisdom modifier while no armour with base Defense is worn. */
     int battlePrecognitionDefenseBonus() const;
+    /** The Defense the character sheet shows: the general Defense with Battle Precognition. */
+    int sheetDefense() const;
     /** The Defense increase effects' amounts less the decrease effects', uncapped. */
     int getArmorClassEffectTotal() const;
     /** Ordinary ranged defense consumes the same permission as active saber throws. */
@@ -3466,6 +3470,8 @@ private:
     int effectiveAbilityModifierWith(const CreatureAttributes &attributes, Ability ability) const;
     /** The Dexterity modifier \p modifier as the rules use it (getDexterityModifier). */
     int dexterityModifierWith(int modifier, bool armourCapped) const;
+    /** Battle Precognition's Defense with \p attributes and the Wisdom modifier \p wisdomModifier. */
+    int battlePrecognitionDefenseBonusWith(const CreatureAttributes &attributes, int wisdomModifier) const;
     /** Whether a live bonus feat effect gives the creature the feat. */
     bool hasBonusFeatEffect(FeatType feat) const;
 

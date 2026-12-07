@@ -407,7 +407,7 @@ void CharacterMenu::refreshPools(const Creature &leader) {
     // KotOR colours Defense by its effects; TSL adds Battle Precognition and
     // keeps the plain colour.
     if (tsl) {
-        _controls.LBL_DEFENSE_STAT->setTextMessage(std::to_string(leader.getDefense() + leader.battlePrecognitionDefenseBonus()));
+        _controls.LBL_DEFENSE_STAT->setTextMessage(std::to_string(leader.sheetDefense()));
         _controls.LBL_DEFENSE_STAT->setTextColor(kTSLColorNewText);
     } else {
         _controls.LBL_DEFENSE_STAT->setTextMessage(std::to_string(leader.getDefense()));

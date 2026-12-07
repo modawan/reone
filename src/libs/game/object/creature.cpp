@@ -8865,10 +8865,16 @@ AttackBonusBreakdown Creature::getHandAttackBonusBreakdown(
     bool meleeTwoWeapon) const {
 
     auto right = getEquippedItem(InventorySlots::rightWeapon);
+    // While a round is under way, the type of its last resolved attack counts
+    // whatever hand is queried.
+    const auto action = _currentCombatAction.lock();
+    const auto attacks = action ? action->combatAction().combatAttacks() : std::nullopt;
+    const int roundType = attacks ? attacks->get().recordWeaponAttackType() : 0;
     const bool tsl = _game.isTSL();
-    const auto handType = offHand && (tsl || !ranged) ? AttackBonus::Offhand
-                          : tsl && !right             ? AttackBonus::Unarmed
-                                                      : AttackBonus::Onhand;
+    const auto handType = roundType != 0                ? static_cast<AttackBonus>(roundType)
+                          : offHand && (tsl || !ranged) ? AttackBonus::Offhand
+                          : tsl && !right               ? AttackBonus::Unarmed
+                                                        : AttackBonus::Onhand;
     if (ranged) {
         if (right && !right->isRanged()) {
             return {};
@@ -8933,14 +8939,22 @@ int Creature::getArmorClassEffectTotal() const {
 // Battle Precognition adds a positive Wisdom modifier while no armour with
 // base Defense is worn.
 int Creature::battlePrecognitionDefenseBonus() const {
-    if (!_game.isTSL() || !_attributes.hasSpell(SpellType::BattlePrecognition)) {
+    return battlePrecognitionDefenseBonusWith(_attributes, getEffectiveAbilityModifier(Ability::Wisdom));
+}
+
+int Creature::battlePrecognitionDefenseBonusWith(const CreatureAttributes &attributes, int wisdomModifier) const {
+    if (!_game.isTSL() || !attributes.hasSpell(SpellType::BattlePrecognition)) {
         return 0;
     }
     auto armor = getEquippedItem(InventorySlots::body);
     if (armor && armor->baseDefense() != 0) {
         return 0;
     }
-    return std::max(0, getEffectiveAbilityModifier(Ability::Wisdom));
+    return std::max(0, wisdomModifier);
+}
+
+int Creature::sheetDefense() const {
+    return getDefense() + battlePrecognitionDefenseBonus();
 }
 
 // The line telling the controlled creature that a natural, armour, shield or
@@ -9216,12 +9230,15 @@ LevelUpPreview Creature::previewLevelUp(const CreatureAttributes &levelled, int 
     LevelUpPreview preview;
     // A level-up counts the Constitution modifier for every level.
     preview.maxHitPoints = maxHitPointsWith(levelled, addedHitDie, effectiveAbilityModifierWith(levelled, Ability::Constitution), hasFeat);
-    // The Defense moves with the class defense, with the Dexterity modifier
-    // armour leaves and with the Dueling feats the level adds.
-    preview.defense = getDefense() +
+    // The sheet's Defense moves with the class defense, with the Dexterity
+    // modifier armour leaves, with the Dueling feats the level adds and with
+    // Battle Precognition.
+    preview.defense = sheetDefense() +
                       levelled.getAggregateDefenseBonus(tsl) - _attributes.getAggregateDefenseBonus(tsl) +
                       dexterityModifierWith(dexterity, true) - getDexterityModifier(true) +
-                      duelingBonusWith(hasFeat) - getDuelingBonus();
+                      duelingBonusWith(hasFeat) - getDuelingBonus() +
+                      battlePrecognitionDefenseBonusWith(levelled, effectiveAbilityModifierWith(levelled, Ability::Wisdom)) -
+                      battlePrecognitionDefenseBonus();
     // A level-up restores the vitality, so Survival adds nothing.
     const auto save = [this, &levelled, &hasFeat](SavingThrow savingThrow) {
         return getSavingThrowStat(getSavingThrowBase(savingThrow, levelled, hasFeat),
