@@ -74,6 +74,10 @@ public:
     void setMaxValue(int value);
     /** The value the bar shows, kept between 0 and the maximum. */
     void setCurValue(int value);
+    /** Names the art the progress border's fill is drawn with; an empty name, none. */
+    void setProgressFill(const std::string &resRef);
+    /** Sets the colour the progress border, fill included, is drawn in. */
+    void setProgressColor(glm::vec3 color) { _progress.color = color; }
 
 protected:
     /** The progress border's dimension takes the frame's scale, as the border's does. */

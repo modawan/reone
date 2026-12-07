@@ -250,6 +250,8 @@ private:
     float _combatMessageRemaining {0.0f};
     /** The line last shown on the combat line. */
     int _combatMessageStrref {0};
+    /** Whether each portrait's vitality bar was last shown poisoned. */
+    std::array<std::optional<bool>, 3> _portraitPoisoned;
     bool _capturePresentation {false};
     bool _captureCombatPresentation {false};
     bool _captureTransitionPresentation {false};

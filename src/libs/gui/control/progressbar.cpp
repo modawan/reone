@@ -116,6 +116,14 @@ void ProgressBar::setCurValue(int value) {
     _curValue = std::clamp(value, 0, _maxValue);
 }
 
+void ProgressBar::setProgressFill(const std::string &resRef) {
+    _progress.clearFill();
+    if (!resRef.empty()) {
+        _progress.fill = _resourceSvc.textures.get(resRef, TextureUsage::GUI);
+        _progress.fillMissing = !_progress.fill;
+    }
+}
+
 void ProgressBar::scaleOwnFrames() {
     _progress.dimension = scaledFrameSize(_authoredProgressDimension);
 }
