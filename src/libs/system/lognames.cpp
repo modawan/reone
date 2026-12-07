@@ -24,18 +24,23 @@ namespace {
 struct ChannelName {
     LogChannel channel;
     const char *name;
+    std::optional<LogChannel> parent;
 };
 
+// A child comes right after its parent, so lists built from the table keep a
+// parent's children under it. Children go one level deep, and a child's name is
+// its parent's, a dot and its own.
 constexpr ChannelName kChannelNames[] {
-    {LogChannel::Global, "global"},
-    {LogChannel::Resources, "resources"},
-    {LogChannel::Graphics, "graphics"},
-    {LogChannel::Audio, "audio"},
-    {LogChannel::GUI, "gui"},
-    {LogChannel::Perception, "perception"},
-    {LogChannel::Conversation, "conversation"},
-    {LogChannel::Combat, "combat"},
-    {LogChannel::Script, "script"}};
+    {LogChannel::Global, "global", {}},
+    {LogChannel::Resources, "resources", {}},
+    {LogChannel::Graphics, "graphics", {}},
+    {LogChannel::Audio, "audio", {}},
+    {LogChannel::GUI, "gui", {}},
+    {LogChannel::Perception, "perception", {}},
+    {LogChannel::Conversation, "conversation", {}},
+    {LogChannel::Combat, "combat", {}},
+    {LogChannel::Script, "script", {}},
+    {LogChannel::ScriptActions, "script.actions", LogChannel::Script}};
 
 struct SeverityName {
     LogSeverity severity;
@@ -61,16 +66,24 @@ const SeverityName &severityEntry(LogSeverity severity) {
     return *it;
 }
 
-} // namespace
-
-const char *logChannelName(LogChannel channel) {
+const ChannelName &channelEntry(LogChannel channel) {
     auto it = std::find_if(std::begin(kChannelNames), std::end(kChannelNames), [channel](const auto &entry) {
         return entry.channel == channel;
     });
     if (it == std::end(kChannelNames)) {
         throw std::logic_error("Log channel has no name");
     }
-    return it->name;
+    return *it;
+}
+
+} // namespace
+
+const char *logChannelName(LogChannel channel) {
+    return channelEntry(channel).name;
+}
+
+std::optional<LogChannel> logChannelParent(LogChannel channel) {
+    return channelEntry(channel).parent;
 }
 
 std::optional<LogChannel> logChannelFromName(std::string_view name) {

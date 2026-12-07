@@ -32,10 +32,10 @@ public:
     }
 
     /**
-     * Writes each channel's lines from the spec's default severity up, or from
-     * the channel's own where the spec gives it one. A file, when given, is
-     * emptied and then appended to; without one, lines go to std::clog.
-     * Call it before other threads log, since the filter reads the severities
+     * Writes each channel's lines from the level the spec gives it: its own,
+     * or else its parent's, or else the default. A file, when given, is
+     * emptied and then appended to; without one, lines go to std::clog. Call
+     * it before other threads log, since the filter reads the severities
      * without a lock. Throws ValidationException when the logger is already
      * initialized.
      */
@@ -74,7 +74,9 @@ public:
 
     /**
      * Whether a message clears its channel's own severity, or the default for
-     * a channel without one.
+     * a channel without one. The map holds levels with parents already
+     * applied, as init works them out, so a child missing from it follows the
+     * default, not its parent.
      */
     static bool passesFilter(LogSeverity defaultSeverity,
                              const std::map<LogChannel, LogSeverity> &channelSeverities,

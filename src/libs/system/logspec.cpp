@@ -75,6 +75,18 @@ void readEntry(std::string_view entry, ParsedLogSpec &parsed) {
 
 } // namespace
 
+LogSeverity LogSpec::severityOf(LogChannel channel) const {
+    if (auto own = channelSeverities.find(channel); own != channelSeverities.end()) {
+        return own->second;
+    }
+    if (auto parent = logChannelParent(channel)) {
+        if (auto inherited = channelSeverities.find(*parent); inherited != channelSeverities.end()) {
+            return inherited->second;
+        }
+    }
+    return defaultSeverity;
+}
+
 ParsedLogSpec parseLogSpec(std::string_view text) {
     ParsedLogSpec parsed;
     while (true) {
