@@ -150,6 +150,7 @@ public:
 
     MOCK_METHOD(std::shared_ptr<movie::IMovie>, get, (const std::string &name), (override));
     MOCK_METHOD(std::vector<std::string>, names, (), (override));
+    MOCK_METHOD(bool, exists, (const std::string &name), (const, override));
 };
 
 class MockAudioClips : public IAudioClips, boost::noncopyable {

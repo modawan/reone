@@ -31,10 +31,18 @@ namespace reone {
 
 namespace resource {
 
+static constexpr char kMovieExtension[] = ".bik";
+
+bool Movies::exists(const std::string &name) const {
+    return std::any_of(_folders.begin(), _folders.end(), [&name](const std::filesystem::path &folder) {
+        return static_cast<bool>(findFileIgnoreCase(folder, name + kMovieExtension));
+    });
+}
+
 // A movie plays once, so every playback reads the file afresh.
 std::shared_ptr<IMovie> Movies::get(const std::string &name) {
     for (auto folder = _folders.rbegin(); folder != _folders.rend(); ++folder) {
-        auto path = findFileIgnoreCase(*folder, name + ".bik");
+        auto path = findFileIgnoreCase(*folder, name + kMovieExtension);
         if (!path) {
             continue;
         }
@@ -48,8 +56,12 @@ std::shared_ptr<IMovie> Movies::get(const std::string &name) {
 std::vector<std::string> Movies::names() {
     std::vector<std::string> result;
     for (const auto &folder : _folders) {
-        for (const auto &entry : std::filesystem::directory_iterator(folder)) {
-            if (!entry.is_regular_file() || !boost::iequals(entry.path().extension().string(), ".bik")) {
+        // A folder, or an entry, that cannot be read lists nothing more.
+        std::error_code error;
+        for (std::filesystem::directory_iterator it {folder, error}, end; !error && it != end; it.increment(error)) {
+            const auto &entry = *it;
+            std::error_code entryError;
+            if (!entry.is_regular_file(entryError) || !boost::iequals(entry.path().extension().string(), kMovieExtension)) {
                 continue;
             }
             result.push_back(boost::to_lower_copy(entry.path().stem().string()));

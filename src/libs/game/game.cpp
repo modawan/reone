@@ -1352,6 +1352,9 @@ bool Game::handleInput(const input::Event &event) {
     if (isCoolingDown(event)) {
         return true;
     }
+    if (_movie) {
+        return handleMovieInput(event);
+    }
     if (_credits) {
         _credits->handle(event);
         return true;
@@ -1524,7 +1527,9 @@ void Game::updateFrame(float frameTime) {
     float dt = frameTime * _gameSpeed * _deathTimeScale;
     if (_movie) {
         _areaMusic.updateMusicFade();
-        updateMovie(dt);
+        // A movie runs in real time, as its sound does, whatever the game's
+        // speed.
+        updateMovie(frameTime);
         return;
     }
     // Scripts that wait at a movie go on once no movie is left to play, and
@@ -1597,9 +1602,14 @@ void Game::updateFrame(float frameTime) {
     // The frame's time is the world's unless a pause or a menu held the world
     // as the last frame ended.
     float worldTime = _worldWasHeld ? 0.0f : frameTime;
+    // A transition's movies play before its module is loaded, as a list of
+    // their own.
     if (!_nextModule.empty()) {
+        if (!_movieQueue.empty()) {
+            playQueuedMovies();
+        }
         const std::weak_ptr<Module> source = _module;
-        if (beginTransition()) {
+        if (!_movie && beginTransition()) {
             // The module waits with this frame not yet lived through. It
             // does so once it goes on, if the transition leaves it there.
             _worldTimeOwed += worldTime;
@@ -1747,7 +1757,7 @@ void Game::updateFrame(float frameTime) {
     }
     // The party explores the map wherever it stands on every frame the module
     // is live. An action run while the world is held can still move a member.
-    if (moduleLive) {
+    if (moduleLive && !_movie) {
         _module->area()->updateMapData();
     }
     // A companion brought into being outside the area, such as one the party
@@ -1755,6 +1765,11 @@ void Game::updateFrame(float frameTime) {
     // whether or not the world is paused.
     if (moduleLive && _module && !_movie) {
         _module->runSpawnScriptsOutsideArea();
+    }
+    // A movie started in this frame stops the frame there, as a movie playing
+    // does.
+    if (_movie) {
+        return;
     }
 
     if (_screen == Screen::SwoopRace) {
@@ -1800,6 +1815,12 @@ void Game::updateFrame(float frameTime) {
         }
         if (_credits->isFinished()) {
             _credits.reset();
+            // The evil ending, and its music, end with the credits.
+            _evilEndingInProgress = false;
+            if (_endingMusic) {
+                _endingMusic->stop();
+                _endingMusic.reset();
+            }
         }
     }
     if (_exitQueryPending && !_movie && !_credits) {
@@ -2107,12 +2128,6 @@ bool Game::handleMouseButtonDown(const input::MouseButtonEvent &event) {
         return false;
     }
     _pointer->setPressed(true);
-    if (_movie) {
-        if (_movieSkippable) {
-            _movie->finish();
-        }
-        return true;
-    }
     return false;
 }
 
@@ -2126,6 +2141,35 @@ bool Game::handleMouseButtonUp(const input::MouseButtonEvent &event) {
 
 static int64_t toMillis(std::chrono::steady_clock::duration duration) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
+}
+
+// Escape pressed, not held, or the primary mouse button released, ends the
+// movie playing unless it was queued as one that cannot be skipped, and the
+// movies queued after it play on. Nothing else reaches the game, though the
+// pointer's position follows the mouse.
+bool Game::handleMovieInput(const input::Event &event) {
+    switch (event.type) {
+    case input::EventType::MouseMotion:
+        handleMouseMotion(event.motion);
+        break;
+    case input::EventType::MouseButtonDown:
+        handleMouseButtonDown(event.button);
+        break;
+    case input::EventType::MouseButtonUp:
+        handleMouseButtonUp(event.button);
+        if (event.button.button == input::MouseButton::Left && _movieSkippable) {
+            _movie->finish();
+        }
+        break;
+    case input::EventType::KeyDown:
+        if (event.key.code == input::KeyCode::Escape && !event.key.repeat && _movieSkippable) {
+            _movie->finish();
+        }
+        break;
+    default:
+        break;
+    }
+    return true;
 }
 
 Game::PreparedDestinationModule Game::prepareDestinationModule(
@@ -3135,14 +3179,14 @@ void Game::retireRuntimeSession() {
     _services.audio.mixer.stopAll();
     _music.reset();
     _loadMusic.reset();
-    _loadComesWithMovies = false;
     _movie.reset();
     _musicResRef.clear();
+    _moduleTransitionMovies.clear();
     _movieQueue.clear();
-    _queuedMoviesPlaying = std::queue<QueuedMovie>();
-    while (!_moduleTransitionMovies.empty()) {
-        _moduleTransitionMovies.pop();
-    }
+    _scriptMovies.clear();
+    _unskippableScriptMovies.clear();
+    _evilEndingInProgress = false;
+    _endingMusic.reset();
     // A script waiting at a movie belongs to the session left, and never goes
     // on; nor does what was held for it.
     if (_scriptRunner) {
@@ -4184,38 +4228,100 @@ void Game::setCursorType(CursorType type) {
     _pointer->setType(type);
 }
 
+// Movies are listed and queued by their names in lower case.
+static bool listsMovie(const std::vector<std::string> &list, const std::string &movie) {
+    return std::find(list.begin(), list.end(), movie) != list.end();
+}
+
+// A script's movie shares one list with the movies of scheduled transitions:
+// it plays the movies still queued there first, then itself, and empties the
+// list. Area music set to play through movies plays on through the whole list
+// as the script's movie says.
 bool Game::playVideo(const std::string &name, bool streamingMusic) {
-    _moduleTransitionMovies = std::queue<std::string>();
-    // A script's movie empties the transition list when it ends.
-    _loadComesWithMovies = false;
-    return startVideo(name, streamingMusic);
+    const std::string movie = boost::to_lower_copy(name);
+    const bool listed = listsMovie(_moduleTransitionMovies, movie);
+    if (!listMovie(movie, _moduleTransitionMovies)) {
+        return false;
+    }
+    if (!listed) {
+        _movieQueue.push_back({movie, streamingMusic, true});
+    }
+    for (auto &queued : _movieQueue) {
+        if (listsMovie(_moduleTransitionMovies, queued.name)) {
+            queued.streamingMusic = streamingMusic;
+        }
+    }
+    // The transition then has no movies left for its load to come with.
+    _moduleTransitionMovies.clear();
+    playQueuedMovies();
+    return true;
 }
 
 // TSL's end scripts keep the games finished, by side, in this global.
 static constexpr char kGameCompleteGlobal[] = "GBL_GAME_COMPLETE";
+// KotOR's evil ending: its movie, and the music that starts with each list of
+// movies and plays once, at most until the credits end.
+static constexpr char kEvilEndingMovie[] = "55";
+static constexpr char kEvilEndingMusic[] = "evil_ending";
 
 void Game::tellGameCompleted() {
     setGlobalNumber(kGameCompleteGlobal, std::clamp(_options.game.gameCompleted, 0, kMaxGlobalNumber));
 }
 
 void Game::queueMovie(const std::string &name, bool skippable) {
-    const bool queued = std::any_of(_movieQueue.begin(), _movieQueue.end(), [&name](const auto &movie) {
-        return movie.name == name;
-    });
-    if (!queued) {
-        _movieQueue.push_back(QueuedMovie {name, skippable});
+    const size_t listed {_scriptMovies.size()};
+    if (listMovie(name, _scriptMovies) && _scriptMovies.size() > listed && !skippable) {
+        _unskippableScriptMovies.insert(_scriptMovies.back());
     }
 }
 
+// The script's movies play ahead of the movies waiting for a transition's
+// module, which stay queued for it.
 bool Game::playMovieQueue() {
-    for (auto &movie : _movieQueue) {
-        _queuedMoviesPlaying.push(std::move(movie));
+    if (!isTSL() && listsMovie(_scriptMovies, kEvilEndingMovie)) {
+        _evilEndingInProgress = true;
     }
-    _movieQueue.clear();
-    if (!_movie) {
-        playNextMovie();
+    std::deque<QueuedMovie> movies;
+    for (const auto &name : _scriptMovies) {
+        movies.push_back({name, false, _unskippableScriptMovies.count(name) == 0});
     }
+    _movieQueue.insert(_movieQueue.begin(), movies.begin(), movies.end());
+    _scriptMovies.clear();
+    _unskippableScriptMovies.clear();
+    playQueuedMovies();
     return static_cast<bool>(_movie);
+}
+
+void Game::playQueuedMovies() {
+    if (_movie) {
+        return;
+    }
+    if (_evilEndingInProgress) {
+        playEndingMusic();
+    }
+    playNextMovie();
+}
+
+// The ending music starts over, cutting off a conversation's track, and plays
+// once as movies do, at the movie volume, in place of the movies' own sound.
+void Game::playEndingMusic() {
+    if (_endingMusic) {
+        _endingMusic->stop();
+    }
+    _areaMusic.playDialogAmbientTrack({});
+    _endingMusic = _services.audio.mixer.playPending(_services.resource.audioClips.request(kEvilEndingMusic), AudioType::Movie, std::nullopt);
+}
+
+// The area's music starts, in TSL perhaps taking over the loading-screen
+// music, and any loading-screen music left ends. The loading screen has
+// already ended the menu music. A swoop race with music of its own keeps it,
+// and the area's sounds stay off; one without has the area's music.
+void Game::handAudioToArea() {
+    if (_musicResRef.empty()) {
+        _areaMusic.setNight(isNightTime());
+        _areaMusic.start();
+    }
+    stopLoadMusic();
 }
 
 void Game::playMusic(const std::string &resRef) {
@@ -4246,13 +4352,23 @@ std::string Game::loadMusicForModule(const std::string &moduleName) {
     return _loadScreen ? _loadScreen->musicResRef(moduleName) : "";
 }
 
+// The menu music's short fade, which a loading screen waits out.
+static constexpr float kLoadScreenMenuMusicMilliseconds = 500.0f;
+
 // Every loading screen shown with music starts it: the menu music stops;
 // nothing starts while transition movies are listed for the load; music that
 // is there but not playing is resumed; else the set track starts, looping, in
 // the streamed music group, at that group's volume.
 void Game::startLoadMusic() {
-    playMusic("");
-    if (_loadComesWithMovies) {
+    // A loading screen ends the menu music, with or without music of its own,
+    // and waits its fade out before the load: the load runs no frames.
+    if (_music) {
+        waitOutMenuMusic(kLoadScreenMenuMusicMilliseconds, kLoadScreenMenuMusicMilliseconds);
+    }
+    _musicResRef.clear();
+    // A load while a transition's movies are listed stays silent, and leaves
+    // any loading-screen music as the movies hold it.
+    if (!_moduleTransitionMovies.empty()) {
         return;
     }
     if (_loadMusic) {
@@ -4282,24 +4398,32 @@ void Game::stopLoadMusic() {
     }
 }
 
-// The menu music fades out over 2500 ms; only the sound runs until 750 ms have
-// passed, and then the menu music stops at once.
-static constexpr uint32_t kMenuMusicFadeMilliseconds = 2500;
-static constexpr uint32_t kMenuMusicWaitMilliseconds = 750;
+// The menu music starts a fade over 2500 ms; only the sound runs until 750 ms
+// of real time have passed, and then the menu music stops at once.
+static constexpr float kMenuMusicFadeMilliseconds = 2500.0f;
+static constexpr float kMenuMusicWaitMilliseconds = 750.0f;
+
+void Game::fadeOutMenuMusic() {
+    waitOutMenuMusic(kMenuMusicFadeMilliseconds, kMenuMusicWaitMilliseconds);
+}
 
 // The wait is real time.
-void Game::fadeOutMenuMusic() {
+void Game::waitOutMenuMusic(float fadeMilliseconds, float waitMilliseconds) {
     using namespace std::chrono;
     const auto start = steady_clock::now();
-    for (auto elapsed = milliseconds(0); elapsed < milliseconds(kMenuMusicWaitMilliseconds);
-         elapsed = duration_cast<milliseconds>(steady_clock::now() - start)) {
+    for (float elapsed = 0.0f; elapsed < waitMilliseconds;
+         elapsed = duration<float, std::milli>(steady_clock::now() - start).count()) {
         if (_music) {
-            _music->setGainScale(1.0f - static_cast<float>(elapsed.count()) / kMenuMusicFadeMilliseconds);
+            _music->setGainScale(std::max(1.0f - elapsed / fadeMilliseconds, 0.0f));
         }
         _services.audio.mixer.render();
         std::this_thread::sleep_for(milliseconds(1));
     }
-    playMusic("");
+    if (_music) {
+        _music->stop();
+        _music.reset();
+    }
+    _musicResRef.clear();
 }
 
 // Loading-screen music of the track asked for (ignoring case) leaves the
@@ -6076,13 +6200,9 @@ void Game::settleFadeArrival() {
         return;
     }
     if (_fadeArrivalModule.lock() == _module && _module) {
-        // The area's music and ambient loop start on arrival, after the enter
-        // script and any movie it plays. Menu music keeps them suspended.
-        if (_musicResRef.empty()) {
-            _areaMusic.setNight(isNightTime());
-            _areaMusic.start();
-        }
-        stopLoadMusic();
+        // The area's sounds start on arrival, after the enter script and any
+        // movie it plays.
+        handAudioToArea();
         // Conversations may speak a second after arrival.
         openDialogGate();
         _globalFade.settleArrival(_fadeArrival);
@@ -6521,6 +6641,7 @@ bool Game::isCurrentModule(const std::weak_ptr<Module> &module) const {
 void Game::dropScheduledTransition() {
     _nextModule.clear();
     _nextEntry.clear();
+    _moduleTransitionMovies.clear();
 }
 
 void Game::endTransition() {
@@ -6610,68 +6731,69 @@ void Game::scheduleModuleTransition(const std::string &moduleName, const std::st
     ++_transitionsAsked;
     _nextModule = moduleName;
     _nextEntry = entry;
-    _moduleTransitionMovies = std::queue<std::string>();
 }
 
+// The transition's movies join those already queued, and play as the module
+// is loaded.
 void Game::scheduleModuleTransitionWithMovies(const std::string &moduleName, const std::string &entry, std::vector<std::string> movies) {
     ++_transitionsAsked;
     _nextModule = moduleName;
     _nextEntry = entry;
-    _moduleTransitionMovies = std::queue<std::string>();
-    for (auto &movie : movies) {
-        _moduleTransitionMovies.push(std::move(movie));
-    }
-
-    if (!_movie) {
-        playNextMovie();
+    for (const auto &name : movies) {
+        const std::string movie = boost::to_lower_copy(name);
+        const bool listed = listsMovie(_moduleTransitionMovies, movie);
+        if (listMovie(movie, _moduleTransitionMovies) && !listed) {
+            _movieQueue.push_back({movie, false});
+        }
     }
 }
 
-bool Game::startVideo(const std::string &name, bool streamingMusic) {
+bool Game::listMovie(const std::string &name, std::vector<std::string> &list) {
+    const std::string movie = boost::to_lower_copy(name);
+    if (movie.empty() || !_services.resource.movies.exists(movie)) {
+        return false;
+    }
+    if (!listsMovie(list, movie)) {
+        list.push_back(movie);
+    }
+    return true;
+}
+
+bool Game::startVideo(const std::string &name, bool streamingMusic, bool skippable) {
     _movie = _services.resource.movies.get(name);
     _timingDiscontinuity = true;
     if (!_movie) {
         return false;
     }
     markMovieShown(name);
-    _movieSkippable = true;
+    if (_evilEndingInProgress) {
+        _movie->mute();
+    }
     // A movie ends the area's music and ambient loop for good; one that
     // comes before arrival, as an enter script's, leaves the music to start
     // on arrival but no ambient loop. Every other sound waits for it, including
     // sounds started before it is first shown; a movie that lets music play
     // leaves area music set to play through movies sounding while it fades.
     _areaMusic.stopSoundsForMovie();
-    _services.audio.mixer.setSoundsHeldForMovie(true, streamingMusic ? _areaMusic.musicPlayingThroughMovies() : nullptr);
+    _services.audio.mixer.setSoundsHeldForMovie(
+        true, streamingMusic ? _areaMusic.musicPlayingThroughMovies() : nullptr);
+    _movieSkippable = skippable;
     return true;
 }
 
 bool Game::playNextMovie() {
-    while (!_queuedMoviesPlaying.empty()) {
-        QueuedMovie movie = std::move(_queuedMoviesPlaying.front());
-        _queuedMoviesPlaying.pop();
-        if (startVideo(movie.name, false)) {
-            _movieSkippable = movie.skippable;
-            return true;
-        }
-    }
-    while (!_moduleTransitionMovies.empty()) {
-        auto name = std::move(_moduleTransitionMovies.front());
-        _moduleTransitionMovies.pop();
-
-        if (startVideo(name, false)) {
-            // A transition list holds only movies that exist, and its load
-            // plays no loading-screen music.
-            if (!_nextModule.empty()) {
-                _loadComesWithMovies = true;
-            }
+    while (!_movieQueue.empty()) {
+        const auto next = std::move(_movieQueue.front());
+        _movieQueue.pop_front();
+        if (startVideo(next.name, next.streamingMusic, next.skippable)) {
             return true;
         }
     }
     return false;
 }
 
-void Game::updateMovie(float dt) {
-    _movie->update(dt);
+void Game::updateMovie(float frameTime) {
+    _movie->update(frameTime);
 
     if (_movie->isFinished()) {
         _movie.reset();
@@ -7534,7 +7656,6 @@ void Game::endLoadingScreen() {
     if (!isTSL()) {
         stopLoadMusic();
     }
-    _loadComesWithMovies = false;
     // Player input returns once a load is done.
     _playerInputBlocked = false;
 }
@@ -11962,6 +12083,8 @@ void Game::consoleShowBark(const ConsoleArgs &args) {
 
 void Game::consoleSkipMovie(const ConsoleArgs &args) {
     consoleCheckUsage(args, 0, 0, "");
+    // The movie playing ends, and the movies queued after it with it.
+    _movieQueue.clear();
     if (_movie) {
         _movie->finish();
     }

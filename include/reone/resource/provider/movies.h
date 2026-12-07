@@ -40,7 +40,13 @@ public:
     /** A new playback of the movie, from its start; none when the game has no such movie. */
     virtual std::shared_ptr<movie::IMovie> get(const std::string &name) = 0;
 
-    /** The names of the game's movies, in lower case and without their extension, in order of name. */
+    /** Whether a movies folder holds the movie's file. */
+    virtual bool exists(const std::string &name) const = 0;
+
+    /**
+     * The movies of the movies folders, by their file names without the
+     * extension, lowercased, each once, in alphabetical order.
+     */
     virtual std::vector<std::string> names() = 0;
 };
 
@@ -57,6 +63,8 @@ public:
 
     std::shared_ptr<movie::IMovie> get(const std::string &name) override;
     std::vector<std::string> names() override;
+
+    bool exists(const std::string &name) const override;
 
 private:
     std::vector<std::filesystem::path> _folders;

@@ -97,6 +97,14 @@ void Movie::finish() {
     }
 }
 
+void Movie::mute() {
+    if (_audioSource) {
+        _audioSource->stop();
+        _audioSource.reset();
+    }
+    _audioStream.reset();
+}
+
 void Movie::render() {
     if (!_videoStream) {
         return;

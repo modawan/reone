@@ -310,16 +310,20 @@ public:
     std::optional<glm::ivec2> consumePointerWarp();
 
     /**
-     * Play a movie, ending any module transition movies.
+     * Play a movie whose file is found, recording it as seen; a movie not
+     * found plays nothing. The queued movies not yet played play first, the
+     * movie after them unless it is one of them, and the queue is emptied;
+     * a movie already playing plays to its end first.
      *
      * @param streamingMusic whether area music set to play through movies
-     *        plays on while it runs
-     * @return whether the movie plays
+     *        plays on while the queued movies and this one run
+     * @return whether the movie is to play
      */
     bool playVideo(const std::string &name, bool streamingMusic = false);
     /**
-     * Adds a movie to the queue that playMovieQueue plays, once. A movie that
-     * is not skippable plays to its end.
+     * QueueMovie: add a movie whose file is found to the script's movie
+     * queue, unless it is there, and record it as seen. One queued as not
+     * \p skippable plays to its end.
      */
     void queueMovie(const std::string &name, bool skippable);
     /**
@@ -328,8 +332,11 @@ public:
      */
     void tellGameCompleted();
     /**
-     * Plays the queued movies in order, ahead of a transition's, and empties
-     * the queue; whether a movie plays.
+     * PlayMovieQueue: play the script's movie queue in its order, before any
+     * movies waiting for a module transition, and empty the queue; whether a
+     * movie plays. In KotOR a queue holding the evil ending's movie begins the
+     * evil ending: its music starts over as every list of movies starts, and
+     * plays until the credits end.
      */
     bool playMovieQueue();
 
@@ -912,9 +919,9 @@ public:
     /** Stops the loading-screen music; the track stays set for the next loading screen. */
     void stopLoadMusic();
     /**
-     * Fades the menu music out for a fixed wait and then stops it, holding
-     * everything else meanwhile, as starting a new game or loading a save
-     * from the main menu does.
+     * Fades the menu music to silence over a fixed wait and then stops it,
+     * holding everything else meanwhile, as starting a new game or loading a
+     * save from the main menu does.
      */
     void fadeOutMenuMusic();
     /**
@@ -2367,19 +2374,35 @@ private:
 
     PendingTurretRequest _pendingTurret;
 
+    /**
+     * A movie waiting to play, whether area music set to play through movies
+     * plays on while it runs, and whether Escape or a click ends it.
+     */
     struct QueuedMovie {
         std::string name;
+        bool streamingMusic {false};
         bool skippable {true};
     };
 
     std::shared_ptr<movie::IMovie> _movie;
-    /** Whether a click ends the movie playing. */
+    /** Whether Escape or a click ends the movie playing. */
     bool _movieSkippable {true};
-    /** The movies queued for playMovieQueue. */
-    std::vector<QueuedMovie> _movieQueue;
-    /** The queued movies still to play, after the one playing. */
-    std::queue<QueuedMovie> _queuedMoviesPlaying;
-    std::queue<std::string> _moduleTransitionMovies;
+    /**
+     * The movies queued by scheduled transitions, each found and once, until
+     * a script's movie plays them, the next module is loaded or the
+     * transition's scheduling is taken back.
+     */
+    std::vector<std::string> _moduleTransitionMovies;
+    /** The movies to play, in turn, once the one playing ends. */
+    std::deque<QueuedMovie> _movieQueue;
+    /** The movies a script queued to play together, each found and once. */
+    std::vector<std::string> _scriptMovies;
+    /** Those of the script's movies queued as ones that cannot be skipped. */
+    std::set<std::string> _unskippableScriptMovies;
+    /** KotOR's evil ending is under way: from the queue holding its movie to the end of the credits, or of the session. Its movies play without their sound. */
+    bool _evilEndingInProgress {false};
+    /** KotOR's evil ending music, started as each list of movies starts while the evil ending is under way. */
+    std::shared_ptr<audio::AudioSource> _endingMusic;
     std::shared_ptr<PresentationPointer> _pointer;
     float _gameSpeed {1.0f};
     CameraType _cameraType {CameraType::ThirdPerson};
@@ -2904,8 +2927,6 @@ private:
     std::string _loadMusicResRef;
     /** The loading-screen music that is playing, or paused under a movie. */
     std::shared_ptr<audio::AudioSource> _loadMusic;
-    /** The coming module load follows transition movies, and plays no loading-screen music. */
-    bool _loadComesWithMovies {false};
     /** The sound of the last line barked, while it plays; every bark plays here. */
     std::shared_ptr<audio::AudioSource> _barkVoice;
 
@@ -3168,7 +3189,11 @@ private:
      * since let go is neither.
      */
     bool isCurrentModule(const std::weak_ptr<Module> &module) const;
-    /** Takes back the scheduling of a transition. One taken up, and its movies, are not touched. */
+    /**
+     * Takes back the scheduling of a transition and empties the list of the
+     * movies it was scheduled with. Movies already queued play on, and a
+     * transition taken up is not touched.
+     */
     void dropScheduledTransition();
     /** Ends the transition taken up and starts the world's clocks afresh. */
     void endTransition();
@@ -3188,7 +3213,11 @@ private:
     void applySoundMode();
     /** Resumes the sounds a sound mode paused. */
     void liftSoundMode();
-    /** Starts, or resumes, the loading-screen music, as a loading screen does when it is shown. */
+    /**
+     * A loading screen is shown: menu music stops, and unless a transition's
+     * movies are listed, the loading-screen music plays, carrying on if it
+     * already does.
+     */
     void startLoadMusic();
     /**
      * Gives up the loading-screen music to the background music when both
@@ -3197,6 +3226,12 @@ private:
      * @return the loading-screen music, no longer looping, or none
      */
     std::shared_ptr<audio::AudioSource> takeLoadMusic(const std::string &resRef);
+    /**
+     * Holds everything but the sound for \p waitMilliseconds of real time,
+     * while the menu music fades over \p fadeMilliseconds; then stops it and
+     * forgets the track.
+     */
+    void waitOutMenuMusic(float fadeMilliseconds, float waitMilliseconds);
     void toggleInGameCameraType();
     void enterFreeLook();
     void exitFreeLook();
@@ -3247,13 +3282,40 @@ private:
 
     // Updates
 
-    /** Start a movie; \p streamingMusic lets area music set to play through movies play on. */
-    bool startVideo(const std::string &name, bool streamingMusic);
+    /**
+     * Add a movie whose file is found to the list, by its name in lower case,
+     * unless it is there.
+     * @return whether the movie's file is found
+     */
+    bool listMovie(const std::string &name, std::vector<std::string> &list);
+    /**
+     * Start a movie; \p streamingMusic lets area music set to play through
+     * movies play on, and \p skippable lets Escape or a click end it.
+     */
+    bool startVideo(const std::string &name, bool streamingMusic, bool skippable);
     /** Record a movie as seen, which opens it in the main menu's movie list when the movie table names it. */
     void markMovieShown(const std::string &name);
-    /** Starts the next queued movie, else the next transition movie. */
+    /** Start the next queued movie that can play; whether one started. */
     bool playNextMovie();
-    void updateMovie(float dt);
+    /**
+     * Unless a movie is playing, play the queued movies. During KotOR's evil
+     * ending its music starts over first, even when none of them can start.
+     */
+    void playQueuedMovies();
+    /** Run the movie playing for \p frameTime seconds of real time, and start the next once it ends. */
+    void updateMovie(float frameTime);
+    /** Take an event while a movie plays: Escape, not held, or a click ends a movie that may be skipped. */
+    bool handleMovieInput(const input::Event &event);
+    /** KotOR's evil ending music starts over. */
+    void playEndingMusic();
+    /**
+     * Hands the sound to the area on arrival: the area's music and ambient
+     * loop play as the player last had them, and the loading-screen music
+     * ends, unless TSL's background music carries it on.
+     * A swoop race with music of its own keeps it, and the area's sounds
+     * stay off.
+     */
+    void handAudioToArea();
     void updateMusic(float frameTime);
     void updatePassiveSelection(float dt);
     void releaseTargetOnMove(float dt);
