@@ -391,6 +391,7 @@ TEST(GlobalFadeGame, movie_execution_suspends_global_time_and_rebases_both_bound
     StubConsole console;
     Game game(resource::GameID::TSL, "", engine.options(), engine.services(), console);
     auto movie = std::make_shared<NiceMock<movie::MockMovie>>();
+    EXPECT_CALL(engine.resourceModule().movies(), exists("fade_movie")).WillOnce(Return(true));
     EXPECT_CALL(engine.resourceModule().movies(), get("fade_movie")).WillOnce(Return(movie));
     game.globalFade().request(Direction::Out, 0, 2);
     auto opacity = game.globalFade().opacity();

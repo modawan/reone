@@ -7739,9 +7739,9 @@ static Variable QueueMovie(const std::vector<Variable> &args, const RoutineConte
 }
 
 static Variable PlayMovieQueue(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute: the script waits for the movies, as at PlayMovie. Each queued
-    // movie keeps the skip setting it was queued with, whatever nAllowSkips
-    // says.
+    // Execute: the script waits for the movies, as at PlayMovie. Whether the
+    // queue may be skipped changes nothing; each movie keeps the skip setting
+    // it was queued with.
     if (ctx.game.playMovieQueue() && ctx.execution.yield) {
         *ctx.execution.yield = true;
     }
