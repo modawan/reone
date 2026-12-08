@@ -151,14 +151,14 @@ void AbilitiesMenu::onGUILoaded() {
         // leader, right to the next.
         if (auto left = findControl<Button>("BTN_CHARLEFT")) {
             left->setOnClick([this]() {
-                if (_game.party().selectPreviousStandingMember()) {
+                if (stepMenuCharacter(-1)) {
                     refreshControls();
                 }
             });
         }
         if (auto right = findControl<Button>("BTN_CHARRIGHT")) {
             right->setOnClick([this]() {
-                if (_game.party().selectNextStandingMember()) {
+                if (stepMenuCharacter(1)) {
                     refreshControls();
                 }
             });
@@ -439,8 +439,18 @@ void AbilitiesMenu::onEntered(const std::string &control) {
     }
 }
 
+bool AbilitiesMenu::handle(const input::Event &event) {
+    if (isPartyKey(event)) {
+        if (changeMenuCharacterOnPartyKey()) {
+            refreshControls();
+        }
+        return true;
+    }
+    return GameGUI::handle(event);
+}
+
 void AbilitiesMenu::changeCharacter(int member) {
-    if (_game.party().selectStandingMember(member)) {
+    if (changeMenuCharacterByPortrait(member)) {
         refreshControls();
     }
 }

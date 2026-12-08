@@ -2572,8 +2572,10 @@ public:
     std::optional<std::pair<std::shared_ptr<Item>, size_t>> itemForPower(int spellId) const;
     /**
      * The object whose inventory holds the creature's items: the player
-     * character for a party member when \p useParty, and while the inventory
-     * menu shows a character; the creature itself otherwise.
+     * character for a party member when \p useParty; in TSL also for any
+     * creature while the equipment page browses a companion; in KotOR also,
+     * when \p useParty, for the roster companion the equipment page browses.
+     * The creature itself otherwise.
      */
     const Object &itemRepositoryOwner(bool useParty = true) const;
 

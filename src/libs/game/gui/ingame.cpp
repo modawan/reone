@@ -17,9 +17,6 @@
 
 #include "reone/game/gui/ingame.h"
 
-#include <algorithm>
-#include <array>
-
 #include "reone/game/d20/classes.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
@@ -28,12 +25,8 @@
 #include "reone/game/object/creature.h"
 #include "reone/game/party.h"
 #include "reone/game/types.h"
-#include "reone/resource/provider/textures.h"
 #include "reone/resource/strings.h"
 
-using namespace reone::audio;
-
-using namespace reone::graphics;
 using namespace reone::gui;
 using namespace reone::resource;
 
@@ -46,11 +39,11 @@ static constexpr int kEquipSlotTutorial = 11;
 static constexpr int kMessagesTutorial = 12;
 static constexpr int kMapTutorial = 13;
 static constexpr int kInventoryTutorial = 20;
+/** The message TSL's footer portrait buttons show on the party selection tab, which refuses the change. */
+static constexpr int kPartySelectionNoChangeStrRef = 119903;
 
 void InGameMenu::init() {
-    _host = std::make_unique<InGameMenuHost>(_game.gameId(), _game.options().graphics,
-        _presentation, [this](InGameMenuTab tab) { navigate(tab); }, [this]() { return footer(); },
-        [this](int member) { changeCharacter(member); });
+    _host = std::make_unique<InGameMenuHost>(_game.gameId(), _game.options().graphics, _presentation, [this](InGameMenuTab tab) { navigate(tab); }, [this]() { return footer(); }, [this](int place) { return changeCharacterFromFooter(place); });
     _host->init();
     loadEquipment();
     loadInventory();
@@ -132,7 +125,7 @@ void InGameMenu::leaveTab(InGameMenuTab next) {
         closeEquipment();
     }
     const InGameMenuTab left = activeTab();
-    if (left == next) {
+    if (left == pageOf(next)) {
         return;
     }
     if (left == InGameMenuTab::Inventory) {
@@ -153,11 +146,58 @@ int InGameMenu::inventoryCharacter() const {
     return _equipmentOpen ? _equip->browsedRosterIndex() : -1;
 }
 
+InGameMenuTab InGameMenu::activeTab() const {
+    return _host ? pageOf(_host->activeTab()) : InGameMenuTab::None;
+}
+
+// TSL's messages are shown within the journal's page.
+InGameMenuTab InGameMenu::pageOf(InGameMenuTab tab) const {
+    return _game.isTSL() && tab == InGameMenuTab::Messages ? InGameMenuTab::Journal : tab;
+}
+
 std::shared_ptr<Creature> InGameMenu::equipmentCharacter() const {
     if (!_equipmentOpen || !_equip->browsingRoster()) {
         return _game.party().getLeader();
     }
     return _equip->browsedCharacter();
+}
+
+bool InGameMenu::offers(InGameMenuTab tab) const {
+    return _host && _host->available(tab);
+}
+
+void InGameMenu::open(InGameMenuTab tab) {
+    switch (tab) {
+    case InGameMenuTab::Equipment:
+        openEquipment();
+        break;
+    case InGameMenuTab::Inventory:
+        openInventory();
+        break;
+    case InGameMenuTab::Character:
+        openCharacter();
+        break;
+    case InGameMenuTab::Abilities:
+        openAbilities();
+        break;
+    case InGameMenuTab::Party:
+        openPartySelection();
+        break;
+    case InGameMenuTab::Messages:
+        openMessages();
+        break;
+    case InGameMenuTab::Journal:
+        openJournal();
+        break;
+    case InGameMenuTab::Map:
+        openMap();
+        break;
+    case InGameMenuTab::Options:
+        openOptions();
+        break;
+    default:
+        break;
+    }
 }
 
 void InGameMenu::openEquipment() {
@@ -215,9 +255,14 @@ void InGameMenu::openMessages() {
     _game.requestTutorialWindow(kMessagesTutorial);
 }
 
+// TSL's journal is as its messages left it when they close.
 void InGameMenu::openJournal() {
+    const bool messagesClose = _game.isTSL() && _game.currentScreen() == Game::Screen::InGameMenu &&
+                               _host->activeTab() == InGameMenuTab::Messages;
     leaveTab(InGameMenuTab::Journal);
-    _journal->open();
+    if (!messagesClose) {
+        _journal->open();
+    }
     _host->changeTab(InGameMenuTab::Journal);
 }
 
@@ -245,37 +290,46 @@ void InGameMenu::render() {
 std::shared_ptr<Button> InGameMenu::getBtnChange2() { return _host->getBtnChange2(); }
 std::shared_ptr<Button> InGameMenu::getBtnChange3() { return _host->getBtnChange3(); }
 
-InGameMenuTab InGameMenu::activeTab() const { return _host ? _host->activeTab() : InGameMenuTab::None; }
-
-void InGameMenu::navigate(InGameMenuTab tab) {
-    switch (tab) {
-    case InGameMenuTab::Equipment: openEquipment(); break;
-    case InGameMenuTab::Inventory: openInventory(); break;
-    case InGameMenuTab::Character: openCharacter(); break;
-    case InGameMenuTab::Abilities: openAbilities(); break;
-    case InGameMenuTab::Party: openPartySelection(); break;
-    case InGameMenuTab::Messages: openMessages(); break;
-    case InGameMenuTab::Journal: openJournal(); break;
-    case InGameMenuTab::Map: openMap(); break;
-    case InGameMenuTab::Options: openOptions(); break;
-    default: break;
-    }
+// The page bar's keyboard is on the shown page's button as the menu comes up.
+void InGameMenu::hoverOnOpening(glm::ivec2 pointer) {
+    _host->selectTabButton(false);
+    _host->hoverOnOpening(pointer);
 }
 
-void InGameMenu::changeCharacter(int member) {
-    if (!_game.party().selectStandingMember(member)) {
+// The page shown already changes nothing, but TSL's journal button over the
+// messages the journal shows goes back to the journal, as the messages' own
+// button does. Another page the top bar moves to gives the bar's keyboard to
+// its button, with the sound of entering it, and runs the page-change script.
+void InGameMenu::navigate(InGameMenuTab tab) {
+    const auto previous = activeTab();
+    if (tab == previous) {
+        if (_host->activeTab() != tab) {
+            open(tab);
+            hoverOnOpening(_game.pointerPosition());
+        }
         return;
     }
-    switch (activeTab()) {
-    case InGameMenuTab::Equipment:
-    case InGameMenuTab::Inventory:
-    case InGameMenuTab::Character:
-    case InGameMenuTab::Abilities:
-        navigate(activeTab());
-        break;
-    default:
-        break;
+    open(tab);
+    if (activeTab() == previous) {
+        return;
     }
+    _host->selectTabButton(true);
+    // The page opened hovers what is under the pointer.
+    hoverOnOpening(_game.pointerPosition());
+    _game.onInGameMenuPageChanged();
+}
+
+// Party selection refuses the change. Control has passed when another member
+// leads, even one a leader's script handed it on to; the host then has the
+// page shown show its character again.
+bool InGameMenu::changeCharacterFromFooter(int place) {
+    if (_host->activeTab() == InGameMenuTab::Party) {
+        _game.showMessagePopup(_services.resource.strings.getText(kPartySelectionNoChangeStrRef));
+        return false;
+    }
+    const auto leader = _game.party().getLeader();
+    changeMenuCharacterByPortrait(place);
+    return _game.party().getLeader() != leader;
 }
 
 InGameMenuFooter InGameMenu::footer() const {
@@ -284,15 +338,15 @@ InGameMenuFooter InGameMenu::footer() const {
     view.newJournalEntries = _game.journal().hasNewEntries();
     for (int i = 0; i < 3; ++i) {
         auto member = _game.party().getMember(i);
-        if (member)
+        if (member && member->isRuntimeLive()) {
             view.members[i] = {true, member->portraitResRefForGoodEvil(), member->isLevelUpPending()};
-    }
-    auto leader = equipmentCharacter();
-    if (_equipmentOpen && _equip->browsingRoster()) {
-        view.members = {};
-        if (leader) {
-            view.members[0] = {true, leader->portraitResRefForGoodEvil(), leader->isLevelUpPending()};
         }
+    }
+    // While equipment browses the roster, the main portrait shows the browsed
+    // character; the party's change buttons stay.
+    auto leader = equipmentCharacter();
+    if (_equipmentOpen && _equip->browsingRoster() && leader) {
+        view.members[0] = {true, leader->portraitResRefForGoodEvil(), leader->isLevelUpPending()};
     }
     if (!leader) return view;
     view.subjectPresent = true;
@@ -322,8 +376,11 @@ InGameMenuFooter InGameMenu::footer() const {
         view.classes[i] = clazz == ClassType::Invalid ? std::string() : _services.game.classes.get(clazz)->name();
         view.levels[i] = level == 0 ? std::string() : std::to_string(level);
     }
-    int hp = leader->maxHitPoints();
-    view.vitalityPercent = hp > 0 ? std::clamp(100 * leader->currentHitPoints() / hp, 0, 100) : 0;
+    view.hitPoints = leader->currentHitPoints();
+    view.maxHitPoints = leader->maxHitPoints();
+    view.subjectPoisoned = leader->isPoisoned();
+    view.forcePoints = leader->currentForce();
+    view.maxForcePoints = leader->maxForcePoints();
     return view;
 }
 

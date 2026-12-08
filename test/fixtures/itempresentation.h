@@ -200,7 +200,8 @@ public:
     bool browsingRoster() const override { return equipment.canBrowseCharacters; }
     std::shared_ptr<Creature> browsedCharacter() const override { return nullptr; }
     int browsedRosterIndex() const override { return -1; }
-    void changeCharacter(int) override {}
+    bool changeCharacter(int) override { return false; }
+    bool stepCharacter(int) override { return false; }
     int begins {0}, ends {0}, nextRequests {0}, previousRequests {0};
     InventoryView readInventory(InventoryFilter) override { return inventory; }
     std::optional<int> useItem(uint64_t) override { return std::nullopt; }

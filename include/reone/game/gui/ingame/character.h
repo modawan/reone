@@ -50,6 +50,7 @@ public:
     void clearSelection() override;
 
     void refreshControls();
+    void refreshCharacter() override { refreshControls(); }
     /**
      * Shows the sheet as it opens: its 3D view shows the leader afresh,
      * facing the camera. Back from a level-up the sheet opened, the view

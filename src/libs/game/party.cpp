@@ -175,7 +175,7 @@ bool Party::handleKeyDown(const input::KeyEvent &event) {
     case input::KeyCode::Tab:
         // The change-character key sounds the accepted cue whether or not
         // the lead moved.
-        selectNextStandingMember();
+        changeToNextLivingMember(1, true);
         _game.services().game.guiSounds.play(_game.services().game.guiSounds.getActionAccepted());
         return true;
     }
@@ -1307,88 +1307,50 @@ void Party::setCombatMessage(const Creature &creature, int strref) {
     }
 }
 
-void Party::switchLeader(bool sound) {
-    if (_members.size() <= 1) {
-        return;
-    }
-
-    saveLeaderAttackTarget();
-
-    Member tmp(_members[0]);
-    _members.erase(_members.begin());
-    _members.push_back(tmp);
-
-    onLeaderChanged(tmp.creature, sound);
-    restNewLeaderDrive(tmp.creature);
-}
-
 void Party::restNewLeaderDrive(const std::shared_ptr<Creature> &previous) {
     if (getLeader() != previous) {
         _game.resetDriveAcceleration();
     }
 }
 
-bool Party::changeToNextLivingMember(bool sound) {
-    if (_members.empty()) {
-        return false;
-    }
-    const auto start = _members.front().creature;
-    auto isDown = [](const Creature &creature) { return creature.isDead() || creature.isTemporarilyDead(); };
-    // From a living leader the rotation only comes back round to it.
-    const bool startDown = isDown(*start);
-    int tries = 3;
-    bool reached = false;
-    while (!reached && tries > 0) {
-        switchLeader(false);
-        // An entry naming nothing cannot take the lead.
-        const auto &leader = _members.front().creature;
-        if (!leader || isDown(*leader)) {
-            --tries;
-            continue;
-        }
-        reached = startDown || leader == start;
-    }
-    if (!reached || _members.front().creature == start) {
-        return false;
-    }
-    if (sound) {
-        playLeaderSelectSound();
-    }
-    return true;
+// A member down, or an entry naming nothing, cannot take the lead.
+static bool canTakeLead(const std::shared_ptr<Creature> &creature) {
+    return creature && !creature->isDead() && !creature->isTemporarilyDead();
 }
 
-bool Party::selectNextStandingMember() {
-    auto isDown = [](const Creature &creature) { return creature.isDead() || creature.isTemporarilyDead(); };
-    for (size_t index = 1; index < _members.size(); ++index) {
-        const auto &creature = _members[index].creature;
-        if (!creature || isDown(*creature)) {
-            continue;
-        }
-        for (size_t turn = 0; turn < index; ++turn) {
-            switchLeader(false);
-        }
-        playLeaderSelectSound();
-        return true;
-    }
-    return false;
-}
-
-bool Party::selectStandingMember(int index) {
-    auto creature = getMember(index);
-    if (!creature || creature->isDead() || creature->isTemporarilyDead()) {
+bool Party::changeToNextLivingMember(int count, bool sound) {
+    const int size = static_cast<int>(_members.size());
+    if (size <= 1) {
         return false;
     }
-    setPartyLeaderByIndex(index);
-    return true;
-}
-
-bool Party::selectPreviousStandingMember() {
-    for (int index = static_cast<int>(_members.size()) - 1; index >= 1; --index) {
-        if (selectStandingMember(index)) {
-            return true;
+    const int standing = static_cast<int>(std::count_if(_members.begin(), _members.end(), [](const Member &member) {
+        return canTakeLead(member.creature);
+    }));
+    const bool leaderStanding = canTakeLead(_members.front().creature);
+    // Counting back is counting on past the other members standing but the
+    // last ones.
+    if (count < 0) {
+        count += standing - (leaderStanding ? 1 : 0) + 1;
+    }
+    if (count <= 0 || standing == 0) {
+        return false;
+    }
+    // Counting round the party comes back to the leader after the last.
+    int place = 0;
+    for (int step = 1, found = 0; found < count; ++step) {
+        place = step % size;
+        if (canTakeLead(_members[place].creature)) {
+            ++found;
         }
     }
-    return false;
+    return place != 0 && changeLeader(place, sound);
+}
+
+bool Party::changeToMember(int place, bool sound) {
+    if (place <= 0 || place >= static_cast<int>(_members.size()) || !canTakeLead(_members[place].creature)) {
+        return false;
+    }
+    return changeLeader(place, sound);
 }
 
 void Party::saveLeaderAttackTarget() {
@@ -1749,10 +1711,15 @@ void Party::setPartyLeaderByIndex(int index, bool sound) {
     onLeaderChanged(previous, sound);
 }
 
-void Party::changeLeader(int index, bool sound) {
+bool Party::changeLeader(int index, bool sound) {
+    const auto target {getMember(index)};
+    if (!target) {
+        return false;
+    }
     const auto previous {getLeader()};
     setPartyLeaderByIndex(index, sound);
     restNewLeaderDrive(previous);
+    return getLeader() == target;
 }
 
 void Party::setPlayer(const std::shared_ptr<Creature> &player) {

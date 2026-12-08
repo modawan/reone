@@ -85,8 +85,8 @@ void InGameMenuHost::onGUILoaded() {
         refreshK2Footer(currentFooter());
         // A small footer portrait hands control to its party member.
         if (_changeCharacter) {
-            _controls.BTN_CHANGE2->setOnClick([this]() { _changeCharacter(1); });
-            _controls.BTN_CHANGE3->setOnClick([this]() { _changeCharacter(2); });
+            _controls.BTN_CHANGE2->setOnClick([this]() { changeCharacter(1); });
+            _controls.BTN_CHANGE3->setOnClick([this]() { changeCharacter(2); });
         }
     }
 
@@ -127,19 +127,41 @@ void InGameMenuHost::onGUILoaded() {
     _controls.BTN_OPT->setOnClick([this]() {
         navigate(InGameMenuTab::Options);
     });
+    // The page buttons never take the keyboard as the pointer comes onto
+    // them; the shown page's holds it.
+    if (isTSL()) {
+        followKeyboard(*_gui, {"BTN_CHANGE2", "BTN_CHANGE3", "BTN_EQU", "BTN_INV", "BTN_CHAR", "BTN_MAP", "BTN_ABI",
+                               "BTN_JOU", "BTN_OPT", "BTN_MSG"});
+    } else {
+        followKeyboard(*_gui, {"BTN_EQU", "BTN_INV", "BTN_CHAR", "BTN_MAP", "BTN_ABI", "BTN_JOU", "BTN_OPT", "BTN_MSG"});
+    }
 
     updateTabButtons();
 }
 
 bool InGameMenuHost::handle(const input::Event &event) {
     auto tabGui = getActiveTabGUI();
-    if (tabGui && tabGui->handle(event))
+    const bool key = event.type == input::EventType::KeyDown || event.type == input::EventType::KeyUp;
+    if (key && !(tabGui && tabGui->coversInGameMenu())) {
+        const bool taken = tabGui && tabGui->handle(event);
+        // Return and Enter would click the bar's button for the page shown.
+        const bool enter = event.key.code == input::KeyCode::Return || event.key.code == input::KeyCode::KeypadEnter;
+        if (enter) {
+            return taken;
+        }
+        return _gui->handle(event) || taken;
+    }
+    if (tabGui && tabGui->handle(event)) {
         return true;
+    }
+    return _gui->handle(event);
+}
 
-    if (_gui->handle(event))
-        return true;
-
-    return false;
+void InGameMenuHost::hoverOnOpening(glm::ivec2 pointer) {
+    PresentationGUI::hoverOnOpening(pointer);
+    if (auto tabGui = getActiveTabGUI()) {
+        tabGui->hoverOnOpening(pointer);
+    }
 }
 
 void InGameMenuHost::update(float dt) {
@@ -249,8 +271,12 @@ void InGameMenuHost::refreshK2Footer(const InGameMenuFooter &footer) {
     hide(_controls.LBL_DISABLE1);
     hide(_controls.LBL_DISABLE2);
     hide(_controls.LBL_DISABLE3);
-    hide(_controls.PB_FORCE1);
 
+    // A portrait button shows for each member after the leader, on every tab.
+    std::array<std::shared_ptr<Button>, 2> changeButtons {_controls.BTN_CHANGE2, _controls.BTN_CHANGE3};
+    for (int i = 0; i < 2; ++i) {
+        changeButtons[i]->setVisible(footer.members[i + 1].present);
+    }
     std::array<std::shared_ptr<Label>, 3> backLabels {
         _controls.LBL_BACK1,
         _controls.LBL_BACK2,
@@ -264,17 +290,8 @@ void InGameMenuHost::refreshK2Footer(const InGameMenuFooter &footer) {
         _controls.LBL_LEVELUP2,
         _controls.LBL_LEVELUP3};
 
-    // A small portrait's button takes clicks only while it shows a member.
-    std::array<std::shared_ptr<Button>, 3> changeButtons {
-        nullptr,
-        _controls.BTN_CHANGE2,
-        _controls.BTN_CHANGE3};
-
     for (int i = 0; i < 3; ++i) {
         const auto &member = footer.members[i];
-        if (changeButtons[i]) {
-            changeButtons[i]->setVisible(member.present);
-        }
         if (!member.present) {
             hide(backLabels[i]);
             hide(portraitLabels[i]);
@@ -297,6 +314,7 @@ void InGameMenuHost::refreshK2Footer(const InGameMenuFooter &footer) {
         hide(_controls.LBL_TOP_CLASS2);
         hide(_controls.LBL_TOP_CLASS2LEVEL);
         hide(_controls.PB_VIT1);
+        hide(_controls.PB_FORCE1);
         return;
     }
 
@@ -313,17 +331,39 @@ void InGameMenuHost::refreshK2Footer(const InGameMenuFooter &footer) {
     _controls.LBL_TOP_CLASS2LEVEL->setTextMessage(footer.levels[1]);
 
     _controls.PB_VIT1->setVisible(true);
-    _controls.PB_VIT1->setMaxValue(100);
-    _controls.PB_VIT1->setCurValue(footer.vitalityPercent);
+    _controls.PB_VIT1->setMaxValue(footer.maxHitPoints);
+    _controls.PB_VIT1->setCurValue(footer.hitPoints);
+    showVitalityPoisoned(*_controls.PB_VIT1, footer.subjectPoisoned);
+
+    _controls.PB_FORCE1->setVisible(true);
+    showForcePoints(*_controls.PB_FORCE1, footer.forcePoints, footer.maxForcePoints);
 
     _controls.LBL_DEBILATATED1->setVisible(footer.subjectDebilitated);
+}
+
+std::vector<std::pair<InGameMenuTab, std::shared_ptr<Button>>> InGameMenuHost::tabButtons() const {
+    return {{InGameMenuTab::Equipment, _controls.BTN_EQU}, {InGameMenuTab::Inventory, _controls.BTN_INV}, {InGameMenuTab::Character, _controls.BTN_CHAR}, {InGameMenuTab::Abilities, _controls.BTN_ABI}, {isTSL() ? InGameMenuTab::Party : InGameMenuTab::Messages, _controls.BTN_MSG}, {InGameMenuTab::Journal, _controls.BTN_JOU}, {InGameMenuTab::Map, _controls.BTN_MAP}, {InGameMenuTab::Options, _controls.BTN_OPT}};
+}
+
+void InGameMenuHost::selectTabButton(bool sound) {
+    for (const auto &[tab, button] : tabButtons()) {
+        if (tab != _tab || !button) {
+            continue;
+        }
+        const auto holder = _gui->activeControl();
+        const bool moved = !holder || &holder->get() != button.get();
+        _gui->selectActiveControl(*button);
+        if (sound && moved) {
+            playEnterSound();
+        }
+        return;
+    }
 }
 
 void InGameMenuHost::updateTabButtons() {
     if (!_gui)
         return;
-    for (const auto &[tab, button] : std::vector<std::pair<InGameMenuTab, std::shared_ptr<Button>>> {
-             {InGameMenuTab::Equipment, _controls.BTN_EQU}, {InGameMenuTab::Inventory, _controls.BTN_INV}, {InGameMenuTab::Character, _controls.BTN_CHAR}, {InGameMenuTab::Abilities, _controls.BTN_ABI}, {isTSL() ? InGameMenuTab::Party : InGameMenuTab::Messages, _controls.BTN_MSG}, {InGameMenuTab::Journal, _controls.BTN_JOU}, {InGameMenuTab::Map, _controls.BTN_MAP}, {InGameMenuTab::Options, _controls.BTN_OPT}}) {
+    for (const auto &[tab, button] : tabButtons()) {
         if (button)
             button->setDisabled(!available(tab));
     }
@@ -348,6 +388,17 @@ std::shared_ptr<Button> InGameMenuHost::getBtnChange3() {
 bool InGameMenuHost::available(InGameMenuTab tab) const {
     auto entry = _screens.find(tab);
     return entry != _screens.end() && entry->second.enabled && entry->second.screen;
+}
+
+// A page shows its character again only when control passed: an open item
+// list stays open after a click that changes no one.
+void InGameMenuHost::changeCharacter(int place) {
+    if (!_changeCharacter(place)) {
+        return;
+    }
+    if (auto page = getActiveTabGUI()) {
+        page->refreshCharacter();
+    }
 }
 
 PresentationGUI *InGameMenuHost::getActiveTabGUI() const {

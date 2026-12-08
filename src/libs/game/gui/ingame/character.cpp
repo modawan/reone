@@ -174,14 +174,14 @@ void CharacterMenu::onGUILoaded() {
         // leader, right to the next.
         if (auto left = findControl<Button>("BTN_CHARLEFT")) {
             left->setOnClick([this]() {
-                if (_game.party().selectPreviousStandingMember()) {
+                if (stepMenuCharacter(-1)) {
                     refreshControls();
                 }
             });
         }
         if (auto right = findControl<Button>("BTN_CHARRIGHT")) {
             right->setOnClick([this]() {
-                if (_game.party().selectNextStandingMember()) {
+                if (stepMenuCharacter(1)) {
                     refreshControls();
                 }
             });
@@ -194,6 +194,14 @@ void CharacterMenu::onGUILoaded() {
 }
 
 bool CharacterMenu::handle(const input::Event &event) {
+    // KotOR's sheet takes the party key: control goes to the next member
+    // standing, whom the sheet then shows. TSL's takes none.
+    if (!_scriptSelectOpen && !_game.isTSL() && isPartyKey(event)) {
+        if (changeMenuCharacterOnPartyKey()) {
+            refreshControls();
+        }
+        return true;
+    }
     if (!_scriptSelectOpen) {
         const bool press = event.type == input::EventType::MouseButtonDown;
         if ((press || event.type == input::EventType::MouseButtonUp) &&
@@ -526,7 +534,7 @@ std::string CharacterMenu::describeClass(ClassType clazz) const {
 }
 
 void CharacterMenu::changeCharacter(int member) {
-    if (_game.party().selectStandingMember(member)) {
+    if (changeMenuCharacterByPortrait(member)) {
         refreshControls();
     }
 }

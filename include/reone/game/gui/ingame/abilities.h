@@ -58,6 +58,9 @@ public:
 
     /** Show the party leader, in the view last chosen. */
     void refreshControls();
+    void refreshCharacter() override { refreshControls(); }
+    /** The party key gives control to the next member standing, whom the screen then shows. */
+    bool handle(const input::Event &event) override;
 
 private:
     using View = AbilitiesView;

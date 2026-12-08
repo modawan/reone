@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,6 +37,7 @@ namespace gui {
 
 class Control;
 class ListBox;
+class ProgressBar;
 
 } // namespace gui
 
@@ -89,10 +91,20 @@ public:
     /** The screen comes up with the pointer at \p pointer: its GUI hovers what is under it, as IGUI::hoverOnOpening does. */
     virtual void hoverOnOpening(glm::ivec2 pointer);
 
+    /**
+     * An in-game menu page shows its character again after the menu's footer
+     * portraits were clicked to change it; a page with no character does
+     * nothing.
+     */
+    virtual void refreshCharacter() {}
+
     /** Where the named control is drawn on screen; none when the layout lacks it. */
     std::optional<gui::Control::Extent> screenExtentOf(const std::string &tag) const;
 
-    /** Whether the screen now covers the whole in-game menu, whose navigation is then not drawn. */
+    /**
+     * Whether a modal panel of the screen now covers the whole in-game menu,
+     * whose navigation is then neither drawn nor given the keys.
+     */
     virtual bool coversInGameMenu() const { return false; }
 
 protected:
@@ -202,6 +214,34 @@ protected:
     void playEnterSound();
     /** Plays the sound of a click. */
     void playClickSound();
+    /**
+     * A party member's vitality bar is green while the member is poisoned,
+     * red otherwise: KotOR's by its fill image, TSL's by its fill colour.
+     */
+    void showVitalityPoisoned(gui::ProgressBar &bar, bool poisoned) const;
+    /** A party member's Force bar; one without Force points shows an empty bar out of one. */
+    static void showForcePoints(gui::ProgressBar &bar, int forcePoints, int maxForcePoints);
+    /**
+     * Changes character by a portrait button, an arrow or the party key on an
+     * in-game menu: \p change gives control by \p target, a party place or a
+     * count of members, without the new leader's select sound, and the entry
+     * sound plays when control moved.
+     * @return whether control moved
+     */
+    bool changeCharacterByPortrait(int target, const std::function<bool(int)> &change);
+    /**
+     * Whether \p event presses the party key, Tab, which changes character on
+     * the in-game menus: once a press, as in the world, not again while held.
+     */
+    static bool isPartyKey(const input::Event &event);
+    /**
+     * The party key on an in-game menu: the entry sound plays whether or not
+     * control passes, and \p change gives control to the member standing
+     * the count it is given after the leader, without the new leader's
+     * select sound.
+     * @return whether control moved
+     */
+    bool changeCharacterOnPartyKey(const std::function<bool(int)> &change);
 
     void onClick(const std::string &control) override;
     void onSelectionChanged(const std::string &control, bool selected) override;

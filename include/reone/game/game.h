@@ -748,7 +748,15 @@ public:
 
     // END Turret minigame
 
+    /**
+     * Opens the in-game menu at \p tab; a page the menu does not offer leaves
+     * the screen as it is. When the menu opens over the game, k_sup_guiopen
+     * runs, the page shows and k_pend_screenchg runs; moving between pages
+     * runs neither.
+     */
     void openInGameMenu(InGameMenuTab tab);
+    /** The in-game menu has come up on a page, or moved to another: k_pend_screenchg runs. */
+    void onInGameMenuPageChanged();
     /** The roster index whose inventory the menu shows, or -1 when it is closed. */
     int inventoryMenuCharacter() const;
     /** The SUBSCREEN_ID_* of the open in-game menu tab; 0 when the menu is closed. */
@@ -2967,6 +2975,8 @@ private:
     bool openLevelUpScreen(bool forced);
     /** Return to \p underneath; a conversation that ended under the closing screen, or went with the session, is gone. */
     void returnToScreen(Screen underneath);
+    /** Opens the in-game menu at \p tab, a page it offers, without its opening script. */
+    void openInGameMenuPage(InGameMenuTab tab);
 
     /**
      * TSL: the main menu's character as the game in progress leaves it. The

@@ -21,6 +21,7 @@
 #include "reone/game/gui/sounds.h"
 #include "reone/gui/control.h"
 #include "reone/gui/control/listbox.h"
+#include "reone/gui/control/progressbar.h"
 #include "reone/gui/guis.h"
 #include "reone/resource/exception/notfound.h"
 #include "reone/resource/provider/textures.h"
@@ -415,6 +416,22 @@ void PresentationGUI::fillK2SectionStrip(const std::shared_ptr<Control> &topBar,
     gui.addControlToFront(std::move(fill), IGUI::ControlCoordinates::Authored);
 }
 
+void PresentationGUI::showVitalityPoisoned(ProgressBar &bar, bool poisoned) const {
+    static constexpr char kPoisonedFill[] = "greenfill";
+    static constexpr char kVitalityFill[] = "redfill";
+    if (isTSL()) {
+        bar.setProgressColor(poisoned ? kColorGreen : kColorRed);
+    } else {
+        bar.setProgressFill(poisoned ? kPoisonedFill : kVitalityFill);
+    }
+}
+
+void PresentationGUI::showForcePoints(ProgressBar &bar, int forcePoints, int maxForcePoints) {
+    const bool force {maxForcePoints != 0};
+    bar.setMaxValue(force ? maxForcePoints : 1);
+    bar.setCurValue(force ? forcePoints : 0);
+}
+
 void PresentationGUI::updateK2FilterButton(const std::shared_ptr<Control> &button, bool selected, const glm::vec3 &otherColor) {
     if (!button) {
         return;
@@ -461,6 +478,23 @@ void PresentationGUI::playEnterSound() {
 
 void PresentationGUI::playClickSound() {
     _audioSource = _presentation.sounds.play(_presentation.sounds.getOnClick());
+}
+
+bool PresentationGUI::changeCharacterByPortrait(int target, const std::function<bool(int)> &change) {
+    if (!change(target)) {
+        return false;
+    }
+    playEnterSound();
+    return true;
+}
+
+bool PresentationGUI::isPartyKey(const input::Event &event) {
+    return event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Tab && !event.key.repeat;
+}
+
+bool PresentationGUI::changeCharacterOnPartyKey(const std::function<bool(int)> &change) {
+    playEnterSound();
+    return change(1);
 }
 
 void PresentationGUI::onSelectionChanged(const std::string &control, bool selected) {

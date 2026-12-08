@@ -140,8 +140,19 @@ public:
     virtual void noteItemViewed(uint64_t handle) = 0;
     /** The items the player has looked at since the inventory opened are no longer new. */
     virtual void markViewedItemsSeen() = 0;
-    /** Gives control to the party member at the index; one who is down cannot take it. */
-    virtual void changeCharacter(int member) = 0;
+    /**
+     * Gives control to the party member at party place \p place, without the
+     * new leader's select sound; one who is down cannot take it.
+     * @return whether it now leads
+     */
+    virtual bool changeCharacter(int place) = 0;
+    /**
+     * Gives control to the \p count-th member standing after the leader,
+     * counted round the party, without the new leader's select sound; a
+     * negative count counts back.
+     * @return whether that member now leads
+     */
+    virtual bool stepCharacter(int count) = 0;
     /** The filter the inventory shows, kept from one session to the next. */
     virtual InventoryFilter filter() const = 0;
     virtual void setFilter(InventoryFilter filter) = 0;
@@ -170,10 +181,18 @@ public:
      */
     virtual int browsedRosterIndex() const = 0;
     /**
-     * Gives control to the party member at the index, or to the next member
-     * standing when negative.
+     * Gives control to the party member at party place \p place, without the
+     * new leader's select sound; one who is down cannot take it.
+     * @return whether it now leads
      */
-    virtual void changeCharacter(int member) = 0;
+    virtual bool changeCharacter(int place) = 0;
+    /**
+     * Gives control to the \p count-th member standing after the leader,
+     * counted round the party, without the new leader's select sound; a
+     * negative count counts back.
+     * @return whether that member now leads
+     */
+    virtual bool stepCharacter(int count) = 0;
     /**
      * What the screen shows with no slot open: the character, the equipped
      * items' icons and the hands' damage and attack, with no item list.

@@ -199,22 +199,25 @@ public:
     void retireRuntimeSession();
 
     void clear();
-    /** The next member takes the lead; the one leading goes to the back. A new leader's drive starts at rest. */
-    void switchLeader(bool sound = true);
     /**
-     * Rotate the lead, up to three times, to the next member neither dead nor
-     * downed. True when the lead moved; the select sound then plays once.
+     * The count-th member after the leader neither dead nor downed, counted
+     * round the party, takes the lead, as changing character does: the
+     * change-character key and Tab (\p count 1), the in-game menus' arrows,
+     * and the leader's death. A negative count counts back as many members
+     * standing: KotOR's left portrait arrow (-1). The lead goes straight to
+     * that member, the party's order kept, in one leader change.
+     * @param sound whether the select sound plays when another member leads
+     * @return whether that member, not the one leading before, now leads
      */
-    bool changeToNextLivingMember(bool sound);
+    bool changeToNextLivingMember(int count, bool sound);
     /**
-     * Hands control to the next member standing, as the change-character key
-     * does; with no one else standing, control stays where it is.
+     * The member at party place \p place (1 or 2: the ones the HUD's and the
+     * in-game menus' portrait buttons show) takes the lead (changeLeader)
+     * when it can: it is there, neither dead nor downed.
+     * @param sound whether the select sound plays when it takes the lead
+     * @return whether it now leads
      */
-    bool selectNextStandingMember();
-    /** Hands control to the member at index; one who is absent or down cannot take it. */
-    bool selectStandingMember(int index);
-    /** Hands control to the member standing who comes before the leader, the last in the party's order. */
-    bool selectPreviousStandingMember();
+    bool changeToMember(int place, bool sound);
 
     bool isEmpty() const;
     bool isSoloMode() const { return _persistedState.soloMode; }
@@ -329,12 +332,15 @@ public:
      */
     void setPartyLeaderByIndex(int index, bool sound = true);
     /**
-     * The member at \p index takes the lead, as setPartyLeaderByIndex hands
-     * it, and a new leader's drive starts at rest.
+     * The player hands the lead to the member at \p index in one leader
+     * change, as changing character does: the members ahead of it move to
+     * the back in their order, and a new leader's drive starts at rest.
      *
      * @param sound whether the new leader makes its select sound
+     * @return whether it now leads: never for an index outside the party or
+     *         an entry naming nothing; a leader's script may hand the lead on
      */
-    void changeLeader(int index, bool sound = true);
+    bool changeLeader(int index, bool sound = true);
     void setPlayer(const std::shared_ptr<Creature> &player);
     void setActualPlayer(const std::shared_ptr<Creature> &player) { _actualPlayer = player; }
     /** Leaving solo mode ends the party's stealth. */
