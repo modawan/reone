@@ -497,7 +497,7 @@ std::shared_ptr<Object> DialogGUI::resolveEntryListener() const {
     if (listener.empty()) {
         return nullptr;
     }
-    return resolveParticipantObject(listener, ParticipantSite::Speaker);
+    return resolveParticipantObject(listener, ParticipantSite::Listener);
 }
 
 // The first entry's listener defaults to whoever started the conversation, or

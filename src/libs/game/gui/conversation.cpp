@@ -214,6 +214,14 @@ std::shared_ptr<Object> Conversation::resolveParticipantObject(const std::string
             return _game.party().player();
         }
         break;
+    case ParticipantSite::Listener:
+        if (boost::iequals(participant, kParticipantOwner)) {
+            return owner();
+        }
+        if (boost::iequals(participant, kParticipantPlayer)) {
+            return _game.party().player();
+        }
+        break;
     case ParticipantSite::Animation:
         if (participant == kParticipantOwner) {
             return owner();
@@ -299,7 +307,7 @@ void Conversation::unequipEntryParticipants() {
     }
     unequipNodeParticipant(currentEntrySpeaker());
     if (!_currentEntry->listener.empty()) {
-        unequipNodeParticipant(resolveParticipantObject(_currentEntry->listener, ParticipantSite::Speaker));
+        unequipNodeParticipant(resolveParticipantObject(_currentEntry->listener, ParticipantSite::Listener));
     }
     unequipNodeParticipant(_game.party().player());
     unequipNodeAnimationParticipants(*_currentEntry);
@@ -311,7 +319,7 @@ void Conversation::unequipReplyParticipants() {
     }
     for (const auto *reply : _replies) {
         if (!reply->listener.empty()) {
-            unequipNodeParticipant(resolveParticipantObject(reply->listener, ParticipantSite::Speaker));
+            unequipNodeParticipant(resolveParticipantObject(reply->listener, ParticipantSite::Listener));
         }
         unequipNodeAnimationParticipants(*reply);
     }
@@ -785,7 +793,9 @@ void Conversation::loadEntry(int index, bool start) {
 
     // The entry is shown before its scripts run: its message, its line in the
     // dialogue list, its voice, its camera shot and its participants. Its
-    // journal entry and plot experience follow.
+    // journal entry and plot experience follow. The pointer hides while it
+    // plays.
+    _game.setConversationHidesPointer(true);
     setMessage(entryText);
     logEntryLine(entryText);
     unequipEntryParticipants();
@@ -1511,13 +1521,17 @@ void Conversation::endCurrentEntry() {
     _endEntryTimer.reset(0);
 
     // The entry's replies arrive as it ends: their conditions are tested and
-    // they are listed now, and the letterbox fade clears.
+    // they are listed now, and the letterbox fade clears. Replies listed to
+    // choose from show the pointer again.
     loadReplies();
     if (!isCurrent(generation)) {
         return;
     }
     if (!_replies.empty()) {
         _game.coolDownConversationClicks();
+    }
+    if (!_autoPickFirstReply && !_replies.empty()) {
+        _game.setConversationHidesPointer(false);
     }
     resetEntryFade();
 

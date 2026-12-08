@@ -551,7 +551,11 @@ public:
     void setLeaderAnswersInDialog(bool leader) { _leaderAnswersInDialog = leader; }
     /** The party leader, rather than the player character, answers in conversations. */
     bool leaderAnswersInDialog() const { return _leaderAnswersInDialog; }
-    /** For a moment after a conversation's line or its replies come up, the left button and Return do nothing. */
+    /**
+     * For a moment after a conversation's line or its replies come up, the
+     * left button does nothing; Return still skips a line or chooses a reply
+     * at once.
+     */
     void coolDownConversationClicks();
     /**
      * Whether a conversation is under way: from the moment one is asked for,
@@ -560,12 +564,19 @@ public:
      * starts.
      */
     bool isDialogUnderWay() const { return _dialogUnderWay; }
+    /** Once no conversation is under way, a pointer its lines hid shows again. */
     void setDialogUnderWay(bool underWay) {
         _dialogUnderWay = underWay;
         if (!underWay) {
+            _conversationHidesPointer = false;
             _conversationIgnoresStartRange = false;
         }
     }
+    /**
+     * A conversation's line hides the pointer while it plays; replies listed
+     * to choose from show it again.
+     */
+    void setConversationHidesPointer(bool hides) { _conversationHidesPointer = hides; }
 
     /**
      * Show a message box dismissed with OK, with the icon \p iconResRef names
@@ -2242,7 +2253,7 @@ private:
     bool _soloModeQueryOpen {false};
     bool _freeLook {false};
     bool _playerInputBlocked {false};
-    /** When the left button and Return last started cooling down. */
+    /** When the left button last started cooling down. */
     std::optional<uint32_t> _clickCooldownStart;
     /** See isLeftButtonHeld. */
     bool _leftButtonHeld {false};
@@ -2370,6 +2381,8 @@ private:
     bool _leaderAnswersInDialog {false};
     /** See isDialogUnderWay. */
     bool _dialogUnderWay {false};
+    /** See setConversationHidesPointer. */
+    bool _conversationHidesPointer {false};
     /** The EnvAudio last rendered: an environment is loaded only when it changes. */
     std::optional<int> _envAudio;
     /** The room last rendered, so a room's sound is looked up only when the room changes. */
@@ -3094,7 +3107,7 @@ private:
     bool handleGamepadButtonUp(const input::GamepadButtonEvent &event);
     bool handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event);
     bool handleKeyDown(const input::KeyEvent &event);
-    /** Whether the event is a left button or Return press or release dropped while cooling down. */
+    /** Whether the event is a left button press or release dropped while cooling down. */
     bool isCoolingDown(const input::Event &event);
     bool handleMouseMotion(const input::MouseMotionEvent &event);
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);

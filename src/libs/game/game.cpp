@@ -1284,11 +1284,8 @@ bool Game::isCoolingDown(const input::Event &event) {
         _clickCooldownStart.reset();
         return false;
     }
-    const bool leftButton = (event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseButtonUp) &&
-                            event.button.button == input::MouseButton::Left;
-    const bool returnKey = (event.type == input::EventType::KeyDown || event.type == input::EventType::KeyUp) &&
-                           event.key.code == input::KeyCode::Return;
-    return leftButton || returnKey;
+    return (event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseButtonUp) &&
+           event.button.button == input::MouseButton::Left;
 }
 
 // The mouse buttons act as the player has them. The pointer is on the
@@ -2882,6 +2879,8 @@ void Game::retireRuntimeSession() {
         _conversation->cleanupForModuleTransition();
         _conversation = nullptr;
     }
+    // A conversation cut off here gives back the pointer its lines hid.
+    _conversationHidesPointer = false;
 
     _services.audio.mixer.stopAll();
     _music.reset();
@@ -5716,13 +5715,17 @@ void Game::renderGUI() {
         _services.gui.guis.tooltip().render();
     }
     // The credits cover everything, the fade included, and hide the pointer.
-    // The pointer also hides while the mouse turns the camera.
+    // The pointer also hides while the mouse turns the camera, and while a
+    // conversation's line hides it with the conversation on top and no
+    // message box over it.
     if (_credits) {
         _credits->render();
     } else {
         // The loading screen has nothing to point at, and the pointer's
         // position waits with the rest of the input until the load ends.
-        _pointer->render(_options.graphics, relativeMouseMode() || _screen == Screen::Loading);
+        _pointer->render(_options.graphics,
+                         relativeMouseMode() || _screen == Screen::Loading ||
+                             (_conversationHidesPointer && _screen == Screen::Conversation && !topShownPopup()));
     }
     renderDeveloperOverlay();
 }
