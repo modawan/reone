@@ -151,7 +151,6 @@ void JournalMenu::loadQuestItemsPanel() {
 
     // The rows are item entries, as in the inventory.
     auto &list = *controls.LB_ITEMS;
-    list.setRenderItemIconsForButtonProto(true);
     useItemEntryLayout(list);
     useK1ListEntryColors(list.protoItem());
     list.setSelectionMode(ListBox::SelectionMode::OnClick);
