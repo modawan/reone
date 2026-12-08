@@ -102,7 +102,9 @@ static bool isEquipmentSlotLocked(const Creature &creature, int slot) {
     }
     return (locked & equipmentSlotMask(slot)) != 0;
 }
-static bool isInventoryListedEquipmentSlot(int slot) {
+
+// The inventory lists what is worn in these slots, and in TSL in the other weapon set's.
+static bool isInventoryListedEquipmentSlot(int slot, bool tsl) {
     switch (slot) {
     case InventorySlots::head:
     case InventorySlots::body:
@@ -114,100 +116,33 @@ static bool isInventoryListedEquipmentSlot(int slot) {
     case InventorySlots::implant:
     case InventorySlots::belt:
         return true;
+    case InventorySlots::rightWeapon2:
+    case InventorySlots::leftWeapon2:
+        return tsl;
     default:
         return false;
     }
 }
 
-static bool isDatapad(const Item &item) {
-    return item.itemType() == 24 || item.itemClass() == "i_datapad";
+// The base items TSL counts as useable.
+static constexpr int kFirstUseableBaseItem = 53;
+static constexpr int kLastUseableBaseItem = 56;
+
+// A weapon a droid wears on an arm.
+static bool isDroidArmWeapon(const Item &item) {
+    return (item.isEquippable(InventorySlots::leftArm) || item.isEquippable(InventorySlots::rightArm)) &&
+           item.droidOrHuman() == Item::DroidOrHuman::DroidOnly;
 }
 
-static bool isWeapon(const Item &item) {
-    if (item.weaponType() != WeaponType::None) {
-        return true;
-    }
-    switch (item.itemType()) {
-    case 0:
-    case 1:
-    case 2:
-    case 3:
-    case 4:
-    case 5:
-    case 39:
-    case 40:
-    case 41:
-        return true;
-    default:
-        break;
-    }
-    switch (item.storePanelSort()) {
-    case 20:
-    case 25:
-    case 30:
-    case 35:
-    case 40:
-    case 45:
-        return true;
-    default:
-        break;
-    }
-    return false;
+static bool isUseableBaseItem(const Item &item) {
+    return item.baseItemType() >= kFirstUseableBaseItem && item.baseItemType() <= kLastUseableBaseItem;
 }
 
-static bool isArmor(const Item &item) {
-    return item.isEquippable() && !isWeapon(item);
-}
-
-static bool isUseable(const Item &item) {
-    if (item.activateSpell()) {
-        return true;
-    }
-    switch (item.storePanelSort()) {
-    case 1:
-    case 50:
-        return true;
-    case 80:
-        return !isDatapad(item);
-    default:
-        return false;
-    }
-}
-
-static bool isUtility(const Item &item) {
-    if (item.plotFlag() || isWeapon(item) || isArmor(item) || isUseable(item)) {
-        return false;
-    }
-    if (isDatapad(item)) {
-        return true;
-    }
-    switch (item.storePanelSort()) {
-    case 2:
-    case 85:
-    case 90:
-    case 95:
-        return true;
-    default:
-        break;
-    }
-    switch (item.itemType()) {
-    case 27:
-    case 28:
-    case 29:
-    case 30:
-    case 42:
-    case 43:
-    case 46:
-    case 50:
-    case 51:
-        return true;
-    default:
-        break;
-    }
-    return false;
-}
-
-static bool itemMatchesFilter(const Item &item, InventoryFilter filter) {
+// KotOR's filters: new, plot, equippable, neither plot nor equippable, and
+// what the inventory's subject can use. TSL's: datapads; weapons, a droid's
+// arm weapons among them; the rest of what is worn; its useable base items;
+// plot; and what is neither worn, a datapad nor useable.
+static bool itemMatchesFilter(const Item &item, const std::shared_ptr<Creature> &subject, InventoryFilter filter, bool tsl) {
     switch (filter) {
     case InventoryFilter::All:
         return true;
@@ -218,21 +153,21 @@ static bool itemMatchesFilter(const Item &item, InventoryFilter filter) {
     case InventoryFilter::Equippable:
         return item.isEquippable();
     case InventoryFilter::Utility:
-        return isUtility(item);
+        return !item.plotFlag() && !item.isEquippable();
     case InventoryFilter::Useable:
-        return isUseable(item);
+        if (tsl) {
+            return isUseableBaseItem(item);
+        }
+        return subject && isLeaderUsableItem(*subject, item);
     case InventoryFilter::Datapad:
-        return isDatapad(item);
+        return item.itemType() == Item::kDatapadItemType;
     case InventoryFilter::Weapon:
-        return isWeapon(item);
+        return item.isEquippable(InventorySlots::rightWeapon) || item.isEquippable(InventorySlots::leftWeapon) ||
+               isDroidArmWeapon(item);
     case InventoryFilter::Armor:
-        return isArmor(item);
+        return item.isWornOnBody() && !isDroidArmWeapon(item);
     case InventoryFilter::Misc:
-        return !item.plotFlag() &&
-               !isDatapad(item) &&
-               !isWeapon(item) &&
-               !isArmor(item) &&
-               !isUseable(item);
+        return !item.isEquippable() && item.itemType() != Item::kDatapadItemType && !isUseableBaseItem(item);
     default:
         return true;
     }
@@ -332,6 +267,7 @@ public:
         auto subject = _subject.resolve();
         if (!owner)
             return view;
+        const bool tsl = _game.isTSL();
         std::vector<std::shared_ptr<Item>> listed;
         // The inventory's subject is the leader, who uses its items.
         auto describeForUse = [&](const std::shared_ptr<Item> &item, bool equipped) {
@@ -344,14 +280,16 @@ public:
         if (subject) {
             view.itemUseCoolingDown = subject->isItemUseCoolingDown();
             for (const auto &[slot, item] : subject->equipment()) {
-                if (isInventoryListedEquipmentSlot(slot) && listable(item) && itemMatchesFilter(*item, filter)) {
+                if (isInventoryListedEquipmentSlot(slot, tsl) && listable(item) &&
+                    itemMatchesFilter(*item, subject, filter, tsl)) {
                     view.items.push_back(describeForUse(item, true));
                     listed.push_back(item);
                 }
             }
         }
         for (const auto &item : owner->items()) {
-            if (listable(item) && std::find(listed.begin(), listed.end(), item) == listed.end() && itemMatchesFilter(*item, filter)) {
+            if (listable(item) && std::find(listed.begin(), listed.end(), item) == listed.end() &&
+                itemMatchesFilter(*item, subject, filter, tsl)) {
                 view.items.push_back(describeForUse(item, false));
             }
         }
