@@ -87,6 +87,19 @@ Journal::Quest *Journal::findQuest(const std::string &plotId) {
     return nullptr;
 }
 
+int Journal::questXP(const std::string &plotId) {
+    if (plotId.empty()) {
+        return 0;
+    }
+    ensureLoaded();
+    for (const auto &category : _jrl.categories) {
+        if (category.tag == plotId) {
+            return static_cast<int>(category.xp);
+        }
+    }
+    return 0;
+}
+
 const JRL::Category *Journal::findCategory(const std::string &plotId) {
     ensureLoaded();
     for (const auto &category : _jrl.categories) {

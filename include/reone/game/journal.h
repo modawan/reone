@@ -146,6 +146,11 @@ public:
     int plotXP(const std::string &label) const;
     /** The experience the plot at \p plotIndex awards; 0 for a plot outside the table. */
     int plotXP(int plotIndex) const;
+    /**
+     * The experience the global journal's category tagged \p plotId, matched
+     * case for case, is worth; 0 for a tag it does not name.
+     */
+    int questXP(const std::string &plotId);
 
 private:
     struct Plot {

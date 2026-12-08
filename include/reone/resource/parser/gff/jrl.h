@@ -41,6 +41,8 @@ struct JRL {
         uint32_t priority {0};
         int planetId {-1};
         int plotIndex {-1};
+        /** The experience the quest is worth, which scripts can ask for. */
+        uint32_t xp {0};
         std::string comment;
         std::vector<Entry> entries;
     };

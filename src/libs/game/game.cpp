@@ -1122,7 +1122,12 @@ void Game::initJournalNotifications() {
         // The journal row comes with the notice of a new or completed quest.
         submitStatusSummary(StatusSummaryCategory::Journal);
         _statusSummary.submitQuestSound(change.end);
-        awardPlotXPByIndex(change.plotIndex, change.xpPercentage);
+        // A quest's experience is rounded to the nearest point and kept within
+        // int range; anything below one point, NaN included, gives nothing.
+        const float xp = _journal.plotXP(change.plotIndex) * change.xpPercentage + 0.5f;
+        if (xp >= 1.0f) {
+            _party.awardXP(experienceInRange(xp), XPSource::Plot);
+        }
         // Messages' feedback names the quest.
         _messageLog.add(MessageLog::kFeedbackMessageType, MessageLog::Style::Normal,
                         _services.resource.strings.getText(kQuestEntryAddedStrRef) + " " + change.name);
@@ -11050,6 +11055,21 @@ void Game::finishStatusSummaryCycle() {
     }
 }
 
+/** The largest percentage a plot's experience is taken at, which keeps the product in range. */
+static constexpr int64_t kMaxPlotXPPercentage = 1'000'000'000;
+/**
+ * How far above a whole percentage a conversation's fraction may stand and
+ * still count as it: 0.15 held as a float is a hair above fifteen percent.
+ */
+static constexpr float kPlotXPPercentageTolerance = 1e-4f;
+
+// A whole percentage of a plot's experience, rounded up.
+static int plotXPShare(int plotXP, int64_t percentage) {
+    const int64_t scaled = static_cast<int64_t>(plotXP) * std::clamp(percentage, -kMaxPlotXPPercentage, kMaxPlotXPPercentage);
+    const int64_t share = scaled > 0 ? (scaled + 99) / 100 : scaled / 100;
+    return static_cast<int>(std::clamp<int64_t>(share, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+}
+
 void Game::awardPlotXP(const std::string &plotName, int percentage) {
     if (plotName.empty() || percentage == 0) {
         return;
@@ -11058,20 +11078,19 @@ void Game::awardPlotXP(const std::string &plotName, int percentage) {
     if (baseXP == 0) {
         return;
     }
-    int amount = static_cast<int>((static_cast<int64_t>(baseXP) * percentage) / 100);
-    _party.awardXP(amount, XPSource::Plot);
+    _party.awardXP(plotXPShare(baseXP, percentage), XPSource::Plot);
 }
 
 void Game::awardPlotXPByIndex(int plotIndex, float fraction) {
-    if (plotIndex < 0 || fraction == 0.0f) {
+    if (plotIndex < 0 || !(fraction > 0.0f)) {
         return;
     }
     int baseXP = _journal.plotXP(plotIndex);
     if (baseXP == 0) {
         return;
     }
-    int amount = static_cast<int>(baseXP * fraction);
-    _party.awardXP(amount, XPSource::Plot);
+    const float percentage = std::min(std::ceil(fraction * 100.0f - kPlotXPPercentageTolerance), static_cast<float>(kMaxPlotXPPercentage));
+    _party.awardXP(plotXPShare(baseXP, static_cast<int64_t>(percentage)), XPSource::Plot);
 }
 
 void Game::onModuleSelected(const std::string &module) {

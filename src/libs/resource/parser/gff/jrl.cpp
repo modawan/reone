@@ -39,6 +39,7 @@ static JRL::Category parseCategory(const Gff &gff) {
     category.priority = gff.getUint("Priority");
     category.planetId = gff.getInt("PlanetID", -1);
     category.plotIndex = gff.getInt("PlotIndex", -1);
+    category.xp = gff.getUint("XP");
     category.comment = gff.getString("Comment");
     for (const auto &entry : gff.getList("EntryList")) {
         category.entries.push_back(parseEntry(*entry));

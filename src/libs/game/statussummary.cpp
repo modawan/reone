@@ -11,10 +11,16 @@
 
 #include <algorithm>
 #include <iterator>
+#include <limits>
 
 namespace reone {
 
 namespace game {
+
+// The running totals stop at the ends of int range.
+static int totalInRange(int64_t total) {
+    return static_cast<int>(std::clamp<int64_t>(total, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+}
 
 static size_t categoryIndex(StatusSummaryCategory category) {
     return static_cast<size_t>(category);
@@ -73,7 +79,7 @@ bool StatusSummaryAccumulator::submit(
         if ((entry.amount > 0 && amount < 0) || (entry.amount < 0 && amount > 0)) {
             entry.mixed = true;
         }
-        entry.amount += amount;
+        entry.amount = totalInRange(static_cast<int64_t>(entry.amount) + amount);
         entry.active = true;
         break;
     case StatusSummaryCategory::PlotXP:
@@ -81,7 +87,7 @@ bool StatusSummaryAccumulator::submit(
         if (amount == 0) {
             return true;
         }
-        entry.amount += amount;
+        entry.amount = totalInRange(static_cast<int64_t>(entry.amount) + amount);
         entry.active = entry.amount != 0;
         break;
     case StatusSummaryCategory::DarkSideShift:
@@ -89,13 +95,13 @@ bool StatusSummaryAccumulator::submit(
         if (amount == 0) {
             return true;
         }
-        entry.amount += amount;
+        entry.amount = totalInRange(static_cast<int64_t>(entry.amount) + amount);
         entry.active = entry.amount != 0;
         // Both sides moved by different totals: the net shift shows too.
         const int dark = _pending.entry(StatusSummaryCategory::DarkSideShift).amount;
         const int light = _pending.entry(StatusSummaryCategory::LightSideShift).amount;
         auto &net = _pending.entries.at(categoryIndex(StatusSummaryCategory::NetShift));
-        net.amount = light - dark;
+        net.amount = totalInRange(static_cast<int64_t>(light) - dark);
         net.active = dark != 0 && light != 0 && dark != light;
         break;
     }
@@ -110,12 +116,12 @@ bool StatusSummaryAccumulator::submit(
         break;
     case StatusSummaryCategory::MaxForcePointsGained:
     case StatusSummaryCategory::MaxForcePointsLost:
-        entry.amount += amount;
+        entry.amount = totalInRange(static_cast<int64_t>(entry.amount) + amount);
         entry.active = entry.amount != 0;
         break;
     default:
         entry.active = true;
-        entry.amount += amount;
+        entry.amount = totalInRange(static_cast<int64_t>(entry.amount) + amount);
         entry.items.insert(entry.items.end(),
                            std::make_move_iterator(items.begin()),
                            std::make_move_iterator(items.end()));
