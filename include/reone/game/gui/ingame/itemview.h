@@ -142,6 +142,9 @@ public:
     virtual void markViewedItemsSeen() = 0;
     /** Gives control to the party member at the index; one who is down cannot take it. */
     virtual void changeCharacter(int member) = 0;
+    /** The filter the inventory shows, kept from one session to the next. */
+    virtual InventoryFilter filter() const = 0;
+    virtual void setFilter(InventoryFilter filter) = 0;
 };
 
 class IEquipmentMenuBacking {

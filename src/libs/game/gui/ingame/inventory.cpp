@@ -123,6 +123,10 @@ void InventoryMenu::onGUILoaded() {
     }
 
     configureItemsListBox();
+    // The filter last chosen, in this session or an earlier one.
+    if (_backing) {
+        _filter = _backing->filter();
+    }
     configureFilterControls();
     if (isTSL()) {
         fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
@@ -293,12 +297,13 @@ void InventoryMenu::advanceK1Filter() {
     setFilter(nextK1Filter(_filter));
 }
 
+// A filter button lists the items afresh, from the top, even for the filter
+// already shown.
 void InventoryMenu::setFilter(InventoryFilter filter) {
-    if (_filter == filter) {
-        updateFilterControls();
-        return;
-    }
     _filter = filter;
+    if (_backing) {
+        _backing->setFilter(filter);
+    }
     updateFilterControls();
     refreshItems();
 }
@@ -329,9 +334,16 @@ void InventoryMenu::updateFilterControls() {
 
 void InventoryMenu::setBacking(std::shared_ptr<IInventoryMenuBacking> backing) {
     _backing = std::move(backing);
+    if (_backing) {
+        _filter = _backing->filter();
+    }
     _view = {};
     _listedItems.clear();
-    if (_gui) { refreshPortraits(); refreshItems(); }
+    if (_gui) {
+        updateFilterControls();
+        refreshPortraits();
+        refreshItems();
+    }
 }
 
 void InventoryMenu::refreshItems(int selectedRow) {
