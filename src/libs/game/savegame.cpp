@@ -909,6 +909,15 @@ void Game::updateScriptAutoSave() {
     requestAutoSave();
 }
 
+void Game::quickLoad() {
+    for (const auto &save : savedGames()) {
+        if (save.slot == kQuickSaveSlot) {
+            loadChosenGame(save.descriptor);
+            return;
+        }
+    }
+}
+
 void Game::advancePlayedTime(float dt) {
     if (dt <= 0.0f) return;
     _secondsSinceSave += dt;

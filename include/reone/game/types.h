@@ -1406,6 +1406,80 @@ enum class InGameMenuTab {
     Options
 };
 
+/**
+ * The keymap.2da input events the game names. A single-key event takes its
+ * keys from the row "action<event>", a two-key one from the rows
+ * "action<event>a" and "b": the B row's key is the event's key, the A row's
+ * its alternate.
+ */
+struct InputEvents {
+    /** The single-key events: KotOR's end before TSL's. */
+    static constexpr int firstMapped = 200;
+    static constexpr int lastMappedK1 = 265;
+    static constexpr int lastMappedTSL = 269;
+    /** Target cycling, back and on. */
+    static constexpr int selectPrevious = 204;
+    static constexpr int selectNext = 205;
+    static constexpr int changeCharacter = 206;
+    /** Solo mode's query. */
+    static constexpr int soloMode = 207;
+    static constexpr int freeLook = 208;
+    /**
+     * The in-game menu's pages, in the order of the menu bar's buttons. The
+     * fifth is KotOR's messages and TSL's party selection.
+     */
+    static constexpr int equipmentPage = 209;
+    static constexpr int inventoryPage = 210;
+    static constexpr int characterPage = 211;
+    static constexpr int abilitiesPage = 212;
+    static constexpr int messagesPage = 213;
+    static constexpr int journalPage = 214;
+    static constexpr int mapPage = 215;
+    static constexpr int optionsPage = 216;
+    static constexpr int firstMenuPage = equipmentPage;
+    static constexpr int lastMenuPage = optionsPage;
+    static constexpr int quickSave = 218;
+    /** KotOR's left look-about. */
+    static constexpr int leftLookAbout = 219;
+    /** The key that opens and closes the in-game menu. */
+    static constexpr int menu = 223;
+    /** The pause key's second binding. */
+    static constexpr int pauseAlternate = 224;
+    /** Tooltips show at once while it is held. */
+    static constexpr int tooltips = 225;
+    /** The action bars' keys: the target bars' and the personal bars'. */
+    static constexpr int targetLeftAction = 226;
+    static constexpr int targetMiddleAction = 228;
+    static constexpr int targetRightAction = 230;
+    static constexpr int personalPowerAction = 232;
+    static constexpr int personalMedicalAction = 234;
+    static constexpr int personalMinesAction = 236;
+    static constexpr int personalOtherAction = 238;
+    static constexpr int defaultAction = 239;
+    static constexpr int cancelCombat = 240;
+    static constexpr int pause = 241;
+    static constexpr int flourish = 242;
+    static constexpr int clearOneAction = 245;
+    /** The action bars' arrows. */
+    static constexpr int actionMenuUp = 248;
+    static constexpr int actionMenuDown = 249;
+    static constexpr int quickLoad = 263;
+    static constexpr int stealth = 264;
+    /** TSL's weapon swap. */
+    static constexpr int switchWeapons = 265;
+    /** TSL's walk. */
+    static constexpr int walk = 268;
+    /** The two-key events. */
+    static constexpr int firstTwoKey = 280;
+    /** Forward (A) and back (B). */
+    static constexpr int move = 280;
+    /** Left (A) and right (B). */
+    static constexpr int moveSideways = 281;
+    /** The camera's turn left (A) and right (B). */
+    static constexpr int cameraRotate = 284;
+    static constexpr int lastTwoKey = 286;
+};
+
 enum class SaveLoadMode {
     Save,
     LoadFromMainMenu,

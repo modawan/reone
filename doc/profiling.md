@@ -34,7 +34,7 @@ A trace holds your account name, your full name, the computer's name and the eng
 
 ## Zones
 
-A frame on the timeline ends right after the window shows it, and so does each frame the loading screen draws. The main loop times its input, update, graphics and audio steps as zones of those names. They are the same four steps as the frame time graph that F5 shows.
+A frame on the timeline ends right after the window shows it, and so does each frame the loading screen draws. The main loop times its input, update, graphics and audio steps as zones of those names. They are the same four steps as the frame time graph that Ctrl+F5 shows.
 
 Inside the update step, zones named after their functions cover what takes a measurable part of it: creatures, perception, models, walkmesh tests and the like. Each script run is a "script" zone, and each background job a "job" zone on its worker's row, both shown under the script's or the job's name. `JobService::wait` is the game waiting for a job to finish. A model, texture, sound, script or dialogue read from the game's files is a zone as well, shown under the file's name, so a read that holds up play stands out.
 

@@ -1931,6 +1931,20 @@ bool Module::handleKeyDown(const input::KeyEvent &event) {
             onObjectClick(selected, false);
         }
         return true;
+    } else if (_game.isInputEventKey(InputEvents::soloMode, event.code)) {
+        if (!event.repeat) {
+            _game.showSoloModeQuery(false);
+        }
+        return true;
+    } else if (_game.isTSL() && _game.isInputEventKey(InputEvents::switchWeapons, event.code)) {
+        // TSL's weapon swap queues through the leader's combat round, as the
+        // HUD's button does.
+        if (!event.repeat) {
+            if (auto leader = _game.party().getLeader()) {
+                leader->requestSwitchWeapons(false);
+            }
+        }
+        return true;
     }
     // The action menus' keys take the entry a target column or a personal
     // bar shows; they do not repeat.

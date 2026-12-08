@@ -56,7 +56,8 @@ static constexpr char kViewLightModel[] = "charrec_light";
 GameGUI::GameGUI(Game &game, ServicesView &services) :
     PresentationGUI(game.gameId(), game.options().graphics,
                     {services.gui.guis, services.resource.textures,
-                     services.audio.mixer, services.game.guiSounds}),
+                     services.audio.mixer, services.game.guiSounds,
+                     [&game](const input::KeyEvent &key) { return game.isChangeCharacterKey(key); }}),
     _game(game),
     _services(services) {
 }

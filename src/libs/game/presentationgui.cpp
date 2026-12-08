@@ -646,8 +646,9 @@ void PresentationGUI::playCheckBoxSound() {
     _audioSource = _presentation.sounds.play(_presentation.sounds.getCheckboxCheck());
 }
 
-bool PresentationGUI::isPartyKey(const input::Event &event) {
-    return event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Tab && !event.key.repeat;
+bool PresentationGUI::isPartyKey(const input::Event &event) const {
+    return event.type == input::EventType::KeyDown && _presentation.changeCharacterKey &&
+           _presentation.changeCharacterKey(event.key);
 }
 
 bool PresentationGUI::changeCharacterOnKey(const MenuCharacterChange &change) {

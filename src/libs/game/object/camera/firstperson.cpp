@@ -217,8 +217,9 @@ void FirstPersonCamera::detach() {
     _pitchUp = _pitchDown = false;
 }
 
-// Mouse travel is taken at the next update. A and D turn the creature; W and S
-// are held for the keyboard tilt.
+// Mouse travel is taken at the next update. The camera's turn keys turn the
+// creature; the forward and back keys are held for the keyboard tilt, all as
+// bound.
 bool FirstPersonCamera::handleAttached(const input::Event &event) {
     switch (event.type) {
     case input::EventType::MouseMotion:
@@ -228,22 +229,19 @@ bool FirstPersonCamera::handleAttached(const input::Event &event) {
     case input::EventType::KeyDown:
     case input::EventType::KeyUp: {
         const bool down = event.type == input::EventType::KeyDown;
-        switch (event.key.code) {
-        case input::KeyCode::A:
+        auto &keybinds = _game.options().game.activeKeybinds();
+        if (keybinds.cameraRotateLeft.check(event.key.code)) {
             _turnLeft = down;
-            return true;
-        case input::KeyCode::D:
+        } else if (keybinds.cameraRotateRight.check(event.key.code)) {
             _turnRight = down;
-            return true;
-        case input::KeyCode::W:
+        } else if (keybinds.moveForward.check(event.key.code)) {
             _pitchUp = down;
-            return true;
-        case input::KeyCode::S:
+        } else if (keybinds.moveBackward.check(event.key.code)) {
             _pitchDown = down;
-            return true;
-        default:
+        } else {
             return false;
         }
+        return true;
     }
     default:
         return false;
@@ -279,8 +277,9 @@ void FirstPersonCamera::updateAttached(Creature &creature, float dt) {
     } else if (input == 0.0f) {
         _mouseTilt = -sensitivity * strengthY / kFreeLookTiltDivisorTSL;
     }
-    // A mouse tilt pitches directly and stops the keyboard tilt. Otherwise W
-    // and S pitch with the keyboard profile, up and down, in KotOR only.
+    // A mouse tilt pitches directly and stops the keyboard tilt. Otherwise the
+    // forward and back keys pitch with the keyboard profile, up and down, in
+    // KotOR only.
     if (_mouseTilt != 0.0f) {
         _lookPitch += _mouseTilt * dt * _style.freeLookTiltSpeed;
         _tiltVelocity = _tiltInput = 0.0f;

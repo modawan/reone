@@ -206,8 +206,8 @@ public:
     /**
      * The count-th member after the leader neither dead nor downed, counted
      * round the party, takes the lead, as changing character does: the
-     * change-character key and Tab (\p count 1), the in-game menus' arrows,
-     * and the leader's death. A negative count counts back as many members
+     * change-character key (\p count 1), the in-game menus' arrows, and the
+     * leader's death. A negative count counts back as many members
      * standing: KotOR's left portrait arrow (-1). The lead goes straight to
      * that member, the party's order kept, in one leader change.
      * @param sound whether the select sound plays when another member leads
