@@ -96,9 +96,9 @@ void AbilitiesMenu::onGUILoaded() {
     } else {
         protoItem.setIconFrameHilight(std::nullopt, true);
     }
-    _controls.LB_ABILITY->setOnItemClick([this](const std::string &item) {
-        showSkill(static_cast<SkillType>(stoi(item)));
-    });
+    // A press selects a skill row, as the keys do; the pointer passing over
+    // the rows selects none.
+    _controls.LB_ABILITY->setSelectionMode(ListBox::SelectionMode::OnClick);
 
     // The powers and feats views share one chain of icons over the list.
     IconSelectionCallbacks callbacks;
@@ -404,7 +404,16 @@ void AbilitiesMenu::showChange(const std::string &text, int better) {
     _controls.LBL_BONUSVAL->setTextColor(bonusPenaltyColor(_game.isTSL(), better));
 }
 
-// The skill a row of the list comes to, by the keys or the pointer, is shown.
+// A press or a double click on the skill list makes no sound of its own;
+// the selection sounds as it moves.
+void AbilitiesMenu::onClick(const std::string &control) {
+    if (control == _controls.LB_ABILITY->tag()) {
+        return;
+    }
+    GameGUI::onClick(control);
+}
+
+// The skill a row of the list comes to, by the keys or a press, is shown.
 void AbilitiesMenu::onEntered(const std::string &control) {
     GameGUI::onEntered(control);
     if (_view != View::Skills || control != _controls.LB_ABILITY->tag()) {
