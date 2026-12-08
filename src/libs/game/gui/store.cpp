@@ -190,10 +190,10 @@ void StoreGUI::toggleLists() {
 // TSL: the chosen filter's text is lit, and both lists show what passes it.
 void StoreGUI::setFilter(Filter filter) {
     _filter = filter;
-    updateK2FilterButton(_controls.BTN_ALL, filter == Filter::All);
-    updateK2FilterButton(_controls.BTN_WEAPONS, filter == Filter::Weapons);
-    updateK2FilterButton(_controls.BTN_ARMOR, filter == Filter::Armor);
-    updateK2FilterButton(_controls.BTN_MISC, filter == Filter::Misc);
+    updateK2FilterButton(_controls.BTN_ALL, filter == Filter::All, kTSLColorLightGold);
+    updateK2FilterButton(_controls.BTN_WEAPONS, filter == Filter::Weapons, kTSLColorLightGold);
+    updateK2FilterButton(_controls.BTN_ARMOR, filter == Filter::Armor, kTSLColorLightGold);
+    updateK2FilterButton(_controls.BTN_MISC, filter == Filter::Misc, kTSLColorLightGold);
     listInventoryItems();
     listShopItems();
 }
