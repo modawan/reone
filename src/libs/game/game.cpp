@@ -5240,26 +5240,15 @@ Game::LastSaveLaunch Game::launchMostRecentSave() {
 // While the game is over and the controlled character lies dead, the menu key
 // and the menu page keys hurry the death sequence to black.
 bool Game::handleDeathSequenceKey(const input::KeyEvent &event) {
-    switch (event.code) {
-    case input::KeyCode::Escape:
-    case input::KeyCode::U:
-    case input::KeyCode::I:
-    case input::KeyCode::P:
-    case input::KeyCode::K:
-    case input::KeyCode::J:
-    case input::KeyCode::L:
-    case input::KeyCode::M:
-    case input::KeyCode::O: {
-        auto leader = _party.getLeader();
-        if (!leader || !leader->isTemporarilyDead()) {
-            return false;
-        }
-        hurryDeathSequence();
-        return true;
-    }
-    default:
+    if (!isInputEventKey(InputEvents::menu, event.code) && !menuPageOfKey(event.code)) {
         return false;
     }
+    auto leader = _party.getLeader();
+    if (!leader || !leader->isTemporarilyDead()) {
+        return false;
+    }
+    hurryDeathSequence();
+    return true;
 }
 
 // END Temporary death
@@ -5319,13 +5308,16 @@ static constexpr int kControlledCharacterDeadStrRef = 42628;
 // the in-game menu.
 static constexpr int kInGameMenuTutorial = 7;
 
-// The menu page each page key opens, in the order of the menu bar's buttons.
-// TSL's fifth page is party selection.
+// The in-game menu's pages, in the order of the page keys. TSL's fifth page is
+// party selection.
+static std::array<InGameMenuTab, InputEvents::lastMenuPage - InputEvents::firstMenuPage + 1> menuPages(bool tsl) {
+    return {InGameMenuTab::Equipment, InGameMenuTab::Inventory, InGameMenuTab::Character,
+            InGameMenuTab::Abilities, tsl ? InGameMenuTab::Party : InGameMenuTab::Messages,
+            InGameMenuTab::Journal, InGameMenuTab::Map, InGameMenuTab::Options};
+}
+
 std::optional<InGameMenuTab> Game::menuPageOfKey(input::KeyCode key) const {
-    const std::array<InGameMenuTab, InputEvents::lastMenuPage - InputEvents::firstMenuPage + 1> pages {
-        InGameMenuTab::Equipment, InGameMenuTab::Inventory, InGameMenuTab::Character,
-        InGameMenuTab::Abilities, isTSL() ? InGameMenuTab::Party : InGameMenuTab::Messages,
-        InGameMenuTab::Journal, InGameMenuTab::Map, InGameMenuTab::Options};
+    const auto pages {menuPages(isTSL())};
     for (size_t page = 0; page < pages.size(); ++page) {
         if (isInputEventKey(InputEvents::firstMenuPage + static_cast<int>(page), key)) {
             return pages[page];
@@ -5334,15 +5326,26 @@ std::optional<InGameMenuTab> Game::menuPageOfKey(input::KeyCode key) const {
     return std::nullopt;
 }
 
-// Over the in-game menu, the menu key closes it when the page does not take
-// the key. Otherwise, while the controlled character lies dead, a page key
-// does nothing and the menu key says so. Over the menu a page key shows its
-// page, or closes the menu when that page is shown. In play the menu key
-// opens the menu on its options page and asks for the menu's tutorial, and a
-// page key opens the menu on its page.
+// Over the in-game menu, the previous and next page keys step through the
+// pages in the page keys' order, wrapping round at either end, and the menu
+// key closes the menu when the page does not take the key. Otherwise,
+// while the controlled character lies dead, a page key does nothing and the
+// menu key says so. Over the menu a page key shows its page, or closes the
+// menu when that page is shown. In play the menu key opens the menu on its
+// options page and asks for the menu's tutorial, and a page key opens the
+// menu on its page.
 bool Game::handleMenuKey(const input::KeyEvent &event) {
     if (event.repeat) {
         return false;
+    }
+    const bool previousPage {isInputEventKey(InputEvents::previousMenuPage, event.code)};
+    if (_screen == Screen::InGameMenu && (previousPage || isInputEventKey(InputEvents::nextMenuPage, event.code))) {
+        const auto pages {menuPages(isTSL())};
+        const auto shown = std::find(pages.begin(), pages.end(), _inGame->activeTab());
+        const int count {static_cast<int>(pages.size())};
+        const int index {static_cast<int>(shown - pages.begin()) + (previousPage ? count - 1 : 1)};
+        _inGame->navigate(pages[static_cast<size_t>(index % count)]);
+        return true;
     }
     const bool menuKey = isInputEventKey(InputEvents::menu, event.code);
     const auto page = menuPageOfKey(event.code);

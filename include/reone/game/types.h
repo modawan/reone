@@ -1476,6 +1476,9 @@ struct InputEvents {
     static constexpr int cancelCombat = 240;
     static constexpr int pause = 241;
     static constexpr int flourish = 242;
+    /** Over the in-game menu, the previous page and the next. */
+    static constexpr int previousMenuPage = 243;
+    static constexpr int nextMenuPage = 244;
     static constexpr int clearOneAction = 245;
     /** The action bars' arrows. */
     static constexpr int actionMenuUp = 248;
