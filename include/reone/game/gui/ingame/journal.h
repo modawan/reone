@@ -107,6 +107,7 @@ private:
     struct Row {
         const Journal::Quest *quest;
         const resource::JRL::Category *category;
+        /** The quest's name as the journal holds it, which the name sort compares. */
         std::string name;
     };
 
