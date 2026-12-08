@@ -16,6 +16,7 @@
  */
 
 #include "reone/system/logger.h"
+#include "reone/system/checkutil.h"
 #include "reone/system/lognames.h"
 #include "reone/system/threadutil.h"
 
