@@ -64,6 +64,8 @@ public:
     struct PendingSpawn {
         std::string resRef;
         float challengeRating {0.0f};
+        /** The creature comes once in a wave. */
+        bool singleSpawn {false};
     };
 
     Encounter(
@@ -166,7 +168,7 @@ private:
         bool _used {false};
         bool _tried {false};
 
-        PendingSpawn pendingSpawn() const { return PendingSpawn {_resRef, _cr}; }
+        PendingSpawn pendingSpawn() const { return PendingSpawn {_resRef, _cr, _singleSpawn}; }
     };
 
     enum class SpawnResult {
