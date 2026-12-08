@@ -250,6 +250,17 @@ void installCrashReport(const Logger &logger) {
     crashreport::g_installed = true;
 }
 
+static std::string symbolise(const boost::stacktrace::stacktrace &trace) {
+#ifdef BOOST_STACKTRACE_USE_BACKTRACE
+    // Every thread shares one libbacktrace state, which reads the debug info
+    // as it's first needed. Threads reading at once each make a copy and race
+    // to store it, so one symbolises at a time.
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock {mutex};
+#endif
+    return boost::stacktrace::to_string(trace);
+}
+
 std::string currentBacktrace() {
     boost::stacktrace::stacktrace trace(0, kMaxBacktraceFrames);
     // A trace always holds this function's own frame, so an empty one is a
@@ -258,13 +269,13 @@ std::string currentBacktrace() {
     if (trace.empty()) {
         trace = boost::stacktrace::stacktrace(0, kMaxBacktraceFrames);
     }
-    return boost::stacktrace::to_string(trace);
+    return symbolise(trace);
 }
 
 std::string thrownFromBacktrace() {
 #ifdef R_ENABLE_THROW_SITE_TRACES
     auto trace = boost::stacktrace::stacktrace::from_current_exception();
-    return trace ? boost::stacktrace::to_string(trace) : std::string();
+    return trace ? symbolise(trace) : std::string();
 #else
     return {};
 #endif

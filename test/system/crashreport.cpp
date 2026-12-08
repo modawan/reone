@@ -164,6 +164,22 @@ TEST(CrashReport, should_keep_only_the_frames_nearest_a_deep_backtrace) {
     EXPECT_EQ(kMaxBacktraceFrames, static_cast<std::size_t>(std::count(trace.begin(), trace.end(), '\n')));
 }
 
+TEST(CrashReport, should_name_the_calling_function_in_backtraces_taken_on_several_threads_at_once) {
+    std::vector<std::future<std::string>> traces;
+    // Arbitrary, enough threads to symbolise at once.
+    for (int i = 0; i < 4; ++i) {
+        traces.push_back(std::async(std::launch::async, backtraceFromNamedHelper));
+    }
+
+    for (auto &trace : traces) {
+        auto text = trace.get();
+        EXPECT_FALSE(text.empty());
+#ifndef _MSC_VER
+        EXPECT_NE(std::string::npos, text.find(NAME_OF(backtraceFromNamedHelper)));
+#endif
+    }
+}
+
 TEST(CrashReport, should_trace_where_a_caught_exception_was_thrown) {
     std::string trace;
     try {
