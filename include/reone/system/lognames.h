@@ -55,4 +55,7 @@ std::vector<LogChannel> logChannels();
 /** Every log severity, lowest first. */
 std::vector<LogSeverity> logSeverities();
 
+/** Every severity's name, lowest first, as "trace, debug, ..., off". */
+std::string logSeverityNames();
+
 } // namespace reone
