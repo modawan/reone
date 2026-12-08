@@ -500,8 +500,9 @@ void DamagePacket::resolve(Object &object, std::optional<std::reference_wrapper<
         false,
         std::nullopt,
         source);
-    // Only physical script damage is reduced; a weapon hit is reduced whatever its type.
-    if (damageTypeMatches(kPhysicalDamageTypeFlags, _damageFlags)) {
+    // Only physical script damage is reduced, and not with the power of
+    // energy; a weapon hit is reduced whatever its type.
+    if (_power != DamagePower::Energy && damageTypeMatches(kPhysicalDamageTypeFlags, _damageFlags)) {
         amount = applyDamageReduction(object, damageType, _power, amount, result);
     }
     result.finalDamage = amount;
@@ -642,23 +643,6 @@ void DamagePacket::resolveReturned(Creature &shooter) {
     _resolution.emplace(std::move(result));
 }
 
-std::shared_ptr<DamageEffect> DamageEffect::fromShieldRetaliation(int amount, int shieldFlags) {
-    EffectInstance payload;
-    payload.integerParameters.assign(kSuppressShields + 1, 0);
-    for (size_t i = 0; i < kSlotCount; ++i) {
-        payload.setIntegerParameter(i, ApplicationContext::kAbsentDamageAmount);
-    }
-    // A shield of no type fills no slot.
-    if (shieldFlags > 0) {
-        const auto slot = getScriptDamageSlot(shieldFlags);
-        if (slot < kSlotCount) {
-            payload.setIntegerParameter(slot, amount);
-        }
-    }
-    payload.setIntegerParameter(kReactionDelay, kDefaultReactionDelay);
-    return std::make_shared<DamageEffect>(payload);
-}
-
 std::shared_ptr<DamageEffect> DamageEffect::fromResolvedAttackAmount(int amount, size_t slot) {
     EffectInstance payload;
     payload.integerParameters.assign(kFeedbackHandled + 1, 0);
@@ -697,7 +681,9 @@ EffectApplicationResult DamageEffect::onApply(Object &object, EffectInstance &in
     // The application resolves a copy of the effect's amounts, so the effect
     // can be applied again; a hit already resolved is not mitigated again.
     auto application = resolveDamageEffect(instance, object.plotFlag(), [&](int raw, int flags) {
-        DamagePacket packet {DamagePower::Normal};
+        // The power a script gives counts against the target's damage
+        // reduction, as a weapon's enhancement does.
+        DamagePacket packet {static_cast<DamagePower>(instance.integerParameter(kPower))};
         packet.add(raw, static_cast<DamageType>(flags));
         packet.setDamageFlags(flags);
         const auto source = std::dynamic_pointer_cast<Creature>(instance.boundCreator());
