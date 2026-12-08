@@ -3303,8 +3303,7 @@ private:
 
     /** The appearance follows the ground while alive. */
     bool _groundTiltAppearance {false};
-    /** The tilt last aimed for and the tilt shown, applied beneath the facing. */
-    glm::quat _groundTiltTarget {1.0f, 0.0f, 0.0f, 0.0f};
+    /** The tilt shown, applied beneath the facing. */
     glm::quat _groundTilt {1.0f, 0.0f, 0.0f, 0.0f};
     /** See groundRoomHint. */
     int _groundRoomHint {-1};

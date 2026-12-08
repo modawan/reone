@@ -2821,9 +2821,11 @@ void Creature::standOnGround() {
 }
 
 // A dead creature follows the ground only on a slope of 10 to 25 degrees; a
-// living one whose appearance tilts follows any slope under 50 degrees. Each
-// update shows the tilt half way between the last aim and the new one.
+// living one whose appearance tilts follows any slope under 50 degrees. The
+// model comes to a new slope within a tenth of a second, at any frame rate.
 void Creature::updateGroundTilt() {
+    static constexpr float kTiltMilliseconds = 25.0f;
+    static constexpr float kSettledCosine = 0.999999f;
     if (!_sceneNode || _stunt) {
         return;
     }
@@ -2840,12 +2842,13 @@ void Creature::updateGroundTilt() {
         }
     }
     const glm::quat target = glm::rotation(up, axis);
-    const glm::quat level {1.0f, 0.0f, 0.0f, 0.0f};
-    if (target == level && _groundTiltTarget == level && _groundTilt == level) {
+    if (_groundTilt == target) {
         return;
     }
-    _groundTilt = glm::slerp(_groundTiltTarget, target, 0.5f);
-    _groundTiltTarget = target;
+    _groundTilt = glm::slerp(_groundTilt, target, 1.0f - std::exp(-_frameMilliseconds / kTiltMilliseconds));
+    if (glm::dot(_groundTilt, target) > kSettledCosine) {
+        _groundTilt = target;
+    }
     updateTransform();
 }
 
