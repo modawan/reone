@@ -15,7 +15,7 @@ Dependencies:
   * Boost.Exception
   * Boost.JSON
   * Boost.Program_options
-  * Boost.Stacktrace, for the backtraces in crash reports. With Boost 1.85 or later, its `stacktrace_from_exception` library also lets a crash report say where a fatal exception was thrown; without it, that part is left out.
+  * Boost.Stacktrace, for the backtraces in crash reports. With Boost 1.85 or later, its `stacktrace_from_exception` library also lets a crash report say where a fatal exception was thrown, on Linux and with MSVC; without it, and on macOS and MinGW, that part is left out.
 * [SDL 3](https://www.libsdl.org/)
 * [GLM](https://glm.g-truc.net/) (bundled in `extern/glm`)
 * [glad](https://github.com/Dav1dde/glad) (bundled in `extern/glad`)
