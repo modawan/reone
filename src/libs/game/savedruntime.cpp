@@ -1116,8 +1116,8 @@ SavedActionRecord SavedActionRecord::fromGff(
         result.parameters.push_back(SavedActionParameter::fromGff(
             *parameter, identityContext));
     }
-    // A conversation pushed back on its way to its partner names the
-    // companion that handed it on by an integer.
+    // A conversation pushed back on its way to its partner names the leader
+    // whose place the player character takes by an integer.
     if (result.type() == SavedActionType::StartConversation && result.parameters.size() == kConversationParameterCount &&
         result.parameters.back().type == static_cast<uint32_t>(SavedActionParameterType::Integer) &&
         std::holds_alternative<int32_t>(result.parameters.back().payload)) {
@@ -1401,9 +1401,9 @@ bool SavedActionRecord::bindObjectReferences(const Game &game) {
     for (size_t index = 0; index < parameters.size(); ++index) {
         auto &parameter = parameters[index];
         // An unequip whose container names no item still runs; it takes
-        // nothing off. A conversation handed on by a companion that is gone
-        // still starts. An item use whose item or target object is gone
-        // still comes back; it fails as it runs.
+        // nothing off. A conversation handed on whose leader is gone still
+        // starts. An item use whose item or target object is gone still comes
+        // back; it fails as it runs.
         if ((type() == SavedActionType::UnequipItem && index == 1) ||
             (type() == SavedActionType::StartConversation && index == 5) ||
             (type() == SavedActionType::ItemCastSpell && (index == 0 || index == 3))) {

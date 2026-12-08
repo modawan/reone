@@ -144,7 +144,7 @@ void Player::update(float dt) {
     // it would with the keys let go. The developer's free camera takes the
     // keys for itself.
     const bool steered = !game.isFreeLook() && game.cameraType() != CameraType::FirstPerson &&
-                         game.inputClass() == InputClass::Play;
+                         game.inputClass() == InputClass::Play && !game.isPlayerInputHeld();
     glm::vec2 steering(0.0f);
     if (steered) {
         steering = steeringInput();

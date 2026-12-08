@@ -1345,10 +1345,15 @@ bool Game::handle(const input::Event &event) {
     return handleInput(event);
 }
 
+bool Game::isPlayerInputHeld() const {
+    return _playerInputBlocked || (_module && _module->area() && _module->area()->transitionPending());
+}
+
 bool Game::handleInput(const input::Event &event) {
-    // While the player's input is held only releases pass, except to a movie,
-    // which takes the input while it plays.
-    if (_playerInputBlocked && !_movie && event.type != input::EventType::KeyUp &&
+    // While the player's input is held, by a conversation handed to the player
+    // character or by a pending area transition, only releases pass, except to
+    // a movie, which takes the input while it plays.
+    if (isPlayerInputHeld() && !_movie && event.type != input::EventType::KeyUp &&
         event.type != input::EventType::MouseButtonUp) {
         return true;
     }
@@ -7379,9 +7384,9 @@ void Game::updateCamera(float dt, float worldDt) {
     }
     Camera *camera = getActiveCamera();
     if (camera) {
-        // While the minigame has the keys, play's camera takes no turn or tilt
-        // from them.
-        thirdPerson.setTakesInput(_inputClass != InputClass::Minigame);
+        // While the minigame has the keys, or the player's input is held,
+        // play's camera takes no turn or tilt from them.
+        thirdPerson.setTakesInput(_inputClass != InputClass::Minigame && !isPlayerInputHeld());
         // Play moves the view's tilt limits each frame it has the keys, while
         // the leader is not down for the moment.
         if (playHasKeys() && _inputClass == InputClass::Play) {
@@ -12095,6 +12100,11 @@ bool Game::beginConversation(const std::shared_ptr<Object> &self, std::string re
     if (!started) {
         _globalFade.finishDialog(admission);
         setDialogUnderWay(false);
+        // A conversation handed to the player character that does not start
+        // gives the lead back, as its end would.
+        if (requested && !isConversationActive()) {
+            finishPostDialogCharacterSwitch();
+        }
     }
     return started;
 }
@@ -12223,17 +12233,17 @@ void Game::finishPostDialogCharacterSwitch() {
     if (_postDialogCharacterSwitch.empty()) {
         return;
     }
-    auto companion = _postDialogCharacterSwitch.resolve();
+    auto leader = _postDialogCharacterSwitch.resolve();
     _postDialogCharacterSwitch.reset();
     // While the party selection is open, the lead stays where it is and the
     // hand-back is dropped.
     if (_screen == Screen::PartySelection) {
         return;
     }
-    // The lead goes back to the companion in one leader change, unless it is
-    // gone or already leads.
-    for (int index = 1; companion && index < _party.getSize(); ++index) {
-        if (_party.getMember(index) == companion) {
+    // The lead goes back to the member stored, unless it is gone or already
+    // leads.
+    for (int index = 1; leader && index < _party.getSize(); ++index) {
+        if (_party.getMember(index) == leader) {
             _party.changeLeader(index, false);
             break;
         }

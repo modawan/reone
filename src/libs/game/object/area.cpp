@@ -430,7 +430,6 @@ void Area::setTransitionPending(bool pending, int id) {
     if (pending) {
         _game.stopMovement();
     }
-    _game.setPlayerInputBlocked(pending);
 }
 
 // A transition waits this long for its second signal, while the screen fades

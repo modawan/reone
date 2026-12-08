@@ -350,6 +350,11 @@ public:
      *         party or an entry naming nothing
      */
     bool changeLeader(int index, bool sound = true);
+    /**
+     * The player character takes the lead, with no select sound, as a
+     * conversation's hand-off gives it: a new leader's drive starts at rest.
+     */
+    void changeLeaderToPlayerCharacter();
     void setPlayer(const std::shared_ptr<Creature> &player);
     void setActualPlayer(const std::shared_ptr<Creature> &player) { _actualPlayer = player; }
     /** Leaving solo mode ends the party's stealth. */
@@ -831,6 +836,8 @@ public:
      * While no conversation is under way, once the furthest follower falls
      * seven metres behind, the follow points are recomputed; when the nearest
      * follower faces against the leader's way, the formation also swaps sides.
+     * The follow anchor follows the leader every update, conversation or not,
+     * as updateFollowAnchor() says.
      */
     void updateFollowPath();
     /**

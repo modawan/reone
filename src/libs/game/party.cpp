@@ -1749,6 +1749,12 @@ bool Party::changeLeader(int index, bool sound) {
     return leader && leader != previous;
 }
 
+void Party::changeLeaderToPlayerCharacter() {
+    const auto previous {getLeader()};
+    leadWithPlayerCharacter();
+    restNewLeaderDrive(previous);
+}
+
 void Party::setPlayer(const std::shared_ptr<Creature> &player) {
     _player = player;
 }
