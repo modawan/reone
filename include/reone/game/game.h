@@ -2448,6 +2448,11 @@ private:
     std::optional<glm::ivec2> _mouseLookPointer;
     /** Where the system cursor is to be moved, until the driver takes it. */
     std::optional<glm::ivec2> _pointerWarp;
+    /**
+     * Where the pointer stood when the container screen opened, or before the
+     * mouse look the screen ended; it goes back there as the screen closes.
+     */
+    std::optional<glm::ivec2> _containerPointerReturn;
     bool _showImGui {false};
 
     static constexpr uint32_t kFirstRuntimeObjectId = 2; // ids 0 and 1 are reserved
@@ -3016,9 +3021,12 @@ private:
     /**
      * When the mouse begins turning the camera, remember where the pointer
      * stands; when it stops, put the pointer and the system cursor back there
-     * and move the mouse there once.
+     * and move the mouse there once, unless the container screen took that
+     * spot as it opened.
      */
     void updateMouseLookPointer();
+    /** Moves the pointer, and the system cursor with it, to \p position. */
+    void movePointerTo(glm::ivec2 position);
     void updateSceneGraph(float dt);
     void updateImGui(float dt);
 
