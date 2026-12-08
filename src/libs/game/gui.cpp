@@ -20,6 +20,7 @@
 #include "reone/game/game.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/item.h"
+#include "reone/game/party.h"
 #include "reone/graphics/model.h"
 #include "reone/gui/control.h"
 #include "reone/gui/sceneinitializer.h"
@@ -105,6 +106,18 @@ std::shared_ptr<Creature> GameGUI::newShownCreature(ISceneGraph &sceneGraph, con
     creature->loadAppearance();
     creature->updateModelAnimation();
     return creature;
+}
+
+bool GameGUI::changeMenuCharacterByPortrait(int place) {
+    return changeCharacterByPortrait(place, [this](int at) { return _game.party().changeToMember(at, false); });
+}
+
+bool GameGUI::stepMenuCharacter(int count) {
+    return changeCharacterByPortrait(count, [this](int by) { return _game.party().changeToNextLivingMember(by, false); });
+}
+
+bool GameGUI::changeMenuCharacterOnPartyKey() {
+    return changeCharacterOnPartyKey([this](int by) { return _game.party().changeToNextLivingMember(by, false); });
 }
 
 std::string GameGUI::viewCameraHook(const graphics::Model &light, const std::string &tag) const {

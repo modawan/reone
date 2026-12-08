@@ -132,6 +132,8 @@ constexpr glm::vec3 kTSLColorBonus = glm::vec3(0.95f, 0.66f, 0.3f);
 constexpr glm::vec3 kColorYellow = kK1ColorYellow;
 /** The green KotOR's in-game screens show raised values in, and both titles healing. */
 constexpr glm::vec3 kColorGreen = kK1ColorGreen;
+/** The red both titles show lowered values, damage, highlighted messages and a hostile target's flash in. */
+constexpr glm::vec3 kColorRed = kTSLColorRed;
 /**
  * The colour of a value an in-game screen shows raised (\p change above 0),
  * lowered (below 0) or as it is (0).

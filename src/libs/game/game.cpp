@@ -9680,8 +9680,14 @@ void Game::finishTurretLifecycle() {
  * return button offers: whether it is shown, its label and its question.
  */
 static constexpr char kInGameMenuOpenScript[] = "k_sup_guiopen";
+/** The script the in-game menu runs as it shows a new page. */
+static constexpr char kInGameMenuPageScript[] = "k_pend_screenchg";
 
 void Game::openInGameMenu(InGameMenuTab tab) {
+    // A page the menu does not offer leaves the screen as it is.
+    if (!_inGame->offers(tab)) {
+        return;
+    }
     // The menu runs its opening script with no caller when it opens over the
     // game, not when it moves between pages, and before any page reads what
     // the script sets.
@@ -9689,45 +9695,25 @@ void Game::openInGameMenu(InGameMenuTab tab) {
     if (opening) {
         _scriptRunner->run(kInGameMenuOpenScript);
     }
+    openInGameMenuPage(tab);
+    // The page it comes up on runs the page script, and it comes up with the
+    // sound of a panel added.
+    if (opening) {
+        onInGameMenuPageChanged();
+        _services.game.guiSounds.play(_services.game.guiSounds.getPanelAdded());
+    }
+}
+
+void Game::openInGameMenuPage(InGameMenuTab tab) {
     setCursorType(CursorType::Default);
     // The menus end the choice of a party member to use an item on.
     cancelPartyItemTarget();
-    switch (tab) {
-    case InGameMenuTab::Equipment:
-        _inGame->openEquipment();
-        break;
-    case InGameMenuTab::Inventory:
-        _inGame->openInventory();
-        break;
-    case InGameMenuTab::Character:
-        _inGame->openCharacter();
-        break;
-    case InGameMenuTab::Abilities:
-        _inGame->openAbilities();
-        break;
-    case InGameMenuTab::Party:
-        _inGame->openPartySelection();
-        break;
-    case InGameMenuTab::Messages:
-        _inGame->openMessages();
-        break;
-    case InGameMenuTab::Journal:
-        _inGame->openJournal();
-        break;
-    case InGameMenuTab::Map:
-        _inGame->openMap();
-        break;
-    case InGameMenuTab::Options:
-        _inGame->openOptions();
-        break;
-    default:
-        break;
-    }
+    _inGame->open(tab);
     changeScreen(Screen::InGameMenu);
-    // It comes up with the sound of a panel added.
-    if (opening) {
-        _services.game.guiSounds.play(_services.game.guiSounds.getPanelAdded());
-    }
+}
+
+void Game::onInGameMenuPageChanged() {
+    _scriptRunner->run(kInGameMenuPageScript);
 }
 
 void Game::openContainer(const std::shared_ptr<Object> &container) {
@@ -10784,10 +10770,11 @@ bool Game::openLevelUpScreen(bool forced) {
 }
 
 // Finishing a forced level-up resumes play if the level-up paused it; a pause
-// the player had put on stays.
+// the player had put on stays. A level-up the character page opened lies
+// over the menu, which does not open again as it closes.
 void Game::closeLevelUp(bool forced) {
     if (!forced) {
-        openInGameMenu(InGameMenuTab::Character);
+        openInGameMenuPage(InGameMenuTab::Character);
         return;
     }
     if (_levelUpPaused) {
@@ -11148,11 +11135,13 @@ void Game::finishPostDialogCharacterSwitch() {
     if (_screen == Screen::PartySelection) {
         return;
     }
-    // The lead passes to the next member, one step at a time, until the
-    // companion leads; each step is a leader change of its own. A companion
-    // that is gone never leads, so the lead goes once round the party.
-    for (int step = 0; step < _party.getSize() && _party.getLeader() != companion; ++step) {
-        _party.switchLeader(false);
+    // The lead goes back to the companion in one leader change, unless it is
+    // gone or already leads.
+    for (int index = 1; companion && index < _party.getSize(); ++index) {
+        if (_party.getMember(index) == companion) {
+            _party.changeLeader(index, false);
+            break;
+        }
     }
 }
 

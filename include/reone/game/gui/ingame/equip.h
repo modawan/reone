@@ -61,7 +61,12 @@ public:
     /** Shows a message box, as when a slot will not open. */
     void setOnMessage(std::function<void(const std::string &)> callback) { _onMessage = std::move(callback); }
     void update();
-    /** Escape closes an open item list; with none open, the party key gives control to the next member standing. */
+    /** The page shows the character now led, as after a change of its own (showChangedCharacter). */
+    void refreshCharacter() override { showChangedCharacter(); }
+    /**
+     * Escape closes an open item list; with none open, the party key sounds
+     * and gives control to the next member standing.
+     */
     bool handle(const input::Event &event) override;
     void update(float dt) override;
     void openItems();
@@ -241,8 +246,18 @@ private:
     void updatePortraits();
     void activateSlot(Slot slot);
     void selectSlot(Slot slot);
-    /** Give control to the party member at the index, or to the next member standing when negative. */
-    void changeCharacter(int member);
+    /** The pointer or the keyboard is on the slot's button: the list shows its items, and the label its name. */
+    void enterSlot(Slot slot);
+    /**
+     * Shows the character after a change of character: an open item list
+     * closes; with none open, the slot entered stays entered, listing its
+     * items for the character now shown.
+     */
+    void showChangedCharacter();
+    /** Give control to the party member at party place \p place, when it is standing, with the entry sound. */
+    void changeCharacter(int place);
+    /** Give control to the \p count-th member standing after the leader, with the entry sound; a negative count counts back. */
+    void stepCharacter(int count);
 
     std::shared_ptr<graphics::Texture> getEmptySlotIcon(Slot slot) const;
     /** The interface string of strRef, its tokens resolved; empty without a backing. */

@@ -4996,7 +4996,7 @@ bool Creature::applyDeathEffect(const std::shared_ptr<Object> &damager, bool spe
     _dead = !partyDeath;
     const auto leader = _game.party().getLeader();
     if (leader.get() == this) {
-        _game.party().changeToNextLivingMember(true);
+        _game.party().changeToNextLivingMember(1, true);
         // The controlled creature's death closes any popup it had open.
         _game.closeMessagePopup();
     }
@@ -14128,10 +14128,17 @@ bool Creature::canLearnPower(SpellType power, ClassType owner) const {
 const Object &Creature::itemRepositoryOwner(bool useParty) const {
     // The party's items are held by the player character, whoever is
     // controlled.
-    if ((isPartyMember() && useParty) || _game.inventoryMenuCharacter() != -1) {
-        return *_game.party().actualPlayer();
+    const auto &party = _game.party();
+    bool shared;
+    if (_game.isTSL()) {
+        shared = (isPartyMember() && useParty) || _game.inventoryMenuCharacter() != -1;
+    } else {
+        const auto identity = party.rosterIdentity(*this);
+        const bool browsedCompanion = identity && identity->kind == RosterKind::Npc &&
+                                      identity->slot == _game.inventoryMenuCharacter();
+        shared = useParty && (isPartyMember() || browsedCompanion);
     }
-    return *this;
+    return shared ? *party.actualPlayer() : *this;
 }
 
 std::vector<Creature::ItemPowerSource> Creature::talentItemPowers() const {

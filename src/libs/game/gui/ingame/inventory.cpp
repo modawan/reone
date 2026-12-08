@@ -139,12 +139,10 @@ void InventoryMenu::onGUILoaded() {
         // A portrait hands control to its party member, whose stats and
         // equipped items the screen then shows.
         auto changeCharacter = [this](int member) {
-            if (!_backing) {
-                return;
+            if (_backing && changeCharacterByPortrait(member, [this](int at) { return _backing->changeCharacter(at); })) {
+                refreshPortraits();
+                refreshItems();
             }
-            _backing->changeCharacter(member);
-            refreshPortraits();
-            refreshItems();
         };
         _controls.BTN_CHANGE1->setOnClick([changeCharacter]() { changeCharacter(1); });
         _controls.BTN_CHANGE2->setOnClick([changeCharacter]() { changeCharacter(2); });
@@ -155,6 +153,17 @@ void InventoryMenu::onGUILoaded() {
             }
         }
     }
+}
+
+bool InventoryMenu::handle(const input::Event &event) {
+    if (isPartyKey(event)) {
+        if (changeCharacterOnPartyKey([this](int by) { return _backing && _backing->stepCharacter(by); })) {
+            refreshPortraits();
+            refreshItems();
+        }
+        return true;
+    }
+    return PresentationGUI::handle(event);
 }
 
 void InventoryMenu::configureItemsListBox() {

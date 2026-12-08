@@ -48,12 +48,18 @@ public:
     }
 
     void setBacking(std::shared_ptr<IInventoryMenuBacking> backing);
+    /** The party key gives control to the next member standing, whose items the screen then shows. */
+    bool handle(const input::Event &event) override;
     /** Shows a message by its string reference. */
     void setOnMessage(std::function<void(int)> callback) { _onMessage = std::move(callback); }
 
     void refreshPortraits();
     /** Lists the items again and selects the given row, or the last one when the list is shorter. */
     void refreshItems(int selectedRow = 0);
+    void refreshCharacter() override {
+        refreshPortraits();
+        refreshItems();
+    }
     /** The items the player looked at while the inventory was shown are no longer new. */
     void markViewedItemsSeen();
 

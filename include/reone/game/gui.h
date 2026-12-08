@@ -89,6 +89,29 @@ protected:
     void showOnlyNamedControls(
         const std::unordered_set<std::string> &controls,
         const std::unordered_set<std::string> &titleControls = kNoTitleControls);
+
+    /**
+     * Changes character by a portrait button on an in-game menu, as
+     * changeCharacterByPortrait does: control goes to the member at party
+     * place \p place.
+     * @return whether control moved
+     */
+    bool changeMenuCharacterByPortrait(int place);
+    /**
+     * Changes character by an arrow on an in-game menu, as
+     * changeCharacterByPortrait does: control goes to the \p count-th member
+     * standing after the leader, or before it for a negative count.
+     * @return whether control moved
+     */
+    bool stepMenuCharacter(int count);
+    /**
+     * Changes character by the party key on an in-game menu, as
+     * changeCharacterOnPartyKey does: control goes to the next member
+     * standing.
+     * @return whether control moved
+     */
+    bool changeMenuCharacterOnPartyKey();
+
     /**
      * A creature for a 3D view on \p sceneGraph that looks as \p shown does:
      * its appearance, its good/evil, the texture variation it shows and a
