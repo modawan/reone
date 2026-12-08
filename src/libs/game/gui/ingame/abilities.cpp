@@ -62,6 +62,12 @@ static constexpr int kStrRefUnknownPowerDescription = 125556;
 /** The text of a value a secret power keeps hidden. */
 static constexpr char kHiddenValue[] = "--";
 
+// A skill row is 42 high, its icon square 42 across; the list's room left
+// only spaces the rows. TSL draws the icon 27 across, 7 in from the
+// square's left and top.
+static constexpr int kSkillRowHeight = 42;
+static constexpr gui::IconInset kTSLSkillIconInset {42.0f, 7.0f, 27.0f};
+
 // The tutorials each view asks for as it opens.
 static constexpr int kSkillsViewTutorial = 36;
 static constexpr int kFeatsViewTutorial = 37;
@@ -119,6 +125,12 @@ void AbilitiesMenu::onGUILoaded() {
         IconChainLook::Owned);
     _chainScrollBarExtent = scrollBar.extent();
     _chain->setVisible(false);
+    // The chart takes its cells from the layout's rows before the skill rows
+    // take their own height.
+    _controls.LB_ABILITY->setItemAuthoredHeight(kSkillRowHeight);
+    if (_game.isTSL()) {
+        protoItem.setIconInset(kTSLSkillIconInset);
+    }
 
     _controls.BTN_SKILLS->setOnClick([this]() {
         setView(View::Skills);
