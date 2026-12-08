@@ -37,7 +37,7 @@ void CharGenStepControls::light(bool current, bool tsl) const {
     name.setSelected(current);
     number.setTextPulsing(current);
     name.setTextPulsing(current);
-    const glm::vec3 text = current ? (tsl ? kTSLColorNewHighlight : kColorYellow)
+    const glm::vec3 text = current ? (tsl ? kTSLColorNewHighlight : kGUIColorHilight)
                                    : (tsl ? kTSLColorDisabledControlText : kK1ColorDisabledText);
     number.setTextColor(text);
     name.setTextColor(text);

@@ -574,7 +574,7 @@ void CraftingPanel::describeCreatable(const Creatable &creatable) {
     const auto skillName = skill ? skill->name : std::string();
     const int rank = _game.party().getLeader()->getUnopposedSkillRank(baseSkill);
     _controls.LBL_RELATEDSKILL->setTextMessage(skillName + " (" + std::to_string(rank) + ")");
-    _controls.LBL_RELATEDSKILL->setTextColor(creatable.available ? kTSLColorUpgradeText : kTSLColorRed);
+    _controls.LBL_RELATEDSKILL->setTextColor(creatable.available ? kTSLColorUpgradeText : kColorRed);
     // An infinite match shows the infinite string, as the breakdown view does.
     const int stock = stockOf(*creatable.item);
     _controls.LBL_STOCK_VALUE->setTextMessage(stock == kInfiniteStock
@@ -1015,7 +1015,7 @@ void UpgradeItemsPanel::onGUILoaded() {
     // taking the same colours.
     auto &protoItem = _controls.LB_ITEMS->protoItem();
     protoItem.setBorderColor(kK1ColorBlue);
-    protoItem.setHilightColor(kK1ColorYellow);
+    protoItem.setHilightColor(kGUIColorHilight);
     _controls.LB_ITEMS->setOnItemDoubleClick([this](const std::string &tag) {
         _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
         pick(std::stoi(tag));
@@ -1326,7 +1326,7 @@ void ItemUpgradePanel::onGUILoaded() {
     }
     auto &protoItem = _controls.LB_ITEMS->protoItem();
     protoItem.setBorderColor(tsl ? kTSLColorUpgradeBorder : kK1ColorBlue);
-    protoItem.setHilightColor(tsl ? kTSLColorUpgradeText : kK1ColorYellow);
+    protoItem.setHilightColor(tsl ? kTSLColorUpgradeText : kGUIColorHilight);
     protoItem.setHilightPulsing(true, false);
 
     const std::vector<std::string> suffixes = tsl
@@ -2395,7 +2395,7 @@ void UpgradeSelectionGUI::onGUILoaded() {
         // The kind buttons are framed blue, their hilight yellow and pulsing,
         // their fill taking the same colours.
         kindButton.button->setBorderColor(kK1ColorBlue);
-        kindButton.button->setHilightColor(kK1ColorYellow);
+        kindButton.button->setHilightColor(kGUIColorHilight);
         kindButton.button->setHilightPulsing(true, false);
     }
     // The kind buttons alone take the keyboard.
@@ -2557,7 +2557,7 @@ void UpgradeSelectionGUI::describeKind(UpgradableType kind) {
     const bool held = _kindsHeld.count(kind) > 0;
     _activeKind = held ? std::optional<UpgradableType> {kind} : std::nullopt;
     _controls.BTN_UPGRADEITEMS->setTextColor(held ? kK1ColorBlue : kK1ColorDisabledText);
-    _controls.BTN_UPGRADEITEMS->setBorderColor(held ? kK1ColorEnabledIcon : kK1ColorDisabledIcon);
+    _controls.BTN_UPGRADEITEMS->setBorderColor(held ? kColorWhite : kColorDisabledIcon);
 }
 
 void UpgradeSelectionGUI::onSelectionChanged(const std::string &control, bool selected) {

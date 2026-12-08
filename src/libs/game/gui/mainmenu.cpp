@@ -539,7 +539,7 @@ void MainMenu::loadMoviesPage() {
         proto.setTextColor(kTSLColorNewText);
     } else {
         proto.setBorderColor(kK1ColorBlue);
-        proto.setHilightColor(kK1ColorYellow);
+        proto.setHilightColor(kGUIColorHilight);
     }
     proto.setHilightPulsing(true, _game.isTSL());
     controls.LB_MOVIES->setItemAuthoredHeight(kMovieRowHeight);
@@ -737,7 +737,7 @@ void MainMenu::chooseSong(int row) {
     _chosenSong = row;
     list.setTakesKeyboardOnHover(true);
     _musicGUI->setActiveControl(list);
-    list.setItemColors(row, kTSLColorBonus, kTSLColorBonus);
+    list.setItemColors(row, kTSLColorNewBonus, kTSLColorNewBonus);
     _musicControls.LBL_TRACKNUM->setTextMessage(str(boost::format("%d/%d") % (row + 1) % _songs.size()));
 }
 

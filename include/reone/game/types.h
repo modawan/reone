@@ -75,47 +75,69 @@ constexpr char kSceneUpgradeLightsaber[] = "upgradelightsaber";
 constexpr char kScenePartySelect[] = "partyselect";
 
 constexpr glm::vec3 kGUIColorBase = glm::vec3(0.0f, 0.639216f, 0.952941f);
-constexpr glm::vec3 kGUIColorHilight = glm::vec3(0.980392f, 1.0f, 0.0f);
-/** KotOR's colour for what the player has not looked at yet: a new item or quest. */
-constexpr glm::vec3 kGUIColorNew = glm::vec3(0.95f, 0.0f, 0.85f);
+/**
+ * The GUI's hilight: the yellow KotOR's in-game screens light the active
+ * entry in, and both titles show a save made with cheats in.
+ */
+constexpr glm::vec3 kGUIColorHilight = glm::vec3(0.98f, 1.0f, 0.0f);
 
 constexpr glm::vec3 kTSLGUIColorBase = glm::vec3(0.192157f, 0.768627f, 0.647059f);
 constexpr glm::vec3 kTSLGUIColorHilight = glm::vec3(0.768627f, 0.768627f, 0.686275f);
 
-// The colours of a control that leads to travel or a party change: KotOR's
-// while it is open and while it is refused, and TSL's refused text.
-constexpr glm::vec3 kTravelOpenTextColor {0.0f, 0.66f, 0.98f};
-constexpr glm::vec3 kTravelOpenBorderColor {1.0f, 1.0f, 1.0f};
-constexpr glm::vec3 kTravelRefusedTextColor {0.0f, 0.33f, 0.49f};
-constexpr glm::vec3 kTravelRefusedBorderColor {0.35f, 0.35f, 0.35f};
-constexpr glm::vec3 kTSLTravelRefusedTextColor {0.4f, 0.4f, 0.3f};
-
-/** KotOR's in-game screens show plain values in blue. */
+/**
+ * KotOR's in-game screens show plain values in blue, as they do the text of a
+ * control that leads to travel or a party change while it is open.
+ */
 constexpr glm::vec3 kK1ColorBlue = glm::vec3(0.0f, 0.66f, 0.98f);
 /**
  * KotOR's in-game screens show disabled text in dark blue, the colour a
- * disabled label's or button's text takes too, and a workbench button's with
- * nothing to act on.
+ * disabled label's or button's text takes too, a workbench button's with
+ * nothing to act on, and a travel or party change control's while it is
+ * refused.
  */
 constexpr glm::vec3 kK1ColorDisabledText = glm::vec3(0.0f, 0.33f, 0.49f);
-/** KotOR: a workbench button's frame with something to act on. */
-constexpr glm::vec3 kK1ColorEnabledIcon = glm::vec3(1.0f);
-/** KotOR: a workbench button's frame with nothing to act on. */
-constexpr glm::vec3 kK1ColorDisabledIcon = glm::vec3(0.35f);
-/** KotOR's in-game screens light the active entry in yellow. */
-constexpr glm::vec3 kK1ColorYellow = glm::vec3(0.98f, 1.0f, 0.0f);
-/** KotOR's in-game screens show raised values, and lowered costs, in green. */
-constexpr glm::vec3 kK1ColorGreen = glm::vec3(0.28f, 0.92f, 0.11f);
+/**
+ * The grey both titles give a disabled icon or button's highlight and border,
+ * as KotOR's workbench button's frame with nothing to act on and a travel or
+ * party change control's border while it is refused.
+ */
+constexpr glm::vec3 kColorDisabledIcon = glm::vec3(0.35f, 0.35f, 0.35f);
+/**
+ * The white both titles' screens give a highlight or border that stands out,
+ * as KotOR's workbench button's frame with something to act on and a travel
+ * or party change control's border while it is open.
+ */
+constexpr glm::vec3 kColorWhite = glm::vec3(1.0f, 1.0f, 1.0f);
+/**
+ * The green KotOR's in-game screens show raised values and lowered costs in,
+ * and both titles healing.
+ */
+constexpr glm::vec3 kColorGreen = glm::vec3(0.28f, 0.92f, 0.11f);
+/** The red both titles show lowered values, damage, highlighted messages, a hostile target's flash and the pazaak opponent's moves in. */
+constexpr glm::vec3 kColorRed = glm::vec3(0.74f, 0.11f, 0.0f);
+/**
+ * The purple both games show experience in, and KotOR what the player has not
+ * looked at yet, the frame of a new item or quest, and the HUD's line for a
+ * walk that cannot get round.
+ */
+constexpr glm::vec3 kColorPurple = glm::vec3(0.95f, 0.0f, 0.85f);
+/** The orange both games show a level gained and the maps' companions in, and KotOR the HUD's line for a debilitated leader. */
+constexpr glm::vec3 kColorOrange = glm::vec3(0.98f, 0.45f, 0.0f);
 
-/** The colour of lowered values on TSL's in-game screens. */
-constexpr glm::vec3 kTSLColorRed = glm::vec3(0.74f, 0.11f, 0.0f);
+/** The colour of plain values on TSL's in-game screens. */
+constexpr glm::vec3 kTSLColorNewText = glm::vec3(0.1f, 0.7f, 0.55f);
+/** The colour of raised values, and lowered costs, on TSL's in-game screens. */
+constexpr glm::vec3 kTSLColorNewBonus = glm::vec3(0.95f, 0.66f, 0.3f);
 /** The colour of the active entry's text on TSL's in-game screens. */
 constexpr glm::vec3 kTSLColorNewHighlight = glm::vec3(0.7f, 0.7f, 0.6f);
-/** The text colour of the entries on TSL's crafting screens. */
-constexpr glm::vec3 kTSLColorUpgradeText = glm::vec3(0.0f, 0.66f, 0.98f);
+/** The text colour of the entries on TSL's crafting screens: KotOR's blue. */
+constexpr glm::vec3 kTSLColorUpgradeText = kK1ColorBlue;
 /** The border colour of the entries on TSL's crafting screens. */
 constexpr glm::vec3 kTSLColorUpgradeBorder = glm::vec3(0.0f, 0.33f, 0.5f);
-/** The colour of disabled text on TSL's in-game screens, as a crafting entry's that can't be chosen. */
+/**
+ * The colour of disabled text on TSL's in-game screens, as a crafting entry's
+ * that can't be chosen and a travel banner's while travel is refused.
+ */
 constexpr glm::vec3 kTSLColorDisabledText = glm::vec3(0.4f, 0.4f, 0.3f);
 /** TSL's interface green: frames, and the colour a message box takes when it closes. */
 constexpr glm::vec3 kTSLColorNewGreen = glm::vec3(0.05f, 0.35f, 0.27f);
@@ -123,48 +145,18 @@ constexpr glm::vec3 kTSLColorNewGreen = glm::vec3(0.05f, 0.35f, 0.27f);
 constexpr glm::vec3 kTSLColorLightGold = glm::vec3(0.64f, 0.53f, 0.18f);
 /** The frame of TSL's store message boxes. */
 constexpr glm::vec3 kTSLColorDarkGold = glm::vec3(0.31f, 0.25f, 0.09f);
-/** The colour of plain values on TSL's in-game screens. */
-constexpr glm::vec3 kTSLColorNewText = glm::vec3(0.1f, 0.7f, 0.55f);
-/** The colour of raised values, and lowered costs, on TSL's in-game screens. */
-constexpr glm::vec3 kTSLColorBonus = glm::vec3(0.95f, 0.66f, 0.3f);
-/** The yellow KotOR's in-game screens light the active entry in, and both titles show a save made with cheats in. */
-constexpr glm::vec3 kColorYellow = kK1ColorYellow;
-/** The green KotOR's in-game screens show raised values in, and both titles healing. */
-constexpr glm::vec3 kColorGreen = kK1ColorGreen;
-/** The red both titles show lowered values, damage, highlighted messages and a hostile target's flash in. */
-constexpr glm::vec3 kColorRed = kTSLColorRed;
-/**
- * The colour of a value an in-game screen shows raised (\p change above 0),
- * lowered (below 0) or as it is (0).
- */
+/** The colour TSL gives the text of a disabled label or button. */
+constexpr glm::vec3 kTSLColorDisabledControlText = glm::vec3(0.13f, 0.9f, 0.7f);
+/** The colour of a value raised (change > 0), lowered (< 0) or plain (0) on an in-game screen. */
 inline glm::vec3 bonusPenaltyColor(bool tsl, int change) {
     if (change > 0) {
-        return tsl ? kTSLColorBonus : kK1ColorGreen;
+        return tsl ? kTSLColorNewBonus : kColorGreen;
     }
     if (change < 0) {
-        return kTSLColorRed;
+        return kColorRed;
     }
     return tsl ? kTSLColorNewText : kK1ColorBlue;
 }
-/**
- * The grey both titles give a disabled icon or button's highlight and border,
- * as KotOR's workbench button's frame with nothing to act on.
- */
-constexpr glm::vec3 kColorDisabledIcon = kK1ColorDisabledIcon;
-/**
- * The white both titles' screens give a highlight or border that stands out,
- * as KotOR's workbench button's frame with something to act on.
- */
-constexpr glm::vec3 kColorWhite = kK1ColorEnabledIcon;
-/**
- * KotOR's new-entry purple, which the floating experience text and the HUD's
- * line for a walk that cannot get round use too.
- */
-constexpr glm::vec3 kColorPurple = kGUIColorNew;
-/** The orange of the floating level-up text, and of the HUD's line for a debilitated leader. */
-constexpr glm::vec3 kColorOrange = glm::vec3(0.98f, 0.45f, 0.0f);
-/** The colour TSL gives the text of a disabled label or button. */
-constexpr glm::vec3 kTSLColorDisabledControlText = glm::vec3(0.13f, 0.9f, 0.7f);
 
 /** Whether an item joins a matching stack where it lands, or keeps a stack of its own. */
 enum class ItemStacking {

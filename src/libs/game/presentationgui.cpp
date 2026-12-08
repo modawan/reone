@@ -135,7 +135,7 @@ void PresentationGUI::setActiveTextColors(IGUI &gui) const {
 }
 
 glm::vec3 PresentationGUI::activeButtonTextColor() const {
-    return isTSL() ? kTSLColorNewHighlight : kColorYellow;
+    return isTSL() ? kTSLColorNewHighlight : kGUIColorHilight;
 }
 
 void PresentationGUI::showButtonUsable(Button &button, bool usable) const {
@@ -390,7 +390,7 @@ void PresentationGUI::useK1ListEntryColors(Control &protoItem) {
 
 void PresentationGUI::useNewEntryStyle(ListBox::Item &entry) const {
     static constexpr float kNewEntryFrameAlpha = 0.5f;
-    const glm::vec3 color {isTSL() ? kTSLColorBonus : kGUIColorNew};
+    const glm::vec3 color {isTSL() ? kTSLColorNewBonus : kColorPurple};
     entry.borderColor = color;
     entry.hilightColor = color;
     entry.frameAlpha = kNewEntryFrameAlpha;

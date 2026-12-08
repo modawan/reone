@@ -57,9 +57,6 @@ static constexpr float kMinimapMapHeight = 256.0f;
  */
 static constexpr float kFogBlotCells = 4.0f;
 
-/** The orange the map marks a companion in. */
-static const glm::vec3 kCompanionColor {0.98f, 0.45f, 0.0f};
-
 /** The leader's arrow on the map screen. */
 static constexpr char kMapArrowResRef[] = "mm_barrow";
 
@@ -288,7 +285,7 @@ void Map::renderNotes(Mode mode, const glm::vec4 &rect, float scale) {
     // The selected note, and a note under the pointer, are lit: KotOR's in
     // yellow over blue, TSL's in its bonus orange over its text green.
     const bool tsl = _game.isTSL();
-    const glm::vec3 litColor(tsl ? kTSLColorBonus : kK1ColorYellow);
+    const glm::vec3 litColor(tsl ? kTSLColorNewBonus : kGUIColorHilight);
     const glm::vec3 color(tsl ? kTSLColorNewText : kK1ColorBlue);
 
     for (const auto &marker : noteMarkers(rect, scale)) {
@@ -325,7 +322,7 @@ void Map::renderParty(Mode mode, const glm::vec4 &rect, float scale, float pulsi
                 size,
                 size),
             *_companionTexture,
-            glm::vec4(kCompanionColor, 1.0f),
+            glm::vec4(kColorOrange, 1.0f),
             ShaderProgramId::mvpIcon);
     }
 

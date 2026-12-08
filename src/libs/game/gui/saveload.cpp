@@ -317,7 +317,7 @@ void SaveLoad::onGUILoaded() {
     if (!_game.isTSL()) {
         _controls.LB_GAMES->protoItem().setUseBorderColorOverride(true);
         _controls.LB_GAMES->protoItem().setBorderColorOverride(kK1ColorBlue);
-        _controls.LB_GAMES->protoItem().setHilightColor(kK1ColorYellow);
+        _controls.LB_GAMES->protoItem().setHilightColor(kGUIColorHilight);
     }
     _controls.LB_GAMES->protoItem().setHilightPulsing(true, false);
     if (_controls.CB_CLOUDSAVE) {
@@ -695,7 +695,7 @@ void SaveLoad::describeRow(int row) {
         _controls.LBL_SCREENSHOT->setBorderFill(std::move(screenshot));
     }
     _controls.LBL_SCREENSHOT->setTextMessage(std::move(screenshotText));
-    _controls.LBL_SCREENSHOT->setTextColor(cheatUsed ? kColorYellow : _screenshotTextColor);
+    _controls.LBL_SCREENSHOT->setTextColor(cheatUsed ? kGUIColorHilight : _screenshotTextColor);
     _controls.LBL_PM1->setBorderFill(std::move(portraits[0]));
     _controls.LBL_PM2->setBorderFill(std::move(portraits[1]));
     _controls.LBL_PM3->setBorderFill(std::move(portraits[2]));

@@ -78,9 +78,9 @@ std::optional<int> pazaakResultStrRef(PazaakPresentationEventType event) {
 namespace {
 
 constexpr glm::vec3 kTSLPazaakGold {0.8f, 0.65f, 0.2f};
-// The games' cyan and red, which End Turn and Stand flash.
+// The games' cyan, which End Turn and Stand flash for the player; they flash
+// red for the opponent.
 constexpr glm::vec3 kFlashCyan {0.4f, 1.0f, 1.0f};
-constexpr glm::vec3 kFlashRed {0.74f, 0.11f, 0.0f};
 constexpr float kFlashDuration = 0.8f;
 // A flash swings between the dim colour and its own 3.75 times a second.
 constexpr float kFlashRate = 23.561945f;
@@ -1268,11 +1268,11 @@ void PazaakBoardGUI::showOpponentEvent(PazaakOpponentEvent event) {
     auto &sounds = _services.game.guiSounds;
     if (event == PazaakOpponentEvent::Stand) {
         if (!_game.isTSL()) {
-            startFlash(_standFlash, kFlashRed);
+            startFlash(_standFlash, kColorRed);
         }
         sounds.play(sounds.getOnClick());
     } else if (event == PazaakOpponentEvent::EndTurn) {
-        startFlash(_endTurnFlash, kFlashRed);
+        startFlash(_endTurnFlash, kColorRed);
         sounds.play(sounds.getOnClick());
     }
 }

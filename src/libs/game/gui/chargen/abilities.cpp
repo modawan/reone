@@ -84,7 +84,7 @@ void CharGenAbilities::onGUILoaded() {
     // KotOR draws the selected ability yellow and the others blue; TSL draws
     // the selected ability in the highlight colour and the others in the
     // colour the layout gives the Strength label.
-    _focusedRowColor = _game.isTSL() ? kTSLColorNewHighlight : kColorYellow;
+    _focusedRowColor = _game.isTSL() ? kTSLColorNewHighlight : kGUIColorHilight;
     _rowColor = _game.isTSL() ? _controls.STR_LBL->text().color : kK1ColorBlue;
 
     _controls.BTN_ACCEPT->setOnClick([this]() {

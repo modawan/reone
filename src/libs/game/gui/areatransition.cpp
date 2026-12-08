@@ -52,16 +52,16 @@ void AreaTransition::onGUILoaded() {
     _gui->refreshLayout();
     // The banner's colour tints its images as well as their frames. A dimmed
     // banner draws both in the refused colour.
-    _controls.LBL_TEXTBG->setBorderColorOverride(kTravelRefusedBorderColor);
-    _controls.LBL_ICON->setBorderColorOverride(kTravelRefusedBorderColor);
+    _controls.LBL_TEXTBG->setBorderColorOverride(kColorDisabledIcon);
+    _controls.LBL_ICON->setBorderColorOverride(kColorDisabledIcon);
     if (_game.isTSL()) {
-        _travelRefusedTextColor = kTSLTravelRefusedTextColor;
+        _travelRefusedTextColor = kTSLColorDisabledText;
     } else {
         // KotOR's open banner is white with blue text.
-        _controls.LBL_TEXTBG->setBorderColor(kTravelOpenBorderColor);
-        _controls.LBL_ICON->setBorderColor(kTravelOpenBorderColor);
-        _controls.LBL_DESCRIPTION->setTextColor(kTravelOpenTextColor);
-        _travelRefusedTextColor = kTravelRefusedTextColor;
+        _controls.LBL_TEXTBG->setBorderColor(kColorWhite);
+        _controls.LBL_ICON->setBorderColor(kColorWhite);
+        _controls.LBL_DESCRIPTION->setTextColor(kK1ColorBlue);
+        _travelRefusedTextColor = kK1ColorDisabledText;
     }
     _travelOpenTextColor = _controls.LBL_DESCRIPTION->text().color;
     _travelOpen = true;

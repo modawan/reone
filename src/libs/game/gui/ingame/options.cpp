@@ -71,7 +71,7 @@ static glm::vec3 checkBoxColor(bool tsl) {
 }
 
 static glm::vec3 checkBoxHilightColor(bool tsl) {
-    return tsl ? kTSLColorNewHighlight : kK1ColorYellow;
+    return tsl ? kTSLColorNewHighlight : kGUIColorHilight;
 }
 
 void OptionsMenu::showCheckBoxes(IGUI &panel) {
