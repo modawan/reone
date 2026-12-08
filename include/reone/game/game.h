@@ -3471,11 +3471,13 @@ private:
     void readyLoadingPicture(const std::string &moduleName);
     /**
      * Runs \p block behind the loading screen, showing the loading picture of
-     * the module named \p moduleName unless it is up already.
+     * the module named \p moduleName unless it is up already. With \p music
+     * the loading music replaces the menu music while it shows; without, the
+     * music is left as it is.
      */
-    void withLoadingScreen(const std::string &moduleName, const std::function<void()> &block);
+    void withLoadingScreen(const std::string &moduleName, bool music, const std::function<void()> &block);
     /** Puts the loading screen up, as withLoadingScreen does before its block. */
-    void beginLoadingScreen(const std::string &moduleName);
+    void beginLoadingScreen(const std::string &moduleName, bool music);
     /** Ends what the loading screen began, as withLoadingScreen does after its block. */
     void endLoadingScreen();
     /**
