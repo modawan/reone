@@ -1362,11 +1362,11 @@ void Conversation::pickReply(int index) {
             finish();
             return;
         }
-        // The next entry waits for the reply's own hold and for a screen the
+        // The next entry waits for the reply's own hold, for a screen the
         // reply's script opened that pauses the world, such as a station or
-        // party selection, to close; a reply leading nowhere has ended the
-        // conversation regardless.
-        if (_game.holdsConversation() || !_endEntryTimer.elapsed() || isWaiting()) {
+        // party selection, to close, and for the pause to end; a reply
+        // leading nowhere has ended the conversation regardless.
+        if (_game.holdsConversation() || _game.isPaused() || !_endEntryTimer.elapsed() || isWaiting()) {
             _pendingEntry = entryIdx;
             return;
         }
@@ -1619,8 +1619,8 @@ void Conversation::update(float dt) {
     } else if (_pendingEntry) {
         _endEntryTimer.update(dt);
         // A skip ends the hold of a reply taken without a choice in the same
-        // way.
-        if (!_paused) {
+        // way. No line is spoken while the game is paused.
+        if (!_paused && !_game.isPaused()) {
             const bool skipped = _entrySkipped && isSkippableEntry();
             if (skipped || (_endEntryTimer.elapsed() && !isWaiting())) {
                 if (skipped) {

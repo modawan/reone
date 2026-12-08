@@ -363,8 +363,9 @@ TEST_F(ConversationTest, queued_resume_action_is_consumed_without_a_conversation
     EXPECT_TRUE(actor->actions().empty());
 }
 
+// A conversation that is open is active under any screen; one retained but not
+// open is not.
 TEST_F(ConversationTest, game_pause_and_resume_ignore_a_retained_inactive_conversation) {
-    startSilent();
     attachConversation(Game::Screen::InGame);
 
     ASSERT_FALSE(_conversation->isPaused());

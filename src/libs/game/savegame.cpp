@@ -882,10 +882,10 @@ Game::prepareCurrentModuleWorkingState(const std::string &destination) {
 void Game::updateScriptAutoSave() {
     // One asked for with a module change, or as a module is left or entered,
     // waits until the party has arrived, the enter scripts have run and any
-    // movie they play is over. It waits for a turret's fight to end too, which
-    // a save does not take up again.
+    // movie they play is over. It waits for a turret's fight and a conversation
+    // to end too, which a save does not take up again.
     if (!_scriptAutoSavePending || _pendingSave || isModuleTransitionScheduled() || _fadeArrival || _turret.isActive() ||
-        saveEligibility() != SaveEligibilityReason::None) {
+        isConversationActive() || saveEligibility() != SaveEligibilityReason::None) {
         return;
     }
     _scriptAutoSavePending = false;

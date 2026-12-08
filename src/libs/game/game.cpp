@@ -297,6 +297,15 @@ std::shared_ptr<Store> Game::newStore(std::string sceneName) {
     return newObject<Store>(std::move(sceneName), *this, _services);
 }
 
+bool Game::isConversationActive() const {
+    return _screen == Screen::Conversation || (_conversation && _conversation->isRunning());
+}
+
+bool Game::isContainerOverConversation() const {
+    return _screen == Screen::Container && _containerUnderneath == Screen::Conversation && _conversation &&
+           _conversation->isRunning();
+}
+
 bool Game::isAnimatedCutsceneShowing() const {
     return isConversationActive() && _conversation && _conversation->isAnimatedCutscene();
 }
@@ -522,12 +531,12 @@ static const char *screenName(Game::Screen screen) {
 // running module; levelling up is the only character generation with a
 // module behind it. Their pause freezes the area: its scene stops animating,
 // its animated camera included, and a conversation shown under them waits
-// for them to close.
-static bool pausesWorld(Game::Screen screen) {
+// for them to close. The container screen pauses only when it opened outside
+// a conversation.
+static bool pausesWorld(Game::Screen screen, bool containerPausesArea) {
     switch (screen) {
     case Game::Screen::CharacterGeneration:
     case Game::Screen::InGameMenu:
-    case Game::Screen::Container:
     case Game::Screen::Store:
     case Game::Screen::PartySelection:
     case Game::Screen::SaveLoad:
@@ -535,6 +544,8 @@ static bool pausesWorld(Game::Screen screen) {
     case Game::Screen::UpgradeSelection:
     case Game::Screen::LabStation:
         return true;
+    case Game::Screen::Container:
+        return containerPausesArea;
     default:
         return false;
     }
@@ -546,8 +557,9 @@ static bool isStationScreen(Game::Screen screen) {
 }
 
 // The screens that leave the world running: play, a conversation, the death
-// sequence, the turret, whose scripts are the module's, and pazaak.
-static bool runsWorld(Game::Screen screen) {
+// sequence, the turret, whose scripts are the module's, pazaak, and a
+// container screen that does not pause it.
+static bool runsWorld(Game::Screen screen, bool containerPausesArea) {
     switch (screen) {
     case Game::Screen::InGame:
     case Game::Screen::Conversation:
@@ -558,13 +570,15 @@ static bool runsWorld(Game::Screen screen) {
     case Game::Screen::PazaakSetup:
     case Game::Screen::PazaakBoard:
         return true;
+    case Game::Screen::Container:
+        return !containerPausesArea;
     default:
         return false;
     }
 }
 
 bool Game::holdsWorld() const {
-    return _paused || pausesWorld(_screen);
+    return _paused || pausesWorld(_screen, _containerPausesArea);
 }
 
 // The menus over a module keep music, its stingers and the GUI's sounds
@@ -598,7 +612,9 @@ static bool isSoundPausingMenu(Game::Screen screen) {
 // keeps the load's sound mode. A loading screen keeps music, its stingers and
 // the GUI's sounds only when it has loading music, and otherwise pauses every
 // sound too. Other sounds play as usual during a movie and with no module. In
-// TSL a conversation plays on under the player's pause.
+// TSL a conversation plays on under the player's pause. In KotOR a container
+// screen that pauses the area pauses its sounds as the player's pause does; in
+// TSL they play on.
 void Game::applySoundMode() {
     auto mode = SoundMode::Playing;
     if (_loadScreenSaving && !_transitionInProgress) {
@@ -608,7 +624,8 @@ void Game::applySoundMode() {
     } else if (!_movie && _module) {
         if (isSoundPausingMenu(_screen)) {
             mode = SoundMode::Menu;
-        } else if (isPausedAtFrameEnd() && (_screen != Screen::Conversation || !isTSL())) {
+        } else if ((isPausedAtFrameEnd() && (_screen != Screen::Conversation || !isTSL())) ||
+                   (!isTSL() && _screen == Screen::Container && _containerPausesArea)) {
             // Sound pauses as soon as a pause is asked for.
             mode = SoundMode::PlayerPause;
         }
@@ -1800,7 +1817,7 @@ void Game::updateFrame(float frameTime) {
     updateTemporaryDeath();
     updateHostileHilites(dt);
 
-    bool updModule = !_movie && _module && runsWorld(_screen);
+    bool updModule = !_movie && _module && runsWorld(_screen, _containerPausesArea);
     if (updModule && !_paused) {
         _floatingText.update(worldDt);
         _attackMashTime = std::max(0.0f, _attackMashTime - worldDt);
@@ -1850,7 +1867,7 @@ void Game::updateFrame(float frameTime) {
     // While the world is held, creatures new to it still run their creation
     // script and every object its actions, with the clock stopped; an event
     // an action posts is delivered in the same frame.
-    const bool moduleLive = updModule || (!_movie && _module && pausesWorld(_screen));
+    const bool moduleLive = updModule || (!_movie && _module && pausesWorld(_screen, _containerPausesArea));
     if (moduleLive && !(updModule && !_paused)) {
         auto heldModule = _module;
         auto generation = _runtimeSessionGeneration;
@@ -1896,6 +1913,10 @@ void Game::updateFrame(float frameTime) {
     }
     syncPartyCombatMode();
     commitTutorialWindow();
+    // A conversation goes on under the container screen shown over it.
+    if (isContainerOverConversation()) {
+        _conversation->update(dt);
+    }
     // While the main interface shows, in play or over a conversation, a TSL
     // follower that can level up does so by itself rather than showing a
     // mark.
@@ -1910,7 +1931,7 @@ void Game::updateFrame(float frameTime) {
     }
     // A line the conversation took up in its update is shown through its own
     // camera in this frame, not through the one its last line had.
-    if (_screen == Screen::Conversation) {
+    if (_screen == Screen::Conversation || isContainerOverConversation()) {
         takeConversationCamera();
     }
     if (conversationGivesInputToPlay() && _hudPanelShown) {
@@ -2650,7 +2671,7 @@ void Game::endSourceSession(const std::string &destination) {
     // screen first), so a conversation the transition cuts off is found by its
     // own state too: left running, its participants would keep their
     // in-conversation flag in the next module.
-    if (_conversation && (_screen == Screen::Conversation || _conversation->isRunning())) {
+    if (_conversation && isConversationActive()) {
         _conversation->cleanupForModuleTransition();
     }
     // A station open across the change has nothing to return to; left
@@ -3391,7 +3412,8 @@ void Game::buildDestination(ModuleLoad &load) {
     _areaMusic.load(_module->area());
 
     _globalFade.finishLoading(arrival);
-    if (!isConversationActive()) {
+    // A conversation that opened during the load keeps its screen.
+    if (_screen != Screen::Conversation || !_conversation->isRunning()) {
         openInGame();
     }
     // The arrival gives play the keys, or the area's minigame, which takes the
@@ -6593,6 +6615,10 @@ void Game::renderGUI() {
         _hud->renderModal();
     }
     if (!gameplayHUD) {
+        // The container screen is drawn over the conversation it was opened over.
+        if (isContainerOverConversation()) {
+            _conversation->render();
+        }
         // A station is drawn alone, over its own backdrop: the screen it
         // covers is not. Pazaak's wager is a box over the side deck.
         if (_screen == Screen::PazaakWager && _pazaakSetup) {
@@ -7354,6 +7380,12 @@ void Game::updateCamera(float dt, float worldDt) {
     }
     auto &thirdPerson = *area.getCamera<ThirdPersonCamera>(CameraType::ThirdPerson);
     switch (_screen) {
+    case Screen::Container:
+        // Under the container screen a conversation keeps its camera.
+        if (!isContainerOverConversation()) {
+            break;
+        }
+        [[fallthrough]];
     case Screen::Conversation:
         takeConversationCamera();
         break;
@@ -10739,11 +10771,23 @@ void Game::openContainer(const std::shared_ptr<Object> &container) {
     if (_screen != Screen::Container) {
         _containerPointerReturn = _container->pointAtControl("BTN_OK");
     }
+    // The screen pauses the area unless a conversation is under way.
+    _containerPausesArea = !_dialogUnderWay;
+    if (_screen != Screen::Container) {
+        _containerUnderneath = _screen;
+    }
     changeScreen(Screen::Container);
     setInputClass(InputClass::Menu);
 }
 
+// Closing gives play the keys, over a conversation too for the rest of it;
+// outside one, a running minigame takes them.
 void Game::closeContainerScreen() {
+    if (isContainerOverConversation()) {
+        changeScreen(Screen::Conversation);
+        setInputClass(InputClass::Play);
+        return;
+    }
     openInGame();
     setInputClass(returningInputClass());
 }
@@ -11104,7 +11148,7 @@ void Game::closeStation(Screen station) {
 }
 
 bool Game::holdsConversation() const {
-    return pausesWorld(_screen);
+    return pausesWorld(_screen, _containerPausesArea);
 }
 
 bool Game::playPazaak(
@@ -11784,8 +11828,11 @@ Game::Screen Game::safePazaakOriginScreen() const {
     case Screen::PazaakBoard:
         return _module ? Screen::InGame : Screen::None;
     case Screen::Conversation:
-        // The dialogue may finish after its action script opens Pazaak.
-        // Returning to the world cannot strand an ended conversation GUI.
+        // The dialogue may finish after its action script opens Pazaak; one
+        // still running comes back.
+        if (_conversation && _conversation->isRunning()) {
+            return Screen::Conversation;
+        }
         return _module ? Screen::InGame : Screen::None;
     default:
         return _pazaakOriginScreen;
@@ -11836,7 +11883,7 @@ bool Game::openLevelUpScreen(bool forced) {
 
     if (forced) {
         _levelUpReturnScreen = _screen;
-        _levelUpPaused = !_paused;
+        _levelUpPaused = !isPausedAtFrameEnd();
         if (_levelUpPaused) {
             setPaused(true);
         }
@@ -12019,6 +12066,11 @@ bool Game::startDialog(const std::shared_ptr<Object> &owner, const std::string &
         // A conversation that opens ends free look, and takes the keys until
         // it ends or hands them on.
         exitFreeLook();
+        // It closes the container screen, as closing it does, without closing
+        // the container.
+        if (_screen == Screen::Container) {
+            closeContainerScreen();
+        }
         changeScreen(Screen::Conversation);
         setInputClass(InputClass::Dialog);
         // Play's HUD goes until play has the keys again.
@@ -13178,7 +13230,7 @@ void Game::showScriptMessageBox(const std::string &text, const std::string &icon
 // A box opening while play runs pauses it; one opening while the boxes hold a
 // pause holds it too, so play resumes only once the last of them closes.
 void Game::holdBoxPause(bool &holder) {
-    if (!_paused && !_dialogUnderWay) {
+    if (!isPausedAtFrameEnd() && !_dialogUnderWay) {
         setPaused(true);
         _messageBoxPausedGame = true;
     }

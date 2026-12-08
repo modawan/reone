@@ -778,7 +778,11 @@ public:
      * the world.
      */
     Screen gameplayScreen() const;
-    /** Returns to play, which is the minigame while one runs. */
+    /**
+     * Returns to play: the minigame while one runs, else the world and its
+     * HUD, or, when the in-game menu closes over a conversation still going
+     * on, that conversation.
+     */
     void openInGame();
     /** Covers the screen with \p color at opacity \p alpha, over what is drawn so far. */
     void renderScreenFill(const glm::vec3 &color, float alpha);
@@ -897,7 +901,10 @@ public:
     void closeStore();
     /** KotOR's examine box: a message box dismissed with Close. */
     void showExamineBox(const std::string &message);
-    /** Leaves the container screen for the world. */
+    /**
+     * Leaves the container screen: the conversation it was opened over comes
+     * back while it runs, otherwise the world.
+     */
     void closeContainerScreen();
     /** Opens party selection over what is shown; it takes the menus' input class. */
     void openPartySelection(const PartySelectionContext &ctx);
@@ -1172,12 +1179,16 @@ public:
 
     ServicesView &services() const { return _services; }
 
-    /** True while a conversation owns the screen, i.e. a dialogue is running. */
-    bool isConversationActive() const {
-        return _screen == Screen::Conversation;
-    }
+    /**
+     * True while a dialogue is running: the conversation owns the screen, or
+     * it is still open under whatever screen is shown over it.
+     */
+    bool isConversationActive() const;
 
-    /** A conversation owns the screen, and its dialog is an animated cutscene. */
+    /** The container screen is shown over a conversation that is still running. */
+    bool isContainerOverConversation() const;
+
+    /** The conversation running is an animated cutscene, whatever screen is open over it. */
     bool isAnimatedCutsceneShowing() const;
 
     /**
@@ -2716,6 +2727,10 @@ private:
     GlobalFade::DialogTicket _conversationRequest;
     /** See admitConversationRequest. */
     bool _conversationRequestAdmitted {false};
+    /** Whether the container screen pauses the area: it does unless it opened during a conversation. */
+    bool _containerPausesArea {true};
+    /** The screen the container screen was last opened over. */
+    Screen _containerUnderneath {Screen::InGame};
     std::vector<HostileHilite> _hostileHilites;
 
     void showTarget(const std::shared_ptr<Object> &object, bool look, bool camera);
