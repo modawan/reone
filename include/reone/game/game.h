@@ -3608,7 +3608,8 @@ private:
     bool handleFreeLookKey(const input::KeyEvent &event);
     /**
      * The menu key and the menu page keys, in play and over the in-game menu:
-     * they open, change or close the menu.
+     * they open, change or close the menu. Over the menu the previous and next
+     * page keys step through its pages.
      * @return whether the key was taken
      */
     bool handleMenuKey(const input::KeyEvent &event);
