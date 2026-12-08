@@ -210,7 +210,6 @@ void InGameMenu::openPartySelection() {
 void InGameMenu::openMessages() {
     leaveTab(InGameMenuTab::Messages);
     _messages->refresh();
-    _messages->resetFilter();
     _host->changeTab(InGameMenuTab::Messages);
     _game.requestTutorialWindow(kMessagesTutorial);
 }

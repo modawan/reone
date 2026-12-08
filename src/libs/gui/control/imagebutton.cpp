@@ -68,10 +68,11 @@ void ImageButton::render(
     if (!_visible)
         return;
 
+    const int iconSide = _iconSquare ? _extent.height : 0;
     glm::ivec2 borderOffset(offset);
-    borderOffset.x += _extent.height;
+    borderOffset.x += iconSide;
 
-    glm::ivec2 size(_extent.width - _extent.height, _extent.height);
+    glm::ivec2 size(_extent.width - iconSide, _extent.height);
 
     if (_selected && _hilight) {
         renderBorder(*_hilight, borderOffset, size, pass);
@@ -79,7 +80,9 @@ void ImageButton::render(
         renderBorder(*_border, borderOffset, size, pass);
     }
 
-    renderIcon(offset, iconText, iconTexture, iconFrame, pass, iconTextColor);
+    if (_iconSquare) {
+        renderIcon(offset, iconText, iconTexture, iconFrame, pass, iconTextColor);
+    }
 
     if (!text.empty()) {
         renderText(text, borderOffset, size, pass);

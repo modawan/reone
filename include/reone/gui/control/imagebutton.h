@@ -77,6 +77,12 @@ public:
         scene::IRenderPass &pass,
         const std::optional<glm::vec3> &iconTextColor = std::nullopt);
 
+    /**
+     * Sets whether the button keeps a square at its left, as wide as it is
+     * high, for its icon, its frame and text beside the square. Kept unless
+     * set otherwise; without it they take the whole width.
+     */
+    void setIconSquare(bool square) { _iconSquare = square; }
     /** Sets whether the selected icon frame is drawn at the GUI's pulsing alpha, keeping its colour. */
     void setIconFrameHilightPulsing(bool pulsing) { _iconFrameHilightPulsing = pulsing; }
     /**
@@ -159,6 +165,8 @@ private:
     std::optional<glm::vec3> _iconFrameHilightColor;
     /** Whether the selected icon frame is drawn at the GUI's pulsing alpha. */
     bool _iconFrameHilightPulsing {false};
+    /** The button keeps a square for its icon (setIconSquare). */
+    bool _iconSquare {true};
     std::shared_ptr<graphics::Texture> _iconFrame;
     /** The icon text's font as named (setIconFont). */
     std::string _iconBaseFont {"dialogfont10x10"};

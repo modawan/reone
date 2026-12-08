@@ -760,6 +760,10 @@ int Control::borderDimension() const {
     return _border ? innerMeasure(*_border).corner.y : 0;
 }
 
+int Control::hilightDimension() const {
+    return _hilight ? innerMeasure(*_hilight).corner.y : 0;
+}
+
 Control::FrameMeasure Control::frameMeasure(const Border &border) const {
     FrameMeasure measure;
     if (border.dimension != 0 || !border.hasCorner()) {
