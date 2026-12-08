@@ -100,6 +100,7 @@ void ImageButton::renderIcon(
     look.textColor = iconTextColor.value_or(shownFrameColor());
     look.centred = _iconCentred;
     look.artScale = _frameLayoutScale;
+    look.inset = _iconInset ? &*_iconInset : nullptr;
     look.textFont = _iconFont.get();
     look.textBox = _iconTextBox ? &*_iconTextBox : nullptr;
     look.textScale = _scale;
@@ -121,7 +122,12 @@ void ImageButton::renderIconSlot(IRenderPass &pass, const IconSlot &slot, const 
     if (slot.frame) {
         pass.drawImage(*slot.frame, position, {side, side}, look.frameColor);
     }
-    if (slot.icon) {
+    if (slot.icon && look.inset && look.inset->squareSize > 0.0f) {
+        const float unit {side / look.inset->squareSize};
+        const int offset {static_cast<int>(std::lround(look.inset->offset * unit))};
+        const int size {static_cast<int>(std::lround(look.inset->iconSize * unit))};
+        pass.drawIcon(*slot.icon, position + glm::ivec2(offset), glm::ivec2(size));
+    } else if (slot.icon) {
         const auto [iconPosition, iconSize] = iconRect(*slot.icon, look.centred, look.artScale, position, side);
         pass.drawIcon(*slot.icon, iconPosition, iconSize);
     }
