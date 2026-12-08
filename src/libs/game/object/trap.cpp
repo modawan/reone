@@ -101,7 +101,7 @@ std::vector<TrapTypeRow> Trap::readTypes(ITwoDAs &twoDas) {
 }
 
 bool Trap::isHostileTo(const Object &trapped, Faction faction, const Creature &creature) {
-    return getObjectReputation(trapped, creature, trapped.game()) <= kHostileStanding &&
+    return !isFriendReputation(getObjectReputation(trapped, creature, trapped.game())) &&
            faction != creature.faction();
 }
 

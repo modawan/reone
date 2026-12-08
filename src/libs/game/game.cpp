@@ -8052,7 +8052,6 @@ static constexpr float kDegreesPerRadian = 57.2958f;
 static constexpr float kTargetUnseenGrace = 1.0f;
 static constexpr float kDeadTargetHold = 1.5f;
 static constexpr float kTargetMoveSpeedTime = 0.5f;
-static constexpr int kHostileStanding = 11;
 
 // A creature that is dead, or (TSL) a party member at zero vitality, or
 // (KotOR) temporarily dead, cannot hold the target.
@@ -8122,7 +8121,7 @@ std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Ar
                 continue;
             }
             hostile = placeable->isHostileAppearance();
-            rangeHostile = hostile && reputes.getReputation(placeable->faction(), leader.faction()) < kHostileStanding;
+            rangeHostile = hostile && isEnemyReputation(reputes.getReputation(placeable->faction(), leader.faction()));
         } else if (auto *door = dyn_cast<Door>(object.get())) {
             if (door->state() != DoorState::Closed || door->isStatic()) {
                 continue;
