@@ -2763,7 +2763,7 @@ bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_cloc
         }
         load.partyCarriedOver = _module && !load.initialSaveRestore;
         load.sourceScreen = _screen;
-        beginLoadingScreen(load.name);
+        beginLoadingScreen(load.name, /*music=*/true);
         load.screenUp = true;
         commitDestination(load);
         load.session = _runtimeSessionGeneration;
@@ -7736,7 +7736,7 @@ void Game::showLoadProgress(const std::string &moduleName, int progress) {
     _loadScreenProgress = progress;
 }
 
-void Game::beginLoadingScreen(const std::string &moduleName) {
+void Game::beginLoadingScreen(const std::string &moduleName, bool music) {
     // The picture is up before the work starts, and before the loading music
     // is decoded.
     if (!_loadPictureUp) {
@@ -7745,7 +7745,9 @@ void Game::beginLoadingScreen(const std::string &moduleName) {
     changeScreen(Screen::Loading);
     applySoundMode();
     render();
-    startLoadMusic();
+    if (music) {
+        startLoadMusic();
+    }
 }
 
 // KotOR's loading screen takes its music with it; TSL's plays on until the
@@ -7766,12 +7768,12 @@ void Game::endLoadingScreen() {
     _playerInputBlocked = false;
 }
 
-void Game::withLoadingScreen(const std::string &moduleName, const std::function<void()> &block) {
+void Game::withLoadingScreen(const std::string &moduleName, bool music, const std::function<void()> &block) {
     struct LoadPictureGuard {
         bool &value;
         ~LoadPictureGuard() { value = false; }
     } loadPictureGuard {_loadPictureUp};
-    beginLoadingScreen(moduleName);
+    beginLoadingScreen(moduleName, music);
     block();
     endLoadingScreen();
 }
@@ -11095,12 +11097,13 @@ void Game::startCharacterGeneration() {
     // Character generation loads as the class selection does, with no hint,
     // and every new character starts from a new class selection.
     // TSL's character generation plays its loading screen's music throughout;
-    // KotOR's plays its menu music once the panel is up.
+    // KotOR's loading screen leaves the menu music alone, and character
+    // generation plays its own once the panel is up.
     setLoadScreenHint(0);
     if (isTSL()) {
         setLoadMusicForModule(kClassSelectionLoadScreen);
     }
-    withLoadingScreen(kClassSelectionLoadScreen, [this]() {
+    withLoadingScreen(kClassSelectionLoadScreen, /*music=*/isTSL(), [this]() {
         _charGen->startCreation();
         _loadScreenProgress = 100;
         render();
