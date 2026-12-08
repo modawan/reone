@@ -357,8 +357,12 @@ void FirstPersonCamera::update(float dt) {
     }
 }
 
+// The keys held for turning and tilting are let go too, as their releases may
+// go to what opens.
 void FirstPersonCamera::stopMovement() {
     _moveDir = MovementDirection::None;
+    _turnLeft = _turnRight = false;
+    _pitchUp = _pitchDown = false;
 }
 
 void FirstPersonCamera::setPosition(const glm::vec3 &pos) {

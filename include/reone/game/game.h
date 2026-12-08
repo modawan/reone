@@ -381,6 +381,45 @@ public:
      */
     bool passDialogGate();
     bool isFreeLook() const { return _freeLook; }
+    /** Who has the player's keys. */
+    InputClass inputClass() const { return _inputClass; }
+    /**
+     * Hands the player's keys to \p inputClass; handing them to the class that
+     * has them changes nothing. Play shows play's HUD and takes the input
+     * back from the menus. The menus take the input and, when \p hidesHUD,
+     * hide play's HUD. A conversation lets go of the object under the
+     * pointer. A minigame needs the area's minigame: it lets go of the object
+     * under the pointer, takes play's HUD down and starts the area's turret
+     * unless a minigame is running or a module load is under way; without one
+     * the keys stay where they are.
+     * While the minigame has the keys, play's camera takes no turn or tilt
+     * from them. Play, after an arrival in a minigame area took the leader
+     * out of the scene, puts the leader of the moment back.
+     */
+    void setInputClass(InputClass inputClass, bool hidesHUD = true);
+    /**
+     * Whether an arrival in a minigame area took the leader out of the scene,
+     * so that play has no creature it controls and every creature is drawn.
+     */
+    bool minigameTookLeader() const { return _minigameTookLeader; }
+    /**
+     * Whether a key pressed in \p inputClass reaches play: a key bound to one
+     * of play's events only in the input classes whose keymap column takes
+     * that event, any other key always.
+     */
+    bool inputClassTakesKey(input::KeyCode key, InputClass inputClass) const;
+    /**
+     * A conversation closes: keys it still has go to the running minigame, if
+     * there is one, or to play. Free look goes on.
+     */
+    void finishConversationPresentation();
+    /**
+     * What took the keys for the menus closes and gives them back to the class
+     * it found, or, when that was a conversation, free look or a minigame that
+     * has ended since, as each gives them back itself. Keys the menus no
+     * longer have stay where they are.
+     */
+    void giveBackInputClass(InputClass inputClass);
     /**
      * While blocked, the player's presses, pointer motion and wheel are
      * ignored, except by a movie playing; releases still arrive, so nothing
@@ -561,7 +600,11 @@ public:
      * refused at once.
      */
     void requestStealth();
-    /** Ask whether to switch solo mode (and, for stealth, then use the skill). */
+    /**
+     * Ask whether to switch solo mode (and, for stealth, then use the skill).
+     * The query has the keys while it is up, as a message box does, and takes
+     * play's HUD down.
+     */
     void showSoloModeQuery(bool forStealth);
     void updateSoloModeQuery();
     /**
@@ -770,7 +813,9 @@ public:
      * Starts the turret of the module just arrived in. A turret comes up as
      * part of the arrival, after the module's load script and before anyone
      * enters: its actors' creation scripts build on what the load script set
-     * up, and the area's enter script runs with the turret already there.
+     * up, and the area's enter script runs with the turret already there. A
+     * turret area arrived in with no turret scheduled starts its turret with
+     * no origin.
      */
     void startScheduledTurret();
 
@@ -807,17 +852,19 @@ public:
      */
     void finishPostDialogCharacterSwitch();
     /**
-     * Open the controlled creature's level-up. A forced level-up, opened by a
-     * script, pauses play and cannot be cancelled. False, opening nothing,
-     * when there is no controlled creature with a level to gain, a level-up
-     * is already open or the screen cannot be loaded.
+     * Open the controlled creature's level-up, which has the keys while it
+     * is open. A forced level-up, opened by a script, pauses play and cannot
+     * be cancelled. False, opening nothing, when there is no controlled
+     * creature with a level to gain, a level-up is already open or the
+     * screen cannot be loaded.
      */
     bool openLevelUp(bool forced = false);
     /**
      * Leave a finished or cancelled level-up: back to the Character screen,
      * or after a forced level-up, which lifts the pause it put on, to the
      * screen it was opened over, or to play when that was a conversation that
-     * has ended meanwhile.
+     * has ended meanwhile, and gives the keys back to whoever had them.
+     * The Character screen takes the keys as the menu.
      */
     void closeLevelUp(bool forced);
     /**
@@ -837,16 +884,16 @@ public:
     /**
      * Shows the store, pausing play, over whatever is shown, which comes back
      * when it closes; over the in-game menu, or while a conversation is under
-     * way, nothing is shown.
+     * way, nothing is shown. The store takes the menus' input class.
      */
     void openStore(const std::shared_ptr<Store> &store);
-    /** The store closes, and the screen it was opened over comes back. */
+    /** The store closes, the screen it was opened over comes back and play, or a running minigame, has the keys. */
     void closeStore();
     /** KotOR's examine box: a message box dismissed with Close. */
     void showExamineBox(const std::string &message);
     /** Leaves the container screen for the world. */
     void closeContainerScreen();
-    /** Opens party selection over what is shown. */
+    /** Opens party selection over what is shown; it takes the menus' input class. */
     void openPartySelection(const PartySelectionContext &ctx);
     /** Closes party selection: what it was opened over comes back. */
     void closePartySelection();
@@ -875,7 +922,10 @@ public:
     bool openSaveLoad(SaveLoadMode mode);
     /** Say in the message box that there is no saved game to load. */
     void showNoSavedGamesMessage();
-    /** Opens the galaxy map on the planet, unless the screen can't be taken over or its travel script is running. */
+    /**
+     * The galaxy map opens over the screen it may take over, while no
+     * conversation is under way and the menus do not have the input.
+     */
     void openGalaxyMap(int initialPlanet);
     /** Whether a map's travel script is running: the galaxy map's, or the return to base. */
     bool isTravelScriptRunning() const;
@@ -944,6 +994,7 @@ public:
     void notePazaakTutorial(const std::vector<PazaakPresentationEvent> &events);
     /** The colours of pazaak's message boxes: TSL's own, KotOR's default. */
     std::optional<PopupColors> pazaakPopupColors() const;
+    /** A pazaak match is cut off, whatever its stage: back to where it was opened, and play, or a running minigame, has the keys. */
     void abortPazaak();
     void completePazaakIfReady();
 
@@ -1122,6 +1173,17 @@ public:
 
     /** A conversation owns the screen, and its dialog is an animated cutscene. */
     bool isAnimatedCutsceneShowing() const;
+
+    /**
+     * The conversation on the screen no longer has the keys: a screen closed
+     * over it gave them to play, or a script handed them on. Its reply keys
+     * then pick nothing, play's HUD shows under it while its panel is up and
+     * takes the pointer where no control of the conversation is under it,
+     * and the other keys go to play as the input class allows.
+     */
+    bool conversationGivesInputToPlay() const;
+    /** Such a conversation has one of its controls under the pointer. */
+    bool isPointerOnConversation() const;
 
     /** The object is the running dialogue's current speaker or listener. */
     bool isConversationSpeakerOrListener(const Object &object) const;
@@ -1434,7 +1496,10 @@ public:
      * it. Menu music keeps the area's music suspended.
      */
     void playMusic(const std::string &resRef);
-    /** Whether the alternate actions key, either Shift, was last pressed rather than released. */
+    /**
+     * Whether the alternate actions key, either Shift, was last pressed rather
+     * than released; entering a module lets go of it.
+     */
     bool alternateActionsHeld() const { return _alternateActionsHeld; }
     /**
      * Ask for tutorial window id (a tutorial.2da row). It shows on the next
@@ -1867,7 +1932,8 @@ public:
     void endGame(bool showGui);
     /**
      * StartCreditSequence: put up the closing credits, unless they are already
-     * up. The area's music and ambient stop.
+     * up. The area's music and ambient stop. The credits have the keys while
+     * they are up, then whoever had them before.
      */
     void startCreditSequence(bool transparentBackground, const std::string &music);
     bool isCreditSequenceInProgress() const { return static_cast<bool>(_credits); }
@@ -2423,8 +2489,6 @@ private:
     std::vector<std::optional<input::KeyCode>> _keyCodes;
     /** The free-look key, which KotOR takes outside its input events. */
     std::optional<input::KeyCode> _freeLookKey;
-    /** See isPlayerBoundKey. */
-    std::set<input::KeyCode> _playerBoundKeys;
     std::vector<TutorialRow> _tutorials;
     /** The feedbacktext.2da strings; none where blank. */
     std::vector<std::optional<int>> _feedbackTexts;
@@ -2440,12 +2504,34 @@ private:
     Screen _screen {Screen::None};
     /** The screen a forced level-up was opened over, which it returns to. */
     Screen _levelUpReturnScreen {Screen::InGame};
+    /** The input class a forced level-up found, which has the keys again once it closes. */
+    InputClass _levelUpInputClass {InputClass::Play};
     /** Whether a forced level-up paused play, which it unpauses when done. */
     bool _levelUpPaused {false};
     /** The screen party selection was last opened over. */
     Screen _partySelectionUnderneath {Screen::InGame};
     bool _soloModeQueryOpen {false};
     bool _freeLook {false};
+    /** See inputClass. */
+    InputClass _inputClass {InputClass::Play};
+    /** The menus took the input last, rather than play: the galaxy map cannot open. */
+    bool _menusHaveInput {false};
+    /** Play's HUD panel is up: the menus and a minigame take it down, play puts it back. */
+    bool _hudPanelShown {true};
+    /**
+     * A minigame's input class hides the pointer. It stays hidden through a
+     * conversation or a menu over the minigame; play, or the menus taken
+     * while the HUD panel is up, show it again.
+     */
+    bool _minigameHidesPointer {false};
+    /**
+     * The keys bound to play's events, and either Shift and the tooltips key
+     * bound to any event, each with the input classes, one bit per class,
+     * whose keymap column takes its event.
+     */
+    std::unordered_map<input::KeyCode, int> _playKeyInputClasses;
+    /** See isPlayerBoundKey. */
+    std::set<input::KeyCode> _playerBoundKeys;
     bool _playerInputBlocked {false};
     /** The tooltips key holds tooltips at once. */
     bool _tooltipsInstant {false};
@@ -2458,10 +2544,14 @@ private:
     /** See isMouseLookHeld. */
     bool _mouseLookHeld {false};
     float _followCameraZoom {1.0f};
+    /**
+     * An arrival in a minigame area took the leader out of the scene, which
+     * leaves play without a creature it controls until play has the keys
+     * again. Not saved: a load into such an area is an arrival too.
+     */
+    bool _minigameTookLeader {false};
     /** See alternateActionsHeld. */
     bool _alternateActionsHeld {false};
-    /** Whether a menu that holds the input takes each Shift, left then right, by keymap.2da. */
-    std::array<bool, 2> _menusTakeAlternateActions {};
     /**
      * The world time a click was last shut off at, as a calendar day and time
      * of day, which a module change keeps, and for how long.
@@ -2969,6 +3059,8 @@ private:
     std::unique_ptr<DeathDisplay> _deathDisplay;
     /** The closing credits, while they are up. */
     std::unique_ptr<CreditsGUI> _credits;
+    /** The input class the credits found, which has the keys again once they end. */
+    InputClass _creditsInputClass {InputClass::Play};
     TemporaryDeathRecovery _temporaryDeathRecovery;
     bool _gameOver {false};
     bool _endGamePending {false};
@@ -3433,7 +3525,19 @@ private:
     void waitOutMenuMusic(float fadeMilliseconds, float waitMilliseconds);
     void toggleInGameCameraType();
     void enterFreeLook();
+    /**
+     * Free look ends: its video effect goes, the camera returns behind the
+     * leader, the pointer is freed and keys free look had go back to play.
+     */
     void exitFreeLook();
+    /** Play has the keys: in the world, or under a conversation that leaves them to it. */
+    bool playHasKeys() const;
+    /** Play has the keys, and the status summary, which takes every key, is not over it. */
+    bool playTakesKeys() const;
+    /** The input class play's keys go to in the current area: its minigame's, if it has one. */
+    InputClass areaInputClass() const;
+    /** The input class a screen or conversation closing gives the keys to: a running minigame's, else play's. */
+    InputClass returningInputClass() const;
     bool handleFreeLookKey(const input::KeyEvent &event);
     /**
      * The menu key and the menu page keys, in play and over the in-game menu:
@@ -3477,6 +3581,7 @@ private:
     bool handleMouseMotion(const input::MouseMotionEvent &event);
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);
     bool handleMouseButtonUp(const input::MouseButtonEvent &event);
+    bool dropsLeftClick() const;
     bool handleDeveloperKeyDown(const input::KeyEvent &event);
     /** The minus and equals keys slow and speed up the game in developer mode. */
     bool handleGameSpeedKey(const input::KeyEvent &event);
@@ -3608,8 +3713,8 @@ private:
      * its end.
      */
     void queuePazaakHelp(std::vector<std::vector<int>> groups, std::vector<PazaakHelpPlace> places = {});
-    /** The tutorial introduces the side deck once a match, as it first opens. */
-    void introducePazaakSideDeck();
+    /** A pazaak match takes the keys, and the tutorial introduces the side deck once a match, as it first opens. */
+    void beginPazaakInput();
     /**
      * Shows page \p page of the run's current group, without the box's open
      * sound when \p turned, a page of the same group turned to; false when
@@ -3692,7 +3797,8 @@ private:
 
     /**
      * Opens a crafting station's panel as \p screen over whatever is shown,
-     * remembering that screen for its close, unless the station is open.
+     * remembering that screen for its close, unless the station is open. The
+     * station takes the menus' input class.
      */
     template <class T, class Prepare>
     void openStationScreen(std::unique_ptr<T> &panel, Screen screen, Prepare prepare) {
@@ -3704,6 +3810,7 @@ private:
         if (openPanelScreen(panel, screen, prepare)) {
             _stationReturnScreens[screen] = underneath;
             holdPopupsUnderStation();
+            setInputClass(InputClass::Menu);
         }
     }
 
@@ -3721,7 +3828,8 @@ private:
     void initTables();
     /**
      * Builds the input events with their keys, the player's bindings in the
-     * keymap's place, and reads the key names.
+     * keymap's place, and the input classes that take them, and reads the key
+     * names.
      */
     void initInputEvents();
     /**

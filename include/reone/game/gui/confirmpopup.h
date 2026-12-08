@@ -94,9 +94,10 @@ public:
     /** Sets the font the message is drawn in, from the next message laid out; the box's own font returns when it closes. */
     void setMessageFont(std::string baseFont);
     /**
-     * Takes the box away unanswered. In TSL a box shown closes in the
-     * interface green and the highlight colour. The message takes the box's
-     * own font and alignment again.
+     * Takes the box away unanswered; the control under the pointer loses its
+     * hilight. In TSL a box shown closes in the interface green and the
+     * highlight colour. The message takes the box's own font and alignment
+     * again.
      */
     void hide();
     /** Close as its key would: a box with pages turns to its next page; otherwise cancelled when it offers Cancel, or confirmed. */
@@ -145,6 +146,8 @@ private:
     Controls _controls;
     bool _datapad {false};
     bool _visible {false};
+    /** The input class the box took the keys from, given back as it closes; none when the menus had them. */
+    std::optional<InputClass> _inputClassUnderneath;
     std::function<void()> _onConfirm;
     std::function<void()> _onCancel;
     /** Turns a box with pages to its next page; false when none follows. */

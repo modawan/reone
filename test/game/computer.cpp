@@ -220,6 +220,8 @@ TEST_P(ComputerGUITest, return_auto_selects_empty_reply_once_without_replaying_s
 
 TEST_P(ComputerGUITest, return_preserves_entry_and_existing_multiple_replies) {
     auto dialog = computerDialog();
+    // A click skips a line only while the conversation has the keys.
+    game->setInputClass(InputClass::Dialog);
     computer->start(dialog, nullptr);
     // The replies are listed when the entry ends.
     EXPECT_TRUE(computer->replies.empty());

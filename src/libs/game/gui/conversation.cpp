@@ -582,11 +582,15 @@ void Conversation::finish(bool runsEndScript, bool aborted) {
     auto ownerRef = _owner;
     _game.globalFade().finishDialog(_fadeDialog);
     _fadeDialog.reset();
-    // A conversation ending takes the video effect away, and any script's
-    // request that the leader answer.
-    _game.disableVideoEffect();
+    // A conversation ending takes the video effect away, but not free look's,
+    // and any script's request that the leader answer. Keys the conversation
+    // still has go back to play.
+    if (!_game.isFreeLook()) {
+        _game.disableVideoEffect();
+    }
     _game.setLeaderAnswersInDialog(false);
     _game.setDialogUnderWay(false);
+    _game.finishConversationPresentation();
     _paused = false;
     _entryEnded = true;
     _pendingEntry.reset();
@@ -1377,6 +1381,11 @@ bool Conversation::handle(const input::Event &event) {
     if (handleConversationInput(event)) {
         return true;
     }
+    // The keys of a conversation that no longer has them go to play, not to
+    // its reply list.
+    if (event.type == input::EventType::KeyDown && _game.conversationGivesInputToPlay()) {
+        return false;
+    }
     return GameGUI::handle(event);
 }
 
@@ -1391,10 +1400,11 @@ bool Conversation::handleConversationInput(const input::Event &event) {
     }
 }
 
-// The press is used up, so that its release cannot choose a reply listed
+// A click skips the line only while the conversation has the keys. The
+// press is used up, so that its release cannot choose a reply listed
 // meanwhile.
 bool Conversation::handleMouseButtonDown(const input::MouseButtonEvent &event) {
-    if (event.button == input::MouseButton::Left && acceptsSkip()) {
+    if (event.button == input::MouseButton::Left && _game.inputClass() == InputClass::Dialog && acceptsSkip()) {
         requestSkip();
         return true;
     }
@@ -1402,23 +1412,27 @@ bool Conversation::handleMouseButtonDown(const input::MouseButtonEvent &event) {
 }
 
 // The keys act once per press. A number key chooses the reply of its number,
-// with the click sound, when there is one.
+// with the click sound, when there is one. While the conversation gives play
+// its input, the reply keys pick nothing.
 bool Conversation::handleKeyDown(const input::KeyEvent &event) {
     if (event.repeat) {
         return false;
     }
+    const bool repliesTakeKeys = !_game.conversationGivesInputToPlay();
     switch (event.code) {
     case input::KeyCode::Return:
     case input::KeyCode::KeypadEnter:
         if (acceptsSkip()) {
             requestSkip();
-        } else {
+        } else if (repliesTakeKeys) {
             pickSelectedReply();
+        } else {
+            return false;
         }
         return true;
     case input::KeyCode::Up:
     case input::KeyCode::Down:
-        if (!_entryEnded) {
+        if (!_entryEnded || !repliesTakeKeys) {
             return false;
         }
         moveReplySelection(event.code == input::KeyCode::Down ? 1 : -1);
@@ -1431,7 +1445,7 @@ bool Conversation::handleKeyDown(const input::KeyEvent &event) {
     const auto code = static_cast<IntKeyCode>(event.code);
     const auto key1 = static_cast<IntKeyCode>(input::KeyCode::Key1);
     const auto key9 = static_cast<IntKeyCode>(input::KeyCode::Key9);
-    if (!_entryEnded || code < key1 || code > key9) {
+    if (!_entryEnded || !repliesTakeKeys || code < key1 || code > key9) {
         return false;
     }
     const auto index = static_cast<size_t>(code - key1);

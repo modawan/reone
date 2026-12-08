@@ -8252,10 +8252,12 @@ static Variable SetInputClass(const std::vector<Variable> &args, const RoutineCo
     // Load
     auto nClass = getInt(args, 0);
 
-    // Transform
-
     // Execute
-    throw RoutineNotImplementedException("SetInputClass");
+    // A number that names no input class does nothing.
+    if (nClass >= static_cast<int>(InputClass::Play) && nClass <= static_cast<int>(InputClass::Movie)) {
+        ctx.game.setInputClass(static_cast<InputClass>(nClass));
+    }
+    return Variable::ofNull();
 }
 
 static Variable SetForceAlwaysUpdate(const std::vector<Variable> &args, const RoutineContext &ctx) {

@@ -83,6 +83,9 @@ public:
     /** True from start() until the conversation has finished or been cleaned up. */
     bool isRunning() const { return _dialog && _fadeDialog; }
 
+    /** Whether one of the conversation's controls is under the pointer. */
+    bool pointsAtControl() const { return _gui && _gui->hoveredControl().has_value(); }
+
     CameraType getCamera(int &cameraId) const;
 
     /** Whether the conversation has started and waits to speak its first line (Game::passDialogGate). */
@@ -204,7 +207,8 @@ protected:
      * The conversation's own input: a left button press or Return or keypad
      * Enter asks to skip the shown entry. With the replies listed, Return or
      * keypad Enter chooses the selected reply, a number key the reply of its
-     * number, and the up and down arrows move the selection.
+     * number, and the up and down arrows move the selection. A left press and
+     * the reply keys do nothing once play has the keys back.
      *
      * @return whether \p event was used up
      */

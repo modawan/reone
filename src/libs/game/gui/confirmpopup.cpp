@@ -189,6 +189,14 @@ void ConfirmPopup::open(const std::string &message, const std::string &iconResRe
     _message = _game.substituteCustomTokens(message);
     layoutMessage();
 
+    // Opening, the box takes the keys for the menus, leaving play's HUD up,
+    // unless the menus have them.
+    if (!_visible && _game.inputClass() != InputClass::Menu) {
+        _inputClassUnderneath = _game.inputClass();
+        _game.setInputClass(InputClass::Menu, false);
+    }
+    // The box hovers what is under the pointer, then OK takes the keys, at
+    // every opening.
     _visible = true;
     hoverOnOpening(_game.pointerPosition());
     _gui->clearActiveControl();
@@ -514,6 +522,8 @@ void ConfirmPopup::pointAtButton() {
     hoverOnOpening(*centre);
 }
 
+// The box leaving takes the hilight from the control under the pointer, and
+// gives the keys back to whoever had them.
 void ConfirmPopup::hide() {
     _pointPending = false;
     if (_pointerReturn) {
@@ -531,6 +541,11 @@ void ConfirmPopup::hide() {
     proto.setTextFont(_messageFont);
     proto.setTextAlignment(_messageAlign);
     _visible = false;
+    if (_inputClassUnderneath) {
+        _game.giveBackInputClass(*_inputClassUnderneath);
+        _inputClassUnderneath.reset();
+    }
+    _gui->clearSelection();
     _onConfirm = {};
     _onCancel = {};
     _nextPage = {};

@@ -286,6 +286,12 @@ public:
     virtual void setFacing(float facing);
     void setVisible(bool visible);
     virtual void setPresent(bool present);
+    /**
+     * Puts the object's model in the scene or takes it out. Out of the scene
+     * the model is neither animated nor drawn and signals no events; the
+     * object stays seen, perceived and targetable.
+     */
+    void setInScene(bool inScene);
 
     // Animation
 
@@ -856,6 +862,8 @@ protected:
     glm::mat4 _transform {1.0f};
     bool _visible {true};
     bool _present {true};
+    /** See setInScene. Not saved. */
+    bool _inScene {true};
     /** Non-owning; Area detachment/destruction clears this before releasing ownership. */
     Area *_spatialArea {nullptr};
     Room *_room {nullptr};
@@ -980,8 +988,8 @@ protected:
 
     virtual void updateTransform();
     /**
-     * Keeps the model in the scene, animated, while the object is present, and
-     * draws it only while the object renders.
+     * Keeps the model in the scene, animated, only while the object is present
+     * and is in the scene, and draws it only while the object renders.
      */
     void updateSceneNodeEnabled();
     /** The orientation the scene node shows. */

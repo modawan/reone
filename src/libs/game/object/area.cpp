@@ -4651,8 +4651,16 @@ void Area::dispatchPerceptionNotices() {
 // player (a trigger's cursor, which would show one, is not read), and a trap
 // only once the controlled creature has found it or it is flagged, or while it
 // is no enemy of the controlled creature. A static placeable always exists for
-// the player, and any other object never needs to.
+// the player, and any other object never needs to. With no controlled
+// creature, while a minigame has taken the leader, every creature exists for
+// the player.
 void Area::updatePresence() {
+    if (_game.minigameTookLeader()) {
+        for (const auto &object : getObjectsByType(ObjectType::Creature)) {
+            object->setPresent(true);
+        }
+        return;
+    }
     auto leader = _game.party().getLeader();
     if (!leader || !isObjectResident(*leader)) {
         return;

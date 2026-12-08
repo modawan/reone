@@ -118,6 +118,8 @@ void GalaxyMap::onGUILoaded() {
     if (_planetDisplay) {
         _planetRoom = gui::newGUIRoom(_services.scene.graphs.get(kScenePlanet), _services.resource.models);
     }
+    // Neither the buttons nor the planets take the keyboard.
+    followKeyboard(*_gui, {"BTN_BACK", "BTN_ACCEPT"});
     bindPlanetControls();
     setupGalaxyDisplay();
 }

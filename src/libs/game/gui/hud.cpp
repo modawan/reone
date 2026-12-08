@@ -954,11 +954,10 @@ bool HUD::handle(const input::Event &event) {
         return false;
     }
     // While the mouse turns the camera the pointer is hidden and on nothing:
-    // the HUD leaves what it was on, and the moves, presses and turns of the
-    // wheel go to the camera and the leader.
+    // the HUD leaves what it was on, and the presses and turns of the wheel go
+    // to the camera and the leader, as the moves do.
     if (_game.isMouseLooking() &&
-        (event.type == input::EventType::MouseMotion || event.type == input::EventType::MouseButtonDown ||
-         event.type == input::EventType::MouseWheel)) {
+        (event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseWheel)) {
         clearSelection();
         return false;
     }
@@ -1070,10 +1069,11 @@ TargetMenuPart HUD::targetMenuPartAt(int x, int y) const {
 
 // A pending summary waits a quarter second after play is ready, and the wait
 // starts again whenever play is not ready, so a summary never comes between
-// two conversations or under a fade. The wait holds while the world is paused.
-// A frame of a quarter second or more does not count, so a hitch such as a
-// load's leaves the wait as it was; a run of them counts a quarter second each
-// after the first, so the summary still comes when every frame is that slow.
+// two conversations, under a fade or while play does not have the keys. The
+// wait holds while the world is paused. A frame of a quarter second or more
+// does not count, so a hitch such as a load's leaves the wait as it was; a
+// run of them counts a quarter second each after the first, so the summary
+// still comes when every frame is that slow.
 bool HUD::statusSummaryDue(float dt) {
     static constexpr float kStatusSummaryWait = 0.25f;
     const bool longFrame = dt >= kStatusSummaryWait;
@@ -1082,7 +1082,7 @@ bool HUD::statusSummaryDue(float dt) {
     const auto &pending = _game.statusSummary().pending();
     const bool waiting = !pending.empty() || pending.levelUpSound || pending.questNewSound || pending.questCompleteSound;
     const bool summaryShown = _statusSummary && _statusSummary->isVisible();
-    if (!waiting || summaryShown || !_game.statusSummaryMayCome()) {
+    if (!waiting || summaryShown || !_game.statusSummaryMayCome() || _game.inputClass() != InputClass::Play) {
         _statusSummaryWait = 0.0f;
         return false;
     }
@@ -1126,9 +1126,11 @@ void HUD::updateStatusSummary(float dt) {
         summary.discardPending();
         _game.finishStatusSummaryCycle();
     } else if (_statusSummary && _statusSummary->presentPending()) {
-        // The summary takes all input, releases included; steering stops.
+        // The summary takes all input, releases included; steering stops. The
+        // menus have the keys while it shows, over play's HUD.
         _game.stopMovement();
         _game.pauseForStatusSummary();
+        _game.setInputClass(InputClass::Menu, false);
         playSummarySounds(*summary.displayed());
         presentAlignmentShift(*summary.displayed());
     } else if (const auto sounds = summary.takeSoundBatch()) {
@@ -1138,9 +1140,9 @@ void HUD::updateStatusSummary(float dt) {
 }
 
 void HUD::update(float dt) {
-    // The pointer is on nothing here while the mouse turns the camera or a
-    // box over the HUD has it.
-    if (_game.isMouseLooking() || _game.hasModalPanel() || isStatusSummaryShown()) {
+    // The pointer is on nothing here while the mouse turns the camera, or
+    // while a box or a conversation's control over the HUD has it.
+    if (_game.isMouseLooking() || _game.hasModalPanel() || isStatusSummaryShown() || _game.isPointerOnConversation()) {
         clearSelection();
     }
     _gui->update(dt);

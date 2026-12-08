@@ -193,8 +193,8 @@ key is backquote.
 | `info` | print the selected object's id, or the party leader's when nothing is selected |
 | `listglobals` | print the global variables the scripts have written |
 
-A turret area entered through a module transition starts its turret by itself;
-`warp` loads a module directly and does not, so after a warp use `startturret`.
+A turret area starts its turret on arrival, after `warp` too, which leaves it
+no module to go back to; `startturret` starts it again after `stopturret`.
 
 ### Where the campaigns start each turret
 
