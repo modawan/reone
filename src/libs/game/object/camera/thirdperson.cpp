@@ -188,8 +188,9 @@ bool ThirdPersonCamera::updateZoom(float dt) {
     return true;
 }
 
-// The turn keys work whether or not the mouse turns the camera. Either Ctrl
-// key, like the right button, turns the camera with the mouse while held.
+// The turn keys work whether or not the mouse turns the camera. A look-about
+// key, like the right button, turns the camera with the mouse while held; its
+// release is taken before any screen (Game::handleInput).
 bool ThirdPersonCamera::handleKeyDown(const input::KeyEvent &event) {
     auto &keybinds = _game.options().game.activeKeybinds();
 
@@ -212,7 +213,7 @@ bool ThirdPersonCamera::handleKeyDown(const input::KeyEvent &event) {
             _rotationSpeed = kMinRotationSpeed;
             return true;
         }
-    } else if (event.code == input::KeyCode::LeftControl || event.code == input::KeyCode::RightControl) {
+    } else if (_game.isLookAboutKey(event.code)) {
         _game.setMouseLookHeld(true);
         return true;
     }
@@ -228,9 +229,6 @@ bool ThirdPersonCamera::handleKeyUp(const input::KeyEvent &event) {
         return true;
     } else if (keybinds.cameraRotateRight.check(event.code)) {
         _rotateCW = false;
-        return true;
-    } else if (event.code == input::KeyCode::LeftControl || event.code == input::KeyCode::RightControl) {
-        _game.setMouseLookHeld(false);
         return true;
     }
 

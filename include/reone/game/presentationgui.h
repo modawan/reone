@@ -66,6 +66,8 @@ struct PresentationServices {
     resource::ITextures &textures;
     audio::IAudioMixer &mixer;
     IGUISounds &sounds;
+    /** Whether a key is a first press of the change-character key; without it no key is. */
+    std::function<bool(const input::KeyEvent &)> changeCharacterKey;
 };
 
 /** K1's combat font is substantially smaller than TSL's at the same GUI scale. */
@@ -303,10 +305,10 @@ protected:
     /** Plays the sound of a check box. */
     void playCheckBoxSound();
     /**
-     * Whether \p event presses the party key, Tab, which changes character on
-     * the in-game menus: once a press, as in the world, not again while held.
+     * Whether \p event presses the party key, which changes character on the
+     * in-game menus: once a press, as in the world, not again while held.
      */
-    static bool isPartyKey(const input::Event &event);
+    bool isPartyKey(const input::Event &event) const;
 
     /** The control \p control names, or none where the layout has no such control. */
     static OptionalControl optionalControl(const std::shared_ptr<gui::Control> &control) {

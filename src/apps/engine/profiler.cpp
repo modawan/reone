@@ -61,7 +61,8 @@ bool Profiler::handle(const input::Event &event) {
         return false;
     }
     bool enabled = _enabled.load(std::memory_order_acquire);
-    if (event.key.code == input::KeyCode::F5) {
+    // F5 alone is the game's quick load.
+    if (event.key.code == input::KeyCode::F5 && (event.key.mod & input::KeyModifiers::control) != 0) {
         _enabled.store(!enabled, std::memory_order_release);
         return true;
     }

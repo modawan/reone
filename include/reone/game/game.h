@@ -24,6 +24,7 @@
 #include <map>
 #include <optional>
 #include <queue>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -388,23 +389,24 @@ public:
     void setPlayerInputBlocked(bool blocked) { _playerInputBlocked = blocked; }
     /**
      * Whether the left button is held: every left press sets it and every
-     * left release clears it, whatever screen takes them; entering a module
-     * clears it too.
+     * left release clears it, whatever screen takes them; a quick load, and
+     * entering a module, clear it too.
      */
     bool isLeftButtonHeld() const { return _leftButtonHeld; }
     /**
      * Whether the right button or a Ctrl key holds mouse look. The hold
-     * outlasts areas and modules. In KotOR only the right button and the Ctrl
-     * keys change it, and the right button's press and release reach it on
-     * every screen. In TSL stopping play's camera, a screen opening over play
-     * and starting a module end it too.
+     * outlasts areas and modules. In KotOR only the right button, the Ctrl
+     * keys and the quick-load key change it, and the right button's press and
+     * release reach it on every screen; in both games a Ctrl key's release
+     * does. In TSL the quick-load key, stopping play's camera, a screen
+     * opening over play and starting a module end it too.
      */
     bool isMouseLookHeld() const { return _mouseLookHeld; }
     /** Starts or ends the mouse-look hold of the right button or a Ctrl key. */
     void setMouseLookHeld(bool held) { _mouseLookHeld = held; }
     /** Stops the leader's steering and the camera's turning; in TSL it ends the mouse-look hold too. */
     void stopMovement();
-    /** The leader's drive comes to rest at once, as at a script's movie or a change of leader. */
+    /** The leader's drive comes to rest at once, as at a quick save or load, a script's movie or a change of leader. */
     void resetDriveAcceleration();
     /**
      * For the given world milliseconds from now, a click neither starts a
@@ -1284,6 +1286,8 @@ public:
      * than 1 hit point. Without room for it, it is dropped.
      */
     void requestScriptAutoSave() { _scriptAutoSavePending = true; }
+    /** Load the quick save at once; nothing happens without one. */
+    void quickLoad();
     const std::optional<SaveResult> &lastSaveResult() const {
         return _lastSaveResult;
     }
@@ -1343,6 +1347,14 @@ public:
     void setFeedbackOptions(const FeedbackOptions &options);
     /** Write the feedback options to the configuration. */
     void saveFeedbackOptions() const;
+    /** Whether \p key is one of the keys that make \p inputEvent (see InputEvents). */
+    bool isInputEventKey(int inputEvent, input::KeyCode key) const;
+    /** Whether the player has bound \p key to one of play's actions, as its first key or its second; it then does nothing else in play. */
+    bool isPlayerBoundKey(std::optional<input::KeyCode> key) const;
+    /** Whether \p key turns the camera with the mouse while held: either Ctrl key, unless the player has bound it. */
+    bool isLookAboutKey(input::KeyCode key) const;
+    /** Whether \p key is a first press of the change-character key, not a repeat. */
+    bool isChangeCharacterKey(const input::KeyEvent &key) const;
     /** Loads the tooltips' panel for the screen's size. */
     void loadTooltipPanel();
     /** The difficulty level the player chose: a difficultyopt.2da row. */
@@ -2354,7 +2366,7 @@ private:
         int action {-1};
     };
 
-    /** The keys an input event takes by default. */
+    /** The keys an input event takes. */
     struct InputEventKeys {
         /** The key. */
         int key {0};
@@ -2397,6 +2409,12 @@ private:
     std::unordered_map<int, InputEventKeys> _inputEvents;
     /** The key-name strings of bindablekeys.2da, by keyboard key from the first. */
     std::vector<int> _keyNameStrRefs;
+    /** The keyboard keys of bindablekeys.2da, by keyboard key from the first; none for one the game does not know. */
+    std::vector<std::optional<input::KeyCode>> _keyCodes;
+    /** The free-look key, which KotOR takes outside its input events. */
+    std::optional<input::KeyCode> _freeLookKey;
+    /** See isPlayerBoundKey. */
+    std::set<input::KeyCode> _playerBoundKeys;
     std::vector<TutorialRow> _tutorials;
     /** The feedbacktext.2da strings; none where blank. */
     std::vector<std::optional<int>> _feedbackTexts;
@@ -2419,8 +2437,10 @@ private:
     bool _soloModeQueryOpen {false};
     bool _freeLook {false};
     bool _playerInputBlocked {false};
-    /** When the left button last started cooling down. */
-    std::optional<uint32_t> _clickCooldownStart;
+    /** When the left button last started cooling down, in real microseconds. */
+    std::optional<uint64_t> _clickCooldownStart;
+    /** When the quick save key was last pressed in play, in real microseconds. */
+    std::optional<uint64_t> _quickSaveKeyMicros;
     /** See isLeftButtonHeld. */
     bool _leftButtonHeld {false};
     /** See isMouseLookHeld. */
@@ -3403,6 +3423,14 @@ private:
     void enterFreeLook();
     void exitFreeLook();
     bool handleFreeLookKey(const input::KeyEvent &event);
+    /**
+     * The menu key and the menu page keys, in play and over the in-game menu:
+     * they open, change or close the menu.
+     * @return whether the key was taken
+     */
+    bool handleMenuKey(const input::KeyEvent &event);
+    /** The in-game menu page whose key \p key is, if any: TSL's fifth page is party selection. */
+    std::optional<InGameMenuTab> menuPageOfKey(input::KeyCode key) const;
     void updateFreeLookExits();
 
     // Stop the active turret lifecycle session and return to the stored origin
@@ -3438,6 +3466,8 @@ private:
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);
     bool handleMouseButtonUp(const input::MouseButtonEvent &event);
     bool handleDeveloperKeyDown(const input::KeyEvent &event);
+    /** The minus and equals keys slow and speed up the game in developer mode. */
+    bool handleGameSpeedKey(const input::KeyEvent &event);
 
     void onModuleSelected(const std::string &name);
     void renderHUD();
@@ -3677,8 +3707,20 @@ private:
      * autosave rules, and the party's tables.
      */
     void initTables();
-    /** Builds the input events and their default keys, and reads the key names. */
+    /**
+     * Builds the input events with their keys, the player's bindings in the
+     * keymap's place, and reads the key names.
+     */
     void initInputEvents();
+    /**
+     * The player's key bindings take the keymap's place for the events of
+     * the actions they bind, where the keymap gives those events keys.
+     */
+    void bindPlayerKeys();
+    /** The keyboard key a bindablekeys.2da key number names, if the game knows it. */
+    std::optional<input::KeyCode> keyCodeOf(int key) const;
+    /** The bindablekeys.2da key number of a keyboard key, if it has one. */
+    std::optional<int> keyOf(input::KeyCode code) const;
 
     using ConsoleCommandHandler = void (Game::*)(const ConsoleArgs &);
     void registerConsoleCommand(std::string name, std::string description, ConsoleCommandHandler handler);
