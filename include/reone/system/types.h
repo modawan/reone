@@ -26,7 +26,7 @@ enum class SeekOrigin {
 };
 
 enum class LogSeverity {
-    Trace = -1,
+    Trace,
     Debug,
     Info,
     Warn,
@@ -35,16 +35,18 @@ enum class LogSeverity {
     None
 };
 
+// Declared in the order of the name table in lognames.cpp, since a spec is
+// written out in this order.
 enum class LogChannel {
-    Global = 1,
-    Resources = 2,
-    Graphics = 8,
-    Audio = 16,
-    GUI = 32,
-    Perception = 64,
-    Conversation = 128,
-    Combat = 256,
-    Script = 512
+    Global,
+    Resources,
+    Graphics,
+    Audio,
+    GUI,
+    Perception,
+    Conversation,
+    Combat,
+    Script
 };
 
 using ByteBuffer = std::vector<char>;

@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include "reone/system/lognames.h"
 #include "reone/system/logspec.h"
 
 using namespace reone;
@@ -165,6 +166,17 @@ TEST(LogSpec, should_format_the_default_and_each_channels_level) {
     auto spec = LogSpec {LogSeverity::Warn, {{LogChannel::Script, LogSeverity::Trace}, {LogChannel::Resources, LogSeverity::None}}};
 
     EXPECT_EQ("warn,resources=off,script=trace", formatLogSpec(spec));
+}
+
+TEST(LogSpec, should_format_channels_in_the_order_they_are_listed) {
+    auto spec = LogSpec {LogSeverity::Info};
+    std::string expected = "info";
+    for (auto channel : logChannels()) {
+        spec.channelSeverities.emplace(channel, LogSeverity::Debug);
+        expected += std::string(",") + logChannelName(channel) + "=debug";
+    }
+
+    EXPECT_EQ(expected, formatLogSpec(spec));
 }
 
 TEST(LogSpec, should_read_back_what_it_formats) {
