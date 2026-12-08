@@ -113,7 +113,7 @@ void GUI::loadControl(const resource::generated::GUI_CONTROLS &gui) {
     if (_fillRules.stretchesFill && _fillRules.stretchesFill(*control)) {
         control->setBorderFillStyle(Control::Border::FillStyle::Stretch);
     }
-    if (_selectedTextColor) {
+    if (_selectedTextColor && !activeTextColor(control->type())) {
         control->setSelectedTextColor(*_selectedTextColor);
     }
 

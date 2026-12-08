@@ -164,11 +164,15 @@ void ListBox::selectByPointer(int index) {
 // Rows laid from the room's bottom are laid from its top again, from the
 // first whole row, as the selection moves.
 void ListBox::selectItem(int index) {
+    const bool changed = index != _selectedItemIndex;
     _selectedItemIndex = index;
     _selectionUnhilighted = false;
     if (_anchoredItemIndex != -1) {
         _anchoredItemIndex = -1;
         updateItemSlots();
+    }
+    if (changed && _onSelectedItemChanged) {
+        _onSelectedItemChanged(index);
     }
 }
 
@@ -486,7 +490,7 @@ public:
         }
         if (item.hilightColor && proto.hasHilight()) {
             _hilightColor = proto.hilight().color;
-            _selectedTextColor = proto.text().selectedColor;
+            _selectedText = proto.selectedText();
             proto.setHilightColor(*item.hilightColor);
         }
         if (item.on && proto.type() == ControlType::ToggleButton) {
@@ -495,9 +499,8 @@ public:
             toggle.setOn(*item.on);
         }
         if (keepTextColor) {
-            if (!_hilightColor) {
-                _selectedTextColor = proto.text().selectedColor;
-                _textKept = true;
+            if (!_selectedText) {
+                _selectedText = proto.selectedText();
             }
             proto.setSelectedTextColor(proto.text().color);
         }
@@ -512,12 +515,12 @@ public:
             _proto.setBorderColor(*_borderColor);
         }
         // Only colours the row changed are put back: the hilight's, then the
-        // selected text's, which setting the hilight's also sets.
+        // selected text's as it was, which setting the hilight's can change.
         if (_hilightColor) {
             _proto.setHilightColor(*_hilightColor);
-            _proto.setSelectedTextColor(_selectedTextColor);
-        } else if (_textKept) {
-            _proto.setSelectedTextColor(_selectedTextColor);
+        }
+        if (_selectedText) {
+            _proto.setSelectedText(*_selectedText);
         }
         if (_on) {
             static_cast<ToggleButton &>(_proto).setOn(*_on);
@@ -535,9 +538,8 @@ private:
     float _borderAlpha;
     std::optional<glm::vec3> _borderColor;
     std::optional<glm::vec3> _hilightColor;
-    std::optional<glm::vec3> _selectedTextColor;
-    /** The selected text's colour was set to the row's text colour, and is put back. */
-    bool _textKept {false};
+    /** The selected text as it was, where the row changed it. */
+    std::optional<Control::SelectedText> _selectedText;
     std::optional<bool> _on;
 };
 

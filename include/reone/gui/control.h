@@ -203,6 +203,14 @@ public:
         glm::vec3 color {1.0f};
         /** The colour while the control is selected; unset, the hilight's. */
         std::optional<glm::vec3> selectedColor;
+        /** While the control is selected the text keeps its colour, until a selected text colour is set. */
+        bool hilightKeepsColor {false};
+        /**
+         * The selected colour is the GUI's for the control's type
+         * (IGUI::setActiveTextColor). Setting the hilight's colour then leaves
+         * it; setting the selected text colour replaces it.
+         */
+        bool selectedColorByType {false};
         TextAlign align {TextAlign::CenterCenter};
         float opacity {1.0f};
         /** The text is drawn at the GUI's pulsing alpha. */
@@ -218,6 +226,12 @@ public:
          * control's border and fill.
          */
         bool outlined {false};
+    };
+
+    /** What the text takes while the control is selected: its selected colour, or its own colour kept. */
+    struct SelectedText {
+        std::optional<glm::vec3> color;
+        bool keepsColor {false};
     };
 
     /**
@@ -399,7 +413,10 @@ public:
     void setSelectedOnHover(bool selectedOnHover) { _selectedOnHover = selectedOnHover; }
     void setHeight(int height);
     void setHilight(Border hilight);
-    /** The hilight and the text take \p color while the control is selected. */
+    /**
+     * The hilight takes \p color while the control is selected, and so does
+     * the text, unless its selected colour is its type's.
+     */
     void setHilightColor(glm::vec3 color);
     /** Sets the hilight's fill to the art named \p resRef, a fill even when that art is missing; an empty name takes the fill away. */
     void setHilightFill(std::string resRef);
@@ -428,8 +445,16 @@ public:
      * none the hilight's colour.
      */
     void setSelectedTextColor(std::optional<glm::vec3> color);
+    SelectedText selectedText() const { return SelectedText {_text.selectedColor, _text.hilightKeepsColor}; }
+    /** Puts back what selectedText gave. */
+    void setSelectedText(const SelectedText &selected) {
+        _text.selectedColor = selected.color;
+        _text.hilightKeepsColor = selected.keepsColor;
+    }
     /** Sets whether the text is drawn at the GUI's pulsing alpha. */
     void setTextPulsing(bool pulsing) { _text.pulsing = pulsing; }
+    /** Sets whether the text is drawn at the GUI's pulsing alpha while the control is selected, as a button's is. */
+    void setSelectedTextPulsing(bool pulsing) { _text.hilightPulsing = pulsing; }
     /** The hilight's frame and fill pulse, as chosen; a control without a hilight is left alone. */
     void setHilightPulsing(bool frame, bool fill);
     /** The border's frame and fill pulse, as chosen; a control without a border is left alone. */

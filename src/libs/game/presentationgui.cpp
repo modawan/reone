@@ -20,6 +20,7 @@
 #include "reone/audio/mixer.h"
 #include "reone/game/gui/sounds.h"
 #include "reone/gui/control.h"
+#include "reone/gui/control/button.h"
 #include "reone/gui/control/listbox.h"
 #include "reone/gui/control/progressbar.h"
 #include "reone/gui/guis.h"
@@ -96,14 +97,15 @@ void PresentationGUI::preload(IGUI &gui) {
     gui.setScaling(IGUI::ScalingMode::Scaled);
     if (isTSL()) {
         gui.setResolution(800, 600);
-        gui.setImageButtonTextPulses(true);
     } else {
-        // KotOR draws a selected control's text in its hilight colour,
-        // whatever colour the control's own hilight is authored in.
+        // A selected control's text takes KotOR's hilight colour, whatever
+        // colour the control's own hilight is authored in; a type that
+        // setActiveTextColors names takes its colour from there instead.
         gui.setSelectedTextColor(kGUIColorHilight);
         // Its arrow keys pass over a hidden control, as over a disabled one.
         gui.setArrowWalkVisibleOnly(true);
     }
+    setActiveTextColors(gui);
 }
 
 // A tag the layout has no control of names nothing to change.
@@ -113,6 +115,36 @@ void PresentationGUI::followKeyboard(IGUI &gui, std::initializer_list<std::strin
         if (auto control = gui.findControl(std::string(tag))) {
             control->setTakesKeyboardOnHover(false);
         }
+    }
+}
+
+void PresentationGUI::setActiveTextColors(IGUI &gui) const {
+    gui.setImageButtonTextPulses(isTSL());
+    if (isTSL()) {
+        // An active button or image button draws its text in the highlight
+        // colour, pulsing.
+        gui.setActiveTextColor(ControlType::Button, activeButtonTextColor());
+        gui.setActiveTextColor(ControlType::ToggleButton, activeButtonTextColor());
+        gui.setActiveTextColor(ControlType::ImageButton, activeButtonTextColor());
+    } else {
+        // An active button draws its text yellow, pulsing; an image button's
+        // text keeps its colour and does not pulse.
+        gui.setActiveTextColor(ControlType::Button, activeButtonTextColor());
+        gui.setActiveTextColor(ControlType::ToggleButton, activeButtonTextColor());
+        gui.setActiveTextColor(ControlType::ImageButton, std::nullopt);
+    }
+}
+
+glm::vec3 PresentationGUI::activeButtonTextColor() const {
+    return isTSL() ? kTSLColorNewHighlight : kColorYellow;
+}
+
+void PresentationGUI::showButtonUsable(Button &button, bool usable) const {
+    if (isTSL()) {
+        button.setTextColor(usable ? kTSLColorNewText : kTSLColorNewGreen);
+        button.setBorderColor(usable ? kTSLColorNewGreen : kTSLColorDisabledText);
+    } else {
+        button.setTextColor(usable ? kK1ColorBlue : kK1ColorDisabledText);
     }
 }
 
@@ -335,6 +367,12 @@ void PresentationGUI::useItemEntryLayout(ListBox &listBox) const {
     }
     // The layouts make the rows buttons, and each draws its item's icon.
     listBox.setRenderItemIconsForButtonProto(true);
+    // The games' item entries are buttons, even where the layout makes the
+    // rows image buttons, as KotOR's container does: a selected entry's text
+    // takes an active button's colour, and pulses.
+    auto &protoItem = listBox.protoItem();
+    protoItem.setSelectedTextColor(activeButtonTextColor());
+    protoItem.setSelectedTextPulsing(true);
 }
 
 void PresentationGUI::useUpgradeListLayout(ListBox &listBox) const {

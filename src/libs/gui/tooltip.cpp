@@ -127,7 +127,7 @@ void Tooltip::update(float dt) {
         return;
     }
     *_timer += dt;
-    if (*_timer <= kDefaultDelay) {
+    if (*_timer <= _delay) {
         return;
     }
     _timer.reset();

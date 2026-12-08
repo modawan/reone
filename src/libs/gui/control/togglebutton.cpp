@@ -76,7 +76,6 @@ void ToggleButton::showAsCheckBox(const glm::vec3 &color, const glm::vec3 &hilig
         }
     }
     _text.color = color;
-    setSelectedTextColor(hilightColor);
     updateTextLines();
 }
 
