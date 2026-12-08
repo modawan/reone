@@ -6818,6 +6818,7 @@ static Variable ShowPartySelectionGUI(const std::vector<Variable> &args, const R
     partyCtx.forceNpc1 = nForceNPC1;
     partyCtx.forceNpc2 = nForceNPC2;
     partyCtx.openedByScript = true;
+    partyCtx.allowCancel = nAllowCancel != 0;
     ctx.game.openPartySelection(partyCtx);
     return Variable::ofNull();
 }

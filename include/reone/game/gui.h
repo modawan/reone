@@ -143,6 +143,13 @@ protected:
                   const std::string &tag, bool play) const;
 
     /**
+     * The creature views' light model, from which a creature shown in a 3D
+     * view hangs; null where the game has none, and no creature view is set
+     * up.
+     */
+    std::shared_ptr<graphics::Model> creatureViewLight() const;
+
+    /**
      * Shows \p creature in the 3D view \p view, drawn from \p sceneGraph:
      * the creature hangs from the creature views' light model in the GUI
      * room, posed as poseView poses it; the camera hangs from the light's

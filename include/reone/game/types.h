@@ -72,6 +72,7 @@ constexpr char kScenePortraitSelect[] = "portraitselect";
 constexpr char kSceneCharacter[] = "character";
 constexpr char kSceneUpgrade[] = "upgrade";
 constexpr char kSceneUpgradeLightsaber[] = "upgradelightsaber";
+constexpr char kScenePartySelect[] = "partyselect";
 
 constexpr glm::vec3 kGUIColorBase = glm::vec3(0.0f, 0.639216f, 0.952941f);
 constexpr glm::vec3 kGUIColorHilight = glm::vec3(0.980392f, 1.0f, 0.0f);
@@ -1752,8 +1753,14 @@ struct PartySelectionContext {
     std::string exitScript;
     int forceNpc1 {-1};
     int forceNpc2 {-2};
-    /** A script opened the selection: TSL then lets the party change whatever its state. */
+    /**
+     * A script opened the selection rather than a menu: TSL then lets the
+     * party change whatever its state, and Back keeps the party only as
+     * allowCancel says.
+     */
     bool openedByScript {false};
+    /** A TSL script lets Back leave the party as it was even when forced. */
+    bool allowCancel {false};
 };
 
 /**
