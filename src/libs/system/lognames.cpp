@@ -33,6 +33,7 @@ struct ChannelName {
 constexpr ChannelName kChannelNames[] {
     {LogChannel::Global, "global", {}},
     {LogChannel::Resources, "resources", {}},
+    {LogChannel::ResourcesLookups, "resources.lookups", LogChannel::Resources},
     {LogChannel::Graphics, "graphics", {}},
     {LogChannel::Audio, "audio", {}},
     {LogChannel::GUI, "gui", {}},
