@@ -192,7 +192,7 @@ MenuCharacterChange GameGUI::menuCharacterChange(RosterBrowse &browse) {
         [this]() { return _game.party().isRosterBrowsed(); },
         [this, &browse]() { return browse.showNext(rosterBrowseShowable(_game.party())); },
         [this, &browse](int button) { browse.choose(button - 1, rosterBrowseShowable(_game.party())); },
-        [this](int count) { return _game.party().changeToNextLivingMember(count, false); },
+        [this](int count) { return stepMenuCharacter(count); },
         [this](int place) { return takeMenuMember(place); }};
 }
 
@@ -247,11 +247,7 @@ void GameGUI::showMenuPortraits(RosterBrowse &browse, gui::Control &first, gui::
 }
 
 bool GameGUI::stepMenuCharacter(int count) {
-    return changeCharacterByPortrait(count, [this](int by) { return _game.party().changeToNextLivingMember(by, false); });
-}
-
-bool GameGUI::changeMenuCharacterOnPartyKey() {
-    return changeCharacterOnPartyKey([this](int by) { return _game.party().changeToNextLivingMember(by, false); });
+    return _game.party().changeToNextLivingMember(count, false);
 }
 
 bool GameGUI::takeMenuMember(int place) {

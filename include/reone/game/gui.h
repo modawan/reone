@@ -116,7 +116,7 @@ protected:
     bool changeMenuCharacterByPortrait(int place);
 
     /**
-     * The party key on a screen that browses the roster
+     * The party key on the character and abilities screens
      * (changeCharacterOnKey): while the roster is browsed, \p browse shows the
      * next companion; otherwise control passes on through the party.
      * @return whether the screen has another character to show
@@ -124,22 +124,7 @@ protected:
     bool changeMenuCharacterOnKey(RosterBrowse &browse);
 
     /**
-     * Changes character by an arrow on an in-game menu, as
-     * changeCharacterByPortrait does: control goes to the \p count-th member
-     * standing after the leader, or before it for a negative count.
-     * @return whether control moved
-     */
-    bool stepMenuCharacter(int count);
-    /**
-     * Changes character by the party key on an in-game menu, as
-     * changeCharacterOnPartyKey does: control goes to the next member
-     * standing.
-     * @return whether control moved
-     */
-    bool changeMenuCharacterOnPartyKey();
-
-    /**
-     * Binds KotOR's portrait buttons and arrows on such a screen: a button
+     * Binds KotOR's portrait buttons and arrows on those screens: a button
      * passes its number, 1 or 2, to \p change; an arrow pages \p browse's
      * buttons and shows them while the roster is browsed, and otherwise
      * passes control to the next or previous living member, calling
@@ -150,7 +135,7 @@ protected:
                            OptionalControl right, std::function<void(int)> change, std::function<void()> changed);
 
     /**
-     * A portrait button on such a screen (changeCharacterOnButton): while the
+     * A portrait button on those screens (changeCharacterOnButton): while the
      * roster is browsed, \p browse shows the button's companion, when it has
      * one; otherwise control goes to the member the button shows. \p button
      * is the button's number, 1 or 2.
@@ -160,14 +145,14 @@ protected:
     bool changeMenuCharacterByButton(RosterBrowse &browse, int button);
 
     /**
-     * The character such a screen shows: the leader, or the companion
+     * The character those screens show: the leader, or the companion
      * \p browse shows. A companion no longer in the game gives way to the
      * leader, and the browse starts over.
      */
     std::shared_ptr<Creature> menuCharacter(RosterBrowse &browse);
 
     /**
-     * Shows the portrait buttons on such a screen: while the roster is
+     * Shows the portrait buttons on those screens: while the roster is
      * browsed, \p browse's buttons, filled from the roster, and its arrows;
      * otherwise a button with the portrait of each member after the leader,
      * and the arrows while there is one.
@@ -282,9 +267,11 @@ protected:
     gui::IGUI *topModalPanel() const { return _modalPanels.empty() ? nullptr : _modalPanels.back().gui.get(); }
 
 private:
+    /** Passes control \p count living members on, or back for a negative count, as the in-game menus' party key and arrows do. */
+    bool stepMenuCharacter(int count);
     /** Hands control to the member at party place \p place, as the in-game menus' portrait buttons do. */
     bool takeMenuMember(int place);
-    /** How such a screen changes character, with \p browse as KotOR's roster browse. */
+    /** How the character and abilities screens change character, with \p browse as KotOR's roster browse. */
     MenuCharacterChange menuCharacterChange(RosterBrowse &browse);
 
     /** A modal panel open over the screen, and what its closing does. */

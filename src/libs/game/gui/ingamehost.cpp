@@ -383,14 +383,6 @@ void InGameMenuHost::updateTabButtons() {
     _controls.LBLH_OPT->setSelected(_tab == InGameMenuTab::Options);
 }
 
-std::shared_ptr<Button> InGameMenuHost::getBtnChange2() {
-    return isTSL() ? findControl<Button>("BTN_CHANGE2") : nullptr;
-}
-
-std::shared_ptr<Button> InGameMenuHost::getBtnChange3() {
-    return isTSL() ? findControl<Button>("BTN_CHANGE3") : nullptr;
-}
-
 bool InGameMenuHost::available(InGameMenuTab tab) const {
     auto entry = _screens.find(tab);
     return entry != _screens.end() && entry->second.enabled && entry->second.screen;

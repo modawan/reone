@@ -76,7 +76,7 @@ void InGameMenu::loadInventory() {
 }
 
 void InGameMenu::loadCharacter() {
-    _character = std::make_shared<CharacterMenu>(_game, *this, _services);
+    _character = std::make_shared<CharacterMenu>(_game, _services);
     _character->init();
     _host->registerScreen(InGameMenuTab::Character, _character);
 }
@@ -292,8 +292,6 @@ void InGameMenu::render() {
     _host->render();
     _host->renderEffectStacks(_services.graphics.context);
 }
-std::shared_ptr<Button> InGameMenu::getBtnChange2() { return _host->getBtnChange2(); }
-std::shared_ptr<Button> InGameMenu::getBtnChange3() { return _host->getBtnChange3(); }
 
 // The page bar's keyboard is on the shown page's button as the menu comes up.
 void InGameMenu::hoverOnOpening(glm::ivec2 pointer) {
