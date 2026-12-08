@@ -95,3 +95,5 @@ Channels: `global`, `resources`, `graphics`, `audio`, `gui`, `perception`, `conv
 An entry the engine can't read is skipped, with a warning on the error stream and in the log saying why. That includes the numbers older configurations used for `logsev`. The `logch` channel mask is gone: a `logch` line in `reone.cfg` is ignored, and `--logch` on the command line is an unknown option.
 
 `logsev` can be given only once in `reone.cfg`, so list every channel in that one value. A `--logsev` on the command line replaces the one in `reone.cfg`; the two aren't merged. On the command line, quote a spec that has spaces in it, as in `--logsev "warn, script=debug"`, or the part after the space is lost.
+
+The console's `logsev` command takes a spec the same way, without quotes, and replaces every level with it until the game closes, without changing `reone.cfg`. A spec with an entry it can't read changes nothing, and the console says why. Each change is logged at info on `global`, with the levels before and after. On its own, `logsev` prints the levels in use.

@@ -161,6 +161,8 @@
 #include "reone/system/di/services.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/fileutil.h"
+#include "reone/system/logger.h"
+#include "reone/system/logspec.h"
 #include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
 #include "reone/system/smallset.h"
@@ -1175,6 +1177,7 @@ void Game::initConsole() {
     registerConsoleCommand("invulnerability", "toggle god mode for the party", &Game::consoleInvulnerability);
     registerConsoleCommand("whereami", "print the module and the party leader's position", &Game::consoleWhereAmI);
     registerConsoleCommand("explain", "list the sources holding a resource, the one in use first: explain <resref.ext>", &Game::consoleExplain);
+    registerConsoleCommand("logsev", "print the log levels, or replace them from a spec: logsev [info,script=debug]", &Game::consoleLogSeverity);
     registerConsoleCommand("showaabb", "toggle rendering AABB", &Game::consoleShowAABB);
     registerConsoleCommand("showwalkmesh", "toggle rendering walkmesh", &Game::consoleShowWalkmesh);
     registerConsoleCommand("showtriggers", "toggle rendering triggers", &Game::consoleShowTriggers);
@@ -11054,6 +11057,38 @@ void Game::consoleExplain(const ConsoleArgs &args) {
     for (size_t i = 0; i < sources.size(); ++i) {
         print("  " + std::to_string(i + 1) + ". " + describe(sources[i]));
     }
+}
+
+// A spec replaces every level, as the logsev option does at startup, until
+// the game closes.
+void Game::consoleLogSeverity(const ConsoleArgs &args) {
+    if (args.size() == 1) {
+        _console.printLine(formatLogSpec(Logger::instance.spec()));
+        return;
+    }
+    std::string text;
+    for (size_t i = 1; i < args.size(); ++i) {
+        text += std::string(*args[i]) + " ";
+    }
+    auto parsed = parseLogSpec(text);
+    if (!parsed.warnings.empty()) {
+        for (const auto &warning : parsed.warnings) {
+            _console.printLine("logsev: " + warning);
+        }
+        _console.printLine("logsev: levels unchanged");
+        return;
+    }
+    auto applied = formatLogSpec(parsed.spec);
+    auto line = "Log levels changed from the console: " + formatLogSpec(Logger::instance.spec()) + " -> " + applied;
+    bool shownBefore = Logger::instance.isEnabled(LogChannel::Global, LogSeverity::Info);
+    if (shownBefore) {
+        info(line);
+    }
+    Logger::instance.setSpec(parsed.spec);
+    if (!shownBefore) {
+        info(line);
+    }
+    _console.printLine("Log levels changed to " + applied);
 }
 
 // The free camera is the first-person camera flown off the player: WASD/QZ
