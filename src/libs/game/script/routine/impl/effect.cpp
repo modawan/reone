@@ -128,10 +128,10 @@ static Ability scriptEffectAbility(int ability) {
     return isScriptAbility(ability) ? static_cast<Ability>(ability) : Ability::Strength;
 }
 
-// A script's skill effect names a skill of the skill table after Computer
-// Use, or every skill; on any other it is an invalid effect.
+// A script's skill effect names a skill of the skill table, or every skill; on
+// any other it is an invalid effect.
 static bool isScriptSkillEffectSkill(int skill, const RoutineContext &ctx) {
-    return skill == kAllSkills || (skill > 0 && ctx.services.game.skills.get(static_cast<SkillType>(skill)));
+    return skill == kAllSkills || (skill >= 0 && ctx.services.game.skills.get(static_cast<SkillType>(skill)));
 }
 
 // A script's attack effect with a modifier type outside Misc to Unarmed is
