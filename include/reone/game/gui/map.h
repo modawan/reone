@@ -76,6 +76,8 @@ public:
     std::vector<NoteMarker> noteMarkers(const glm::vec4 &bounds, float scale) const;
 
     void setSelectedNote(std::shared_ptr<Waypoint> waypoint) { _selectedNote = std::move(waypoint); }
+    /** The note under the pointer on the map screen, drawn lit; none for no note. */
+    void setHoveredNote(std::shared_ptr<Waypoint> waypoint) { _hoveredNote = std::move(waypoint); }
 
     /**
      * Whether the map shows \p waypoint: it carries a note, the note is on,
@@ -95,16 +97,23 @@ private:
     std::shared_ptr<graphics::Texture> _noteTexture;
     std::shared_ptr<graphics::Texture> _companionTexture;
     std::shared_ptr<graphics::Texture> _fogTexture;
+    /** The image the map screen shows for an area without a map, if the game has it. */
+    std::shared_ptr<graphics::Texture> _standInTexture;
+    bool _standInLoaded {false};
 
     std::string _arrowResRef;
     std::shared_ptr<Waypoint> _selectedNote;
+    std::shared_ptr<Waypoint> _hoveredNote;
 
     void loadTextures(const std::string &area);
 
     /** The area's map, or none when no area is active or it carries no map. */
     const AreaMapState *mapState() const;
 
-    void renderArea(const glm::vec4 &rect);
+    /** Draws the stand-in image over the map screen's rect, if the game has one. */
+    void renderStandIn(const glm::vec4 &bounds);
+    /** Draws \p texture keeping its proportions, its height spanning \p rect. */
+    void renderArea(graphics::Texture &texture, const glm::vec4 &rect);
     void renderFog(const glm::vec4 &bounds, const glm::vec4 &rect);
     void renderNotes(Mode mode, const glm::vec4 &rect, float scale);
     void renderParty(Mode mode, const glm::vec4 &rect, float scale, float pulsingAlpha);

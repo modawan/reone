@@ -42,9 +42,9 @@ public:
 
     void render() override;
     /**
-     * A click on a note's marker selects it. The Up and Down arrows step the
-     * notes as the arrow buttons do; Return opens the party selection or says
-     * why it can't.
+     * A note's marker is lit under the pointer, and a click on it selects
+     * it. The Up and Down arrows step the notes as the arrow buttons do;
+     * Return opens the party selection or says why it can't.
      */
     bool handle(const input::Event &event) override;
 
@@ -115,6 +115,8 @@ private:
     /** The rect the map control gives the map, in screen coordinates. */
     glm::vec4 mapBounds() const;
 
+    /** The note whose marker lies under the screen point, if any. */
+    std::shared_ptr<Waypoint> noteAt(int x, int y) const;
     /** Selects the next note the map shows, \p step notes along. */
     void selectAdjacentNote(int step);
     void selectNote(const std::shared_ptr<Waypoint> &waypoint);
