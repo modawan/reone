@@ -802,8 +802,8 @@ TEST(SaveWideSnapshot, rich_k2_writes_title_specific_party_pc_puppet_and_nfo) {
     rich.player->attributes().addClassLevels(soldier.get(), 1);
     rich.player->attributes().setAbilityScore(Ability::Constitution, 10);
     TestGameModule::setLevelHitDice(*rich.player, {40});
-    // A loaded table: the fields beside the switches in its last cost
-    // multiplier stay as they are. Switches and forfeit conditions on the
+    // A loaded table: its last cost multiplier takes the switches and the
+    // game's own pending status reports. Switches and forfeit conditions on the
     // table itself, where an earlier save of ours put them, go.
     auto firstMultiplier = Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 1.0f)).build();
     auto raisedMultiplier = Gff::Builder().type(7).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 3.0f)).build();
@@ -836,13 +836,18 @@ TEST(SaveWideSnapshot, rich_k2_writes_title_specific_party_pc_puppet_and_nfo) {
     for (const auto &field : lastSaved.fields()) {
         lastLabels.push_back(field.label);
     }
-    EXPECT_EQ((std::vector<std::string> {"PT_COST_MULT_VAL", "PT_DISABLEMAP", "PT_DISABLEREGEN", "LEVELUPSOUND"}), lastLabels);
+    EXPECT_EQ((std::vector<std::string> {"PT_COST_MULT_VAL", "PT_DISABLEMAP", "PT_DISABLEREGEN", "LEVELUPSOUND",
+                                         "DISPLAYSPENDING", "ITEMRECEIVED", "ITEMLOST", "JOURNAL", "LIGHTSHIFT",
+                                         "DARKSHIFT", "CREDITS", "CREDITSNET", "XP", "STEALTHXP", "SOUNDPENDING",
+                                         "NEWQUESTSOUND", "COMPLETESOUND", "DARKALIGNSOUND", "LIGHTALIGNSOUND",
+                                         "SUPPRESSED", "INFGAIN", "INFLOST", "MAXFPGAIN", "MAXFPLOST"}),
+              lastLabels);
     EXPECT_EQ(0.5f, lastSaved.getFloat("PT_COST_MULT_VAL"));
     EXPECT_EQ(Gff::FieldType::Int, lastSaved.fieldType("PT_DISABLEMAP"));
     EXPECT_EQ(1, lastSaved.getInt("PT_DISABLEMAP"));
     EXPECT_EQ(Gff::FieldType::Int, lastSaved.fieldType("PT_DISABLEREGEN"));
     EXPECT_EQ(0, lastSaved.getInt("PT_DISABLEREGEN"));
-    EXPECT_EQ(1u, lastSaved.getUint("LEVELUPSOUND"));
+    EXPECT_EQ(0u, lastSaved.getUint("LEVELUPSOUND"));
     EXPECT_EQ(5, party->getList("PT_PAZSIDELIST").back()->getInt("FORFEITCONDS"));
     EXPECT_EQ(4, party->getList("PT_PAZSIDELIST").back()->getInt("FORFEITVIOL"));
     EXPECT_EQ(party->getList("PT_AVAIL_NPCS").size(), 12);

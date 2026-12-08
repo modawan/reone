@@ -28,6 +28,21 @@ class Creature;
 /** The movies of the transition an autosave of entering a module keeps. */
 constexpr size_t kAutosaveMovieCount = 6;
 
+/** TSL's party table keeps its forfeit state in this list's last entry. */
+constexpr char kPartySideDeckList[] = "PT_PAZSIDELIST";
+/**
+ * TSL's party table keeps its map and regeneration switches and its pending
+ * status reports in this list's last entry.
+ */
+constexpr char kPartyCostMultiplierList[] = "PT_COST_MULT_LIS";
+
+/**
+ * The last entry of the list \p list of TSL's party table, which also holds
+ * the fields the table writes after that list. None for an empty or missing
+ * list.
+ */
+std::shared_ptr<resource::Gff> partyListTail(const resource::Gff &partyTable, const std::string &list);
+
 /**
  * A save that holds no state for the module it names, so loading it builds
  * that module from its installed templates, or restores the state the game

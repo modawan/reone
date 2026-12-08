@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "reone/resource/gff.h"
 #include "reone/system/timer.h"
 
 namespace reone {
@@ -128,6 +129,16 @@ public:
     /** Drops what is pending without presenting it. */
     void discardPending();
     void reset();
+    /**
+     * The pending reports as a save keeps them: whether a summary waits, the
+     * rows the items and journal reports show, the side shifts, credits and
+     * experience totals, the deferred sounds and the reports still to be
+     * swallowed; TSL adds the influence and maximum Force point rows. The
+     * names of items are not kept.
+     */
+    std::vector<resource::Gff::Field> savedFields(bool tsl) const;
+    /** The pending reports become those a save kept in \p record. */
+    void restore(const resource::Gff &record);
 
     const StatusSummaryBatch &pending() const { return _pending; }
     const std::optional<StatusSummaryBatch> &displayed() const { return _displayed; }
