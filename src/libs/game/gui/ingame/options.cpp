@@ -28,6 +28,7 @@
 #include "reone/game/di/services.h"
 #include "reone/game/difficultyoptions.h"
 #include "reone/game/game.h"
+#include "reone/game/gui/sounds.h"
 #include "reone/graphics/window.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/guis.h"
@@ -130,21 +131,21 @@ std::shared_ptr<IGUI> OptionsMenu::loadPage(const std::string &name) {
     return gui;
 }
 
-// A page comes up with a control holding the keyboard, lit and described:
-// the one under the pointer, where it takes the keyboard on hover, or else
-// the first.
+// A page comes up with its first control holding the keyboard, lit and
+// described, so the pointer resting on it enters nothing. The control under
+// the pointer is entered, and takes the keyboard where it takes it on hover.
 void OptionsMenu::focusPage(IGUI &page, Control &first) {
     page.clearActiveControl();
+    page.selectActiveControl(first);
     page.hoverOnOpening(_game.pointerPosition());
-    Control *hovered = nullptr;
     for (auto &child : page.rootControl().children()) {
         auto &control = child.get();
-        if (control.isSelected() && control.takesKeyboardOnHover() && control.isVisible() && !control.isDisabled()) {
-            hovered = &control;
+        if (&control != &first && control.isSelected() && control.takesKeyboardOnHover() && control.isVisible() &&
+            !control.isDisabled()) {
+            page.selectActiveControl(control);
             break;
         }
     }
-    page.selectActiveControl(hovered ? *hovered : first);
 }
 
 void OptionsMenu::onGUILoaded() {
@@ -320,11 +321,33 @@ bool OptionsMenu::stepFocusedLevel(bool right) {
 }
 
 void OptionsMenu::onClick(const std::string &control) {
-    GameGUI::onClick(control);
+    if (isCheckBoxOnTopPage(control)) {
+        playCheckBoxSound();
+    } else {
+        GameGUI::onClick(control);
+    }
     if (!_pages.empty() && _pages.back().gui == _resolutionGUI.get() &&
         control == _resolutionControls.LB_RESOLUTIONS->tag()) {
         keepResolution();
     }
+}
+
+bool OptionsMenu::isCheckBoxOnTopPage(const std::string &tag) const {
+    if (_pages.empty()) {
+        return false;
+    }
+    const auto control = _pages.back().gui->findControl(tag);
+    if (!control) {
+        return false;
+    }
+    if (control->type() == ControlType::ListBox) {
+        return static_cast<const ListBox &>(*control).protoItem().type() == ControlType::ToggleButton;
+    }
+    return control->type() == ControlType::ToggleButton;
+}
+
+void OptionsMenu::playCheckBoxSound() {
+    _audioSource = _presentation.sounds.play(_presentation.sounds.getCheckboxCheck());
 }
 
 void OptionsMenu::update(float dt) {
@@ -334,9 +357,6 @@ void OptionsMenu::update(float dt) {
     }
     auto &top = *_pages.back().gui;
     top.update(dt);
-    if (&top == _graphicsGUI.get()) {
-        describeGraphicsFocus();
-    }
     if (&top == _feedbackGUI.get()) {
         // A row describes itself when it gains focus.
         const int row = _feedbackControls.LB_OPTIONS->selectedItemIndex();
@@ -453,8 +473,9 @@ void OptionsMenu::loadFeedbackPanel() {
 void OptionsMenu::openFeedbackPanel() {
     showFeedbackOptions();
     // The page opens with its list holding the keyboard, which selects and
-    // describes the first row.
+    // describes the first row, and the control under the pointer entered.
     _feedbackGUI->clearActiveControl();
+    _feedbackGUI->hoverOnOpening(_game.pointerPosition());
     _feedbackGUI->setActiveControl(*_feedbackControls.LB_OPTIONS);
     openPage(*_feedbackGUI, [] {});
 }
@@ -772,6 +793,34 @@ void OptionsMenu::loadGraphicsPanel() {
     });
     controls.SLI_GAMMA->setOnSelectionChanged([this](bool selected) {
         _graphicsControls.SLI_GAMMA->setThumbPulsing(selected);
+        if (selected) {
+            describe(*_graphicsControls.LB_DESC, kGammaDescriptionStrRef);
+        }
+    });
+    // Each row is described as it lights, by the keyboard or the pointer:
+    // TSL's rows light under the pointer without taking the keyboard.
+    // Advanced is never described.
+    auto describeOnLight = [](const std::shared_ptr<Control> &control, std::function<void()> describe) {
+        if (!control) {
+            return;
+        }
+        control->setOnSelectionChanged([describe = std::move(describe)](bool selected) {
+            if (selected) {
+                describe();
+            }
+        });
+    };
+    describeOnLight(controls.BTN_RESOLUTION, [this, tsl]() {
+        describeForNextStart(*_graphicsControls.LB_DESC, tsl ? kResolutionDescriptionStrRefTSL : kResolutionDescriptionStrRef);
+    });
+    describeOnLight(controls.CB_SHADOWS, [this, tsl]() {
+        describe(*_graphicsControls.LB_DESC, tsl ? kShadowsDescriptionStrRefTSL : kShadowsDescriptionStrRef);
+    });
+    describeOnLight(controls.CB_GRASS, [this, tsl]() {
+        describe(*_graphicsControls.LB_DESC, tsl ? kGrassDescriptionStrRefTSL : kGrassDescriptionStrRef);
+    });
+    describeOnLight(controls.CB_FORCESPEED, [this]() {
+        describe(*_graphicsControls.LB_DESC, _services.resource.strings.getCustomText(kForceSpeedDescriptionCustomString));
     });
 
     // Shadows, grass and Force Speed change at once: the next frame is drawn
@@ -841,35 +890,8 @@ void OptionsMenu::openGraphicsPanel() {
         options.shadows = true;
     }
     showGraphicsOptions();
-    _graphicsDescribed = nullptr;
     focusPage(*_graphicsGUI, *_graphicsControls.SLI_GAMMA);
-    describeGraphicsFocus();
     openPage(*_graphicsGUI, [] {});
-}
-
-// A row is described as it takes the keyboard, by the pointer or the arrow
-// keys; TSL's rows take it only by the keys. Advanced is never described.
-void OptionsMenu::describeGraphicsFocus() {
-    const auto active = _graphicsGUI->activeControl();
-    const Control *focused = active ? &active->get() : nullptr;
-    if (focused == _graphicsDescribed) {
-        return;
-    }
-    _graphicsDescribed = focused;
-    const auto &controls = _graphicsControls;
-    auto &box = *controls.LB_DESC;
-    const bool tsl = _game.isTSL();
-    if (focused == controls.SLI_GAMMA.get()) {
-        describe(box, kGammaDescriptionStrRef);
-    } else if (focused == controls.BTN_RESOLUTION.get()) {
-        describeForNextStart(box, tsl ? kResolutionDescriptionStrRefTSL : kResolutionDescriptionStrRef);
-    } else if (focused == controls.CB_SHADOWS.get()) {
-        describe(box, tsl ? kShadowsDescriptionStrRefTSL : kShadowsDescriptionStrRef);
-    } else if (focused == controls.CB_GRASS.get()) {
-        describe(box, tsl ? kGrassDescriptionStrRefTSL : kGrassDescriptionStrRef);
-    } else if (focused && focused == controls.CB_FORCESPEED.get()) {
-        describe(box, _services.resource.strings.getCustomText(kForceSpeedDescriptionCustomString));
-    }
 }
 
 void OptionsMenu::showGraphicsOptions() {
@@ -959,8 +981,10 @@ void OptionsMenu::openResolutionPanel() {
         list.setSelectedItemIndex(startRow);
         list.scrollToItem(startRow);
     }
-    // The list holds the keyboard as it opens.
+    // The list holds the keyboard as it opens, and the control under the
+    // pointer is entered.
     _resolutionGUI->clearActiveControl();
+    _resolutionGUI->hoverOnOpening(_game.pointerPosition());
     _resolutionGUI->setActiveControl(list);
     openPage(*_resolutionGUI, [] {});
 }
@@ -1419,6 +1443,7 @@ void OptionsMenu::openAdvancedSoundPanel() {
         focusPage(*_advancedSoundGUI, *_advancedSoundControls.CB_ENVEFFECTS);
     } else {
         _advancedSoundGUI->clearActiveControl();
+        _advancedSoundGUI->hoverOnOpening(_game.pointerPosition());
         describe(*_advancedSoundControls.LB_DESC,
                  std::string(kEnvironmentalEffectsDescription) + "\n\n" + kNoEnvironmentalEffectsNote);
     }

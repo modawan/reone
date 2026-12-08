@@ -268,8 +268,6 @@ private:
 
     std::shared_ptr<gui::IGUI> _graphicsGUI;
     GraphicsControls _graphicsControls;
-    /** The graphics page's control last described as it held the keyboard (describeGraphicsFocus). */
-    const gui::Control *_graphicsDescribed {nullptr};
 
     std::shared_ptr<gui::IGUI> _resolutionGUI;
     ResolutionControls _resolutionControls;
@@ -292,8 +290,15 @@ private:
     MouseControls _mouseControls;
 
     void onGUILoaded() override;
-    /** A click on the resolution list's row, or Return on it, keeps that mode. */
+    /**
+     * A click on a checkbox, or on a row of the feedback list, sounds as a
+     * checkbox; a click on the resolution list's row, or Return on it, keeps
+     * that mode.
+     */
     void onClick(const std::string &control) override;
+    /** Whether \p control is a checkbox, or a list of them, on the top page. */
+    bool isCheckBoxOnTopPage(const std::string &control) const;
+    void playCheckBoxSound();
 
     /** Bind the front page's buttons and show each one's description as it gains focus. */
     void loadFrontPage();
@@ -305,9 +310,9 @@ private:
      */
     void openPage(gui::IGUI &gui, std::function<void()> leave, std::function<void()> escape = nullptr);
     /**
-     * A page comes up with a control holding the keyboard, lit and
-     * described: the one under the pointer, where it takes the keyboard on
-     * hover, or else \p first.
+     * A page comes up with \p first holding the keyboard, lit and described,
+     * and the control under the pointer entered: it takes the keyboard in
+     * \p first's place where it takes the keyboard on hover.
      */
     void focusPage(gui::IGUI &page, gui::Control &first);
     /**
@@ -365,8 +370,6 @@ private:
     void loadGraphicsPanel();
     /** Open the graphics page on the current options, the brightness holding the keyboard (focusPage). */
     void openGraphicsPanel();
-    /** Describe the graphics page's row that now holds the keyboard, if it is one the page describes. */
-    void describeGraphicsFocus();
     void showGraphicsOptions();
 
     /** Load the screen resolution list and wire its buttons. */
