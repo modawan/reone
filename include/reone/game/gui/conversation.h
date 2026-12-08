@@ -118,8 +118,10 @@ protected:
     std::shared_ptr<Object> owner() const { return _owner.resolve(); }
     /** Where a participant's name is read, which decides the names that stand for someone. */
     enum class ParticipantSite {
-        /** An entry's or a reply's speaker or listener: OWNER, and in KotOR PLAYER, whatever their case. */
+        /** An entry's speaker: OWNER, and in KotOR PLAYER, whatever their case. */
         Speaker,
+        /** An entry's or a reply's listener: OWNER and PLAYER, whatever their case, in both games. */
+        Listener,
         /** An animation's participant: PLAYER, OWNER, NPC1 and NPC2, as written. */
         Animation,
         /** A stunt's participant: PLAYER, and OWNER or nothing, as written. */
