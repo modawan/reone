@@ -18,6 +18,7 @@
 #include "reone/game/journal.h"
 
 #include <algorithm>
+#include <utility>
 
 #include <boost/algorithm/string/predicate.hpp>
 
@@ -60,6 +61,7 @@ void Journal::reset() {
     _quests.clear();
     _jrl.categories.clear();
     _loaded = false;
+    _questChanged = false;
 }
 
 void Journal::ensureLoaded() {
@@ -157,7 +159,12 @@ void Journal::markRead(const std::string &plotId) {
     }
 }
 
+bool Journal::takeQuestChanged() {
+    return std::exchange(_questChanged, false);
+}
+
 void Journal::notifyQuestChanged(const JRL::Category *category, const JRL::Entry *entry) {
+    _questChanged = true;
     if (_onQuestChanged) {
         EntryChange change;
         if (category) {

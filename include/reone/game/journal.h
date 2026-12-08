@@ -95,6 +95,11 @@ public:
 
     /** @return true if a quest still under way has not been read since it arrived or moved on */
     bool hasNewEntries();
+    /**
+     * Whether a quest arrived or moved on since this was last asked; asking
+     * clears it. Not saved.
+     */
+    bool takeQuestChanged();
 
     std::string getQuestName(const std::string &plotId);
     std::string getEntryText(const std::string &plotId, int state);
@@ -142,6 +147,7 @@ private:
     std::vector<Plot> _plots;
     std::function<void(const EntryChange &)> _onQuestChanged;
     std::function<std::pair<uint32_t, uint32_t>()> _clock;
+    bool _questChanged {false};
 
     void ensureLoaded();
     void notifyQuestChanged(const resource::JRL::Category *category, const resource::JRL::Entry *entry);

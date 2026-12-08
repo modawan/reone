@@ -707,6 +707,7 @@ public:
 
     void setUnescapable(bool value);
     /** Whether the map's transit button is disabled; the area saves it. */
+    bool isTransitDisabled() const { return _transitDisabled; }
     void setTransitDisabled(bool disabled) { _transitDisabled = disabled; }
 
     // Music and ambient sound

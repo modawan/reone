@@ -33,9 +33,6 @@
 #include "reone/resource/provider/2das.h"
 #include "reone/resource/strings.h"
 
-using namespace reone::audio;
-
-using namespace reone::graphics;
 using namespace reone::gui;
 using namespace reone::resource;
 
@@ -43,9 +40,28 @@ namespace reone {
 
 namespace game {
 
+static constexpr int kCompletedQuestsStrRef = 32177;
+static constexpr int kActiveQuestsStrRef = 32178;
+static constexpr int kActiveQuestsByStrRef = 49145;
+static constexpr int kCompletedQuestsByStrRef = 49146;
+static constexpr int kSortStrRef = 42566;
+/** KotOR's names of the sorts, in Sort's order. */
+static constexpr std::array<int, 4> kSortStrRefs {32173, 32174, 32175, 32176};
+
+JournalMenu::Sort JournalMenu::nextSort(Sort sort) {
+    return static_cast<Sort>((static_cast<int>(sort) + 1) % static_cast<int>(kSortStrRefs.size()));
+}
+
 void JournalMenu::onGUILoaded() {
     loadBackground(BackgroundType::Menu);
     bindControls();
+    // The buttons never take the keyboard from the quest list.
+    if (_game.isTSL()) {
+        followKeyboard(*_gui, {"BTN_SWAPTEXT", "BTN_EXIT", "BTN_FILTER_TIME", "BTN_FILTER_NAME", "BTN_FILTER_PRIORITY",
+                               "BTN_FILTER_PLANET", "BTN_MESSAGES"});
+    } else {
+        followKeyboard(*_gui, {"BTN_QUESTITEMS", "BTN_SWAPTEXT", "BTN_SORT", "BTN_EXIT"});
+    }
 
     if (_game.isTSL()) {
         fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
@@ -73,15 +89,15 @@ void JournalMenu::onGUILoaded() {
         swapQuests();
     });
 
-    // KotOR's sort button steps to the next sort, from the last back to the
-    // first, and its quest items button opens the quest items panel.
+    // KotOR's sort button steps to the next sort, and its quest items button
+    // opens the quest items panel.
     if (!_game.isTSL()) {
         loadQuestItemsPanel();
         _controls.BTN_QUESTITEMS->setOnClick([this]() {
             openQuestItemsPanel();
         });
         _controls.BTN_SORT->setOnClick([this]() {
-            setSort(static_cast<Sort>((static_cast<int>(_sort) + 1) % (static_cast<int>(Sort::Planet) + 1)));
+            setSort(nextSort(_sort));
         });
     }
     updateListControls();
@@ -282,8 +298,15 @@ void JournalMenu::sortRows(std::vector<Row> &rows, Sort sort) {
     }
 }
 
+void JournalMenu::open() {
+    _sort = _game.journal().takeQuestChanged() ? Sort::OrderReceived : _chosenSort;
+    updateListControls();
+    refresh();
+}
+
 void JournalMenu::setSort(Sort sort) {
     _sort = sort;
+    _chosenSort = sort;
     updateListControls();
     refresh();
 }
@@ -291,17 +314,11 @@ void JournalMenu::setSort(Sort sort) {
 // The quests read so far stop being new as the list changes.
 void JournalMenu::swapQuests() {
     markReadQuestsSeen();
+    _chosenSort = _sort;
     _showCompleted = !_showCompleted;
     updateListControls();
     refresh();
 }
-
-static constexpr int kCompletedQuestsStrRef = 32177;
-static constexpr int kActiveQuestsStrRef = 32178;
-static constexpr int kActiveQuestsByStrRef = 49145;
-static constexpr int kCompletedQuestsByStrRef = 49146;
-static constexpr int kSortStrRef = 42566;
-static constexpr std::array<int, 4> kSortStrRefs {32173, 32174, 32175, 32176};
 
 // KotOR titles the list with its sort and offers the other list and the next
 // sort on its buttons; the sequel names the list shown beside its sort
@@ -319,11 +336,10 @@ void JournalMenu::updateListControls() {
     const auto sortName = [&strings](Sort sort) {
         return strings.getText(kSortStrRefs[static_cast<int>(sort)]);
     };
-    const auto next = static_cast<Sort>((static_cast<int>(_sort) + 1) % static_cast<int>(kSortStrRefs.size()));
     _controls.LBL_TITLE->setTextMessage(
         strings.getText(_showCompleted ? kCompletedQuestsStrRef : kActiveQuestsStrRef) + " - " + sortName(_sort));
     _controls.BTN_SWAPTEXT->setTextMessage(strings.getText(_showCompleted ? kActiveQuestsStrRef : kCompletedQuestsStrRef));
-    _controls.BTN_SORT->setTextMessage(strings.getText(kSortStrRef) + " " + sortName(next));
+    _controls.BTN_SORT->setTextMessage(strings.getText(kSortStrRef) + " " + sortName(nextSort(_sort)));
 }
 
 // A new quest read in the journal shows as new until another is read, and

@@ -18,9 +18,7 @@
 #include "reone/game/gui/ingame/map.h"
 
 #include <algorithm>
-#include <limits>
 
-#include "reone/game/d20/spells.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/map.h"
@@ -34,8 +32,6 @@
 #include "reone/gui/control/label.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/strings.h"
-
-using namespace reone::audio;
 
 using namespace reone::graphics;
 using namespace reone::gui;
@@ -51,9 +47,6 @@ static constexpr int kStrRefRejoinPartyFirst = 38452;
 static constexpr int kStrRefEnemiesNearby = 38462;
 
 static constexpr int kReturnToBaseTutorial = 39;
-
-/** The ranges.2da row a companion in combat spots at. */
-static constexpr int kCombatSpotRangeRow = 18;
 
 /** The static the map image shows while the party's map is disabled. */
 static constexpr char kMapStaticResRef[] = "lbl_static";
@@ -96,12 +89,7 @@ void MapMenu::onGUILoaded() {
         _controls.BTN_PRTYSLCT->setTextAlignment(Control::TextAlign::CenterCenter);
         _controls.BTN_RETURN->setTextAlignment(Control::TextAlign::CenterCenter);
         _controls.BTN_PRTYSLCT->setOnClick([this]() {
-            // The party selection opens only while travel is open.
-            if (_travelRefusal != 0) {
-                _game.showMessagePopup(_services.resource.strings.getText(_travelRefusal));
-                return;
-            }
-            _game.openPartySelection(PartySelectionContext());
+            offerPartySelection();
         });
         // The first press shows its tutorial, which then presses again.
         _controls.BTN_RETURN->setOnClick([this]() {
@@ -123,6 +111,15 @@ void MapMenu::offerReturn() {
     });
 }
 
+// The party selection opens only while travel is open.
+void MapMenu::offerPartySelection() {
+    if (_travelRefusal != 0) {
+        _game.showMessagePopup(_services.resource.strings.getText(_travelRefusal));
+        return;
+    }
+    _game.openPartySelection(PartySelectionContext());
+}
+
 glm::vec4 MapMenu::mapBounds() const {
     const Control::Extent &extent = _controls.LBL_Map->extent();
 
@@ -141,6 +138,31 @@ void MapMenu::render() {
 }
 
 bool MapMenu::handle(const input::Event &event) {
+    if (event.type == input::EventType::KeyDown) {
+        switch (event.key.code) {
+        // The arrows step the notes as the arrow buttons do, each step
+        // sounding.
+        case input::KeyCode::Up:
+            playEnterSound();
+            selectAdjacentNote(1);
+            return true;
+        case input::KeyCode::Down:
+            playEnterSound();
+            selectAdjacentNote(-1);
+            return true;
+        // Return opens the party selection, or says why it can't, in both
+        // games; only KotOR has a button for it.
+        case input::KeyCode::Return:
+        case input::KeyCode::KeypadEnter:
+            if (!event.key.repeat) {
+                playClickSound();
+                offerPartySelection();
+            }
+            return true;
+        default:
+            break;
+        }
+    }
     // A map note answers a click on the marker the map drew for it. The
     // markers are drawn into the map control rather than being controls of
     // their own, so the menu tests them against the same rects it drew.
@@ -196,6 +218,8 @@ void MapMenu::refreshControls() {
         }
     }
     refreshSelectedNote();
+    // Travel is judged as the map opens; KotOR's buttons show the verdict.
+    _travelRefusal = travelRefusal();
     if (!_game.isTSL()) {
         refreshTravel();
     }
@@ -227,7 +251,6 @@ void MapMenu::selectNote(const std::shared_ptr<Waypoint> &waypoint) {
 
 void MapMenu::refreshTravel() {
     const Party &party = _game.party();
-    _travelRefusal = travelRefusal();
     const bool open = _travelRefusal == 0;
     _returnOpen = open && party.isReturnOffered();
     _controls.BTN_RETURN->setTextMessage(_services.resource.strings.getText(party.returnStrRef()));
@@ -237,40 +260,20 @@ void MapMenu::refreshTravel() {
     _controls.BTN_PRTYSLCT->setBorderColor(open ? kTravelOpenBorderColor : kTravelRefusedBorderColor);
 }
 
-// A creature spots as far as it sees, except a companion in combat, which
-// spots at its own row's range.
-float MapMenu::spotDistance(const Creature &creature) const {
-    const float sight = creature.perception().sightRange;
-    if (!creature.isInCombat() || &creature == _game.party().getLeader().get()) {
-        return sight;
-    }
-    const auto range = _services.game.spells.findRange(kCombatSpotRangeRow);
-    return range ? range->get().primary.value_or(sight) : sight;
-}
-
-// Travel is refused in an area the party can't leave, while the party is
-// apart, and while a creature hostile to a member sees that member. The
-// creatures looked at are those east of the westmost point a member spots to.
+// Travel is refused in an area the party can't leave (in TSL, one whose
+// transit a script or the area turns off), while the party is apart, and
+// while a creature hostile to a member sees that member.
 int MapMenu::travelRefusal() const {
     auto &area = *_game.module()->area();
-    if (area.isUnescapable()) {
+    if (_game.isTSL() ? area.isTransitDisabled() : area.isUnescapable()) {
         return kStrRefTravelUnavailable;
     }
     const Party &party = _game.party();
     if (!party.isReadyToTravel()) {
         return kStrRefRejoinPartyFirst;
     }
-    float westmost = std::numeric_limits<float>::max();
-    for (auto &member : party.members()) {
-        if (member.creature) {
-            westmost = std::min(westmost, member.creature->position().x - spotDistance(*member.creature));
-        }
-    }
     for (auto &object : area.getObjectsByType(ObjectType::Creature)) {
         const auto &watcher = static_cast<const Creature &>(*object);
-        if (watcher.position().x < westmost) {
-            continue;
-        }
         for (auto &member : party.members()) {
             if (member.creature && isEnemyReputation(member.creature->getReputationToward(watcher)) &&
                 watcher.perception().sees(member.creature->id())) {

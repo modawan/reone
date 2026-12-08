@@ -434,7 +434,16 @@ void InventoryMenu::updateUseItemButton() {
     const bool usable = _selectedItemIdx >= 0 && _selectedItemIdx < static_cast<int>(_listedItems.size()) &&
                         _listedItems[_selectedItemIdx].activation == InventoryActivation::Use &&
                         !_view.itemUseCoolingDown;
-    _controls.BTN_USEITEM->setTextColor(usable ? _useItemTextColor : _disabledColor);
+    if (!isTSL()) {
+        _controls.BTN_USEITEM->setTextColor(usable ? _useItemTextColor : _disabledColor);
+        return;
+    }
+    // TSL's usable button is framed green and its text lights on hover; an
+    // unusable one has dark green text in a grey frame.
+    const glm::vec3 text = usable ? kTSLColorNewText : kTSLColorNewGreen;
+    _controls.BTN_USEITEM->setTextColor(text);
+    _controls.BTN_USEITEM->setSelectedTextColor(usable ? kTSLColorNewHighlight : text);
+    _controls.BTN_USEITEM->setBorderColor(usable ? kTSLColorNewGreen : kTSLColorDisabledText);
 }
 
 } // namespace game

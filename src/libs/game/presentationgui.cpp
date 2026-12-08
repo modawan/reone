@@ -461,11 +461,15 @@ void PresentationGUI::clickControl(const std::string &tag) {
 }
 
 void PresentationGUI::onClick(const std::string &control) {
-    _audioSource = _presentation.sounds.play(_presentation.sounds.getOnClick());
+    playClickSound();
 }
 
 void PresentationGUI::playEnterSound() {
     _audioSource = _presentation.sounds.play(_presentation.sounds.getOnEnter());
+}
+
+void PresentationGUI::playClickSound() {
+    _audioSource = _presentation.sounds.play(_presentation.sounds.getOnClick());
 }
 
 void PresentationGUI::onSelectionChanged(const std::string &control, bool selected) {

@@ -200,6 +200,8 @@ protected:
     static void followKeyboard(gui::IGUI &gui, std::initializer_list<std::string_view> noKeyboardOnHover);
     /** Plays the sound of an entry gaining focus. */
     void playEnterSound();
+    /** Plays the sound of a click. */
+    void playClickSound();
 
     void onClick(const std::string &control) override;
     void onSelectionChanged(const std::string &control, bool selected) override;
