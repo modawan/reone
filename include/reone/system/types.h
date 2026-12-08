@@ -35,20 +35,27 @@ enum class LogSeverity {
     Off
 };
 
-// Declared in the order of the name table in lognames.cpp, since a spec is
-// written out in this order.
+// Every log channel, as X(identifier, name, parent). A child comes right
+// after its parent, so lists of channels show it under its parent. Children
+// go one level deep, and a child's name is its parent's, a dot and its own.
+// The identifier spells the name without the dots.
+#define REONE_LOG_CHANNELS(X)                                       \
+    X(Global, "global", std::nullopt)                               \
+    X(Resources, "resources", std::nullopt)                         \
+    X(ResourcesLookups, "resources.lookups", LogChannel::Resources) \
+    X(Graphics, "graphics", std::nullopt)                           \
+    X(Audio, "audio", std::nullopt)                                 \
+    X(GUI, "gui", std::nullopt)                                     \
+    X(Perception, "perception", std::nullopt)                       \
+    X(Conversation, "conversation", std::nullopt)                   \
+    X(Combat, "combat", std::nullopt)                               \
+    X(Script, "script", std::nullopt)                               \
+    X(ScriptActions, "script.actions", LogChannel::Script)
+
 enum class LogChannel {
-    Global,
-    Resources,
-    ResourcesLookups,
-    Graphics,
-    Audio,
-    GUI,
-    Perception,
-    Conversation,
-    Combat,
-    Script,
-    ScriptActions
+#define REONE_LOG_CHANNEL_ENUMERATOR(identifier, name, parent) identifier,
+    REONE_LOG_CHANNELS(REONE_LOG_CHANNEL_ENUMERATOR)
+#undef REONE_LOG_CHANNEL_ENUMERATOR
 };
 
 using ByteBuffer = std::vector<char>;
