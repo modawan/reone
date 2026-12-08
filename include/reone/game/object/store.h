@@ -83,8 +83,8 @@ public:
      * told.
      */
     void sellItem(const std::shared_ptr<Item> &item, const std::shared_ptr<Creature> &buyer);
-    /** Runs the store's open script, with the one who opened it. */
-    void onOpened(uint32_t openerId);
+    /** Runs the store's open script. */
+    void onOpened();
 
 private:
     friend class ModuleSnapshotBuilder;

@@ -134,7 +134,7 @@ void Encounter::deserializeSavedRuntimeState(const resource::Gff &gff) {
     gff.readInt(_savedRuntimeState.areaListSize, "AreaListSize");
     gff.readFloat(_savedRuntimeState.areaPoints, "AreaPoints");
     gff.readInt(_savedRuntimeState.currentSpawns, "CurrentSpawns");
-    gff.readInt(_savedRuntimeState.customScriptId, "CustomScriptId");
+    gff.readInt(_userDefinedEventNumber, "CustomScriptId");
     gff.readBool(_savedRuntimeState.exhausted, "Exhausted");
     gff.readDword(_savedRuntimeState.heartbeatDay, "HeartbeatDay");
     gff.readDword(_savedRuntimeState.heartbeatTime, "HeartbeatTime");

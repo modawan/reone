@@ -34,7 +34,6 @@
 
 using namespace reone::graphics;
 using namespace reone::resource;
-using namespace reone::script;
 
 namespace reone {
 
@@ -255,14 +254,11 @@ void Store::sellItem(const std::shared_ptr<Item> &item, const std::shared_ptr<Cr
     announceAcquiredBy(sold, _game.party().sharedInventoryReceiver(buyer)->addItem(sold), *buyer, true);
 }
 
-void Store::onOpened(uint32_t openerId) {
+void Store::onOpened() {
     if (_onOpenStore.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onOpenStore,
-        {{ArgKind::Caller, Variable::ofObject(_id)},
-         {ArgKind::LastOpenedBy, Variable::ofObject(openerId)}});
+    _game.scriptRunner().run(_onOpenStore, _id);
 }
 
 } // namespace game

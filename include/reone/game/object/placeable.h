@@ -313,6 +313,10 @@ public:
      * outside the OnUsed script too; kObjectInvalid before any use.
      */
     uint32_t lastUsedBy() const { return _lastUsedBy; }
+    /** The object that last opened the placeable; kObjectInvalid before any did. */
+    uint32_t lastOpenedBy() const { return _lastOpenedBy; }
+    /** The object that last closed the placeable; kObjectInvalid before any did. */
+    uint32_t lastClosedBy() const { return _lastClosedBy; }
     void runOnInvDisturbed(uint32_t triggerrer, InventoryDisturbType type, uint32_t item);
     void setOnInvDisturbed(std::string onInvDisturbed) { _onInvDisturbed = std::move(onInvDisturbed); }
     void setOnClosed(std::string onClosed) { _onClosed = std::move(onClosed); }
@@ -374,6 +378,8 @@ private:
     uint8_t _ref {0};
     uint32_t _lastEnteredId {script::kObjectInvalid};
     uint32_t _lastUsedBy {script::kObjectInvalid};
+    uint32_t _lastOpenedBy {script::kObjectInvalid};
+    uint32_t _lastClosedBy {script::kObjectInvalid};
     bool _hasInventory {false};
     bool _useSearch {false};
     bool _partyInteract {false};

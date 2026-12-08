@@ -160,6 +160,10 @@ public:
     uint32_t lastEnteredId() const { return _lastEnteredId; }
     /** Keep \p objectId as the object that last came at this one. */
     void setLastEnteredId(uint32_t objectId) { _lastEnteredId = objectId; }
+    /** The object that last opened the door; kObjectInvalid before any did. */
+    uint32_t lastOpenedBy() const { return _lastOpenedBy; }
+    /** The object that last closed the door; kObjectInvalid before any did. */
+    uint32_t lastClosedBy() const { return _lastClosedBy; }
 
     // Traps
 
@@ -330,6 +334,8 @@ private:
     Trap _trap {Trap::Carrier::Door};
     Lock _lock {LockDifficulty::Standard};
     uint32_t _lastEnteredId {script::kObjectInvalid};
+    uint32_t _lastOpenedBy {script::kObjectInvalid};
+    uint32_t _lastClosedBy {script::kObjectInvalid};
     uint8_t _linkedToFlags {0};
     std::string _linkedTo;
     std::string _linkedToModule;

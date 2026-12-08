@@ -7827,7 +7827,7 @@ TEST(SavedRuntimeState, preserves_and_binds_saved_encounter_runtime_state) {
     EXPECT_EQ(std::vector<uint32_t>({90}), state.areaObjectIds);
     EXPECT_FLOAT_EQ(3.5f, state.areaPoints);
     EXPECT_EQ(2, state.currentSpawns);
-    EXPECT_EQ(17, state.customScriptId);
+    EXPECT_EQ(17, encounter->userDefinedEventNumber());
     EXPECT_TRUE(state.exhausted);
     EXPECT_EQ(4u, state.heartbeatDay);
     EXPECT_EQ(5u, state.heartbeatTime);

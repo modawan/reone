@@ -641,6 +641,9 @@ public:
     const std::string &getOnHeartbeat() const { return _onHeartbeat; }
     const std::string &getOnUserDefined() const { return _onUserDefined; }
     void setOnUserDefined(std::string onUserDefined) { _onUserDefined = std::move(onUserDefined); }
+    /** The number of the last user-defined event the object received, or -1. */
+    int32_t userDefinedEventNumber() const { return _userDefinedEventNumber; }
+    void setUserDefinedEventNumber(int32_t number) { _userDefinedEventNumber = number; }
 
     /**
      * Drop this object's OnHeartbeat script, leaving its other event scripts
@@ -815,6 +818,7 @@ protected:
     std::string _conversation;
     std::string _onHeartbeat;
     std::string _onUserDefined;
+    int32_t _userDefinedEventNumber {-1};
     bool _minOneHP {false};
     /** Whether the object is plot: a record's value or a script's argument sets it when not 0. */
     bool _plot {false};

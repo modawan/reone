@@ -935,6 +935,7 @@ void Object::retireAreaRuntimeState(
     _savedReferenceIds = std::move(retainedReferenceIds);
     _savedReferences = std::move(retainedReferences);
     _spellScriptContext.retireAreaRuntime(retainedObjectIds);
+    _userDefinedEventNumber = -1;
     _lastHostileActor.reset();
     auto lastDamager = _lastDamager.resolve();
     if (!lastDamager || retainedObjectIds.count(lastDamager->id()) == 0) {

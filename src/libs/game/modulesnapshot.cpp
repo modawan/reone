@@ -1838,7 +1838,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeEncounter(
     put(*result, Gff::Field::newInt("AreaListSize", state.areaListSize));
     put(*result, Gff::Field::newFloat("AreaPoints", state.areaPoints));
     put(*result, Gff::Field::newInt("CurrentSpawns", state.currentSpawns));
-    put(*result, Gff::Field::newInt("CustomScriptId", state.customScriptId));
+    put(*result, Gff::Field::newInt("CustomScriptId", encounter.userDefinedEventNumber()));
     put(*result, Gff::Field::newByte("Exhausted", state.exhausted));
     put(*result, Gff::Field::newDword("HeartbeatDay", state.heartbeatDay));
     put(*result, Gff::Field::newDword("HeartbeatTime", state.heartbeatTime));

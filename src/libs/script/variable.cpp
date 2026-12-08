@@ -190,12 +190,6 @@ const char *argKindToString(ArgKind kind) {
     switch (kind) {
     case ArgKind::Caller:
         return "Caller";
-    case ArgKind::UserDefinedEventNumber:
-        return "UserDefinedEventNumber";
-    case ArgKind::LastClosedBy:
-        return "LastClosedBy";
-    case ArgKind::LastOpenedBy:
-        return "LastOpenedBy";
     case ArgKind::LastPerceived:
         return "LastPerceived";
     case ArgKind::LastPerceptionHeard:
@@ -206,8 +200,6 @@ const char *argKindToString(ArgKind kind) {
         return "LastPerceptionSeen";
     case ArgKind::LastPerceptionVanished:
         return "LastPerceptionVanished";
-    case ArgKind::LastUsedBy:
-        return "LastUsedBy";
     case ArgKind::LastAttacker:
         return "LastAttacker";
     case ArgKind::LastDamager:
@@ -255,15 +247,6 @@ Argument Argument::fromString(std::string str) {
     if (kind == "Caller") {
         return {ArgKind::Caller, Variable::ofObject(std::stoul(value))};
     }
-    if (kind == "UserDefinedEventNumber") {
-        return {ArgKind::UserDefinedEventNumber, Variable::ofInt(std::stoi(value))};
-    }
-    if (kind == "LastClosedBy") {
-        return {ArgKind::LastClosedBy, Variable::ofObject(std::stoul(value))};
-    }
-    if (kind == "LastOpenedBy") {
-        return {ArgKind::LastOpenedBy, Variable::ofObject(std::stoul(value))};
-    }
     if (kind == "LastPerceived") {
         return {ArgKind::LastPerceived, Variable::ofObject(std::stoul(value))};
     }
@@ -278,9 +261,6 @@ Argument Argument::fromString(std::string str) {
     }
     if (kind == "LastPerceptionVanished") {
         return {ArgKind::LastPerceptionVanished, Variable::ofInt(std::stoi(value))};
-    }
-    if (kind == "LastUsedBy") {
-        return {ArgKind::LastUsedBy, Variable::ofObject(std::stoul(value))};
     }
     if (kind == "LastAttacker") {
         return {ArgKind::LastAttacker, Variable::ofObject(std::stoul(value))};
@@ -331,10 +311,7 @@ Argument Argument::fromString(std::string str) {
 void Argument::verify() {
     switch (kind) {
     case ArgKind::Caller:
-    case ArgKind::LastClosedBy:
-    case ArgKind::LastOpenedBy:
     case ArgKind::LastPerceived:
-    case ArgKind::LastUsedBy:
     case ArgKind::LastAttacker:
     case ArgKind::LastDamager: {
         if (var.type != VariableType::Object || var.objectId == kObjectSelf) {
@@ -342,7 +319,6 @@ void Argument::verify() {
         }
         return;
     }
-    case ArgKind::UserDefinedEventNumber:
     case ArgKind::LastPerceptionHeard:
     case ArgKind::LastPerceptionInaudible:
     case ArgKind::LastPerceptionSeen:

@@ -390,13 +390,11 @@ void Placeable::damage(
 }
 
 void Placeable::onOpen(uint32_t triggererId) {
+    _lastOpenedBy = triggererId;
     if (_onOpen.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onOpen,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastOpenedBy, Variable::ofObject(triggererId)}});
+    _game.scriptRunner().run(_onOpen, _id);
 }
 
 void Placeable::onFailToOpen(uint32_t openerId) {
@@ -410,13 +408,11 @@ void Placeable::onFailToOpen(uint32_t openerId) {
 }
 
 void Placeable::onClosed(uint32_t closerId) {
+    _lastClosedBy = closerId;
     if (_onClosed.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onClosed,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastClosedBy, Variable::ofObject(closerId)}});
+    _game.scriptRunner().run(_onClosed, _id);
 }
 
 void Placeable::runOnUsed(std::shared_ptr<Object> usedBy) {
@@ -424,16 +420,7 @@ void Placeable::runOnUsed(std::shared_ptr<Object> usedBy) {
     if (_onUsed.empty()) {
         return;
     }
-
-    std::vector<script::Argument> args;
-    args.emplace_back(script::ArgKind::Caller, Variable::ofObject(_id));
-
-    if (usedBy) {
-        args.emplace_back(script::ArgKind::LastUsedBy,
-                          Variable::ofObject(_lastUsedBy));
-    }
-
-    _game.scriptRunner().run(_onUsed, args);
+    _game.scriptRunner().run(_onUsed, _id);
 }
 
 void Placeable::runOnInvDisturbed(uint32_t triggerrer, InventoryDisturbType type, uint32_t item) {

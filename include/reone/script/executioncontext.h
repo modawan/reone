@@ -49,11 +49,10 @@ struct ExecutionContext {
 
     /// Find an argument variable or return nullptr.
     ///
-    /// Arguments are specific to a script run. For example, LastOpenedBy
-    /// argument is passed to an onOpen script (typically set on a
-    /// door). Scripts can read arguments by calling corresponding routine
-    /// actions. For example, scripts use GetLastOpenedBy routine to read
-    /// LastOpenedBy argument.
+    /// Arguments are specific to a script run. For example, a conversation
+    /// passes ScriptParam1 to a script it runs. Scripts can read arguments by
+    /// calling corresponding routine actions. For example, scripts use
+    /// GetScriptParameter routine to read ScriptParam1 argument.
     const Variable *findArg(ArgKind kind);
 };
 
