@@ -1221,9 +1221,9 @@ public:
         std::shared_ptr<resource::Gff> git;
         ModuleLoadContext context {ModuleLoadContext::FreshModule};
         /**
-         * The party starts at the entry waypoint even though the world is
-         * restored: an autosave taken on the way into a module the game had
-         * already saved.
+         * The load enters the module as the transition an autosave was
+         * taken on would have: the party starts at the entry waypoint even
+         * where the world is restored, and scripts see no load from a save.
          */
         bool placesPartyAtEntry {false};
     };
@@ -1243,6 +1243,8 @@ public:
             uint32_t pauseTime {0};
             /** The loading-screen music the save asks for. */
             std::string loadMusic;
+            /** The movies of the transition the save was taken on. */
+            std::vector<std::string> movies;
         };
 
         std::unique_ptr<resource::SaveSessionState> session;
@@ -1869,8 +1871,9 @@ public:
      * destruction - whose results the save already holds. It is true only
      * while the initial module of a save load is being restored, so an
      * ordinary transition or a revisit to a module the save already knows
-     * reports false. An area's entered event runs its script with the answer
-     * captured when the event was made.
+     * reports false, as does the autosave of entering a module, which enters
+     * it as the transition would have. An area's entered event runs its
+     * script with the answer captured when the event was made.
      */
     bool isLoadingFromSaveGame() const { return _loadingFromSaveGame; }
     void setLoadingFromSaveGame(bool loading) { _loadingFromSaveGame = loading; }

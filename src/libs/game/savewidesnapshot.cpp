@@ -591,9 +591,42 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPlayerInfo() const {
         .build();
 }
 
+// Every description takes from the session the time played, the cheat flag,
+// the hint turns, the player character's name and the live content, and in TSL
+// when the save was made and its number. One kept from the other title loses
+// the fields this one lacks.
+void SaveWideSnapshotBuilder::putSessionNfoFields(Gff &result) const {
+    put(result, Gff::Field::newDword("TIMEPLAYED", _game._party.persistedState().playedSeconds));
+    put(result, Gff::Field::newByte("CHEATUSED", _metadata.cheatUsed));
+    put(result, Gff::Field::newByte("GAMEPLAYHINT", _metadata.gameplayHint));
+    // Both titles' saves name their character, which the save list shows
+    // them by; KotOR's own saves leave it out, and the list reads theirs from
+    // the save's archive.
+    put(result, Gff::Field::newCExoString("PCNAME", _game._party.playerCharacterName()));
+    if (_game.isTSL()) {
+        put(result, Gff::Field::newDword64("TIMESTAMP", _metadata.timestamp));
+        put(result, Gff::Field::newDword("SAVENUMBER", _metadata.saveNumber));
+        for (size_t i = 0; i < _metadata.storyHints.size(); ++i) {
+            put(result, Gff::Field::newByte("STORYHINT" + std::to_string(i), _metadata.storyHints[i]));
+        }
+        removeSaveField(result, "STORYHINT");
+    } else {
+        put(result, Gff::Field::newByte("STORYHINT", _metadata.storyHint));
+        removeSaveField(result, "TIMESTAMP");
+        removeSaveField(result, "SAVENUMBER");
+        for (size_t i = 0; i < resource::NFO::kSavedStoryHints; ++i) {
+            removeSaveField(result, "STORYHINT" + std::to_string(i));
+        }
+    }
+    for (size_t i = 0; i < _metadata.liveContentNames.size(); ++i) {
+        put(result, Gff::Field::newCExoString(
+                        "LIVE" + std::to_string(i + 1), _metadata.liveContentNames[i]));
+    }
+    put(result, Gff::Field::newByte("LIVECONTENT", _metadata.liveContent));
+}
+
 std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildNfo() const {
     auto result = rootFromShadow(_game, SaveResourceKind::Nfo);
-    const auto &state = _game._party.persistedState();
     const auto &area = *_game._module->area();
     const auto &templateWorld = _metadata.templateWorld;
     // The area's name as it reads in the game; an area without one has none.
@@ -602,24 +635,11 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildNfo() const {
     put(*result, Gff::Field::newCExoString(
                      "LASTMODULE",
                      templateWorld ? templateWorld->moduleName : _game._module->name()));
-    put(*result, Gff::Field::newDword("TIMEPLAYED", state.playedSeconds));
-    put(*result, Gff::Field::newByte("CHEATUSED", _metadata.cheatUsed));
     put(*result, Gff::Field::newCExoString("SAVEGAMENAME", _metadata.displayName));
-    put(*result, Gff::Field::newByte("GAMEPLAYHINT", _metadata.gameplayHint));
-    for (size_t i = 0; i < _metadata.liveContentNames.size(); ++i) {
-        put(*result, Gff::Field::newCExoString(
-            "LIVE" + std::to_string(i + 1), _metadata.liveContentNames[i]));
-    }
-    put(*result, Gff::Field::newByte("LIVECONTENT", _metadata.liveContent));
-    for (size_t i = 0; i < _metadata.portraits.size(); ++i) {
-        const std::string field = "PORTRAIT" + std::to_string(i);
-        if (_metadata.portraits[i].empty()) {
-            removeSaveField(*result, field);
-        } else {
-            put(*result, Gff::Field::newResRef(field, _metadata.portraits[i]));
-        }
-    }
+    putSessionNfoFields(*result);
+    putPortraits(*result);
     removeSaveField(*result, "PCAUTOSAVE");
+    removeSaveField(*result, "SCREENSHOT");
     // A save without state for its module says where a load starts the party
     // in the freshly built module and when its world time resumes.
     if (templateWorld) {
@@ -634,27 +654,51 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildNfo() const {
     } else {
         removeSaveField(*result, "AUTOSAVEPARAMS");
     }
+    return result;
+}
 
-    // Both titles' saves name their character, which the save list shows
-    // them by; KotOR's own saves leave it out, and the list reads theirs from
-    // the save's archive.
-    put(*result, Gff::Field::newCExoString("PCNAME", _game._party.playerCharacterName()));
-    if (_game.isTSL()) {
-        removeSaveField(*result, "STORYHINT");
-        put(*result, Gff::Field::newDword64("TIMESTAMP", _metadata.timestamp));
-        put(*result, Gff::Field::newDword("SAVENUMBER", _metadata.saveNumber));
-        for (size_t i = 0; i < _metadata.storyHints.size(); ++i) {
-            put(*result, Gff::Field::newByte(
-                "STORYHINT" + std::to_string(i), _metadata.storyHints[i]));
-        }
-    } else {
-        put(*result, Gff::Field::newByte("STORYHINT", _metadata.storyHint));
-        removeSaveField(*result, "TIMESTAMP");
-        removeSaveField(*result, "SAVENUMBER");
-        for (size_t i = 0; i < resource::NFO::kSavedStoryHints; ++i) {
-            removeSaveField(*result, "STORYHINT" + std::to_string(i));
+void SaveWideSnapshotBuilder::putPortraits(Gff &result) const {
+    for (size_t i = 0; i < _metadata.portraits.size(); ++i) {
+        const std::string field = "PORTRAIT" + std::to_string(i);
+        if (_metadata.portraits[i].empty()) {
+            removeSaveField(result, field);
+        } else {
+            put(result, Gff::Field::newResRef(field, _metadata.portraits[i]));
         }
     }
+}
+
+// The autosave of entering a module names that module and its area, shows
+// its load screen and keeps how the party arrives there. It has no name of its
+// own. What else the loaded description held it keeps, as any save does.
+std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildModuleEntryNfo() const {
+    const auto &entry = *_metadata.templateWorld;
+    auto result = rootFromShadow(_game, SaveResourceKind::Nfo);
+    removeSaveField(*result, "SAVEGAMENAME");
+    put(*result, Gff::Field::newCExoString("AREANAME", entry.areaDisplayName));
+    put(*result, Gff::Field::newCExoString("LASTMODULE", entry.moduleName));
+    put(*result, Gff::Field::newByte("PCAUTOSAVE", 1));
+    put(*result, Gff::Field::newCExoString("SCREENSHOT", entry.loadScreen));
+    putSessionNfoFields(*result);
+
+    auto params = Gff::Builder().type(0).build();
+    put(*params, Gff::Field::newCExoString("LOADMUSIC", entry.loadMusic));
+    put(*params, Gff::Field::newCExoString("STARTWAYPOINT", entry.startWaypoint));
+    for (size_t i = 0; i < entry.movies.size(); ++i) {
+        put(*params, Gff::Field::newCExoString("MOVIE" + std::to_string(i + 1), entry.movies[i]));
+    }
+    put(*params, Gff::Field::newDword("TIME_YEAR", entry.year));
+    put(*params, Gff::Field::newByte("TIME_MONTH", entry.month));
+    put(*params, Gff::Field::newByte("TIME_DAY", entry.day));
+    put(*params, Gff::Field::newByte("TIME_HOUR", entry.hour));
+    put(*params, Gff::Field::newWord("TIME_MINUTE", entry.minute));
+    put(*params, Gff::Field::newWord("TIME_SECOND", entry.second));
+    put(*params, Gff::Field::newWord("TIME_MILLISECOND", entry.millisecond));
+    put(*params, Gff::Field::newDword("TIME_PAUSEDAY", entry.pauseDay));
+    put(*params, Gff::Field::newDword("TIME_PAUSETIME", entry.pauseTime));
+    put(*result, Gff::Field::newStruct("AUTOSAVEPARAMS", std::move(params)));
+
+    putPortraits(*result);
     return result;
 }
 
@@ -712,6 +756,7 @@ SaveWideSnapshotResult SaveWideSnapshotBuilder::build() const noexcept {
         snapshot.areaName = _metadata.templateWorld
                                 ? _metadata.templateWorld->areaName
                                 : _game._module->area()->name();
+        const bool enteringModule = _metadata.templateWorld && _metadata.templateWorld->enteringModule;
         snapshot.managedOuterResources = managedOuterResourceIds();
 
         auto add = [&](ResourceId id, std::shared_ptr<Gff> gff,
@@ -727,7 +772,7 @@ SaveWideSnapshotResult SaveWideSnapshotBuilder::build() const noexcept {
 
         add({"globalvars", ResType::Res}, buildGlobals(), "GVT ", true);
         add({"partytable", ResType::Res}, buildPartyTable(), "PT  ", true);
-        add({"savenfo", ResType::Res}, buildNfo(), "NFO ", true);
+        add({"savenfo", ResType::Res}, enteringModule ? buildModuleEntryNfo() : buildNfo(), "NFO ", true);
         if (_metadata.templateWorld) {
             add({"pifo", ResType::Ifo}, buildPlayerInfo(), "IFO ", true);
         }
@@ -831,9 +876,16 @@ void SaveWideSnapshotBuilder::validate(const SaveWideSnapshot &snapshot) const {
             throw ValidationException("save-wide GFF signature mismatch: " + id.string());
         }
     }
-    if (_metadata.templateWorld &&
-        !snapshot.looseSlotResources.count({"pifo", ResType::Ifo})) {
-        throw ValidationException("a save without its module's state lacks pifo.ifo");
+    if (_metadata.templateWorld) {
+        auto found = snapshot.looseSlotResources.find({"pifo", ResType::Ifo});
+        if (found == snapshot.looseSlotResources.end()) {
+            throw ValidationException("a save without its module's state lacks pifo.ifo");
+        }
+        auto playerInfo = readGff(found->second);
+        if (playerInfo->signature() != "IFO V3.2" ||
+            playerInfo->getList("Mod_PlayerList").size() != 1) {
+            throw ValidationException("a save without its module's state has an invalid pifo.ifo");
+        }
     }
     if (snapshot.looseSlotResources.size() != (_metadata.templateWorld ? 4u : 3u)) {
         throw ValidationException("loose save-wide resource placement is invalid");

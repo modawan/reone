@@ -65,7 +65,9 @@ struct SaveSlotPackageInput {
     std::shared_ptr<const resource::SaveWorkingState> committedWorkingState;
     /**
      * The current module's state. None for a save that holds no state for
-     * the module it names, whose metadata carries AUTOSAVEPARAMS instead.
+     * the module it names, whose metadata carries AUTOSAVEPARAMS instead: an
+     * autosave on the way into a module finds the module left among the
+     * committed ones.
      */
     std::optional<SavedModuleSnapshot> currentModule;
     SaveWideSnapshot saveWide;

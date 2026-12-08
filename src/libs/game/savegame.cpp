@@ -11,6 +11,7 @@
 
 #include <boost/algorithm/string.hpp>
 
+#include "reone/game/gui/loadscreen.h"
 #include "reone/game/gui/saveload.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
@@ -770,12 +771,16 @@ bool Game::autosavesOnEntering(const std::string &module) {
     return false;
 }
 
+// The autosave names the module entered and its area, shows its load screen,
+// and keeps how the party arrives: the start waypoint, the movies of the
+// transition and the world time.
 void Game::writeEntryAutosave(
     const PreparedDestinationModule &destination,
     const std::string &entry,
     std::shared_ptr<const resource::SaveWorkingState> workingState) {
     auto ifo = resource::generated::parseIFO(*destination.ifo);
     TemplateWorldSave world;
+    world.enteringModule = true;
     world.moduleName = destination.name;
     world.areaName = ifo.Mod_Entry_Area;
     // The module save table names the module entered; a module without a name
@@ -786,8 +791,20 @@ void Game::writeEntryAutosave(
     // Recorded for the autosave's own load; this transition's loading screen
     // keeps the music it already had.
     world.loadMusic = loadMusicForModule(destination.name);
+    world.loadScreen = _loadScreen ? _loadScreen->moduleImage(destination.name) : "";
+    for (size_t i = 0; i < std::min(_moduleTransitionMovies.size(), world.movies.size()); ++i) {
+        world.movies[i] = _moduleTransitionMovies[i];
+    }
+    const uint32_t time = worldTimeOfDay();
+    world.year = worldTimeYear();
+    world.month = worldTimeMonth();
+    world.day = worldTimeDayOfMonth();
+    world.hour = worldTimeHour();
+    world.minute = worldTimeMinute();
+    world.second = worldTimeSecond();
+    world.millisecond = worldTimeMillisecondOfSecond();
     world.pauseDay = worldTimeDay();
-    world.pauseTime = worldTimeOfDay();
+    world.pauseTime = time;
 
     SaveRequest request {SaveKind::Auto, kAutoSaveSlot, kAutoSaveName, false};
     request.requestId = _nextSaveRequestId++;
