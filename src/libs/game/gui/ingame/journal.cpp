@@ -106,6 +106,8 @@ void JournalMenu::onGUILoaded() {
     // A quest's row pulses its hilight frame.
     _controls.LB_ITEMS->protoItem().setHilightPulsing(true, false);
     _controls.LB_ITEMS->setSelectionMode(ListBox::SelectionMode::OnClick);
+    // The rows are buttons: every release on one clicks.
+    _controls.LB_ITEMS->setClickOnRelease(true);
     _controls.LB_ITEMS->setOnItemClick([this](const std::string &plotId) {
         refreshEntryText(plotId);
     });
@@ -169,11 +171,6 @@ void JournalMenu::loadQuestItemsPanel() {
     auto &list = *controls.LB_ITEMS;
     useItemEntryLayout(list);
     useK1ListEntryColors(list.protoItem());
-    list.setSelectionMode(ListBox::SelectionMode::OnClick);
-    // An item describes itself as it is chosen, by the pointer or the keys.
-    list.setOnItemClick([this](const std::string &) {
-        showQuestItemDescription(_questItemsControls.LB_ITEMS->selectedItemIndex());
-    });
     controls.LB_ITEM_DESCRIPTION->setProtoMatchContent(true);
     // Back never takes the keyboard from the item list.
     controls.BTN_BACK->setTakesKeyboardOnHover(false);
@@ -226,6 +223,16 @@ void JournalMenu::showQuestItemDescription(int row) {
     description.clearItems();
     if (row >= 0 && row < static_cast<int>(_questItemDescriptions.size())) {
         description.addTextLinesAsItems(_questItemDescriptions[static_cast<size_t>(row)]);
+    }
+}
+
+// The quest items panel's list, which shares its tag with the quest list,
+// follows the pointer; an item describes itself as the pointer or the keys
+// select it, while the panel covers the in-game menu.
+void JournalMenu::onEntered(const std::string &control) {
+    GameGUI::onEntered(control);
+    if (coversInGameMenu() && control == _questItemsControls.LB_ITEMS->tag()) {
+        showQuestItemDescription(_questItemsControls.LB_ITEMS->selectedItemIndex());
     }
 }
 

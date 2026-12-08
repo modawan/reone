@@ -163,6 +163,11 @@ public:
     void setExtent(Extent extent) override;
     void setExtentHeight(int height) override;
     void setSelectionMode(SelectionMode mode);
+    /**
+     * In OnClick mode, a release over a row after a press on one clicks the
+     * selected row, as button rows do; otherwise only a double click does.
+     */
+    void setClickOnRelease(bool click) { _clickOnRelease = click; }
     /** Selects the row, or none for an index out of range; the selected row is scrolled into view. */
     void setSelectedItemIndex(int index);
     /**
@@ -387,6 +392,7 @@ private:
     ImageButton *imageButtonProto() const;
 
     SelectionMode _selectionMode {SelectionMode::OnHover};
+    bool _clickOnRelease {false};
     std::shared_ptr<Control> _protoItem;
     bool _iconFrameHilightPulsing {false};
     std::shared_ptr<Control> _scrollBar;

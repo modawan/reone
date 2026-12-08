@@ -148,6 +148,7 @@ private:
     void openQuestItemsPanel();
     void closeQuestItemsPanel();
     void showQuestItemDescription(int row);
+    void onEntered(const std::string &control) override;
 
     void bindControls() {
         _controls.BTN_EXIT = findControl<gui::Button>("BTN_EXIT");

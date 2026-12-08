@@ -349,7 +349,10 @@ bool ListBox::handleMouseUp(int x, int y, bool over, int clicks) {
     if (itemIdx == -1 || _selectedItemIndex == -1) {
         return false;
     }
-    return _selectionMode == SelectionMode::OnHover ? itemIdx == pressedItemIdx : clicks > 1;
+    if (_selectionMode == SelectionMode::OnHover) {
+        return itemIdx == pressedItemIdx;
+    }
+    return _clickOnRelease || clicks > 1;
 }
 
 bool ListBox::handleClick(int x, int y, int clicks) {
