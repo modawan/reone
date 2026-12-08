@@ -65,6 +65,10 @@ TEST(LogNames, should_list_severities_lowest_first) {
     EXPECT_EQ(expected, logSeverities());
 }
 
+TEST(LogNames, should_name_every_severity_lowest_first) {
+    EXPECT_EQ("trace, debug, info, warn, error, off", logSeverityNames());
+}
+
 TEST(LogNames, should_spell_each_channels_name_in_its_identifier) {
     auto spelling = [](std::string text) {
         text.erase(std::remove(text.begin(), text.end(), '.'), text.end());

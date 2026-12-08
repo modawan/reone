@@ -23,6 +23,7 @@
 #include <iostream>
 #include <optional>
 
+#include "reone/system/lognames.h"
 #include "reone/system/logspec.h"
 
 using namespace boost::program_options;
@@ -50,6 +51,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
 
     // Initialize options description
 
+    std::string backtraceSeverity = logSeverityName(options->logging.backtraceSeverity);
     options_description descCommon;
     descCommon.add_options()                                                                                                    //
         ("game", value<std::string>(), "path to game directory")                                                                //
@@ -97,6 +99,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
         ("voices3d", value<int>()->default_value(options->audio.voices3D), "number of 3D voices")                               //
         ("envstreaming", value<bool>()->default_value(options->audio.streamedReverb), "reverb streamed 3D sounds")              //
         ("envnonstreaming", value<bool>()->default_value(options->audio.unstreamedReverb), "reverb unstreamed 3D sounds")       //
+        ("logbacktraces", value<std::string>()->default_value(backtraceSeverity), "least severe log level with a backtrace")    //
         ("logsev", value<std::string>()->default_value(formatLogSpec(options->logging.spec)), "log levels, such as info or info,script=trace");
 
     options_description descCmdLine {"Usage"};
@@ -180,7 +183,17 @@ std::unique_ptr<Options> OptionsParser::parse() {
     options->audio.voices3D = vars["voices3d"].as<int>();
     options->audio.streamedReverb = vars["envstreaming"].as<bool>();
     options->audio.unstreamedReverb = vars["envnonstreaming"].as<bool>();
-    options->logging = parseLogSpec(vars["logsev"].as<std::string>());
+    auto parsedSpec = parseLogSpec(vars["logsev"].as<std::string>());
+    options->logging.spec = parsedSpec.spec;
+    for (const auto &warning : parsedSpec.warnings) {
+        options->logging.warnings.push_back("Skipped in logsev: " + warning);
+    }
+    auto backtraces = vars["logbacktraces"].as<std::string>();
+    if (auto severity = logSeverityFromName(backtraces)) {
+        options->logging.backtraceSeverity = *severity;
+    } else {
+        options->logging.warnings.push_back("Skipped logbacktraces: '" + backtraces + "' is not a log level; levels are " + logSeverityNames());
+    }
 
     options->commandsFile = vars["commands-file"].as<std::string>();
 

@@ -51,12 +51,12 @@ int main(int argc, char **argv) {
     }
     try {
         Logger::instance.init(options->logging.spec, kLogFilename);
+        Logger::instance.setBacktraceSeverity(options->logging.backtraceSeverity);
         installCrashReport(Logger::instance);
         info(kEngineStartupMessage);
         // A spec quieter than warn on the global channel would hide these, so
         // they go to the error stream as well.
-        for (const auto &warning : options->logging.warnings) {
-            auto line = "Skipped in logsev: " + warning;
+        for (const auto &line : options->logging.warnings) {
             std::cerr << line << std::endl;
             warn(line);
         }

@@ -23,17 +23,6 @@ namespace reone {
 
 namespace {
 
-std::string levelNames() {
-    std::string names;
-    for (auto severity : logSeverities()) {
-        if (!names.empty()) {
-            names += ", ";
-        }
-        names += logSeverityName(severity);
-    }
-    return names;
-}
-
 void readEntry(std::string_view entry, ParsedLogSpec &parsed) {
     auto equals = entry.find('=');
     if (equals == std::string_view::npos) {
@@ -42,7 +31,7 @@ void readEntry(std::string_view entry, ParsedLogSpec &parsed) {
         } else if (auto channel = logChannelFromName(entry)) {
             parsed.spec.channelSeverities.insert_or_assign(*channel, LogSeverity::Trace);
         } else {
-            parsed.warnings.push_back("'" + std::string(entry) + "' is not a log level or channel; levels are " + levelNames());
+            parsed.warnings.push_back("'" + std::string(entry) + "' is not a log level or channel; levels are " + logSeverityNames());
         }
         return;
     }
@@ -58,7 +47,7 @@ void readEntry(std::string_view entry, ParsedLogSpec &parsed) {
     }
     auto severity = level.empty() ? std::make_optional(LogSeverity::Trace) : logSeverityFromName(level);
     if (!severity) {
-        parsed.warnings.push_back("'" + std::string(level) + "' in '" + std::string(entry) + "' is not a log level; levels are " + levelNames());
+        parsed.warnings.push_back("'" + std::string(level) + "' in '" + std::string(entry) + "' is not a log level; levels are " + logSeverityNames());
         return;
     }
     if (name.empty()) {

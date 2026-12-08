@@ -40,6 +40,7 @@ movievol | movie volume in percents | 85
 voices2d | number of 2D voices, half for streams | 24
 voices3d | number of 3D voices | 16
 logsev | log levels, see below | info
+logbacktraces | least severe log level whose lines carry a backtrace, see below | error
 
 Options can be passed on the command line, e.g. `engine --game GAME_DIR --dev 1`, or set as `name=value` in `reone.cfg` in the current working directory. Command-line values take precedence. GUI scale values must be finite and greater than zero.
 
@@ -97,3 +98,7 @@ An entry the engine can't read is skipped, with a warning on the error stream an
 `logsev` can be given only once in `reone.cfg`, so list every channel in that one value. A `--logsev` on the command line replaces the one in `reone.cfg`; the two aren't merged. On the command line, quote a spec that has spaces in it, as in `--logsev "warn, script=debug"`, or the part after the space is lost.
 
 The console's `logsev` command takes a spec the same way, without quotes, and replaces every level with it until the game closes, without changing `reone.cfg`. A spec with an entry it can't read changes nothing, and the console says why. Each change is logged at info on `global`, with the levels before and after. On its own, `logsev` prints the levels in use.
+
+### Backtraces
+
+Error lines carry a backtrace after their message. An error logged while the engine handles an exception gives where it was thrown, where the build records that, and any other line gives the stack it was logged from. `logbacktraces` sets the least severe level whose lines carry one: `logbacktraces=warn` adds them to warnings, and `logbacktraces=off` leaves them out. A value that isn't a level is skipped with a warning, and errors keep theirs.

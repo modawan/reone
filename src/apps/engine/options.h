@@ -24,12 +24,21 @@
 
 namespace reone {
 
+struct LoggingOptions {
+    LogSpec spec;
+    // The least severe level whose lines carry a backtrace.
+    LogSeverity backtraceSeverity {LogSeverity::Error};
+    // Why parts of the logging options were skipped, each a line to log once
+    // the logger starts.
+    std::vector<std::string> warnings;
+};
+
 struct Options {
     game::GameOptions game;
     graphics::GraphicsOptions graphics;
     audio::AudioOptions audio;
 
-    ParsedLogSpec logging;
+    LoggingOptions logging;
 
     /**
      * Execute console commands from a file at startup.

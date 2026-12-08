@@ -120,4 +120,15 @@ std::vector<LogSeverity> logSeverities() {
     return severities;
 }
 
+std::string logSeverityNames() {
+    std::string names;
+    for (auto severity : logSeverities()) {
+        if (!names.empty()) {
+            names += ", ";
+        }
+        names += logSeverityName(severity);
+    }
+    return names;
+}
+
 } // namespace reone
