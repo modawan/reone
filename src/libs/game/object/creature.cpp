@@ -11485,12 +11485,17 @@ void Creature::finalizeModel(ModelSceneNode &body) {
 
     // Body texture
 
+    // The appearance's envmap belongs to the whole creature, its head too: it
+    // makes the alpha of a part's texture a reflection mask, not transparency
+    //.
+    std::shared_ptr<Texture> envmap;
     if (!_envmap.empty()) {
         if (_envmap == "default") {
-            body.setEnvironmentMap(_services.graphics.textureRegistry.get(TextureName::defaultCubemapRgb));
+            envmap = _services.graphics.textureRegistry.get(TextureName::defaultCubemapRgb);
         } else {
-            body.setEnvironmentMap(_services.resource.textures.get(_envmap, TextureUsage::EnvironmentMap));
+            envmap = _services.resource.textures.get(_envmap, TextureUsage::EnvironmentMap);
         }
+        body.setEnvironmentMap(envmap);
     }
     std::string bodyTextureName(getBodyTextureName());
     if (!bodyTextureName.empty()) {
@@ -11517,6 +11522,9 @@ void Creature::finalizeModel(ModelSceneNode &body) {
         std::shared_ptr<Model> headModel(_services.resource.models.get(headModelName));
         if (headModel) {
             std::shared_ptr<ModelSceneNode> headSceneNode(sceneGraph.newModel(headModel, ModelUsage::Creature));
+            if (!_envmap.empty()) {
+                headSceneNode->setEnvironmentMap(envmap);
+            }
             body.attach(g_headHookNode, *headSceneNode);
             _headAlignmentTexture.clear();
             applyHeadAlignment(*headSceneNode);
