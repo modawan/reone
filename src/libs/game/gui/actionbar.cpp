@@ -145,6 +145,29 @@ void ActionBar::addDescription(std::shared_ptr<gui::Label> desc,
 
     _desc->setVisible(false);
     _descBg->setVisible(false);
+    _descExtent = _desc->extent();
+}
+
+// The description and its background share one extent: the description's
+// width, as tall as its lines want, ending where the layout ends the
+// description. A long name wraps and the band grows upward to show all of it.
+// An unchanged band is left as it is.
+void ActionBar::fitDescription() {
+    if (!_desc->text().font) {
+        return;
+    }
+    const int height = _desc->idealTextHeight(static_cast<int>(_desc->textLines().size()));
+    gui::Control::Extent extent = _descExtent;
+    extent.top = _descExtent.top + _descExtent.height - height;
+    extent.height = height;
+    auto same = [&extent](const gui::Control::Extent &shown) {
+        return shown.left == extent.left && shown.top == extent.top && shown.width == extent.width && shown.height == extent.height;
+    };
+    if (same(_desc->extent()) && same(_descBg->extent())) {
+        return;
+    }
+    _desc->setExtent(extent);
+    _descBg->setExtent(extent);
 }
 
 void ActionBar::addNotice(std::shared_ptr<gui::Button> notice) {
@@ -607,7 +630,9 @@ void ActionBar::update(float dt) {
         guiSlot.down->setHilightFill(showArrows ? guiSlot.downHilightFill : nullptr);
     }
 
-    bool showDesc = false;
+    // The description is set only when its text changes, as setting it wraps
+    // the text again.
+    std::optional<std::string> description;
     for (Slot &guiSlot : _slots) {
         ActionSlot &slot = guiSlot.slot;
 
@@ -615,15 +640,19 @@ void ActionBar::update(float dt) {
             continue;
         }
 
-        showDesc = true;
         const ContextAction &selectedAction = slot.actions[slot.indexSelected];
-        _desc->setTextMessage(getDescription(selectedAction, *leader, _game, _services));
+        description = getDescription(selectedAction, *leader, _game, _services);
     }
 
     if (_feedback.active()) {
-        showDesc = true;
-        _desc->setTextMessage(_feedback.text(_game));
+        description = _feedback.text(_game);
     }
+    // An empty description shows nothing, not even its background.
+    const bool showDesc = description && !description->empty();
+    if (description && *description != _desc->text().text) {
+        _desc->setTextMessage(std::move(*description));
+    }
+    fitDescription();
     _desc->setTextOpacity(_feedback.descriptionOpacity());
     _desc->setVisible(showDesc);
     _descBg->setVisible(showDesc);
