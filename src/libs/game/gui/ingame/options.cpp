@@ -94,6 +94,19 @@ void OptionsMenu::describeForNextStart(ListBox &box, const std::string &text) {
     describe(box, english ? text + "\n\n" + kNextStartNote : text);
 }
 
+// The front page comes up with an option holding the keyboard, lit and
+// described: the one under the pointer, or else the first. It is called
+// before the screen shows the page, whose opening then finds the pointer's
+// option already entered.
+void OptionsMenu::focusFrontPage() {
+    _gui->clearActiveControl();
+    _gui->hoverOnOpening(_game.pointerPosition());
+    const auto hovered = std::find_if(_frontOptions.begin(), _frontOptions.end(), [](const auto &option) {
+        return option->isSelected();
+    });
+    _gui->selectActiveControl(hovered != _frontOptions.end() ? **hovered : *_frontOptions.front());
+}
+
 // Each options menu has pages of its own: the main menu's and the in-game
 // menu's bind the same layouts to themselves, and the in-game one goes when
 // the game returns to the main menu.
@@ -125,6 +138,9 @@ void OptionsMenu::onGUILoaded() {
     }
 }
 
+/** How far below its layout KotOR's main menu sets its options, in layout units. */
+static constexpr int kK1MainMenuOptionsDrop = 20;
+
 void OptionsMenu::loadFrontPage() {
     followKeyboard(*_gui, {_inGame ? "BTN_EXIT" : "BTN_BACK"});
     const bool tsl = _game.isTSL();
@@ -136,6 +152,8 @@ void OptionsMenu::loadFrontPage() {
         }
     }
 
+    // The options, first to last: the in-game menu's load and save before
+    // the pages, and its quit after them.
     std::vector<std::pair<std::shared_ptr<Button>, int>> buttons {
         {_controls.BTN_GAMEPLAY, tsl ? kGameplayDescriptionStrRefTSL : kGameplayDescriptionStrRef},
         {_controls.BTN_FEEDBACK, tsl ? kFeedbackDescriptionStrRefTSL : kFeedbackDescriptionStrRef},
@@ -144,11 +162,15 @@ void OptionsMenu::loadFrontPage() {
         {_controls.BTN_SOUND, tsl ? kSoundDescriptionStrRefTSL : kSoundDescriptionStrRef},
     };
     if (_inGame) {
-        buttons.push_back({_inGameControls.BTN_LOADGAME, kLoadGameDescriptionStrRef});
-        buttons.push_back({_inGameControls.BTN_SAVEGAME, kSaveGameDescriptionStrRef});
+        const std::pair<std::shared_ptr<Button>, int> loadAndSave[] {
+            {_inGameControls.BTN_LOADGAME, kLoadGameDescriptionStrRef},
+            {_inGameControls.BTN_SAVEGAME, kSaveGameDescriptionStrRef}};
+        buttons.insert(buttons.begin(), std::begin(loadAndSave), std::end(loadAndSave));
         buttons.push_back({_inGameControls.BTN_QUIT, kExitGameDescriptionStrRef});
     }
+    _frontOptions.clear();
     for (const auto &[button, strRef] : buttons) {
+        _frontOptions.push_back(button);
         button->setOnSelectionChanged([this, strRef = strRef](bool selected) {
             if (selected) {
                 describe(*_controls.LB_DESC, strRef);
@@ -173,6 +195,16 @@ void OptionsMenu::loadFrontPage() {
     });
 
     if (!_inGame) {
+        // KotOR's main menu sets its options 20 layout units lower than its
+        // layout, beside the middle of the description.
+        if (!tsl) {
+            for (const auto &option : _frontOptions) {
+                auto authored = option->authoredExtent();
+                authored.top += kK1MainMenuOptionsDrop;
+                option->setAuthoredExtent(std::move(authored));
+            }
+            _gui->refreshLayout();
+        }
         _mainMenuBack->setOnClick([this]() {
             _game.closeMainMenuOptions();
         });
@@ -204,6 +236,7 @@ bool OptionsMenu::handle(const input::Event &event) {
         // menu handles it for its tabs.
         if (escape && !_inGame) {
             _game.closeMainMenuOptions();
+            onClick(_mainMenuBack->tag());
             return true;
         }
         return GameGUI::handle(event);
