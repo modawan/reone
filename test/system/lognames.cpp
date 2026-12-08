@@ -65,6 +65,16 @@ TEST(LogNames, should_list_severities_lowest_first) {
     EXPECT_EQ(expected, logSeverities());
 }
 
+TEST(LogNames, should_spell_each_channels_name_in_its_identifier) {
+    auto spelling = [](std::string text) {
+        text.erase(std::remove(text.begin(), text.end(), '.'), text.end());
+        return boost::to_lower_copy(text);
+    };
+#define REONE_LOG_CHANNEL_SPELLING(identifier, name, parent) EXPECT_EQ(spelling(#identifier), spelling(name));
+    REONE_LOG_CHANNELS(REONE_LOG_CHANNEL_SPELLING)
+#undef REONE_LOG_CHANNEL_SPELLING
+}
+
 TEST(LogNames, should_give_a_child_channel_its_parent) {
     EXPECT_EQ(LogChannel::Script, logChannelParent(LogChannel::ScriptActions));
     EXPECT_EQ(std::nullopt, logChannelParent(LogChannel::Script));

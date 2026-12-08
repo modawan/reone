@@ -27,21 +27,12 @@ struct ChannelName {
     std::optional<LogChannel> parent;
 };
 
-// A child comes right after its parent, so lists built from the table keep a
-// parent's children under it. Children go one level deep, and a child's name is
-// its parent's, a dot and its own.
+// Indexed by LogChannel, since both come from the same list.
 constexpr ChannelName kChannelNames[] {
-    {LogChannel::Global, "global", {}},
-    {LogChannel::Resources, "resources", {}},
-    {LogChannel::ResourcesLookups, "resources.lookups", LogChannel::Resources},
-    {LogChannel::Graphics, "graphics", {}},
-    {LogChannel::Audio, "audio", {}},
-    {LogChannel::GUI, "gui", {}},
-    {LogChannel::Perception, "perception", {}},
-    {LogChannel::Conversation, "conversation", {}},
-    {LogChannel::Combat, "combat", {}},
-    {LogChannel::Script, "script", {}},
-    {LogChannel::ScriptActions, "script.actions", LogChannel::Script}};
+#define REONE_LOG_CHANNEL_ENTRY(identifier, name, parent) {LogChannel::identifier, name, parent},
+    REONE_LOG_CHANNELS(REONE_LOG_CHANNEL_ENTRY)
+#undef REONE_LOG_CHANNEL_ENTRY
+};
 
 struct SeverityName {
     LogSeverity severity;
@@ -68,13 +59,11 @@ const SeverityName &severityEntry(LogSeverity severity) {
 }
 
 const ChannelName &channelEntry(LogChannel channel) {
-    auto it = std::find_if(std::begin(kChannelNames), std::end(kChannelNames), [channel](const auto &entry) {
-        return entry.channel == channel;
-    });
-    if (it == std::end(kChannelNames)) {
+    auto index = static_cast<std::size_t>(channel);
+    if (index >= std::size(kChannelNames)) {
         throw std::logic_error("Log channel has no name");
     }
-    return *it;
+    return kChannelNames[index];
 }
 
 } // namespace
