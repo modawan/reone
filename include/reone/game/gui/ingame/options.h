@@ -45,6 +45,8 @@ public:
         _resRef = guiResRef(inGame ? "optionsingame" : "optionsmain");
     }
 
+    /** The front page comes up: an option takes the keyboard, the one under the pointer or else the first. */
+    void focusFrontPage();
     bool handle(const input::Event &event) override;
     void update(float dt) override;
     void render() override;
@@ -243,6 +245,8 @@ private:
     InGameControls _inGameControls;
     /** The main menu's options' Close button. */
     std::shared_ptr<gui::Button> _mainMenuBack;
+    /** The front page's options, first to last. */
+    std::vector<std::shared_ptr<gui::Button>> _frontOptions;
 
     /** The open pages, the one taking the input last. */
     std::vector<Page> _pages;
