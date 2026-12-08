@@ -29,6 +29,7 @@
 #include "reone/input/event.h"
 #include "reone/resource/types.h"
 
+#include "rosterbrowse.h"
 #include "types.h"
 
 namespace reone {
@@ -70,12 +71,33 @@ struct PresentationServices {
 /** K1's combat font is substantially smaller than TSL's at the same GUI scale. */
 constexpr float kK1CombatTextScale = 2.0f;
 
+/** A control a layout may lack: none where it has no such control. */
+using OptionalControl = std::optional<std::reference_wrapper<gui::Control>>;
+
 /** The name and icon of a list row that empties a slot. */
 constexpr int kNoItemStrRef = 363;
 constexpr char kNoItemIconResRef[] = "inone";
 
 /** The label of a button that closes a screen or a box. */
 constexpr int kCloseStrRef = 1582;
+
+/**
+ * How an in-game menu changes character: \p passOn passes control a number
+ * of living members on, or back for a negative number (the party key and the
+ * arrows), and \p takeMember gives it to the member at a party place, 1 or 2
+ * (a portrait button); each answers whether control moved. While \p browsing
+ * answers yes, \p showNext (the party key) and \p showButton (a portrait
+ * button, by its count) take their place: the button shows a roster companion,
+ * passing no control, and so does the key where the screen has it browse too.
+ * \p showNext answers whether another character is shown.
+ */
+struct MenuCharacterChange {
+    std::function<bool()> browsing;
+    std::function<bool()> showNext;
+    std::function<void(int)> showButton;
+    std::function<bool(int)> passOn;
+    std::function<bool(int)> takeMember;
+};
 
 class PresentationGUI : public gui::IGUIEventListener, boost::noncopyable {
 public:
@@ -267,6 +289,19 @@ protected:
     /** Plays the sound of a check box. */
     void playCheckBoxSound();
     /**
+     * Whether \p event presses the party key, Tab, which changes character on
+     * the in-game menus: once a press, as in the world, not again while held.
+     */
+    static bool isPartyKey(const input::Event &event);
+
+    /** The control \p control names, or none where the layout has no such control. */
+    static OptionalControl optionalControl(const std::shared_ptr<gui::Control> &control) {
+        if (!control) {
+            return std::nullopt;
+        }
+        return *control;
+    }
+    /**
      * A party member's vitality bar is green while the member is poisoned,
      * red otherwise: KotOR's by its fill image, TSL's by its fill colour.
      */
@@ -274,18 +309,43 @@ protected:
     /** A party member's Force bar; one without Force points shows an empty bar out of one. */
     static void showForcePoints(gui::ProgressBar &bar, int forcePoints, int maxForcePoints);
     /**
-     * Changes character by a portrait button, an arrow or the party key on an
-     * in-game menu: \p change gives control by \p target, a party place or a
-     * count of members, without the new leader's select sound, and the entry
-     * sound plays when control moved.
+     * Shows KotOR's portrait buttons and the arrows beside them as \p buttons
+     * has them: each button with its portrait, hidden without one, and the
+     * arrows, where the screen has them (\p left and \p right).
+     */
+    static void showPortraitButtons(const MenuPortraitButtons &buttons, gui::Control &first, gui::Control &second,
+                                    OptionalControl left, OptionalControl right);
+    /**
+     * The party key on an in-game menu: the entry sound plays, whatever
+     * follows, then \p change shows its next character while the roster is
+     * browsed, or passes control one living member on.
+     * @return whether the menu has another character to show
+     */
+    bool changeCharacterOnKey(const MenuCharacterChange &change);
+    /**
+     * A portrait button on an in-game menu: while the roster is browsed,
+     * \p change shows the button's companion, silently; otherwise control
+     * goes to the member the button shows, party place \p count, as
+     * changeCharacterByPortrait does.
+     * @return whether the menu shows its character again: always while the
+     *         roster is browsed, else when control moved
+     */
+    bool changeCharacterOnButton(int count, const MenuCharacterChange &change);
+    /**
+     * A portrait arrow on an in-game menu outside a roster browse: control
+     * passes on to the next living member, or back to the previous, as
+     * changeCharacterByPortrait does.
+     * @return whether control moved
+     */
+    bool changeCharacterOnArrow(bool right, const MenuCharacterChange &change);
+    /**
+     * Changes character by a portrait button or an arrow on an in-game menu:
+     * \p change gives control by \p target, a party place or a count of
+     * members, without the new leader's select sound, and the entry sound
+     * plays when control moved.
      * @return whether control moved
      */
     bool changeCharacterByPortrait(int target, const std::function<bool(int)> &change);
-    /**
-     * Whether \p event presses the party key, Tab, which changes character on
-     * the in-game menus: once a press, as in the world, not again while held.
-     */
-    static bool isPartyKey(const input::Event &event);
     /**
      * The party key on an in-game menu: the entry sound plays whether or not
      * control passes, and \p change gives control to the member standing

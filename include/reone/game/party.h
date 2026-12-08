@@ -211,7 +211,7 @@ public:
      * standing: KotOR's left portrait arrow (-1). The lead goes straight to
      * that member, the party's order kept, in one leader change.
      * @param sound whether the select sound plays when another member leads
-     * @return whether that member, not the one leading before, now leads
+     * @return whether another member now leads (changeLeader)
      */
     bool changeToNextLivingMember(int count, bool sound);
     /**
@@ -219,7 +219,7 @@ public:
      * in-game menus' portrait buttons show) takes the lead (changeLeader)
      * when it can: it is there, neither dead nor downed.
      * @param sound whether the select sound plays when it takes the lead
-     * @return whether it now leads
+     * @return whether another member now leads (changeLeader)
      */
     bool changeToMember(int place, bool sound);
 
@@ -345,8 +345,9 @@ public:
      * the back in their order, and a new leader's drive starts at rest.
      *
      * @param sound whether the new leader makes its select sound
-     * @return whether it now leads: never for an index outside the party or
-     *         an entry naming nothing; a leader's script may hand the lead on
+     * @return whether another member now leads, this one or the one a leader's
+     *         script handed the lead on to: never for an index outside the
+     *         party or an entry naming nothing
      */
     bool changeLeader(int index, bool sound = true);
     void setPlayer(const std::shared_ptr<Creature> &player);
@@ -474,6 +475,16 @@ public:
     /** Whether the party's items hold one the player has not yet seen. */
     bool hasNewItems() const;
     std::shared_ptr<Creature> getAvailableMember(int npc) const;
+    /**
+     * The party is now in module \p name, or in none when it is empty: KotOR's
+     * in-game menus browse the roster in three modules and TSL's equipment
+     * screen pages through it in one.
+     */
+    void enterModule(const std::string &name);
+    /** Whether KotOR's in-game menus browse the roster in the current module. */
+    bool isRosterBrowsed() const { return _rosterBrowsed; }
+    /** Whether TSL's equipment screen pages through the roster in the current module. */
+    bool isRosterPaged() const { return _rosterPaged; }
     std::shared_ptr<Creature> getAvailableMember(
         int npc, bool loadIfMissing);
 
@@ -906,6 +917,9 @@ private:
     std::shared_ptr<Creature> _actualPlayer;
     std::map<int, std::shared_ptr<Creature>> _npcBindings;
     std::vector<Member> _members;
+    /** Whether the current module browses the roster (KotOR) or pages through it (TSL); see enterModule. */
+    bool _rosterBrowsed {false};
+    bool _rosterPaged {false};
     int _gold {0};
     int _xp {0};
     GalaxyMapState _galaxyMap;

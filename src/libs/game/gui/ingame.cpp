@@ -331,9 +331,7 @@ bool InGameMenu::changeCharacterFromFooter(int place) {
         _game.showMessagePopup(_services.resource.strings.getText(kPartySelectionNoChangeStrRef));
         return false;
     }
-    const auto leader = _game.party().getLeader();
-    changeMenuCharacterByPortrait(place);
-    return _game.party().getLeader() != leader;
+    return changeMenuCharacterByPortrait(place);
 }
 
 InGameMenuFooter InGameMenu::footer() const {

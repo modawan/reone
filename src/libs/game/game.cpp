@@ -2488,6 +2488,7 @@ void Game::publishDestinationModule(const std::string &name, const resource::Gff
         [&]() noexcept {
             _module = std::move(destinationModule);
             _worldTimeOwed = 0.0f;
+            _party.enterModule(name);
             // A module starts with the camera on a stick.
             _cameraMode = kOnAStickCameraMode;
             _engineCameraMode = kOnAStickCameraMode;
@@ -3226,6 +3227,7 @@ void Game::retireActiveModuleRuntime() {
     _timeStopped = false;
     _timeStopExclusions.clear();
     _module.reset();
+    _party.enterModule(std::string());
     _loadedModules.clear();
     std::vector<std::shared_ptr<Object>> retiredObjects;
     for (const auto &[id, object] : _objectById) {
@@ -3382,6 +3384,7 @@ void Game::retireRuntimeSession() {
 
     _services.scene.graphs.get(kSceneMain).clear();
     _module.reset();
+    _party.enterModule(std::string());
     _loadedModules.clear();
 
     // Storage retained by actions, effects or presentation holders remains
