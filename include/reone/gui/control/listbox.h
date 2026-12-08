@@ -95,12 +95,6 @@ public:
         item.borderColor = border;
         item.textColor = text;
     }
-    /** The row at \p index shows the prototype's frames again. */
-    void clearItemFrameStyle(int index) {
-        auto &item = _items.at(static_cast<size_t>(index));
-        item.frameColor.reset();
-        item.frameAlpha.reset();
-    }
     /**
      * A row's text, border and hilight take the prototype's colours again, and
      * its frames the prototype's opacity; its frame and icon text colours stay.
