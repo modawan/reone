@@ -374,10 +374,11 @@ public:
     float deathTimeScale() const { return _deathTimeScale; }
     /**
      * Whether a conversation may speak its first line now. Conversations may
-     * speak once a second has passed since the player arrived in a module, by
-     * a clock that runs at the game's speed and stands still while the world
-     * is held, time is stopped or a movie plays, and never while play is
-     * paused. Once passed, the wait stays passed until the next module starts.
+     * speak once a second has passed since the player arrived in a module, a
+     * save was written or a load was given up, by a clock that runs at the
+     * game's speed and stands still while the world is held, time is stopped
+     * or a movie plays, and never while play is paused. Once passed, the wait
+     * stays passed until the next of these, or until the module is left.
      */
     bool passDialogGate();
     bool isFreeLook() const { return _freeLook; }
@@ -409,8 +410,17 @@ public:
      */
     bool inputClassTakesKey(input::KeyCode key, InputClass inputClass) const;
     /**
-     * A conversation closes: keys it still has go to the running minigame, if
-     * there is one, or to play. Free look goes on.
+     * Free look ends other than by one of its own ways out: at the first line
+     * of a conversation under which it was entered, or when its camera takes
+     * the view. Its video effect goes, the camera returns behind the leader,
+     * the pointer is freed and keys free look had go back to play, but the HUD
+     * stays hidden until the conversation ends or the module is left.
+     */
+    void endFreeLook();
+    /**
+     * A conversation closes: play's HUD is drawn again, and keys it still has
+     * go to the running minigame, if there is one, or to play. Free look goes
+     * on.
      */
     void finishConversationPresentation();
     /**
@@ -420,6 +430,12 @@ public:
      * longer have stay where they are.
      */
     void giveBackInputClass(InputClass inputClass);
+    /**
+     * The running conversation's camera has taken the view, whether or not it
+     * still shows it: the conversation then listens and sees rooms from
+     * whichever camera shows the scene.
+     */
+    bool conversationHasTakenView() const;
     /**
      * While blocked, by a conversation handed to the player character, the
      * player's presses, pointer motion and wheel are ignored, except by a
@@ -451,7 +467,7 @@ public:
     void setMouseLookHeld(bool held) { _mouseLookHeld = held; }
     /** Stops the leader's steering and the camera's turning; in TSL it ends the mouse-look hold too. */
     void stopMovement();
-    /** The leader's drive comes to rest at once, as at a quick save or load, a script's movie or a change of leader. */
+    /** The leader's drive comes to rest at once, as at a quick save or load, a conversation, a script's movie or a change of leader. */
     void resetDriveAcceleration();
     /**
      * For the given world milliseconds from now, a click neither starts a
@@ -944,7 +960,7 @@ public:
     bool isTravelScriptRunning() const;
     /** KotOR: the map's return to base closes the menu and runs its script. */
     void returnToBase();
-    /** Whether the galaxy map may take the screen over from the given one. */
+    /** Whether the galaxy map may take the screen over from the given one: play's, or none. */
     static bool canPanelTakeScreenFrom(Screen screen);
     /** Opens a workbench's upgrade-selection screen for a script's request over whatever is shown, unless a workbench is open. */
     void openUpgradeScreen(UpgradeScreenRequest request);
@@ -1039,9 +1055,14 @@ public:
      */
     void fadeOutMenuMusic();
     /**
-     * Whether the conversation started: false when it can't be loaded or shown.
-     * Play turns to the conversation only when it opens, after
-     * \p prepareParticipants; a one-liner is barked over play instead.
+     * Start the conversation \p resRef owned by \p owner, with \p listener as
+     * the one who started it. Once it opens, after \p prepareParticipants, the
+     * conversation screen takes over and refuses the menu keys and clicks in
+     * the world, a container screen closes, and free look ends; play's view,
+     * HUD, steering and other keys stay until the first line is spoken
+     * (presentConversation). A one-liner is barked over play instead. A
+     * conversation this one replaces keeps the keys it had. Whether it
+     * started: false when it can't be loaded or shown.
      */
     bool startDialog(const std::shared_ptr<Object> &owner, const std::string &resRef,
                      GlobalFade::DialogTicket admission = {},
@@ -1070,6 +1091,15 @@ public:
      * @return whether the conversation started
      */
     bool beginConversation(const std::shared_ptr<Object> &self, std::string resRef, std::shared_ptr<Object> target);
+    /**
+     * The conversation is about to speak its first line: free look ends, the
+     * leader and the camera stop, the bark under way ends with its sound, the
+     * pointer is freed (the line itself hides it until replies are listed to
+     * choose from), the conversation takes the keys and its panel takes play's
+     * HUD down. From that line on its panels replace play's; its camera takes
+     * the view as the conversation decides.
+     */
+    void presentConversation();
 
     GlobalFade &globalFade() { return _globalFade; }
     const GlobalFade &globalFade() const { return _globalFade; }
@@ -1192,8 +1222,9 @@ public:
     bool isAnimatedCutsceneShowing() const;
 
     /**
-     * The conversation on the screen no longer has the keys: a screen closed
-     * over it gave them to play, or a script handed them on. Its reply keys
+     * The conversation on the screen has spoken and the keys are no longer
+     * the conversation's: a screen closed over it after its first line gave
+     * them to play, or a script handed them on. Its reply keys
      * then pick nothing, play's HUD shows under it while its panel is up and
      * takes the pointer where no control of the conversation is under it,
      * and the other keys go to play as the input class allows.
@@ -1521,7 +1552,7 @@ public:
     /**
      * Ask for tutorial window id (a tutorial.2da row). It shows on the next
      * frame, at most once per game, while tutorials are on and no conversation
-     * runs. True when it will show: the caller then drops the action it was
+     * is under way. True when it will show: the caller then drops the action it was
      * taking, and the window takes it once dismissed.
      */
     bool requestTutorialWindow(
@@ -1893,8 +1924,8 @@ public:
     void disableVideoEffect();
     /**
      * In TSL the leader's Force Sight and Fury choose the video effect each
-     * frame outside a conversation; their rows go away with the effects and
-     * during a conversation.
+     * frame while no conversation is under way; their rows go away with the
+     * effects and while one is under way.
      */
     void updateLeaderVideoEffect();
     /**
@@ -1971,7 +2002,10 @@ public:
     LastSaveLaunch launchMostRecentSave();
     /** Whether a panel holds the input instead of the world: a popup in play, or an exclusive screen. */
     bool hasModalPanel() const;
-    /** The mouse turns the third-person camera in play, with no popup taking the input. */
+    /**
+     * The mouse turns the third-person camera in play, or while a
+     * conversation waits for its first line, with no popup taking the input.
+     */
     bool isMouseLooking() const;
     /** In play, the HUD holds the pointer at the screen point, over the world behind it. */
     bool isPointerOnHUD(int x, int y) const;
@@ -2533,7 +2567,7 @@ private:
     InputClass _inputClass {InputClass::Play};
     /** The menus took the input last, rather than play: the galaxy map cannot open. */
     bool _menusHaveInput {false};
-    /** Play's HUD panel is up: the menus and a minigame take it down, play puts it back. */
+    /** Play's HUD panel is up: the menus and a conversation's first line take it down, play puts it back. */
     bool _hudPanelShown {true};
     /**
      * A minigame's input class hides the pointer. It stays hidden through a
@@ -2541,6 +2575,12 @@ private:
      * while the HUD panel is up, show it again.
      */
     bool _minigameHidesPointer {false};
+    /**
+     * The HUD is drawn: free look hides it, and free look's own ways out, a
+     * conversation's opening and end, and leaving the module show it again,
+     * but not a conversation's first line, nor its camera taking the view.
+     */
+    bool _hudDrawn {true};
     /**
      * The keys bound to play's events, and either Shift and the tooltips key
      * bound to any event, each with the input classes, one bit per class,
@@ -2727,6 +2767,11 @@ private:
     GlobalFade::DialogTicket _conversationRequest;
     /** See admitConversationRequest. */
     bool _conversationRequestAdmitted {false};
+    /** The conversation screen is up and its conversation has not yet spoken its first line. */
+    bool conversationWaitsToSpeak() const;
+    /** Play's HUD is up and drawn, where the camera and the screen show it; it takes the pointer only then. */
+    bool isHUDShown() const;
+
     /** Whether the container screen pauses the area: it does unless it opened during a conversation. */
     bool _containerPausesArea {true};
     /** The screen the container screen was last opened over. */
@@ -2971,14 +3016,14 @@ private:
 
     // Conversations' first lines
 
-    /** See passDialogGate: open from the player's arrival to the next module start. */
+    /** See passDialogGate: open from the player's arrival until a load starts to leave the module. */
     bool _dialogGateOpen {false};
     /** See passDialogGate: the wait has passed since the gate opened. */
     bool _dialogGatePassed {false};
     /** The time the wait has counted since the gate opened, in seconds at the game's speed. */
     float _dialogGateWait {0.0f};
 
-    /** No conversation speaks until the gate opens again on arrival. */
+    /** No conversation speaks until the gate opens again: on arrival, or as a save is written or a load given up. */
     void closeDialogGate();
     /** Conversations may speak once the wait has passed from now. */
     void openDialogGate();
@@ -3294,8 +3339,9 @@ private:
     void closeSaveLoadingScreen();
     /**
      * After a save is written: the area fades in from black, unless a
-     * conversation or another fade has the fade, and the area's sounds start
-     * again. Before the party has arrived both are left to its arrival.
+     * conversation or another fade has the fade, conversations may speak again
+     * a second later, and the area's sounds start again. Before the party has
+     * arrived all three are left to its arrival.
      *
      * @param menuUp an in-game menu is up once the save is done: there is no
      *        fade
@@ -3547,8 +3593,8 @@ private:
     void toggleInGameCameraType();
     void enterFreeLook();
     /**
-     * Free look ends: its video effect goes, the camera returns behind the
-     * leader, the pointer is freed and keys free look had go back to play.
+     * Free look ends by one of its own ways out: as endFreeLook, and the HUD
+     * is drawn again.
      */
     void exitFreeLook();
     /** Play has the keys: in the world, or under a conversation that leaves them to it. */
@@ -3671,8 +3717,9 @@ private:
     void updateListener();
     /**
      * Renders the environment and ambient scale of the room the leader stands
-     * in, or of the room under the camera while a conversation shot is up.
-     * Outside every room both stay as they were.
+     * in, or of the room under the camera once a conversation's camera has
+     * taken the view (see conversationHasTakenView). Outside every room both
+     * stay as they were.
      */
     void updateEnvironment(const glm::vec3 &cameraPosition);
     /**

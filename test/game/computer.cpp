@@ -185,14 +185,14 @@ TEST_P(ComputerGUITest, static_entry_renders_only_camera_and_isolates_input) {
     EXPECT_EQ(computer->ends, 0);
 }
 
-TEST_P(ComputerGUITest, animated_camera_takes_precedence_over_static_id) {
+TEST_P(ComputerGUITest, placed_camera_takes_precedence_over_animation) {
     auto dialog = computerDialog();
     dialog->cameraModel = "camera_model";
     dialog->entries[0].cameraAnimation = 1200;
     computer->start(dialog, nullptr);
     int id = 0;
-    EXPECT_EQ(computer->getCamera(id), CameraType::Animated);
-    expectRender(false);
+    EXPECT_EQ(computer->getCamera(id), CameraType::Static);
+    expectRender(true);
 }
 
 TEST_P(ComputerGUITest, return_auto_selects_empty_reply_once_without_replaying_scripts) {

@@ -37,6 +37,8 @@ enum class SaveEligibilityReason {
     NotStableExecutionPoint,
     InvalidSlot,
     NotEnoughSpace,
+    /** A conversation waits for its first line, which the save would not keep. */
+    ConversationWaiting,
 };
 
 enum class SaveStatus {

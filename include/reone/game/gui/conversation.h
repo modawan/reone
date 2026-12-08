@@ -63,16 +63,22 @@ public:
 
     /** Input waits until the first line is spoken. */
     bool handle(const input::Event &event) override;
+    /**
+     * The first line is spoken once conversations may speak; until then
+     * nothing else goes on. The line a reply leads to waits while the game
+     * is paused.
+     */
+    void update(float dt) override;
     /** Nothing is drawn until the first line is spoken. */
     void render() override;
-    void update(float dt) override;
 
     /**
      * Start \p dialog owned by \p owner. \p listener is the object that
      * started the conversation with the owner, when there is one. A
-     * conversation that opens calls \p opening before its first entry shows;
-     * one that starts on a one-liner barks it without opening, and one with no
-     * active start entry ends without opening.
+     * conversation that opens calls \p opening before its first entry shows,
+     * and its first line waits until conversations may speak
+     * (Game::passDialogGate); one that starts on a one-liner barks it without
+     * opening, and one with no active start entry ends without opening.
      */
     void start(const std::shared_ptr<resource::Dialog> &dialog, const std::shared_ptr<Object> &owner,
                GlobalFade::DialogTicket admission = {},
@@ -83,13 +89,38 @@ public:
     /** True from start() until the conversation has finished or been cleaned up. */
     bool isRunning() const { return _dialog && _fadeDialog; }
 
+    /**
+     * Whether the conversation has started and waits to speak its first line
+     * (Game::passDialogGate). Until it does, play keeps its view, its HUD and
+     * its keys.
+     */
+    bool isWaitingToSpeak() const { return _unspokenStartEntry.has_value(); }
     /** Whether one of the conversation's controls is under the pointer. */
     bool pointsAtControl() const { return _gui && _gui->hoveredControl().has_value(); }
+    /**
+     * Whether the conversation's camera has taken the view: with its first
+     * line, or, for a computer conversation, with its first placed camera.
+     * It keeps it, even when free look takes the view away, until the
+     * conversation ends.
+     */
+    bool hasTakenView() const { return _viewTaken; }
+    /** Whether the conversation's camera shows the scene: it has taken the view and free look has not taken it away. */
+    bool showsOwnView() const { return _viewTaken && !_viewLost; }
+    /**
+     * Free look takes the view from the conversation's camera. Later shots
+     * show nothing and set no video effect, until an animated shot takes the
+     * view back.
+     */
+    void loseViewToFreeLook() { _viewLost = true; }
+    /**
+     * The mic range of the placed camera the shot of the line being spoken,
+     * or of the replies listed, takes as its own, when the area has that
+     * camera: the conversation is heard that far ahead of the view, free
+     * look's too. None otherwise.
+     */
+    std::optional<float> placedCameraMicRange() const;
 
     CameraType getCamera(int &cameraId) const;
-
-    /** Whether the conversation has started and waits to speak its first line (Game::passDialogGate). */
-    bool isWaitingToSpeak() const { return _unspokenStartEntry.has_value(); }
 
     /**
      * A script shows placed camera \p cameraId until the next entry or reply
@@ -155,8 +186,10 @@ protected:
 
     virtual void loadEntry(int index, bool start = false);
 
-    /** The current entry's shot is an animation of the conversation's camera model. */
+    /** The current entry's shot is an animation of the conversation's camera model; a computer conversation has none. */
     bool isAnimatedCameraShot() const;
+    /** The current entry's shot is a placed camera's. */
+    bool isPlacedCameraShot() const;
     /** The camera angle of the current entry's shot: its own, or the one the conversation gave it. */
     int entryCameraAngle() const { return _entryCameraAngle; }
     /** The camera angle of the first listed reply's shot: its own, or the one the conversation gave it. */
@@ -165,7 +198,9 @@ protected:
      * The view takes the camera of \p shot at \p angle: a placed camera
      * (angle 6) shows the shot's camera, angle 5 keeps the view of a cinematic
      * conversation as it is, and any other angle is a dialog camera shot.
-     * After an animated shot the dialog camera takes the view first.
+     * After an animated shot the dialog camera takes the view first. A
+     * computer conversation takes only placed cameras, and its first one
+     * takes the view.
      */
     void takeCameraShot(const resource::Dialog::EntryReply &shot, int angle);
     /** The dialog camera shows the shot, as for a placed camera the area lacks. */
@@ -323,7 +358,21 @@ private:
     int _shotCameraId {0};
     /** The view is an animated shot, until another shot is taken. */
     bool _animatedView {false};
+    /** The conversation has opened, rather than been barked or found nothing to say, and has not ended. */
+    bool _opened {false};
+    /** See hasTakenView. */
+    bool _viewTaken {false};
+    /** See loseViewToFreeLook. */
+    bool _viewLost {false};
+    /** See placedCameraMicRange. */
+    bool _nodeShotPlaced {false};
 
+    /** The conversation's camera takes the view, ending free look without giving the HUD back. */
+    void takeView();
+    /** The shot is placed camera \p cameraId's, as the line's or the listed replies' own. */
+    void takePlacedShot(int cameraId);
+    /** The start entry's line is spoken: the conversation takes the keys, and the view unless it is a computer's. */
+    void presentStartEntry(int index);
     /** Starts the cycles of camera angles and sound variations where the dialog's name puts them. */
     void seedCameraAngles();
     /** The next angle of the cycle, for an entry or reply without one. */
@@ -426,6 +475,12 @@ private:
 
     // Event handlers
 
+    /**
+     * A left click skips the entry being spoken, when it can be skipped, only
+     * while the conversation has the keys.
+     *
+     * @return whether the click was taken
+     */
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);
     /** Return, keypad Enter, the arrows and the number keys, on their press. */
     bool handleKeyDown(const input::KeyEvent &event);

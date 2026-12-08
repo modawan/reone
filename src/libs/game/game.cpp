@@ -297,6 +297,10 @@ std::shared_ptr<Store> Game::newStore(std::string sceneName) {
     return newObject<Store>(std::move(sceneName), *this, _services);
 }
 
+bool Game::conversationHasTakenView() const {
+    return _dialogUnderWay && _conversation && _conversation->hasTakenView();
+}
+
 bool Game::isConversationActive() const {
     return _screen == Screen::Conversation || (_conversation && _conversation->isRunning());
 }
@@ -1417,8 +1421,9 @@ bool Game::handleInput(const input::Event &event) {
         return true;
     }
     // The tooltips key shows tooltips at once while it is held, on the
-    // screens of a module, in the input classes whose keymap column takes it.
-    // The developer's chord on it is the developer's.
+    // screens of a module, in the input classes whose keymap column takes it,
+    // play's while a conversation waits for its first line. The developer's
+    // chord on it is the developer's.
     const bool tooltipsKeyDown {event.type == input::EventType::KeyDown && !event.key.repeat &&
                                 !(_options.game.developer && isDeveloperOverlayChord(event.key))};
     if (tooltipsKeyDown && isInputEventKey(InputEvents::tooltips, event.key.code) && _module &&
@@ -1495,7 +1500,7 @@ bool Game::handleInput(const input::Event &event) {
         // pointer.
         const bool button {event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseButtonUp};
         const auto hudUnderPointer = [this]() {
-            return conversationGivesInputToPlay() && _hudPanelShown && !isPointerOnConversation();
+            return conversationGivesInputToPlay() && isHUDShown() && !isPointerOnConversation();
         };
         if (button && hudUnderPointer() && _hud->handle(event)) {
             return true;
@@ -1534,13 +1539,18 @@ bool Game::handleInput(const input::Event &event) {
             }
             break;
         case Screen::Conversation: {
-            // Once the conversation has given them back, play keeps its
-            // interface and keys, but not the menu keys; the HUD takes the
-            // pointer only where none of the conversation's controls is.
-            if (!conversationGivesInputToPlay()) {
+            // Until the first line is spoken, and once the conversation has
+            // given them back, play keeps its interface and keys, until that
+            // line its mouse look too, but not the menu keys; the world takes
+            // no clicks and no hover.
+            const bool givesInput {conversationGivesInputToPlay()};
+            if (!conversationWaitsToSpeak() && !givesInput) {
                 break;
             }
-            if (hudUnderPointer() && !turning && _hud->handle(event)) {
+            // Once it has given play its input back, the HUD takes the
+            // pointer only where none of the conversation's controls is.
+            const bool hudTakes {givesInput ? hudUnderPointer() : _cameraType == CameraType::ThirdPerson && isHUDShown()};
+            if (hudTakes && !turning && _hud->handle(event)) {
                 return true;
             }
             if (_party.handle(event)) {
@@ -1617,8 +1627,9 @@ void Game::updateFrame(float frameTime) {
     updateMouseLookPointer();
     // What the pointer is over is picked once a frame, after the frame's
     // mouse moves, and also while paused; not while play is off the screen
-    // or under a message box.
-    if (_module && _screen == Screen::InGame && !_movie && !topShownPopup()) {
+    // or under a message box. While a conversation waits for its first line
+    // nothing is.
+    if (_module && (_screen == Screen::InGame || conversationWaitsToSpeak()) && !_movie && !topShownPopup()) {
         _module->updateHover();
     }
     // The death sequence sets how fast the world, its presentation and the
@@ -1934,7 +1945,7 @@ void Game::updateFrame(float frameTime) {
     if (_screen == Screen::Conversation || isContainerOverConversation()) {
         takeConversationCamera();
     }
-    if (conversationGivesInputToPlay() && _hudPanelShown) {
+    if (((conversationWaitsToSpeak() && _cameraType == CameraType::ThirdPerson) || conversationGivesInputToPlay()) && isHUDShown()) {
         _party.levelUpFollowersByThemselves();
         _hud->update(dt);
     }
@@ -2169,9 +2180,10 @@ bool Game::handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event) {
     return false;
 }
 
-// A conversation that has given them back leaves play's keys alone.
+// A conversation waiting for its first line, or one that has given them back,
+// leaves play's keys alone.
 bool Game::playHasKeys() const {
-    return _screen == Screen::InGame || conversationGivesInputToPlay();
+    return _screen == Screen::InGame || conversationWaitsToSpeak() || conversationGivesInputToPlay();
 }
 
 bool Game::playTakesKeys() const {
@@ -2249,9 +2261,10 @@ InputClass Game::returningInputClass() const {
     return isMiniGameActive() ? InputClass::Minigame : InputClass::Play;
 }
 
-// The keys a conversation still has go to the running minigame, if there is
-// one, and to play otherwise.
+// Play's HUD is drawn again, and the keys a conversation still has go to the
+// running minigame, if there is one, and to play otherwise.
 void Game::finishConversationPresentation() {
+    _hudDrawn = true;
     if (_inputClass == InputClass::Dialog) {
         setInputClass(returningInputClass());
     }
@@ -2674,6 +2687,9 @@ void Game::endSourceSession(const std::string &destination) {
     if (_conversation && isConversationActive()) {
         _conversation->cleanupForModuleTransition();
     }
+    // The HUD that conversation's camera left hidden is drawn in the module
+    // arrived in.
+    _hudDrawn = true;
     // A station open across the change has nothing to return to; left
     // listed, it could not be opened again until a load.
     _stationReturnScreens.clear();
@@ -3028,6 +3044,11 @@ bool Game::stepLoad(std::optional<std::chrono::steady_clock::time_point> until) 
         load->loaded = false;
         more = false;
     }
+    // However the load was given up, conversations may speak again in the
+    // module it could not leave.
+    if (!more && !load->commitStarted && _module) {
+        openDialogGate();
+    }
     if (!more && _load == load) {
         _load.reset();
     }
@@ -3041,6 +3062,11 @@ static constexpr std::chrono::milliseconds kLoadStepBudget {25};
 bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_clock::time_point> until) {
     R_PROFILE_ZONE("Game::runLoadStage");
     if (load.stage == ModuleLoad::Stage::Leaving) {
+        load.sourceScreen = _screen;
+        // No conversation speaks from a transition, its leaving work
+        // included, until the player arrives, or until the load is given up
+        // with the module it could not leave whole (stepLoad).
+        closeDialogGate();
         if (_module && !leaveSourceModule(load)) {
             return false;
         }
@@ -3229,9 +3255,6 @@ void Game::commitDestination(ModuleLoad &load) {
     commitStarted = true;
     _globalFade.request(GlobalFade::Direction::Out);
     endSourceSession(name);
-    // No conversation speaks from a module start, a transition's
-    // or a save's, until the player arrives.
-    closeDialogGate();
 
     if (!resourcesCommitted) {
         _services.resource.director.commitModuleLoad(
@@ -3279,7 +3302,8 @@ void Game::buildDestination(ModuleLoad &load) {
     // The area left is gone by now, with its objects and effects, so its
     // nodes can go too. The party's are still held.
     _services.scene.graphs.get(kSceneMain).releaseUnheldNodes();
-    // A module starts with no conversation under way or asked for.
+    // A module starts with no conversation under way or asked for, and in TSL
+    // with no mouse-look hold.
     setDialogUnderWay(false);
     dropConversationRequest();
     _conversationRequestAdmitted = false;
@@ -3579,6 +3603,7 @@ void Game::retireRuntimeSession() {
     _updatedCameraType.reset();
     _followCameraZoom = 1.0f;
     _freeLook = false;
+    _hudDrawn = true;
     setInputClass(InputClass::Play);
     // The next session's player is the creature play controls.
     _minigameTookLeader = false;
@@ -3848,6 +3873,11 @@ bool Game::commitSaveLoad(PreparedSaveLoad prepared) {
             _loadMusicResRef = prepared.autosave->loadMusic;
         }
         resetGame();
+        // Entering a module from a save taken on entering it lets go of the
+        // left button and the alternate actions key.
+        if (prepared.autosave) {
+            releaseInputOnModuleEntry();
+        }
         _services.resource.director.commitGameLoad(std::move(prepared.session));
         return restoreSaveLoad(std::move(prepared));
     } catch (const std::exception &e) {
@@ -5236,16 +5266,17 @@ bool Game::handleDeathSequenceKey(const input::KeyEvent &event) {
 
 // Free-look toggles on its key. Neither way works while the leader is in
 // combat state; it opens only with nothing queued for the leader and play
-// running.
+// running, from behind the leader or from a conversation's camera.
 bool Game::handleFreeLookKey(const input::KeyEvent &event) {
     auto leader = _party.getLeader();
     if (_freeLookKey && event.code == *_freeLookKey) {
         if (!leader || leader->isInCombat() || _gameOver) {
             return true;
         }
+        const bool conversationView {_screen == Screen::Conversation && _conversation->showsOwnView()};
         if (_freeLook) {
             exitFreeLook();
-        } else if (_cameraType == CameraType::ThirdPerson && !leader->hasOrdinaryActionsPending() && !_paused) {
+        } else if ((_cameraType == CameraType::ThirdPerson || conversationView) && !leader->hasOrdinaryActionsPending() && !_paused) {
             enterFreeLook();
         }
         return true;
@@ -5350,19 +5381,27 @@ bool Game::handleMenuKey(const input::KeyEvent &event) {
     return true;
 }
 
-// Free look turns the leader to where the camera looked, looks from the
-// leader's head, hides the HUD and has the keys.
+// Entering from behind the leader turns the leader to where the camera
+// looked; entering from a conversation's camera leaves the leader as it is
+// and takes that camera's place. Free look looks from the leader's head,
+// hides the HUD and has the keys. It is entered and left only in a module's
+// area.
 void Game::enterFreeLook() {
     auto leader = _party.getLeader();
     auto &area = *_module->area();
     stopMovement();
     auto &thirdPerson = *area.getCamera<ThirdPersonCamera>(CameraType::ThirdPerson);
     auto &firstPerson = *area.getCamera<FirstPersonCamera>(CameraType::FirstPerson);
-    leader->setFacing(thirdPerson.facing());
+    if (_screen == Screen::Conversation && _conversation->showsOwnView()) {
+        _conversation->loseViewToFreeLook();
+    } else {
+        leader->setFacing(thirdPerson.facing());
+    }
     firstPerson.attach(leader, area.camStyleDefault());
     enableVideoEffect(leader->freeLookVideoEffect());
     _cameraType = CameraType::FirstPerson;
     _freeLook = true;
+    _hudDrawn = false;
     setInputClass(InputClass::FreeLook);
     // The leader at rest shows its pause or ready loop, never the injured one.
     leader->refreshPauseAnimation();
@@ -5371,6 +5410,14 @@ void Game::enterFreeLook() {
 }
 
 void Game::exitFreeLook() {
+    if (!_freeLook) {
+        return;
+    }
+    endFreeLook();
+    _hudDrawn = true;
+}
+
+void Game::endFreeLook() {
     if (!_freeLook) {
         return;
     }
@@ -5393,15 +5440,19 @@ void Game::exitFreeLook() {
     }
 }
 
-// Free-look ends when play leaves the world, a party member is in combat
-// state, or the leader has something queued.
+// Free-look ends when play leaves the world, another creature takes the lead,
+// a party member is in combat state, or the leader has something queued. A
+// conversation ends it as it opens; free look entered while it waits for its
+// first line lasts until that line, and free look entered under a conversation
+// that does not show its own camera until that camera takes the view.
 void Game::updateFreeLookExits() {
     if (!_freeLook) {
         return;
     }
     auto leader = _party.getLeader();
     auto &firstPerson = *_module->area()->getCamera<FirstPersonCamera>(CameraType::FirstPerson);
-    bool exit = _screen != Screen::InGame || !leader || !firstPerson.isAttached() ||
+    const bool inPlay {_screen == Screen::InGame || (_screen == Screen::Conversation && !_conversation->showsOwnView())};
+    bool exit = !inPlay || !leader || !firstPerson.isAttachedTo(*leader) ||
                 leader->hasOrdinaryActionsPending();
     for (int i = 0; !exit && i < _party.getSize(); ++i) {
         auto member = _party.getMember(i);
@@ -6592,14 +6643,14 @@ void Game::renderGUI() {
     R_PROFILE_ZONE("Game::renderGUI");
     setGUIProjection();
     bool gameplayHUD = _screen == Screen::InGame || _screen == Screen::SwoopRace || _screen == Screen::Turret;
-    // A conversation shows play's HUD under its own panels once it has given
-    // play its input back. The HUD is drawn while its panel is up.
-    if (_screen == Screen::InGame) {
-        if (_cameraType == CameraType::ThirdPerson && _hudPanelShown) {
+    // A conversation shows play's HUD until its first line is spoken, and
+    // under its own panels once it has given play its input back.
+    if (_screen == Screen::InGame || conversationWaitsToSpeak()) {
+        if (_cameraType == CameraType::ThirdPerson && isHUDShown()) {
             renderHUD();
         }
     } else if (conversationGivesInputToPlay()) {
-        if (_hudPanelShown) {
+        if (isHUDShown()) {
             renderHUD();
         }
     } else if (gameplayHUD) {
@@ -6716,11 +6767,12 @@ void Game::renderScreenFill(const glm::vec3 &color, float alpha) {
     graphics.uniforms.setGlobals([&](auto &globals) { globals = previousGlobals; });
 }
 
-// The pause, an autopause included, refuses before anything else. The wait
-// passes once more than a second has counted; once passed, it stays passed.
+// The pause, an autopause and one asked for in this frame included, refuses
+// before anything else. The wait passes once more than a second has counted;
+// once passed, it stays passed.
 bool Game::passDialogGate() {
     static constexpr float kDialogGateWait = 1.0f;
-    if (_paused) {
+    if (_paused || isPausedAtFrameEnd()) {
         return false;
     }
     if (_dialogGatePassed) {
@@ -7457,13 +7509,21 @@ void Game::updateListener() {
     }
     // Behind the leader the listener sits three quarters of the way from
     // the camera to the point it follows, the leader's camera hook; any
-    // other view, the death orbit included, listens from the camera.
+    // other view, the death orbit included, listens from the camera. While
+    // the shot of a conversation's line or listed replies is its own placed
+    // camera's, the listener sits that camera's mic range ahead of the camera
+    // showing the scene, free look included.
     glm::vec3 listenerPosition {camera->sceneNode()->origin()};
     if (_cameraType == CameraType::ThirdPerson && _party.getLeader()) {
         auto &thirdPerson = *_module->area()->getCamera<ThirdPersonCamera>(CameraType::ThirdPerson);
         if (!thirdPerson.isDeathOrbit()) {
             listenerPosition += kThirdPersonListenerShare * (thirdPerson.targetPosition() - listenerPosition);
         }
+    }
+    const bool conversationView {_cameraType != CameraType::ThirdPerson && conversationHasTakenView()};
+    if (auto micRange = conversationView ? _conversation->placedCameraMicRange() : std::nullopt) {
+        const glm::vec3 back {camera->sceneNode()->absoluteTransform()[2]};
+        listenerPosition -= *micRange * glm::normalize(back);
     }
     _services.audio.context.setListenerPosition(std::move(listenerPosition));
     // The listener faces where the camera looks: down its local -Z, with
@@ -7479,11 +7539,10 @@ void Game::updateEnvironment(const glm::vec3 &cameraPosition) {
     if (!area) {
         return;
     }
-    const bool conversationShot = _dialogUnderWay && (_cameraType == CameraType::Dialog ||
-                                                      _cameraType == CameraType::Static ||
-                                                      _cameraType == CameraType::Animated);
+    // A conversation whose camera has taken the view hears from whichever
+    // camera shows the scene, as Area::roomViewPosition sees from it.
     const Room *room = nullptr;
-    if (conversationShot) {
+    if (conversationHasTakenView()) {
         room = area->roomUnder(cameraPosition);
     } else if (auto leader = _party.getLeader()) {
         room = leader->room();
@@ -8388,10 +8447,11 @@ void Game::setRelativeMouseMode(bool relative) {
     _relativeMouseMode = relative;
 }
 
-// In play the cursor is also held while the mouse turns the camera, unless a
-// popup takes the input. A turret holds it for aiming, and a TSL swoop race for
-// steering, whenever it is on screen, a conversation over it having freed it or
-// not; a popup over it frees it until the popup closes.
+// In play, and while a conversation waits for its first line, the cursor is
+// also held while the mouse turns the camera, unless a popup takes the input. A
+// turret holds it for aiming, and a TSL swoop race for steering, whenever it is
+// on screen, a conversation over it having freed it or not; a popup over it
+// frees it until the popup closes.
 bool Game::relativeMouseMode() const {
     const bool popup = topShownPopup() != nullptr;
     if (_screen == Screen::Turret || (_screen == Screen::SwoopRace && isTSL())) {
@@ -8402,7 +8462,8 @@ bool Game::relativeMouseMode() const {
 
 // The status summary, as a modal panel, ends a mouse look while it shows.
 bool Game::isMouseLooking() const {
-    if (_screen != Screen::InGame || _cameraType != CameraType::ThirdPerson || hasModalPanel() ||
+    const bool inPlay {_screen == Screen::InGame || conversationWaitsToSpeak()};
+    if (!inPlay || _cameraType != CameraType::ThirdPerson || topShownPopup() ||
         (_hud && _hud->isStatusSummaryShown())) {
         return false;
     }
@@ -12060,11 +12121,9 @@ bool Game::startDialog(const std::shared_ptr<Object> &owner, const std::string &
         if (prepareParticipants) {
             prepareParticipants();
         }
-        stopMovement();
-        setRelativeMouseMode(false);
-        setCursorType(CursorType::Default);
-        // A conversation that opens ends free look, and takes the keys until
-        // it ends or hands them on.
+        // A conversation that opens ends free look; held steering goes on
+        // until its first line. A conversation this one replaces keeps the
+        // keys it had.
         exitFreeLook();
         // It closes the container screen, as closing it does, without closing
         // the container.
@@ -12072,9 +12131,6 @@ bool Game::startDialog(const std::shared_ptr<Object> &owner, const std::string &
             closeContainerScreen();
         }
         changeScreen(Screen::Conversation);
-        setInputClass(InputClass::Dialog);
-        // Play's HUD goes until play has the keys again.
-        _hudPanelShown = false;
     });
     return true;
 }
@@ -12176,8 +12232,33 @@ bool Game::isPointerOnConversation() const {
     return conversationGivesInputToPlay() && _conversation->pointsAtControl();
 }
 
+void Game::presentConversation() {
+    endFreeLook();
+    stopMovement();
+    // The first line ends the bark under way, its sound with it.
+    endBark();
+    resetDriveAcceleration();
+    setRelativeMouseMode(false);
+    setCursorType(CursorType::Default);
+    // The conversation takes the keys, and its panel takes play's HUD down,
+    // until the conversation ends or hands them on.
+    setInputClass(InputClass::Dialog);
+    if (_hud) {
+        _hud->clearSelection();
+    }
+    _hudPanelShown = false;
+}
+
+bool Game::isHUDShown() const {
+    return _hudPanelShown && _hudDrawn;
+}
+
+bool Game::conversationWaitsToSpeak() const {
+    return _screen == Screen::Conversation && _conversation && _conversation->isWaitingToSpeak();
+}
+
 bool Game::conversationGivesInputToPlay() const {
-    return _screen == Screen::Conversation && _conversation && _inputClass != InputClass::Dialog;
+    return _screen == Screen::Conversation && _conversation && !_conversation->isWaitingToSpeak() && _inputClass != InputClass::Dialog;
 }
 
 void Game::resumeConversation() {
@@ -12312,8 +12393,9 @@ void Game::changeScreen(Screen screen) {
         _hud->restartStatusSummaryWait();
     }
     // In TSL a screen opening over play ends a mouse look the right button
-    // toggled on; the Mouse Look option holds.
-    if (isTSL() && screen != _screen && screen != Screen::InGame) {
+    // toggled on, a conversation's only with its first line
+    // (presentConversation); the Mouse Look option holds.
+    if (isTSL() && screen != _screen && screen != Screen::InGame && screen != Screen::Conversation) {
         _mouseLookHeld = false;
     }
     if (isStationScreen(screen)) {
@@ -12371,7 +12453,7 @@ GameGUI *Game::guiForScreen(Screen screen) const {
     case Screen::CharacterGeneration:
         return _charGen.get();
     case Screen::InGame:
-        return _cameraType == game::CameraType::ThirdPerson && _hudPanelShown ? _hud.get() : nullptr;
+        return _cameraType == game::CameraType::ThirdPerson && isHUDShown() ? _hud.get() : nullptr;
     case Screen::InGameMenu:
         return _inGame.get();
     case Screen::Conversation:
@@ -12406,7 +12488,7 @@ GameGUI *Game::guiForScreen(Screen screen) const {
 }
 
 // The store and the galaxy map end a bark under way, its sound with it, as
-// both games do as they open.
+// they open, and a conversation does with its first line.
 void Game::endBark() {
     setBarkBubbleText("", 0.0f);
     if (_barkVoice) {
@@ -12593,10 +12675,11 @@ CameraType Game::getConversationCamera(int &cameraId) const {
     return _conversation->getCamera(cameraId);
 }
 
-// A conversation shows the scene through the camera of its shot. Until its
-// first line is spoken it has no shot, and the camera play had stays.
+// A conversation shows the scene through the camera of its shot. Play's
+// camera stays until the conversation's takes the view, under a container
+// opened meanwhile too, and again once free look has taken the view from it.
 void Game::takeConversationCamera() {
-    if (!_conversation || _conversation->isWaitingToSpeak()) {
+    if (!_conversation || !_conversation->showsOwnView()) {
         return;
     }
     int cameraId;

@@ -4812,10 +4812,11 @@ Creature::AnimationUpdater Creature::animationUpdater() const {
     auto &party = _game.party();
     const bool leader = party.getLeader().get() == this;
     // The leader acts freely with nothing queued or under the player's drive.
-    // In a conversation it is driven only when it neither speaks nor listens;
-    // in TSL not at all. Nor is it driven after an engaged swing.
-    if (leader && !isDriveBlocked() &&
-        !(_game.isTSL() ? _game.isConversationActive() : _game.isConversationSpeakerOrListener(*this))) {
+    // In a conversation it is driven only while it neither speaks nor listens
+    // and, in TSL, until the conversation's camera takes the view. Nor is it
+    // driven after an engaged swing.
+    if (leader && !isDriveBlocked() && !_game.isConversationSpeakerOrListener(*this) &&
+        !(_game.isTSL() && _game.conversationHasTakenView())) {
         return AnimationUpdater::Drive;
     }
     if (!leader && party.isMember(*this) && currentSerializedActionId() == kFollowLeaderActionId) {

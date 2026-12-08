@@ -90,11 +90,14 @@ void ComputerGUI::onFinish() {
     stopHum();
 }
 
+// An entry shot from a placed camera shows the camera's feed; any other shows
+// the terminal, whatever camera an earlier entry left in place.
 void ComputerGUI::onLoadEntry() {
-    int cameraId = 0;
-    setPresentation(getCamera(cameraId) == CameraType::Static ? Presentation::Camera : Presentation::Normal);
+    setPresentation(isPlacedCameraShot() ? Presentation::Camera : Presentation::Normal);
     if (_presentation == Presentation::Camera) {
         if (placesCameras()) {
+            int cameraId = 0;
+            getCamera(cameraId);
             aimPlacedCamera(cameraId);
         }
         _cameraGUI.clearSelection();

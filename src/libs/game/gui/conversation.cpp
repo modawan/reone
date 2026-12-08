@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 #include <boost/algorithm/string/predicate.hpp>
 
@@ -30,6 +31,7 @@
 #include "reone/game/game.h"
 #include "reone/game/gui/sounds.h"
 #include "reone/game/object/area.h"
+#include "reone/game/object/camera/static.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
 #include "reone/game/object/placeable.h"
@@ -190,6 +192,8 @@ void Conversation::start(const std::shared_ptr<Dialog> &dialog, const std::share
     _partner = listener;
     _shotCamera = CameraType::Dialog;
     _animatedView = false;
+    _viewTaken = false;
+    _viewLost = false;
     seedCameraAngles();
 
     if (owner) {
@@ -412,17 +416,39 @@ void Conversation::loadStartEntry(const std::function<void()> &opening) {
         finish();
         return;
     }
-    const bool oneLiner = opening && isOneLiner(dialog->getEntry(entryIdx));
-    if (opening && !oneLiner) {
+    // A one-liner is barked over play at once, without taking the view. A
+    // conversation that opens does so at once, and its first line may wait to
+    // be spoken.
+    if (isOneLiner(dialog->getEntry(entryIdx))) {
+        loadEntry(entryIdx, true);
+        return;
+    }
+    _opened = true;
+    if (opening) {
         opening();
     }
-    // A conversation that opens waits to speak until conversations may
-    // (Game::passDialogGate); a one-liner is barked over play at once.
-    if (!oneLiner && !_game.passDialogGate()) {
+    if (!_game.passDialogGate()) {
         _unspokenStartEntry = entryIdx;
         return;
     }
-    loadEntry(entryIdx, true);
+    presentStartEntry(entryIdx);
+}
+
+// The first line ends free look entered during the wait, before the line's
+// shot sets its own video effect, and takes the view for the conversation's
+// camera; a computer conversation's waits for its first placed camera.
+void Conversation::presentStartEntry(int index) {
+    _game.presentConversation();
+    if (_dialog->conversationType != ConversationType::Computer) {
+        takeView();
+    }
+    loadEntry(index, true);
+}
+
+void Conversation::takeView() {
+    _viewTaken = true;
+    _viewLost = false;
+    _game.endFreeLook();
 }
 
 // Nothing is drawn until the first line is spoken.
@@ -582,15 +608,22 @@ void Conversation::finish(bool runsEndScript, bool aborted) {
     auto ownerRef = _owner;
     _game.globalFade().finishDialog(_fadeDialog);
     _fadeDialog.reset();
-    // A conversation ending takes the video effect away, but not free look's,
-    // and any script's request that the leader answer. Keys the conversation
-    // still has go back to play.
-    if (!_game.isFreeLook()) {
-        _game.disableVideoEffect();
+    // A conversation that opened takes the video effect away as it ends, but
+    // not free look's, and brings the leader's drive to rest; one barked over
+    // play, or with nothing to say, leaves both alone. Any script's request
+    // that the leader answer goes. Play's camera comes back unless free look
+    // goes on, and keys the conversation still has go back to play.
+    if (std::exchange(_opened, false)) {
+        if (!_game.isFreeLook()) {
+            _game.disableVideoEffect();
+        }
+        _game.resetDriveAcceleration();
     }
     _game.setLeaderAnswersInDialog(false);
     _game.setDialogUnderWay(false);
     _game.finishConversationPresentation();
+    _viewTaken = false;
+    _viewLost = false;
     _paused = false;
     _entryEnded = true;
     _pendingEntry.reset();
@@ -648,6 +681,9 @@ void Conversation::cleanupForModuleTransition() {
     _fadeDialog.reset();
     _game.disableVideoEffect();
     _game.setLeaderAnswersInDialog(false);
+    _opened = false;
+    _viewTaken = false;
+    _viewLost = false;
     _paused = false;
     _entryEnded = true;
     if (!_dialog) {
@@ -704,6 +740,7 @@ void Conversation::loadEntry(int index, bool start) {
     }
     _game.endConversationStealth(_owner.resolve(), _partner.resolve());
     _currentEntry = &_dialog->getEntry(index);
+    _nodeShotPlaced = false;
     // An entry keeps the camera angle it is given while the conversation lasts.
     const int drawnAngle = drawCameraAngle();
     // Each entry shown draws a sound variation number; only TSL marks a sound
@@ -822,8 +859,10 @@ void Conversation::loadEntry(int index, bool start) {
     loadVoiceOver(sound);
     scheduleEndOfEntry();
     _game.coolDownConversationClicks();
+    // An animated shot takes the view, back from free look too.
     if (isAnimatedCameraShot()) {
         _animatedView = true;
+        takeView();
     } else {
         takeCameraShot(*_currentEntry, _entryCameraAngle);
     }
@@ -866,11 +905,12 @@ void Conversation::onLoadEntry() {
 //    KotOR leaves the effect as it is for -2.
 //  - A cinematic conversation leaves it as it is for an animated shot, and
 //    otherwise sets it as any cinematic shot does.
+// A shot whose view free look has taken sets nothing.
 void Conversation::applyShotVideoEffect() {
     const Dialog::EntryReply &entry = *_currentEntry;
     if (_dialog->conversationType == ConversationType::Computer) {
         const int effect = entry.camVidEffect;
-        if (entry.cameraAngle != kPlacedCameraAngle) {
+        if (_viewLost || entry.cameraAngle != kPlacedCameraAngle) {
             return;
         }
         if (effect == kNoShotVideoEffect) {
@@ -887,11 +927,11 @@ void Conversation::applyShotVideoEffect() {
 }
 
 // A cinematic shot, an entry's or the first listed reply's, sets the video
-// effect unless it keeps the previous pair. TSL shows the shot's effect, or
-// clears it unless a script holds it; KotOR shows it on a placed camera and
-// clears it otherwise.
+// effect unless it keeps the previous pair or free look has taken the view.
+// TSL shows the shot's effect, or clears it unless a script holds it; KotOR
+// shows it on a placed camera and clears it otherwise.
 void Conversation::applyCinematicShotVideoEffect(const Dialog::EntryReply &shot) {
-    if (keepsPreviousSpeakerPair(shot)) {
+    if (_viewLost || keepsPreviousSpeakerPair(shot)) {
         return;
     }
     const int effect = shot.camVidEffect;
@@ -910,33 +950,47 @@ void Conversation::applyCinematicShotVideoEffect(const Dialog::EntryReply &shot)
     }
 }
 
+// A one-liner, barked over play, takes no view.
 void Conversation::showPlacedCamera(int cameraId) {
-    if (!takePlacedCameraView(cameraId)) {
+    if (!_opened || !takePlacedCameraView(cameraId)) {
         return;
     }
-    if (_dialog->conversationType == ConversationType::Computer) {
+    if (_dialog->conversationType == ConversationType::Computer && !_viewLost) {
         _game.enableVideoEffect(kSecurityCameraVideoEffect);
     }
 }
 
 bool Conversation::takePlacedCameraView(int cameraId) {
-    _shotCamera = CameraType::Static;
-    _shotCameraId = cameraId;
+    takePlacedShot(cameraId);
     return true;
 }
 
-// A shot after an animated one starts on the dialog camera.
+// A computer conversation's first placed camera takes the view.
+void Conversation::takePlacedShot(int cameraId) {
+    if (_dialog->conversationType == ConversationType::Computer && !_viewTaken) {
+        takeView();
+    }
+    _shotCamera = CameraType::Static;
+    _shotCameraId = cameraId;
+    _nodeShotPlaced = true;
+}
+
+// A shot after an animated one starts on the dialog camera. A computer
+// conversation moves the camera only for a placed camera; any other shot
+// keeps the camera as it is.
 void Conversation::takeCameraShot(const Dialog::EntryReply &shot, int angle) {
+    if (_dialog->conversationType == ConversationType::Computer && angle != kPlacedCameraAngle) {
+        return;
+    }
     if (_animatedView) {
         _animatedView = false;
         _shotCamera = CameraType::Dialog;
     }
     if (angle == kPlacedCameraAngle) {
-        _shotCamera = CameraType::Static;
-        _shotCameraId = shot.cameraId;
+        takePlacedShot(shot.cameraId);
         return;
     }
-    if (angle == kSamePairCameraAngle && _dialog->conversationType != ConversationType::Computer) {
+    if (angle == kSamePairCameraAngle) {
         return;
     }
     _shotCamera = CameraType::Dialog;
@@ -994,7 +1048,23 @@ int Conversation::DrawCycle::draw(const Values &values) {
 
 bool Conversation::isAnimatedCameraShot() const {
     const int animation = _currentEntry->cameraAnimation;
-    return !_dialog->cameraModel.empty() && animation >= kFirstCameraAnimation && animation <= kLastCameraAnimation;
+    return _dialog->conversationType != ConversationType::Computer && !_dialog->cameraModel.empty() &&
+           animation >= kFirstCameraAnimation && animation <= kLastCameraAnimation;
+}
+
+bool Conversation::isPlacedCameraShot() const {
+    return _entryCameraAngle == kPlacedCameraAngle;
+}
+
+std::optional<float> Conversation::placedCameraMicRange() const {
+    if (!_nodeShotPlaced || _shotCamera != CameraType::Static) {
+        return std::nullopt;
+    }
+    const auto *placed = _game.module()->area()->getCamera<StaticCamera>(CameraType::Static);
+    if (!placed || placed->cameraId() != _shotCameraId) {
+        return std::nullopt;
+    }
+    return placed->micRange();
 }
 
 bool Conversation::keepsPreviousSpeakerPair(const Dialog::EntryReply &shot) {
@@ -1195,9 +1265,11 @@ bool Conversation::isDialogAnimationPlaying() const {
 void Conversation::onReplyTaken(const Dialog::EntryReply &) {
 }
 
-// The camera plays a clip only in a conversation with a camera model.
+// The camera plays a clip only in a conversation with a camera model, and it
+// stands still once free look has taken the view, so no entry waits for it
+// then.
 bool Conversation::isCameraAnimationPlaying() const {
-    if (!_cameraModel) {
+    if (!_cameraModel || _viewLost) {
         return false;
     }
     auto camera = _game.module()->area()->getCamera<AnimatedCamera>(CameraType::Animated);
@@ -1549,7 +1621,9 @@ void Conversation::endCurrentEntry() {
 
     // The entry's replies arrive as it ends: their conditions are tested and
     // they are listed now, and the letterbox fade clears. Replies listed to
-    // choose from show the pointer again.
+    // choose from show the pointer again. The entry's shot is no longer the
+    // replies' own.
+    _nodeShotPlaced = false;
     loadReplies();
     if (!isCurrent(generation)) {
         return;
@@ -1595,7 +1669,7 @@ void Conversation::update(float dt) {
         if (_game.passDialogGate()) {
             const int entry = *_unspokenStartEntry;
             _unspokenStartEntry.reset();
-            loadEntry(entry, true);
+            presentStartEntry(entry);
         }
         return;
     }

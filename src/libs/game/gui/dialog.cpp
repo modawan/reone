@@ -1323,8 +1323,9 @@ void DialogGUI::update(float dt) {
     Conversation::update(dt);
     slideLetterbox(dt);
 
-    // The dialog camera follows the pair of its shot.
-    if (_game.cameraType() == CameraType::Dialog) {
+    // The dialog camera follows the pair of its shot once the first line is
+    // spoken.
+    if (!isWaitingToSpeak() && _game.cameraType() == CameraType::Dialog) {
         _game.module()->area()->getCamera<DialogCamera>(CameraType::Dialog)->followShot();
     }
 }
