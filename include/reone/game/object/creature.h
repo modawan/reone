@@ -2264,6 +2264,9 @@ public:
     /** The first creature of the area attacking this one, starting the attacker walk. */
     uint32_t getFirstAttacker();
     uint32_t getNextAttacker() { return _attackerList.next(); }
+    /** The outcome a script last recorded for the creature's Force power, or -1. */
+    int lastForcePowerResult() const { return _lastForcePowerResult; }
+    void setLastForcePowerResult(int result) { _lastForcePowerResult = result; }
     int getLastAttackType() const { return _receivedAttack.scriptType(isInCombat()); }
     int getLastAttackMode() const { return _receivedAttack.scriptMode(isInCombat()); }
     /** An attack by \p attackerId arrived, with its round's record and fields when known. */
@@ -2941,6 +2944,7 @@ private:
     /** Where the creature last stood when it could not see its attack target. */
     std::optional<glm::vec3> _blockedAttackSight;
     AttackerList _attackerList;
+    int _lastForcePowerResult {-1};
     AttackHistory _receivedAttack;
     CombatStance _combatStance {CombatStance::None};
     /** The kind of the round action most recently dispatched. */
