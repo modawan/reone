@@ -4944,9 +4944,10 @@ static Variable GetGold(const std::vector<Variable> &args, const RoutineContext 
     return Variable::ofInt(0);
 }
 
+// There is no respawn button, so nobody ever pressed it.
 static Variable GetLastRespawnButtonPresser(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    throw RoutineNotImplementedException("GetLastRespawnButtonPresser");
+    return Variable::ofObject(kObjectInvalid);
 }
 
 static Variable SetLightsaberPowered(const std::vector<Variable> &args, const RoutineContext &ctx) {
