@@ -66,8 +66,9 @@ public:
 
     /**
      * The button is drawn as a checkbox: its borders in a box at its left and
-     * its text beside the box, both in \p color, or in \p hilightColor while
-     * the button is selected. All of it still takes clicks.
+     * its text beside the box, both in \p color. While the button is
+     * selected its borders take \p hilightColor, and its text its selected
+     * colour, the hilight's unless one is set. All of it still takes clicks.
      */
     void showAsCheckBox(const glm::vec3 &color, const glm::vec3 &hilightColor);
 

@@ -34,6 +34,7 @@ namespace reone {
 
 namespace gui {
 
+class Button;
 class Control;
 class ListBox;
 
@@ -166,7 +167,8 @@ protected:
      * An item list's rows are item entries: KotOR's 56 high, TSL's 36, each
      * stack count in its font, in the variant the GUIs show, and in its box
      * at the icon's lower right. Each row draws its item's icon, even where
-     * the layout makes it a button.
+     * the layout makes it a button, and a selected row's text is drawn as an
+     * active button's, whatever control the layout makes the rows.
      */
     void useItemEntryLayout(gui::ListBox &listBox) const;
     /**
@@ -192,6 +194,18 @@ protected:
     void turnK1PartyArrowRight();
 
     virtual void configureControls() {}
+    /**
+     * Sets the text colour of an active control by its type, and whether an
+     * active image button's text pulses, as every GUI of the title draws them.
+     */
+    void setActiveTextColors(gui::IGUI &gui) const;
+    /** The colour an active button draws its text in: KotOR's yellow, TSL's highlight colour. */
+    glm::vec3 activeButtonTextColor() const;
+    /**
+     * Shows \p button usable or not: TSL in its text and border colours,
+     * KotOR in its text colour alone.
+     */
+    void showButtonUsable(gui::Button &button, bool usable) const;
     /**
      * The hilight of a control of \p gui that takes the keyboard on hover follows the keyboard, and
      * the controls of the tags never take the keyboard as the pointer comes

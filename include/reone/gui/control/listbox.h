@@ -102,6 +102,17 @@ public:
         item.frameAlpha.reset();
     }
     /**
+     * A row's text, border and hilight take the prototype's colours again, and
+     * its frames the prototype's opacity; its frame and icon text colours stay.
+     */
+    void clearItemColors(int index) {
+        auto &item = _items.at(static_cast<size_t>(index));
+        item.textColor.reset();
+        item.borderColor.reset();
+        item.hilightColor.reset();
+        item.frameAlpha.reset();
+    }
+    /**
      * Adds \p text as rows, one for each line, that the list draws as one
      * block of text: a single label holding every line, as tall as the
      * lines' block height (Control::textBlockHeight).
@@ -381,6 +392,12 @@ public:
     // Event listeners
 
     void setOnItemClick(std::function<void(const std::string &)> fn) { _onItemClick = std::move(fn); }
+    /**
+     * Called with the row's index as another row is selected, by the pointer,
+     * the keys or the code, or -1 as the selection is dropped by index.
+     * Clearing the rows or the selection does not call it.
+     */
+    void setOnSelectedItemChanged(std::function<void(int)> fn) { _onSelectedItemChanged = std::move(fn); }
     void setOnItemDoubleClick(std::function<void(const std::string &)> fn) { _onItemDoubleClick = std::move(fn); }
 
     // END Event listeners
@@ -455,6 +472,7 @@ private:
 
     std::function<void(const std::string &)> _onItemClick;
     std::function<void(const std::string &)> _onItemDoubleClick;
+    std::function<void(int)> _onSelectedItemChanged;
 
     // END Event listeners
 

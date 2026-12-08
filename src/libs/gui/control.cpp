@@ -110,6 +110,11 @@ void Control::load(const resource::generated::GUI_BASECONTROL &gui, bool protoIt
         }
     }
     resetFont();
+    if (auto setting = _gui.activeTextColor(_type)) {
+        _text.selectedColor = setting->color;
+        _text.hilightKeepsColor = !setting->color;
+        _text.selectedColorByType = true;
+    }
 
     updateTransform();
 }
@@ -668,7 +673,9 @@ void Control::renderText(const std::vector<std::string> &lines,
 glm::vec4 Control::shownTextColor() const {
     const auto &hilight = shownHilight();
     auto textColor = _text.color;
-    if (_selected && _text.selectedColor) {
+    if (_selected && _text.hilightKeepsColor) {
+        // The text keeps its own colour.
+    } else if (_selected && _text.selectedColor) {
         textColor = *_text.selectedColor;
     } else if (_selected && hilight) {
         textColor = hilight->color;
@@ -1056,11 +1063,14 @@ void Control::setHilightColor(glm::vec3 color) {
         _hilight = std::make_shared<Border>();
     }
     _hilight->color = color;
-    _text.selectedColor = color;
+    if (!_text.selectedColorByType) {
+        _text.selectedColor = color;
+    }
 }
 
 void Control::setSelectedTextColor(std::optional<glm::vec3> color) {
     _text.selectedColor = color;
+    _text.hilightKeepsColor = false;
 }
 
 void Control::setHilightPulsing(bool frame, bool fill) {

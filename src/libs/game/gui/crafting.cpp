@@ -454,9 +454,10 @@ void CraftingPanel::showCreateList() {
         creatable.available = table->getInt(stocked.row, skillColumn()) <= leader->getUnopposedSkillRank(skill);
         const size_t i = _creatable.size();
         auto entry = listEntry(_game, *creatable.item, static_cast<int>(i), itemFrameTexture(creatable.item->stackSize()));
-        // An entry the leader can make lights in the upgrade text colour and
-        // one the leader can't make is greyed. The count is in the entry's
-        // text colour.
+        // An entry the leader can make is drawn in the upgrade text colour,
+        // its hilight too, and its text takes the highlight colour while
+        // selected; one the leader can't make is greyed. The count is in the
+        // entry's text colour.
         if (creatable.available) {
             entry.textColor = kTSLColorUpgradeText;
             entry.hilightColor = kTSLColorUpgradeText;

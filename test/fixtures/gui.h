@@ -49,6 +49,7 @@ public:
     MOCK_METHOD(void, setKeyRepeatStopped, (bool), (override));
     MOCK_METHOD(std::optional<std::reference_wrapper<Control>>, moveTarget, (const Control &, Control::MoveDirection, bool), (const override));
     MOCK_METHOD(void, hoverOnOpening, (glm::ivec2), (override));
+    MOCK_METHOD(std::optional<std::reference_wrapper<const Control>>, hoveredControl, (), (const override));
 
     MOCK_METHOD(Control &, rootControl, (), (override));
 
@@ -79,6 +80,8 @@ public:
     MOCK_METHOD(void, setFillRules, (FillRules), (override));
     MOCK_METHOD(void, setControlScaling, (const std::string &, ScalingMode), (override));
     MOCK_METHOD(void, setSelectedTextColor, (glm::vec3), (override));
+    MOCK_METHOD(void, setActiveTextColor, (ControlType, std::optional<glm::vec3>), (override));
+    MOCK_METHOD(std::optional<ActiveTextColor>, activeTextColor, (ControlType), (const override));
     MOCK_METHOD(void, setBackground, (std::shared_ptr<graphics::Texture>), (override));
     MOCK_METHOD(void, setClipToRoot, (bool), (override));
     MOCK_METHOD(bool, smallFonts, (), (const override));

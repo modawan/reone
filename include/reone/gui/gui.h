@@ -116,6 +116,12 @@ private:
     Pulse _arrows {0.2f};
 };
 
+/** What the text of an active control of a type is drawn in (IGUI::setActiveTextColor). */
+struct ActiveTextColor {
+    /** The colour; none for the control's own text colour. */
+    std::optional<glm::vec3> color;
+};
+
 class IGUI {
 public:
     enum class ScalingMode {
@@ -219,6 +225,11 @@ public:
      * is: the pointer comes onto a control for it only by moving.
      */
     virtual void hoverOnOpening(glm::ivec2 pointer) = 0;
+    /**
+     * The control the pointer hovers, if any: the one under it, or that
+     * control's selectable parent when it takes no clicks.
+     */
+    virtual std::optional<std::reference_wrapper<const Control>> hoveredControl() const = 0;
 
     virtual Control &rootControl() = 0;
 
@@ -268,8 +279,21 @@ public:
     /** Sets how the GUI's controls draw their border fills; set before the GUI loads. */
     virtual void setFillRules(FillRules rules) = 0;
     virtual void setControlScaling(const std::string &tag, ScalingMode scaling) = 0;
-    /** Every control loaded afterwards draws its text in \p color while selected. */
+    /**
+     * Every control loaded afterwards draws its text in \p color while
+     * selected, but one of a type with an active text colour
+     * (setActiveTextColor).
+     */
     virtual void setSelectedTextColor(glm::vec3 color) = 0;
+    /**
+     * Sets the colour the text of an active control of \p type is drawn in:
+     * \p color, or with none the control's own text colour. An active control
+     * of a type without one draws its text in its selected colour: the GUI's
+     * (setSelectedTextColor), or else its hilight's. Set before the GUI loads.
+     */
+    virtual void setActiveTextColor(ControlType type, std::optional<glm::vec3> color) = 0;
+    /** The setting for the text of an active control of \p type (setActiveTextColor); none for a type without one. */
+    virtual std::optional<ActiveTextColor> activeTextColor(ControlType type) const = 0;
     virtual void setBackground(std::shared_ptr<graphics::Texture> texture) = 0;
     /**
      * Sets whether the controls are drawn clipped to the root control's
@@ -369,6 +393,10 @@ public:
     std::optional<std::reference_wrapper<Control>> moveTarget(const Control &control, Control::MoveDirection direction, bool visibleOnly = false) const override;
 
     void hoverOnOpening(glm::ivec2 pointer) override;
+
+    std::optional<std::reference_wrapper<const Control>> hoveredControl() const override {
+        return _selection;
+    }
 
     Control &rootControl() override {
         return *_rootControl;
@@ -470,6 +498,18 @@ public:
         _selectedTextColor = color;
     }
 
+    void setActiveTextColor(ControlType type, std::optional<glm::vec3> color) override {
+        _activeTextColors[type] = ActiveTextColor {std::move(color)};
+    }
+
+    std::optional<ActiveTextColor> activeTextColor(ControlType type) const override {
+        auto setting = _activeTextColors.find(type);
+        if (setting == _activeTextColors.end()) {
+            return std::nullopt;
+        }
+        return setting->second;
+    }
+
     void setBackground(std::shared_ptr<graphics::Texture> texture) override;
 
     void setClipToRoot(bool clip) override {
@@ -568,6 +608,8 @@ private:
     // GUI Colors
 
     std::optional<glm::vec3> _selectedTextColor;
+    /** By control type, what an active control's text is drawn in. */
+    std::unordered_map<ControlType, ActiveTextColor> _activeTextColors;
 
     // END GUI Colors
 

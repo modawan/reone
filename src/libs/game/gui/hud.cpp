@@ -275,7 +275,7 @@ void HUD::placeOnCanvas() {
 void HUD::preload(IGUI &gui) {
     gui.setResolution(kHUDCanvasWidth, kHUDCanvasHeight);
     gui.setScaling(GUI::ScalingMode::PositionRelativeToCenter);
-    gui.setImageButtonTextPulses(isTSL());
+    setActiveTextColors(gui);
 
     for (auto tag : kCentredCombatControls) {
         gui.setControlScaling(tag, GUI::ScalingMode::ScaledRelativeToCenter);
