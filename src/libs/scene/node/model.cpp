@@ -450,6 +450,17 @@ void ModelSceneNode::playAnimation(Animation &anim, std::shared_ptr<LipAnimation
     }
 }
 
+void ModelSceneNode::AnimationChannel::startAt(float startTime) {
+    const float length = channelLength(*this);
+    if (startTime > 0.0f) {
+        time = (properties.flags & AnimationFlags::loop) && length > 0.0f ? std::fmod(startTime, length) : startTime;
+    } else {
+        time = properties.speed < 0.0f ? length : 0.0f;
+    }
+    startEventsDue = startTime <= 0.0f && properties.speed != 0.0f;
+    stateByNodeNumber.clear();
+}
+
 // A layer goes on top of the other layers and removes nothing. A layer already
 // running the same animation is moved on top and goes on from where it is; one
 // that has finished and is blending out blends back in from its current
@@ -463,15 +474,14 @@ void ModelSceneNode::playLayer(Animation &anim, std::shared_ptr<LipAnimation> li
         }
         AnimationChannel running = std::move(_animChannels[i]);
         _animChannels.erase(_animChannels.begin() + static_cast<std::ptrdiff_t>(i));
-        if (running.finished) {
-            if (!(running.properties.flags & AnimationFlags::loop) || !(properties.flags & AnimationFlags::loop)) {
-                running.time = 0.0f;
-                running.stateByNodeNumber.clear();
-            }
-            running.finished = false;
-        }
+        const bool startOver = running.finished &&
+                               (!(running.properties.flags & AnimationFlags::loop) || !(properties.flags & AnimationFlags::loop));
+        running.finished = false;
         running.lipAnim = std::move(lipAnim);
         running.properties = std::move(properties);
+        if (startOver) {
+            running.startAt(0.0f);
+        }
         _animChannels.push_front(std::move(running));
         return;
     }
@@ -645,8 +655,7 @@ bool ModelSceneNode::restartAnimation(const std::string &name) {
         return false;
     }
 
-    channel->time = 0.0f;
-    channel->stateByNodeNumber.clear();
+    channel->startAt(0.0f);
     channel->finished = false;
     return true;
 }
@@ -862,6 +871,9 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
     // A loop that runs past an end carries the time it ran over into its next
     // round, up to a whole round.
     float oldTime = channel.time;
+    // The first step takes in the events right where the channel starts.
+    const bool starts = channel.startEventsDue && channel.properties.speed * dt != 0.0f;
+    channel.startEventsDue = channel.startEventsDue && !starts;
     const bool loop = channel.properties.flags & AnimationFlags::loop;
     float time = channel.time + channel.properties.speed * dt;
     const bool wrapped = loop && (backwards ? time < 0.0f : time > length);
@@ -890,7 +902,7 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
             passed = backwards ? (event.time < oldTime && event.time >= channel.time)
                                : (event.time > oldTime && event.time <= channel.time);
         }
-        if (passed) {
+        if (passed || (starts && event.time == oldTime)) {
             signalEvent(event.name);
         }
     }
@@ -1480,6 +1492,7 @@ void ModelSceneNode::setAnimationTime(float time) {
     }
     auto &channel = _animChannels.front();
     channel.time = time;
+    channel.startEventsDue = false;
     bool looped = (channel.properties.flags & AnimationFlags::loop) != 0;
     bool frozen = channel.freeze;
     if (looped) {

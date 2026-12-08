@@ -103,6 +103,7 @@ public:
         std::shared_ptr<graphics::LipAnimation> lipAnim;
         AnimationProperties properties;
         float time {0.0f};
+        bool startEventsDue {false}; /**< the channel has yet to move, and passes the events at the end it starts from when it does */
         std::unordered_map<uint16_t, AnimationState> stateByNodeNumber;
         bool freeze {false};     /**< channel time is not to be updated */
         bool transition {false}; /**< blending in over the channel beneath */
@@ -116,19 +117,16 @@ public:
             anim(&anim),
             lipAnim(std::move(lipAnim)),
             properties(std::move(properties)) {
-            // A channel starts at its start time, a looping one's taken round
-            // its length; without one, a channel played backwards starts at
-            // its end.
-            if (this->properties.startTime > 0.0f) {
-                time = this->properties.startTime;
-                const float length = this->lipAnim ? this->lipAnim->length() : anim.length();
-                if ((this->properties.flags & AnimationFlags::loop) && length > 0.0f) {
-                    time = std::fmod(time, length);
-                }
-            } else if (this->properties.speed < 0.0f) {
-                time = this->lipAnim ? this->lipAnim->length() : anim.length();
-            }
+            startAt(this->properties.startTime);
         }
+
+        /**
+         * Puts the channel at a time from its start, a looping one's taken
+         * round its length. At none it starts from its start, which is its end
+         * when it plays backwards, and passes the events there when it first
+         * moves.
+         */
+        void startAt(float startTime);
     };
 
     ModelSceneNode(
