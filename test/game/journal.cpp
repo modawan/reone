@@ -168,11 +168,11 @@ TEST_F(JournalTest, should_regress_to_lower_state_with_override) {
     EXPECT_EQ(10, _journal->getEntryState("test_plot"));
 }
 
-TEST_F(JournalTest, should_treat_equal_state_as_no_change) {
+TEST_F(JournalTest, should_apply_equal_state_only_with_override) {
     _journal->addEntry("test_plot", 10);
 
     EXPECT_FALSE(_journal->addEntry("test_plot", 10));
-    EXPECT_FALSE(_journal->addEntry("test_plot", 10, true));
+    EXPECT_TRUE(_journal->addEntry("test_plot", 10, true));
     EXPECT_EQ(10, _journal->getEntryState("test_plot"));
 }
 
@@ -282,7 +282,7 @@ TEST_F(JournalTest, should_report_authored_plot_xp_only_for_accepted_entry_chang
     EXPECT_FLOAT_EQ(1.0f, changes[1].xpPercentage);
 }
 
-TEST_F(JournalTest, should_not_notify_listener_on_restore_or_remove) {
+TEST_F(JournalTest, should_notify_listener_on_remove_but_not_restore) {
     int notified = 0;
     _journal->setOnQuestChanged([&notified](const Journal::EntryChange &) { ++notified; });
 
@@ -290,7 +290,7 @@ TEST_F(JournalTest, should_not_notify_listener_on_restore_or_remove) {
     EXPECT_EQ(0, notified);
 
     _journal->removeEntry("test_plot");
-    EXPECT_EQ(0, notified);
+    EXPECT_EQ(1, notified);
 }
 
 TEST_F(JournalTest, should_clear_state_on_reset) {

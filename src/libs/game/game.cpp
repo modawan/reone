@@ -1115,12 +1115,17 @@ const TrapTypeRow &Game::trapType(int type) const {
     return type >= 0 && type < static_cast<int>(_trapTypes.size()) ? _trapTypes[type] : kBlankType;
 }
 
+static constexpr int kQuestEntryAddedStrRef = 32296;
+
 void Game::initJournalNotifications() {
     _journal.setOnQuestChanged([this](const Journal::EntryChange &change) {
         // The journal row comes with the notice of a new or completed quest.
         submitStatusSummary(StatusSummaryCategory::Journal);
         _statusSummary.submitQuestSound(change.end);
         awardPlotXPByIndex(change.plotIndex, change.xpPercentage);
+        // Messages' feedback names the quest.
+        _messageLog.add(MessageLog::kFeedbackMessageType, MessageLog::Style::Normal,
+                        _services.resource.strings.getText(kQuestEntryAddedStrRef) + " " + change.name);
     });
     _journal.setClock([this]() { return std::pair<uint32_t, uint32_t>(worldTimeDay(), worldTimeOfDay()); });
 }

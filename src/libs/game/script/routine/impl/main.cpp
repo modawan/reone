@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <limits>
 
 #include "reone/game/action/attackobject.h"
 #include "reone/game/action/castspellatobject.h"
@@ -4360,6 +4361,10 @@ static Variable AddJournalQuestEntry(const std::vector<Variable> &args, const Ro
 
     // Transform
     auto allowOverrideHigher = static_cast<bool>(bAllowOverrideHigher);
+    // A negative state counts as its size; the lowest int has none.
+    if (nState < 0 && nState != std::numeric_limits<int>::min()) {
+        nState = -nState;
+    }
 
     // Execute
     ctx.game.journal().addEntry(szPlotID, nState, allowOverrideHigher);
