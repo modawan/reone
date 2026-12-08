@@ -211,6 +211,10 @@ bool FirstPersonCamera::isAttached() const {
     return static_cast<bool>(_attached.resolve());
 }
 
+bool FirstPersonCamera::isAttachedTo(const Creature &creature) const {
+    return _attached.resolve().get() == &creature;
+}
+
 void FirstPersonCamera::detach() {
     _attached.reset();
     _turnLeft = _turnRight = false;

@@ -11,6 +11,7 @@
 
 #include <boost/algorithm/string.hpp>
 
+#include "reone/game/gui/conversation.h"
 #include "reone/game/gui/loadscreen.h"
 #include "reone/game/gui/saveload.h"
 #include "reone/game/object/creature.h"
@@ -302,6 +303,9 @@ SaveEligibilityReason Game::saveEligibility(bool requireStablePoint, bool enteri
     if (!_module) return SaveEligibilityReason::NoModule;
     if (!_module->area()) return SaveEligibilityReason::NoArea;
     if (!_party.player() || !_party.actualPlayer()) return SaveEligibilityReason::NoPlayer;
+    if (!enteringModule && _conversation && _conversation->isWaitingToSpeak()) {
+        return SaveEligibilityReason::ConversationWaiting;
+    }
     if (requireStablePoint && !_atStableSavePoint) {
         return SaveEligibilityReason::NotStableExecutionPoint;
     }
@@ -484,6 +488,7 @@ void Game::resumeAfterSave(bool menuUp) {
     if (!menuUp && !fadeTaken) {
         _globalFade.request(GlobalFade::Direction::In, kSaveFadeWait, kSaveFadeLength);
     }
+    openDialogGate();
     handAudioToArea();
 }
 

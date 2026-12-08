@@ -512,8 +512,9 @@ public:
     bool isPointInShownRoom(const glm::vec3 &point) const;
     /**
      * Where the room shown around is looked for: the leader's position, that
-     * of a minigame's player while one runs, or the camera of a conversation
-     * under way that uses one of its own; none without a leader.
+     * of a minigame's player while one runs, or, once a conversation's camera
+     * has taken the view, the camera that shows the scene; none without a
+     * leader.
      */
     std::optional<glm::vec3> roomViewPosition() const;
 

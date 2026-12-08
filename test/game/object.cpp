@@ -1373,7 +1373,9 @@ TEST(Conversation, should_finish_active_presentation_before_starting_replacement
     auto firstOwner = game.newCreature();
     auto secondOwner = game.newCreature();
     first->startEntries.push_back(Dialog::EntryReplyLink {});
+    first->entries.emplace_back();
     second->startEntries.push_back(Dialog::EntryReplyLink {});
+    second->entries.emplace_back();
 
     conversation.start(first, firstOwner);
     EXPECT_TRUE(firstOwner->isInConversation());

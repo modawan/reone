@@ -3754,9 +3754,9 @@ std::optional<glm::vec3> Area::roomViewPosition() const {
     if (!leader) {
         return std::nullopt;
     }
-    // A conversation under way with a camera of its own looks from that camera.
-    const CameraType cameraType = _game.cameraType();
-    if (_game.isDialogUnderWay() && (cameraType == CameraType::Dialog || cameraType == CameraType::Static || cameraType == CameraType::Animated)) {
+    // A conversation whose camera has taken the view looks from whichever
+    // camera shows the scene.
+    if (_game.conversationHasTakenView()) {
         if (auto camera = _game.getActiveCamera()) {
             return glm::vec3(camera->sceneNode()->absoluteTransform()[3]);
         }
