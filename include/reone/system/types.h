@@ -58,6 +58,10 @@ enum class LogChannel {
 #undef REONE_LOG_CHANNEL_ENUMERATOR
 };
 
+#define REONE_LOG_CHANNEL_ONE(identifier, name, parent) +1
+inline constexpr std::size_t kLogChannelCount = 0 REONE_LOG_CHANNELS(REONE_LOG_CHANNEL_ONE);
+#undef REONE_LOG_CHANNEL_ONE
+
 using ByteBuffer = std::vector<char>;
 
 } // namespace reone
