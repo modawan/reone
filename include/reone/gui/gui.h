@@ -184,8 +184,7 @@ public:
      * than a list, follow the keyboard: such a control takes the keyboard as
      * the pointer comes onto it, sounding unless it is hilighted; it stays
      * hilighted after the pointer leaves it, until another control takes the
-     * keyboard or the pointer comes onto another such control; and coming
-     * back onto it is silent. A list keeps its hilight on the pointer and
+     * keyboard; and coming back onto it is silent. A list keeps its hilight on the pointer and
      * takes the keyboard by its rows.
      */
     virtual void setHilightFollowsKeyboard(bool follows) = 0;
@@ -219,10 +218,12 @@ public:
      * The control hovered before loses its hilight, unless it holds the
      * keyboard on a GUI whose hilight follows it. The control under the
      * pointer is hovered: it is hilighted, sounding as it is entered unless it
-     * was, but takes no keyboard; one that takes the keyboard on hover on such a GUI takes the
-     * hilight from the control holding the keyboard, which keeps it (a list
-     * draws its selected row without its hilight). The tooltip is left as it
-     * is: the pointer comes onto a control for it only by moving.
+     * was, but takes no keyboard. One other than a list that takes the
+     * keyboard on hover on such a GUI takes the hilight from the control
+     * holding the keyboard, which keeps it (a list draws its selected row
+     * without its hilight), and gives it back if the pointer leaves it before
+     * moving on it. The tooltip is left as it is: the pointer comes onto a
+     * control for it only by moving.
      */
     virtual void hoverOnOpening(glm::ivec2 pointer) = 0;
     /**
@@ -668,8 +669,9 @@ private:
      * takes the keyboard, on every move, and for one that takes no keyboard
      * so does its selectable parent, sounding as it is entered unless it is
      * hilighted; the control the pointer comes onto is hilighted; the
-     * control it leaves keeps its hilight while that follows the keyboard,
-     * unless the pointer came onto another such control.
+     * control it leaves keeps its hilight only while that follows the
+     * keyboard and the control holds it, and one that had it without the
+     * keyboard, as the GUI opened, gives it back to the control that does.
      */
     void followPointer(const std::optional<std::reference_wrapper<Control>> &control);
     /**
@@ -694,6 +696,8 @@ private:
     void hilight(Control &control);
     /** \p control loses its hilight, which it is told of, if it has it. */
     void unhilight(Control &control);
+    /** The control holding the keyboard is hilighted, a list by its selected row. */
+    void hilightKeyboardHolder();
     /**
      * No control holds the keyboard; the one holding it loses its hilight
      * on a GUI whose hilight follows the keyboard, unless it is a list, which

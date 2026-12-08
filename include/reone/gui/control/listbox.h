@@ -217,8 +217,14 @@ public:
      * on click, the row is then chosen as a click on it chooses it.
      */
     void takeKeyboard();
-    /** The list loses the keyboard: its selected row is drawn without its hilight until a row is selected again or the list takes the keyboard. */
+    /**
+     * The list loses the keyboard, or its hilight: its selected row is drawn
+     * without its hilight until a row is selected again, the list takes the
+     * keyboard or it gets the hilight back.
+     */
     void loseKeyboard();
+    /** The selected row, if any, is drawn with its hilight again (loseKeyboard). */
+    void hilightSelection() { _selectionUnhilighted = false; }
     /**
      * Whether the list sounds at every move of an arrow key: Up with no row
      * selected sounds as Down does, and so does a scroll of rows that are

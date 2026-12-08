@@ -550,8 +550,14 @@ void GUI::followPointer(const std::optional<std::reference_wrapper<Control>> &co
     }
     if (_selection) {
         auto &left = _selection->get();
-        if (!hilightFollowsKeyboard(left) || (hovered && hilightFollowsKeyboard(hovered->get()))) {
+        const bool follows = hilightFollowsKeyboard(left);
+        if (!follows || !holdsKeyboard(left)) {
             unhilight(left);
+        }
+        // One that had the hilight without the keyboard, as the GUI opened
+        // under the pointer, gives it back.
+        if (follows && !holdsKeyboard(left)) {
+            hilightKeyboardHolder();
         }
     }
     setHovered(hovered);
@@ -605,7 +611,7 @@ void GUI::hoverOnOpening(glm::ivec2 pointer) {
     }
     auto &target = control->get();
     enterHovered(target);
-    if (_hilightFollowsKeyboard && target.takesKeyboardOnHover() && _activeControl && &_activeControl->get() != &target) {
+    if (hilightFollowsKeyboard(target) && _activeControl && !holdsKeyboard(target)) {
         auto &active = _activeControl->get();
         if (active.type() == ControlType::ListBox) {
             static_cast<ListBox &>(active).loseKeyboard();
@@ -624,6 +630,18 @@ void GUI::unhilight(Control &control) {
     if (control.isSelected()) {
         control.setSelected(false);
         onSelectionChanged(control.tag(), false);
+    }
+}
+
+void GUI::hilightKeyboardHolder() {
+    if (!_activeControl) {
+        return;
+    }
+    auto &control = _activeControl->get();
+    if (control.type() == ControlType::ListBox) {
+        static_cast<ListBox &>(control).hilightSelection();
+    } else if (!control.isSelected()) {
+        hilight(control);
     }
 }
 
