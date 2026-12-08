@@ -180,7 +180,70 @@ bool GameGUI::isTopModalPanel(const gui::IGUI &panel) const {
 }
 
 bool GameGUI::changeMenuCharacterByPortrait(int place) {
-    return changeCharacterByPortrait(place, [this](int at) { return _game.party().changeToMember(at, false); });
+    return changeCharacterByPortrait(place, [this](int at) { return takeMenuMember(at); });
+}
+
+bool GameGUI::changeMenuCharacterOnKey(RosterBrowse &browse) {
+    return changeCharacterOnKey(menuCharacterChange(browse));
+}
+
+MenuCharacterChange GameGUI::menuCharacterChange(RosterBrowse &browse) {
+    return MenuCharacterChange {
+        [this]() { return _game.party().isRosterBrowsed(); },
+        [this, &browse]() { return browse.showNext(rosterBrowseShowable(_game.party())); },
+        [this, &browse](int button) { browse.choose(button - 1, rosterBrowseShowable(_game.party())); },
+        [this](int count) { return _game.party().changeToNextLivingMember(count, false); },
+        [this](int place) { return takeMenuMember(place); }};
+}
+
+void GameGUI::bindMenuPortraits(RosterBrowse &browse, gui::Control &first, gui::Control &second, OptionalControl left,
+                                OptionalControl right, std::function<void(int)> change, std::function<void()> changed) {
+    first.setOnClick([change]() {
+        change(1);
+    });
+    second.setOnClick([change]() {
+        change(2);
+    });
+    // The arrows page the roster while it is browsed; otherwise they pass
+    // control on to the next member, or back to the previous.
+    auto arrow = [this, &browse, &first, &second, left, right, changed](bool toRight) {
+        if (!_game.party().isRosterBrowsed()) {
+            if (changeCharacterOnArrow(toRight, menuCharacterChange(browse))) {
+                changed();
+            }
+            return;
+        }
+        browse.page(toRight, rosterBrowseShowable(_game.party()));
+        showPortraitButtons(rosterButtons(_game.party(), browse), first, second, left, right);
+    };
+    if (left) {
+        left->get().setOnClick([arrow]() { arrow(false); });
+    }
+    if (right) {
+        right->get().setOnClick([arrow]() { arrow(true); });
+    }
+}
+
+bool GameGUI::changeMenuCharacterByButton(RosterBrowse &browse, int button) {
+    return changeCharacterOnButton(button, menuCharacterChange(browse));
+}
+
+std::shared_ptr<Creature> GameGUI::menuCharacter(RosterBrowse &browse) {
+    if (auto character = rosterBrowseCreature(_game.party(), browse.shown())) {
+        return character;
+    }
+    browse.reset();
+    return _game.party().getLeader();
+}
+
+void GameGUI::showMenuPortraits(RosterBrowse &browse, gui::Control &first, gui::Control &second, OptionalControl left,
+                                OptionalControl right) {
+    const auto &party = _game.party();
+    if (party.isRosterBrowsed()) {
+        fillRosterButtons(party, browse);
+    }
+    showPortraitButtons(party.isRosterBrowsed() ? rosterButtons(party, browse) : memberButtons(party), first, second,
+                        left, right);
 }
 
 bool GameGUI::stepMenuCharacter(int count) {
@@ -189,6 +252,10 @@ bool GameGUI::stepMenuCharacter(int count) {
 
 bool GameGUI::changeMenuCharacterOnPartyKey() {
     return changeCharacterOnPartyKey([this](int by) { return _game.party().changeToNextLivingMember(by, false); });
+}
+
+bool GameGUI::takeMenuMember(int place) {
+    return _game.party().changeToMember(place, false);
 }
 
 std::string GameGUI::viewCameraHook(const graphics::Model &light, const std::string &tag) const {

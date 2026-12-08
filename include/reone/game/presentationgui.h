@@ -345,14 +345,14 @@ protected:
      */
     bool changeCharacterOnKey(const MenuCharacterChange &change);
     /**
-     * A portrait button on an in-game menu: while the roster is browsed,
-     * \p change shows the button's companion, silently; otherwise control
-     * goes to the member the button shows, party place \p count, as
-     * changeCharacterByPortrait does.
+     * Portrait button \p button, 1 or 2, on an in-game menu: while the roster
+     * is browsed, \p change shows the button's companion, silently; otherwise
+     * control goes to the member the button shows, at party place \p button,
+     * as changeCharacterByPortrait does.
      * @return whether the menu shows its character again: always while the
      *         roster is browsed, else when control moved
      */
-    bool changeCharacterOnButton(int count, const MenuCharacterChange &change);
+    bool changeCharacterOnButton(int button, const MenuCharacterChange &change);
     /**
      * A portrait arrow on an in-game menu outside a roster browse: control
      * passes on to the next living member, or back to the previous, as

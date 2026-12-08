@@ -45,9 +45,10 @@ enum class AbilitiesView {
 };
 
 /**
- * The party leader's skills, Force powers and feats, one view at a time. The
+ * A character's skills, Force powers and feats, one view at a time: the
+ * party leader's, or in KotOR a companion's the roster browse shows. The
  * powers and feats are shown as chains of icons; the powers view is offered
- * to a character whose newest class is a Jedi one.
+ * to a character with a Jedi class.
  */
 class AbilitiesMenu : public GameGUI {
 public:
@@ -56,10 +57,11 @@ public:
         _resRef = guiResRef("abilities");
     }
 
-    /** Show the party leader, in the view last chosen. */
+    /** The screen opens: it shows the leader, and its roster browse starts over. */
+    void open();
+    /** Show the character, in the view last chosen. */
     void refreshControls();
     void refreshCharacter() override { refreshControls(); }
-    /** The party key gives control to the next member standing, whom the screen then shows. */
     bool handle(const input::Event &event) override;
 
 private:
@@ -75,6 +77,10 @@ private:
     struct Controls {
         std::shared_ptr<gui::Button> BTN_CHANGE1;
         std::shared_ptr<gui::Button> BTN_CHANGE2;
+        /** KotOR only. */
+        std::shared_ptr<gui::Button> BTN_CHARLEFT;
+        /** KotOR only. */
+        std::shared_ptr<gui::Button> BTN_CHARRIGHT;
         std::shared_ptr<gui::Button> BTN_EXIT;
         std::shared_ptr<gui::Button> BTN_FEATS;
         std::shared_ptr<gui::Button> BTN_POWERS;
@@ -121,6 +127,8 @@ private:
     int _skillRow {-1};
     std::string _featFocus;
     std::string _powerFocus;
+    /** KotOR's browse of the roster from the portrait buttons. */
+    RosterBrowse _rosterBrowse;
 
     void onGUILoaded() override;
     void onEntered(const std::string &control) override;
@@ -144,6 +152,10 @@ private:
     void bindControls() {
         _controls.BTN_CHANGE1 = findControl<gui::Button>("BTN_CHANGE1");
         _controls.BTN_CHANGE2 = findControl<gui::Button>("BTN_CHANGE2");
+        if (!isTSL()) {
+            _controls.BTN_CHARLEFT = findControl<gui::Button>("BTN_CHARLEFT");
+            _controls.BTN_CHARRIGHT = findControl<gui::Button>("BTN_CHARRIGHT");
+        }
         _controls.BTN_EXIT = findControl<gui::Button>("BTN_EXIT");
         _controls.BTN_FEATS = findControl<gui::Button>("BTN_FEATS");
         _controls.BTN_POWERS = findControl<gui::Button>("BTN_POWERS");
@@ -172,8 +184,6 @@ private:
 
     void loadSkills();
     void refreshPortraits();
-    /** Hands control to a party member, whom the screen then shows. */
-    void changeCharacter(int member);
 };
 
 } // namespace game
