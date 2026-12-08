@@ -111,16 +111,19 @@ TEST(GetSubString, takes_the_whole_string_and_the_trailing_run) {
     EXPECT_EQ("ef", fixture.subString("abcdef", 4, 2));
 }
 
-// A request that runs past the end has nothing well defined to return, and the
-// declaration documents the empty string for an error. GetStringLeft and
-// GetStringRight already answer their own out-of-range requests that way.
-TEST(GetSubString, yields_an_empty_string_for_an_out_of_range_request) {
+TEST(GetSubString, takes_the_rest_of_the_string_for_a_count_past_its_end) {
     StringRoutineFixture fixture;
 
-    EXPECT_EQ("", fixture.subString("abcdef", 4, 5));
+    EXPECT_EQ("ef", fixture.subString("abcdef", 4, 5));
+    EXPECT_EQ("bcdef", fixture.subString("abcdef", 1, -2));
+}
+
+TEST(GetSubString, yields_an_empty_string_for_a_start_outside_the_string) {
+    StringRoutineFixture fixture;
+
+    EXPECT_EQ("", fixture.subString("abcdef", 6, 1));
     EXPECT_EQ("", fixture.subString("abcdef", 7, 1));
     EXPECT_EQ("", fixture.subString("abcdef", -1, 2));
-    EXPECT_EQ("", fixture.subString("abcdef", 1, -2));
     EXPECT_EQ("", fixture.subString("", 0, 1));
 }
 
@@ -161,13 +164,13 @@ TEST(GetSubString, takes_its_arguments_in_order_through_the_virtual_machine) {
 }
 
 // nwscript.nss: nWidth is 0 to 18 and nDecimals 0 to 9. The number is
-// right-justified in the width, and with no decimals it keeps its decimal point.
+// right-justified in the width, and a line break follows it.
 TEST(FloatToString, is_right_justified_in_its_width_with_its_decimals) {
     StringRoutineFixture fixture(GameID::KotOR);
 
-    EXPECT_EQ("       1.500000000", fixture.floatToString(1.5f, 18, 9));
-    EXPECT_EQ("     0.03", fixture.floatToString(0.03f, 9, 2));
-    EXPECT_EQ("4.", fixture.floatToString(4.2f, 1, 0));
-    EXPECT_EQ("-2.25", fixture.floatToString(-2.25f, 0, 2));
-    EXPECT_EQ("12.000000000", fixture.floatToString(12.0f, 99, 99).substr(6)) << "width and decimals are bounded";
+    EXPECT_EQ("       1.500000000\n", fixture.floatToString(1.5f, 18, 9));
+    EXPECT_EQ("     0.03\n", fixture.floatToString(0.03f, 9, 2));
+    EXPECT_EQ("4\n", fixture.floatToString(4.2f, 1, 0));
+    EXPECT_EQ("-2.25\n", fixture.floatToString(-2.25f, 0, 2));
+    EXPECT_EQ("12.000000000\n", fixture.floatToString(12.0f, 99, 99).substr(6)) << "width and decimals are bounded";
 }

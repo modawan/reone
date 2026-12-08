@@ -196,6 +196,26 @@ static Variable PrintFloat(const std::vector<Variable> &args, const RoutineConte
     return Variable::ofNull();
 }
 
+// Infinity and NaN are written as 1 with a mark for decimals: #INF for
+// infinity, #QNAN for NaN and #IND for a negative NaN, with a minus for a
+// negative value. The mark is padded with zeros to the decimals asked for, and
+// cut short to fewer, where the character after the cut counts as a digit to
+// round by: two decimals of infinity give 1.#J.
+static std::string nonFiniteText(float value, int decimals) {
+    const bool negative = std::signbit(value);
+    const std::string mark = std::isinf(value) ? "#INF" : (negative ? "#IND" : "#QNAN");
+    std::string fraction;
+    if (decimals >= static_cast<int>(mark.size())) {
+        fraction = mark + std::string(decimals - mark.size(), '0');
+    } else if (decimals > 0) {
+        fraction = mark.substr(0, decimals);
+        if (mark[decimals] >= '5') {
+            ++fraction.back();
+        }
+    }
+    return (negative ? "-1" : "1") + (decimals > 0 ? "." + fraction : std::string());
+}
+
 static Variable FloatToString(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto fFloat = getFloat(args, 0);
@@ -204,16 +224,19 @@ static Variable FloatToString(const std::vector<Variable> &args, const RoutineCo
 
     // Transform
     // nwscript.nss: the width is 0 to 18 and the decimals 0 to 9; the number is
-    // right-justified in that width, and keeps its decimal point when there are
-    // no decimals (printf "%#*.*f"): the swoop dashboard builds "meter" +
-    // FloatToString(x, 1, 0) and drops the last character to name its
-    // animation, which only gives "meter4" when the result is "4.".
+    // right-justified in that width. A line break follows it, which scripts
+    // drop as the last character: the swoop dashboard names its animation
+    // "meter4" from "meter" + FloatToString(x, 1, 0).
     int width = glm::clamp(nWidth, 0, 18);
     int decimals = glm::clamp(nDecimals, 0, 9);
 
     // Execute
     char text[64];
-    std::snprintf(text, sizeof(text), "%#*.*f", width, decimals, std::isfinite(fFloat) ? fFloat : 0.0f);
+    if (std::isfinite(fFloat)) {
+        std::snprintf(text, sizeof(text), "%*.*f\n", width, decimals, fFloat);
+    } else {
+        std::snprintf(text, sizeof(text), "%*s\n", width, nonFiniteText(fFloat, decimals).c_str());
+    }
     text[sizeof(text) - 1] = '\0';
     return Variable::ofString(text);
 }
@@ -861,10 +884,10 @@ static Variable GetStringRight(const std::vector<Variable> &args, const RoutineC
 
     // Transform
 
-    // Execute
+    // Execute: a count past the string's length takes all of it.
     std::string right;
-    if (sString.size() >= nCount) {
-        right = sString.substr(sString.length() - nCount, nCount);
+    if (nCount > 0) {
+        right = sString.substr(sString.size() - std::min(static_cast<size_t>(nCount), sString.size()));
     }
     return Variable::ofString(std::move(right));
 }
@@ -876,9 +899,9 @@ static Variable GetStringLeft(const std::vector<Variable> &args, const RoutineCo
 
     // Transform
 
-    // Execute
+    // Execute: a count past the string's length takes all of it.
     std::string left;
-    if (sString.size() >= nCount) {
+    if (nCount > 0) {
         left = sString.substr(0, nCount);
     }
     return Variable::ofString(std::move(left));
@@ -909,14 +932,12 @@ static Variable GetSubString(const std::vector<Variable> &args, const RoutineCon
     // Transform
 
     // Execute
-    // nCount is a character count, not an end position. Out-of-range requests
-    // yield the empty string the declaration documents for an error, the way
-    // GetStringLeft and GetStringRight already handle theirs. Widened so that
-    // extreme arguments cannot overflow the range check.
+    // nCount is a character count, not an end position. A count past the end
+    // of the string, or a negative one, takes the rest of it; a start outside
+    // the string takes nothing.
     std::string substring;
-    if (nStart >= 0 && nCount >= 0 &&
-        static_cast<int64_t>(nStart) + nCount <= static_cast<int64_t>(sString.size())) {
-        substring = sString.substr(nStart, nCount);
+    if (nStart >= 0 && static_cast<size_t>(nStart) < sString.size()) {
+        substring = sString.substr(nStart, nCount < 0 ? std::string::npos : static_cast<size_t>(nCount));
     }
     return Variable::ofString(std::move(substring));
 }
@@ -1768,8 +1789,8 @@ static Variable VectorNormalize(const std::vector<Variable> &args, const Routine
 
     // Transform
 
-    // Execute
-    return Variable::ofVector(glm::normalize(vVector));
+    // Execute: a vector of no length has no direction and stays as it is.
+    return Variable::ofVector(glm::length(vVector) > 0.0f ? glm::normalize(vVector) : vVector);
 }
 
 static Variable GetItemStackSize(const std::vector<Variable> &args, const RoutineContext &ctx) {
