@@ -37,6 +37,7 @@
 #include "reone/gui/control/listbox.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/di/services.h"
+#include "reone/resource/exception/notfound.h"
 #include "reone/resource/provider/2das.h"
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/provider/fonts.h"
@@ -48,9 +49,11 @@ namespace reone {
 
 namespace game {
 
-// The text sits inside the screen, this far from every edge. Its size follows
-// the screen height, as authored for a 480-pixel-high screen.
+// The text is made this far from every edge of the screen, and placed in a
+// list this far from every edge. Its size follows the screen height, as
+// authored for a 480-pixel-high screen.
 static constexpr int kTextInset = 44;
+static constexpr int kListInset = 40;
 static constexpr float kAuthoredScreenHeight = 480.0f;
 // Each row but the last fades in over a second, holds for two, fades out over
 // a second and leaves a second of nothing before the next.
@@ -60,9 +63,10 @@ static constexpr float kHiddenSeconds = 2.0f;
 // The whole height of the last row's text scrolls past in this many seconds.
 static constexpr float kScrollSeconds = 305.0f;
 
-CreditsGUI::CreditsGUI(Game &game, ServicesView &services, bool transparentBackground, std::string music) :
+CreditsGUI::CreditsGUI(Game &game, ServicesView &services, bool transparentBackground, std::string music, bool backdrop) :
     GameGUI(game, services),
     _transparentBackground(transparentBackground),
+    _backdrop(backdrop),
     _musicResRef(std::move(music)) {
     _resRef = guiResRef("credits");
 }
@@ -76,15 +80,44 @@ CreditsGUI::~CreditsGUI() {
 }
 
 void CreditsGUI::onGUILoaded() {
+    if (_backdrop) {
+        loadBackground(BackgroundType::Menu);
+    }
     // The text takes the colour of the credits list's rows.
-    _textColor = findControl<gui::ListBox>("LB_CREDITS")->protoItem().text().color;
-    _font = _services.resource.fonts.get("fnt_credits");
+    auto list = findControl<gui::ListBox>("LB_CREDITS");
+    _textColor = list->protoItem().text().color;
+    const auto &options = _game.options().graphics;
+    list->setExtent({kListInset, kListInset, options.width - 2 * kListInset, options.height - 2 * kListInset});
+    const auto rows = list->getRowsArea();
+    // The text is drawn in the list's place, so the GUI draws only the
+    // backdrop.
+    list->setVisible(false);
+    _font = gui::Control::findFont(_services.resource.fonts, "fnt_credits", _gui->smallFonts());
+    if (!_font) {
+        throw resource::ResourceNotFoundException("Credits font not found: fnt_credits");
+    }
     auto table = getRequiredTwoDA(_services.resource.twoDas, "credits");
     for (int row = 0; row < table->getRowCount(); ++row) {
         _strRefs.push_back(table->getInt(row, "name"));
     }
-    // The music plays as a sound effect, at the area-wide ambient priority
-    // group's volume.
+    // A row placed in the list stands the padding in from the room's left
+    // and top, as wide as the room less the padding on both sides. It fills
+    // the room's height less the padding on both sides when its own height
+    // and the padding fit in the room, else it keeps its own height.
+    const int padding {static_cast<int>(static_cast<float>(list->padding()) * list->layoutScale())};
+    const int madeHeight {options.height - 2 * kTextInset};
+    const int placedHeight {madeHeight + padding <= rows.height ? rows.height - 2 * padding : madeHeight};
+    _textRegion = {rows.left + padding, rows.top + padding, rows.width - 2 * padding, placedHeight};
+    // The scrolling row's blank lines fill the height the text has before
+    // that row is placed: placed by an earlier row, or as made.
+    _blankLinesHeight = _strRefs.size() > 1 ? placedHeight : madeHeight;
+    // An empty credits table has nothing to show.
+    if (_strRefs.empty()) {
+        _finished = true;
+        return;
+    }
+    // The music plays as a sound effect, in the area-wide ambient priority
+    // group.
     if (!_musicResRef.empty()) {
         _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(_musicResRef), audio::AudioType::Sound, kAreaWideAmbientSoundGroup);
     }
@@ -92,29 +125,31 @@ void CreditsGUI::onGUILoaded() {
 }
 
 // The last row scrolls; every other row is shown on its own. The scrolling
-// text starts and ends with a screenful of blank lines, so it comes in from
+// text starts and ends with a textful of blank lines, so it comes in from
 // below and leaves at the top.
 void CreditsGUI::showNextText() {
-    const auto region = textRegion();
     auto text = _services.resource.strings.getText(_strRefs[_nextRow]);
     if (_nextRow >= static_cast<int>(_strRefs.size()) - 1) {
         _fading = false;
         _alpha = 1.0f;
-        const std::string padding(static_cast<size_t>(static_cast<int>(static_cast<float>(region[3]) / lineUnit()) + 1), '\n');
-        _lines = breakText(padding + text + padding, *_font, region[2], textScale());
+        const std::string padding(static_cast<size_t>(static_cast<int>(static_cast<float>(_blankLinesHeight) / lineUnit()) + 1), '\n');
+        _lines = breakText(padding + text + padding, *_font, _textRegion[2], textScale());
         const int height = textBlockHeight();
-        _scrollEnd = std::max(0, height - region[3]);
+        _scrollEnd = std::max(0, height - _textRegion[3]);
         _scrollStep = kScrollSeconds / static_cast<float>(height);
     } else {
-        _lines = breakText(text, *_font, region[2], textScale());
+        _lines = breakText(text, *_font, _textRegion[2], textScale());
     }
     ++_nextRow;
 }
 
 bool CreditsGUI::handle(const input::Event &event) {
+    // The key that started the credits may still be held, so its repeats do
+    // not end them.
     if ((event.type == input::EventType::MouseButtonDown && event.button.button == input::MouseButton::Left) ||
-        (event.type == input::EventType::KeyDown &&
-         (event.key.code == input::KeyCode::Return || event.key.code == input::KeyCode::Escape))) {
+        (event.type == input::EventType::KeyDown && !event.key.repeat &&
+         (event.key.code == input::KeyCode::Return || event.key.code == input::KeyCode::KeypadEnter ||
+          event.key.code == input::KeyCode::Escape))) {
         _finished = true;
     }
     return true;
@@ -134,7 +169,8 @@ void CreditsGUI::update(float dt) {
 void CreditsGUI::updateFading(float dt) {
     _fadeTime += dt;
     if (_fadeTime < kFadeSeconds) {
-        _alpha = _fadingIn ? _fadeTime : kFadeSeconds - _fadeTime;
+        const float faded {_fadeTime / kFadeSeconds};
+        _alpha = _fadingIn ? faded : 1.0f - faded;
     } else if (_fadingIn) {
         _alpha = 1.0f;
         if (_fadeTime >= kShownSeconds) {
@@ -168,8 +204,8 @@ void CreditsGUI::updateScrolling(float dt) {
 void CreditsGUI::render() {
     auto &graphics = _services.graphics;
     const auto &options = _game.options().graphics;
-    graphics.context.withBlendMode(BlendMode::Normal, [&]() {
-        if (!_transparentBackground) {
+    if (!_transparentBackground) {
+        graphics.context.withBlendMode(BlendMode::Normal, [&]() {
             graphics.uniforms.setLocals([&](auto &locals) {
                 locals.reset();
                 locals.model = glm::scale(glm::mat4(1.0f), glm::vec3(options.width, options.height, 1.0f));
@@ -177,8 +213,14 @@ void CreditsGUI::render() {
             });
             graphics.context.useProgram(graphics.shaderRegistry.get(ShaderProgramId::mvpColor));
             graphics.meshRegistry.get(MeshName::quad).draw(graphics.statistic);
-        }
-        const auto region = textRegion();
+        });
+    }
+    // The backdrop covers the screen, black or not.
+    if (_backdrop) {
+        GameGUI::render();
+    }
+    graphics.context.withBlendMode(BlendMode::Normal, [&]() {
+        const auto &region = _textRegion;
         // Shown rows sit in the middle of the text area; the scrolling text
         // hangs from its top. Each line is a line advance below the one
         // before, unrounded.
@@ -210,11 +252,6 @@ int CreditsGUI::textBlockHeight() const {
 
 float CreditsGUI::lineUnit() const {
     return _font->lineAdvance(textScale());
-}
-
-glm::ivec4 CreditsGUI::textRegion() const {
-    const auto &options = _game.options().graphics;
-    return glm::ivec4(kTextInset, kTextInset, options.width - 2 * kTextInset, options.height - 2 * kTextInset);
 }
 
 } // namespace game

@@ -17,13 +17,14 @@
 
 #pragma once
 
+#include <optional>
+
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
 #include "reone/gui/control/listbox.h"
 #include "reone/gui/control/slider.h"
 #include "reone/resource/types.h"
 #include "reone/scene/graph.h"
-#include "reone/scene/node/model.h"
 
 #include "../gui.h"
 #include "../types.h"
@@ -33,12 +34,6 @@ namespace reone {
 namespace audio {
 
 class AudioSource;
-
-}
-
-namespace gui {
-
-class SceneInitializer;
 
 }
 
@@ -57,10 +52,20 @@ public:
     bool handle(const input::Event &event) override;
     void update(float dt) override;
     void render() override;
+    /** The button holding the keyboard is hilighted; the hover waits for the pointer. */
+    void hoverOnOpening(glm::ivec2 pointer) override;
 
     void onModuleSelected(const std::string &name);
-    // Rebuild K2 from the durable options snapshot on every menu entry.
-    // Also callable after a host updates the persisted presentation state.
+    /**
+     * Entering the menu: its buttons wait for it to be drawn again, the 3D
+     * view is rebuilt and the room left for saved games is checked.
+     */
+    void open();
+    /**
+     * Rebuild the 3D view from the durable options snapshot on every menu
+     * entry. Also callable after a host updates the persisted presentation
+     * state.
+     */
     void refreshScene();
 
     const std::string &musicResRef() const { return _musicResRef; }
@@ -120,6 +125,9 @@ private:
 
     Controls _controls;
 
+    /** The degrees the 3D view sees from top to bottom (see placeView). */
+    float _viewAngle {gui::kGUIViewAngle};
+
     std::string _musicResRef;
     std::shared_ptr<Creature> _leader;
 
@@ -134,6 +142,8 @@ private:
     std::vector<Song> _songs;
     /** The row of the song chosen in the list, or none. */
     int _chosenSong {-1};
+    /** The row of the song playing, or of the last one that played. */
+    int _playingSong {-1};
     std::shared_ptr<audio::AudioSource> _song;
     bool _playing {false};
     bool _looping {false};
@@ -145,10 +155,15 @@ private:
     /** The music volume of the options, which the player's own volume gives way to on closing. */
     int _optionsMusicVolume {0};
 
-protected:
-    void preload(gui::IGUI &gui) override;
+    /** Whether the menu has been drawn since it was entered. */
+    bool _drawn {false};
+    /** Seconds counted since the menu was first drawn, up to the click delay; none before. */
+    std::optional<float> _sinceDrawn;
+    /** Where the pointer rested as the menu came up, until it moves from there. */
+    std::optional<glm::ivec2> _restingPointer;
+    /** The room for saved games is still to be checked, or a lack of it to be answered, since the menu was entered. */
+    bool _saveSpaceCheckDue {false};
 
-private:
     void onGUILoaded() override;
 
     void bindControls() {
@@ -187,17 +202,30 @@ private:
 
     void configureButtons();
     /**
-     * The settings of the 3D view's scene: the GUI view angle between the
+     * Lays the 3D view over the whole screen, whatever its shape: over the
+     * layout it shows what the GUI view angle does, and past the layout's
+     * edges more of the same scene.
+     */
+    void placeView();
+    /**
+     * The settings of the 3D view's scene: the view's angle between the
      * GUI clip planes, in the GUI room when the room loads, its particles
      * already running as it opens.
      */
     gui::SceneInitializer newViewInitializer(scene::ISceneGraph &sceneGraph) const;
-    void setup3DView();
     void setButtonColors(gui::Control &control);
+    /** The developer's module list takes the menu's place, holding the keyboard on its first row. */
     void startModuleSelection();
+    /** The module list gives way to the menu again, with New Game holding the keyboard. */
+    void closeModuleSelection();
+    /** Shows the menu's buttons, logo and view, or the developer's module list in their place. */
+    void showMenu(bool shown);
     void loadModuleNames();
 
-    std::shared_ptr<scene::ModelSceneNode> getKotorModel(scene::ISceneGraph &sceneGraph);
+    /** The buttons answer only once the menu has been drawn and the click delay has passed since. */
+    bool acceptsClicks() const;
+    /** Short of room for saved games, the menu says so and quits the game. */
+    void checkSaveSpace();
 };
 
 } // namespace game

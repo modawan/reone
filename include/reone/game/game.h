@@ -654,6 +654,8 @@ public:
     void showDatapad(Item &datapad);
     /** Close an open in-game popup as its key would. */
     void closeMessagePopup();
+    /** Whether a message box is up, which takes the input before any screen. */
+    bool isMessageBoxUp() const { return topShownPopup() != nullptr; }
     /**
      * Pause play for a situation the player enabled in the autopause options.
      * In the window after a door is opened, unlocked or bashed, the pause for
@@ -1129,10 +1131,10 @@ public:
 
     /**
      * Asks whether to quit, as closing the window does. OK quits to the
-     * desktop. Play pauses while the question is up, unless a conversation
-     * is under way, and stays paused on Cancel. An animated cutscene ignores
-     * the request, and over a movie or the credits the question waits until
-     * they end.
+     * desktop. Play, when there is any, pauses while the question is up,
+     * unless a conversation is under way, and stays paused on Cancel. An
+     * animated cutscene ignores the request, and over a movie or the credits
+     * the question waits until they end.
      */
     void queryExit();
 
@@ -1267,6 +1269,8 @@ public:
                                  std::optional<std::filesystem::path> directory = std::nullopt);
     SaveResult requestQuickSave();
     SaveResult requestAutoSave();
+    /** The folder the autosave is written to. */
+    std::filesystem::path autoSaveDirectory() const;
     const std::optional<SaveResult> &lastSaveResult() const {
         return _lastSaveResult;
     }

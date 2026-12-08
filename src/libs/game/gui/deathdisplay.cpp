@@ -18,7 +18,6 @@
 #include "reone/game/gui/deathdisplay.h"
 
 #include "reone/game/game.h"
-#include "reone/resource/strings.h"
 
 namespace reone {
 
@@ -52,7 +51,7 @@ void DeathDisplay::onGUILoaded() {
             dismiss();
             break;
         case Game::LastSaveLaunch::Unavailable:
-            _game.showMessagePopup(_services.resource.strings.getText(kStrRefNoSavedGames));
+            _game.showNoSavedGamesMessage();
             break;
         case Game::LastSaveLaunch::NoSaves:
         case Game::LastSaveLaunch::Failed:

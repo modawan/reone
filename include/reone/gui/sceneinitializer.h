@@ -17,6 +17,15 @@
 
 #pragma once
 
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+
 #include "reone/graphics/options.h"
 
 namespace reone {
