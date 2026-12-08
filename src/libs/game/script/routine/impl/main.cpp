@@ -6551,6 +6551,10 @@ static Variable SetLocalBoolean(const std::vector<Variable> &args, const Routine
     return Variable::ofNull();
 }
 
+static bool isLocalNumberIndex(int index) {
+    return index >= 0 && index < Object::kMaxLocalNumbers;
+}
+
 static Variable GetLocalNumber(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto oObject = getObject(args, 0, ctx);
@@ -6559,7 +6563,7 @@ static Variable GetLocalNumber(const std::vector<Variable> &args, const RoutineC
     // Transform
 
     // Execute
-    return Variable::ofInt(oObject->getLocalNumber(nIndex));
+    return Variable::ofInt(isLocalNumberIndex(nIndex) ? oObject->getLocalNumber(nIndex) : 0);
 }
 
 static Variable SetLocalNumber(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -6570,8 +6574,10 @@ static Variable SetLocalNumber(const std::vector<Variable> &args, const RoutineC
 
     // Transform
 
-    // Execute
-    oObject->setLocalNumber(nIndex, nValue);
+    // Execute: an index past the object's local numbers is ignored.
+    if (isLocalNumberIndex(nIndex)) {
+        oObject->setLocalNumber(nIndex, nValue);
+    }
     return Variable::ofNull();
 }
 

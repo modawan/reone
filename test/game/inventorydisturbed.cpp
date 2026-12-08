@@ -41,9 +41,9 @@ using namespace testing;
 namespace {
 
 // Locals the probe script writes what it saw to, on OBJECT_SELF.
-constexpr int kLocalDisturber = 40;
-constexpr int kLocalItem = 41;
-constexpr int kLocalType = 42;
+constexpr int kLocalDisturber = 5;
+constexpr int kLocalItem = 6;
+constexpr int kLocalType = 7;
 
 // Probe runs, keyed by resref. Static so the stub registered on the shared
 // scripts mock stays valid past the test that installed it.
