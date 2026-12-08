@@ -1406,6 +1406,9 @@ enum class InGameMenuTab {
     Options
 };
 
+/** No input event: a tooltip that names no key. */
+constexpr int kNoInputEvent = 0;
+
 /**
  * The keymap.2da input events the game names. A single-key event takes its
  * keys from the row "action<event>", a two-key one from the rows
@@ -1479,6 +1482,35 @@ struct InputEvents {
     static constexpr int cameraRotate = 284;
     static constexpr int lastTwoKey = 286;
 };
+
+/** A control's tooltip: its tag, its string and the input event whose key it names. */
+struct ControlTooltip {
+    const char *tag;
+    int strRef;
+    int inputEvent;
+};
+
+/** The tooltips of the buttons that open the in-game menu's pages, on the menu and on the HUD. */
+constexpr std::array<ControlTooltip, 8> kPageButtonTooltipsK1 {{
+    {"BTN_EQU", 48219, InputEvents::equipmentPage},
+    {"BTN_INV", 48220, InputEvents::inventoryPage},
+    {"BTN_CHAR", 48225, InputEvents::characterPage},
+    {"BTN_MAP", 48221, InputEvents::mapPage},
+    {"BTN_ABI", 48224, InputEvents::abilitiesPage},
+    {"BTN_JOU", 48218, InputEvents::journalPage},
+    {"BTN_OPT", 48222, InputEvents::optionsPage},
+    {"BTN_MSG", 48223, InputEvents::messagesPage},
+}};
+constexpr std::array<ControlTooltip, 8> kPageButtonTooltipsTSL {{
+    {"BTN_EQU", 31387, InputEvents::equipmentPage},
+    {"BTN_INV", 48621, InputEvents::inventoryPage},
+    {"BTN_CHAR", 48782, InputEvents::characterPage},
+    {"BTN_MAP", 32181, InputEvents::mapPage},
+    {"BTN_ABI", 48623, InputEvents::abilitiesPage},
+    {"BTN_JOU", 48627, InputEvents::journalPage},
+    {"BTN_OPT", 1584, InputEvents::optionsPage},
+    {"BTN_MSG", 48625, InputEvents::messagesPage},
+}};
 
 enum class SaveLoadMode {
     Save,

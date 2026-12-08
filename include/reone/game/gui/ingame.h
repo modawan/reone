@@ -136,7 +136,8 @@ private:
     void loadJournal();
     void loadMap();
     void loadOptions();
-
+    /** Gives the page buttons, and KotOR's character change buttons, their tooltips. */
+    void loadTooltips();
 };
 
 /**
