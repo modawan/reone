@@ -92,7 +92,6 @@ void Equipment::onGUILoaded() {
 
     turnK1PartyArrowRight();
     if (isTSL()) {
-        fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
         // The roster buttons show the next or previous companion, the slot
         // last entered entered again.
         _controls.BTN_NEXTNPC->setOnClick([this]() {

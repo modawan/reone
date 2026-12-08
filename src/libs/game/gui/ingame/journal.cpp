@@ -64,7 +64,6 @@ void JournalMenu::onGUILoaded() {
     }
 
     if (_game.isTSL()) {
-        fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
         _controls.BTN_MESSAGES->setOnClick([this]() {
             _game.openInGameMenu(InGameMenuTab::Messages);
         });

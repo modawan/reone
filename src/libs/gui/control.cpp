@@ -963,11 +963,6 @@ void Control::setExtentHeight(int height) {
     updateTransform();
 }
 
-void Control::setExtentTop(int top) {
-    _extent.top = top;
-    updateTransform();
-}
-
 void Control::setBorder(Border border) {
     _border = std::make_shared<Border>(std::move(border));
     _authoredBorderDimension = _border->dimension;

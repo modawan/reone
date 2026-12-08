@@ -97,8 +97,6 @@ private:
 
     struct MovieControls {
         std::shared_ptr<gui::Button> BTN_BACK;
-        std::shared_ptr<gui::Label> LBL_BAR1;
-        std::shared_ptr<gui::Label> LBL_BAR2;
         std::shared_ptr<gui::Label> LBL_UNLOCKED_VALUE;
         std::shared_ptr<gui::ListBox> LB_MOVIES;
     };
@@ -109,8 +107,6 @@ private:
         std::shared_ptr<gui::Button> BTN_NEXT;
         std::shared_ptr<gui::Button> BTN_PLAY;
         std::shared_ptr<gui::Button> BTN_STOP;
-        std::shared_ptr<gui::Label> LBL_BAR1;
-        std::shared_ptr<gui::Label> LBL_BAR2;
         std::shared_ptr<gui::Label> LBL_TRACKNAME;
         std::shared_ptr<gui::Label> LBL_TRACKNUM;
         std::shared_ptr<gui::ListBox> LB_MUSIC;

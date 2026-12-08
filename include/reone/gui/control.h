@@ -279,8 +279,6 @@ public:
     /** The ID of the control the arrow key of \p direction moves the keyboard to from this one. */
     int moveTo(MoveDirection direction) const { return _moveTo[static_cast<size_t>(direction)]; }
     int padding() const { return _padding; }
-    /** The GUI the control belongs to. */
-    IGUI &gui() const { return _gui; }
     Border &border() const { return *_border; }
     const Extent &authoredExtent() const { return _authoredExtent; }
     void setAuthoredExtent(Extent extent) { _authoredExtent = std::move(extent); }
@@ -408,7 +406,6 @@ public:
     void restoreLayoutMoves() { _moveTo = _layoutMoveTo; }
     virtual void setExtent(Extent extent);
     virtual void setExtentHeight(int height);
-    void setExtentTop(int top);
     virtual void setSelected(bool selected);
     void setSelectable(bool selectable);
     /** Sets whether pointing at the control selects it. */

@@ -78,7 +78,6 @@ void MapMenu::onGUILoaded() {
         // out of sight and out of the keyboard's way.
         _controls.BTN_RETURN->setVisible(false);
         _controls.BTN_RETURN->setDisabled(true);
-        fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
     }
 
     if (!_game.isTSL()) {

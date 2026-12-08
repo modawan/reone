@@ -119,9 +119,6 @@ void InventoryMenu::onGUILoaded() {
         _filter = _backing->filter();
     }
     configureFilterControls();
-    if (isTSL()) {
-        fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
-    }
     _controls.LB_DESCRIPTION->setProtoMatchContent(true);
 
     if (!isTSL()) {

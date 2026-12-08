@@ -59,8 +59,6 @@ private:
         std::shared_ptr<gui::Button> BTN_GAMEPLAY;
         std::shared_ptr<gui::Button> BTN_GRAPHICS;
         std::shared_ptr<gui::Button> BTN_SOUND;
-        std::shared_ptr<gui::Label> LBL_BAR1;
-        std::shared_ptr<gui::Label> LBL_BAR2;
         std::shared_ptr<gui::Label> LBL_TITLE;
         std::shared_ptr<gui::ListBox> LB_DESC;
     };
@@ -90,8 +88,6 @@ private:
     struct FeedbackControls {
         std::shared_ptr<gui::Button> BTN_BACK;
         std::shared_ptr<gui::Button> BTN_DEFAULT;
-        std::shared_ptr<gui::Label> LBL_BAR1;
-        std::shared_ptr<gui::Label> LBL_BAR2;
         std::shared_ptr<gui::Label> LBL_TITLE;
         std::shared_ptr<gui::ListBox> LB_DESC;
         std::shared_ptr<gui::ListBox> LB_OPTIONS;
@@ -405,8 +401,6 @@ private:
         _controls.BTN_GAMEPLAY = findControl<gui::Button>("BTN_GAMEPLAY");
         _controls.BTN_GRAPHICS = findControl<gui::Button>("BTN_GRAPHICS");
         _controls.BTN_SOUND = findControl<gui::Button>("BTN_SOUND");
-        _controls.LBL_BAR1 = findControl<gui::Label>("LBL_BAR1");
-        _controls.LBL_BAR2 = findControl<gui::Label>("LBL_BAR2");
         _controls.LBL_TITLE = findControl<gui::Label>("LBL_TITLE");
         _controls.LB_DESC = findControl<gui::ListBox>("LB_DESC");
         if (_inGame) {

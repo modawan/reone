@@ -175,9 +175,6 @@ static constexpr int kK1MainMenuOptionsDrop = 20;
 void OptionsMenu::loadFrontPage() {
     followKeyboard(*_gui, {_inGame ? "BTN_EXIT" : "BTN_BACK"});
     const bool tsl = _game.isTSL();
-    if (tsl) {
-        fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
-    }
 
     // The options, first to last: the in-game menu's load and save before
     // the pages, and its quit after them.
@@ -389,11 +386,6 @@ void OptionsMenu::loadFeedbackPanel() {
     }
 
     const bool tsl = _game.isTSL();
-    if (tsl) {
-        controls.LBL_BAR1 = std::static_pointer_cast<Label>(find("LBL_BAR1"));
-        controls.LBL_BAR2 = std::static_pointer_cast<Label>(find("LBL_BAR2"));
-        fillK2SectionStrip(controls.LBL_BAR1, controls.LBL_BAR2);
-    }
 
     // Row order and names: TSL has eight rows, KotOR adds small fonts before tooltips.
     _feedbackRows = {

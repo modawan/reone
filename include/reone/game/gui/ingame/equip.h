@@ -121,8 +121,6 @@ private:
         std::shared_ptr<gui::Label> LBL_ATTACKMOD;
         std::shared_ptr<gui::Label> LBL_ATTACK_INFO;
         std::shared_ptr<gui::Label> LBL_BACK1;
-        std::shared_ptr<gui::Label> LBL_BAR1;
-        std::shared_ptr<gui::Label> LBL_BAR2;
         std::shared_ptr<gui::Label> LBL_CANTEQUIP;
         std::shared_ptr<gui::Label> LBL_DAMAGE;
         std::shared_ptr<gui::Label> LBL_DAMTEXT;
@@ -211,8 +209,6 @@ private:
         _controls.LBL_ATTACKMOD = findControl<gui::Label>("LBL_ATTACKMOD");
         _controls.LBL_ATTACK_INFO = findControl<gui::Label>("LBL_ATTACK_INFO");
         _controls.LBL_BACK1 = findControl<gui::Label>("LBL_BACK1");
-        _controls.LBL_BAR1 = findControl<gui::Label>("LBL_BAR1");
-        _controls.LBL_BAR2 = findControl<gui::Label>("LBL_BAR2");
         _controls.LBL_CANTEQUIP = findControl<gui::Label>("LBL_CANTEQUIP");
         _controls.LBL_DAMAGE = findControl<gui::Label>("LBL_DAMAGE");
         _controls.LBL_DAMTEXT = findControl<gui::Label>("LBL_DAMTEXT");
