@@ -44,8 +44,9 @@ namespace game {
 static constexpr float kConversationUseRangeExtra = 1.0f;
 static constexpr float kConversationStartDistance = 10.0f;
 static constexpr float kHandOffFadeLength = 0.75f;
-// Followers at least this far (squared metres) from the handing-off companion
-// are brought to their formation spots, placed within this radius.
+// Followers at least this far (squared metres) from the leader are brought to
+// their formation spots as a conversation is handed to the player character,
+// placed within this radius.
 static constexpr float kHandOffGatherDistance2 = 900.0f;
 static constexpr float kHandOffPlacementRadius = 10.0f;
 
@@ -108,27 +109,31 @@ bool StartConversationAction::approach(Creature &speaker, float dt) {
     return isWithinStartDistance(speaker, *_objectToConverse);
 }
 
-// A companion that reaches someone with a conversation of their own hands
-// the conversation to the player character, unless the target is the
-// player character or asks for party interaction.
+// A party member other than the player character that reaches someone with a
+// conversation of their own hands the conversation to the player character, if
+// it is in the party, unless the target is the player character or asks for
+// party interaction. The leader may be either of them or neither.
 bool StartConversationAction::handsOffToPlayer(const std::shared_ptr<Object> &actor) const {
-    auto &party = _game.party();
-    auto player = party.player();
-    auto *creature = dyn_cast<Creature>(actor.get());
+    auto &party {_game.party()};
+    const auto player {party.player()};
+    auto *creature {dyn_cast<Creature>(actor.get())};
     return !_transferredFrom && creature && player && actor != player && party.isMember(*creature) &&
-           _objectToConverse && _objectToConverse != player && !isPartyInteract(*_objectToConverse) &&
-           !_objectToConverse->conversation().empty() && party.isMember(*player);
+           party.isMember(*player) && _objectToConverse && !isPartyInteract(*_objectToConverse) &&
+           !_objectToConverse->conversation().empty() && _objectToConverse != player;
 }
 
-// The party stops, followers far from the companion are brought to their
+// The party stops, followers far from the leader are brought to their
 // formation spots, the screen fades out with the player's input shut off, and
-// the player character takes the conversation over, revived if it is down.
-void StartConversationAction::handOffToPlayer(std::shared_ptr<Action> self, Object &actor) {
-    auto &party = _game.party();
-    auto player = party.player();
+// the player character, revived if it is down, is given the conversation, to
+// take it over in the leader's place.
+void StartConversationAction::handOffToPlayer() {
+    auto &party {_game.party()};
+    const auto player {party.player()};
+    const auto leader {party.getLeader()};
     auto handOff = _game.newAction<StartConversationAction>(_objectToConverse, _dialogResRef, _privateConversation,
                                                             _conversationType, _ignoreStartRange, _namesToIgnore, _useLeader, _barkX, _barkY, _dontClearAllActions);
-    handOff->_transferredFrom = std::dynamic_pointer_cast<Creature>(_game.getObjectById(actor.id()));
+    handOff->_transferredFrom = leader;
+    handOff->_holdsPlayerInput = true;
     handOff->_admitted = true;
     handOff->_fadeDialog = std::move(_fadeDialog);
     // Each member's actions are cleared, forced, and so are its orders as the
@@ -139,7 +144,7 @@ void StartConversationAction::handOffToPlayer(std::shared_ptr<Action> self, Obje
             _game.combat().clearAllOrders(*member);
         }
     }
-    const glm::vec3 leaderPosition {party.getLeader()->position()};
+    const glm::vec3 leaderPosition {leader->position()};
     auto &area = *_game.module()->area();
     for (int slot = 1; slot < kPartyFollowSlots && slot < party.getSize(); ++slot) {
         auto member = party.getMember(slot);
@@ -157,43 +162,56 @@ void StartConversationAction::handOffToPlayer(std::shared_ptr<Action> self, Obje
     _game.globalFade().request(GlobalFade::Direction::Out, 0.0f, kHandOffFadeLength);
     _game.setPlayerInputBlocked(true);
     _game.globalFade().holdForDialog();
-    if (player->currentHitPoints() <= 0) {
+    // A player character down for the moment is revived.
+    if (player->isTemporarilyDead()) {
         player->applyEffect(_game.newEffect<ResurrectionEffect>(0), DurationType::Instant);
     }
     player->addActionOnTop(std::move(handOff));
     complete();
+    // Clearing this action ended the conversation being under way, which the
+    // player character's takes up at once.
+    _game.setDialogUnderWay(true);
 }
 
-// Once the fade is done the player character takes the companion's place
-// facing the target, takes control with no select sound, gets the player's
-// input back, and hands control back after the conversation.
-bool StartConversationAction::takeOverFromCompanion(Object &actor) {
+// Once the fade is done the player character swaps places with the leader it
+// takes the conversation over from and faces the target; when it leads
+// already it stays where it is and turns to the target. It takes the lead
+// with no select sound and the lead goes back to that leader after the
+// conversation. The player's input comes back, that leader gone too.
+bool StartConversationAction::takeOverFromLeader(Object &actor) {
     if (_game.globalFade().fading()) {
         return false;
     }
-    auto companion = std::move(_transferredFrom);
+    releasePlayerInput();
+    auto leader = std::move(_transferredFrom);
     _transferredFrom.reset();
-    if (!companion || !companion->isRuntimeLive()) {
+    if (!leader || !leader->isRuntimeLive()) {
         return true;
     }
-    const glm::vec3 own = actor.position();
-    actor.setPosition(companion->position());
+    const glm::vec3 own {actor.position()};
+    actor.setPosition(leader->position());
     if (_objectToConverse) {
         actor.face(*_objectToConverse);
     } else {
-        actor.setFacing(companion->getFacing());
+        actor.setFacing(leader->getFacing());
     }
-    companion->setPosition(own);
-    auto &party = _game.party();
-    for (int i = 1; i < party.getSize(); ++i) {
-        if (party.getMember(i).get() == &actor) {
-            party.setPartyLeaderByIndex(i, false);
-            break;
-        }
-    }
-    _game.setPostDialogCharacterSwitch(companion);
-    _game.setPlayerInputBlocked(false);
+    leader->setPosition(own);
+    // Each stands in the room of its new place.
+    auto &area = *_game.module()->area();
+    area.determineObjectRoom(actor);
+    area.determineObjectRoom(*leader);
+    _game.party().changeLeaderToPlayerCharacter();
+    _game.setPostDialogCharacterSwitch(leader);
     return true;
+}
+
+// A conversation handed to the player character gives the player's input
+// back however it ends.
+void StartConversationAction::releasePlayerInput() {
+    if (_holdsPlayerInput) {
+        _game.setPlayerInputBlocked(false);
+        _holdsPlayerInput = false;
+    }
 }
 
 void StartConversationAction::admit() {
@@ -202,7 +220,8 @@ void StartConversationAction::admit() {
     }
     _admitted = true;
     if (!_game.isConversationActive()) {
-        // A new request lets go of one no script answered.
+        // A new request lets go of one no script answered. The lead that one
+        // was to give back comes back as this conversation ends.
         _game.dropConversationRequest();
         _fadeDialog = _game.globalFade().admitDialog();
     }
@@ -218,6 +237,7 @@ bool StartConversationAction::cancel(std::shared_ptr<Action> self, Object &actor
         return true;
     }
     // A dropped or failed request ends the conversation being under way.
+    releasePlayerInput();
     _game.setDialogUnderWay(false);
     _game.globalFade().finishDialog(_fadeDialog);
     _fadeDialog.reset();
@@ -256,6 +276,7 @@ void StartConversationAction::execute(std::shared_ptr<Action> self, Object &acto
         return;
     }
     if (!_game.globalFade().isCurrentDialog(_fadeDialog)) {
+        releasePlayerInput();
         complete();
         return;
     }
@@ -266,6 +287,7 @@ void StartConversationAction::execute(std::shared_ptr<Action> self, Object &acto
         debug("Discarding StartConversation, a conversation is already active",
               LogChannel::GameConversation);
         // The running conversation stays under way.
+        releasePlayerInput();
         _game.globalFade().finishDialog(_fadeDialog);
         _fadeDialog.reset();
         complete();
@@ -283,7 +305,7 @@ void StartConversationAction::execute(std::shared_ptr<Action> self, Object &acto
     // action if its target is missing or destroyed instead of starting a
     // partnerless dialogue.
     if (_transferredFrom) {
-        if (!takeOverFromCompanion(actor)) {
+        if (!takeOverFromLeader(actor)) {
             return;
         }
     } else if (auto creatureActor = dyn_cast<Creature>(actorPtr)) {
@@ -303,15 +325,24 @@ void StartConversationAction::execute(std::shared_ptr<Action> self, Object &acto
             return;
         }
         if (handsOffToPlayer(actorPtr)) {
-            // The hand-off is refused, silently, while the player character is in direct combat.
-            auto player = _game.party().player();
+            // The hand-off is refused, silently, while the player character is
+            // in direct combat.
+            const auto player {_game.party().player()};
             if (player->isInCombat() && player->combatActivationType() == CombatActivation::Direct) {
                 cancel(self, actor);
                 complete();
                 return;
             }
-            handOffToPlayer(self, actor);
+            handOffToPlayer();
             return;
+        }
+        // A party member that speaks to the player character in the party
+        // puts it in the lead, whose drive then starts at rest.
+        auto &party {_game.party()};
+        const auto player {party.player()};
+        if (player && party.isMember(*creatureActor) && actorPtr != player && _objectToConverse == player &&
+            party.isMember(*player)) {
+            party.changeLeaderToPlayerCharacter();
         }
     }
 
@@ -335,8 +366,8 @@ static constexpr size_t kMaxDialogNameLength = 16;
 
 // The command's parameters: the one talked to, the dialog, whether it is
 // private, whether the speaker has still to look for its partner within use
-// range, whether it starts wherever the speaker stands, and the companion
-// that handed it to the player character.
+// range, whether it starts wherever the speaker stands, and the leader whose
+// place the player character takes as the conversation is handed to it.
 std::optional<SavedActionRecord> StartConversationAction::saveFacingState() const {
     bool ignoredNamesAreEmpty = std::all_of(
         _namesToIgnore.begin(), _namesToIgnore.end(),

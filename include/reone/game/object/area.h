@@ -668,9 +668,8 @@ public:
     int transitionPendingId() const { return _transitionPendingCurrentId; }
     /**
      * Sets the area's transition pending under \p id, or clears it. Setting it
-     * lets go of the movement keys held and blocks the player's input;
-     * clearing it gives the input back, as does the end of a load. A game
-     * restored with the transition pending does not block the input.
+     * lets go of the movement keys held. The player's input is held while it
+     * is pending, in a game restored so as well.
      */
     void setTransitionPending(bool pending, int id);
     /**

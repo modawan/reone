@@ -517,10 +517,6 @@ void Module::getEntryPoint(const std::string &waypoint, glm::vec3 &position, flo
 }
 
 bool Module::handle(const input::Event &event) {
-    // The player's controls are held while the area's transition is pending.
-    if (_area->transitionPending()) {
-        return false;
-    }
     if (_player && _player->handle(event))
         return true;
     if (_area->handle(event))

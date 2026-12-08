@@ -610,7 +610,8 @@ void Conversation::finish(bool runsEndScript, bool aborted) {
     if (_game.currentScreen() == Game::Screen::Conversation) {
         _game.openInGame();
     }
-    // A conversation a companion handed on returns control to it.
+    // A conversation handed to the player character returns control to the
+    // leader whose place it took.
     _game.finishPostDialogCharacterSwitch();
 
     // Run EndConversation script, or EndConverAbort for a conversation cut

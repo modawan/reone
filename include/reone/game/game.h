@@ -421,11 +421,17 @@ public:
      */
     void giveBackInputClass(InputClass inputClass);
     /**
-     * While blocked, the player's presses, pointer motion and wheel are
-     * ignored, except by a movie playing; releases still arrive, so nothing
-     * stays held.
+     * While blocked, by a conversation handed to the player character, the
+     * player's presses, pointer motion and wheel are ignored, except by a
+     * movie playing; releases still arrive, so nothing stays held. A pending
+     * area transition holds them the same way on its own.
      */
     void setPlayerInputBlocked(bool blocked) { _playerInputBlocked = blocked; }
+    /**
+     * The player's input is blocked, or held by a pending area transition: keys
+     * already held neither steer nor turn the camera meanwhile.
+     */
+    bool isPlayerInputHeld() const;
     /**
      * Whether the left button is held: every left press sets it and every
      * left release clears it, whatever screen takes them; a quick load, and
@@ -843,12 +849,12 @@ public:
     int inventoryMenuCharacter() const;
     /** The SUBSCREEN_ID_* of the open in-game menu tab; 0 when the menu is closed. */
     int subScreenId() const;
-    /** Control returns to this party member when the conversation it handed on ends. */
+    /** Control returns to this party member, who led as the conversation was handed on, when it ends. */
     void setPostDialogCharacterSwitch(const std::shared_ptr<Creature> &creature);
     void cancelPostDialogCharacterSwitch() { _postDialogCharacterSwitch.reset(); }
     /**
-     * When a member was stored, pass the lead on one member at a time, at most
-     * once round the party, until that member leads.
+     * When a member was stored, give it the lead back in one change, if it is
+     * still in the party. With the party selection open the lead stays.
      */
     void finishPostDialogCharacterSwitch();
     /**
