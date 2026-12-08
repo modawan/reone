@@ -31,8 +31,8 @@ enum class LogSeverity {
     Info,
     Warn,
     Error,
-    // A minimum severity that nothing reaches, so nothing is written.
-    None
+    // A level above every line's severity, so nothing is written.
+    Off
 };
 
 // Declared in the order of the name table in lognames.cpp, since a spec is

@@ -60,7 +60,7 @@ TEST(Logger, should_drop_warnings_on_a_channel_set_above_the_default) {
 }
 
 TEST(Logger, should_drop_errors_on_a_channel_set_to_off) {
-    auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Resources, LogSeverity::None}};
+    auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Resources, LogSeverity::Off}};
 
     EXPECT_FALSE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Resources, LogSeverity::Error));
 }

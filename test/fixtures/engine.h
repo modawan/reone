@@ -36,7 +36,7 @@ public:
     void init() {
         static bool loggerInitialized = false;
         if (!loggerInitialized) {
-            Logger::instance.init(LogSpec {LogSeverity::None}, std::nullopt);
+            Logger::instance.init(LogSpec {LogSeverity::Off}, std::nullopt);
             loggerInitialized = true;
         }
 

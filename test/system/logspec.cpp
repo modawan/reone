@@ -103,8 +103,8 @@ TEST(LogSpec, should_let_a_later_entry_win) {
 TEST(LogSpec, should_read_off) {
     auto parsed = parseLogSpec("off,script=off");
 
-    EXPECT_EQ(LogSeverity::None, parsed.spec.defaultSeverity);
-    EXPECT_EQ((Severities {{LogChannel::Script, LogSeverity::None}}), parsed.spec.channelSeverities);
+    EXPECT_EQ(LogSeverity::Off, parsed.spec.defaultSeverity);
+    EXPECT_EQ((Severities {{LogChannel::Script, LogSeverity::Off}}), parsed.spec.channelSeverities);
 }
 
 TEST(LogSpec, should_skip_a_number_and_name_the_levels) {
@@ -163,7 +163,7 @@ TEST(LogSpec, should_format_the_default_alone) {
 }
 
 TEST(LogSpec, should_format_the_default_and_each_channels_level) {
-    auto spec = LogSpec {LogSeverity::Warn, {{LogChannel::Script, LogSeverity::Trace}, {LogChannel::Resources, LogSeverity::None}}};
+    auto spec = LogSpec {LogSeverity::Warn, {{LogChannel::Script, LogSeverity::Trace}, {LogChannel::Resources, LogSeverity::Off}}};
 
     EXPECT_EQ("warn,resources=off,script=trace", formatLogSpec(spec));
 }
