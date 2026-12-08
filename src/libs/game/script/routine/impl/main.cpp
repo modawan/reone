@@ -5675,7 +5675,8 @@ static Variable GetWeaponRanged(const std::vector<Variable> &args, const Routine
 
 static Variable DoSinglePlayerAutoSave(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    ctx.game.requestAutoSave();
+    // The autosave waits until play can be saved; the AutoSave option has no say.
+    ctx.game.requestScriptAutoSave();
     return Variable::ofNull();
 }
 

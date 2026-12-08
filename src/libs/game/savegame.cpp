@@ -102,6 +102,8 @@ constexpr uint32_t kQuickSaveSlot = 0;
 constexpr uint32_t kAutoSaveSlot = 1;
 // Played time after the last save or load before an autosave is due.
 constexpr double kAutosaveIntervalSeconds = 15.0 * 60.0;
+// A script's autosave is written only with more than 1600 free blocks.
+constexpr uint64_t kSaveWriteSpaceBlocks = 1601;
 constexpr uint64_t kFileTimeEpochOffset = 116444736000000000ULL;
 constexpr uint64_t kFileTimeTicksPerSecond = 10000000ULL;
 constexpr int64_t kSecondsPerMinute = 60;
@@ -182,6 +184,11 @@ namespace {
 
 constexpr char kQuickSaveName[] = "QUICKSAVE";
 constexpr char kAutoSaveName[] = "AUTOSAVE";
+
+// TSL's script autosave saves while one of the first three party members has
+// more than 1 hit point.
+constexpr int kScriptAutoSaveMembers = 3;
+constexpr int kScriptAutoSaveHitPoints = 1;
 
 // The share of the load bar a save fills: all of it, or for a save on entering
 // a module its first tenth, before the load's own steps.
@@ -870,6 +877,36 @@ Game::prepareCurrentModuleWorkingState(const std::string &destination) {
         error("Unable to prepare transition working state: " + std::string(e.what()), LogChannel::Loading);
         return nullptr;
     }
+}
+
+void Game::updateScriptAutoSave() {
+    // One asked for with a module change, or as a module is left or entered,
+    // waits until the party has arrived, the enter scripts have run and any
+    // movie they play is over. It waits for a turret's fight to end too, which
+    // a save does not take up again.
+    if (!_scriptAutoSavePending || _pendingSave || isModuleTransitionScheduled() || _fadeArrival || _turret.isActive() ||
+        saveEligibility() != SaveEligibilityReason::None) {
+        return;
+    }
+    _scriptAutoSavePending = false;
+    if (isTSL()) {
+        bool standing = false;
+        for (int i = 0; i < std::min(_party.getSize(), kScriptAutoSaveMembers) && !standing; ++i) {
+            // A vacant place in the party counts as no one.
+            auto member = _party.getMember(i);
+            standing = member && member->currentHitPoints() > kScriptAutoSaveHitPoints;
+        }
+        if (!standing) {
+            return;
+        }
+    }
+    // The autosave is dropped without room for it, and nothing else
+    // happens; room that cannot be measured counts as none.
+    const uint64_t freeSpace = savedGamesFreeSpace(_path).value_or(0);
+    if (freeSpace / kSaveSpaceBlockSize < kSaveWriteSpaceBlocks) {
+        return;
+    }
+    requestAutoSave();
 }
 
 void Game::advancePlayedTime(float dt) {
