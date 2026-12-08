@@ -48,6 +48,8 @@ public:
         std::optional<glm::vec3> frameColor;
         /** The opacity of the row's frames while the row is not selected. */
         std::optional<float> frameAlpha;
+        /** The opacity of the row's icon frame while the row is not selected, in place of its frames'. */
+        std::optional<float> iconFrameAlpha;
         /** The row's border colour, and its icon frame's, in place of the prototype's. */
         std::optional<glm::vec3> borderColor;
         /**
@@ -59,7 +61,6 @@ public:
         std::optional<glm::vec3> iconTextColor;
         /** A row drawn through a toggle-button prototype shows this state. */
         std::optional<bool> on;
-        bool invalid {false};
         /** A line of a block of text, which the pointer does not enter. */
         bool textLine {false};
 
@@ -95,6 +96,10 @@ public:
         item.borderColor = border;
         item.textColor = text;
     }
+    /** The row at \p index draws its frames in \p color; none gives them the prototype's colours back. */
+    void setItemFrameColor(int index, std::optional<glm::vec3> color) {
+        _items.at(static_cast<size_t>(index)).frameColor = color;
+    }
     /**
      * A row's text, border and hilight take the prototype's colours again, and
      * its frames the prototype's opacity; its frame and icon text colours stay.
@@ -105,6 +110,7 @@ public:
         item.borderColor.reset();
         item.hilightColor.reset();
         item.frameAlpha.reset();
+        item.iconFrameAlpha.reset();
     }
     /**
      * Adds \p text as rows, one for each line, that the list draws as one
@@ -381,7 +387,6 @@ public:
     void restoreItemOffset(int offset);
 
     Control &protoItem() const { return *_protoItem; }
-    Control *protoItemOrNull() const { return _protoItem.get(); }
     /**
      * Takes \p list's prototype as this list's too. Each of the two places it
      * in its own room as it draws.

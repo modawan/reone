@@ -197,26 +197,36 @@ public:
     void endEquipment() override { ++ends; }
     void nextCharacter() override { ++nextRequests; }
     void previousCharacter() override { ++previousRequests; }
-    bool browsingRoster() const override { return equipment.canBrowseCharacters; }
     std::shared_ptr<Creature> browsedCharacter() const override { return nullptr; }
     int browsedRosterIndex() const override { return -1; }
     bool changeCharacter(int) override { return false; }
-    bool stepCharacter(int) override { return false; }
+    bool changeToMember(int) override { return false; }
+    void showPortraitCharacter(int) override {}
+    void pagePortraits(bool) override {}
     int begins {0}, ends {0}, nextRequests {0}, previousRequests {0};
+    void openInventory() override {}
     InventoryView readInventory(InventoryFilter) override { return inventory; }
     std::optional<int> useItem(uint64_t) override { return std::nullopt; }
-    void noteItemViewed(uint64_t) override {}
-    void markViewedItemsSeen() override {}
+    void enterItem(uint64_t) override {}
+    bool leaveItem(uint64_t) override { return false; }
+    void closeInventory() override {}
     InventoryFilter filter() const override { return shownFilter; }
     void setFilter(InventoryFilter filter) override { shownFilter = filter; }
+    bool itemUseHeldBack() const override { return inventory.itemUseHeldBack; }
     InventoryFilter shownFilter {InventoryFilter::All};
     EquipmentView readEquipmentOverview() override { return equipment; }
     EquipmentView readEquipment(int) override { return equipment; }
+    EquipmentView readEquipmentStats() override { return equipment; }
+    EquipmentView previewEquipment(uint64_t) override { return equipment; }
     void equip(uint64_t revision, uint64_t handle, int slot) override {
         requests.push_back({revision, handle, slot});
     }
     std::optional<EquipmentRequestResult> equipmentResult() const override { return result; }
+    bool viewChanged() const override { return changed; }
+    bool changed {false};
+    bool conditionChanged() const override { return false; }
     void switchWeapons() override { ++switchRequests; }
+    bool weaponSwapCoolingDown() const override { return false; }
     int switchRequests {0};
     std::string interfaceText(int) const override { return std::string(); }
 };

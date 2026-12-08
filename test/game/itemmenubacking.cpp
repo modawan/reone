@@ -143,7 +143,7 @@ TEST_F(ItemMenuBackingTest, duplicate_tags_remain_distinct_and_shared_inventory_
     EXPECT_TRUE(owner->equipment().empty());
     EXPECT_EQ(3, chosen.stackSize); // read values are not authority-owned objects
     backing->equip(view.revision, chosen.handle, InventorySlots::rightWeapon);
-    EXPECT_EQ(EquipmentRequestOutcome::Rejected, backing->equipmentResult()->outcome);
+    EXPECT_EQ(EquipmentRequestOutcome::Stale, backing->equipmentResult()->outcome);
     EXPECT_EQ(2, second->stackSize());
 }
 
@@ -156,7 +156,7 @@ TEST_F(ItemMenuBackingTest, transferred_and_retired_items_and_obsolete_subjects_
     auto foreign = game.newCreature();
     ASSERT_TRUE(transferItemTo(game, item, *foreign));
     backing->equip(view.revision, view.items.front().handle, InventorySlots::rightWeapon);
-    EXPECT_EQ(EquipmentRequestOutcome::Rejected, backing->equipmentResult()->outcome);
+    EXPECT_EQ(EquipmentRequestOutcome::Stale, backing->equipmentResult()->outcome);
     EXPECT_EQ(foreign->id(), item->owner());
     EXPECT_TRUE(subject->equipment().empty());
     ASSERT_TRUE(transferItemTo(game, item, *owner));
@@ -164,7 +164,7 @@ TEST_F(ItemMenuBackingTest, transferred_and_retired_items_and_obsolete_subjects_
     ASSERT_TRUE(owner->removeItemStack(item));
     game.destroyRuntimeObjectGraph(item);
     backing->equip(view.revision, view.items.front().handle, InventorySlots::rightWeapon);
-    EXPECT_EQ(EquipmentRequestOutcome::Rejected, backing->equipmentResult()->outcome);
+    EXPECT_EQ(EquipmentRequestOutcome::Stale, backing->equipmentResult()->outcome);
     EXPECT_FALSE(item->isRuntimeLive());
     auto next = makeItem(game, "candidate", 8, 1);
     owner->addItem(next);
@@ -173,7 +173,7 @@ TEST_F(ItemMenuBackingTest, transferred_and_retired_items_and_obsolete_subjects_
     game.party().clear();
     ASSERT_TRUE(game.party().addMember(kNpcPlayer, owner));
     backing->equip(view.revision, view.items.front().handle, InventorySlots::rightWeapon);
-    EXPECT_EQ(EquipmentRequestOutcome::Rejected, backing->equipmentResult()->outcome);
+    EXPECT_EQ(EquipmentRequestOutcome::Stale, backing->equipmentResult()->outcome);
     EXPECT_EQ(owner->id(), next->owner());
 }
 
@@ -186,7 +186,7 @@ TEST_F(ItemMenuBackingTest, refreshing_one_backing_does_not_refresh_another_back
     auto independent = b->readEquipment(InventorySlots::rightWeapon);
     a->readEquipment(InventorySlots::rightWeapon);
     a->equip(old.revision, old.items.front().handle, InventorySlots::rightWeapon);
-    EXPECT_EQ(EquipmentRequestOutcome::Rejected, a->equipmentResult()->outcome);
+    EXPECT_EQ(EquipmentRequestOutcome::Stale, a->equipmentResult()->outcome);
     b->equip(independent.revision, independent.items.front().handle, InventorySlots::rightWeapon);
     EXPECT_EQ(EquipmentRequestOutcome::Applied, b->equipmentResult()->outcome);
 }
@@ -199,13 +199,13 @@ TEST_F(ItemMenuBackingTest, changed_stack_and_replaced_equipment_invalidate_sele
     ASSERT_EQ(1u, view.items.size());
     item->setStackSize(3);
     backing->equip(view.revision, view.items.front().handle, InventorySlots::rightWeapon);
-    EXPECT_EQ(EquipmentRequestOutcome::Rejected, backing->equipmentResult()->outcome);
+    EXPECT_EQ(EquipmentRequestOutcome::Stale, backing->equipmentResult()->outcome);
     EXPECT_EQ(3, item->stackSize());
     view = backing->readEquipment(InventorySlots::rightWeapon);
     auto other = makeItem(game, "new equipment", 3, 1);
     ASSERT_TRUE(subject->equip(InventorySlots::rightWeapon, other));
     backing->equip(view.revision, 0, InventorySlots::rightWeapon);
-    EXPECT_EQ(EquipmentRequestOutcome::Rejected, backing->equipmentResult()->outcome);
+    EXPECT_EQ(EquipmentRequestOutcome::Stale, backing->equipmentResult()->outcome);
     EXPECT_EQ(other, subject->getEquippedItem(InventorySlots::rightWeapon));
 }
 

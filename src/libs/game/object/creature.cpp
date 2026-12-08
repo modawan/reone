@@ -9761,19 +9761,26 @@ int Creature::getMaximumWeaponDamage(std::optional<std::reference_wrapper<Object
 void Creature::evaluateWithEquipment(
     std::map<int, std::shared_ptr<Item>> equipment,
     const std::function<void()> &evaluate) {
-    // The creature answers from the given equipment and its effects while the
-    // evaluation runs; its items and presentation stay as they are.
+    // The creature answers from the given equipment and its effects, and with
+    // the vitality its Constitution then gives, while the evaluation runs; its
+    // items and presentation stay as they are.
     auto effects = effectsWithEquipment(equipment);
     struct Exchange {
         Creature &creature;
         std::map<int, std::shared_ptr<Item>> &equipment;
         std::deque<EffectInstance> &effects;
+        const int vitalityConstitutionModifier;
 
         Exchange(Creature &creature, std::map<int, std::shared_ptr<Item>> &equipment, std::deque<EffectInstance> &effects) :
-            creature(creature), equipment(equipment), effects(effects) {
+            creature(creature), equipment(equipment), effects(effects),
+            vitalityConstitutionModifier(creature._vitalityConstitutionModifier) {
             swap();
+            creature.refreshVitalityConstitution();
         }
-        ~Exchange() { swap(); }
+        ~Exchange() {
+            swap();
+            creature._vitalityConstitutionModifier = vitalityConstitutionModifier;
+        }
 
         void swap() {
             creature._equipment.swap(equipment);

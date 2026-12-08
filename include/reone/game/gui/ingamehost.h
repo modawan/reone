@@ -56,6 +56,8 @@ struct InGameMenuFooter {
     /** The subject's force points and maximum force points, which the force bar shows. */
     int forcePoints {0};
     int maxForcePoints {0};
+    /** Whether the portrait buttons may change character now. */
+    bool canChangeCharacter {true};
     /** Whether the party's items hold one not yet seen, which pulses the inventory's plate. */
     bool newItems {false};
     /** Whether the journal has a quest not yet read, which pulses the journal's plate. */

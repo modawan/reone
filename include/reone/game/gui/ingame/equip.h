@@ -24,7 +24,6 @@
 
 #include "../../presentationgui.h"
 #include "itemview.h"
-#include "reone/resource/strings.h"
 
 namespace reone {
 
@@ -48,10 +47,9 @@ public:
     };
 
     Equipment(resource::GameID gameId, const graphics::GraphicsOptions &options,
-              PresentationServices services, resource::IStrings &strings,
-              std::shared_ptr<IEquipmentMenuBacking> backing, std::function<void()> onExit) :
-        PresentationGUI(gameId, options, services), _strings(strings),
-        _backing(std::move(backing)), _onExit(std::move(onExit)) {
+              PresentationServices services, std::shared_ptr<IEquipmentMenuBacking> backing,
+              std::function<void()> onExit) :
+        PresentationGUI(gameId, options, services), _backing(std::move(backing)), _onExit(std::move(onExit)) {
         _resRef = guiResRef("equip");
     }
 
@@ -60,34 +58,47 @@ public:
     void setOnSlotOpened(std::function<void()> callback) { _onSlotOpened = std::move(callback); }
     /** Shows a message box, as when a slot will not open. */
     void setOnMessage(std::function<void(const std::string &)> callback) { _onMessage = std::move(callback); }
-    void update();
-    /** The page shows the character now led, as after a change of its own (showChangedCharacter). */
-    void refreshCharacter() override { showChangedCharacter(); }
     /**
-     * Escape closes an open item list; with none open, the party key sounds
-     * and gives control to the next member standing.
+     * Shows the character's equipment with no list open, the slot whose
+     * button last held the keyboard entered again.
+     */
+    void refresh();
+    /**
+     * The page shows the character now led, and the slot entered stays
+     * entered, listing the new character's items. No item list is open, as
+     * one disables the footer's portraits; one that were would close with
+     * nothing put on.
+     */
+    void refreshCharacter() override;
+    /**
+     * Escape closes an open item list. Over an open list the party key does
+     * nothing; with no list open it sounds, then passes control on, or shows
+     * the next companion while the roster is browsed.
      */
     bool handle(const input::Event &event) override;
+    /** Whether a slot's item list is open. */
+    bool itemListOpen() const { return _selectedSlot != Slot::None; }
     void update(float dt) override;
+    /** Shows the equipment with the body slot's list open, when it opens. */
     void openItems();
     /** The screen opens: the backing chooses whose equipment it shows. */
     void beginSession();
-    /** The screen closes, leaving any roster browsing. */
+    /** The screen closes, closing an open list with nothing put on and leaving any roster browsing. */
     void endSession();
-    /** Whether the screen pages through the roster rather than the party. */
-    bool browsingRoster() const { return _backing && _backing->browsingRoster(); }
+    /** Whether the screen browses the roster rather than the party. */
+    bool browsingRoster() const { return _view.subject.rosterBrowse; }
     /** While the roster is browsed, the character shown, if it still exists. */
     std::shared_ptr<Creature> browsedCharacter() const { return _backing ? _backing->browsedCharacter() : nullptr; }
     /** While the roster is browsed, the roster index of the companion shown; -1 for the player or otherwise. */
     int browsedRosterIndex() const { return _backing ? _backing->browsedRosterIndex() : -1; }
 
 private:
-    static constexpr int kNumControlsBar = 5;
-
     struct Controls {
         std::shared_ptr<gui::Button> BTN_BACK;
         std::shared_ptr<gui::Button> BTN_CHANGE1;
         std::shared_ptr<gui::Button> BTN_CHANGE2;
+        std::shared_ptr<gui::Button> BTN_CHARLEFT;
+        std::shared_ptr<gui::Button> BTN_CHARRIGHT;
         std::shared_ptr<gui::Button> BTN_EQUIP;
         std::shared_ptr<gui::Button> BTN_INV_ARM_L;
         std::shared_ptr<gui::Button> BTN_INV_ARM_R;
@@ -112,9 +123,6 @@ private:
         std::shared_ptr<gui::Label> LBL_BACK1;
         std::shared_ptr<gui::Label> LBL_BAR1;
         std::shared_ptr<gui::Label> LBL_BAR2;
-        std::shared_ptr<gui::Label> LBL_BAR3;
-        std::shared_ptr<gui::Label> LBL_BAR4;
-        std::shared_ptr<gui::Label> LBL_BAR5;
         std::shared_ptr<gui::Label> LBL_CANTEQUIP;
         std::shared_ptr<gui::Label> LBL_DAMAGE;
         std::shared_ptr<gui::Label> LBL_DAMTEXT;
@@ -151,11 +159,9 @@ private:
 
     Controls _controls;
 
-    std::vector<std::shared_ptr<gui::Label>> _lblBar;
     std::unordered_map<Equipment::Slot, std::shared_ptr<gui::Label>> _lblInv;
     std::unordered_map<Equipment::Slot, std::shared_ptr<gui::Button>> _btnInv;
 
-    resource::IStrings &_strings;
     std::shared_ptr<IEquipmentMenuBacking> _backing;
     std::function<void()> _onExit;
     std::function<void()> _onSlotOpened;
@@ -163,19 +169,29 @@ private:
     EquipmentView _view;
     std::vector<MenuItemView> _listedItems;
     std::optional<uint64_t> _awaitingRevision;
+    /** The awaited request clears the slot. */
+    bool _awaitingClear {false};
+    /**
+     * The row of the open list last chosen, or selected when it opened; its
+     * description is the one shown.
+     */
+    int _chosenRow {-1};
 
+    /** Takes the awaited request's result, which closes the list. */
     void receiveEquipmentResult();
 
     Slot _selectedSlot {Slot::None};
     Slot _activeSlot {Slot::None};
-    int _selectedItemIdx {-1};
+    /**
+     * The slot whose button last held the keyboard, the body's before any
+     * other: entered again whenever the screen is shown.
+     */
+    Slot _keyboardSlot {Slot::Body};
 
     void onGUILoaded() override;
 
     void bindControls() {
         _controls.BTN_BACK = findControl<gui::Button>("BTN_BACK");
-        _controls.BTN_CHANGE1 = findControl<gui::Button>("BTN_CHANGE1");
-        _controls.BTN_CHANGE2 = findControl<gui::Button>("BTN_CHANGE2");
         _controls.BTN_EQUIP = findControl<gui::Button>("BTN_EQUIP");
         _controls.BTN_INV_ARM_L = findControl<gui::Button>("BTN_INV_ARM_L");
         _controls.BTN_INV_ARM_R = findControl<gui::Button>("BTN_INV_ARM_R");
@@ -188,9 +204,6 @@ private:
         _controls.BTN_INV_WEAP_L2 = findControl<gui::Button>("BTN_INV_WEAP_L2");
         _controls.BTN_INV_WEAP_R = findControl<gui::Button>("BTN_INV_WEAP_R");
         _controls.BTN_INV_WEAP_R2 = findControl<gui::Button>("BTN_INV_WEAP_R2");
-        _controls.BTN_NEXTNPC = findControl<gui::Button>("BTN_NEXTNPC");
-        _controls.BTN_PREVNPC = findControl<gui::Button>("BTN_PREVNPC");
-        _controls.BTN_SWAPWEAPONS = findControl<gui::Button>("BTN_SWAPWEAPONS");
         _controls.LBL_ATKL = findControl<gui::Label>("LBL_ATKL");
         _controls.LBL_ATKL2 = findControl<gui::Label>("LBL_ATKL2");
         _controls.LBL_ATKR = findControl<gui::Label>("LBL_ATKR");
@@ -200,9 +213,6 @@ private:
         _controls.LBL_BACK1 = findControl<gui::Label>("LBL_BACK1");
         _controls.LBL_BAR1 = findControl<gui::Label>("LBL_BAR1");
         _controls.LBL_BAR2 = findControl<gui::Label>("LBL_BAR2");
-        _controls.LBL_BAR3 = findControl<gui::Label>("LBL_BAR3");
-        _controls.LBL_BAR4 = findControl<gui::Label>("LBL_BAR4");
-        _controls.LBL_BAR5 = findControl<gui::Label>("LBL_BAR5");
         _controls.LBL_CANTEQUIP = findControl<gui::Label>("LBL_CANTEQUIP");
         _controls.LBL_DAMAGE = findControl<gui::Label>("LBL_DAMAGE");
         _controls.LBL_DAMTEXT = findControl<gui::Label>("LBL_DAMTEXT");
@@ -235,37 +245,111 @@ private:
         _controls.LBL_VITALITY = findControl<gui::Label>("LBL_VITALITY");
         _controls.LB_DESC = findControl<gui::ListBox>("LB_DESC");
         _controls.LB_ITEMS = findControl<gui::ListBox>("LB_ITEMS");
+        if (isTSL()) {
+            // Only TSL's screen swaps weapon sets and pages the roster.
+            _controls.BTN_NEXTNPC = findControl<gui::Button>("BTN_NEXTNPC");
+            _controls.BTN_PREVNPC = findControl<gui::Button>("BTN_PREVNPC");
+            _controls.BTN_SWAPWEAPONS = findControl<gui::Button>("BTN_SWAPWEAPONS");
+        } else {
+            // Only KotOR's screen has portrait buttons of its own; TSL's are
+            // the menu's footer.
+            _controls.BTN_CHANGE1 = findControl<gui::Button>("BTN_CHANGE1");
+            _controls.BTN_CHANGE2 = findControl<gui::Button>("BTN_CHANGE2");
+            _controls.BTN_CHARLEFT = findControl<gui::Button>("BTN_CHARLEFT");
+            _controls.BTN_CHARRIGHT = findControl<gui::Button>("BTN_CHARRIGHT");
+        }
     }
 
     void configureItemsListBox();
-    void clearCandidateDescription();
     void updateCandidateDescription();
+    /** Says why the open list's chosen item cannot be put on, or with 0 that it can. */
+    void showRefusal(int strRef);
     void updateEquipment();
+    /** Show the view's equipped items and values in the slots and value labels. */
+    void showEquipment(const EquipmentView &view);
     void updateK2LoadoutOverlayVisibility(bool visible);
-    void updateItems();
+    /** Lists the items of the view, read for the active slot. */
+    void updateItems(EquipmentView view);
     void updatePortraits();
-    void activateSlot(Slot slot);
-    void selectSlot(Slot slot);
-    /** The pointer or the keyboard is on the slot's button: the list shows its items, and the label its name. */
-    void enterSlot(Slot slot);
+    /** The slot's view: its equipment and what its list holds; nothing without a backing. */
+    EquipmentView readSlot(Slot slot) const;
+    /** Enters the slot and lists its items, from \p read when the slot was just read. */
+    void activateSlot(Slot slot, std::optional<EquipmentView> read = std::nullopt);
+    /** Names the slot in LBL_SLOTNAME; a droid's slots have names of their own. */
+    void nameSlot(Slot slot);
     /**
-     * Shows the character after a change of character: an open item list
-     * closes; with none open, the slot entered stays entered, listing its
-     * items for the character now shown.
+     * Opens the slot's list, from \p read when the slot was just read, or
+     * with Slot::None shows the overview; the caller then enters a slot.
      */
-    void showChangedCharacter();
-    /** Give control to the party member at party place \p place, when it is standing, with the entry sound. */
-    void changeCharacter(int place);
-    /** Give control to the \p count-th member standing after the leader, with the entry sound; a negative count counts back. */
-    void stepCharacter(int count);
+    void selectSlot(Slot slot, std::optional<EquipmentView> read = std::nullopt);
+    /**
+     * Opens the slot's list, from \p read when the slot was just read, or
+     * says in a message box why it will not open.
+     * @return whether the list opened
+     */
+    bool openSlot(Slot slot, std::optional<EquipmentView> read = std::nullopt);
+    /**
+     * KotOR's portrait buttons: control goes to the member the button shows,
+     * party place \p count, or while the roster is browsed the screen shows
+     * the button's companion.
+     */
+    void changeCharacter(int count);
+    /**
+     * KotOR's arrows: while the roster is browsed they page the portrait
+     * buttons through it; otherwise control passes on to the next living
+     * member, or back to the previous.
+     */
+    void pressPortraitArrow(bool right);
+    /**
+     * Shows the character, its equipment and the entered slot's items as they
+     * now are, as after a change of character.
+     */
+    void showAgain();
+    /** How the screen changes character: through its backing, which also browses the roster. */
+    MenuCharacterChange characterChange();
 
-    std::shared_ptr<graphics::Texture> getEmptySlotIcon(Slot slot) const;
+    /** The icon of an empty slot, a droid's or another's. */
+    std::shared_ptr<graphics::Texture> getEmptySlotIcon(Slot slot, bool droid) const;
     /** The interface string of strRef, its tokens resolved; empty without a backing. */
     std::string interfaceText(int strRef) const;
 
-    void confirmSelectedCandidate();
-    void confirmCandidateItem(const std::string &item);
-    void onItemsListBoxItemClick(const std::string &item);
+    /**
+     * Describe the open list's newly selected row, after leaving the row the
+     * selection moved off. Nothing is put on.
+     */
+    void chooseSelectedRow();
+    /**
+     * Show the values as they are or, over an open list in KotOR, as they
+     * would be with the chosen row's item on.
+     */
+    void showChosenValues();
+    /** Whether the open list's chosen row can be put on, or clears the slot. */
+    bool chosenRowUsable() const;
+    /** Close the open list by Back or Escape, with nothing put on. */
+    void cancelList();
+    /** Choosing a row of the open list is silent. */
+    void onClick(const std::string &control) override;
+    /** The selection moving onto a row of the open list describes that row. */
+    void onEntered(const std::string &control) override;
+    /** The pointer leaving the open list leaves the row last chosen. */
+    void onSelectionChanged(const std::string &control, bool selected) override;
+    /** A row of the open list is left: in TSL a new item stops being new. */
+    void leaveRow(int row);
+    /**
+     * Leave the chosen row and close the open list; its slot takes the
+     * keyboard and stays entered, named, with its items listed. KotOR's list
+     * title is cleared.
+     */
+    void closeList();
+    /** The slot's button takes the keyboard, hilighted, which enters and names the slot, silently. */
+    void giveKeyboard(Slot slot);
+    /** TSL's weapon swap, refused while a list is open or the roster is browsed. */
+    void swapWeapons();
+    /**
+     * OK, or a double click or Return on a row, puts the row's item on and
+     * closes the list; a row that cannot be put on leaves the list open.
+     */
+    void confirmSelectedRow();
 };
 
 } // namespace game

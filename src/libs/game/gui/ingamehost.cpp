@@ -281,6 +281,7 @@ void InGameMenuHost::refreshK2Footer(const InGameMenuFooter &footer) {
     std::array<std::shared_ptr<Button>, 2> changeButtons {_controls.BTN_CHANGE2, _controls.BTN_CHANGE3};
     for (int i = 0; i < 2; ++i) {
         changeButtons[i]->setVisible(footer.members[i + 1].present);
+        changeButtons[i]->setDisabled(!footer.canChangeCharacter);
     }
     std::array<std::shared_ptr<Label>, 3> backLabels {
         _controls.LBL_BACK1,
@@ -395,8 +396,7 @@ bool InGameMenuHost::available(InGameMenuTab tab) const {
     return entry != _screens.end() && entry->second.enabled && entry->second.screen;
 }
 
-// A page shows its character again only when control passed: an open item
-// list stays open after a click that changes no one.
+// A page shows its character again only when control passed.
 void InGameMenuHost::changeCharacter(int place) {
     if (!_changeCharacter(place)) {
         return;

@@ -158,7 +158,6 @@ protected:
     std::shared_ptr<audio::AudioSource> _audioSource;
 
     glm::vec3 _baseColor {0.0f};
-    glm::vec3 _disabledColor {0.0f};
     glm::vec3 _hilightColor {0.0f};
 
     PresentationGUI(resource::GameID gameId, const graphics::GraphicsOptions &options, PresentationServices services);
@@ -229,6 +228,21 @@ protected:
      * the rows.
      */
     void useItemRowColors(gui::ListBox &listBox) const;
+    /**
+     * Sets up the inventory and equipment screens' item list: its rows are
+     * item entries (useItemEntryLayout), a click selects a row, so the
+     * pointer crosses the rows on its way to the buttons below them without
+     * selecting any, rows draw their icons over the slot art with
+     * \p padding between them, a row's hilight frame pulses and so does its
+     * icon frame while hilighted, and rows take the item row colours. TSL
+     * frames the list and \p description in the base colour.
+     *
+     * K1's panel art is a 512x512 texture stretched onto the 640x480 canvas,
+     * so its baked slot strip repeats every 61 texels, 57.19 authored pixels,
+     * which no integer row height plus padding can match. The rows are
+     * repainted over that strip instead, which leaves the padding free.
+     */
+    void useItemList(gui::ListBox &items, gui::ListBox &description, int padding);
     /**
      * An item list's rows are item entries: KotOR's 56 high, TSL's 36, each
      * stack count in its font, in the variant the GUIs show, and in its box
@@ -301,6 +315,14 @@ protected:
         }
         return *control;
     }
+    /** Shows \p text in \p label, whose text is laid out again only when it changes. */
+    static void showText(gui::Control &label, std::string text);
+    /**
+     * Shows a vitality in \p label as "current/maximum", or as
+     * "current/ maximum", which can wrap, when the first is higher than the
+     * label's line unit.
+     */
+    static void showVitality(gui::Control &label, int current, int maximum);
     /**
      * A party member's vitality bar is green while the member is poisoned,
      * red otherwise: KotOR's by its fill image, TSL's by its fill colour.
