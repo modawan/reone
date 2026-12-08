@@ -40,8 +40,6 @@ VirtualMachine::VirtualMachine(std::shared_ptr<ScriptProgram> program, std::uniq
     _context(std::move(context)),
     _program(std::move(program)) {
 
-    _logEnabled = Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Trace);
-
     static std::unordered_map<InstructionType, std::function<void(VirtualMachine *, const Instruction &)>> g_handlers {
         {InstructionType::CPDOWNSP, &VirtualMachine::executeCPDOWNSP},
         {InstructionType::RSADDI, &VirtualMachine::executeRSADDI},
@@ -156,7 +154,7 @@ static void logValues(std::stringstream &logStream, Iterator begin, Iterator end
 }
 
 void VirtualMachine::logOperandsIt(InstRevIterator begin, InstRevIterator end) {
-    if (!_logEnabled) {
+    if (!_tracing) {
         return;
     }
 
@@ -166,7 +164,7 @@ void VirtualMachine::logOperandsIt(InstRevIterator begin, InstRevIterator end) {
 }
 
 void VirtualMachine::logResultsIt(InstRevIterator begin, InstRevIterator end) {
-    if (!_logEnabled) {
+    if (!_tracing) {
         return;
     }
 
@@ -184,7 +182,7 @@ void VirtualMachine::logResults(unsigned n) {
 }
 
 void VirtualMachine::logJump(JumpType type) {
-    if (!_logEnabled) {
+    if (!_tracing) {
         return;
     }
 
@@ -266,6 +264,7 @@ int VirtualMachine::execute(uint32_t insOff) {
             return -1;
         }
         _nextInstruction = ins.nextOffset;
+        _tracing = Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Trace);
 
         bool halt = false;
         try {
@@ -276,7 +275,7 @@ int VirtualMachine::execute(uint32_t insOff) {
             halt = true;
         }
 
-        if (Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Trace)) {
+        if (_tracing) {
             trace(LogChannel::Script, "Instruction: %s %s", describeInstruction(ins, *_context->routines), _logStream.str());
             _logStream.str("");
             _logStream.clear();
