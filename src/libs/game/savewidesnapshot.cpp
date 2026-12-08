@@ -395,6 +395,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
                               .field(Gff::Field::newDword("JNL_Time", quest.time))
                               .build());
     }
+    put(*result, Gff::Field::newInt("JNL_SortOrder", _game._journal.sortOrder()));
     put(*result, Gff::Field::newList("JNL_Entries", std::move(journal)));
 
     const MessageLog &log = _game._messageLog;

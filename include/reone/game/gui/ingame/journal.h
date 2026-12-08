@@ -114,11 +114,9 @@ private:
     /** The sort shown. */
     Sort _sort {Sort::OrderReceived};
     /**
-     * The sort last chosen, or the one shown as the lists were swapped, which
-     * an opening shows unless a quest changed since the last.
+     * The list shows the completed quests rather than the active ones, as
+     * the journal last showed (Journal::showsCompleted).
      */
-    Sort _chosenSort {Sort::OrderReceived};
-    /** The list shows the completed quests rather than the active ones. */
     bool _showCompleted {false};
     /** The plot ID of the quest whose entry is shown; empty for none. */
     std::string _shownQuest;

@@ -3834,7 +3834,15 @@ void Game::deserializePartyMembers(resource::Gff &ptGff) {
     }
 }
 
+// A saved sort the journal's screen offers is taken; without one, the sort
+// last chosen stays.
 void Game::deserializeJournal(const resource::Gff &ptGff) {
+    if (ptGff.has("JNL_SortOrder")) {
+        const int sortOrder = ptGff.getInt("JNL_SortOrder");
+        if (sortOrder >= 0 && sortOrder < Journal::kSortOrderCount) {
+            _journal.setSortOrder(sortOrder);
+        }
+    }
     for (const auto &jnlEntry : ptGff.getList("JNL_Entries")) {
         std::string plotId(jnlEntry->getString("JNL_PlotID"));
         if (plotId.empty()) {
