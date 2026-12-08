@@ -736,6 +736,7 @@ std::string Party::playerCharacterName() const {
 
 void Party::reset() {
     retireRuntimeSession();
+    enterModule(std::string());
     _gold = 0;
     _xp = 0;
     _galaxyMap.clear();
@@ -1499,6 +1500,18 @@ bool Party::hasNewItems() const {
     return std::any_of(items.begin(), items.end(), [](const auto &item) { return item && item->isNewlyAcquired(); });
 }
 
+// KotOR's menus browse the roster in three modules. In TSL's Ebon Hawk every
+// companion aboard stands in the module, so there the equipment screen pages
+// through the whole roster instead of the party.
+void Party::enterModule(const std::string &name) {
+    static constexpr std::array<const char *, 3> kRosterBrowseModules {"ebo_m12aa", "tar_m02af", "ebo_m40ad"};
+    static constexpr char kRosterPageModule[] = "003EBO";
+    const bool tsl = _game.isTSL();
+    _rosterBrowsed = !tsl && std::any_of(kRosterBrowseModules.begin(), kRosterBrowseModules.end(),
+                                         [&name](const char *browsed) { return boost::iequals(name, browsed); });
+    _rosterPaged = tsl && boost::iequals(name, kRosterPageModule);
+}
+
 bool Party::addPuppet(
     int puppet,
     const std::shared_ptr<Creature> &creature) {
@@ -1731,14 +1744,14 @@ void Party::setPartyLeaderByIndex(int index, bool sound) {
 }
 
 bool Party::changeLeader(int index, bool sound) {
-    const auto target {getMember(index)};
-    if (!target) {
+    if (!getMember(index)) {
         return false;
     }
     const auto previous {getLeader()};
     setPartyLeaderByIndex(index, sound);
     restNewLeaderDrive(previous);
-    return getLeader() == target;
+    const auto leader {getLeader()};
+    return leader && leader != previous;
 }
 
 void Party::setPlayer(const std::shared_ptr<Creature> &player) {

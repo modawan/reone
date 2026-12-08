@@ -549,6 +549,23 @@ void PresentationGUI::showForcePoints(ProgressBar &bar, int forcePoints, int max
     bar.setCurValue(force ? forcePoints : 0);
 }
 
+void PresentationGUI::showPortraitButtons(const MenuPortraitButtons &buttons, Control &first, Control &second,
+                                          OptionalControl left, OptionalControl right) {
+    std::array<std::reference_wrapper<Control>, 2> controls {first, second};
+    for (int index = 0; index < 2; ++index) {
+        auto &button = controls[index].get();
+        const auto &portrait = buttons.portraits[index];
+        button.setVisible(portrait.has_value());
+        button.setBorderFill(portrait.value_or(std::string()));
+        button.setHilightFill(portrait.value_or(std::string()));
+    }
+    for (const auto &arrow : {left, right}) {
+        if (arrow) {
+            arrow->get().setVisible(buttons.arrows);
+        }
+    }
+}
+
 void PresentationGUI::updateK2FilterButton(const std::shared_ptr<Control> &button, bool selected, const glm::vec3 &otherColor) {
     if (!button) {
         return;
@@ -601,16 +618,36 @@ void PresentationGUI::playCheckBoxSound() {
     _audioSource = _presentation.sounds.play(_presentation.sounds.getCheckboxCheck());
 }
 
+bool PresentationGUI::isPartyKey(const input::Event &event) {
+    return event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Tab && !event.key.repeat;
+}
+
+bool PresentationGUI::changeCharacterOnKey(const MenuCharacterChange &change) {
+    if (!change.browsing()) {
+        return changeCharacterOnPartyKey(change.passOn);
+    }
+    playEnterSound();
+    return change.showNext();
+}
+
+bool PresentationGUI::changeCharacterOnButton(int count, const MenuCharacterChange &change) {
+    if (change.browsing()) {
+        change.showButton(count);
+        return true;
+    }
+    return changeCharacterByPortrait(count, change.takeMember);
+}
+
+bool PresentationGUI::changeCharacterOnArrow(bool right, const MenuCharacterChange &change) {
+    return changeCharacterByPortrait(right ? 1 : -1, change.passOn);
+}
+
 bool PresentationGUI::changeCharacterByPortrait(int target, const std::function<bool(int)> &change) {
     if (!change(target)) {
         return false;
     }
     playEnterSound();
     return true;
-}
-
-bool PresentationGUI::isPartyKey(const input::Event &event) {
-    return event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Tab && !event.key.repeat;
 }
 
 bool PresentationGUI::changeCharacterOnPartyKey(const std::function<bool(int)> &change) {
