@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -28,6 +29,9 @@ namespace resource {
 class Gff;
 
 struct NFO {
+    /** The story hint turns a TSL save keeps, by area. */
+    static constexpr size_t kSavedStoryHints = 10;
+
     std::string areaName;
     std::string lastModule;
     std::string pcName;
@@ -36,8 +40,11 @@ struct NFO {
     std::string savegameName;
     std::optional<uint64_t> timestamp;
     std::optional<uint32_t> saveNumber;
-    uint32_t gameplayHint;
-    uint32_t storyHint;
+    uint32_t gameplayHint {0};
+    /** KotOR's story hint turn. */
+    uint32_t storyHint {0};
+    /** TSL's story hint turns. */
+    std::array<uint32_t, kSavedStoryHints> storyHints {};
     std::string live1;
     std::string live2;
     std::string live3;

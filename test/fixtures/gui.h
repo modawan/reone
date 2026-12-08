@@ -84,6 +84,7 @@ public:
     MOCK_METHOD(std::optional<ActiveTextColor>, activeTextColor, (ControlType), (const override));
     MOCK_METHOD(void, setBackground, (std::shared_ptr<graphics::Texture>), (override));
     MOCK_METHOD(void, setClipToRoot, (bool), (override));
+    MOCK_METHOD(void, setBackdrop, (std::shared_ptr<Control>), (override));
     MOCK_METHOD(bool, smallFonts, (), (const override));
     MOCK_METHOD(void, setSmallFonts, (bool), (override));
     MOCK_METHOD(void, refreshLayout, (), (override));

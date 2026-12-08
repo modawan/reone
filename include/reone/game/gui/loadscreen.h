@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include "reone/gui/control/label.h"
 #include "reone/gui/control/progressbar.h"
 
@@ -38,19 +40,24 @@ public:
     }
 
     /**
-     * Shows the loading picture of the module named \p moduleName: the one its
-     * row of the loading-screen table names, else its own load_ picture when
-     * there is one, else the one the table's default row names. No module
-     * name shows no picture.
+     * The loading picture of the module named \p moduleName: the one its row
+     * of the loading-screen table names, else its own load_ picture when there
+     * is one, else the one the table's default row names. No module name has
+     * no picture.
      */
-    void setModuleImage(const std::string &moduleName);
+    std::string moduleImage(const std::string &moduleName) const;
     /**
      * The music the loading screen of the module named \p moduleName plays:
      * the one its row of the loading-screen table names, else its own load_
      * track when there is one, else the one the table's default row names.
      */
     std::string musicResRef(const std::string &moduleName) const;
-    void setProgress(int progress);
+
+    /** Takes the picture away as the screen closes. */
+    void clearImage();
+
+    /** Show the picture, progress and hint the game has set for the screen, then draw it. */
+    void render() override;
 
 private:
     struct Controls {
@@ -61,14 +68,34 @@ private:
     };
 
     Controls _controls;
+    /** The picture stretched over the screen behind the loading screen. */
+    std::shared_ptr<gui::Control> _backdrop;
     /** The loading-screen table, read when the screen is loaded. */
     std::shared_ptr<resource::TwoDA> _loadScreens;
+    /** The picture, progress and hint the controls show. */
+    std::string _shownImage;
+    int _shownProgress {0};
+    std::string _shownHint;
 
 protected:
     void preload(gui::IGUI &gui) override;
 
 private:
     void onGUILoaded() override;
+    /**
+     * Places the picture behind the screen over the whole screen, the one
+     * made for the screen's height.
+     */
+    void placeBackdrop();
+    /** Whether a picture of that name is held, as a TGA or a TPC. */
+    bool hasImage(const std::string &resRef) const;
+    /**
+     * The \p column of the loading-screen table for the module named
+     * \p moduleName: its row's, else load_<module> when \p hasOwn says the
+     * module has its own, else the default row's.
+     */
+    std::string moduleEntry(const std::string &moduleName, const char *column,
+                            const std::function<bool(const std::string &)> &hasOwn) const;
 
     void bindControls() {
         _controls.LBL_HINT = findControl<gui::Label>("LBL_HINT");

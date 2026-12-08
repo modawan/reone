@@ -10,6 +10,7 @@
 #include <string>
 
 #include "reone/resource/id.h"
+#include "reone/resource/parser/gff/nfo.h"
 #include "reone/resource/types.h"
 #include "reone/system/types.h"
 
@@ -44,7 +45,7 @@ struct SaveMetadataInput {
     uint8_t cheatUsed {0};
     uint8_t gameplayHint {0};
     uint8_t storyHint {0};
-    std::array<uint8_t, 10> storyHints {};
+    std::array<uint8_t, resource::NFO::kSavedStoryHints> storyHints {};
     std::array<std::string, 6> liveContentNames {};
     uint8_t liveContent {0};
     std::array<std::string, 3> portraits {};

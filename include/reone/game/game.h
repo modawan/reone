@@ -50,6 +50,7 @@
 #include "gui/conversationautoskip.h"
 #include "gui/popupcolors.h"
 #include "journal.h"
+#include "loadscreenhints.h"
 #include "location.h"
 #include "messagelog.h"
 #include "object.h"
@@ -339,6 +340,25 @@ public:
      * plays until the credits end.
      */
     bool playMovieQueue();
+
+    /** Show a talk-table string as the loading screen's hint; 0 shows none. */
+    void setLoadScreenHint(int strRef);
+    /**
+     * Show the next hint on the loading screen: the next story hint of the
+     * module's area, or the next gameplay hint.
+     */
+    void showNextLoadScreenHint(const std::string &moduleName, bool story);
+    /**
+     * Take the next hint, as showNextLoadScreenHint does, without showing it.
+     * @return its talk-table string, 0 for none
+     */
+    int takeLoadScreenHint(const std::string &moduleName, bool story);
+    /** The picture the loading screen shows. */
+    const std::string &loadScreenImage() const { return _loadScreenImage; }
+    /** The loading screen's progress, from 0 to 100. */
+    int loadScreenProgress() const { return _loadScreenProgress; }
+    /** The hint's text the loading screen shows under the picture. */
+    const std::string &loadScreenHint() const { return _loadScreenHint; }
 
     bool isPaused() const { return _paused; }
     /**
@@ -2413,6 +2433,20 @@ private:
     bool _evilEndingInProgress {false};
     /** KotOR's evil ending music, started as each list of movies starts while the evil ending is under way. */
     std::shared_ptr<audio::AudioSource> _endingMusic;
+    LoadScreenHints _loadScreenHints;
+    /**
+     * Whether the current module was entered from a state of it saved before:
+     * a hint taken for it is then a story hint, as for a load of it.
+     */
+    bool _moduleVisitedBefore {false};
+    /** The picture, progress and hint the loading screen shows. */
+    std::string _loadScreenImage;
+    int _loadScreenProgress {0};
+    std::string _loadScreenHint;
+    /** When the loading screen was last shown or its hint last timed, in microseconds of real time. */
+    uint64_t _loadScreenHintTimed {0};
+    /** The time the hint has been timed since a load began or it last changed, in microseconds. */
+    uint64_t _loadScreenHintElapsed {0};
     std::shared_ptr<PresentationPointer> _pointer;
     float _gameSpeed {1.0f};
     CameraType _cameraType {CameraType::ThirdPerson};
@@ -3444,6 +3478,13 @@ private:
     void beginLoadingScreen(const std::string &moduleName);
     /** Ends what the loading screen began, as withLoadingScreen does after its block. */
     void endLoadingScreen();
+    /**
+     * Sets the load bar at a step of loading the module named \p moduleName.
+     * Short of KotOR's 80 or TSL's 95, a hint shown changes once ten seconds
+     * have passed since the picture came up or the hint last changed: the
+     * next story hint, in TSL of the module being left if there is one.
+     */
+    void showLoadProgress(const std::string &moduleName, int progress);
 
     template <class T>
     std::unique_ptr<T> tryLoadGUI() {
@@ -3504,7 +3545,11 @@ private:
 
     void initConsole();
     void initJournalNotifications();
-    /** Read the video effects, dialogue tokens, tutorial windows and feedback texts, and the party's tables. */
+    /**
+     * Read the video effects, dialogue tokens, tutorial windows, feedback
+     * texts, movies, texture packs, load screens and their hints, the modules'
+     * autosave rules, and the party's tables.
+     */
     void initTables();
     /** Builds the input events and their default keys, and reads the key names. */
     void initInputEvents();

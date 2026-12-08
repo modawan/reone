@@ -191,7 +191,6 @@ void PresentationGUI::loadBackground(BackgroundType type, int computerType) {
     if (isTSL()) {
         switch (type) {
         case BackgroundType::Menu:
-        case BackgroundType::Load:
             // TSL's pause-menu plate is transparent outside its authored
             // frame. TSL's menus put blackfill behind it so the paused world
             // cannot show through at wider aspect ratios.
@@ -222,9 +221,6 @@ void PresentationGUI::loadBackground(BackgroundType type, int computerType) {
         case BackgroundType::Menu:
         case BackgroundType::Upgrade:
             resRef += "back";
-            break;
-        case BackgroundType::Load:
-            resRef += "load";
             break;
         case BackgroundType::Computer:
             resRef += "comp" + std::to_string(computerType);
