@@ -116,6 +116,13 @@ void OptionsMenu::onGUILoaded() {
     loadSoundPanel();
     loadAdvancedSoundPanel();
     loadMousePanel();
+    // Each page's description sounds at every move of an arrow key.
+    for (const auto &description : {_controls.LB_DESC, _autoPauseControls.LB_DETAILS, _feedbackControls.LB_DESC,
+                                    _gameplayControls.LB_DESC, _graphicsControls.LB_DESC,
+                                    _advancedGraphicsControls.LB_DESC, _soundControls.LB_DESC,
+                                    _advancedSoundControls.LB_DESC, _mouseControls.LB_DESC}) {
+        description->setOwnSound(true);
+    }
 }
 
 void OptionsMenu::loadFrontPage() {
