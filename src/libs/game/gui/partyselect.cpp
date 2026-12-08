@@ -764,7 +764,7 @@ void PartySelection::refreshNpcButton(int npc) {
         if (chosen) {
             button.setBorderColor(kColorGreen);
         }
-        button.setHilightColor(chosen ? kColorGreen : kColorYellow);
+        button.setHilightColor(chosen ? kColorGreen : kGUIColorHilight);
     }
 }
 

@@ -134,7 +134,7 @@ void MessagesMenu::setUpList(ListBox &list, bool log) {
         list.setSelectionMode(ListBox::SelectionMode::OnClick);
     }
     list.setBottomAnchoring(true);
-    list.protoItem().setHilightColor(_game.isTSL() ? kTSLColorNewHighlight : kK1ColorYellow);
+    list.protoItem().setHilightColor(_game.isTSL() ? kTSLColorNewHighlight : kGUIColorHilight);
     if (log) {
         list.protoItem().setHilightPulsing(true, false);
     }
@@ -176,7 +176,7 @@ void MessagesMenu::refresh() {
         // Lines are resolved when they are written; K1 lists them as written.
         item.text = _game.isTSL() ? getTslMessageLine(_game, entry.text) : entry.text;
         item.textColor = entry.style == MessageLog::Style::Combat
-                             ? kTSLColorRed
+                             ? kColorRed
                              : (_game.isTSL() ? kTSLColorNewText : kK1ColorBlue);
         // The list follows the line's buffer; the colour follows its highlight flag.
         if (_game.isTSL() && entry.buffer == MessageLog::Buffer::Combat) {

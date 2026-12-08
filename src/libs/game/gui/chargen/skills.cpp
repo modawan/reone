@@ -174,13 +174,13 @@ void CharGenSkills::refreshFocus() {
             // or not, and a class skill in its bonus colour; the selected
             // skill otherwise takes the highlight colour.
             bool classSkill = _attributes.isClassSkill(skill, _effectFeats, tsl);
-            color = restricted ? kTSLColorDisabledText : (classSkill ? kTSLColorBonus : kTSLColorNewText);
-            focusedColor = restricted ? kTSLColorDisabledText : (classSkill ? kTSLColorBonus : kTSLColorNewHighlight);
+            color = restricted ? kTSLColorDisabledText : (classSkill ? kTSLColorNewBonus : kTSLColorNewText);
+            focusedColor = restricted ? kTSLColorDisabledText : (classSkill ? kTSLColorNewBonus : kTSLColorNewHighlight);
         } else {
             // KotOR draws a skill the creature may not raise greyed, selected
             // or not, the selected skill yellow and the others blue.
             color = restricted ? kK1ColorDisabledText : kK1ColorBlue;
-            focusedColor = restricted ? kK1ColorDisabledText : kColorYellow;
+            focusedColor = restricted ? kK1ColorDisabledText : kGUIColorHilight;
         }
         if (skill == _focusedSkill) {
             color = focusedColor;
@@ -193,7 +193,7 @@ void CharGenSkills::refreshFocus() {
     _controls.CLASSSKL_LBL->setTextMessage(_services.resource.strings.getText(
         classSkill ? kClassSkillStrRef : kCrossClassSkillStrRef));
     if (tsl) {
-        _controls.CLASSSKL_LBL->setTextColor(classSkill ? kTSLColorBonus : kTSLColorNewText);
+        _controls.CLASSSKL_LBL->setTextColor(classSkill ? kTSLColorNewBonus : kTSLColorNewText);
     }
     const Skill &skill = *_services.game.skills.get(_focusedSkill);
     _controls.COST_POINTS_LBL->setTextMessage(std::to_string(_attributes.getSkillPointCost(skill, _focusedSkill, _effectFeats, tsl)));

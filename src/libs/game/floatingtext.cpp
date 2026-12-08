@@ -51,11 +51,11 @@ static constexpr int kMissStrRef = 1373;
 static constexpr int kExperienceStrRef = 38551;
 static constexpr int kLevelUpStrRef = 32154;
 
-static const glm::vec3 kDamageColor = kColorRed;
-static const glm::vec3 kHealColor = kColorGreen;
-static const glm::vec3 kMissColor(1.0f);
-static const glm::vec3 kExperienceColor = kColorPurple;
-static const glm::vec3 kLevelUpColor = kColorOrange;
+static constexpr glm::vec3 kDamageColor = kColorRed;
+static constexpr glm::vec3 kHealColor = kColorGreen;
+static constexpr glm::vec3 kMissColor = kColorWhite;
+static constexpr glm::vec3 kExperienceColor = kColorPurple;
+static constexpr glm::vec3 kLevelUpColor = kColorOrange;
 
 static glm::vec2 projectToScreen(
     const glm::vec3 &position,

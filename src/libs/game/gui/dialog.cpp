@@ -1306,7 +1306,7 @@ glm::vec3 DialogGUI::replyColor() const {
 }
 
 glm::vec3 DialogGUI::replyHilightColor() const {
-    return _game.isTSL() ? kTSLColorNewHighlight : kK1ColorYellow;
+    return _game.isTSL() ? kTSLColorNewHighlight : kGUIColorHilight;
 }
 
 float DialogGUI::replyColumnScale() const {

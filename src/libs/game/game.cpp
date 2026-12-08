@@ -10266,7 +10266,6 @@ std::shared_ptr<Object> Game::nearestObjectToPointer(const Creature &leader, int
 
 static constexpr float kTargetLookDistance = 10.0f;
 static constexpr float kHostileHiliteTime = 0.25f;
-static const glm::vec3 kHostileHiliteColor(0.74f, 0.11f, 0.0f);
 
 // The leader's head turns to a newly presented target; the camera swings to
 // it when asked or in combat mode (the combat camera itself never swings);
@@ -10292,7 +10291,7 @@ void Game::showTarget(const std::shared_ptr<Object> &object, bool look, bool cam
     if (_partyCombatMode && creature && _module->isHostileToPartyLeader(*creature)) {
         auto model = creature->sceneNode();
         if (model && model->type() == SceneNodeType::Model) {
-            static_cast<ModelSceneNode &>(*model).setHiliteColor(kHostileHiliteColor);
+            static_cast<ModelSceneNode &>(*model).setHiliteColor(kColorRed);
         }
         auto hilite = std::find_if(_hostileHilites.begin(), _hostileHilites.end(), [&creature](const auto &entry) {
             return entry.creature.resolve() == creature;

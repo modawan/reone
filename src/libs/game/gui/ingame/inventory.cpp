@@ -526,7 +526,7 @@ void InventoryMenu::updateUseItemButton() {
         return;
     }
     // KotOR's frame greys while the list is empty.
-    _controls.BTN_USEITEM->setBorderColor(_listedItems.empty() ? kK1ColorDisabledIcon : _useItemBorderColor);
+    _controls.BTN_USEITEM->setBorderColor(_listedItems.empty() ? kColorDisabledIcon : _useItemBorderColor);
 }
 
 } // namespace game

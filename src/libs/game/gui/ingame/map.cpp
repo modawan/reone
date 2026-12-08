@@ -293,10 +293,10 @@ void MapMenu::refreshTravel() {
     const bool open = _travelRefusal == 0;
     _returnOpen = open && party.isReturnOffered();
     _controls.BTN_RETURN->setTextMessage(_services.resource.strings.getText(party.returnStrRef()));
-    _controls.BTN_RETURN->setTextColor(_returnOpen ? kTravelOpenTextColor : kTravelRefusedTextColor);
-    _controls.BTN_RETURN->setBorderColor(_returnOpen ? kTravelOpenBorderColor : kTravelRefusedBorderColor);
-    _controls.BTN_PRTYSLCT->setTextColor(open ? kTravelOpenTextColor : kTravelRefusedTextColor);
-    _controls.BTN_PRTYSLCT->setBorderColor(open ? kTravelOpenBorderColor : kTravelRefusedBorderColor);
+    _controls.BTN_RETURN->setTextColor(_returnOpen ? kK1ColorBlue : kK1ColorDisabledText);
+    _controls.BTN_RETURN->setBorderColor(_returnOpen ? kColorWhite : kColorDisabledIcon);
+    _controls.BTN_PRTYSLCT->setTextColor(open ? kK1ColorBlue : kK1ColorDisabledText);
+    _controls.BTN_PRTYSLCT->setBorderColor(open ? kColorWhite : kColorDisabledIcon);
 }
 
 // Travel is refused in an area the party can't leave (in TSL, one whose

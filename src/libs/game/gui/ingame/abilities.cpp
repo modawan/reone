@@ -93,7 +93,7 @@ void AbilitiesMenu::onGUILoaded() {
     // The active row's frames pulse; TSL's icon frame is white.
     protoItem.setHilightPulsing(true, false);
     if (_game.isTSL()) {
-        protoItem.setIconFrameHilight(glm::vec3 {1.0f}, true);
+        protoItem.setIconFrameHilight(kColorWhite, true);
     } else {
         protoItem.setIconFrameHilight(std::nullopt, true);
     }
@@ -244,7 +244,7 @@ void AbilitiesMenu::setView(View view) {
         if (tsl) {
             updateK2FilterButton(button, buttonView == view);
         } else {
-            button->setTextColor(buttonView == view ? kK1ColorYellow : kK1ColorBlue);
+            button->setTextColor(buttonView == view ? kGUIColorHilight : kK1ColorBlue);
         }
     }
 

@@ -170,7 +170,7 @@ std::shared_ptr<IconChain> addIconSelectionChain(
         cellStyle.borderColors->selected = kColorGreen;
         cellStyle.focusedBorderColors = std::make_shared<IconChain::CellStyle::FocusedBorderColors>();
         cellStyle.focusedBorderColors->locked = kLockedBorderColor;
-        cellStyle.focusedBorderColors->selectable = kColorYellow;
+        cellStyle.focusedBorderColors->selectable = kGUIColorHilight;
         cellStyle.focusedBorderColors->owned = kColorGreen;
         cellStyle.focusedBorderColors->selected = kColorGreen;
         cellStyle.onlyDrawItemBorderWhenBright = true;
@@ -193,7 +193,7 @@ std::shared_ptr<IconChain> addIconSelectionChain(
         // KotOR frames only the chosen node, TSL every node in green.
         if (!game.isTSL()) {
             cellStyle.drawItemBorder = false;
-            cellStyle.focusedBorderColors->owned = kColorYellow;
+            cellStyle.focusedBorderColors->owned = kGUIColorHilight;
         } else {
             cellStyle.borderColors->owned = kTSLColorNewGreen;
             cellStyle.focusedBorderColors->owned = kTSLColorNewHighlight;

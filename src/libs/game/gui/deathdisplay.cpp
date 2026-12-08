@@ -29,10 +29,10 @@ static constexpr float kDeathDisplayReadiness = 0.5f;
  * Unready buttons have a dull border and dark green text; ready ones a dark
  * green border and bright green text.
  */
-static constexpr glm::vec3 kUnreadyBorderColor {0.4f, 0.4f, 0.3f};
+static constexpr glm::vec3 kUnreadyBorderColor = kTSLColorDisabledText;
 static constexpr glm::vec3 kReadyBorderColor = kTSLColorNewGreen;
 static constexpr glm::vec3 kUnreadyTextColor = kTSLColorNewGreen;
-static constexpr glm::vec3 kReadyTextColor {0.1f, 0.7f, 0.55f};
+static constexpr glm::vec3 kReadyTextColor = kTSLColorNewText;
 
 void DeathDisplay::onGUILoaded() {
     // Every button takes the keyboard as the pointer comes onto it.
