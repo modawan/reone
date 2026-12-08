@@ -33,6 +33,7 @@
 #include "reone/graphics/types.h"
 #include "reone/input/event.h"
 #include "reone/movie/movie.h"
+#include "reone/resource/parser/gff/gvt.h"
 #include "reone/resource/parser/gff/nfo.h"
 #include "reone/script/routines.h"
 #include "reone/system/logutil.h"
@@ -297,7 +298,10 @@ public:
      * is not skippable plays to its end.
      */
     void queueMovie(const std::string &name, bool skippable);
-    /** TSL: tells a new game the completion record kept from the games before it, as GBL_GAME_COMPLETE. */
+    /**
+     * Tells TSL's scripts, in GBL_GAME_COMPLETE, the completion record kept
+     * from the games before: from 0 to the most a global number holds.
+     */
     void tellGameCompleted();
     /**
      * Plays the queued movies in order, ahead of a transition's, and empties
@@ -1731,6 +1735,13 @@ public:
         return calendarDay(_worldTimeMilliseconds);
     }
 
+    /** The calendar year of the current day. */
+    uint32_t worldTimeYear() const { return worldTimeDay() / kCalendarDaysInYear; }
+    /** The calendar month of the current day, from 1 to 12. */
+    uint32_t worldTimeMonth() const { return worldTimeDay() / kCalendarDaysInMonth % kCalendarMonthsInYear + 1; }
+    /** The day of the month of the current day, from 1 to 28. */
+    uint32_t worldTimeDayOfMonth() const { return worldTimeDay() % kCalendarDaysInMonth + 1; }
+
     /** World milliseconds elapsed within the current calendar day. */
     uint32_t worldTimeOfDay() const {
         return calendarTimeOfDay(_worldTimeMilliseconds);
@@ -1765,6 +1776,12 @@ public:
     uint32_t worldTimeHour() const {
         return worldTimeOfDay() / millisecondsPerWorldHour();
     }
+    /** The minute of the current hour, which lasts Mod_MinPerHour minutes: from 0 to Mod_MinPerHour - 1. */
+    uint32_t worldTimeMinute() const { return worldTimeOfDay() % millisecondsPerWorldHour() / kMillisecondsInMinute; }
+    /** The second of the current minute, from 0 to 59. */
+    uint32_t worldTimeSecond() const { return worldTimeOfDay() % kMillisecondsInMinute / kMillisecondsInSecond; }
+    /** The millisecond of the current second, from 0 to 999. */
+    uint32_t worldTimeMillisecondOfSecond() const { return worldTimeOfDay() % kMillisecondsInSecond; }
     /**
      * Whether it is dusk or night in the module, from the hour of the world
      * clock against the module's dawn and dusk hours. Equal hours are day all
@@ -1915,6 +1932,10 @@ public:
     // END Objects
 
     // Global variables
+
+    /** A global number is kept in a signed byte, as saves store it. */
+    static constexpr int kMinGlobalNumber = resource::GVT::kMinNumber;
+    static constexpr int kMaxGlobalNumber = resource::GVT::kMaxNumber;
 
     bool getGlobalBoolean(const std::string &name) const;
     int getGlobalNumber(const std::string &name) const;
@@ -2755,6 +2776,14 @@ private:
     bool openLevelUpScreen(bool forced);
     /** Return to \p underneath; a conversation that ended under the closing screen, or went with the session, is gone. */
     void returnToScreen(Screen underneath);
+
+    /**
+     * TSL: the main menu's character as the game in progress leaves it. The
+     * Sith Lord is the one the story has reached. The leader's looks are taken
+     * when the leader is the player's own character, or while the
+     * completed-game mark is above 2; otherwise the remembered looks stay.
+     */
+    MenuPresentation sessionMenuPresentation() const;
 
     void advanceWorldTime(double dt);
     void advanceTimeStopClock(double dt);

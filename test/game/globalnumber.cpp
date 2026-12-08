@@ -42,10 +42,6 @@ constexpr int kGetGlobalNumber = 580;
 constexpr char kCounter[] = "TEST_COUNTER";
 constexpr char kOtherCounter[] = "OTHER_COUNTER";
 
-// The signed 8-bit domain number globals live in.
-constexpr int kMinGlobalNumber = -128;
-constexpr int kMaxGlobalNumber = 127;
-
 struct GlobalNumberFixture {
     TestEngine &engine = testEngine();
     StubConsole console;
@@ -122,7 +118,7 @@ TEST(GlobalNumber, increment_onto_the_upper_bound_is_accepted) {
 
     fixture.call(kIncrementGlobalNumber, kCounter, 7);
 
-    EXPECT_EQ(kMaxGlobalNumber, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMaxGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
 // Past the ceiling the call fails and the stored value is left alone. In
@@ -131,11 +127,11 @@ TEST(GlobalNumber, increment_onto_the_upper_bound_is_accepted) {
 // sits on the bound, which the next test separates.
 TEST(GlobalNumber, increment_past_the_upper_bound_leaves_the_value_unchanged) {
     GlobalNumberFixture fixture;
-    fixture.game.setGlobalNumber(kCounter, kMaxGlobalNumber);
+    fixture.game.setGlobalNumber(kCounter, Game::kMaxGlobalNumber);
 
     fixture.call(kIncrementGlobalNumber, kCounter, 1);
 
-    EXPECT_EQ(kMaxGlobalNumber, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMaxGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
 // Rejection rather than saturation: a large increment on a mid-range
@@ -154,11 +150,11 @@ TEST(GlobalNumber, increment_overshooting_the_upper_bound_does_not_clamp_to_it) 
 // shares the same 8-bit domain, so a negative amount is bounded by it too.
 TEST(GlobalNumber, increment_past_the_lower_bound_leaves_the_value_unchanged) {
     GlobalNumberFixture fixture;
-    fixture.game.setGlobalNumber(kCounter, kMinGlobalNumber);
+    fixture.game.setGlobalNumber(kCounter, Game::kMinGlobalNumber);
 
     fixture.call(kIncrementGlobalNumber, kCounter, -1);
 
-    EXPECT_EQ(kMinGlobalNumber, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMinGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
 // -- Decrement ---------------------------------------------------------------
@@ -188,16 +184,16 @@ TEST(GlobalNumber, decrement_onto_the_lower_bound_is_accepted) {
 
     fixture.call(kDecrementGlobalNumber, kCounter, 8);
 
-    EXPECT_EQ(kMinGlobalNumber, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMinGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
 TEST(GlobalNumber, decrement_past_the_lower_bound_leaves_the_value_unchanged) {
     GlobalNumberFixture fixture;
-    fixture.game.setGlobalNumber(kCounter, kMinGlobalNumber);
+    fixture.game.setGlobalNumber(kCounter, Game::kMinGlobalNumber);
 
     fixture.call(kDecrementGlobalNumber, kCounter, 1);
 
-    EXPECT_EQ(kMinGlobalNumber, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMinGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
 TEST(GlobalNumber, decrement_undershooting_the_lower_bound_does_not_clamp_to_it) {
@@ -212,11 +208,11 @@ TEST(GlobalNumber, decrement_undershooting_the_lower_bound_does_not_clamp_to_it)
 // A negative amount on the decrement routine is bounded by the ceiling.
 TEST(GlobalNumber, decrement_past_the_upper_bound_leaves_the_value_unchanged) {
     GlobalNumberFixture fixture;
-    fixture.game.setGlobalNumber(kCounter, kMaxGlobalNumber);
+    fixture.game.setGlobalNumber(kCounter, Game::kMaxGlobalNumber);
 
     fixture.call(kDecrementGlobalNumber, kCounter, -1);
 
-    EXPECT_EQ(kMaxGlobalNumber, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMaxGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
 // -- Domain arithmetic -------------------------------------------------------

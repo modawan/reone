@@ -208,6 +208,7 @@ TEST_F(MainMenuTest, leader_is_copied_to_exactly_one_presentation_and_released_o
         auto runtime = game->newCreature();
         runtime->setGender(gender);
         runtime->setAppearance(0);
+        runtime->setPlayerCreated(true);
         game->party().addMember(kNpcPlayer, runtime);
         game->setGlobalNumber("GBL_MAIN_SITH_LORD", 4);
         TestGameModule::setRuntimeSessionPlayable(*game, true);
@@ -361,6 +362,7 @@ TEST_F(MainMenuTest, captures_effective_body_visuals_without_copying_equipment) 
         .field(Gff::Field::newByte("TextureVar", 3)).build();
     auto clothing = game->newItem(*uti, SerializedIdentityContext::templateResource("clothes"));
     auto runtime = game->newCreature();
+    runtime->setPlayerCreated(true);
     TestGameModule::setSnapshotEquipment(*runtime, InventorySlots::body, clothing);
     game->party().addMember(kNpcPlayer, runtime);
     game->setGlobalNumber("GBL_MAIN_SITH_LORD", 4);
