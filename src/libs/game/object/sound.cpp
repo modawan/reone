@@ -369,6 +369,12 @@ void Sound::setActive(bool active) {
             applyGainToPlayingClip();
         }
     }
+    // An activated sound object starts its list again, and so does one played
+    // again while it waits for its next sound.
+    if (active && (!_active || (_sceneNode && !static_cast<SoundSceneNode &>(*_sceneNode).isSoundPlaying()))) {
+        _timeout = 0.0f;
+        _restartList = true;
+    }
     if (_active == active) {
         return;
     }
@@ -379,11 +385,6 @@ void Sound::setActive(bool active) {
         if (active) {
             static_cast<SoundSceneNode &>(*_sceneNode).forgetAudibility();
         }
-    }
-    // An activated sound object starts its list again.
-    if (active) {
-        _timeout = 0.0f;
-        _restartList = true;
     }
     _active = active;
 }
