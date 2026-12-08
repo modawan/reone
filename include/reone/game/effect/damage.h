@@ -184,7 +184,7 @@ public:
     /**
      * Resolves damage that is not a weapon hit: the target's immunity, its
      * resistance, counting a Power Attack of \p source, and, for physical
-     * damage, its reduction.
+     * damage whose power is not energy, its reduction.
      */
     void resolve(Object &object, std::optional<std::reference_wrapper<const Creature>> source = std::nullopt);
     /**
@@ -377,11 +377,6 @@ public:
 
     /** Damage already resolved, of \p amount in \p slot, with no reaction. */
     static std::shared_ptr<DamageEffect> fromResolvedAttackAmount(int amount, size_t slot);
-    /**
-     * A damage shield's retaliation: only the shield's typed slot holds the
-     * amount, and the total stays absent, so it resolves to no damage.
-     */
-    static std::shared_ptr<DamageEffect> fromShieldRetaliation(int amount, int shieldFlags);
 
     EffectApplicationResult onApply(Object &object, EffectInstance &instance) override;
 

@@ -14073,7 +14073,11 @@ void Creature::resolveDamageShields(Creature &attacker) {
         const int amount = shield.integerParameter(0) +
                            rollDamageShieldContribution(_services, shield.integerParameter(1));
         const int flags = shield.integerParameter(2);
-        auto effect = DamageEffect::fromShieldRetaliation(amount, flags);
+        // A shield with no damage type deals nothing.
+        if (flags <= 0) {
+            continue;
+        }
+        auto effect = _game.newEffect<DamageEffect>(amount, flags, DamagePower::Normal);
         effect->setSaveFacingCreator(owner);
         attacker.applyEffect(effect, DurationType::Instant);
         auto visual = _game.newEffect<VisualEffect>(0, false, _services);
