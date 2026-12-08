@@ -79,6 +79,11 @@ public:
     void update(float dt) override;
     /** The HUD comes back: the pause panel shown with it is laid out anew, then the pointer hovers as on any screen. */
     void hoverOnOpening(glm::ivec2 pointer) override;
+    /**
+     * Shows, or hides again, the line that tooltips show at once in place of
+     * the combat line.
+     */
+    void showTooltipMessage(bool shown);
     void render() override;
     void renderModal();
     /** Leave whatever the pointer is on: a control, the pause panel, an action slot or a column of the target menu. */
@@ -281,6 +286,10 @@ private:
     float _combatMessageRemaining {0.0f};
     /** The line last shown on the combat line. */
     int _combatMessageStrref {0};
+    /** The line that tooltips show at once. */
+    std::shared_ptr<gui::Control> _tooltipMessage;
+    /** The line that tooltips show at once is shown. */
+    bool _tooltipMessageShown {false};
     /** A party portrait's controls; only KotOR's layout has the level-up mark's background. */
     struct PortraitControls {
         gui::Button *button {nullptr};
@@ -468,6 +477,10 @@ private:
     std::optional<int> portraitMemberIndex(int portrait) const;
     /** TSL: build the box the action bar's announcements and prompts show in. */
     void loadNoticeBox();
+    /** Gives the menu bar, the mode buttons and the action bars their tooltips. */
+    void loadTooltips();
+    /** Makes the line that tooltips show at once, over the combat line. */
+    void loadTooltipMessage();
     /** A party portrait's tooltip: its member's name, vitality, Force, level and the experience its next level needs. */
     std::string portraitTooltip(const Creature &member) const;
     /** Gives portrait \p index the tooltip of \p member, when what it is made from has changed. */

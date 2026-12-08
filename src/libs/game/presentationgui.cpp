@@ -630,6 +630,13 @@ void PresentationGUI::clickControl(const std::string &tag) {
     control->handleClick(0, 0);
 }
 
+// A tag the layout has no control of names nothing to change.
+void PresentationGUI::setControlTooltip(const std::string &tag, std::string text) {
+    if (auto control = _gui->findControl(tag)) {
+        control->setTooltip(std::move(text));
+    }
+}
+
 void PresentationGUI::onClick(const std::string &control) {
     playClickSound();
 }

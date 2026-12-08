@@ -376,6 +376,8 @@ void HUD::onGUILoaded() {
     if (_game.isTSL()) {
         loadNoticeBox();
     }
+    loadTooltips();
+    loadTooltipMessage();
 
     // KotOR lays out and fills four action bars; TSL six, its fifth with the
     // behaviours and its sixth with the forms. The bars stop at the first one
@@ -1447,12 +1449,142 @@ void HUD::renderMinimap() {
 
 // Tooltips
 
+/**
+ * The tooltips of the HUD's other buttons, set after the page buttons'. On
+ * TSL the HUD's messages button has a string of its own.
+ */
+static constexpr std::array<ControlTooltip, 7> kHUDTooltipsK1 {{
+    {"BTN_MINIMAP", 48221, InputEvents::mapPage},
+    {"TB_PAUSE", 48019, InputEvents::pause},
+    {"TB_SOLO", 48035, InputEvents::soloMode},
+    {"TB_STEALTH", 247, InputEvents::stealth},
+    {"BTN_CLEARONE", 48456, InputEvents::clearOneAction},
+    {"BTN_CLEARONE2", 48456, InputEvents::clearOneAction},
+    {"BTN_CLEARALL", 48518, InputEvents::cancelCombat},
+}};
+static constexpr std::array<ControlTooltip, 9> kHUDTooltipsTSL {{
+    {"BTN_MINIMAP", 32181, InputEvents::mapPage},
+    {"BTN_MSG", 124289, InputEvents::messagesPage},
+    {"TB_PAUSE", 48798, InputEvents::pause},
+    {"TB_SOLO", 48799, InputEvents::soloMode},
+    {"TB_STEALTH", 247, InputEvents::stealth},
+    {"BTN_CLEARONE", 48800, InputEvents::clearOneAction},
+    {"BTN_CLEARONE2", 48800, InputEvents::clearOneAction},
+    {"BTN_CLEARALL", 109864, InputEvents::cancelCombat},
+    {"BTN_SWAPWEAPONS", 49127, InputEvents::switchWeapons},
+}};
+
+/** A bar's tooltip by its place in the row: its string and the input event whose key it names. */
+struct BarTooltip {
+    int strRef;
+    int inputEvent;
+};
+
+static constexpr std::array<BarTooltip, 7> kBarTooltipsK1 {{
+    {48486, InputEvents::personalPowerAction},
+    {48291, InputEvents::personalMedicalAction},
+    {48299, InputEvents::personalOtherAction},
+    {48295, InputEvents::personalMinesAction},
+    {48303, InputEvents::targetLeftAction},
+    {48307, InputEvents::targetMiddleAction},
+    {48311, InputEvents::targetRightAction},
+}};
+static constexpr std::array<BarTooltip, 9> kBarTooltipsTSL {{
+    {48803, InputEvents::personalPowerAction},
+    {48804, InputEvents::personalMedicalAction},
+    {48805, InputEvents::personalOtherAction},
+    {48806, InputEvents::personalMinesAction},
+    {125001, kNoInputEvent},
+    {125002, kNoInputEvent},
+    {48792, InputEvents::targetLeftAction},
+    {48807, InputEvents::targetMiddleAction},
+    {48808, InputEvents::targetRightAction},
+}};
+/** The bars of the target row, which take the last places' tooltips. */
+static constexpr int kTargetBarCount = 3;
+/** The tooltips of a bar's arrows, which scroll it up and down. */
+static constexpr BarTooltip kBarUpTooltipK1 {48465, InputEvents::actionMenuUp};
+static constexpr BarTooltip kBarDownTooltipK1 {48466, InputEvents::actionMenuDown};
+static constexpr BarTooltip kBarUpTooltipTSL {48784, InputEvents::actionMenuUp};
+static constexpr BarTooltip kBarDownTooltipTSL {48802, InputEvents::actionMenuDown};
+
+/** What the line that tooltips show at once says. */
+static constexpr int kTooltipMessageStrRefK1 = 48458;
+static constexpr int kTooltipMessageStrRefTSL = 48972;
+static constexpr char kTooltipMessageTag[] = "LBL_TOOLTIPMSG";
+
 /** The names of a party portrait's tooltip lines. */
 static constexpr int kVitalityStrRef = 1061;
 static constexpr int kForceStrRef = 1060;
 static constexpr int kLevelStrRef = 32154;
 static constexpr int kNextLevelStrRefK1 = 48459;
 static constexpr int kNextLevelStrRefTSL = 109865;
+
+// The page buttons have the in-game menu's tooltips, the other buttons the
+// HUD's. The bars of the action row, KotOR's four and TSL's six, have the
+// tooltips of their places from the first, the target row's three those of
+// the last three places; every bar's arrows have theirs.
+void HUD::loadTooltips() {
+    const bool tsl = _game.isTSL();
+    auto setTooltip = [this](const std::string &tag, int strRef, int inputEvent) {
+        setControlTooltip(tag, _game.tooltipText(strRef, inputEvent));
+    };
+    auto setControlTooltips = [&setTooltip](const auto &tooltips) {
+        for (const ControlTooltip &tooltip : tooltips) {
+            setTooltip(tooltip.tag, tooltip.strRef, tooltip.inputEvent);
+        }
+    };
+    auto setBarTooltips = [&setTooltip](const auto &bars, const BarTooltip &up, const BarTooltip &down) {
+        auto setRow = [&](const char *row, int count, int first) {
+            for (int i = 0; i < count; ++i) {
+                const BarTooltip &bar = bars[first + i];
+                setTooltip(str(boost::format("LBL_%s%d") % row % i), bar.strRef, bar.inputEvent);
+                setTooltip(str(boost::format("BTN_%sUP%d") % row % i), up.strRef, up.inputEvent);
+                setTooltip(str(boost::format("BTN_%sDOWN%d") % row % i), down.strRef, down.inputEvent);
+            }
+        };
+        setRow("ACTION", static_cast<int>(bars.size()) - kTargetBarCount, 0);
+        setRow("TARGET", kTargetBarCount, static_cast<int>(bars.size()) - kTargetBarCount);
+    };
+    if (tsl) {
+        setControlTooltips(kPageButtonTooltipsTSL);
+        setControlTooltips(kHUDTooltipsTSL);
+        setBarTooltips(kBarTooltipsTSL, kBarUpTooltipTSL, kBarDownTooltipTSL);
+    } else {
+        setControlTooltips(kPageButtonTooltipsK1);
+        setControlTooltips(kHUDTooltipsK1);
+        setBarTooltips(kBarTooltipsK1, kBarUpTooltipK1, kBarDownTooltipK1);
+    }
+}
+
+// The line has the combat line's place and look; the HUD places it again
+// whenever it lays its controls out.
+void HUD::loadTooltipMessage() {
+    auto &combatLine = *_controls.LBL_CMBTMODEMSG;
+    _tooltipMessage = std::shared_ptr<Control>(_gui->newControl(ControlType::Label, kTooltipMessageTag));
+    _tooltipMessage->setText(combatLine.text());
+    _tooltipMessage->setTextMessage(_services.resource.strings.getText(
+        _game.isTSL() ? kTooltipMessageStrRefTSL : kTooltipMessageStrRefK1));
+    _tooltipMessage->setVisible(false);
+    auto place = [this]() {
+        auto &combatLine = *_controls.LBL_CMBTMODEMSG;
+        _tooltipMessage->setExtent(combatLine.extent());
+        // The frame is copied as drawn, so its scale is set before it.
+        _tooltipMessage->setPresentationScale(combatLine.frameScale() / _gui->borderScale());
+        if (combatLine.hasBorder()) {
+            _tooltipMessage->setBorder(combatLine.border());
+        }
+        _tooltipMessage->setScale(combatLine.scale());
+    };
+    place();
+    _tooltipMessage->setOnLayoutRefreshed(place);
+    _gui->addControlToBack(_tooltipMessage, IGUI::ControlCoordinates::Screen);
+}
+
+void HUD::showTooltipMessage(bool shown) {
+    _tooltipMessageShown = shown;
+    _tooltipMessage->setVisible(shown);
+}
 
 bool HUD::PortraitTooltipSource::operator==(const PortraitTooltipSource &other) const {
     return std::tie(member, firstName, lastName, currentHitPoints, maxHitPoints, currentForce, maxForce, level, xp) ==
@@ -1633,8 +1765,9 @@ void HUD::toggleCombat(bool enabled) {
     _controls.BTN_CLEARALL->setVisible(enabled);
     _controls.BTN_CLEARONE->setVisible(enabled);
     _controls.BTN_CLEARONE2->setVisible(enabled);
-    _controls.LBL_CMBTMODEMSG->setVisible(enabled);
-    _controls.LBL_CMBTMSGBG->setVisible(enabled);
+    // The line that tooltips show at once takes the combat line's place.
+    _controls.LBL_CMBTMODEMSG->setVisible(enabled && !_tooltipMessageShown);
+    _controls.LBL_CMBTMSGBG->setVisible(enabled || _tooltipMessageShown);
     _controls.LBL_QUEUE0->setVisible(enabled);
     _controls.LBL_QUEUE1->setVisible(enabled);
     _controls.LBL_QUEUE2->setVisible(enabled);

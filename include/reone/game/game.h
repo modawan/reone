@@ -1347,6 +1347,11 @@ public:
     void setFeedbackOptions(const FeedbackOptions &options);
     /** Write the feedback options to the configuration. */
     void saveFeedbackOptions() const;
+    /**
+     * A control's tooltip text: the talk-table string of \p strRef, then,
+     * when \p inputEvent has a keyboard key with a name, " : " and that name.
+     */
+    std::string tooltipText(int strRef, int inputEvent) const;
     /** Whether \p key is one of the keys that make \p inputEvent (see InputEvents). */
     bool isInputEventKey(int inputEvent, input::KeyCode key) const;
     /** Whether the player has bound \p key to one of play's actions, as its first key or its second; it then does nothing else in play. */
@@ -1355,6 +1360,11 @@ public:
     bool isLookAboutKey(input::KeyCode key) const;
     /** Whether \p key is a first press of the change-character key, not a repeat. */
     bool isChangeCharacterKey(const input::KeyEvent &key) const;
+    /**
+     * While the tooltips key is held, a tooltip shows as soon as the pointer
+     * comes onto its control, and the HUD says so in place of its combat line.
+     */
+    void setTooltipInstantMode(bool instant);
     /** Loads the tooltips' panel for the screen's size. */
     void loadTooltipPanel();
     /** The difficulty level the player chose: a difficultyopt.2da row. */
@@ -2437,6 +2447,8 @@ private:
     bool _soloModeQueryOpen {false};
     bool _freeLook {false};
     bool _playerInputBlocked {false};
+    /** The tooltips key holds tooltips at once. */
+    bool _tooltipsInstant {false};
     /** When the left button last started cooling down, in real microseconds. */
     std::optional<uint64_t> _clickCooldownStart;
     /** When the quick save key was last pressed in play, in real microseconds. */

@@ -119,6 +119,8 @@ public:
      * sound, then the control's click handler.
      */
     void clickControl(const std::string &tag);
+    /** Sets the tooltip text of the named control (Control::setTooltip). */
+    void setControlTooltip(const std::string &tag, std::string text);
 
     /** The screen comes up with the pointer at \p pointer: its GUI hovers what is under it, as IGUI::hoverOnOpening does. */
     virtual void hoverOnOpening(glm::ivec2 pointer);

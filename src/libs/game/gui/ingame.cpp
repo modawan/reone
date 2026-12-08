@@ -54,6 +54,27 @@ void InGameMenu::init() {
     loadJournal();
     loadMap();
     loadOptions();
+    loadTooltips();
+}
+
+/** KotOR's character change buttons' string; the first names the change-character key. */
+static constexpr int kChangeCharacterStrRef = 38693;
+
+void InGameMenu::loadTooltips() {
+    for (const auto &tooltip : _game.isTSL() ? kPageButtonTooltipsTSL : kPageButtonTooltipsK1) {
+        _host->setControlTooltip(tooltip.tag, _game.tooltipText(tooltip.strRef, tooltip.inputEvent));
+    }
+    if (_game.isTSL()) {
+        return;
+    }
+    const auto setChangeTooltips = [this](PresentationGUI &screen) {
+        screen.setControlTooltip("BTN_CHANGE1", _game.tooltipText(kChangeCharacterStrRef, InputEvents::changeCharacter));
+        screen.setControlTooltip("BTN_CHANGE2", _game.tooltipText(kChangeCharacterStrRef, kNoInputEvent));
+    };
+    setChangeTooltips(*_equip);
+    setChangeTooltips(*_inventory);
+    setChangeTooltips(*_character);
+    setChangeTooltips(*_abilities);
 }
 
 void InGameMenu::loadEquipment() {

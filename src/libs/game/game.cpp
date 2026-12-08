@@ -1393,11 +1393,25 @@ bool Game::handleInput(const input::Event &event) {
     if (isCoolingDown(event)) {
         return true;
     }
+    // Letting the tooltips key go ends its hold, whatever takes the keys.
+    if (event.type == input::EventType::KeyUp && _tooltipsInstant &&
+        isInputEventKey(InputEvents::tooltips, event.key.code)) {
+        setTooltipInstantMode(false);
+        return true;
+    }
     if (_movie) {
         return handleMovieInput(event);
     }
     if (_credits) {
         _credits->handle(event);
+        return true;
+    }
+    // The tooltips key shows tooltips at once while it is held, on the
+    // screens of a module. The developer's chord on it is the developer's.
+    const bool tooltipsKeyDown {event.type == input::EventType::KeyDown && !event.key.repeat &&
+                                !(_options.game.developer && isDeveloperOverlayChord(event.key))};
+    if (tooltipsKeyDown && isInputEventKey(InputEvents::tooltips, event.key.code) && _module) {
+        setTooltipInstantMode(true);
         return true;
     }
     // The message box on top takes the input first.
@@ -7776,6 +7790,20 @@ bool Game::isChangeCharacterKey(const input::KeyEvent &key) const {
     return !key.repeat && isInputEventKey(InputEvents::changeCharacter, key.code);
 }
 
+std::string Game::tooltipText(int strRef, int inputEvent) const {
+    auto &strings = _services.resource.strings;
+    std::string text {strings.getText(strRef)};
+    const auto event = _inputEvents.find(inputEvent);
+    if (event == _inputEvents.end()) {
+        return text;
+    }
+    const int keyRow {event->second.key - kFirstKeyboardKey};
+    if (keyRow < 0 || keyRow >= static_cast<int>(_keyNameStrRefs.size()) || _keyNameStrRefs[keyRow] <= 0) {
+        return text;
+    }
+    return text + " : " + strings.getText(_keyNameStrRefs[keyRow]);
+}
+
 // Text between "<" and ">" names a token; "<<" and "{{" stand for "<" and
 // "{". Text between "{" and "}" is dropped, as is text that a StartAction or
 // StartCheck token hides; token values are kept either way. A string with no
@@ -8618,6 +8646,14 @@ void Game::loadTooltipPanel() {
     panel->setResolution(layoutWidth, layoutHeight);
     panel->refreshLayout();
     _services.gui.guis.tooltip().setPanel(std::move(panel));
+}
+
+void Game::setTooltipInstantMode(bool instant) {
+    _tooltipsInstant = instant;
+    _services.gui.guis.tooltip().setDelay(instant ? 0.0f : gui::Tooltip::kDefaultDelay);
+    if (_hud) {
+        _hud->showTooltipMessage(instant);
+    }
 }
 
 void Game::saveAutoPauseOptions() const {
