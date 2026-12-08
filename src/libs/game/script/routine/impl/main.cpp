@@ -581,15 +581,24 @@ static Variable GetPosition(const std::vector<Variable> &args, const RoutineCont
     return Variable::ofVector(oTarget->position());
 }
 
+// An angle answered to a script: in degrees, within [0, 360).
+static float scriptDegrees(float radians) {
+    const float degrees = std::fmod(glm::degrees(radians), 360.0f);
+    return std::fmod(degrees + 360.0f, 360.0f);
+}
+
 static Variable GetFacing(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oTarget = getObject(args, 0, ctx);
+    auto oTarget = getObjectOrNull(args, 0, ctx);
 
     // Transform
 
-    // Execute: counter-clockwise from +X, within [0, 360)
-    float facing = std::fmod(glm::degrees(scriptFacingFromObject(oTarget->getFacing())) + 360.0f, 360.0f);
-    return Variable::ofFloat(facing);
+    // Execute: counter-clockwise from +X; -1.0 for no object, an area or the
+    // module, which face nowhere.
+    if (!oTarget || oTarget->type() == ObjectType::Area || oTarget->type() == ObjectType::Module) {
+        return Variable::ofFloat(-1.0f);
+    }
+    return Variable::ofFloat(scriptDegrees(scriptFacingFromObject(oTarget->getFacing())));
 }
 
 static Variable GetItemPossessor(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -916,8 +925,8 @@ static Variable InsertString(const std::vector<Variable> &args, const RoutineCon
     // Transform
 
     // Execute
-    // Only a position inside the destination takes the string.
-    if (!sString.empty() && nPosition >= 0 && nPosition < static_cast<int>(sDestination.size())) {
+    // A position inside the destination takes the string, and so does its end.
+    if (nPosition >= 0 && nPosition <= static_cast<int>(sDestination.size())) {
         sDestination.insert(static_cast<size_t>(nPosition), sString);
     }
     return Variable::ofString(std::move(sDestination));
@@ -2937,8 +2946,10 @@ static Variable GetFacingFromLocation(const std::vector<Variable> &args, const R
 
     // Transform
 
-    // Execute
-    return Variable::ofFloat(glm::degrees(lLocation->facing()));
+    // Execute: counter-clockwise from +X, within (-180, 180]
+    const float facing = lLocation->facing();
+    const float degrees = glm::degrees(std::atan2(std::sin(facing), std::cos(facing)));
+    return Variable::ofFloat(degrees <= -180.0f ? 180.0f : degrees);
 }
 
 static Variable GetNearestCreatureToLocation(const std::vector<Variable> &args, const RoutineContext &ctx) {
