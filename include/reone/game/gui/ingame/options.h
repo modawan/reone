@@ -80,6 +80,8 @@ private:
     struct Page {
         gui::IGUI *gui {nullptr};
         std::function<void()> leave;
+        /** What Escape does in place of leaving the page, as the advanced pages' OK does; none to leave it. */
+        std::function<void()> escape;
     };
 
     /** The autopause options page, opened from BTN_AUTOPAUSE. */
@@ -158,8 +160,9 @@ private:
 
     /**
      * The screen resolution list, opened from the graphics page's
-     * BTN_RESOLUTION: the display modes the game can start in. OK keeps the
-     * chosen one for the next start; Cancel and Escape leave the list.
+     * BTN_RESOLUTION: the display modes the game can start in. A click on a
+     * row, Return or OK keeps the chosen one for the next start; Cancel and
+     * Escape leave the list.
      */
     struct ResolutionControls {
         std::shared_ptr<gui::Button> BTN_CANCEL;
@@ -170,7 +173,7 @@ private:
     /**
      * The advanced graphics options page, opened from the graphics page's
      * BTN_ADVANCED, with an Interface Size slider below its own rows. Its
-     * changes wait for OK (BTN_BACK); Cancel and Escape drop them. OK applies
+     * changes wait for OK (BTN_BACK) or Escape; Cancel drops them. OK applies
      * Anti-aliasing, Soft Shadows and V-Sync at once, and keeps Texture
      * Quality, Anisotropy and Interface Size for the next start. Frame Buffer
      * Effects is drawn as laid out.
@@ -220,7 +223,7 @@ private:
     /**
      * The advanced sound options page, opened from the sound page's
      * BTN_ADVANCED: the Environmental Effects switch. Its changes wait for OK
-     * (BTN_BACK); Cancel and Escape drop them.
+     * (BTN_BACK) or Escape; Cancel drops them.
      */
     struct AdvancedSoundControls {
         std::shared_ptr<gui::Button> BTN_BACK;
@@ -265,6 +268,8 @@ private:
 
     std::shared_ptr<gui::IGUI> _graphicsGUI;
     GraphicsControls _graphicsControls;
+    /** The graphics page's control last described as it held the keyboard (describeGraphicsFocus). */
+    const gui::Control *_graphicsDescribed {nullptr};
 
     std::shared_ptr<gui::IGUI> _resolutionGUI;
     ResolutionControls _resolutionControls;
@@ -287,13 +292,37 @@ private:
     MouseControls _mouseControls;
 
     void onGUILoaded() override;
+    /** A click on the resolution list's row, or Return on it, keeps that mode. */
+    void onClick(const std::string &control) override;
 
     /** Bind the front page's buttons and show each one's description as it gains focus. */
     void loadFrontPage();
     /** Load an option page's layout, failing when the game has none. */
     std::shared_ptr<gui::IGUI> loadPage(const std::string &name);
-    /** Open \p gui over the top page; \p leave runs when it is left by Close or Escape. */
-    void openPage(gui::IGUI &gui, std::function<void()> leave);
+    /**
+     * Open \p gui over the top page; \p leave runs when it is left by Close
+     * or Escape, and \p escape, when given, runs for Escape in its place.
+     */
+    void openPage(gui::IGUI &gui, std::function<void()> leave, std::function<void()> escape = nullptr);
+    /**
+     * A page comes up with a control holding the keyboard, lit and
+     * described: the one under the pointer, where it takes the keyboard on
+     * hover, or else \p first.
+     */
+    void focusPage(gui::IGUI &page, gui::Control &first);
+    /**
+     * Left or Right steps the level the keyboard holds on the top page, as
+     * the level's arrow does: the difficulty, or an advanced graphics level.
+     *
+     * @return whether a level holds the keyboard
+     */
+    bool stepFocusedLevel(bool right);
+    /** Keep the mode the resolution list has selected for the next start, and leave the list. */
+    void keepResolution();
+    /** OK on the advanced graphics page: apply and keep its choices, and leave it. */
+    void keepAdvancedGraphics();
+    /** OK on the advanced sound page: keep its choice, and leave it. */
+    void keepAdvancedSound();
     /** Leave the top page by Close or Escape, back to the page beneath. */
     void closePage();
     /** Show \p strRef in a page's description box. */
@@ -314,7 +343,7 @@ private:
 
     /** Load the gameplay options page and wire its buttons. */
     void loadGameplayPanel();
-    /** Open the gameplay page on the current options. */
+    /** Open the gameplay page on the current options, the difficulty holding the keyboard (focusPage). */
     void openGameplayPanel();
     /** Show the difficulty and each checkbox as the options have them. */
     void showGameplayOptions();
@@ -326,7 +355,7 @@ private:
 
     /** Load the autopause options page and wire its checkboxes and buttons. */
     void loadAutoPausePanel();
-    /** Open the autopause page on the current options, describing its first checkbox. */
+    /** Open the autopause page on the current options, its first checkbox holding the keyboard (focusPage). */
     void openAutoPausePanel();
     /** The autopause checkbox states become the current options. */
     void keepAutoPauseOptions();
@@ -334,8 +363,10 @@ private:
 
     /** Load the graphics options page and wire its checkboxes and buttons. */
     void loadGraphicsPanel();
-    /** Open the graphics page on the current options. */
+    /** Open the graphics page on the current options, the brightness holding the keyboard (focusPage). */
     void openGraphicsPanel();
+    /** Describe the graphics page's row that now holds the keyboard, if it is one the page describes. */
+    void describeGraphicsFocus();
     void showGraphicsOptions();
 
     /** Load the screen resolution list and wire its buttons. */
@@ -347,20 +378,24 @@ private:
     void loadAdvancedGraphicsPanel();
     /** Add the Interface Size label and slider below the page's last row, drawn as the graphics page's Brightness. */
     void addInterfaceSizeSlider();
-    /** Open the advanced graphics page on the current options, describing Texture Quality. */
+    /** Open the advanced graphics page on the current options, Anti-aliasing holding the keyboard (focusPage). */
     void openAdvancedGraphicsPanel();
     /** Show the page's choices: each level's name between its arrows, the checkboxes and the slider. */
     void showAdvancedGraphics();
 
     /** Load the sound options page and wire its sliders and buttons. */
     void loadSoundPanel();
-    /** Open the sound page on the current volumes, describing the music volume. */
+    /** Open the sound page on the current volumes, the music volume holding the keyboard (focusPage). */
     void openSoundPanel();
     void showVolumes();
 
     /** Load the advanced sound options page and wire its controls. */
     void loadAdvancedSoundPanel();
-    /** Open the advanced sound page on the current options, describing the environmental effects and whether the device renders them. */
+    /**
+     * Open the advanced sound page on the current options, the environmental
+     * effects holding the keyboard (focusPage), or where the device renders
+     * none, described with the reason.
+     */
     void openAdvancedSoundPanel();
     /**
      * Show the environmental effects as the page holds them. Where the device
@@ -370,7 +405,7 @@ private:
 
     /** Load the mouse settings page and wire its slider and buttons. */
     void loadMousePanel();
-    /** Open the mouse page on the current options, describing the sensitivity. */
+    /** Open the mouse page on the current options, the sensitivity holding the keyboard (focusPage). */
     void openMousePanel();
     void showMouseOptions();
 

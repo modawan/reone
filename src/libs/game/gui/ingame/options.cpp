@@ -125,7 +125,26 @@ std::shared_ptr<IGUI> OptionsMenu::loadPage(const std::string &name) {
     if (!gui) {
         throw ResourceNotFoundException("GUI not found: " + guiResRef(name));
     }
+    // A page's clicks and entries sound as the front page's do.
+    gui->setEventListener(*this);
     return gui;
+}
+
+// A page comes up with a control holding the keyboard, lit and described:
+// the one under the pointer, where it takes the keyboard on hover, or else
+// the first.
+void OptionsMenu::focusPage(IGUI &page, Control &first) {
+    page.clearActiveControl();
+    page.hoverOnOpening(_game.pointerPosition());
+    Control *hovered = nullptr;
+    for (auto &child : page.rootControl().children()) {
+        auto &control = child.get();
+        if (control.isSelected() && control.takesKeyboardOnHover() && control.isVisible() && !control.isDisabled()) {
+            hovered = &control;
+            break;
+        }
+    }
+    page.selectActiveControl(hovered ? *hovered : first);
 }
 
 void OptionsMenu::onGUILoaded() {
@@ -247,13 +266,65 @@ bool OptionsMenu::handle(const input::Event &event) {
         }
         return GameGUI::handle(event);
     }
-    // The top page is modal; Escape leaves it as Close (or Cancel) does.
+    // The top page is modal; Escape leaves it with a click as Close does,
+    // or on the advanced pages as OK does.
     if (escape) {
-        closePage();
+        playClickSound();
+        if (const auto escapePage = _pages.back().escape) {
+            escapePage();
+        } else {
+            closePage();
+        }
+        return true;
+    }
+    if (event.type == input::EventType::KeyDown &&
+        (event.key.code == input::KeyCode::Left || event.key.code == input::KeyCode::Right) &&
+        stepFocusedLevel(event.key.code == input::KeyCode::Right)) {
         return true;
     }
     _pages.back().gui->handle(event);
     return true;
+}
+
+bool OptionsMenu::stepFocusedLevel(bool right) {
+    auto &top = *_pages.back().gui;
+    const auto active = top.activeControl();
+    if (!active) {
+        return false;
+    }
+    const Control *focused = &active->get();
+    // A level's arrow steps it; one hidden at the level's end steps nothing.
+    auto step = [right](Button &leftArrow, Button &rightArrow) {
+        auto &arrow = right ? rightArrow : leftArrow;
+        if (arrow.isVisible()) {
+            arrow.handleClick(0, 0);
+        }
+        return true;
+    };
+    if (&top == _gameplayGUI.get() && focused == _gameplayControls.BTN_DIFFICULTY.get()) {
+        return step(*_gameplayControls.BTN_DIFFLEFT, *_gameplayControls.BTN_DIFFRIGHT);
+    }
+    if (&top == _advancedGraphicsGUI.get()) {
+        const auto &controls = _advancedGraphicsControls;
+        if (focused == controls.BTN_TEXQUAL.get()) {
+            return step(*controls.BTN_TEXQUALLEFT, *controls.BTN_TEXQUALRIGHT);
+        }
+        if (focused == controls.BTN_ANTIALIAS.get()) {
+            return step(*controls.BTN_ANTIALIASLEFT, *controls.BTN_ANTIALIASRIGHT);
+        }
+        if (focused == controls.BTN_ANISOTROPY.get()) {
+            return step(*controls.BTN_ANISOTROPYLEFT, *controls.BTN_ANISOTROPYRIGHT);
+        }
+    }
+    return false;
+}
+
+void OptionsMenu::onClick(const std::string &control) {
+    GameGUI::onClick(control);
+    if (!_pages.empty() && _pages.back().gui == _resolutionGUI.get() &&
+        control == _resolutionControls.LB_RESOLUTIONS->tag()) {
+        keepResolution();
+    }
 }
 
 void OptionsMenu::update(float dt) {
@@ -263,6 +334,9 @@ void OptionsMenu::update(float dt) {
     }
     auto &top = *_pages.back().gui;
     top.update(dt);
+    if (&top == _graphicsGUI.get()) {
+        describeGraphicsFocus();
+    }
     if (&top == _feedbackGUI.get()) {
         // A row describes itself when it gains focus.
         const int row = _feedbackControls.LB_OPTIONS->selectedItemIndex();
@@ -283,8 +357,8 @@ bool OptionsMenu::coversInGameMenu() const {
     return !_pages.empty();
 }
 
-void OptionsMenu::openPage(IGUI &gui, std::function<void()> leave) {
-    _pages.push_back({&gui, std::move(leave)});
+void OptionsMenu::openPage(IGUI &gui, std::function<void()> leave, std::function<void()> escape) {
+    _pages.push_back({&gui, std::move(leave), std::move(escape)});
 }
 
 void OptionsMenu::closePage() {
@@ -420,8 +494,6 @@ static constexpr int kAutoSaveDescriptionStrRef = 38038;
 static constexpr int kReverseMinigameDescriptionStrRef = 48213;
 static constexpr int kReverseMinigameDescriptionStrRefTSL = 48699;
 static constexpr int kReverseInGameDescriptionStrRef = 106490;
-static constexpr int kMouseSettingsDescriptionStrRef = 49071;
-static constexpr int kMouseSettingsDescriptionStrRefTSL = 48720;
 
 void OptionsMenu::loadGameplayPanel() {
     _gameplayGUI = loadPage("optgameplay");
@@ -498,11 +570,6 @@ void OptionsMenu::loadGameplayPanel() {
     controls.BTN_MOUSE->setOnClick([this]() {
         openMousePanel();
     });
-    controls.BTN_MOUSE->setOnSelectionChanged([this](bool selected) {
-        if (selected) {
-            describe(*_gameplayControls.LB_DESC, _game.isTSL() ? kMouseSettingsDescriptionStrRefTSL : kMouseSettingsDescriptionStrRef);
-        }
-    });
     // The defaults are the normal difficulty, autosave and combat movement
     // on, and the other boxes off.
     controls.BTN_DEFAULT->setOnClick([this]() {
@@ -523,7 +590,7 @@ void OptionsMenu::loadGameplayPanel() {
 
 void OptionsMenu::openGameplayPanel() {
     showGameplayOptions();
-    _gameplayControls.LB_DESC->clearItems();
+    focusPage(*_gameplayGUI, *_gameplayControls.BTN_DIFFICULTY);
     openPage(*_gameplayGUI, [] {});
 }
 
@@ -552,6 +619,7 @@ void OptionsMenu::lowerDifficulty() {
     }
     _game.setDifficultyLevel(level - 1);
     showDifficulty();
+    playEnterSound();
 }
 
 void OptionsMenu::raiseDifficulty() {
@@ -561,6 +629,7 @@ void OptionsMenu::raiseDifficulty() {
     }
     _game.setDifficultyLevel(level + 1);
     showDifficulty();
+    playEnterSound();
 }
 
 void OptionsMenu::showDifficulty() {
@@ -577,7 +646,7 @@ void OptionsMenu::showDifficulty() {
 
 // Auto-pause
 
-// The description of the first autopause option, shown when the page opens.
+// The description of the first autopause option.
 static constexpr int kStrRefEndOfRoundDescription = 42445;
 
 void OptionsMenu::loadAutoPausePanel() {
@@ -627,8 +696,7 @@ void OptionsMenu::loadAutoPausePanel() {
 
 void OptionsMenu::openAutoPausePanel() {
     showAutoPauseOptions(_game.autoPauseOptions());
-    // The page opens with the first option's description.
-    describe(*_autoPauseControls.LB_DETAILS, kStrRefEndOfRoundDescription);
+    focusPage(*_autoPauseGUI, *_autoPauseControls.CB_ENDROUND);
     openPage(*_autoPauseGUI, [this] { keepAutoPauseOptions(); });
 }
 
@@ -663,8 +731,6 @@ static constexpr int kGrassDescriptionStrRef = 47955;
 static constexpr int kGrassDescriptionStrRefTSL = 48709;
 static constexpr int kResolutionDescriptionStrRef = 47967;
 static constexpr int kResolutionDescriptionStrRefTSL = 48707;
-static constexpr int kAdvancedGraphicsDescriptionStrRef = 49070;
-static constexpr int kAdvancedGraphicsDescriptionStrRefTSL = 48710;
 static constexpr int kResolutionFromMainMenuStrRef = 115761;
 // TSL's Force Speed box is named and described by custom strings.
 static constexpr int kForceSpeedNameCustomString = 0;
@@ -674,7 +740,7 @@ void OptionsMenu::loadGraphicsPanel() {
     _graphicsGUI = loadPage("optgraphics");
     followKeyboard(*_graphicsGUI, {"BTN_BACK", "BTN_DEFAULT", "BTN_ADVANCED"});
     if (_game.isTSL()) {
-        followKeyboard(*_graphicsGUI, {"BTN_RESOLUTION", "CB_GRASS", "CB_SHADOWS"});
+        followKeyboard(*_graphicsGUI, {"BTN_RESOLUTION", "CB_GRASS", "CB_SHADOWS", "CB_FORCESPEED"});
     }
     auto find = [this](const std::string &tag) { return _graphicsGUI->findControl(tag); };
     auto &controls = _graphicsControls;
@@ -706,9 +772,6 @@ void OptionsMenu::loadGraphicsPanel() {
     });
     controls.SLI_GAMMA->setOnSelectionChanged([this](bool selected) {
         _graphicsControls.SLI_GAMMA->setThumbPulsing(selected);
-        if (selected) {
-            describe(*_graphicsControls.LB_DESC, kGammaDescriptionStrRef);
-        }
     });
 
     // Shadows, grass and Force Speed change at once: the next frame is drawn
@@ -722,29 +785,14 @@ void OptionsMenu::loadGraphicsPanel() {
             options.softShadows = false;
         }
     });
-    controls.CB_SHADOWS->setOnSelectionChanged([this, tsl](bool selected) {
-        if (selected) {
-            describe(*_graphicsControls.LB_DESC, tsl ? kShadowsDescriptionStrRefTSL : kShadowsDescriptionStrRef);
-        }
-    });
     controls.CB_GRASS->setOnClick([this]() {
         _graphicsControls.CB_GRASS->toggle();
         _game.options().graphics.grass = _graphicsControls.CB_GRASS->isOn();
-    });
-    controls.CB_GRASS->setOnSelectionChanged([this, tsl](bool selected) {
-        if (selected) {
-            describe(*_graphicsControls.LB_DESC, tsl ? kGrassDescriptionStrRefTSL : kGrassDescriptionStrRef);
-        }
     });
     if (controls.CB_FORCESPEED) {
         controls.CB_FORCESPEED->setOnClick([this]() {
             _graphicsControls.CB_FORCESPEED->toggle();
             _game.setForceSpeed(_graphicsControls.CB_FORCESPEED->isOn());
-        });
-        controls.CB_FORCESPEED->setOnSelectionChanged([this](bool selected) {
-            if (selected) {
-                describe(*_graphicsControls.LB_DESC, _services.resource.strings.getCustomText(kForceSpeedDescriptionCustomString));
-            }
         });
     }
     // The sequel's in-game menu draws Screen Resolution disabled and says
@@ -762,18 +810,8 @@ void OptionsMenu::loadGraphicsPanel() {
         }
         openResolutionPanel();
     });
-    controls.BTN_RESOLUTION->setOnSelectionChanged([this, tsl](bool selected) {
-        if (selected) {
-            describeForNextStart(*_graphicsControls.LB_DESC, tsl ? kResolutionDescriptionStrRefTSL : kResolutionDescriptionStrRef);
-        }
-    });
     controls.BTN_ADVANCED->setOnClick([this]() {
         openAdvancedGraphicsPanel();
-    });
-    controls.BTN_ADVANCED->setOnSelectionChanged([this, tsl](bool selected) {
-        if (selected) {
-            describe(*_graphicsControls.LB_DESC, tsl ? kAdvancedGraphicsDescriptionStrRefTSL : kAdvancedGraphicsDescriptionStrRef);
-        }
     });
     // The defaults are the starting brightness, and show shadows, grass and
     // the speed blur.
@@ -803,8 +841,35 @@ void OptionsMenu::openGraphicsPanel() {
         options.shadows = true;
     }
     showGraphicsOptions();
-    _graphicsControls.LB_DESC->clearItems();
+    _graphicsDescribed = nullptr;
+    focusPage(*_graphicsGUI, *_graphicsControls.SLI_GAMMA);
+    describeGraphicsFocus();
     openPage(*_graphicsGUI, [] {});
+}
+
+// A row is described as it takes the keyboard, by the pointer or the arrow
+// keys; TSL's rows take it only by the keys. Advanced is never described.
+void OptionsMenu::describeGraphicsFocus() {
+    const auto active = _graphicsGUI->activeControl();
+    const Control *focused = active ? &active->get() : nullptr;
+    if (focused == _graphicsDescribed) {
+        return;
+    }
+    _graphicsDescribed = focused;
+    const auto &controls = _graphicsControls;
+    auto &box = *controls.LB_DESC;
+    const bool tsl = _game.isTSL();
+    if (focused == controls.SLI_GAMMA.get()) {
+        describe(box, kGammaDescriptionStrRef);
+    } else if (focused == controls.BTN_RESOLUTION.get()) {
+        describeForNextStart(box, tsl ? kResolutionDescriptionStrRefTSL : kResolutionDescriptionStrRef);
+    } else if (focused == controls.CB_SHADOWS.get()) {
+        describe(box, tsl ? kShadowsDescriptionStrRefTSL : kShadowsDescriptionStrRef);
+    } else if (focused == controls.CB_GRASS.get()) {
+        describe(box, tsl ? kGrassDescriptionStrRefTSL : kGrassDescriptionStrRef);
+    } else if (focused && focused == controls.CB_FORCESPEED.get()) {
+        describe(box, _services.resource.strings.getCustomText(kForceSpeedDescriptionCustomString));
+    }
 }
 
 void OptionsMenu::showGraphicsOptions() {
@@ -834,20 +899,12 @@ void OptionsMenu::loadResolutionPanel() {
     controls.BTN_OK = std::static_pointer_cast<Button>(find("BTN_OK"));
     controls.LB_RESOLUTIONS = std::static_pointer_cast<ListBox>(find("LB_RESOLUTIONS"));
     useK1ListEntryColors(controls.LB_RESOLUTIONS->protoItem());
-    // A click chooses a mode; OK keeps it.
+    // A press selects a mode; the release on a row, Return or OK keeps the
+    // selected one (onClick).
     controls.LB_RESOLUTIONS->setSelectionMode(ListBox::SelectionMode::OnClick);
-
-    // The running game keeps its window: the chosen mode is the one the next
-    // start opens in.
+    controls.LB_RESOLUTIONS->setClickOnRelease(true);
     controls.BTN_OK->setOnClick([this]() {
-        const int row = _resolutionControls.LB_RESOLUTIONS->selectedItemIndex();
-        if (row >= 0) {
-            const auto &path = _game.options().game.configurationPath;
-            auto start = StartGraphicsOptions::load(path, _game.options().graphics);
-            start.displayMode = _displayModes[row];
-            start.save(path);
-        }
-        closePage();
+        keepResolution();
     });
     controls.BTN_CANCEL->setOnClick([this]() {
         closePage();
@@ -902,7 +959,23 @@ void OptionsMenu::openResolutionPanel() {
         list.setSelectedItemIndex(startRow);
         list.scrollToItem(startRow);
     }
+    // The list holds the keyboard as it opens.
+    _resolutionGUI->clearActiveControl();
+    _resolutionGUI->setActiveControl(list);
     openPage(*_resolutionGUI, [] {});
+}
+
+// The running game keeps its window: the chosen mode is the one the next
+// start opens in.
+void OptionsMenu::keepResolution() {
+    const int row = _resolutionControls.LB_RESOLUTIONS->selectedItemIndex();
+    if (row >= 0) {
+        const auto &path = _game.options().game.configurationPath;
+        auto start = StartGraphicsOptions::load(path, _game.options().graphics);
+        start.displayMode = _displayModes[row];
+        start.save(path);
+    }
+    closePage();
 }
 
 // Advanced graphics
@@ -986,30 +1059,37 @@ void OptionsMenu::loadAdvancedGraphicsPanel() {
     showCheckBoxes(*_advancedGraphicsGUI);
 
     const bool tsl = _game.isTSL();
-    // Each arrow steps its option one level; the page shows the new level.
+    // Each arrow steps its option one level, with the selection's sound; the
+    // page shows the new level.
     controls.BTN_TEXQUALLEFT->setOnClick([this]() {
         _advancedGraphics.start.textureQuality = static_cast<TextureQuality>(static_cast<int>(_advancedGraphics.start.textureQuality) + 1);
         showAdvancedGraphics();
+        playEnterSound();
     });
     controls.BTN_TEXQUALRIGHT->setOnClick([this]() {
         _advancedGraphics.start.textureQuality = static_cast<TextureQuality>(static_cast<int>(_advancedGraphics.start.textureQuality) - 1);
         showAdvancedGraphics();
+        playEnterSound();
     });
     controls.BTN_ANTIALIASLEFT->setOnClick([this]() {
         _advancedGraphics.fxaa = false;
         showAdvancedGraphics();
+        playEnterSound();
     });
     controls.BTN_ANTIALIASRIGHT->setOnClick([this]() {
         _advancedGraphics.fxaa = true;
         showAdvancedGraphics();
+        playEnterSound();
     });
     controls.BTN_ANISOTROPYLEFT->setOnClick([this]() {
         --_advancedGraphics.start.anisotropicFiltering;
         showAdvancedGraphics();
+        playEnterSound();
     });
     controls.BTN_ANISOTROPYRIGHT->setOnClick([this]() {
         ++_advancedGraphics.start.anisotropicFiltering;
         showAdvancedGraphics();
+        playEnterSound();
     });
     controls.CB_SOFTSHADOWS->setOnClick([this]() {
         _advancedGraphics.softShadows = !_advancedGraphics.softShadows;
@@ -1064,24 +1144,28 @@ void OptionsMenu::loadAdvancedGraphicsPanel() {
         _advancedGraphics.start.guiScale = defaults.guiScale;
         showAdvancedGraphics();
     });
-    // OK applies the options the running game can change, Soft Shadows
-    // bringing shadows with them, and keeps the rest for the next start.
-    // Cancel, like Escape, drops the changes.
+    // OK, like Escape, keeps the changes; Cancel drops them.
     controls.BTN_BACK->setOnClick([this]() {
-        auto &options = _game.options().graphics;
-        options.fxaa = _advancedGraphics.fxaa;
-        options.softShadows = _advancedGraphics.softShadows;
-        if (_advancedGraphics.softShadows) {
-            options.shadows = true;
-        }
-        options.vsync = _advancedGraphics.vsync;
-        _advancedGraphics.start.save(_game.options().game.configurationPath);
-        showGraphicsOptions();
-        closePage();
+        keepAdvancedGraphics();
     });
     controls.BTN_CANCEL->setOnClick([this]() {
         closePage();
     });
+}
+
+// The options the running game can change apply at once, Soft Shadows
+// bringing shadows with them, and the rest are kept for the next start.
+void OptionsMenu::keepAdvancedGraphics() {
+    auto &options = _game.options().graphics;
+    options.fxaa = _advancedGraphics.fxaa;
+    options.softShadows = _advancedGraphics.softShadows;
+    if (_advancedGraphics.softShadows) {
+        options.shadows = true;
+    }
+    options.vsync = _advancedGraphics.vsync;
+    _advancedGraphics.start.save(_game.options().game.configurationPath);
+    showGraphicsOptions();
+    closePage();
 }
 
 void OptionsMenu::addInterfaceSizeSlider() {
@@ -1160,9 +1244,8 @@ void OptionsMenu::openAdvancedGraphicsPanel() {
     auto &anisotropy = _advancedGraphics.start.anisotropicFiltering;
     anisotropy = std::clamp(anisotropy, 0, kAnisotropyLevels - 1);
     showAdvancedGraphics();
-    describeForNextStart(*_advancedGraphicsControls.LB_DESC,
-                         _game.isTSL() ? kTextureQualityDescriptionStrRefTSL : kTextureQualityDescriptionStrRef);
-    openPage(*_advancedGraphicsGUI, [] {});
+    focusPage(*_advancedGraphicsGUI, *_advancedGraphicsControls.BTN_ANTIALIAS);
+    openPage(*_advancedGraphicsGUI, [] {}, [this] { keepAdvancedGraphics(); });
 }
 
 void OptionsMenu::showAdvancedGraphics() {
@@ -1200,8 +1283,8 @@ static constexpr int kMusicVolumeDescriptionStrRef = 42311;
 static constexpr int kVoiceVolumeDescriptionStrRef = 42312;
 static constexpr int kSoundVolumeDescriptionStrRef = 42313;
 static constexpr int kMovieVolumeDescriptionStrRef = 47921;
-static constexpr int kAdvancedSoundDescriptionStrRef = 49073;
-static constexpr int kAdvancedSoundDescriptionStrRefTSL = 48717;
+// KotOR's Default gives movies all of their volume; TSL's the others' level.
+static constexpr int kK1DefaultMovieVolume = 100;
 
 void OptionsMenu::loadSoundPanel() {
     _soundGUI = loadPage("optsound");
@@ -1240,19 +1323,13 @@ void OptionsMenu::loadSoundPanel() {
     controls.BTN_ADVANCED->setOnClick([this]() {
         openAdvancedSoundPanel();
     });
-    const int advancedStrRef = _game.isTSL() ? kAdvancedSoundDescriptionStrRefTSL : kAdvancedSoundDescriptionStrRef;
-    controls.BTN_ADVANCED->setOnSelectionChanged([this, advancedStrRef](bool selected) {
-        if (selected) {
-            describe(*_soundControls.LB_DESC, advancedStrRef);
-        }
-    });
     controls.BTN_DEFAULT->setOnClick([this]() {
         const AudioOptions defaults;
         auto &mixer = _services.audio.mixer;
         mixer.setVolume(AudioType::Music, defaults.musicVolume);
         mixer.setVolume(AudioType::Voice, defaults.voiceVolume);
         mixer.setVolume(AudioType::Sound, defaults.soundVolume);
-        mixer.setVolume(AudioType::Movie, defaults.movieVolume);
+        mixer.setVolume(AudioType::Movie, _game.isTSL() ? defaults.movieVolume : kK1DefaultMovieVolume);
         showVolumes();
     });
     controls.BTN_BACK->setOnClick([this]() {
@@ -1262,8 +1339,7 @@ void OptionsMenu::loadSoundPanel() {
 
 void OptionsMenu::openSoundPanel() {
     showVolumes();
-    // The page opens on the music volume.
-    describe(*_soundControls.LB_DESC, kMusicVolumeDescriptionStrRef);
+    focusPage(*_soundGUI, *_soundControls.SLI_MUSIC);
     openPage(*_soundGUI, [] {});
 }
 
@@ -1326,10 +1402,9 @@ void OptionsMenu::loadAdvancedSoundPanel() {
         _environmentalEffects = AudioOptions().environmentalEffects;
         showAdvancedSound();
     });
-    // OK keeps the page's choice; Cancel, like Escape, drops it.
+    // OK, like Escape, keeps the page's choice; Cancel drops it.
     controls.BTN_BACK->setOnClick([this]() {
-        _game.setEnvironmentalEffects(_environmentalEffects);
-        closePage();
+        keepAdvancedSound();
     });
     controls.BTN_CANCEL->setOnClick([this]() {
         closePage();
@@ -1339,13 +1414,20 @@ void OptionsMenu::loadAdvancedSoundPanel() {
 void OptionsMenu::openAdvancedSoundPanel() {
     _environmentalEffects = _game.options().audio.environmentalEffects;
     showAdvancedSound();
-    std::string description {kEnvironmentalEffectsDescription};
     // A disabled checkbox never takes focus, so the page says why as it opens.
-    if (!_game.environmentalEffectsAvailable()) {
-        description += "\n\n" + kNoEnvironmentalEffectsNote;
+    if (_game.environmentalEffectsAvailable()) {
+        focusPage(*_advancedSoundGUI, *_advancedSoundControls.CB_ENVEFFECTS);
+    } else {
+        _advancedSoundGUI->clearActiveControl();
+        describe(*_advancedSoundControls.LB_DESC,
+                 std::string(kEnvironmentalEffectsDescription) + "\n\n" + kNoEnvironmentalEffectsNote);
     }
-    describe(*_advancedSoundControls.LB_DESC, description);
-    openPage(*_advancedSoundGUI, [] {});
+    openPage(*_advancedSoundGUI, [] {}, [this] { keepAdvancedSound(); });
+}
+
+void OptionsMenu::keepAdvancedSound() {
+    _game.setEnvironmentalEffects(_environmentalEffects);
+    closePage();
 }
 
 void OptionsMenu::showAdvancedSound() {
@@ -1414,7 +1496,7 @@ void OptionsMenu::loadMousePanel() {
 
 void OptionsMenu::openMousePanel() {
     showMouseOptions();
-    describe(*_mouseControls.LB_DESC, _game.isTSL() ? kMouseSensitivityDescriptionStrRefTSL : kMouseSensitivityDescriptionStrRef);
+    focusPage(*_mouseGUI, *_mouseControls.SLI_MOUSESEN);
     openPage(*_mouseGUI, [] {});
 }
 
