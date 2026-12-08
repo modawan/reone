@@ -17,7 +17,6 @@
 
 #pragma once
 
-#include "checkutil.h"
 #include "logspec.h"
 #include "types.h"
 
