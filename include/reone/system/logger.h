@@ -52,6 +52,15 @@ public:
     /** The spec the levels come from, as init or setSpec last set it. */
     LogSpec spec() const;
 
+    /**
+     * Sets the least severe level whose lines carry a backtrace after their
+     * message, error until it's called. A line logged inside a catch block
+     * carries where the exception was thrown, where the build records that,
+     * and any other line the stack it was logged from. Other threads can log
+     * meanwhile.
+     */
+    void setBacktraceSeverity(LogSeverity severity);
+
     void append(std::string message,
                 LogChannel channel,
                 LogSeverity severity);
@@ -99,6 +108,9 @@ private:
     // interleave.
     LogSpec _spec;
     mutable std::mutex _specMutex;
+    // setBacktraceSeverity stores it and append loads it, both relaxed, as
+    // the levels are.
+    std::atomic<LogSeverity> _backtraceSeverity {LogSeverity::Error};
     std::unique_ptr<std::ostream> _stream;
     std::optional<std::string> _filename;
     bool _inited {false};

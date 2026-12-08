@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include "reone/system/crashreport.h"
 #include "reone/system/logger.h"
 
 using namespace reone;
@@ -167,6 +168,75 @@ TEST(Logger, should_write_an_error_at_once) {
     logger.append("the error", LogChannel::Global, LogSeverity::Error);
 
     EXPECT_TRUE(contains(output, "the error"));
+}
+
+TEST(Logger, should_put_a_backtrace_after_an_error) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
+
+    logger.append("the error", LogChannel::Global, LogSeverity::Error);
+
+    EXPECT_TRUE(contains(output, "the error\nBacktrace:\n"));
+#ifndef _MSC_VER
+    // MSVC's Release builds have no PDB to name frames from.
+    EXPECT_TRUE(contains(output, "should_put_a_backtrace_after_an_error"));
+#endif
+}
+
+TEST(Logger, should_put_no_backtrace_after_a_warning_by_default) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
+
+    logger.append("the warning", LogChannel::Global, LogSeverity::Warn);
+
+    EXPECT_TRUE(contains(output, "the warning"));
+    EXPECT_FALSE(contains(output, "Backtrace:"));
+}
+
+TEST(Logger, should_put_a_backtrace_after_each_line_from_the_level_it_is_given) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
+    logger.setBacktraceSeverity(LogSeverity::Warn);
+
+    logger.append("the info", LogChannel::Global, LogSeverity::Info);
+    logger.append("the warning", LogChannel::Global, LogSeverity::Warn);
+
+    EXPECT_TRUE(contains(output, "the info\n"));
+    EXPECT_FALSE(contains(output, "the info\nBacktrace:"));
+    EXPECT_TRUE(contains(output, "the warning\nBacktrace:\n"));
+}
+
+TEST(Logger, should_put_no_backtrace_after_an_error_when_backtraces_are_off) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
+    logger.setBacktraceSeverity(LogSeverity::Off);
+
+    logger.append("the error", LogChannel::Global, LogSeverity::Error);
+
+    EXPECT_TRUE(contains(output, "the error"));
+    EXPECT_FALSE(contains(output, "Backtrace:"));
+}
+
+TEST(Logger, should_put_where_a_caught_exception_was_thrown_after_an_error) {
+    std::stringbuf output;
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&output));
+    bool recorded = false;
+
+    try {
+        throw std::runtime_error("thrown for the test");
+    } catch (const std::exception &) {
+        recorded = !thrownFromBacktrace().empty();
+        logger.append("the error", LogChannel::Global, LogSeverity::Error);
+    }
+
+    // A build that can't record where exceptions are thrown gives the stack
+    // the line was logged from.
+    EXPECT_TRUE(contains(output, recorded ? "the error\nThrown from:\n" : "the error\nBacktrace:\n"));
 }
 
 // Counts how often it's formatted, to tell whether a message was built.

@@ -31,7 +31,7 @@ option(BUILD_NCSRUN "build ncsrun application" ON)
 
 option(ENABLE_MOVIE "enable movie playback" ON)
 option(ENABLE_ASAN "enable address sanitizer" OFF)
-option(ENABLE_THROW_SITE_TRACES "log where fatal exceptions are thrown" ON)
+option(ENABLE_THROW_SITE_TRACES "log where caught and fatal exceptions are thrown" ON)
 
 # END Options
 
