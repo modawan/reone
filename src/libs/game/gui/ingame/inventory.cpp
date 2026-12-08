@@ -367,7 +367,9 @@ void InventoryMenu::refreshItems(int selectedRow) {
         row.iconTexture = item.icon;
         row.iconFrame = itemFrameTexture(item.stackSize);
         if (item.stackSize > 1) row.iconText = std::to_string(item.stackSize);
-        if (item.newlyAcquired) useK1NewEntryStyle(row);
+        if (item.newlyAcquired) {
+            useNewEntryStyle(row);
+        }
         _controls.LB_ITEMS->addItem(std::move(row));
     }
     if (!_listedItems.empty()) {

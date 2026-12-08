@@ -390,12 +390,11 @@ void PresentationGUI::useK1ListEntryColors(Control &protoItem) {
     protoItem.setHilightColor(_hilightColor);
 }
 
-void PresentationGUI::useK1NewEntryStyle(ListBox::Item &entry) const {
+void PresentationGUI::useNewEntryStyle(ListBox::Item &entry) const {
     static constexpr float kNewEntryFrameAlpha = 0.5f;
-    if (isTSL()) {
-        return;
-    }
-    entry.frameColor = kGUIColorNew;
+    const glm::vec3 color {isTSL() ? kTSLColorBonus : kGUIColorNew};
+    entry.borderColor = color;
+    entry.hilightColor = color;
     entry.frameAlpha = kNewEntryFrameAlpha;
 }
 

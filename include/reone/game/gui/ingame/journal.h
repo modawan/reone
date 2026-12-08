@@ -133,6 +133,10 @@ private:
     void updateListControls();
 
     void refreshEntryText(const std::string &plotId);
+    /** The pointer leaving the quest list leaves the quest shown. */
+    void onSelectionChanged(const std::string &control, bool selected) override;
+    /** The quest shown is left: in TSL a new quest's row stops looking new. */
+    void leaveShownQuest();
 
     /** Load KotOR's quest items panel with the journal, and wire its list and Back button. */
     void loadQuestItemsPanel();

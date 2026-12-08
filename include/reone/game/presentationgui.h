@@ -210,17 +210,17 @@ protected:
      */
     void useBakedItemSlotArt(gui::ListBox &listBox);
     /**
-     * KotOR draws the entries of its item and quest lists, item icon frames
-     * included, in the GUI's base colour, and in its hilight colour while
-     * selected, whatever colours the list's prototype is authored in.
+     * KotOR draws the entries of its quest, ability and resolution lists in
+     * the GUI's base colour, and in its hilight colour while selected,
+     * whatever colours the list's prototype is authored in.
      */
     void useK1ListEntryColors(gui::Control &protoItem);
     /**
-     * KotOR draws a list entry the player has not looked at yet in its new
-     * colour, selected or not, with its frames at half opacity while
-     * unselected.
+     * A list entry the player has not looked at yet, an item or a quest, has
+     * its frames in the new colour, KotOR's purple or TSL's bonus colour,
+     * selected or not, at half opacity while unselected.
      */
-    void useK1NewEntryStyle(gui::ListBox::Item &entry) const;
+    void useNewEntryStyle(gui::ListBox::Item &entry) const;
     /**
      * Every row of an item list draws its border and its icon's frame in the
      * item row colour, and in the item row hilight colour while hilighted;

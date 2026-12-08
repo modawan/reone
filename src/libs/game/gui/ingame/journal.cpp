@@ -215,7 +215,7 @@ void JournalMenu::refresh() {
             item.text = _game.substituteLogTokens(std::move(item.text));
         }
         if (row.quest->unread) {
-            useK1NewEntryStyle(item);
+            useNewEntryStyle(item);
         }
         _controls.LB_ITEMS->addItem(std::move(item));
     }
@@ -261,7 +261,9 @@ void JournalMenu::open() {
     refresh();
 }
 
+// The quests read so far stop being new as the list is sorted.
 void JournalMenu::setSort(Sort sort) {
+    markReadQuestsSeen();
     _sort = sort;
     _game.journal().setSortOrder(static_cast<int>(sort));
     updateListControls();
@@ -299,8 +301,8 @@ void JournalMenu::updateListControls() {
     _controls.BTN_SORT->setTextMessage(strings.getText(kSortStrRef) + " " + sortName(nextSort(_sort)));
 }
 
-// A new quest read in the journal shows as new until another is read, and
-// stops being new once the journal is left.
+// The quests read while the journal is shown stop being new as the list is
+// sorted, the lists are swapped or the journal is left.
 void JournalMenu::markReadQuestsSeen() {
     Journal &journal = _game.journal();
     for (const auto &plotId : _readQuests) {
@@ -309,15 +311,32 @@ void JournalMenu::markReadQuestsSeen() {
     _readQuests.clear();
 }
 
+void JournalMenu::onSelectionChanged(const std::string &control, bool selected) {
+    GameGUI::onSelectionChanged(control, selected);
+    if (control == "LB_ITEMS" && !selected) {
+        leaveShownQuest();
+    }
+}
+
+// In TSL a new quest's row looks as the others do once the pointer leaves the
+// list or another quest is shown; in KotOR it keeps its look until the list
+// is filled again.
+void JournalMenu::leaveShownQuest() {
+    if (!isTSL()) {
+        return;
+    }
+    for (int i = 0; i < _controls.LB_ITEMS->getItemCount(); ++i) {
+        if (_controls.LB_ITEMS->getItemAt(i).tag == _shownQuest) {
+            _controls.LB_ITEMS->clearItemColors(i);
+        }
+    }
+}
+
 void JournalMenu::refreshEntryText(const std::string &plotId) {
     _controls.LBL_ITEM_DESCRIPTION->clearItems();
 
-    if (!_shownQuest.empty() && _shownQuest != plotId) {
-        for (int i = 0; i < _controls.LB_ITEMS->getItemCount(); ++i) {
-            if (_controls.LB_ITEMS->getItemAt(i).tag == _shownQuest) {
-                _controls.LB_ITEMS->clearItemFrameStyle(i);
-            }
-        }
+    if (_shownQuest != plotId) {
+        leaveShownQuest();
     }
     _shownQuest = plotId;
     if (std::find(_readQuests.begin(), _readQuests.end(), plotId) == _readQuests.end()) {
