@@ -19,7 +19,6 @@
 #include "../fixtures/itempresentation.h"
 #include "reone/game/d20/skill.h"
 #include "reone/game/game.h"
-#include "reone/game/gui/ingame.h"
 #include "reone/game/gui/ingame/abilities.h"
 #include "reone/game/gui/ingame/character.h"
 #include "reone/gui/di/services.h"
@@ -55,10 +54,9 @@ protected:
         OptionsView optionView(gameOptions, options, audioOptions);
         StubConsole console;
         Game game(GameID::KotOR, {}, optionView, view, console);
-        InGameMenu parent(game, view);
         std::shared_ptr<GameGUI> menu;
         if (type == Menu::Character) {
-            menu = std::make_shared<CharacterMenu>(game, parent, view);
+            menu = std::make_shared<CharacterMenu>(game, view);
         } else {
             auto skill = std::make_shared<Skill>();
             skill->name = "Synthetic skill";

@@ -31,19 +31,20 @@ namespace reone {
 namespace game {
 
 class Creature;
-class InGameMenu;
 
 class CharacterMenu : public GameGUI {
 public:
     CharacterMenu(
         Game &game,
-        InGameMenu &inGameMenu,
         ServicesView &services) :
-        GameGUI(game, services),
-        _inGameMenu(inGameMenu) {
+        GameGUI(game, services) {
         _resRef = guiResRef("character");
     }
 
+    /**
+     * Tab changes character; Return opens the level-up when one is
+     * available. The AI script panel, while open, takes every event.
+     */
     bool handle(const input::Event &event) override;
     void update(float dt) override;
     void clearSelection() override;
@@ -52,31 +53,24 @@ public:
     void refreshCharacter() override { refreshControls(); }
     /**
      * Shows the sheet as it opens: its 3D view shows the leader afresh,
-     * facing the camera. Back from a level-up the sheet opened, the view
-     * stays as it was.
+     * facing the camera, and its roster browse starts over. Back from a
+     * level-up the sheet opened, the view stays as it was.
      */
     void open();
 
 private:
-    static constexpr int kNumControlsGood = 10;
-    static constexpr int kNumControlsBar = 6;
-
     struct Controls {
         std::shared_ptr<gui::Button> BTN_3DCHAR;
         std::shared_ptr<gui::Button> BTN_AUTO;
         std::shared_ptr<gui::Button> BTN_CHANGE1;
         std::shared_ptr<gui::Button> BTN_CHANGE2;
+        std::shared_ptr<gui::Button> BTN_CHARLEFT;
+        std::shared_ptr<gui::Button> BTN_CHARRIGHT;
         std::shared_ptr<gui::Button> BTN_EXIT;
         std::shared_ptr<gui::Button> BTN_LEVELUP;
         std::shared_ptr<gui::Button> BTN_SCRIPTS;
         std::shared_ptr<gui::Label> LBL_3DCHAR;
         std::shared_ptr<gui::Label> LBL_ADORN;
-        std::shared_ptr<gui::Label> LBL_BAR1;
-        std::shared_ptr<gui::Label> LBL_BAR2;
-        std::shared_ptr<gui::Label> LBL_BAR3;
-        std::shared_ptr<gui::Label> LBL_BAR4;
-        std::shared_ptr<gui::Label> LBL_BAR5;
-        std::shared_ptr<gui::Label> LBL_BAR6;
         std::shared_ptr<gui::Label> LBL_BEVEL;
         std::shared_ptr<gui::Label> LBL_BEVEL2;
         std::shared_ptr<gui::Label> LBL_CHA;
@@ -143,7 +137,7 @@ private:
 
     /**
      * KotOR's AI script panel, opened over the screen from BTN_SCRIPTS. Its
-     * rows are the aiscripts table, one per AI style the leader may take.
+     * rows are the aiscripts table, one per AI style a character may take.
      */
     struct ScriptSelectControls {
         std::shared_ptr<gui::Button> BTN_Accept;
@@ -163,21 +157,20 @@ private:
     Controls _controls;
 
     std::vector<std::shared_ptr<gui::Button>> _lblGood;
-    std::vector<std::shared_ptr<gui::Label>> _lblBar;
-
-    InGameMenu &_inGameMenu;
 
     std::shared_ptr<gui::IGUI> _scriptSelectGUI;
     ScriptSelectControls _scriptSelectControls;
     std::vector<ScriptRow> _scriptRows;
     /** The creature whose AI style the open panel sets. */
     uint32_t _scriptSubject {0};
+    /** KotOR's roster browse on this screen. */
+    RosterBrowse _rosterBrowse;
 
-    /** The creature the 3D view shows, for the leader it stands for. */
+    /** The creature the 3D view shows, for the character it stands for. */
     std::shared_ptr<Creature> _shownCreature;
-    /** The leader the shown creature was built for. */
-    std::weak_ptr<Creature> _shownLeader;
-    /** The leader's good/evil as the view shows it. */
+    /** The character the shown creature was built for. */
+    std::weak_ptr<Creature> _shownCharacter;
+    /** The character's good/evil as the view shows it. */
     int _shownGoodEvil {0};
     /** Whether the pointer is on the 3D view's button. */
     bool _turnButtonHovered {false};
@@ -192,28 +185,23 @@ private:
 
     /** Load the AI script panel, one row per aiscripts row, and wire its buttons. */
     void loadScriptSelectPanel();
-    /** Open the AI script panel for the leader, its current style marked and focused. */
+    /** Open the AI script panel for the character shown, its current style marked and focused. */
     void openScriptSelectPanel();
     /** The row's style becomes the panel's creature's AI style, and the panel closes. */
     void selectScript(int row);
     void showScriptDescription(int row);
 
+    /** Whether the sheet offers a level-up: the leader's, while the player is shown. */
+    bool levelUpOffered() const;
+
     void bindControls() {
         _controls.BTN_3DCHAR = findControl<gui::Button>("BTN_3DCHAR");
         _controls.BTN_AUTO = findControl<gui::Button>("BTN_AUTO");
-        _controls.BTN_CHANGE1 = findControl<gui::Button>("BTN_CHANGE1");
-        _controls.BTN_CHANGE2 = findControl<gui::Button>("BTN_CHANGE2");
         _controls.BTN_EXIT = findControl<gui::Button>("BTN_EXIT");
         _controls.BTN_LEVELUP = findControl<gui::Button>("BTN_LEVELUP");
         _controls.BTN_SCRIPTS = findControl<gui::Button>("BTN_SCRIPTS");
         _controls.LBL_3DCHAR = findControl<gui::Label>("LBL_3DCHAR");
         _controls.LBL_ADORN = findControl<gui::Label>("LBL_ADORN");
-        _controls.LBL_BAR1 = findControl<gui::Label>("LBL_BAR1");
-        _controls.LBL_BAR2 = findControl<gui::Label>("LBL_BAR2");
-        _controls.LBL_BAR3 = findControl<gui::Label>("LBL_BAR3");
-        _controls.LBL_BAR4 = findControl<gui::Label>("LBL_BAR4");
-        _controls.LBL_BAR5 = findControl<gui::Label>("LBL_BAR5");
-        _controls.LBL_BAR6 = findControl<gui::Label>("LBL_BAR6");
         _controls.LBL_BEVEL = findControl<gui::Label>("LBL_BEVEL");
         _controls.LBL_BEVEL2 = findControl<gui::Label>("LBL_BEVEL2");
         _controls.LBL_CHA = findControl<gui::Label>("LBL_CHA");
@@ -276,20 +264,28 @@ private:
         _controls.LBL_WIS_MOD = findControl<gui::Label>("LBL_WIS_MOD");
         _controls.LBL_XP_BACK = findControl<gui::Label>("LBL_XP_BACK");
         _controls.SLD_ALIGN = findControl<gui::Slider>("SLD_ALIGN");
+        if (!isTSL()) {
+            // Only KotOR's sheet has portrait buttons of its own; TSL's are
+            // the menu's footer.
+            _controls.BTN_CHANGE1 = findControl<gui::Button>("BTN_CHANGE1");
+            _controls.BTN_CHANGE2 = findControl<gui::Button>("BTN_CHANGE2");
+            _controls.BTN_CHARLEFT = findControl<gui::Button>("BTN_CHARLEFT");
+            _controls.BTN_CHARRIGHT = findControl<gui::Button>("BTN_CHARRIGHT");
+        }
     }
 
+    /** Shows the values and the 3D view of the character the sheet shows, as they are now. */
+    void refreshValues();
     void refreshPortraits();
     /**
      * Asks whether the leader should take every level its experience allows
      * by itself, and on Yes levels it (Creature::autoLevelUp).
      */
     void confirmAutoLevelUp();
-    /** Hands control to a party member, whom the screen then shows. */
-    void changeCharacter(int member);
     /**
-     * Shows the leader in the 3D view, in what it wears, posed for its
-     * good/evil and facing the camera, when the view shows no creature yet
-     * or the leader or its good/evil has changed.
+     * Shows the character the sheet shows in the 3D view, in what it wears,
+     * posed for its good/evil and facing the camera, when the view shows no
+     * creature yet or the character or its good/evil has changed.
      */
     void refresh3D();
     /** Turns the view's character \p degrees, one way or the other. */
@@ -297,12 +293,12 @@ private:
     /** Show, in TSL, the line describing the leader's Pure Good or Pure Evil Force mastery. */
     void refreshForceMastery(const Creature &leader);
     /** Vitality, Defense and, for a Force user, Force points. */
-    void refreshPools(const Creature &leader);
-    void refreshAbilities(const Creature &leader);
-    void refreshSavingThrows(const Creature &leader);
-    void refreshExperience(const Creature &leader);
-    /** KotOR: the leader's effect icons. */
-    void refreshEffectIcons(const Creature &leader);
+    void refreshPools(const Creature &character);
+    void refreshAbilities(const Creature &character);
+    void refreshSavingThrows(const Creature &character);
+    void refreshExperience(const Creature &character);
+    /** KotOR: the character's effect icons. */
+    void refreshEffectIcons(const Creature &character);
 
     std::string describeClass(ClassType clazz) const;
 };

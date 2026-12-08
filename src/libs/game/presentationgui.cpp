@@ -651,11 +651,8 @@ bool PresentationGUI::isPartyKey(const input::Event &event) {
 }
 
 bool PresentationGUI::changeCharacterOnKey(const MenuCharacterChange &change) {
-    if (!change.browsing()) {
-        return changeCharacterOnPartyKey(change.passOn);
-    }
     playEnterSound();
-    return change.showNext();
+    return change.browsing() ? change.showNext() : change.passOn(1);
 }
 
 bool PresentationGUI::changeCharacterOnButton(int button, const MenuCharacterChange &change) {
@@ -676,11 +673,6 @@ bool PresentationGUI::changeCharacterByPortrait(int target, const std::function<
     }
     playEnterSound();
     return true;
-}
-
-bool PresentationGUI::changeCharacterOnPartyKey(const std::function<bool(int)> &change) {
-    playEnterSound();
-    return change(1);
 }
 
 void PresentationGUI::onSelectionChanged(const std::string &control, bool selected) {

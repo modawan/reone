@@ -26,7 +26,7 @@
 #include "reone/game/di/services.h"
 #include "reone/game/forcerules.h"
 #include "reone/game/game.h"
-#include "reone/game/gui/ingame.h"
+#include "reone/game/gui/sounds.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/party.h"
 #include "reone/game/types.h"
@@ -96,55 +96,36 @@ void CharacterMenu::onGUILoaded() {
     loadBackground(BackgroundType::Menu);
     bindControls();
 
-    if (_controls.LBL_GOOD1)
-        _lblGood.push_back(_controls.LBL_GOOD1);
-    if (_controls.LBL_GOOD2)
-        _lblGood.push_back(_controls.LBL_GOOD2);
-    if (_controls.LBL_GOOD3)
-        _lblGood.push_back(_controls.LBL_GOOD3);
-    if (_controls.LBL_GOOD4)
-        _lblGood.push_back(_controls.LBL_GOOD4);
-    if (_controls.LBL_GOOD5)
-        _lblGood.push_back(_controls.LBL_GOOD5);
-    if (_controls.LBL_GOOD6)
-        _lblGood.push_back(_controls.LBL_GOOD6);
-    if (_controls.LBL_GOOD7)
-        _lblGood.push_back(_controls.LBL_GOOD7);
-    if (_controls.LBL_GOOD8)
-        _lblGood.push_back(_controls.LBL_GOOD8);
-    if (_controls.LBL_GOOD9)
-        _lblGood.push_back(_controls.LBL_GOOD9);
-    if (_controls.LBL_GOOD10)
-        _lblGood.push_back(_controls.LBL_GOOD10);
-
-    if (_controls.LBL_BAR1)
-        _lblBar.push_back(_controls.LBL_BAR1);
-    if (_controls.LBL_BAR2)
-        _lblBar.push_back(_controls.LBL_BAR2);
-    if (_controls.LBL_BAR3)
-        _lblBar.push_back(_controls.LBL_BAR3);
-    if (_controls.LBL_BAR4)
-        _lblBar.push_back(_controls.LBL_BAR4);
-    if (_controls.LBL_BAR5)
-        _lblBar.push_back(_controls.LBL_BAR5);
-    if (_controls.LBL_BAR6)
-        _lblBar.push_back(_controls.LBL_BAR6);
+    // KotOR's effect icon slots, those the layout has. The layout makes them
+    // buttons, but they only show an icon: the pointer reaches the 3D view
+    // behind them.
+    for (const auto &label : {_controls.LBL_GOOD1, _controls.LBL_GOOD2, _controls.LBL_GOOD3, _controls.LBL_GOOD4,
+                              _controls.LBL_GOOD5, _controls.LBL_GOOD6, _controls.LBL_GOOD7, _controls.LBL_GOOD8,
+                              _controls.LBL_GOOD9, _controls.LBL_GOOD10}) {
+        if (label) {
+            label->setSelectable(false);
+            _lblGood.push_back(label);
+        }
+    }
 
     // The alignment meter's light and dark labels are outlined in black.
     _controls.LBL_LIGHT->setTextOutlined(true);
     _controls.LBL_DARK->setTextOutlined(true);
 
-    if (_game.isTSL()) {
-        _controls.BTN_CHANGE1 = _inGameMenu.getBtnChange2();
-        _controls.BTN_CHANGE2 = _inGameMenu.getBtnChange3();
-    }
-
     turnK1PartyArrowRight();
     if (_controls.BTN_3DCHAR) {
         _controls.BTN_3DCHAR->setOnSelectionChanged([this](bool selected) { _turnButtonHovered = selected; });
     }
-    // The alignment meter shows the character's alignment; it is not moved.
-    _controls.SLD_ALIGN->setDisabled(true);
+    // The alignment slider only shows the character's alignment: it takes no
+    // pointer, press or key.
+    _controls.SLD_ALIGN->setSelectable(false);
+    if (_game.isTSL()) {
+        followKeyboard(*_gui, {"BTN_3DCHAR", "BTN_AUTO", "BTN_LEVELUP", "BTN_EXIT"});
+    } else {
+        followKeyboard(*_gui, {"BTN_3DCHAR", "BTN_CHARLEFT", "BTN_CHARRIGHT", "BTN_AUTO", "BTN_LEVELUP", "BTN_CHANGE1",
+                               "BTN_CHANGE2", "BTN_EXIT", "BTN_SCRIPTS"});
+    }
+
     // The level-up buttons' texts pulse until the pointer first leaves them.
     _controls.BTN_AUTO->setTextPulsing(true);
     _controls.BTN_LEVELUP->setTextPulsing(true);
@@ -159,33 +140,26 @@ void CharacterMenu::onGUILoaded() {
     });
 
     if (!_game.isTSL()) {
-        // _controls.btnCharLeft->setVisible(false);
-        // _controls.btnCharRight->setVisible(false);
-
         for (auto &control : _lblGood) {
             control->setVisible(false);
         }
 
         _controls.LBL_MORE->setVisible(false);
-        // A portrait hands control to its party member.
-        _controls.BTN_CHANGE1->setOnClick([this]() { changeCharacter(1); });
-        _controls.BTN_CHANGE2->setOnClick([this]() { changeCharacter(2); });
-        // The arrows step through the party: left to the member before the
-        // leader, right to the next.
-        if (auto left = findControl<Button>("BTN_CHARLEFT")) {
-            left->setOnClick([this]() {
-                if (stepMenuCharacter(-1)) {
+        // While the roster is browsed, the sheet's portrait buttons sound
+        // whether or not they show another companion.
+        bindMenuPortraits(
+            _rosterBrowse, *_controls.BTN_CHANGE1, *_controls.BTN_CHANGE2, optionalControl(_controls.BTN_CHARLEFT),
+            optionalControl(_controls.BTN_CHARRIGHT),
+            [this](int button) {
+                const bool browsed = _game.party().isRosterBrowsed();
+                if (changeMenuCharacterByButton(_rosterBrowse, button)) {
+                    if (browsed) {
+                        playEnterSound();
+                    }
                     refreshControls();
                 }
-            });
-        }
-        if (auto right = findControl<Button>("BTN_CHARRIGHT")) {
-            right->setOnClick([this]() {
-                if (stepMenuCharacter(1)) {
-                    refreshControls();
-                }
-            });
-        }
+            },
+            [this]() { refreshControls(); });
         _controls.BTN_SCRIPTS->setOnClick([this]() {
             openScriptSelectPanel();
         });
@@ -194,14 +168,6 @@ void CharacterMenu::onGUILoaded() {
 }
 
 bool CharacterMenu::handle(const input::Event &event) {
-    // KotOR's sheet takes the party key: control goes to the next member
-    // standing, whom the sheet then shows. TSL's takes none.
-    if (!modalPanelOpen() && !_game.isTSL() && isPartyKey(event)) {
-        if (changeMenuCharacterOnPartyKey()) {
-            refreshControls();
-        }
-        return true;
-    }
     if (!modalPanelOpen()) {
         const bool press = event.type == input::EventType::MouseButtonDown;
         if ((press || event.type == input::EventType::MouseButtonUp) &&
@@ -218,6 +184,20 @@ bool CharacterMenu::handle(const input::Event &event) {
             } else if (!press && _heldTurn == way) {
                 _heldTurn.reset();
             }
+        }
+        if (isPartyKey(event)) {
+            if (changeMenuCharacterOnKey(_rosterBrowse)) {
+                refreshControls();
+            }
+            return true;
+        }
+        // Return opens the controlled character's level-up when the sheet
+        // offers it, with a click, and still goes to the sheet.
+        if (event.type == input::EventType::KeyDown && !event.key.repeat &&
+            (event.key.code == input::KeyCode::Return || event.key.code == input::KeyCode::KeypadEnter) &&
+            levelUpOffered()) {
+            playClickSound();
+            _levelUpOpened = _game.openLevelUp();
         }
     } else if (event.type == input::EventType::KeyDown &&
                (event.key.code == input::KeyCode::Return || event.key.code == input::KeyCode::KeypadEnter)) {
@@ -243,11 +223,29 @@ void CharacterMenu::onClick(const std::string &control) {
     GameGUI::onClick(control);
 }
 
+// The sheet offers the leader's level-up, not a browsed companion's.
+bool CharacterMenu::levelUpOffered() const {
+    auto leader = _game.party().getLeader();
+    return _rosterBrowse.shown() == RosterBrowse::kPlayer && leader && leader->isLevelUpPending();
+}
+
 void CharacterMenu::update(float dt) {
-    std::shared_ptr<Creature> leader(_game.party().getLeader());
-    _controls.BTN_LEVELUP->setVisible(leader->isLevelUpPending());
-    _controls.BTN_AUTO->setVisible(leader->isLevelUpPending());
+    const bool levelUp = levelUpOffered();
+    _controls.BTN_LEVELUP->setVisible(levelUp);
+    _controls.BTN_AUTO->setVisible(levelUp);
+    // Objects still run their actions under the menu, so the values are read
+    // afresh every frame. A browsed companion that has gone gives way to the
+    // leader, and the portrait buttons follow.
+    const int browsed = _rosterBrowse.shown();
+    refreshValues();
+    if (_rosterBrowse.shown() != browsed) {
+        refreshPortraits();
+    }
     GameGUI::update(dt);
+    // A message box takes the button's release, so it ends the turn held.
+    if (_game.isMessageBoxUp()) {
+        _heldTurn.reset();
+    }
     if (_heldTurn) {
         turnShownCreature(*_heldTurn, kTurnDegreesPerSecond * dt);
     }
@@ -310,15 +308,16 @@ void CharacterMenu::loadScriptSelectPanel() {
     _scriptSelectGUI->setActiveControl(list);
 }
 
-// The panel opens for the leader with its current style marked and focused,
-// and asks for its tutorial window. With no row for the style, the row
-// focused before stays focused.
+// The panel opens for the character the sheet shows, a browsed companion
+// included, with its current style marked and focused, and asks for its
+// tutorial window. With no row for the style, the row focused before stays
+// focused.
 void CharacterMenu::openScriptSelectPanel() {
-    auto leader = _game.party().getLeader();
-    _scriptSubject = leader->id();
+    auto character = menuCharacter(_rosterBrowse);
+    _scriptSubject = character->id();
     auto &list = *_scriptSelectControls.LST_AIState;
     for (size_t row = 0; row < _scriptRows.size(); ++row) {
-        const bool current = _scriptRows[row].style == leader->aiStyle();
+        const bool current = _scriptRows[row].style == character->aiStyle();
         list.setItemOn(static_cast<int>(row), current);
         if (current) {
             list.setSelectedItemIndex(static_cast<int>(row));
@@ -371,18 +370,23 @@ void CharacterMenu::confirmAutoLevelUp() {
     });
 }
 
-// Each value is coloured as raised, plain or lowered.
 void CharacterMenu::refreshControls() {
-    std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
-    const Creature &leader = *partyLeader;
-    const CreatureAttributes &attributes = leader.attributes();
+    refreshValues();
+    refreshPortraits();
+}
+
+// Each value is coloured as raised, plain or lowered.
+void CharacterMenu::refreshValues() {
+    std::shared_ptr<Creature> shown(menuCharacter(_rosterBrowse));
+    const Creature &character = *shown;
+    const CreatureAttributes &attributes = character.attributes();
     // The meter's value grows downwards, so the light side sits at the top.
-    _controls.SLD_ALIGN->setValue(kMaxGoodEvil - leader.goodEvil());
+    _controls.SLD_ALIGN->setValue(kMaxGoodEvil - character.goodEvil());
 
     // KotOR names the character, and with two classes puts the newer first.
     // Each class shows its level.
     if (!_game.isTSL()) {
-        _controls.LBL_NAME->setTextMessage(leader.name());
+        showText(*_controls.LBL_NAME, character.name());
         const int first = attributes.getClassByPosition(2) == ClassType::Invalid ? 1 : 2;
         const int second = first == 1 ? 2 : 1;
         auto describeLevel = [&attributes](int position) {
@@ -390,47 +394,46 @@ void CharacterMenu::refreshControls() {
                        ? std::to_string(attributes.getLevelByPosition(position))
                        : std::string();
         };
-        _controls.LBL_CLASS1->setTextMessage(describeClass(attributes.getClassByPosition(first)));
-        _controls.LBL_CLASS2->setTextMessage(describeClass(attributes.getClassByPosition(second)));
-        _controls.LBL_LEVEL1->setTextMessage(describeLevel(first));
-        _controls.LBL_LEVEL2->setTextMessage(describeLevel(second));
+        showText(*_controls.LBL_CLASS1, describeClass(attributes.getClassByPosition(first)));
+        showText(*_controls.LBL_CLASS2, describeClass(attributes.getClassByPosition(second)));
+        showText(*_controls.LBL_LEVEL1, describeLevel(first));
+        showText(*_controls.LBL_LEVEL2, describeLevel(second));
     }
 
-    refreshPools(leader);
-    refreshAbilities(leader);
-    refreshSavingThrows(leader);
-    refreshExperience(leader);
+    refreshPools(character);
+    refreshAbilities(character);
+    refreshSavingThrows(character);
+    refreshExperience(character);
 
     if (_game.isTSL()) {
-        refreshForceMastery(leader);
+        refreshForceMastery(character);
     } else {
-        refreshEffectIcons(leader);
+        refreshEffectIcons(character);
     }
-    refreshPortraits();
     refresh3D();
 }
 
-void CharacterMenu::refreshPools(const Creature &leader) {
+void CharacterMenu::refreshPools(const Creature &character) {
     const bool tsl = _game.isTSL();
-    _controls.LBL_VITALITY_STAT->setTextMessage(str(boost::format("%d/%d") % leader.currentHitPoints() % leader.maxHitPoints()));
+    showText(*_controls.LBL_VITALITY_STAT, str(boost::format("%d/%d") % character.currentHitPoints() % character.maxHitPoints()));
     _controls.LBL_VITALITY_STAT->setTextColor(
-        bonusPenaltyColor(tsl, leader.currentHitPoints() - leader.currentHitPointsWithoutTemporary()));
+        bonusPenaltyColor(tsl, character.currentHitPoints() - character.currentHitPointsWithoutTemporary()));
 
     // KotOR colours Defense by its effects; TSL keeps the plain colour.
-    _controls.LBL_DEFENSE_STAT->setTextMessage(std::to_string(leader.getDefense()));
+    showText(*_controls.LBL_DEFENSE_STAT, std::to_string(character.getDefense()));
     _controls.LBL_DEFENSE_STAT->setTextColor(
-        tsl ? kTSLColorNewText : bonusPenaltyColor(tsl, leader.getArmorClassEffectTotal()));
+        tsl ? kTSLColorNewText : bonusPenaltyColor(tsl, character.getArmorClassEffectTotal()));
 
     // Force points show for a Force-using last class, temporary points
     // included and coloured; TSL shows none without a maximum.
-    const bool forceUser = isForceUsingClass(leader.attributes().getEffectiveClass(), tsl);
+    const bool forceUser = isForceUsingClass(character.attributes().getEffectiveClass(), tsl);
     _controls.LBL_FORCE->setVisible(forceUser);
     _controls.LBL_FORCE_STAT->setVisible(forceUser);
     if (forceUser) {
-        const int temporary = leader.currentForce() - leader.currentForceWithoutTemporary();
-        const int maximum = leader.maxForcePoints();
-        const int shown = tsl && maximum <= 0 ? 0 : leader.currentForce();
-        _controls.LBL_FORCE_STAT->setTextMessage(str(boost::format("%d/%d") % shown % maximum));
+        const int temporary = character.currentForce() - character.currentForceWithoutTemporary();
+        const int maximum = character.maxForcePoints();
+        const int shown = tsl && maximum <= 0 ? 0 : character.currentForce();
+        showText(*_controls.LBL_FORCE_STAT, str(boost::format("%d/%d") % shown % maximum));
         _controls.LBL_FORCE_STAT->setTextColor(bonusPenaltyColor(tsl, temporary));
     }
 }
@@ -438,7 +441,7 @@ void CharacterMenu::refreshPools(const Creature &leader) {
 // A score and its modifier are coloured by what effects add to the score;
 // the Dexterity modifier is the one armour caps, and with nothing added it
 // is coloured by what armour takes away.
-void CharacterMenu::refreshAbilities(const Creature &leader) {
+void CharacterMenu::refreshAbilities(const Creature &character) {
     struct AbilityLabels {
         Ability ability;
         std::shared_ptr<Label> score;
@@ -454,40 +457,40 @@ void CharacterMenu::refreshAbilities(const Creature &leader) {
     }};
     const bool tsl = _game.isTSL();
     for (const auto &labels : abilities) {
-        const int effective = leader.getEffectiveAbilityScore(labels.ability);
-        const int change = effective - leader.attributes().getAbilityScore(labels.ability);
+        const int effective = character.getEffectiveAbilityScore(labels.ability);
+        const int change = effective - character.attributes().getAbilityScore(labels.ability);
         const bool dexterity = labels.ability == Ability::Dexterity;
-        const int modifier = dexterity ? leader.getDexterityModifier(true) : leader.getEffectiveAbilityModifier(labels.ability);
-        labels.score->setTextMessage(std::to_string(effective));
+        const int modifier = dexterity ? character.getDexterityModifier(true) : character.getEffectiveAbilityModifier(labels.ability);
+        showText(*labels.score, std::to_string(effective));
         labels.score->setTextColor(bonusPenaltyColor(tsl, change));
-        labels.modifier->setTextMessage(describeAbilityModifier(modifier));
+        showText(*labels.modifier, describeAbilityModifier(modifier));
         const int modifierChange = dexterity && change == 0
-                                       ? modifier - leader.getDexterityModifier(false)
+                                       ? modifier - character.getDexterityModifier(false)
                                        : change;
         labels.modifier->setTextColor(bonusPenaltyColor(tsl, modifierChange));
     }
 }
 
-void CharacterMenu::refreshSavingThrows(const Creature &leader) {
+void CharacterMenu::refreshSavingThrows(const Creature &character) {
     const std::array<std::pair<SavingThrow, std::shared_ptr<Label>>, 3> saves {{
         {SavingThrow::Fortitude, _controls.LBL_FORTITUDE_STAT},
         {SavingThrow::Reflex, _controls.LBL_REFLEX_STAT},
         {SavingThrow::Will, _controls.LBL_WILL_STAT},
     }};
     for (const auto &[save, label] : saves) {
-        const auto breakdown = leader.getSavingThrowBreakdown(save);
-        label->setTextMessage(std::to_string(breakdown.total()));
+        const auto breakdown = character.getSavingThrowBreakdown(save);
+        showText(*label, std::to_string(breakdown.total()));
         label->setTextColor(bonusPenaltyColor(_game.isTSL(), breakdown.modifier));
     }
 }
 
-// The experience table's amount at the leader's level prints signed; it is
+// The experience table's amount at the character's level prints signed; it is
 // hidden when the table holds the unreachable amount there.
-void CharacterMenu::refreshExperience(const Creature &leader) {
-    _controls.LBL_EXPERIENCE_STAT->setTextMessage(std::to_string(leader.xp()));
-    const auto needed = leader.getNeededXP();
+void CharacterMenu::refreshExperience(const Creature &character) {
+    showText(*_controls.LBL_EXPERIENCE_STAT, std::to_string(character.xp()));
+    const auto needed = character.getNeededXP();
     if (needed) {
-        _controls.LBL_NEEDED_XP->setTextMessage(std::to_string(static_cast<int>(*needed)));
+        showText(*_controls.LBL_NEEDED_XP, std::to_string(static_cast<int>(*needed)));
     }
     const bool neededShown = needed && *needed != kUnreachableExperience;
     _controls.LBL_NEEDED_XP->setVisible(neededShown);
@@ -495,8 +498,8 @@ void CharacterMenu::refreshExperience(const Creature &leader) {
 }
 
 // KotOR shows the first effect icons the slots hold, and marks more.
-void CharacterMenu::refreshEffectIcons(const Creature &leader) {
-    const auto icons = leader.effectIcons();
+void CharacterMenu::refreshEffectIcons(const Creature &character) {
+    const auto icons = character.effectIcons();
     for (size_t i = 0; i < _lblGood.size(); ++i) {
         _lblGood[i]->setVisible(i < icons.size());
         if (i < icons.size()) {
@@ -518,7 +521,7 @@ void CharacterMenu::refreshForceMastery(const Creature &leader) {
     }
     _controls.LBL_FORCEMASTERY->setVisible(strRef.has_value());
     if (strRef) {
-        _controls.LBL_FORCEMASTERY->setTextMessage(_services.resource.strings.getText(*strRef));
+        showText(*_controls.LBL_FORCEMASTERY, _services.resource.strings.getText(*strRef));
     }
 }
 
@@ -529,28 +532,15 @@ std::string CharacterMenu::describeClass(ClassType clazz) const {
     return _services.game.classes.get(clazz)->name();
 }
 
-void CharacterMenu::changeCharacter(int member) {
-    if (changeMenuCharacterByPortrait(member)) {
-        refreshControls();
+void CharacterMenu::refreshPortraits() {
+    if (!_game.isTSL()) {
+        showMenuPortraits(_rosterBrowse, *_controls.BTN_CHANGE1, *_controls.BTN_CHANGE2,
+                          optionalControl(_controls.BTN_CHARLEFT), optionalControl(_controls.BTN_CHARRIGHT));
     }
 }
 
-void CharacterMenu::refreshPortraits() {
-    if (_game.isTSL())
-        return;
-
-    Party &party = _game.party();
-    std::shared_ptr<Creature> partyMember1(party.getMember(1));
-    std::shared_ptr<Creature> partyMember2(party.getMember(2));
-
-    _controls.BTN_CHANGE1->setBorderFill(partyMember1 ? partyMember1->portraitResRefForGoodEvil() : std::string());
-    _controls.BTN_CHANGE1->setHilightFill(partyMember1 ? partyMember1->portraitResRefForGoodEvil() : std::string());
-
-    _controls.BTN_CHANGE2->setBorderFill(partyMember2 ? partyMember2->portraitResRefForGoodEvil() : std::string());
-    _controls.BTN_CHANGE2->setHilightFill(partyMember2 ? partyMember2->portraitResRefForGoodEvil() : std::string());
-}
-
 void CharacterMenu::open() {
+    _rosterBrowse.reset();
     if (!std::exchange(_levelUpOpened, false)) {
         _shownCreature.reset();
     }
@@ -559,15 +549,15 @@ void CharacterMenu::open() {
 }
 
 void CharacterMenu::refresh3D() {
-    std::shared_ptr<Creature> leader(_game.party().getLeader());
-    if (!leader || (_shownCreature && _shownLeader.lock() == leader && _shownGoodEvil == leader->goodEvil())) {
+    std::shared_ptr<Creature> character(menuCharacter(_rosterBrowse));
+    if (!character || (_shownCreature && _shownCharacter.lock() == character && _shownGoodEvil == character->goodEvil())) {
         return;
     }
     auto &sceneGraph = newViewGraph(kSceneCharacter);
-    _shownCreature = newShownCreature(sceneGraph, *leader);
-    _shownLeader = leader;
-    _shownGoodEvil = leader->goodEvil();
-    showCreatureView(*_controls.LBL_3DCHAR, sceneGraph, *_shownCreature, leader->goodEvil(), leader->tag(), true);
+    _shownCreature = newShownCreature(sceneGraph, *character);
+    _shownCharacter = character;
+    _shownGoodEvil = character->goodEvil();
+    showCreatureView(*_controls.LBL_3DCHAR, sceneGraph, *_shownCreature, character->goodEvil(), character->tag(), true);
 }
 
 void CharacterMenu::turnShownCreature(int way, float degrees) {

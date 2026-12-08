@@ -103,8 +103,6 @@ public:
     bool available(InGameMenuTab tab) const;
     void changeTab(InGameMenuTab tab);
     InGameMenuTab activeTab() const { return _tab; }
-    std::shared_ptr<gui::Button> getBtnChange2();
-    std::shared_ptr<gui::Button> getBtnChange3();
     /**
      * The page bar's keyboard moves to the button of the page shown, which is
      * selected; nothing changes for a page without a button of its own. The

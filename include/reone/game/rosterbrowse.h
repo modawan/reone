@@ -38,7 +38,7 @@ struct MenuPortraitButtons {
 
 /**
  * KotOR's roster browse. In the modules that turn it on, the equipment,
- * inventory and abilities screens show the roster's companions,
+ * inventory, character and abilities screens show the roster's companions,
  * and the player character, without passing control on. Each screen keeps
  * its own browse: the roster place it shows, and the roster places its two
  * portrait buttons show; the arrows beside the buttons page through the

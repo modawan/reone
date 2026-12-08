@@ -17,7 +17,6 @@
 
 #pragma once
 
-#include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
 #include "reone/gui/control/progressbar.h"
 #include "reone/gui/control/togglebutton.h"
@@ -67,9 +66,6 @@ public:
     void open(InGameMenuTab tab);
     /** Opens the equipment page with its item list open. */
     void openEquipmentItems();
-
-    std::shared_ptr<gui::Button> getBtnChange2();
-    std::shared_ptr<gui::Button> getBtnChange3();
     /**
      * The menu leaves its tab for \p next (None when the menu closes): the
      * equipment screen ends its session, and what the inventory and the

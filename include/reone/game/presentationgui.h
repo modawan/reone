@@ -368,14 +368,6 @@ protected:
      * @return whether control moved
      */
     bool changeCharacterByPortrait(int target, const std::function<bool(int)> &change);
-    /**
-     * The party key on an in-game menu: the entry sound plays whether or not
-     * control passes, and \p change gives control to the member standing
-     * the count it is given after the leader, without the new leader's
-     * select sound.
-     * @return whether control moved
-     */
-    bool changeCharacterOnPartyKey(const std::function<bool(int)> &change);
 
     void onClick(const std::string &control) override;
     void onSelectionChanged(const std::string &control, bool selected) override;
