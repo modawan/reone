@@ -423,6 +423,10 @@ public:
         }
     }
 
+    InventoryFilter filter() const override { return _game.inventoryFilter(); }
+
+    void setFilter(InventoryFilter filter) override { _game.setInventoryFilter(filter); }
+
     void markViewedItemsSeen() override {
         for (const auto &reference : _viewedNewItems) {
             if (auto item = reference.resolve()) {

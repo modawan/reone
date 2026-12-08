@@ -139,6 +139,8 @@ struct CameraStyle;
 struct TrapTypeRow;
 struct UpgradeScreenRequest;
 
+enum class InventoryFilter;
+
 /**
  * Temporary death recovery's millisecond counters, independent of world simulation.
  * Game owns readiness/game-over/modal admission. Blocked calls must not sample
@@ -370,6 +372,9 @@ public:
     Combat &combat() { return _combat; }
     const Combat &combat() const { return _combat; }
     Journal &journal() { return _journal; }
+    /** The inventory's filter, kept from one session to the next. */
+    InventoryFilter inventoryFilter() const { return _inventoryFilter; }
+    void setInventoryFilter(InventoryFilter filter) { _inventoryFilter = filter; }
     MessageLog &messageLog() { return _messageLog; }
     FloatingText &floatingText() { return _floatingText; }
     ScriptRunner &scriptRunner() { return *_scriptRunner; }
@@ -2594,6 +2599,8 @@ private:
     std::vector<std::shared_ptr<Object>> _minigameObjects;
     MinigameInput _minigameInput;
     Journal _journal;
+    /** All, the first filter, until another is chosen. */
+    InventoryFilter _inventoryFilter {};
     MessageLog _messageLog;
     FloatingText _floatingText;
     StatusSummaryAccumulator _statusSummary;

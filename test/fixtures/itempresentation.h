@@ -201,6 +201,9 @@ public:
     std::optional<int> useItem(uint64_t) override { return std::nullopt; }
     void noteItemViewed(uint64_t) override {}
     void markViewedItemsSeen() override {}
+    InventoryFilter filter() const override { return shownFilter; }
+    void setFilter(InventoryFilter filter) override { shownFilter = filter; }
+    InventoryFilter shownFilter {InventoryFilter::All};
     EquipmentView readEquipmentOverview() override { return equipment; }
     EquipmentView readEquipment(int) override { return equipment; }
     void equip(uint64_t revision, uint64_t handle, int slot) override {
