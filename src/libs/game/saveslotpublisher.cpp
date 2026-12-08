@@ -339,19 +339,24 @@ void validatePassthrough(const std::map<std::string, ByteBuffer> &files) {
     }
 }
 
-ByteBuffer packageCandidate(const SaveWorkingStateCandidate &candidate) {
+ByteBuffer packageCandidate(const SaveWorkingStateCandidate &candidate, const std::function<void(size_t, size_t)> &onRecordWritten) {
     ErfWriter writer;
-    for (const auto &id : candidate.deterministicResourceIds()) {
+    const auto ids = candidate.deterministicResourceIds();
+    for (size_t index = 0; index < ids.size(); ++index) {
+        const auto &id = ids[index];
         auto view = candidate.find(id);
         if (!view) {
             throw std::runtime_error("Candidate lost " + id.string());
         }
         writer.add(ErfWriter::Resource::lazy(
-            id, [retained = std::move(*view), id]() mutable {
+            id, [retained = std::move(*view), id, index, count = ids.size(), &onRecordWritten]() mutable {
                 auto resource = retained.read();
                 if (!resource) {
                     throw std::runtime_error(
                         "Unable to read candidate resource " + id.string());
+                }
+                if (onRecordWritten) {
+                    onRecordWritten(index, count);
                 }
                 return std::move(resource->data);
             }));
@@ -655,7 +660,7 @@ ExpectedSlot compose(const SaveSlotPackageInput &input) {
     }
 
     ExpectedSlot expected;
-    expected.files.emplace(kArchiveName, packageCandidate(candidate));
+    expected.files.emplace(kArchiveName, packageCandidate(candidate, input.onRecordWritten));
     expected.files.emplace(
         kGlobalsName,
         input.saveWide.looseSlotResources.at({"globalvars", ResType::Res}));

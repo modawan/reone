@@ -609,14 +609,15 @@ static bool isSoundPausingMenu(Game::Screen screen) {
     }
 }
 
-// Writing a save pauses every sound, music included. A loading screen keeps
-// music, its stingers and the GUI's sounds only when it has loading music,
-// and otherwise pauses every sound too. Other sounds play as usual during a
-// movie and with no module. In TSL a conversation plays on under the
-// player's pause.
+// A save's own load screen pauses every sound, music included, and a sound
+// started under it starts paused; the autosave written on the way into a module
+// keeps the load's sound mode. A loading screen keeps music, its stingers and
+// the GUI's sounds only when it has loading music, and otherwise pauses every
+// sound too. Other sounds play as usual during a movie and with no module. In
+// TSL a conversation plays on under the player's pause.
 void Game::applySoundMode() {
     auto mode = SoundMode::Playing;
-    if (_saveInProgress) {
+    if (_loadScreenSaving && !_transitionInProgress) {
         mode = SoundMode::AllPaused;
     } else if (_screen == Screen::Loading) {
         mode = _loadMusicResRef.empty() ? SoundMode::AllPaused : SoundMode::Menu;
@@ -941,7 +942,8 @@ void Game::init() {
     initConsole();
     initTables();
     loadTooltipPanel();
-    // The load screen shows between modules and before character generation.
+    // The load screen shows between modules, while a save is written and
+    // before character generation.
     _loadScreen = std::make_unique<LoadingScreen>(*this, _services);
     _loadScreen->init();
     resetGalaxyMap();
@@ -1979,6 +1981,19 @@ void Game::presentLoadFrame() {
     // The fades the area left behind go on while the next one loads.
     _areaMusic.updateMusicFade();
     const auto begun = std::chrono::steady_clock::now();
+    // A save is written to its end: a frame it cannot show is skipped, and a
+    // quit asked for while it is written waits for the load's next step, or
+    // for the end of the frame.
+    if (_loadScreenSaving) {
+        try {
+            if (_loadFramePump()) {
+                countLoadFrame(begun);
+            }
+        } catch (const std::exception &e) {
+            warn("Unable to show a frame while saving: " + std::string(e.what()), LogChannel::Game);
+        }
+        return;
+    }
     if (_loadFramePump()) {
         countLoadFrame(begun);
         return;
@@ -2064,7 +2079,9 @@ bool Game::handleKeyDown(const input::KeyEvent &event) {
     switch (event.code) {
     case input::KeyCode::F4:
         if (_screen == Screen::InGame) {
-            requestQuickSave();
+            if (const auto result = requestQuickSave(); result.status == SaveStatus::NotAllowed) {
+                showScriptMessageBox(detail::saveFailureMessage(result));
+            }
             return true;
         }
         break;
@@ -2555,6 +2572,29 @@ void Game::retireTravellingCompanions(std::vector<TravellingCompanion> &companio
 // The TSL globals that count a human, beast or droid confusion power as at work.
 static constexpr std::array<const char *, 3> kConfusionActiveGlobals {"000_Human_Conf_Active", "000_Beast_Conf_Active", "000_Droid_Conf_Active"};
 
+// The bytes a save is expected to take: the records of the game in progress,
+// a record that cannot be read counting 2,500,000, with 2,500,000 more for a
+// module not loaded from saved state, and a ninth more over the whole. With
+// no records it is 3,750,000.
+static uint64_t estimateSaveSize(
+    const std::shared_ptr<const resource::SaveWorkingState> &gameInProgress,
+    bool freshModule) {
+    static constexpr uint64_t kNoRecordsSize = 3750000;
+    static constexpr uint64_t kUnknownSize = 2500000;
+    if (!gameInProgress || gameInProgress->resourceIds().empty()) {
+        return kNoRecordsSize;
+    }
+    uint64_t size = 0;
+    for (const auto &id : gameInProgress->resourceIds()) {
+        const auto record = gameInProgress->find(id);
+        size += record ? record->data.size() : kUnknownSize;
+    }
+    if (freshModule) {
+        size += kUnknownSize;
+    }
+    return size * 10 / 9;
+}
+
 // A module load under way, from the leaving of the source module to the
 // arrival in the destination: what its stages share, so that a stage can end
 // in one update and the next begin in another. Its end, however it ends, lets
@@ -2576,6 +2616,8 @@ struct Game::ModuleLoad {
     std::string entry;
     bool initialSaveRestore {false};
     bool resourcesCommitted {false};
+    /** Entering another module writes the autosave first, under the loading screen. */
+    bool autoSave {false};
     std::shared_ptr<const resource::SaveWorkingState> sourceWorkingState;
     std::vector<PartyTransitionState> partyTransitionState;
     std::vector<TravellingCompanion> travellingCompanions;
@@ -2661,6 +2703,10 @@ std::shared_ptr<Game::ModuleLoad> Game::beginLoad(
     // An autosave taken on the way into a module is entered as the module
     // is, and is no load from a saved game.
     _loadingFromSaveGame = initialSaveRestore && !load->prepared.placesPartyAtEntry;
+    // Entering another module may write the autosave first, from the state
+    // the game is leaving and before the destination exists, so loading it
+    // enters the module again.
+    load->autoSave = _module && !initialSaveRestore && autosavesOnEntering(load->name);
     // A module entered for the first time in this game shows the next
     // gameplay hint, one visited before the next story hint of its area,
     // from the moment the load begins. A loaded game has chosen its hint
@@ -2719,9 +2765,10 @@ bool Game::stepLoad(std::optional<std::chrono::steady_clock::time_point> until) 
             endLoadingScreen();
         }
     } catch (const LoadAbandonedException &) {
-        // Only the loading screen's first frame comes before the commit. A
-        // module load has committed nothing yet and stays where it was; a
-        // restored save is retired as after a failed load.
+        // Before the commit only the loading screen's first frame can give
+        // the load up; the entry autosave's do not. A module load has
+        // committed nothing yet and stays where it was; a restored save is
+        // retired as after a failed load.
         info(LogChannel::Loading, "Module '%s' was given up before it started: the application is quitting", name);
         if (!load->commitStarted) {
             _screen = load->sourceScreen;
@@ -2903,11 +2950,11 @@ bool Game::leaveSourceModule(ModuleLoad &load) {
     // to inspect: restoreSaveLoad moved them into its commit, and only
     // reaches here with no module to leave. This check is also the last
     // point before the commit where the mounted sources may change. The
-    // entry autosave below publishes without adopting, which keeps it
-    // that way: if anything mounted after it, the commit's own refusal
-    // would fire with the source session already ended, and the catch
-    // would retire to the main menu even though the director kept the
-    // module being left whole.
+    // entry autosave, written as the commit begins (commitDestination),
+    // publishes without adopting, which keeps it that way: if anything
+    // mounted after it, the commit's own refusal would fire with the
+    // source session already ended, and the catch would retire to the main
+    // menu even though the director kept the module being left whole.
     if (boost::iequals(_module->name(), name) ||
         modulesDiscardedOnEntering(name).count(boost::to_lower_copy(name)) > 0 ||
         (!resourcesCommitted &&
@@ -2928,13 +2975,6 @@ bool Game::leaveSourceModule(ModuleLoad &load) {
             return false;
         }
     }
-
-    // Entering a module can write the autosave first, from the state the
-    // game is leaving and before the destination exists, so loading it
-    // enters the module again.
-    if (autosavesOnEntering(name)) {
-        writeEntryAutosave(prepared, entry, sourceWorkingState);
-    }
     endPhase("leaving the source module");
     return true;
 }
@@ -2947,6 +2987,11 @@ void Game::commitDestination(ModuleLoad &load) {
     auto &sourceWorkingState = load.sourceWorkingState;
     const auto endPhase = [&load](const char *phase) { load.endPhase(phase); };
     bool &commitStarted = load.commitStarted;
+    if (load.autoSave) {
+        // The music of the area left ends as the loading music plays on.
+        _areaMusic.unload();
+        writeEntryAutosave(prepared, load.entry, sourceWorkingState);
+    }
     commitStarted = true;
     _globalFade.request(GlobalFade::Direction::Out);
     endSourceSession(name);
@@ -2966,6 +3011,9 @@ void Game::commitDestination(ModuleLoad &load) {
         _services.resource.director.adoptSaveWorkingState(
             std::move(sourceWorkingState));
     }
+    _estimatedSaveSize = estimateSaveSize(
+        _services.resource.director.committedSaveWorkingState(),
+        !restoresSavedWorld(prepared.context));
 
     loadInGameMenus();
     endPhase("loading screen, resources and menus");
@@ -3019,7 +3067,6 @@ void Game::buildDestination(ModuleLoad &load) {
     }
 
     publishDestinationModule(name, *ifo, restoringSavedWorld);
-    _moduleVisitedBefore = restoringSavedWorld;
     _fadeArrival = _globalFade.beginArrival();
     _fadeArrivalModule = _module;
     auto destination = _module;
@@ -3404,6 +3451,8 @@ void Game::resetGame() {
     // A new game and a load each start the autosave interval afresh.
     _secondsSinceSave = 0.0;
     _saveNumber = 0;
+    // No module has set what a save takes.
+    _estimatedSaveSize = 0;
     _services.resource.director.onNewGame();
 }
 
@@ -7794,6 +7843,7 @@ glm::ivec2 Game::movePointerForOpening(glm::ivec2 position) {
 void Game::readyLoadingPicture(const std::string &moduleName) {
     _loadScreenImage = _loadScreen ? _loadScreen->moduleImage(moduleName) : "";
     _loadScreenProgress = 0;
+    _loadScreenSaving = false;
     _loadScreenHintTimed = _services.system.clock.micros();
 }
 
@@ -7808,11 +7858,7 @@ void Game::setLoadScreenHint(int strRef) {
 }
 
 void Game::showNextLoadScreenHint(const std::string &moduleName, bool story) {
-    setLoadScreenHint(takeLoadScreenHint(moduleName, story));
-}
-
-int Game::takeLoadScreenHint(const std::string &moduleName, bool story) {
-    return story ? _loadScreenHints.nextStoryHint(moduleName) : _loadScreenHints.nextGameplayHint();
+    setLoadScreenHint(story ? _loadScreenHints.nextStoryHint(moduleName) : _loadScreenHints.nextGameplayHint());
 }
 
 // The hint changes at the load's steps below these: KotOR's and TSL's.
@@ -7852,17 +7898,21 @@ void Game::beginLoadingScreen(const std::string &moduleName, bool music) {
     }
 }
 
-// KotOR's loading screen takes its music with it; TSL's plays on until the
-// area's sounds start. The transition list is cleared at the load's end.
-void Game::endLoadingScreen() {
-    // As the screen closes its hint goes into the dialog messages, and its
-    // picture goes, so a later load without one of its own shows none.
+// As the screen closes its hint goes into the dialog messages, and its
+// picture goes, so a later load without one of its own shows none.
+void Game::clearLoadingScreen() {
     if (!_loadScreenHint.empty()) {
         _messageLog.addDialog(std::string(), _loadScreenHint);
     }
     if (_loadScreen) {
         _loadScreen->clearImage();
     }
+}
+
+// KotOR's loading screen takes its music with it; TSL's plays on until the
+// area's sounds start. The transition list is cleared at the load's end.
+void Game::endLoadingScreen() {
+    clearLoadingScreen();
     if (!isTSL()) {
         stopLoadMusic();
     }

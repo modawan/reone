@@ -3,6 +3,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -109,12 +110,24 @@ struct SaveWideSnapshotResult {
     explicit operator bool() const { return snapshot.has_value(); }
 };
 
+/** The save-wide records whose making a save shows on its load bar, in the order they are made. */
+enum class SaveWideRecord {
+    PartyTable,
+    Globals,
+    Nfo,
+};
+
 /** Pure, synchronous, non-publishing capture of stable save-wide state. */
 class SaveWideSnapshotBuilder {
 public:
-    SaveWideSnapshotBuilder(const Game &game, SaveMetadataInput metadata) :
+    /**
+     * @param onRecordBuilt told as each record of SaveWideRecord is made,
+     *        in that order
+     */
+    SaveWideSnapshotBuilder(const Game &game, SaveMetadataInput metadata, std::function<void(SaveWideRecord)> onRecordBuilt = {}) :
         _game(game),
-        _metadata(std::move(metadata)) {
+        _metadata(std::move(metadata)),
+        _onRecordBuilt(std::move(onRecordBuilt)) {
     }
 
     SaveWideSnapshotResult build() const noexcept;
@@ -129,6 +142,7 @@ public:
 private:
     const Game &_game;
     SaveMetadataInput _metadata;
+    std::function<void(SaveWideRecord)> _onRecordBuilt;
 
     std::shared_ptr<resource::Gff> buildGlobals() const;
     std::shared_ptr<resource::Gff> buildPartyTable() const;

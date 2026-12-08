@@ -112,17 +112,6 @@ std::string zeroPadded(int value, int digits) {
     return text;
 }
 
-std::string saveFailureMessage(const SaveResult &result) {
-    switch (result.status) {
-    case SaveStatus::Busy: return "Another save is already in progress.";
-    case SaveStatus::NotAllowed: return "The game cannot be saved at this time.";
-    case SaveStatus::SnapshotFailure: return "The current game state could not be captured.";
-    case SaveStatus::SerializationFailure: return "The save data could not be prepared.";
-    case SaveStatus::PublicationFailure: return "The save slot could not be written.";
-    default: return "The save could not be completed.";
-    }
-}
-
 // KotOR's panel art (lbl_saveload) holds a box behind each of the rows its
 // save list shows at full row density: rows a save row high, padded as the
 // layout pads them, sharing the room left below them, six in all. The list
@@ -186,6 +175,26 @@ void useBakedSaveBoxes(Control &root, ListBox &listBox) {
 } // namespace
 
 namespace detail {
+
+std::string saveFailureMessage(const SaveResult &result) {
+    if (result.reason == SaveEligibilityReason::NotEnoughSpace) {
+        return "There is not enough free space for the save.";
+    }
+    switch (result.status) {
+    case SaveStatus::Busy:
+        return "Another save is already in progress.";
+    case SaveStatus::NotAllowed:
+        return "The game cannot be saved at this time.";
+    case SaveStatus::SnapshotFailure:
+        return "The current game state could not be captured.";
+    case SaveStatus::SerializationFailure:
+        return "The save data could not be prepared.";
+    case SaveStatus::PublicationFailure:
+        return "The save slot could not be written.";
+    default:
+        return "The save could not be completed.";
+    }
+}
 
 std::vector<SavedGame> prepareSaveBrowserEntries(
     std::vector<SavedGame> saves,
@@ -430,7 +439,7 @@ void SaveLoad::saveEnded(const SaveResult &result) {
     describeRow(_controls.LB_GAMES->selectedItemIndex());
     // A save cancelled went with the game it was of.
     if (!result.durable && result.status != SaveStatus::Cancelled) {
-        _game.showMessagePopup(saveFailureMessage(result));
+        _game.showMessagePopup(detail::saveFailureMessage(result));
     }
 }
 
@@ -705,8 +714,8 @@ void SaveLoad::activateRow(int row) {
         showSaveName(std::nullopt, "");
         break;
     case detail::SaveBrowserActivation::SaveExisting: {
-        // Overwriting a save is not refused for want of free space, and
-        // replaces the folder of the save chosen.
+        // The screen checks no room for a save written over, which the game
+        // does as it writes it. It replaces the folder of the save chosen.
         uint32_t slot = save->get().slot;
         std::string name = save->get().metadata.savegameName;
         auto directory = save->get().descriptor.directory;
@@ -821,7 +830,7 @@ void SaveLoad::writeGame(std::optional<uint32_t> slot, const std::string &name,
     }
     auto result = _game.requestManualSave(*target, name, std::move(directory));
     if (result.status != SaveStatus::Accepted) {
-        _game.showMessagePopup(saveFailureMessage(result));
+        _game.showMessagePopup(detail::saveFailureMessage(result));
         return;
     }
     _pendingRequestId = result.requestId;

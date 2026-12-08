@@ -22,6 +22,7 @@
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/resources.h"
+#include "reone/resource/strings.h"
 
 using namespace reone::gui;
 using namespace reone::resource;
@@ -36,6 +37,10 @@ void LoadingScreen::preload(IGUI &gui) {
         gui.setResolution(800, 600);
     }
 }
+
+// The label over the bar reads Loading, or Saving while a save is written.
+static constexpr int kStrRefLoading = 42493;
+static constexpr int kStrRefSaving = 42528;
 
 void LoadingScreen::onGUILoaded() {
     bindControls();
@@ -111,6 +116,11 @@ void LoadingScreen::render() {
     if (_game.loadScreenHint() != _shownHint) {
         _shownHint = _game.loadScreenHint();
         _controls.LBL_HINT->setTextMessage(_shownHint);
+    }
+    if (_game.loadScreenSaving() != _shownSaving) {
+        _shownSaving = _game.loadScreenSaving();
+        _controls.LBL_LOADING->setTextMessage(
+            _services.resource.strings.getText(_shownSaving ? kStrRefSaving : kStrRefLoading));
     }
     GameGUI::render();
 }

@@ -214,8 +214,9 @@ SaveWideSnapshotResult saveWideSnapshot(
 struct SaveFixture : Test {
     void SetUp() override {
         engine.init();
-        // These tests are about what a save and a load do, not what they
-        // draw: the fixture has no scene to render.
+        // A save shows the module's load screen; these tests are about what a
+        // save and a load do, not what they draw: the fixture has no scene to
+        // render.
         engine.options().graphics.sceneRender = false;
         ON_CALL(engine.sceneModule().graphs(), get(_))
             .WillByDefault(ReturnRef(sceneGraph));
@@ -384,8 +385,6 @@ TEST_F(SaveFixture, first_unsaved_manual_save_is_deferred_and_adopted_without_re
     EXPECT_EQ(42u, terminalResults[0].slot);
 }
 
-// The games take a hint as they save, a gameplay hint in a module entered
-// fresh, and the save keeps the turns past it.
 TEST_F(SaveFixture, a_save_shows_only_the_party_it_has_now) {
     // The game was loaded from a save that showed two companions, who have
     // since left the party.
@@ -408,6 +407,8 @@ TEST_F(SaveFixture, a_save_shows_only_the_party_it_has_now) {
     EXPECT_EQ(2, capturedMetadata[0].liveContent);
 }
 
+// A save takes a hint, a gameplay hint until the game in progress holds the
+// module's state, and keeps the turns past it.
 TEST_F(SaveFixture, a_save_takes_a_hint_before_it_keeps_the_turns) {
     auto table = TwoDA::Builder()
                      .columns({"gameplayhint", "storyhint"})

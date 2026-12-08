@@ -56,7 +56,7 @@ public:
     /** Takes the picture away as the screen closes. */
     void clearImage();
 
-    /** Show the picture, progress and hint the game has set for the screen, then draw it. */
+    /** Show the picture, progress, hint and saving the game has set for the screen, then draw it. */
     void render() override;
 
 private:
@@ -74,6 +74,7 @@ private:
     std::string _shownImage;
     int _shownProgress {0};
     std::string _shownHint;
+    bool _shownSaving {false};
 
 protected:
     void preload(gui::IGUI &gui) override;

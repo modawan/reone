@@ -770,9 +770,17 @@ SaveWideSnapshotResult SaveWideSnapshotBuilder::build() const noexcept {
             }
         };
 
-        add({"globalvars", ResType::Res}, buildGlobals(), "GVT ", true);
+        auto built = [this](SaveWideRecord record) {
+            if (_onRecordBuilt) {
+                _onRecordBuilt(record);
+            }
+        };
         add({"partytable", ResType::Res}, buildPartyTable(), "PT  ", true);
+        built(SaveWideRecord::PartyTable);
+        add({"globalvars", ResType::Res}, buildGlobals(), "GVT ", true);
+        built(SaveWideRecord::Globals);
         add({"savenfo", ResType::Res}, enteringModule ? buildModuleEntryNfo() : buildNfo(), "NFO ", true);
+        built(SaveWideRecord::Nfo);
         if (_metadata.templateWorld) {
             add({"pifo", ResType::Ifo}, buildPlayerInfo(), "IFO ", true);
         }

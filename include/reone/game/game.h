@@ -281,9 +281,10 @@ public:
     bool consumeTimingDiscontinuity();
 
     /**
-     * Shows a frame while a load is under way: services the window, has the
-     * game draw with renderLoadFrame, presents it and keeps sound playing.
-     * Returns false when the application is to quit, which ends the load.
+     * Shows a frame while a load is under way or a save is written: services
+     * the window, has the game draw with renderLoadFrame, presents it and
+     * keeps sound playing. Returns false when the application is to quit,
+     * which ends a load; a save is written to its end.
      */
     using LoadFramePump = std::function<bool()>;
     void setLoadFramePump(LoadFramePump pump) { _loadFramePump = std::move(pump); }
@@ -295,8 +296,9 @@ public:
      */
     void framePresented();
     /**
-     * A point in a module load between two pieces of work. When a frame is
-     * due one is shown; otherwise this costs a clock read.
+     * A point in a module load, or in writing a save, between two pieces of
+     * work. When a frame is due one is shown; otherwise this costs a clock
+     * read.
      */
     void loadYield();
     /** A yield where the loading bar moves on to the given progress. */
@@ -346,17 +348,14 @@ public:
      * module's area, or the next gameplay hint.
      */
     void showNextLoadScreenHint(const std::string &moduleName, bool story);
-    /**
-     * Take the next hint, as showNextLoadScreenHint does, without showing it.
-     * @return its talk-table string, 0 for none
-     */
-    int takeLoadScreenHint(const std::string &moduleName, bool story);
     /** The picture the loading screen shows. */
     const std::string &loadScreenImage() const { return _loadScreenImage; }
     /** The loading screen's progress, from 0 to 100. */
     int loadScreenProgress() const { return _loadScreenProgress; }
     /** The hint's text the loading screen shows under the picture. */
     const std::string &loadScreenHint() const { return _loadScreenHint; }
+    /** Whether the loading screen covers a save. */
+    bool loadScreenSaving() const { return _loadScreenSaving; }
 
     bool isPaused() const { return _paused; }
     /**
@@ -629,9 +628,10 @@ public:
         const std::optional<PopupColors> &colors = std::nullopt,
         bool openSound = true);
     /**
-     * TSL: a script's message box, showing \p text with the icon
-     * \p iconResRef when it names one. Play pauses while it shows, unless it
-     * is paused already or a conversation is under way.
+     * A message box that holds play: TSL's scripts show one, and so does a
+     * quick save that fails. It shows \p text with the icon \p iconResRef
+     * when it names one. Play pauses while it shows, unless it is paused
+     * already or a conversation is under way.
      */
     void showScriptMessageBox(const std::string &text, const std::string &iconResRef = "");
     /**
@@ -1276,7 +1276,14 @@ public:
     const std::optional<SaveResult> &lastSaveResult() const {
         return _lastSaveResult;
     }
-    SaveEligibilityReason saveEligibility(bool requireStablePoint = false) const;
+    /**
+     * Whether play can be saved now.
+     *
+     * @param requireStablePoint the save is carried out, at a stable point
+     * @param enteringModule the save is the one taken on entering a module,
+     *        which the transition itself writes
+     */
+    SaveEligibilityReason saveEligibility(bool requireStablePoint = false, bool enteringModule = false) const;
 
     // Clear state of the current game before loading a new game.
     void resetGame();
@@ -2355,7 +2362,7 @@ private:
     /**
      * How the world's sounds play: as usual, under a menu over the module or
      * a loading screen with music, under the player's pause, or all paused
-     * while a save is written or a loading screen without music is up.
+     * while a save's own load screen or a loading screen without music is up.
      */
     enum class SoundMode {
         Playing,
@@ -2494,15 +2501,12 @@ private:
     /** KotOR's evil ending music, started as each list of movies starts while the evil ending is under way. */
     std::shared_ptr<audio::AudioSource> _endingMusic;
     LoadScreenHints _loadScreenHints;
-    /**
-     * Whether the current module was entered from a state of it saved before:
-     * a hint taken for it is then a story hint, as for a load of it.
-     */
-    bool _moduleVisitedBefore {false};
     /** The picture, progress and hint the loading screen shows. */
     std::string _loadScreenImage;
     int _loadScreenProgress {0};
     std::string _loadScreenHint;
+    /** Whether the loading screen covers a save. */
+    bool _loadScreenSaving {false};
     /** When the loading screen was last shown or its hint last timed, in microseconds of real time. */
     uint64_t _loadScreenHintTimed {0};
     /** The time the hint has been timed since a load began or it last changed, in microseconds. */
@@ -2834,11 +2838,18 @@ private:
     uint32_t _saveNumber {0};
 
     std::optional<SaveRequest> _pendingSave;
+    /**
+     * The bytes a save is expected to take, set as each module loads: the
+     * game in progress's records, or 3,750,000 with none; with records,
+     * 2,500,000 more for a module not loaded from saved state, and a ninth
+     * more over the whole. 0 before any module loads.
+     */
+    uint64_t _estimatedSaveSize {0};
     std::optional<SaveResult> _lastSaveResult;
     uint64_t _nextSaveRequestId {1};
     bool _saveInProgress {false};
     bool _transitionInProgress {false};
-    /** The frames of a load draw the loading picture alone. */
+    /** The frames of a load, or of a save, draw the loading picture alone. */
     bool _loadPictureUp {false};
 
     LoadFramePump _loadFramePump;
@@ -3111,17 +3122,43 @@ private:
         const std::string &entry,
         std::shared_ptr<const resource::SaveWorkingState> workingState);
     void processPendingSave();
+    /** Shows a message box when the last save, a quick save, failed or found no room. */
+    void tellQuickSaveFailure();
+    /**
+     * Carry out a save request at a stable point, from the committed working
+     * state given, and record its result.
+     */
+    void runSave(const SaveRequest &request, std::shared_ptr<const resource::SaveWorkingState> committed);
+    /** Whether there is room to write a save. */
+    bool hasRoomForSave() const;
+    /** Shows the module's load screen, with its next hint, while a save is written. */
+    void showSaveLoadingScreen();
+    /** Takes the save's load screen away. */
+    void closeSaveLoadingScreen();
+    /**
+     * After a save is written: the area fades in from black, unless a
+     * conversation or another fade has the fade, and the area's sounds start
+     * again. Before the party has arrived both are left to its arrival.
+     *
+     * @param menuUp an in-game menu is up once the save is done: there is no
+     *        fade
+     */
+    void resumeAfterSave(bool menuUp);
     void finalizeSaveRequest(const SaveRequest &request, SaveResult result);
-    SaveResult executeSave(SaveRequest request);
+    /**
+     * Carry out a save request from \p committed: a save of a module left out
+     * of saved games stores no state for it.
+     */
+    SaveResult executeSave(const SaveRequest &request, std::shared_ptr<const resource::SaveWorkingState> committed);
     /**
      * Serializes and publishes a save over \p workingState. A template-world
-     * save stores no state for the module it names.
+     * save stores no state for the module it names; the session adopts the
+     * save published unless it was written on the way into a module.
      */
     SaveResult publishSave(
         const SaveRequest &request,
         std::shared_ptr<const resource::SaveWorkingState> workingState,
-        std::optional<TemplateWorldSave> templateWorld,
-        bool adoptPublished);
+        std::optional<TemplateWorldSave> templateWorld);
     SaveMetadataInput buildSaveMetadata(const SaveRequest &request) const;
     resource::SaveSlotDescriptor saveTarget(const SaveRequest &request) const;
     std::map<std::string, ByteBuffer> currentLooseSavePassthrough() const;
@@ -3319,11 +3356,15 @@ private:
     bool continueLoad();
     void enterScheduledMinigame(const TransitionRequest &request);
     /**
-     * Pauses the world's sounds for the sound mode the game is in now, and
-     * resumes them when it leaves it.
+     * Sets the sound mode for the current state: all paused while a save's
+     * own load screen is up, outside a transition; on a loading screen,
+     * music, stingers and GUI sounds play only with loading music; a menu
+     * over the module keeps those three groups; the player's pause also keeps
+     * area-wide ambients. A sound started under a mode is paused as the mode
+     * pauses it.
      */
     void applySoundMode();
-    /** Resumes the sounds a sound mode paused. */
+    /** Every sound the mode paused plays again, and the mode is back to playing. */
     void liftSoundMode();
     /**
      * A loading screen is shown: menu music stops, and unless a transition's
@@ -3547,6 +3588,8 @@ private:
     void beginLoadingScreen(const std::string &moduleName, bool music);
     /** Ends what the loading screen began, as withLoadingScreen does after its block. */
     void endLoadingScreen();
+    /** Takes the loading screen's hint and picture away, as a load's or a save's screen closes. */
+    void clearLoadingScreen();
     /**
      * Sets the load bar at a step of loading the module named \p moduleName.
      * Short of KotOR's 80 or TSL's 95, a hint shown changes once ten seconds

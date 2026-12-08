@@ -80,6 +80,9 @@ struct SaveSlotPackageInput {
      */
     std::map<std::string, ByteBuffer> loosePassthrough;
 
+    /** Told as each record of the save's archive is written: its place from 0, and how many there are. */
+    std::function<void(size_t, size_t)> onRecordWritten;
+
     SaveSlotFailureInjector failureInjector;
 
     /** Test-only crash simulation: leave a valid marker and sibling artifacts. */

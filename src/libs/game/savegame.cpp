@@ -21,6 +21,7 @@
 #include "reone/graphics/format/tgawriter.h"
 #include "reone/resource/director.h"
 #include "reone/resource/parser/gff/ifo.h"
+#include "reone/resource/strings.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/fileutil.h"
 #include "reone/system/logger.h"
@@ -182,6 +183,28 @@ namespace {
 constexpr char kQuickSaveName[] = "QUICKSAVE";
 constexpr char kAutoSaveName[] = "AUTOSAVE";
 
+// The share of the load bar a save fills: all of it, or for a save on entering
+// a module its first tenth, before the load's own steps.
+constexpr int kSaveLoadShare = 100;
+constexpr int kModuleEntrySaveLoadShare = 10;
+
+// How far the load bar stands, in hundredths of the save's share, as a save is
+// written: the module stored, the party table, the globals and the save's
+// description made, the archive begun, then a step for each of its records over
+// the span after it, and the save done.
+constexpr int kSaveProgressModule = 5;
+constexpr int kSaveProgressPartyTable = 10;
+constexpr int kSaveProgressGlobals = 15;
+constexpr int kSaveProgressNfo = 25;
+constexpr int kSaveProgressArchive = 30;
+constexpr int kSaveProgressRecordSpan = 60;
+constexpr int kSaveProgressDone = 100;
+
+// The area fades in from black once a save is done: after this wait, over
+// this time, in seconds.
+constexpr float kSaveFadeWait = 0.5f;
+constexpr float kSaveFadeLength = 1.0f;
+
 std::string safeDisplayName(std::string name, uint32_t slot) {
     for (char &ch : name) {
         auto uch = static_cast<unsigned char>(ch);
@@ -260,9 +283,11 @@ const char *saveKindName(SaveKind kind) {
 
 } // namespace
 
-SaveEligibilityReason Game::saveEligibility(bool requireStablePoint) const {
+SaveEligibilityReason Game::saveEligibility(bool requireStablePoint, bool enteringModule) const {
     if (_saveInProgress) return SaveEligibilityReason::SaveInProgress;
-    if (_transitionInProgress) return SaveEligibilityReason::TransitionInProgress;
+    if (_transitionInProgress && !enteringModule) {
+        return SaveEligibilityReason::TransitionInProgress;
+    }
     if (!_runtimeSessionPlayable) {
         return _module ? SaveEligibilityReason::ReconstructionIncomplete
                        : SaveEligibilityReason::NoPlayableSession;
@@ -352,6 +377,44 @@ void Game::processPendingSave() {
     R_PROFILE_ZONE("Game::processPendingSave");
     auto request = std::move(*_pendingSave);
     _pendingSave.reset();
+    // The saves folder is made before its room is measured. A save without
+    // room is refused before the load screen comes up.
+    std::error_code ec;
+    std::filesystem::create_directories(savedGamesDirectory(_path), ec);
+    if (!hasRoomForSave()) {
+        finalizeSaveRequest(request, {SaveStatus::NotAllowed, SaveEligibilityReason::NotEnoughSpace,
+                                      SaveSlotPublishError::None, "Not enough free space to write the save"});
+        tellQuickSaveFailure();
+        return;
+    }
+    const bool menuUp = _screen == Screen::InGameMenu;
+    showSaveLoadingScreen();
+    runSave(request, _services.resource.director.committedSaveWorkingState());
+    // The full bar is shown before the load screen goes.
+    _loadScreenProgress = kSaveProgressDone;
+    presentLoadFrame();
+    closeSaveLoadingScreen();
+    resumeAfterSave(menuUp);
+    tellQuickSaveFailure();
+}
+
+// The save screen tells of its own saves. A quick save is made in play, which
+// waits while the message shows.
+void Game::tellQuickSaveFailure() {
+    if (_lastSaveResult && _lastSaveResult->kind == SaveKind::Quick && !_lastSaveResult->durable) {
+        showScriptMessageBox(detail::saveFailureMessage(*_lastSaveResult));
+    }
+}
+
+// The save's estimated size must fit in the free space: one written over goes
+// only once the new one is whole. Free space that cannot be measured refuses
+// nothing.
+bool Game::hasRoomForSave() const {
+    const auto freeSpace = savedGamesFreeSpace(_path);
+    return !freeSpace || _estimatedSaveSize <= *freeSpace;
+}
+
+void Game::runSave(const SaveRequest &request, std::shared_ptr<const resource::SaveWorkingState> committed) {
     _atStableSavePoint = true;
     info("Save request #" + std::to_string(request.requestId) +
              " executing at stable frame: slot=" + std::to_string(request.slot) +
@@ -359,7 +422,7 @@ void Game::processPendingSave() {
          LogChannel::Game);
     SaveResult result;
     try {
-        result = executeSave(request);
+        result = executeSave(request, std::move(committed));
     } catch (const std::exception &e) {
         result.status = SaveStatus::InternalExecutionFailure;
         result.message =
@@ -372,6 +435,49 @@ void Game::processPendingSave() {
     // The time the save took is not the world's.
     _timingDiscontinuity = true;
     finalizeSaveRequest(request, std::move(result));
+}
+
+// The module's load screen is shown at once, its picture alone, and its bar
+// moves as the save is written. The screen underneath stays as it was: the
+// save's frames draw the picture alone.
+void Game::showSaveLoadingScreen() {
+    // The save shows the module's next hint, and so saves its turns past it:
+    // a story hint once the game in progress holds the module's state, from
+    // an earlier visit or an earlier save of this one, else a gameplay hint.
+    const auto committed = _services.resource.director.committedSaveWorkingState();
+    const bool stored = committed &&
+                        (committed->contains(resource::ResourceId(_module->name(), resource::ResType::Rsv)) ||
+                         committed->contains(resource::ResourceId(_module->name(), resource::ResType::Sav)));
+    showNextLoadScreenHint(_module->name(), stored);
+    readyLoadingPicture(_module->name());
+    _loadScreenSaving = true;
+    _loadPictureUp = true;
+    // Every sound is paused; the rest of the update gives the screen its own
+    // sound mode again.
+    applySoundMode();
+    presentLoadFrame();
+}
+
+// The load screen goes as a load's does, and the frames draw the screen
+// underneath again.
+void Game::closeSaveLoadingScreen() {
+    clearLoadingScreen();
+    _loadPictureUp = false;
+    _loadScreenSaving = false;
+}
+
+void Game::resumeAfterSave(bool menuUp) {
+    // The party's arrival, still to come, fades the area in and starts its
+    // sounds itself.
+    if (_fadeArrival) {
+        return;
+    }
+    const bool fadeTaken = _globalFade.dialogPending() || _globalFade.heldForDialog() ||
+                           _globalFade.fading() || _globalFade.obscuring();
+    if (!menuUp && !fadeTaken) {
+        _globalFade.request(GlobalFade::Direction::In, kSaveFadeWait, kSaveFadeLength);
+    }
+    handAudioToArea();
 }
 
 void Game::finalizeSaveRequest(const SaveRequest &request, SaveResult result) {
@@ -513,17 +619,16 @@ std::map<std::string, ByteBuffer> Game::currentLooseSavePassthrough() const {
     return result;
 }
 
-SaveResult Game::executeSave(SaveRequest request) {
-    auto reason = saveEligibility(true);
+// The autosave written on the way into a module is not refused for the
+// transition under way, and names that module itself; a save of a module left
+// out of saved games names it with no state of its own.
+SaveResult Game::executeSave(const SaveRequest &request, std::shared_ptr<const resource::SaveWorkingState> committed) {
+    const bool enteringModule = request.templateWorld && request.templateWorld->enteringModule;
+    auto reason = saveEligibility(true, enteringModule);
     if (reason != SaveEligibilityReason::None) {
         return {SaveStatus::NotAllowed, reason, SaveSlotPublishError::None,
                 "Save execution did not reach an eligible stable point"};
     }
-    // Saving takes a hint first, the one the games show as they save: a story
-    // hint in a module entered from a state of it saved before, else a
-    // gameplay hint. The turns are saved past it.
-    takeLoadScreenHint(_module->name(), _moduleVisitedBefore);
-    auto committed = _services.resource.director.committedSaveWorkingState();
     if (!committed) {
         return {SaveStatus::SerializationFailure,
                 SaveEligibilityReason::ReconstructionIncomplete,
@@ -533,8 +638,8 @@ SaveResult Game::executeSave(SaveRequest request) {
 
     // A module left out of saved games stores nothing of itself: a load
     // builds it afresh and starts the party at its entry.
-    std::optional<TemplateWorldSave> templateWorld;
-    if (!_services.resource.director.moduleSaveRules(_module->name()).includeInSave) {
+    auto templateWorld = request.templateWorld;
+    if (!templateWorld && !_services.resource.director.moduleSaveRules(_module->name()).includeInSave) {
         const auto &area = *_module->area();
         TemplateWorldSave world;
         world.moduleName = _module->name();
@@ -544,23 +649,24 @@ SaveResult Game::executeSave(SaveRequest request) {
         world.pauseTime = worldTimeOfDay();
         templateWorld = std::move(world);
     }
-    return publishSave(
-        request, std::move(committed), std::move(templateWorld), /*adoptPublished=*/true);
+    return publishSave(request, std::move(committed), std::move(templateWorld));
 }
 
 SaveResult Game::publishSave(
     const SaveRequest &request,
     std::shared_ptr<const resource::SaveWorkingState> workingState,
-    std::optional<TemplateWorldSave> templateWorld,
-    bool adoptPublished) {
+    std::optional<TemplateWorldSave> templateWorld) {
+    const bool enteringModule = templateWorld && templateWorld->enteringModule;
     _saveInProgress = true;
     struct Guard {
         bool &value;
         ~Guard() { value = false; }
     } guard {_saveInProgress};
-    // Every sound waits while the save is written; the next update gives the
-    // screen its own sound mode again.
-    applySoundMode();
+
+    const int share = enteringModule ? kModuleEntrySaveLoadShare : kSaveLoadShare;
+    auto progress = [this, share](int hundredths) {
+        loadProgress(share * hundredths / 100);
+    };
 
     std::optional<ByteBuffer> screenshot;
     if (request.captureScreenshot && _saveSeams.captureScreenshot) {
@@ -571,7 +677,7 @@ SaveResult Game::publishSave(
         }
     }
 
-    std::optional<SavedModuleSnapshot> currentModule;
+    SaveSlotPackageInput package;
     if (!templateWorld) {
         auto moduleResult = _saveSeams.captureModule
                                 ? _saveSeams.captureModule(*this, _module->name())
@@ -580,8 +686,9 @@ SaveResult Game::publishSave(
             return {SaveStatus::SnapshotFailure, SaveEligibilityReason::None,
                     SaveSlotPublishError::None, moduleResult.message};
         }
-        currentModule = std::move(*moduleResult.snapshot);
+        package.currentModule = std::move(*moduleResult.snapshot);
     }
+    progress(kSaveProgressModule);
     info("Save request #" + std::to_string(request.requestId) +
              " E3d complete; serializing save-wide state",
          LogChannel::Game);
@@ -594,11 +701,24 @@ SaveResult Game::publishSave(
         _party.setPersistedState(std::move(state));
     }
     _playedTimeFraction = 0.0;
+    auto recordBuilt = [&progress](SaveWideRecord record) {
+        switch (record) {
+        case SaveWideRecord::PartyTable:
+            progress(kSaveProgressPartyTable);
+            break;
+        case SaveWideRecord::Globals:
+            progress(kSaveProgressGlobals);
+            break;
+        case SaveWideRecord::Nfo:
+            progress(kSaveProgressNfo);
+            break;
+        }
+    };
     auto metadata = buildSaveMetadata(request);
     metadata.templateWorld = std::move(templateWorld);
     auto wideResult = _saveSeams.captureSaveWide
                           ? _saveSeams.captureSaveWide(*this, metadata)
-                          : SaveWideSnapshotBuilder(*this, metadata).build();
+                          : SaveWideSnapshotBuilder(*this, metadata, recordBuilt).build();
     if (!wideResult) {
         return {SaveStatus::SerializationFailure, SaveEligibilityReason::None,
                 SaveSlotPublishError::None, wideResult.message};
@@ -607,9 +727,7 @@ SaveResult Game::publishSave(
              " E3e complete; preparing durable publication",
          LogChannel::Game);
 
-    SaveSlotPackageInput package;
     package.committedWorkingState = std::move(workingState);
-    package.currentModule = std::move(currentModule);
     package.saveWide = std::move(*wideResult.snapshot);
     package.target = saveTarget(request);
     package.screenshot = std::move(screenshot);
@@ -621,6 +739,12 @@ SaveResult Game::publishSave(
                 SaveSlotPublishError::None, e.what()};
     }
 
+    progress(kSaveProgressArchive);
+    package.onRecordWritten = [this, share](size_t index, size_t count) {
+        const float written = static_cast<float>(index) / static_cast<float>(count);
+        loadProgress(share * kSaveProgressArchive / 100 +
+                     static_cast<int>(static_cast<float>(share * kSaveProgressRecordSpan / 100) * written));
+    };
     auto published = _saveSeams.publish
                          ? _saveSeams.publish(std::move(package))
                          : SaveSlotPublisher().publish(std::move(package));
@@ -631,8 +755,12 @@ SaveResult Game::publishSave(
     }
 
     // An autosave written on the way into a module leaves the session on the
-    // working state the transition goes on to adopt.
-    if (adoptPublished) {
+    // working state the transition goes on to adopt, and fills its share of
+    // the bar here; the end of any other save is shown as the save is
+    // finished.
+    if (enteringModule) {
+        progress(kSaveProgressDone);
+    } else {
         info("Save request #" + std::to_string(request.requestId) +
                  " E3f complete; adopting detached committed state",
              LogChannel::Game);
@@ -808,21 +936,17 @@ void Game::writeEntryAutosave(
 
     SaveRequest request {SaveKind::Auto, kAutoSaveSlot, kAutoSaveName, false};
     request.requestId = _nextSaveRequestId++;
-    request.displayName = safeDisplayName(std::move(request.displayName), request.slot);
+    request.templateWorld = std::move(world);
     info("Autosave on entering '" + destination.name + "'", LogChannel::Game);
-    SaveResult result;
-    try {
-        result = publishSave(request, std::move(workingState), std::move(world), /*adoptPublished=*/false);
-    } catch (const std::exception &e) {
-        result.status = SaveStatus::InternalExecutionFailure;
-        result.message = std::string("Unexpected autosave exception: ") + e.what();
-    }
-    // A failed autosave is reported; the transition goes on.
-    finalizeSaveRequest(request, std::move(result));
-    // The hint the load has shown so far stood for the autosave's, as the
-    // games take one for it; with its turns written, the loading screen takes
-    // the next, by the same test of whether the module was visited before.
+    // The load took a hint as it began. The autosave takes the next, by whether
+    // the module was visited before, saves the turns past it, and the load goes
+    // on showing it. A failed autosave is logged; the transition goes on. The
+    // loading screen says it saves while the autosave is written, and its music
+    // plays on.
     showNextLoadScreenHint(destination.name, restoresSavedWorld(destination.context));
+    _loadScreenSaving = true;
+    runSave(request, std::move(workingState));
+    _loadScreenSaving = false;
 }
 
 } // namespace game

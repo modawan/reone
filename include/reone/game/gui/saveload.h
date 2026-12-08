@@ -106,6 +106,9 @@ std::pair<std::string, std::string> splitAreaName(const std::string &areaName, b
 /** After a delete the row at the same place is selected, or the last one. */
 int selectionAfterDelete(int previous, int count);
 
+/** What a save that failed or was refused tells the player. */
+std::string saveFailureMessage(const SaveResult &result);
+
 /** Free space a save asks for, in bytes: more when the options were never written. */
 uint64_t requiredSaveSpace(bool optionsWritten);
 
