@@ -38,6 +38,8 @@ static constexpr glm::vec3 kReadyTextColor {0.1f, 0.7f, 0.55f};
 static constexpr int kStrRefLastSaveUnavailable = 42491;
 
 void DeathDisplay::onGUILoaded() {
+    // Every button takes the keyboard as the pointer comes onto it.
+    followKeyboard(*_gui, {});
     _controls.BTN_LASTSAVE = findControl<gui::Button>("BTN_LASTSAVE");
     _controls.BTN_LOADGAME = findControl<gui::Button>("BTN_LOADGAME");
     _controls.BTN_QUIT = findControl<gui::Button>("BTN_QUIT");

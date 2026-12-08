@@ -21,6 +21,7 @@
 
 #include "reone/graphics/texture.h"
 #include "reone/gui/control/track.h"
+#include "reone/gui/gui.h"
 #include "reone/input/event.h"
 #include "reone/resource/di/services.h"
 #include "reone/resource/provider/textures.h"
@@ -185,7 +186,11 @@ void Slider::render(const glm::ivec2 &screenSize, const glm::ivec2 &offset, scen
         return;
     }
     const Extent thumb = thumbExtent();
-    pass.drawImage(*_thumb, {thumb.left + offset.x, thumb.top + offset.y}, {thumb.width, thumb.height});
+    const float alpha = _thumbPulsing ? _gui.pulsingAlpha() : 1.0f;
+    pass.drawImage(*_thumb,
+                   {thumb.left + offset.x, thumb.top + offset.y},
+                   {thumb.width, thumb.height},
+                   glm::vec4(1.0f, 1.0f, 1.0f, alpha));
 }
 
 } // namespace gui
