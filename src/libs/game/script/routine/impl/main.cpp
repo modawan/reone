@@ -2046,13 +2046,11 @@ static Variable SetItemStackSize(const std::vector<Variable> &args, const Routin
 
 static Variable GetDistanceBetween(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oObjectA = getObject(args, 0, ctx);
-    auto oObjectB = getObject(args, 1, ctx);
+    auto oObjectA = getObjectOrNull(args, 0, ctx);
+    auto oObjectB = getObjectOrNull(args, 1, ctx);
 
-    // Transform
-
-    // Execute
-    return Variable::ofFloat(oObjectA->getDistanceTo(*oObjectB));
+    // Execute: no distance lies between objects that are not both there.
+    return Variable::ofFloat(oObjectA && oObjectB ? oObjectA->getDistanceTo(*oObjectB) : 0.0f);
 }
 
 static Variable SetReturnStrref(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -3747,14 +3745,11 @@ static Variable GetLastAttackMode(const std::vector<Variable> &args, const Routi
 
 static Variable GetDistanceBetween2D(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oObjectA = getObject(args, 0, ctx);
-    auto oObjectB = getObject(args, 1, ctx);
+    auto oObjectA = getObjectOrNull(args, 0, ctx);
+    auto oObjectB = getObjectOrNull(args, 1, ctx);
 
-    // Transform
-
-    // Execute
-    float distance = oObjectA->getDistanceTo(glm::vec2(oObjectB->position()));
-    return Variable::ofFloat(distance);
+    // Execute: no distance lies between objects that are not both there.
+    return Variable::ofFloat(oObjectA && oObjectB ? oObjectA->getDistanceTo(glm::vec2(oObjectB->position())) : 0.0f);
 }
 
 static Variable GetIsInCombat(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -4259,13 +4254,10 @@ static Variable VersusTrapEffect(const std::vector<Variable> &args, const Routin
 
 static Variable GetGender(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oCreature = getObject(args, 0, ctx);
+    auto creature = getCreatureOrNull(args, 0, ctx);
 
-    // Transform
-    auto creature = checkCreature(oCreature);
-
-    // Execute
-    return Variable::ofInt(static_cast<int>(creature->gender()));
+    // Execute: anything but a creature has no gender.
+    return Variable::ofInt(creature ? static_cast<int>(creature->gender()) : -1);
 }
 
 static Variable GetIsTalentValid(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -4652,13 +4644,11 @@ static Variable IntToHexString(const std::vector<Variable> &args, const RoutineC
 
 static Variable GetBaseItemType(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oItem = getObject(args, 0, ctx);
+    auto item = std::dynamic_pointer_cast<Item>(getObjectOrNull(args, 0, ctx));
 
-    // Transform
-    auto item = checkItem(oItem);
-
-    // Execute
-    return Variable::ofInt(item->baseItemType());
+    // Execute: anything but an item is BASE_ITEM_INVALID.
+    static constexpr int kBaseItemInvalid = 256;
+    return Variable::ofInt(item ? item->baseItemType() : kBaseItemInvalid);
 }
 
 static Variable GetItemHasItemProperty(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -5405,10 +5395,7 @@ static Variable GetAttemptedMovementTarget(const std::vector<Variable> &args, co
 // Any other object answers OBJECT_INVALID.
 static Variable GetBlockingCreature(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oTarget = getObjectOrNull(args, 0, ctx);
-
-    // Transform
-    auto creature = dyn_cast<Creature>(oTarget.get());
+    auto creature = getCreatureOrNull(args, 0, ctx);
 
     // Execute
     return Variable::ofObject(creature ? creature->blockingCreature() : kObjectInvalid);
@@ -5459,10 +5446,7 @@ static Variable GetChallengeRating(const std::vector<Variable> &args, const Rout
 // on its way round. Any other object answers OBJECT_INVALID.
 static Variable GetFoundEnemyCreature(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oTarget = getObjectOrNull(args, 0, ctx);
-
-    // Transform
-    auto creature = dyn_cast<Creature>(oTarget.get());
+    auto creature = getCreatureOrNull(args, 0, ctx);
 
     // Execute
     return Variable::ofObject(creature ? creature->foundEnemyCreature() : kObjectInvalid);
@@ -5470,10 +5454,9 @@ static Variable GetFoundEnemyCreature(const std::vector<Variable> &args, const R
 
 static Variable GetMovementRate(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oCreature = getObjectOrNull(args, 0, ctx);
+    auto creature = getCreatureOrNull(args, 0, ctx);
 
     // Execute
-    auto creature = dyn_cast<Creature>(oCreature.get());
     return Variable::ofInt(creature ? creature->movementRateRow() : 0);
 }
 
@@ -6077,7 +6060,7 @@ static Variable SetTrapDisabled(const std::vector<Variable> &args, const Routine
     // once the calling script is done; a mine also goes a moment later,
     // quietly.
     const auto trap = oTrap ? oTrap->findTrap() : std::nullopt;
-    auto *mine = dyn_cast<Trigger>(oTrap.get());
+    auto *mine = oTrap ? dyn_cast<Trigger>(oTrap.get()) : nullptr;
     const bool trapped = mine ? mine->isTrap() : trap && trap->get().trapFlag() == 1;
     if (!trapped) {
         return Variable::ofNull();
@@ -7807,11 +7790,10 @@ static Variable GetHealTarget(const std::vector<Variable> &args, const RoutineCo
 
 static Variable GetRandomDestination(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oCreature = getObjectOrNull(args, 0, ctx);
+    auto creature = getCreatureOrNull(args, 0, ctx);
     auto rangeLimit = getInt(args, 1);
 
     // Execute
-    auto creature = dyn_cast<Creature>(oCreature.get());
     auto area = ctx.game.module()->area();
     if (!creature || !area->isObjectResident(*creature)) {
         return Variable::ofVector(glm::vec3(0.0f));
