@@ -104,13 +104,14 @@ endif()
 
 # Backtraces come from Boost.Stacktrace, header-only: libbacktrace reads the
 # debug info everywhere but MSVC, which uses dbghelp. Only crashreport/report.cpp
-# includes it, so the backend's macros stay out of the rest of the build.
+# includes it, so the backend's macros stay out of the rest of the build. Every
+# thread shares one libbacktrace state, since a state holds the debug info whole.
 if(MSVC)
     set_source_files_properties(${SYSTEM_SOURCE_DIR}/crashreport/report.cpp PROPERTIES
         COMPILE_DEFINITIONS BOOST_STACKTRACE_USE_WINDBG_CACHED)
 else()
     set_source_files_properties(${SYSTEM_SOURCE_DIR}/crashreport/report.cpp PROPERTIES
-        COMPILE_DEFINITIONS "BOOST_STACKTRACE_USE_BACKTRACE;BOOST_STACKTRACE_BACKTRACE_INCLUDE_FILE=<backtrace.h>;BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED")
+        COMPILE_DEFINITIONS "BOOST_STACKTRACE_USE_BACKTRACE;BOOST_STACKTRACE_BACKTRACE_INCLUDE_FILE=<backtrace.h>;BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED;BOOST_STACKTRACE_BACKTRACE_FORCE_STATIC")
     target_link_libraries(system PRIVATE backtrace)
 endif()
 if(ENABLE_THROW_SITE_TRACES AND TARGET Boost::stacktrace_from_exception)
