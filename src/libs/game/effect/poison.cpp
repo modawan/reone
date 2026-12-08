@@ -166,7 +166,7 @@ EffectApplicationResult PoisonEffect::onApply(Object &object, EffectInstance &in
         return EffectApplicationResult::Retained;
     }
     if (object.plotFlag() || creature->isDead() || creature->isTemporarilyDead() ||
-        creature->activePoisonEffectId() != kUnassignedEffectId) {
+        creature->isPoisoned()) {
         return queueRemoval(object, instance.id);
     }
     auto &game = object.game();

@@ -65,10 +65,14 @@ public:
 
     /**
      * \p arrowMargin is the HUD control whose edges bound where the hover
-     * reticle may show. The target menu's columns stand as \p columns do in
-     * the HUD's layout; without all of them, as 35-unit frames 3 apart.
+     * reticle may show, and \p healthBackground the one whose fill backs the
+     * health bar. The target menu's columns stand as \p columns do in the
+     * HUD's layout; without all of them, as 35-unit frames 3 apart.
      */
-    void init(std::shared_ptr<gui::Control> arrowMargin, const std::array<ColumnControls, kNumActionSlots> &columns = {});
+    void init(
+        std::shared_ptr<gui::Control> arrowMargin,
+        std::shared_ptr<gui::Control> healthBackground,
+        const std::array<ColumnControls, kNumActionSlots> &columns = {});
 
     bool handle(const input::Event &event);
     /** Drop the pointer's hover of a target menu column, as when it moves off the menu. */
@@ -128,8 +132,13 @@ private:
     std::shared_ptr<graphics::Texture> _hilightedScroll;
     std::shared_ptr<graphics::Texture> _actionArrow;
     std::shared_ptr<graphics::Texture> _hilightedActionArrow;
+    std::shared_ptr<graphics::Texture> _friendBar;
+    std::shared_ptr<graphics::Texture> _enemyBar;
+    std::shared_ptr<graphics::Texture> _poisonBar;
     /** The HUD control whose edges bound where the hover reticle shows. */
     std::shared_ptr<gui::Control> _arrowMargin;
+    /** The HUD control whose fill backs the health bar. */
+    std::shared_ptr<gui::Control> _healthBackground;
     std::array<ColumnLayout, kNumActionSlots> _columns;
     /** The columns' width and height in layout units. */
     glm::ivec2 _columnsSize {0};
