@@ -101,6 +101,18 @@ public:
      */
     bool takeQuestChanged();
 
+    /** How many sorts the journal's screen offers. */
+    static constexpr int kSortOrderCount = 4;
+    /**
+     * The journal's sort, as its screen numbers them: the one last chosen,
+     * kept from one session to the next and saved with the game.
+     */
+    int sortOrder() const { return _sortOrder; }
+    void setSortOrder(int sortOrder) { _sortOrder = sortOrder; }
+    /** Whether the journal shows its completed quests; kept from one session to the next, not saved. */
+    bool showsCompleted() const { return _showsCompleted; }
+    void setShowsCompleted(bool completed) { _showsCompleted = completed; }
+
     std::string getQuestName(const std::string &plotId);
     std::string getEntryText(const std::string &plotId, int state);
 
@@ -148,6 +160,9 @@ private:
     std::function<void(const EntryChange &)> _onQuestChanged;
     std::function<std::pair<uint32_t, uint32_t>()> _clock;
     bool _questChanged {false};
+    /** Neither is cleared by reset. */
+    int _sortOrder {0};
+    bool _showsCompleted {false};
 
     void ensureLoaded();
     void notifyQuestChanged(const resource::JRL::Category *category, const resource::JRL::Entry *entry);

@@ -46,7 +46,7 @@ static constexpr int kActiveQuestsByStrRef = 49145;
 static constexpr int kCompletedQuestsByStrRef = 49146;
 static constexpr int kSortStrRef = 42566;
 /** KotOR's names of the sorts, in Sort's order. */
-static constexpr std::array<int, 4> kSortStrRefs {32173, 32174, 32175, 32176};
+static constexpr std::array<int, Journal::kSortOrderCount> kSortStrRefs {32173, 32174, 32175, 32176};
 
 JournalMenu::Sort JournalMenu::nextSort(Sort sort) {
     return static_cast<Sort>((static_cast<int>(sort) + 1) % static_cast<int>(kSortStrRefs.size()));
@@ -57,8 +57,8 @@ void JournalMenu::onGUILoaded() {
     bindControls();
     // The buttons never take the keyboard from the quest list.
     if (_game.isTSL()) {
-        followKeyboard(*_gui, {"BTN_SWAPTEXT", "BTN_EXIT", "BTN_FILTER_TIME", "BTN_FILTER_NAME", "BTN_FILTER_PRIORITY",
-                               "BTN_FILTER_PLANET", "BTN_MESSAGES"});
+        followKeyboard(*_gui, {"BTN_SWAPTEXT", "BTN_EXIT", "BTN_FILTER_TIME", "BTN_FILTER_NAME", "BTN_FILTER_PLANET",
+                               "BTN_MESSAGES"});
     } else {
         followKeyboard(*_gui, {"BTN_QUESTITEMS", "BTN_SWAPTEXT", "BTN_SORT", "BTN_EXIT"});
     }
@@ -69,9 +69,8 @@ void JournalMenu::onGUILoaded() {
         _controls.BTN_MESSAGES->setOnClick([this]() {
             _game.openInGameMenu(InGameMenuTab::Messages);
         });
-        _controls.BTN_FILTER_PRIORITY->setOnClick([this]() {
-            setSort(Sort::Priority);
-        });
+        // TSL offers no priority sort: its layout's button is not shown.
+        _controls.BTN_FILTER_PRIORITY->setVisible(false);
         _controls.BTN_FILTER_PLANET->setOnClick([this]() {
             setSort(Sort::Planet);
         });
@@ -96,7 +95,9 @@ void JournalMenu::onGUILoaded() {
         _controls.BTN_QUESTITEMS->setOnClick([this]() {
             openQuestItemsPanel();
         });
+        // The next sort sounds as it is shown.
         _controls.BTN_SORT->setOnClick([this]() {
+            playEnterSound();
             setSort(nextSort(_sort));
         });
     }
@@ -299,14 +300,16 @@ void JournalMenu::sortRows(std::vector<Row> &rows, Sort sort) {
 }
 
 void JournalMenu::open() {
-    _sort = _game.journal().takeQuestChanged() ? Sort::OrderReceived : _chosenSort;
+    Journal &journal = _game.journal();
+    _sort = journal.takeQuestChanged() ? Sort::OrderReceived : static_cast<Sort>(journal.sortOrder());
+    _showCompleted = journal.showsCompleted();
     updateListControls();
     refresh();
 }
 
 void JournalMenu::setSort(Sort sort) {
     _sort = sort;
-    _chosenSort = sort;
+    _game.journal().setSortOrder(static_cast<int>(sort));
     updateListControls();
     refresh();
 }
@@ -314,8 +317,9 @@ void JournalMenu::setSort(Sort sort) {
 // The quests read so far stop being new as the list changes.
 void JournalMenu::swapQuests() {
     markReadQuestsSeen();
-    _chosenSort = _sort;
+    _game.journal().setSortOrder(static_cast<int>(_sort));
     _showCompleted = !_showCompleted;
+    _game.journal().setShowsCompleted(_showCompleted);
     updateListControls();
     refresh();
 }
@@ -329,7 +333,6 @@ void JournalMenu::updateListControls() {
         _controls.BTN_SWAPTEXT->setTextMessage(strings.getText(_showCompleted ? kCompletedQuestsByStrRef : kActiveQuestsByStrRef));
         updateK2FilterButton(_controls.BTN_FILTER_TIME, _sort == Sort::OrderReceived);
         updateK2FilterButton(_controls.BTN_FILTER_NAME, _sort == Sort::Name);
-        updateK2FilterButton(_controls.BTN_FILTER_PRIORITY, _sort == Sort::Priority);
         updateK2FilterButton(_controls.BTN_FILTER_PLANET, _sort == Sort::Planet);
         return;
     }
