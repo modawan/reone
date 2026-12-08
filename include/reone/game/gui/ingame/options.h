@@ -49,11 +49,8 @@ public:
     void focusFrontPage();
     bool handle(const input::Event &event) override;
     void update(float dt) override;
-    void render() override;
     /** Leaving the options writes them to the configuration. */
     void clearSelection() override;
-    /** An open page has its own title and buttons where the in-game menu's navigation and footer are. */
-    bool coversInGameMenu() const override;
 
 private:
     struct Controls {
@@ -74,14 +71,6 @@ private:
         std::shared_ptr<gui::Button> BTN_LOADGAME;
         std::shared_ptr<gui::Button> BTN_QUIT;
         std::shared_ptr<gui::Button> BTN_SAVEGAME;
-    };
-
-    /** An open page, and what leaving it by Close or Escape does. */
-    struct Page {
-        gui::IGUI *gui {nullptr};
-        std::function<void()> leave;
-        /** What Escape does in place of leaving the page, as the advanced pages' OK does; none to leave it. */
-        std::function<void()> escape;
     };
 
     /** The autopause options page, opened from BTN_AUTOPAUSE. */
@@ -251,9 +240,6 @@ private:
     /** The front page's options, first to last. */
     std::vector<std::shared_ptr<gui::Button>> _frontOptions;
 
-    /** The open pages, the one taking the input last. */
-    std::vector<Page> _pages;
-
     std::shared_ptr<gui::IGUI> _autoPauseGUI;
     AutoPauseControls _autoPauseControls;
 
@@ -298,23 +284,19 @@ private:
     void onClick(const std::string &control) override;
     /** Whether \p control is a checkbox, or a list of them, on the top page. */
     bool isCheckBoxOnTopPage(const std::string &control) const;
-    void playCheckBoxSound();
 
     /** Bind the front page's buttons and show each one's description as it gains focus. */
     void loadFrontPage();
     /** Load an option page's layout, failing when the game has none. */
     std::shared_ptr<gui::IGUI> loadPage(const std::string &name);
     /**
-     * Open \p gui over the top page; \p leave runs when it is left by Close
-     * or Escape, and \p escape, when given, runs for Escape in its place.
+     * Opens \p page modally with \p first holding the keyboard, lit and
+     * described, and the control under the pointer entered: other than a list,
+     * it takes the keyboard in \p first's place where it takes it on hover.
+     * \p leave and \p escape are as openModalPanel's.
      */
-    void openPage(gui::IGUI &gui, std::function<void()> leave, std::function<void()> escape = nullptr);
-    /**
-     * A page comes up with \p first holding the keyboard, lit and described,
-     * and the control under the pointer entered: it takes the keyboard in
-     * \p first's place where it takes the keyboard on hover.
-     */
-    void focusPage(gui::IGUI &page, gui::Control &first);
+    void openFocusedPage(std::shared_ptr<gui::IGUI> page, gui::Control &first, std::function<void()> leave = {},
+                         std::function<void()> escape = {});
     /**
      * Left or Right steps the level the keyboard holds on the top page, as
      * the level's arrow does: the difficulty, or an advanced graphics level.
@@ -328,8 +310,6 @@ private:
     void keepAdvancedGraphics();
     /** OK on the advanced sound page: keep its choice, and leave it. */
     void keepAdvancedSound();
-    /** Leave the top page by Close or Escape, back to the page beneath. */
-    void closePage();
     /** Show \p strRef in a page's description box. */
     void describe(gui::ListBox &box, int strRef);
     void describe(gui::ListBox &box, const std::string &text);
@@ -348,7 +328,7 @@ private:
 
     /** Load the gameplay options page and wire its buttons. */
     void loadGameplayPanel();
-    /** Open the gameplay page on the current options, the difficulty holding the keyboard (focusPage). */
+    /** Open the gameplay page on the current options, the difficulty holding the keyboard (openFocusedPage). */
     void openGameplayPanel();
     /** Show the difficulty and each checkbox as the options have them. */
     void showGameplayOptions();
@@ -360,7 +340,7 @@ private:
 
     /** Load the autopause options page and wire its checkboxes and buttons. */
     void loadAutoPausePanel();
-    /** Open the autopause page on the current options, its first checkbox holding the keyboard (focusPage). */
+    /** Open the autopause page on the current options, its first checkbox holding the keyboard (openFocusedPage). */
     void openAutoPausePanel();
     /** The autopause checkbox states become the current options. */
     void keepAutoPauseOptions();
@@ -368,7 +348,7 @@ private:
 
     /** Load the graphics options page and wire its checkboxes and buttons. */
     void loadGraphicsPanel();
-    /** Open the graphics page on the current options, the brightness holding the keyboard (focusPage). */
+    /** Open the graphics page on the current options, the brightness holding the keyboard (openFocusedPage). */
     void openGraphicsPanel();
     void showGraphicsOptions();
 
@@ -381,14 +361,14 @@ private:
     void loadAdvancedGraphicsPanel();
     /** Add the Interface Size label and slider below the page's last row, drawn as the graphics page's Brightness. */
     void addInterfaceSizeSlider();
-    /** Open the advanced graphics page on the current options, Anti-aliasing holding the keyboard (focusPage). */
+    /** Open the advanced graphics page on the current options, Anti-aliasing holding the keyboard (openFocusedPage). */
     void openAdvancedGraphicsPanel();
     /** Show the page's choices: each level's name between its arrows, the checkboxes and the slider. */
     void showAdvancedGraphics();
 
     /** Load the sound options page and wire its sliders and buttons. */
     void loadSoundPanel();
-    /** Open the sound page on the current volumes, the music volume holding the keyboard (focusPage). */
+    /** Open the sound page on the current volumes, the music volume holding the keyboard (openFocusedPage). */
     void openSoundPanel();
     void showVolumes();
 
@@ -396,7 +376,7 @@ private:
     void loadAdvancedSoundPanel();
     /**
      * Open the advanced sound page on the current options, the environmental
-     * effects holding the keyboard (focusPage), or where the device renders
+     * effects holding the keyboard (openFocusedPage), or where the device renders
      * none, described with the reason.
      */
     void openAdvancedSoundPanel();
@@ -408,7 +388,7 @@ private:
 
     /** Load the mouse settings page and wire its slider and buttons. */
     void loadMousePanel();
-    /** Open the mouse page on the current options, the sensitivity holding the keyboard (focusPage). */
+    /** Open the mouse page on the current options, the sensitivity holding the keyboard (openFocusedPage). */
     void openMousePanel();
     void showMouseOptions();
 

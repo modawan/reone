@@ -108,6 +108,77 @@ std::shared_ptr<Creature> GameGUI::newShownCreature(ISceneGraph &sceneGraph, con
     return creature;
 }
 
+// An open modal panel takes every event. Escape, not repeated, closes it with
+// a click, or does with a click what the panel gives it in its place.
+bool GameGUI::handle(const input::Event &event) {
+    if (_modalPanels.empty()) {
+        return PresentationGUI::handle(event);
+    }
+    if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
+        if (!event.key.repeat) {
+            playClickSound();
+            if (const auto escape = _modalPanels.back().escape) {
+                // The panel gives up a held press first, as it does closing,
+                // so what it keeps has a held slider's value.
+                _modalPanels.back().gui->clearSelection();
+                escape();
+            } else {
+                closeModalPanel();
+            }
+        }
+        return true;
+    }
+    _modalPanels.back().gui->handle(event);
+    return true;
+}
+
+void GameGUI::update(float dt) {
+    PresentationGUI::update(dt);
+    if (!_modalPanels.empty()) {
+        _modalPanels.back().gui->update(dt);
+    }
+}
+
+void GameGUI::render() {
+    PresentationGUI::render();
+    for (const auto &panel : _modalPanels) {
+        panel.gui->render();
+    }
+}
+
+void GameGUI::clearSelection() {
+    while (!_modalPanels.empty()) {
+        closeModalPanel();
+    }
+    PresentationGUI::clearSelection();
+}
+
+// A panel coming up hovers what is under the pointer.
+void GameGUI::openModalPanel(std::shared_ptr<gui::IGUI> panel, std::function<void()> leave,
+                             std::function<void()> escape) {
+    auto &gui = *panel;
+    _modalPanels.push_back({std::move(panel), std::move(leave), std::move(escape)});
+    gui.hoverOnOpening(_game.pointerPosition());
+}
+
+void GameGUI::closeModalPanel() {
+    if (_modalPanels.empty()) {
+        return;
+    }
+    auto panel = std::move(_modalPanels.back());
+    _modalPanels.pop_back();
+    // The panel gives up a held press first: a slider reports its value as
+    // it is released.
+    panel.gui->clearSelection();
+    if (panel.leave) {
+        panel.leave();
+    }
+}
+
+bool GameGUI::isTopModalPanel(const gui::IGUI &panel) const {
+    return !_modalPanels.empty() && _modalPanels.back().gui.get() == &panel;
+}
+
 bool GameGUI::changeMenuCharacterByPortrait(int place) {
     return changeCharacterByPortrait(place, [this](int at) { return _game.party().changeToMember(at, false); });
 }

@@ -28,7 +28,6 @@
 #include "reone/game/di/services.h"
 #include "reone/game/difficultyoptions.h"
 #include "reone/game/game.h"
-#include "reone/game/gui/sounds.h"
 #include "reone/graphics/window.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/guis.h"
@@ -133,16 +132,18 @@ std::shared_ptr<IGUI> OptionsMenu::loadPage(const std::string &name) {
 
 // A page comes up with its first control holding the keyboard, lit and
 // described, so the pointer resting on it enters nothing. The control under
-// the pointer is entered, and takes the keyboard where it takes it on hover.
-void OptionsMenu::focusPage(IGUI &page, Control &first) {
-    page.clearActiveControl();
-    page.selectActiveControl(first);
-    page.hoverOnOpening(_game.pointerPosition());
-    for (auto &child : page.rootControl().children()) {
+// the pointer is entered, and takes the keyboard where it takes it on hover,
+// unless it is a list, such as the page's description.
+void OptionsMenu::openFocusedPage(std::shared_ptr<IGUI> page, Control &first, std::function<void()> leave,
+                                  std::function<void()> escape) {
+    page->clearActiveControl();
+    page->selectActiveControl(first);
+    openModalPanel(page, std::move(leave), std::move(escape));
+    for (auto &child : page->rootControl().children()) {
         auto &control = child.get();
-        if (&control != &first && control.isSelected() && control.takesKeyboardOnHover() && control.isVisible() &&
-            !control.isDisabled()) {
-            page.selectActiveControl(control);
+        if (&control != &first && control.type() != ControlType::ListBox && control.isSelected() &&
+            control.takesKeyboardOnHover() && control.isVisible() && !control.isDisabled()) {
+            page->selectActiveControl(control);
             break;
         }
     }
@@ -255,41 +256,33 @@ void OptionsMenu::loadFrontPage() {
     });
 }
 
+// An open page is modal (GameGUI::handle), and Left or Right on it steps the
+// level holding the keyboard. Without one, Escape leaves the main menu's
+// options as Close does, and its repeats do nothing, so holding it on a page
+// closes the page alone.
 bool OptionsMenu::handle(const input::Event &event) {
-    const bool escape = event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape;
-    if (_pages.empty()) {
-        // Escape leaves the main menu's options as Close does; the in-game
-        // menu handles it for its tabs.
-        if (escape && !_inGame) {
-            _game.closeMainMenuOptions();
-            onClick(_mainMenuBack->tag());
-            return true;
-        }
-        return GameGUI::handle(event);
-    }
-    // The top page is modal; Escape leaves it with a click as Close does,
-    // or on the advanced pages as OK does.
-    if (escape) {
-        playClickSound();
-        if (const auto escapePage = _pages.back().escape) {
-            escapePage();
-        } else {
-            closePage();
-        }
-        return true;
-    }
     if (event.type == input::EventType::KeyDown &&
         (event.key.code == input::KeyCode::Left || event.key.code == input::KeyCode::Right) &&
         stepFocusedLevel(event.key.code == input::KeyCode::Right)) {
         return true;
     }
-    _pages.back().gui->handle(event);
-    return true;
+    if (!modalPanelOpen() && !_inGame && event.type == input::EventType::KeyDown &&
+        event.key.code == input::KeyCode::Escape) {
+        if (!event.key.repeat) {
+            _game.closeMainMenuOptions();
+            onClick(_mainMenuBack->tag());
+        }
+        return true;
+    }
+    return GameGUI::handle(event);
 }
 
 bool OptionsMenu::stepFocusedLevel(bool right) {
-    auto &top = *_pages.back().gui;
-    const auto active = top.activeControl();
+    const auto *top = topModalPanel();
+    if (!top) {
+        return false;
+    }
+    const auto active = top->activeControl();
     if (!active) {
         return false;
     }
@@ -302,10 +295,10 @@ bool OptionsMenu::stepFocusedLevel(bool right) {
         }
         return true;
     };
-    if (&top == _gameplayGUI.get() && focused == _gameplayControls.BTN_DIFFICULTY.get()) {
+    if (top == _gameplayGUI.get() && focused == _gameplayControls.BTN_DIFFICULTY.get()) {
         return step(*_gameplayControls.BTN_DIFFLEFT, *_gameplayControls.BTN_DIFFRIGHT);
     }
-    if (&top == _advancedGraphicsGUI.get()) {
+    if (top == _advancedGraphicsGUI.get()) {
         const auto &controls = _advancedGraphicsControls;
         if (focused == controls.BTN_TEXQUAL.get()) {
             return step(*controls.BTN_TEXQUALLEFT, *controls.BTN_TEXQUALRIGHT);
@@ -320,23 +313,25 @@ bool OptionsMenu::stepFocusedLevel(bool right) {
     return false;
 }
 
+// A click on a resolution row, as Return on it, keeps its mode.
 void OptionsMenu::onClick(const std::string &control) {
+    const bool resolutionRow = isTopModalPanel(*_resolutionGUI) && control == _resolutionControls.LB_RESOLUTIONS->tag();
     if (isCheckBoxOnTopPage(control)) {
         playCheckBoxSound();
     } else {
         GameGUI::onClick(control);
     }
-    if (!_pages.empty() && _pages.back().gui == _resolutionGUI.get() &&
-        control == _resolutionControls.LB_RESOLUTIONS->tag()) {
+    if (resolutionRow) {
         keepResolution();
     }
 }
 
 bool OptionsMenu::isCheckBoxOnTopPage(const std::string &tag) const {
-    if (_pages.empty()) {
+    const auto *top = topModalPanel();
+    if (!top) {
         return false;
     }
-    const auto control = _pages.back().gui->findControl(tag);
+    const auto control = top->findControl(tag);
     if (!control) {
         return false;
     }
@@ -346,19 +341,10 @@ bool OptionsMenu::isCheckBoxOnTopPage(const std::string &tag) const {
     return control->type() == ControlType::ToggleButton;
 }
 
-void OptionsMenu::playCheckBoxSound() {
-    _audioSource = _presentation.sounds.play(_presentation.sounds.getCheckboxCheck());
-}
-
 void OptionsMenu::update(float dt) {
     GameGUI::update(dt);
-    if (_pages.empty()) {
-        return;
-    }
-    auto &top = *_pages.back().gui;
-    top.update(dt);
-    if (&top == _feedbackGUI.get()) {
-        // A row describes itself when it gains focus.
+    // A feedback row describes itself when it gains focus.
+    if (isTopModalPanel(*_feedbackGUI)) {
         const int row = _feedbackControls.LB_OPTIONS->selectedItemIndex();
         if (row >= 0 && row != _feedbackDescribedRow) {
             showFeedbackDescription(row);
@@ -366,32 +352,7 @@ void OptionsMenu::update(float dt) {
     }
 }
 
-void OptionsMenu::render() {
-    GameGUI::render();
-    for (auto &page : _pages) {
-        page.gui->render();
-    }
-}
-
-bool OptionsMenu::coversInGameMenu() const {
-    return !_pages.empty();
-}
-
-void OptionsMenu::openPage(IGUI &gui, std::function<void()> leave, std::function<void()> escape) {
-    _pages.push_back({&gui, std::move(leave), std::move(escape)});
-}
-
-void OptionsMenu::closePage() {
-    auto page = std::move(_pages.back());
-    _pages.pop_back();
-    page.leave();
-    page.gui->clearSelection();
-}
-
 void OptionsMenu::clearSelection() {
-    while (!_pages.empty()) {
-        closePage();
-    }
     GameGUI::clearSelection();
     saveOptions();
 }
@@ -466,7 +427,7 @@ void OptionsMenu::loadFeedbackPanel() {
         }
     });
     controls.BTN_BACK->setOnClick([this]() {
-        closePage();
+        closeModalPanel();
     });
 }
 
@@ -475,9 +436,8 @@ void OptionsMenu::openFeedbackPanel() {
     // The page opens with its list holding the keyboard, which selects and
     // describes the first row, and the control under the pointer entered.
     _feedbackGUI->clearActiveControl();
-    _feedbackGUI->hoverOnOpening(_game.pointerPosition());
+    openModalPanel(_feedbackGUI);
     _feedbackGUI->setActiveControl(*_feedbackControls.LB_OPTIONS);
-    openPage(*_feedbackGUI, [] {});
 }
 
 void OptionsMenu::showFeedbackOptions() {
@@ -605,14 +565,13 @@ void OptionsMenu::loadGameplayPanel() {
         showGameplayOptions();
     });
     controls.BTN_BACK->setOnClick([this]() {
-        closePage();
+        closeModalPanel();
     });
 }
 
 void OptionsMenu::openGameplayPanel() {
     showGameplayOptions();
-    focusPage(*_gameplayGUI, *_gameplayControls.BTN_DIFFICULTY);
-    openPage(*_gameplayGUI, [] {});
+    openFocusedPage(_gameplayGUI, *_gameplayControls.BTN_DIFFICULTY);
 }
 
 void OptionsMenu::showGameplayOptions() {
@@ -711,14 +670,13 @@ void OptionsMenu::loadAutoPausePanel() {
         showAutoPauseOptions(_game.autoPauseOptions());
     });
     controls.BTN_BACK->setOnClick([this]() {
-        closePage();
+        closeModalPanel();
     });
 }
 
 void OptionsMenu::openAutoPausePanel() {
     showAutoPauseOptions(_game.autoPauseOptions());
-    focusPage(*_autoPauseGUI, *_autoPauseControls.CB_ENDROUND);
-    openPage(*_autoPauseGUI, [this] { keepAutoPauseOptions(); });
+    openFocusedPage(_autoPauseGUI, *_autoPauseControls.CB_ENDROUND, [this] { keepAutoPauseOptions(); });
 }
 
 void OptionsMenu::keepAutoPauseOptions() {
@@ -876,7 +834,7 @@ void OptionsMenu::loadGraphicsPanel() {
         showGraphicsOptions();
     });
     controls.BTN_BACK->setOnClick([this]() {
-        closePage();
+        closeModalPanel();
     });
 
     loadResolutionPanel();
@@ -890,8 +848,7 @@ void OptionsMenu::openGraphicsPanel() {
         options.shadows = true;
     }
     showGraphicsOptions();
-    focusPage(*_graphicsGUI, *_graphicsControls.SLI_GAMMA);
-    openPage(*_graphicsGUI, [] {});
+    openFocusedPage(_graphicsGUI, *_graphicsControls.SLI_GAMMA);
 }
 
 void OptionsMenu::showGraphicsOptions() {
@@ -929,7 +886,7 @@ void OptionsMenu::loadResolutionPanel() {
         keepResolution();
     });
     controls.BTN_CANCEL->setOnClick([this]() {
-        closePage();
+        closeModalPanel();
     });
 }
 
@@ -984,9 +941,8 @@ void OptionsMenu::openResolutionPanel() {
     // The list holds the keyboard as it opens, and the control under the
     // pointer is entered.
     _resolutionGUI->clearActiveControl();
-    _resolutionGUI->hoverOnOpening(_game.pointerPosition());
+    openModalPanel(_resolutionGUI);
     _resolutionGUI->setActiveControl(list);
-    openPage(*_resolutionGUI, [] {});
 }
 
 // The running game keeps its window: the chosen mode is the one the next
@@ -999,7 +955,7 @@ void OptionsMenu::keepResolution() {
         start.displayMode = _displayModes[row];
         start.save(path);
     }
-    closePage();
+    closeModalPanel();
 }
 
 // Advanced graphics
@@ -1173,7 +1129,7 @@ void OptionsMenu::loadAdvancedGraphicsPanel() {
         keepAdvancedGraphics();
     });
     controls.BTN_CANCEL->setOnClick([this]() {
-        closePage();
+        closeModalPanel();
     });
 }
 
@@ -1189,7 +1145,7 @@ void OptionsMenu::keepAdvancedGraphics() {
     options.vsync = _advancedGraphics.vsync;
     _advancedGraphics.start.save(_game.options().game.configurationPath);
     showGraphicsOptions();
-    closePage();
+    closeModalPanel();
 }
 
 void OptionsMenu::addInterfaceSizeSlider() {
@@ -1268,8 +1224,8 @@ void OptionsMenu::openAdvancedGraphicsPanel() {
     auto &anisotropy = _advancedGraphics.start.anisotropicFiltering;
     anisotropy = std::clamp(anisotropy, 0, kAnisotropyLevels - 1);
     showAdvancedGraphics();
-    focusPage(*_advancedGraphicsGUI, *_advancedGraphicsControls.BTN_ANTIALIAS);
-    openPage(*_advancedGraphicsGUI, [] {}, [this] { keepAdvancedGraphics(); });
+    openFocusedPage(_advancedGraphicsGUI, *_advancedGraphicsControls.BTN_ANTIALIAS, {},
+                    [this] { keepAdvancedGraphics(); });
 }
 
 void OptionsMenu::showAdvancedGraphics() {
@@ -1357,14 +1313,13 @@ void OptionsMenu::loadSoundPanel() {
         showVolumes();
     });
     controls.BTN_BACK->setOnClick([this]() {
-        closePage();
+        closeModalPanel();
     });
 }
 
 void OptionsMenu::openSoundPanel() {
     showVolumes();
-    focusPage(*_soundGUI, *_soundControls.SLI_MUSIC);
-    openPage(*_soundGUI, [] {});
+    openFocusedPage(_soundGUI, *_soundControls.SLI_MUSIC);
 }
 
 void OptionsMenu::showVolumes() {
@@ -1431,7 +1386,7 @@ void OptionsMenu::loadAdvancedSoundPanel() {
         keepAdvancedSound();
     });
     controls.BTN_CANCEL->setOnClick([this]() {
-        closePage();
+        closeModalPanel();
     });
 }
 
@@ -1439,20 +1394,20 @@ void OptionsMenu::openAdvancedSoundPanel() {
     _environmentalEffects = _game.options().audio.environmentalEffects;
     showAdvancedSound();
     // A disabled checkbox never takes focus, so the page says why as it opens.
+    auto keep = [this] { keepAdvancedSound(); };
     if (_game.environmentalEffectsAvailable()) {
-        focusPage(*_advancedSoundGUI, *_advancedSoundControls.CB_ENVEFFECTS);
+        openFocusedPage(_advancedSoundGUI, *_advancedSoundControls.CB_ENVEFFECTS, {}, std::move(keep));
     } else {
         _advancedSoundGUI->clearActiveControl();
-        _advancedSoundGUI->hoverOnOpening(_game.pointerPosition());
+        openModalPanel(_advancedSoundGUI, {}, std::move(keep));
         describe(*_advancedSoundControls.LB_DESC,
                  std::string(kEnvironmentalEffectsDescription) + "\n\n" + kNoEnvironmentalEffectsNote);
     }
-    openPage(*_advancedSoundGUI, [] {}, [this] { keepAdvancedSound(); });
 }
 
 void OptionsMenu::keepAdvancedSound() {
     _game.setEnvironmentalEffects(_environmentalEffects);
-    closePage();
+    closeModalPanel();
 }
 
 void OptionsMenu::showAdvancedSound() {
@@ -1515,14 +1470,13 @@ void OptionsMenu::loadMousePanel() {
         showMouseOptions();
     });
     controls.BTN_BACK->setOnClick([this]() {
-        closePage();
+        closeModalPanel();
     });
 }
 
 void OptionsMenu::openMousePanel() {
     showMouseOptions();
-    focusPage(*_mouseGUI, *_mouseControls.SLI_MOUSESEN);
-    openPage(*_mouseGUI, [] {});
+    openFocusedPage(_mouseGUI, *_mouseControls.SLI_MOUSESEN);
 }
 
 void OptionsMenu::showMouseOptions() {

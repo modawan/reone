@@ -131,9 +131,6 @@ private:
     std::string _musicResRef;
     std::shared_ptr<Creature> _leader;
 
-    /** The movie list or the music player while it is open over the menu. */
-    gui::IGUI *_page {nullptr};
-
     std::shared_ptr<gui::IGUI> _moviesGUI;
     MovieControls _movieControls;
 
@@ -186,8 +183,8 @@ private:
     }
 
     std::shared_ptr<gui::IGUI> loadPage(const std::string &name);
-    void openPage(gui::IGUI &page);
-    void closePage();
+    /** Opens \p page modally over the menu; \p leave runs as it closes, before the menu's music starts again. */
+    void openPage(std::shared_ptr<gui::IGUI> page, std::function<void()> leave = {});
 
     void loadMoviesPage();
     void openMovies();

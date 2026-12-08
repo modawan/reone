@@ -21,6 +21,7 @@
 #include <memory>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
@@ -58,6 +59,20 @@ public:
     std::optional<glm::ivec2> pointAtControl(const std::string &tag);
     /** The middle of the named control on screen; none when the layout lacks it. */
     std::optional<glm::ivec2> screenCentreOf(const std::string &tag) const;
+
+    /**
+     * While a modal panel is open it takes every event; Escape, not repeated,
+     * closes it with a click, or does what the panel gives it in its place,
+     * and its repeats do nothing.
+     */
+    bool handle(const input::Event &event) override;
+    /** The screen, then the modal panel on top. */
+    void update(float dt) override;
+    /** The screen, then its open modal panels, the first opened lowest. */
+    void render() override;
+    /** The open modal panels close, the last opened first. */
+    void clearSelection() override;
+    bool coversInGameMenu() const override { return !_modalPanels.empty(); }
 
 protected:
     /**
@@ -202,6 +217,33 @@ protected:
      * scene is left as it is.
      */
     void fitViewCamera(const gui::Control &view, float angle = gui::kGUIViewAngle) const;
+
+    /**
+     * Opens \p panel modally over the screen, above any panel already open:
+     * it takes every event until it closes, and hovers what is under the
+     * pointer as it opens. \p leave runs as it closes; \p escape, when
+     * given, runs for Escape in place of closing it.
+     */
+    void openModalPanel(std::shared_ptr<gui::IGUI> panel, std::function<void()> leave = {},
+                        std::function<void()> escape = {});
+    /** The modal panel on top closes: it loses its selection, then its leave runs. Nothing happens with none open. */
+    void closeModalPanel();
+    bool modalPanelOpen() const { return !_modalPanels.empty(); }
+    /** Whether \p panel is the modal panel on top. */
+    bool isTopModalPanel(const gui::IGUI &panel) const;
+    /** The modal panel on top; none when none is open. */
+    gui::IGUI *topModalPanel() const { return _modalPanels.empty() ? nullptr : _modalPanels.back().gui.get(); }
+
+private:
+    /** A modal panel open over the screen, and what its closing does. */
+    struct ModalPanel {
+        std::shared_ptr<gui::IGUI> gui;
+        std::function<void()> leave;
+        /** What Escape does in place of closing the panel; none to close it. */
+        std::function<void()> escape;
+    };
+
+    std::vector<ModalPanel> _modalPanels;
 };
 
 } // namespace reone::game

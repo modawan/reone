@@ -597,6 +597,10 @@ void PresentationGUI::playClickSound() {
     _audioSource = _presentation.sounds.play(_presentation.sounds.getOnClick());
 }
 
+void PresentationGUI::playCheckBoxSound() {
+    _audioSource = _presentation.sounds.play(_presentation.sounds.getCheckboxCheck());
+}
+
 bool PresentationGUI::changeCharacterByPortrait(int target, const std::function<bool(int)> &change) {
     if (!change(target)) {
         return false;

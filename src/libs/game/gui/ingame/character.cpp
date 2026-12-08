@@ -196,13 +196,13 @@ void CharacterMenu::onGUILoaded() {
 bool CharacterMenu::handle(const input::Event &event) {
     // KotOR's sheet takes the party key: control goes to the next member
     // standing, whom the sheet then shows. TSL's takes none.
-    if (!_scriptSelectOpen && !_game.isTSL() && isPartyKey(event)) {
+    if (!modalPanelOpen() && !_game.isTSL() && isPartyKey(event)) {
         if (changeMenuCharacterOnPartyKey()) {
             refreshControls();
         }
         return true;
     }
-    if (!_scriptSelectOpen) {
+    if (!modalPanelOpen()) {
         const bool press = event.type == input::EventType::MouseButtonDown;
         if ((press || event.type == input::EventType::MouseButtonUp) &&
             (event.button.button == input::MouseButton::Left || event.button.button == input::MouseButton::Right)) {
@@ -219,15 +219,28 @@ bool CharacterMenu::handle(const input::Event &event) {
                 _heldTurn.reset();
             }
         }
-        return GameGUI::handle(event);
-    }
-    // The panel is modal; Escape leaves it the same way as Back.
-    if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
-        closeScriptSelectPanel();
+    } else if (event.type == input::EventType::KeyDown &&
+               (event.key.code == input::KeyCode::Return || event.key.code == input::KeyCode::KeypadEnter)) {
+        // On the AI script panel Return takes the selected row's style, with a
+        // click.
+        if (!event.key.repeat) {
+            playClickSound();
+            const int row = _scriptSelectControls.LST_AIState->selectedItemIndex();
+            if (row >= 0) {
+                selectScript(row);
+            }
+        }
         return true;
     }
-    _scriptSelectGUI->handle(event);
-    return true;
+    return GameGUI::handle(event);
+}
+
+void CharacterMenu::onClick(const std::string &control) {
+    if (modalPanelOpen() && control == _scriptSelectControls.LST_AIState->tag()) {
+        playCheckBoxSound();
+        return;
+    }
+    GameGUI::onClick(control);
 }
 
 void CharacterMenu::update(float dt) {
@@ -238,28 +251,10 @@ void CharacterMenu::update(float dt) {
     if (_heldTurn) {
         turnShownCreature(*_heldTurn, kTurnDegreesPerSecond * dt);
     }
-    if (_scriptSelectOpen) {
-        _scriptSelectGUI->update(dt);
-        // A row describes itself when it gains focus.
-        const int row = _scriptSelectControls.LST_AIState->selectedItemIndex();
-        if (row >= 0 && row != _scriptDescribedRow) {
-            showScriptDescription(row);
-        }
-    }
-}
-
-void CharacterMenu::render() {
-    GameGUI::render();
-    if (_scriptSelectOpen) {
-        _scriptSelectGUI->render();
-    }
 }
 
 void CharacterMenu::clearSelection() {
     _heldTurn.reset();
-    if (_scriptSelectOpen) {
-        closeScriptSelectPanel();
-    }
     GameGUI::clearSelection();
 }
 
@@ -294,27 +289,34 @@ void CharacterMenu::loadScriptSelectPanel() {
         _scriptRows.push_back(script);
     }
 
-    // A click takes that row's style at once; Accept takes the focused row's.
-    list.setOnItemClick([this](const std::string &tag) {
+    // A click selects a row, which describes itself; a double click or
+    // Return takes that row's style at once, and Accept the selected row's.
+    list.setSelectionMode(ListBox::SelectionMode::OnClick);
+    list.setOnSelectedItemChanged([this](int row) {
+        showScriptDescription(row);
+    });
+    list.setOnItemDoubleClick([this](const std::string &tag) {
         selectScript(std::stoi(tag));
     });
     controls.BTN_Accept->setOnClick([this]() {
         selectScript(_scriptSelectControls.LST_AIState->selectedItemIndex());
     });
     controls.BTN_Back->setOnClick([this]() {
-        closeScriptSelectPanel();
+        closeModalPanel();
     });
-    // The list holds the keyboard until the pointer gives it to another control.
+    // The list holds the keyboard; the buttons never take it.
+    followKeyboard(*_scriptSelectGUI, {"BTN_Back", "BTN_Accept"});
+    _scriptSelectGUI->setEventListener(*this);
     _scriptSelectGUI->setActiveControl(list);
 }
 
 // The panel opens for the leader with its current style marked and focused,
-// and asks for its tutorial window.
+// and asks for its tutorial window. With no row for the style, the row
+// focused before stays focused.
 void CharacterMenu::openScriptSelectPanel() {
     auto leader = _game.party().getLeader();
     _scriptSubject = leader->id();
     auto &list = *_scriptSelectControls.LST_AIState;
-    list.clearSelection();
     for (size_t row = 0; row < _scriptRows.size(); ++row) {
         const bool current = _scriptRows[row].style == leader->aiStyle();
         list.setItemOn(static_cast<int>(row), current);
@@ -322,16 +324,12 @@ void CharacterMenu::openScriptSelectPanel() {
             list.setSelectedItemIndex(static_cast<int>(row));
         }
     }
-    _scriptDescribedRow = -1;
+    // The row selected describes itself, though the selection did not change.
+    showScriptDescription(list.selectedItemIndex());
     // The modal panel takes the mouse, so no turn is left held behind it.
     _heldTurn.reset();
-    _scriptSelectOpen = true;
+    openModalPanel(_scriptSelectGUI);
     _game.requestTutorialWindow(kScriptSelectTutorial);
-}
-
-void CharacterMenu::closeScriptSelectPanel() {
-    _scriptSelectGUI->clearSelection();
-    _scriptSelectOpen = false;
 }
 
 // The chosen row's style becomes the creature's own AI style, and the panel
@@ -341,12 +339,14 @@ void CharacterMenu::selectScript(int row) {
     if (subject && row >= 0 && row < static_cast<int>(_scriptRows.size())) {
         subject->setAIStyle(_scriptRows[static_cast<size_t>(row)].style);
     }
-    closeScriptSelectPanel();
+    closeModalPanel();
 }
 
 void CharacterMenu::showScriptDescription(int row) {
-    _scriptDescribedRow = row;
     _scriptSelectControls.LB_DESC->clearItems();
+    if (row < 0 || row >= static_cast<int>(_scriptRows.size())) {
+        return;
+    }
     _scriptSelectControls.LB_DESC->addTextLinesAsItems(
         _services.resource.strings.getText(_scriptRows[static_cast<size_t>(row)].descriptionStrRef));
 }

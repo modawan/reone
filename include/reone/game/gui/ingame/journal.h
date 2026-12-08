@@ -41,14 +41,6 @@ public:
         _resRef = guiResRef("journal");
     }
 
-    bool handle(const input::Event &event) override;
-    void update(float dt) override;
-    void render() override;
-    void clearSelection() override;
-
-    /** The quest items panel has its title where the in-game menu's navigation is. */
-    bool coversInGameMenu() const override { return _questItemsOpen; }
-
     /**
      * The journal opens in the sort last chosen; after a quest arrived or
      * moved on, in order received for this opening alone, unless the lists
@@ -128,7 +120,6 @@ private:
     QuestItemsControls _questItemsControls;
     /** The descriptions of the quest items listed, row by row. */
     std::vector<std::string> _questItemDescriptions;
-    bool _questItemsOpen {false};
 
     void onGUILoaded() override;
     void setSort(Sort sort);
@@ -147,7 +138,6 @@ private:
     void loadQuestItemsPanel();
     /** List the player's quest items, the first selected and described. */
     void openQuestItemsPanel();
-    void closeQuestItemsPanel();
     void showQuestItemDescription(int row);
     void onEntered(const std::string &control) override;
 
