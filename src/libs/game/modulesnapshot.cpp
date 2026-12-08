@@ -2083,6 +2083,18 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::buildGit(
     put(*result, Gff::Field::newByte("TransPendNextID", area._transitionPendingNextId));
     put(*result, Gff::Field::newByte("TransPendCurrID", area._transitionPendingCurrentId));
 
+    // The weather the area may have, 1 for rain and 2 for snow, and whether the
+    // last roll brought it; then whether it falls, as a script may have started
+    // or stopped it since, and the seconds until the next roll.
+    if (_game.isTSL()) {
+        const bool snows = area._chanceRain == 0 && area._chanceSnow != 0;
+        const bool rains = area._chanceRain != 0 || (!snows && area._chanceLightning != 0);
+        put(*result, Gff::Field::newByte("CurrentWeather", snows ? 2 : (rains ? 1 : 0)));
+        put(*result, Gff::Field::newByte("WeatherStarted", area._weatherRolled));
+        put(*result, Gff::Field::newByte("WeatherOn", area._weatherOn));
+        put(*result, Gff::Field::newFloat("WeatherTimer", area._weatherTimer));
+    }
+
     // The area properties carry the music and ambient sound settings and the
     // stealth experience, then the area flags and the fog colour; what is
     // playing is not saved. Whether stealth experience is paid is saved as on

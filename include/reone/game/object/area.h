@@ -728,6 +728,8 @@ public:
     /** Whether the map's transit button is disabled; the area saves it. */
     bool isTransitDisabled() const { return _transitDisabled; }
     void setTransitDisabled(bool disabled) { _transitDisabled = disabled; }
+    /** TSL: starts or stops rain at once, until a roll changes the area's own weather. The area saves both. */
+    void enableRain(bool enabled) { _weatherOn = enabled; }
 
     // Music and ambient sound
     //
@@ -1039,7 +1041,9 @@ private:
     int _chanceLightning {0};
     /** The rooms where weather is off, by name. */
     std::set<std::string> _weatherlessRooms;
-    /** Rain or snow falls. */
+    /** The last roll brought rain or snow. */
+    bool _weatherRolled {false};
+    /** Rain or snow falls, by the rolls or a script. */
     bool _weatherOn {false};
     /** Seconds of play until the weather is rolled again. */
     float _weatherTimer {0.0f};
