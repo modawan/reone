@@ -66,6 +66,7 @@ private:
         int soundvol {85};
         int movievol {85};
         std::string logsev {"info"};
+        LogSeverity logbacktraces {LogSeverity::Error};
     } _config;
 
     wxTextCtrl *_textCtrlGameDir;
@@ -94,6 +95,7 @@ private:
     wxSlider *_sliderVolumeMovie;
     wxChoice *_choiceLogSeverity;
     std::vector<std::pair<LogChannel, wxChoice *>> _choiceLogChannels;
+    wxChoice *_choiceLogBacktraces;
 
     void OnLaunch(wxCommandEvent &event);
     void OnSaveConfig(wxCommandEvent &event);

@@ -381,11 +381,17 @@ LauncherFrame::LauncherFrame() :
         _choiceLogChannels.emplace_back(channel, choice);
     }
 
+    auto labelLogBacktraces = new wxStaticText(this, wxID_ANY, "Backtraces from", wxDefaultPosition, wxDefaultSize);
+    _choiceLogBacktraces = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, logSeverityChoices);
+    _choiceLogBacktraces->SetSelection(levelIndex(_config.logbacktraces));
+
     auto loggingSizer = new wxStaticBoxSizer(wxVERTICAL, this, "Logging");
     loggingSizer->Add(labelLogSeverity, wxSizerFlags(0).Expand());
     loggingSizer->Add(_choiceLogSeverity, wxSizerFlags(0).Expand());
     loggingSizer->Add(labelLogChannels, wxSizerFlags(0).Expand());
     loggingSizer->Add(logChannelsSizer, wxSizerFlags(0).Expand());
+    loggingSizer->Add(labelLogBacktraces, wxSizerFlags(0).Expand());
+    loggingSizer->Add(_choiceLogBacktraces, wxSizerFlags(0).Expand());
 
     // END Logging
 
@@ -438,7 +444,8 @@ void LauncherFrame::LoadConfiguration() {
         ("voicevol", value<int>()->default_value(_config.voicevol))       //
         ("soundvol", value<int>()->default_value(_config.soundvol))       //
         ("movievol", value<int>()->default_value(_config.movievol))       //
-        ("logsev", value<std::string>()->default_value(_config.logsev));
+        ("logsev", value<std::string>()->default_value(_config.logsev))   //
+        ("logbacktraces", value<std::string>()->default_value(logSeverityName(_config.logbacktraces)));
 
     variables_map vars;
     if (!std::filesystem::exists(kConfigFilename)) {
@@ -476,6 +483,8 @@ void LauncherFrame::LoadConfiguration() {
     _config.soundvol = vars["soundvol"].as<int>();
     _config.movievol = vars["movievol"].as<int>();
     _config.logsev = vars["logsev"].as<std::string>();
+    // A value the engine skips shows as Error, the level the engine keeps then.
+    _config.logbacktraces = logSeverityFromName(vars["logbacktraces"].as<std::string>()).value_or(LogSeverity::Error);
 }
 
 void LauncherFrame::OnLaunch(wxCommandEvent &event) {
@@ -519,6 +528,7 @@ void LauncherFrame::SaveConfiguration() {
         "soundvol=",
         "movievol=",
         "logsev=",
+        "logbacktraces=",
         // Older configurations have a logch line, dropped on save.
         "logch="};
 
@@ -569,6 +579,7 @@ void LauncherFrame::SaveConfiguration() {
         }
     }
     _config.logsev = formatLogSpec(logSpec);
+    _config.logbacktraces = logSeverities().at(static_cast<size_t>(_choiceLogBacktraces->GetSelection()));
 
     std::vector<std::string> lines;
 
@@ -615,6 +626,7 @@ void LauncherFrame::SaveConfiguration() {
     config << "soundvol=" << _config.soundvol << std::endl;
     config << "movievol=" << _config.movievol << std::endl;
     config << "logsev=" << _config.logsev << std::endl;
+    config << "logbacktraces=" << logSeverityName(_config.logbacktraces) << std::endl;
     for (auto &line : lines) {
         config << line << std::endl;
     }
