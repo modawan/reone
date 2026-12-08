@@ -29,10 +29,11 @@ NFO parseNFO(const Gff &gff) {
     nfo.lastModule = gff.getString("LASTMODULE");
     nfo.pcName = gff.getString("PCNAME");
     nfo.timePlayed = gff.getUint("TIMEPLAYED");
-    nfo.cheatUsed = gff.getBool("CHEATUSED");
+    nfo.cheatUsed = gff.getUint("CHEATUSED");
     nfo.savegameName = gff.getString("SAVEGAMENAME");
     uint64_t timestamp = 0;
-    if (gff.readDword64(timestamp, "TIMESTAMP")) {
+    // A zero timestamp counts as none.
+    if (gff.readDword64(timestamp, "TIMESTAMP") && timestamp != 0) {
         nfo.timestamp = timestamp;
     }
     uint32_t saveNumber = 0;
@@ -54,6 +55,9 @@ NFO parseNFO(const Gff &gff) {
     nfo.portrait0 = gff.getString("PORTRAIT0");
     nfo.portrait1 = gff.getString("PORTRAIT1");
     nfo.portrait2 = gff.getString("PORTRAIT2");
+    nfo.pcAutoSave = (gff.getUint("PCAUTOSAVE") & 1) != 0;
+    nfo.rebootAutoSave = (gff.getUint("REBOOTAUTOSAVE") & 1) != 0;
+    nfo.screenshot = gff.getString("SCREENSHOT");
 
     return nfo;
 }

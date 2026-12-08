@@ -3389,6 +3389,7 @@ void Game::resetGame() {
     _messageLog.clear();
     // A new game and a load each start the autosave interval afresh.
     _secondsSinceSave = 0.0;
+    _saveNumber = 0;
     _services.resource.director.onNewGame();
 }
 
@@ -3466,7 +3467,7 @@ Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor 
     return prepared;
 }
 
-bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
+bool Game::loadGame(const resource::SaveSlotDescriptor &slot, bool fadeMenuMusic) {
     R_PROFILE_ZONE("Game::loadGame");
     assert(!isTransitionPending() && "a save restored while a transition is under way");
     info(LogChannel::Loading, "Loading savegame '%s'", slot.directory.filename().string());
@@ -3474,9 +3475,47 @@ bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
 
     // Resolve and validate the replacement before anything is given up. A
     // throw here leaves the current session and its mounts untouched, so the
-    // player keeps playing instead of being left with nothing to render.
+    // player keeps playing instead of being left with nothing to render, and
+    // hears it still.
     auto prepared = prepareSaveLoad(slot);
+    // From the main menu its music fades out once the save is checked.
+    if (fadeMenuMusic) {
+        fadeOutMenuMusic();
+    }
+    return commitSaveLoad(std::move(prepared));
+}
 
+bool Game::loadChosenGame(const resource::SaveSlotDescriptor &slot, bool fadeMenuMusic) {
+    bool loaded = false;
+    try {
+        loaded = loadGame(slot, fadeMenuMusic);
+    } catch (const std::exception &e) {
+        warn("Unable to load selected save: " + std::string(e.what()), LogChannel::Loading);
+    }
+    if (!loaded) {
+        showMessagePopup("The selected game could not be loaded.");
+    }
+    return loaded;
+}
+
+bool Game::commitSaveLoad(PreparedSaveLoad prepared) {
+    const auto slotName = prepared.session->slotDescriptor()->directory.filename().string();
+    // A game loaded over a module first lifts the sound mode and mutes every
+    // sound; sound fades back in once the load is over, so a load that fails
+    // ends with sound on too.
+    struct Unmute {
+        audio::IAudioMixer *mixer;
+        ~Unmute() {
+            if (mixer) {
+                mixer->setMuted(false);
+            }
+        }
+    } unmute {nullptr};
+    if (_module) {
+        liftSoundMode();
+        _services.audio.mixer.setMuted(true);
+        unmute.mixer = &_services.audio.mixer;
+    }
     try {
         // Commit. The old runtime and the old mounts retire together, and only
         // then does the candidate become authoritative: no runtime ever
@@ -3495,9 +3534,7 @@ bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
         // cannot be restored. Retire whatever was half-built and land on a
         // deliberate screen rather than the blank one an abandoned session
         // leaves behind.
-        error("Failed restoring savegame '" +
-                  slot.directory.filename().string() + "': " + std::string(e.what()),
-              LogChannel::Loading);
+        error("Failed restoring savegame '" + slotName + "': " + std::string(e.what()), LogChannel::Loading);
         retireToMainMenu();
         return false;
     }
@@ -3506,7 +3543,7 @@ bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
 bool Game::restoreSaveLoad(PreparedSaveLoad prepared) {
     R_PROFILE_ZONE("Game::restoreSaveLoad");
     const NFO &nfo = prepared.nfo;
-    _cheatUsed = nfo.cheatUsed;
+    _cheatUsed = savedWithCheat(nfo, isTSL());
     // A saved game's module opens its planet's songs, as any module TSL loads
     // does.
     unlockModuleSongs(prepared.destination.name);
@@ -3988,6 +4025,7 @@ void Game::replacePartyTable(PartyTable table) {
         _messageLog.add(message.type, message.style, std::move(message.text), message.buffer);
     }
     _party.loadPersistedState(std::move(table.party));
+    _saveNumber = 0;
 }
 
 void Game::resetGalaxyMap() {
@@ -4802,9 +4840,14 @@ Game::LastSaveLaunch Game::launchMostRecentSave() {
     _saveLoad->setMode(SaveLoadMode::LoadAfterDeath);
     _saveLoad->refresh();
     if (_saveLoad->savedGameCount() == 0) {
+        showNoSavedGamesMessage();
         return LastSaveLaunch::NoSaves;
     }
-    return _saveLoad->launchMostRecentSave() ? LastSaveLaunch::Launched : LastSaveLaunch::Unavailable;
+    const auto save = _saveLoad->mostRecentSave();
+    if (!save) {
+        return LastSaveLaunch::Unavailable;
+    }
+    return loadChosenGame(save->get().descriptor) ? LastSaveLaunch::Launched : LastSaveLaunch::Failed;
 }
 
 // While the game is over and the controlled character lies dead, the menu key
@@ -10234,12 +10277,22 @@ std::shared_ptr<Creature> Game::spawnPuppet(int puppet, const glm::vec3 &positio
     return creature;
 }
 
-void Game::openSaveLoad(SaveLoadMode mode) {
+bool Game::openSaveLoad(SaveLoadMode mode) {
     setRelativeMouseMode(false);
     setCursorType(CursorType::Default);
     _saveLoad->setMode(mode);
     _saveLoad->refresh();
+    // With no saves to load the screen closes as it opens, and says so.
+    if (detail::closesEmptyList(mode, _saveLoad->savedGameCount())) {
+        showNoSavedGamesMessage();
+        return false;
+    }
     changeScreen(Screen::SaveLoad);
+    return true;
+}
+
+void Game::showNoSavedGamesMessage() {
+    showMessagePopup(_services.resource.strings.getText(kStrRefNoSavedGames));
 }
 
 bool Game::canPanelTakeScreenFrom(Screen screen) {

@@ -3,12 +3,14 @@
 #include "reone/game/gui/saveload.h"
 
 #include <algorithm>
-#include <iomanip>
-#include <sstream>
+#include <array>
+#include <cstdio>
+#include <tuple>
 
 #include <boost/algorithm/string.hpp>
 
 #include "reone/game/game.h"
+#include "reone/game/savegame.h"
 #include "reone/graphics/font.h"
 #include "reone/graphics/format/tgareader.h"
 #include "reone/graphics/texture.h"
@@ -16,13 +18,14 @@
 #include "reone/resource/exception/notfound.h"
 #include "reone/resource/parser/gff/gui.h"
 #include "reone/resource/provider/gffs.h"
-#include "reone/resource/provider/textures.h"
 #include "reone/resource/strings.h"
+#include "reone/scene/render/pass.h"
 #include "reone/system/logutil.h"
 #include "reone/system/stream/memoryinput.h"
 
 using namespace reone::graphics;
 using namespace reone::gui;
+using namespace reone::scene;
 
 namespace reone {
 namespace game {
@@ -32,9 +35,32 @@ constexpr int kStrRefLoadGame = 1585;
 constexpr int kStrRefSave = 1587;
 constexpr int kStrRefSaveGame = 1588;
 constexpr int kStrRefLoad = 1589;
+constexpr int kStrRefNewSave = 1590;
 constexpr int kStrRefConfirmOverwrite = 1591;
 constexpr int kStrRefConfirmDelete = 1592;
-constexpr int kStrRefChangeCharacter = 38693;
+constexpr int kStrRefAutoSave = 1593;
+constexpr int kStrRefConfirmLoad = 32155;
+constexpr int kStrRefNoFreeSlot = 42490;
+
+constexpr int kStrRefK1NoSpace = 47989;
+constexpr int kStrRefK1QuickSave = 47991;
+constexpr int kStrRefK1TimePlayed = 48205;
+constexpr int kStrRefK1SaveRow = 48519;
+
+constexpr int kStrRefQuickSave = 48752;
+constexpr int kStrRefSaveRow = 48753;
+constexpr int kStrRefNoSpace = 48754;
+constexpr int kStrRefTimePlayed = 48755;
+constexpr int kStrRefDate = 49126;
+constexpr int kStrRefNoCharacterSaves = 128527;
+
+constexpr size_t kSaveNameLength = 16;
+// The height of a save row: KotOR's, and TSL's before the text scalar.
+constexpr float kK1SaveRowHeight = 42.0f;
+constexpr float kTSLSaveRowHeight = 36.0f;
+constexpr char kNewSaveRowTag[] = "new";
+constexpr char kCheatUsedText[] = "Cheat Used";
+constexpr char kModdedPrefix[] = "[Modded] ";
 
 // KotOR's arrows that change the character, in the layout's units: at the
 // ends of the title bar, level with the title.
@@ -42,19 +68,21 @@ constexpr int kCharacterArrowLeft = 130;
 constexpr int kCharacterArrowRight = 490;
 constexpr int kCharacterArrowTop = 40;
 
-std::string playedTime(uint32_t seconds) {
-    std::ostringstream out;
-    out << std::setfill('0') << std::setw(2) << seconds / 3600 << ':'
-        << std::setw(2) << (seconds / 60) % 60 << ':'
-        << std::setw(2) << seconds % 60;
-    return out.str();
+// Play time in seconds as whole hours and the minutes past the hour.
+std::pair<std::string, std::string> playedHoursAndMinutes(uint32_t seconds) {
+    constexpr uint32_t kSecondsPerMinute = 60;
+    constexpr uint32_t kMinutesPerHour = 60;
+    const uint32_t minutes = seconds / kSecondsPerMinute;
+    return {std::to_string(minutes / kMinutesPerHour), std::to_string(minutes % kMinutesPerHour)};
 }
 
 std::string elideToWidth(
     std::string text,
     const Font &font,
     float maxWidth) {
-    if (font.measure(text) <= maxWidth) return text;
+    if (font.measure(text) <= maxWidth) {
+        return text;
+    }
     static const std::string suffix = "...";
     while (!text.empty() && font.measure(text + suffix) > maxWidth) {
         text.pop_back();
@@ -62,36 +90,97 @@ std::string elideToWidth(
     return text + suffix;
 }
 
-std::string saveListText(
-    const SavedGame &save,
+std::string elideLinesToWidth(
+    const std::string &text,
     const Font &font,
     float maxWidth) {
-    auto hours = save.metadata.timePlayed / 3600;
-    auto minutes = (save.metadata.timePlayed / 60) % 60;
-    auto name = save.metadata.savegameName.empty()
-                    ? save.descriptor.directory.filename().string()
-                    : save.metadata.savegameName;
-    return saveGameNumberLabel(save) + " - " +
-           std::to_string(hours) + "H " + std::to_string(minutes) +
-           "M\n" + elideToWidth(std::move(name), font, maxWidth);
+    std::vector<std::string> lines;
+    boost::split(lines, text, boost::is_any_of("\n"));
+    std::string result;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (i > 0) {
+            result += '\n';
+        }
+        result += elideToWidth(std::move(lines[i]), font, maxWidth);
+    }
+    return result;
 }
 
-std::string terminalMessage(const SaveResult &result) {
-    if (result.durable) {
-        return result.cleanupPending
-                   ? "Game saved. Cleanup of the previous slot is pending."
-                   : "Game saved successfully.";
-    }
+std::string zeroPadded(int value, int digits) {
+    char text[16];
+    std::snprintf(text, sizeof(text), "%.*d", digits, value);
+    return text;
+}
+
+std::string saveFailureMessage(const SaveResult &result) {
     switch (result.status) {
     case SaveStatus::Busy: return "Another save is already in progress.";
     case SaveStatus::NotAllowed: return "The game cannot be saved at this time.";
     case SaveStatus::SnapshotFailure: return "The current game state could not be captured.";
     case SaveStatus::SerializationFailure: return "The save data could not be prepared.";
     case SaveStatus::PublicationFailure: return "The save slot could not be written.";
-    case SaveStatus::InternalExecutionFailure: return "The save could not be completed.";
-    case SaveStatus::Cancelled: return "The save was cancelled.";
     default: return "The save could not be completed.";
     }
+}
+
+// KotOR's panel art (lbl_saveload) holds a box behind each of the rows its
+// save list shows at full row density: rows a save row high, padded as the
+// layout pads them, sharing the room left below them, six in all. The list
+// covers the boxes with the dark between two of them and paints the first
+// box again under each row it shows, so the boxes follow the rows at any
+// row density.
+void useBakedSaveBoxes(Control &root, ListBox &listBox) {
+    auto panel = root.border().fill;
+    const auto &authoredCanvas = root.authoredExtent();
+    const glm::vec2 canvas(authoredCanvas.width, authoredCanvas.height);
+    if (!panel || canvas.x <= 0.0f || canvas.y <= 0.0f) {
+        return;
+    }
+    // KotOR's list has no border, so its room is the list less the scroll
+    // bar, and the layout places the prototype at the first row's place.
+    const int padding = listBox.padding();
+    const int room = listBox.authoredExtent().height;
+    const int pitch = static_cast<int>(kK1SaveRowHeight) + padding;
+    const int rows = pitch > 0 ? room / pitch : 0;
+    if (rows <= 0) {
+        return;
+    }
+    const auto &proto = listBox.protoItem().authoredExtent();
+    const Control::Extent box {
+        proto.left,
+        proto.top,
+        proto.width,
+        static_cast<int>(kK1SaveRowHeight) + (room - rows * pitch - padding) / rows};
+    const glm::vec4 gap(
+        (box.left + box.width / 2 + 0.5f) / canvas.x,
+        1.0f - (box.top + box.height + padding / 2 + 0.5f) / canvas.y,
+        0.0f,
+        0.0f);
+    const glm::mat3x4 boxUV(
+        glm::vec4(box.width / canvas.x, 0.0f, 0.0f, 0.0f),
+        glm::vec4(0.0f, box.height / canvas.y, 0.0f, 0.0f),
+        glm::vec4(box.left / canvas.x, 1.0f - (box.top + box.height) / canvas.y, 0.0f, 0.0f));
+    listBox.setBackgroundRenderer([panel, gap, boxUV](const ListBox &list, const glm::ivec2 &offset, IRenderPass &pass) {
+        auto area = list.itemsViewport();
+        const auto &first = list.protoItem().extent();
+        area.left = first.left;
+        area.width = first.width;
+        if (area.width <= 0 || area.height <= 0) {
+            return;
+        }
+        // A zero-scale UV makes every fragment sample the one texel.
+        pass.drawImage(
+            *panel,
+            {area.left + offset.x, area.top + offset.y},
+            {area.width, area.height},
+            glm::vec4(1.0f),
+            glm::mat3x4(glm::vec4(0.0f), glm::vec4(0.0f), gap));
+        for (const auto &row : list.visibleItemExtents()) {
+            if (row.width > 0 && row.height > 0) {
+                pass.drawImage(*panel, {row.left + offset.x, row.top + offset.y}, {row.width, row.height}, glm::vec4(1.0f), boxUV);
+            }
+        }
+    });
 }
 
 } // namespace
@@ -101,51 +190,119 @@ namespace detail {
 std::vector<SavedGame> prepareSaveBrowserEntries(
     std::vector<SavedGame> saves,
     bool tsl,
-    SaveLoadMode mode) {
+    SaveLoadMode mode,
+    uint64_t now) {
 
+    if (tsl) {
+        saves.erase(
+            std::remove_if(saves.begin(), saves.end(),
+                           [](const auto &save) { return !save.hasArchive; }),
+            saves.end());
+    }
+    // A save is not written over the quick save or the autosave.
     if (mode == SaveLoadMode::Save) {
         saves.erase(
             std::remove_if(saves.begin(), saves.end(),
                            [](const auto &save) { return save.slot < 2; }),
             saves.end());
     }
-    std::sort(saves.begin(), saves.end(), [tsl](const auto &a, const auto &b) {
-        if (!tsl) return a.slot < b.slot;
-        auto aTimestamp = a.metadata.timestamp.value_or(0);
-        auto bTimestamp = b.metadata.timestamp.value_or(0);
-        if (aTimestamp != bTimestamp) return aTimestamp > bTimestamp;
-        return a.slot > b.slot;
-    });
+    // TSL lists the newest first, saves of equal timestamps in the order they
+    // were found; a save without a timestamp counts as made now.
+    if (tsl) {
+        std::stable_sort(saves.begin(), saves.end(), [now](const SavedGame &a, const SavedGame &b) {
+            return a.metadata.timestamp.value_or(now) > b.metadata.timestamp.value_or(now);
+        });
+    }
     return saves;
+}
+
+bool isLoadable(const SavedGame &save) {
+    return !save.metadata.rebootAutoSave;
 }
 
 SaveBrowserActivation evaluateSaveBrowserActivation(
     SaveLoadMode mode,
     bool pending,
-    bool hasSelectedSlot,
-    bool selectedSlotExists) {
-
-    if (pending) return SaveBrowserActivation::None;
-    if (mode == SaveLoadMode::Save) {
-        if (!hasSelectedSlot) return SaveBrowserActivation::SaveNew;
-        return selectedSlotExists ? SaveBrowserActivation::SaveExisting
-                                  : SaveBrowserActivation::None;
+    std::optional<std::reference_wrapper<const SavedGame>> save) {
+    if (pending) {
+        return SaveBrowserActivation::None;
     }
-    return hasSelectedSlot && selectedSlotExists
-               ? SaveBrowserActivation::LoadExisting
-               : SaveBrowserActivation::None;
+    if (mode == SaveLoadMode::Save) {
+        if (!save) {
+            return SaveBrowserActivation::SaveNew;
+        }
+        return SaveBrowserActivation::SaveExisting;
+    }
+    if (!save || !isLoadable(*save)) {
+        return SaveBrowserActivation::None;
+    }
+    return mode == SaveLoadMode::LoadFromInGame
+               ? SaveBrowserActivation::ConfirmLoad
+               : SaveBrowserActivation::Load;
+}
+
+bool closesEmptyList(SaveLoadMode mode, size_t saveCount) {
+    return mode != SaveLoadMode::Save && saveCount == 0;
+}
+
+SaveBrowserExit saveBrowserExit(SaveLoadMode mode, bool back) {
+    switch (mode) {
+    case SaveLoadMode::LoadFromMainMenu:
+        return SaveBrowserExit::MainMenu;
+    case SaveLoadMode::LoadAfterDeath:
+        return back ? SaveBrowserExit::EndGame : SaveBrowserExit::DeathScreen;
+    default:
+        return SaveBrowserExit::OptionsTab;
+    }
+}
+
+std::pair<std::string, std::string> splitAreaName(const std::string &areaName, bool tsl) {
+    auto dash = areaName.find('-');
+    if (dash == std::string::npos) {
+        return {areaName, std::string()};
+    }
+    std::string planet;
+    std::string area;
+    if (tsl) {
+        planet = areaName.substr(0, dash);
+        area = areaName.substr(dash + 1);
+        if (!area.empty() && area.front() == ' ') {
+            area.erase(0, 1);
+        }
+    } else {
+        planet = areaName.substr(0, dash > 0 ? dash - 1 : 0);
+        area = areaName.substr(std::min(areaName.size(), dash + 2));
+    }
+    return {planet, area};
+}
+
+int selectionAfterDelete(int previous, int count) {
+    if (count <= 0) {
+        return -1;
+    }
+    return std::min(std::max(previous, 0), count - 1);
+}
+
+uint64_t requiredSaveSpace(bool optionsWritten) {
+    return (optionsWritten ? kSaveScreenSpaceBlocks : kSaveScreenSpaceBlocksWithoutOptions) * kSaveSpaceBlockSize;
 }
 
 } // namespace detail
 
 void SaveLoad::onGUILoaded() {
-    if (!_game.isTSL()) loadBackground(BackgroundType::Menu);
+    loadBackground(BackgroundType::Menu);
     bindControls();
-    if (!_controls.BTN_FILTER) addCharacterArrows();
-    _controls.LBL_PLANETNAME->setVisible(false);
-    _controls.LBL_AREANAME->setVisible(false);
+    if (!_controls.BTN_FILTER) {
+        addCharacterArrows();
+    }
+    _saveNameInput.setCodePage(resource::codePageOfLanguage(_services.resource.strings.language()));
+    // A click, or Up and Down while the list holds the keyboard, selects and
+    // describes a row; a double click, Return or the save or load button acts
+    // on it.
     _controls.LB_GAMES->setSelectionMode(ListBox::SelectionMode::OnClick);
-    _controls.LB_GAMES->setPadding(3);
+    if (!_game.isTSL()) {
+        useBakedSaveBoxes(_gui->rootControl(), *_controls.LB_GAMES);
+    }
     // KotOR frames the save rows in its blue and lights them yellow; TSL
     // keeps the layout's colours. In both, a lit row's frame pulses.
     if (!_game.isTSL()) {
@@ -157,81 +314,111 @@ void SaveLoad::onGUILoaded() {
     if (_controls.CB_CLOUDSAVE) {
         _controls.CB_CLOUDSAVE->showAsCheckBox(_baseColor, _hilightColor);
     }
-    _controls.LB_GAMES->setOnItemClick([this](const std::string &tag) {
-        chooseGame(tag);
+    _controls.LB_GAMES->setOnSelectedItemChanged([this](int row) {
+        describeRow(row);
     });
     _controls.LB_GAMES->setOnItemDoubleClick([this](const std::string &) {
-        activateSelection();
+        activateRow(_controls.LB_GAMES->selectedItemIndex());
     });
+    _screenshotTextColor = _controls.LBL_SCREENSHOT->text().color;
+    colourButton(*_controls.BTN_SAVELOAD, true);
 
     _controls.BTN_SAVELOAD->setOnClick([this]() {
-        activateSelection();
+        activateRow(_controls.LB_GAMES->selectedItemIndex());
     });
     _controls.BTN_DELETE->setOnClick([this]() {
-        int selected = getSelectedSaveNumber();
-        if (selected >= 0 && !_pendingRequestId) deleteGame(static_cast<uint32_t>(selected));
+        deleteGame(_controls.LB_GAMES->selectedItemIndex());
+    });
+    _controls.BTN_BACK->setOnClick([this]() {
+        back();
     });
     if (_controls.BTN_FILTER) {
         _controls.BTN_FILTER->setOnClick([this]() {
-            if (!_pendingRequestId) showNextCharacter(1);
+            showNextCharacter(1);
         });
     }
     if (_controls.BTN_CHARLEFT) {
         _controls.BTN_CHARLEFT->setOnClick([this]() {
-            if (!_pendingRequestId) showNextCharacter(-1);
+            showNextCharacter(-1);
         });
         _controls.BTN_CHARRIGHT->setOnClick([this]() {
-            if (!_pendingRequestId) showNextCharacter(1);
+            showNextCharacter(1);
         });
     }
-    _controls.BTN_BACK->setOnClick([this]() {
-        if (_saveNameVisible) {
-            hideSaveName();
-        } else if (_mode == SaveLoadMode::LoadFromMainMenu) {
-            dismissTransientState();
-            _game.openMainMenu();
-        } else if (_mode == SaveLoadMode::LoadAfterDeath) {
-            // Backing out of the load after the party has fallen ends the game.
-            dismissTransientState();
-            _game.requestEndGame();
-        } else {
-            dismissTransientState();
-            _game.openInGame();
-        }
-    });
+    // There is no cloud to keep the saves in.
+    if (_controls.CB_CLOUDSAVE) {
+        _controls.CB_CLOUDSAVE->setVisible(false);
+    }
+    // The buttons never take the keyboard from the list.
+    if (_game.isTSL()) {
+        followKeyboard(*_gui, {"CB_CLOUDSAVE", "BTN_SAVELOAD", "BTN_BACK", "BTN_DELETE", "BTN_FILTER"});
+    } else {
+        followKeyboard(*_gui, {"BTN_SAVELOAD", "BTN_BACK", "BTN_DELETE", "BTN_CHARLEFT", "BTN_CHARRIGHT"});
+    }
 
     _saveNameGUI = _services.gui.guis.get(guiResRef("savename"), [this](IGUI &gui) {
         gui.setResolution(_game.isTSL() ? 800 : 640, _game.isTSL() ? 600 : 480);
         gui.setScaling(GUI::ScalingMode::Center);
         setActiveTextColors(gui);
     });
-    if (_saveNameGUI) {
-        _saveNameControls.BTN_CANCEL = std::static_pointer_cast<Button>(_saveNameGUI->findControl("BTN_CANCEL"));
-        _saveNameControls.BTN_OK = std::static_pointer_cast<Button>(_saveNameGUI->findControl("BTN_OK"));
-        _saveNameControls.EDITBOX = std::static_pointer_cast<Label>(_saveNameGUI->findControl("EDITBOX"));
-        _saveNameControls.LBL_TITLE = std::static_pointer_cast<Label>(_saveNameGUI->findControl("LBL_TITLE"));
-        _saveNameControls.LBL_TITLE->setTextMessage(_services.resource.strings.getText(kStrRefSaveGame));
-        _saveNameControls.BTN_CANCEL->setOnClick([this]() { hideSaveName(); });
-        _saveNameControls.BTN_OK->setOnClick([this]() { confirmSaveName(); });
+    if (!_saveNameGUI) {
+        throw resource::ResourceNotFoundException("GUI not found: " + guiResRef("savename"));
     }
-    _confirmation = std::make_unique<ConfirmPopup>(_game, _services);
-    _confirmation->init();
+    _saveNameControls.BTN_CANCEL = std::static_pointer_cast<Button>(_saveNameGUI->findControl("BTN_CANCEL"));
+    _saveNameControls.BTN_OK = std::static_pointer_cast<Button>(_saveNameGUI->findControl("BTN_OK"));
+    _saveNameControls.EDITBOX = std::static_pointer_cast<Label>(_saveNameGUI->findControl("EDITBOX"));
+    _saveNameControls.BTN_CANCEL->setOnClick([this]() { hideSaveName(); });
+    _saveNameControls.BTN_OK->setOnClick([this]() { confirmSaveName(); });
+    followKeyboard(*_saveNameGUI, {"BTN_OK", "BTN_CANCEL"});
+    _saveNameGUI->setEventListener(*this);
+    _saveNameInput.setMaxLength(kSaveNameLength);
 }
 
 bool SaveLoad::handle(const input::Event &event) {
-    if (_confirmation && _confirmation->isVisible()) {
-        return _confirmation->handle(event);
-    }
-    if (_saveNameVisible && _saveNameGUI) {
+    if (_saveNameVisible) {
+        if (event.type == input::EventType::KeyDown) {
+            // Enter and the keypad's Enter answer the name box as OK does,
+            // Escape as Cancel does.
+            const auto key = event.key.code;
+            if (key == input::KeyCode::Return || key == input::KeyCode::KeypadEnter) {
+                if (!event.key.repeat) {
+                    confirmSaveName();
+                }
+                return true;
+            }
+            if (key == input::KeyCode::Escape) {
+                if (!event.key.repeat) {
+                    hideSaveName();
+                }
+                return true;
+            }
+        }
+        // The panel takes no arrow key, wherever the keyboard is.
+        if ((event.type == input::EventType::KeyDown || event.type == input::EventType::KeyUp) &&
+            (event.key.code == input::KeyCode::Left || event.key.code == input::KeyCode::Right ||
+             event.key.code == input::KeyCode::Up || event.key.code == input::KeyCode::Down)) {
+            return true;
+        }
+        if (!saveNameBoxHoldsKeyboard()) {
+            return _saveNameGUI->handle(event);
+        }
         if (_saveNameInput.handle(event)) {
             _saveNameControls.EDITBOX->setTextMessage(std::string(_saveNameBuffer.str()));
             return true;
         }
         return _saveNameGUI->handle(event);
     }
+    // Escape goes back as Back does.
+    if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
+        if (!event.key.repeat) {
+            playClickSound();
+            back();
+        }
+        return true;
+    }
     // In KotOR, left and right change the character, as the arrows do; TSL
     // changes it with its Filter button alone.
-    if (!_game.isTSL() && event.type == input::EventType::KeyDown && !_pendingRequestId &&
+    if (!_game.isTSL() && event.type == input::EventType::KeyDown &&
         (event.key.code == input::KeyCode::Left || event.key.code == input::KeyCode::Right)) {
         showNextCharacter(event.key.code == input::KeyCode::Left ? -1 : 1);
         return true;
@@ -241,23 +428,27 @@ bool SaveLoad::handle(const input::Event &event) {
 
 void SaveLoad::update(float dt) {
     GameGUI::update(dt);
-    if (_confirmation && _confirmation->isVisible()) {
-        _confirmation->update(dt);
+    if (_saveNameVisible) {
+        _saveNameGUI->update(dt);
     }
-    if (_saveNameVisible && _saveNameGUI) _saveNameGUI->update(dt);
-    const auto &result = _game.lastSaveResult();
-    if (!consumeTerminalResult(result)) return;
-    _controls.BTN_SAVELOAD->setDisabled(false);
-    showStatus(terminalMessage(*result));
-    if (result->durable) refreshSavedGames();
+}
+
+void SaveLoad::saveEnded(const SaveResult &result) {
+    if (!consumeTerminalResult(result)) {
+        return;
+    }
+    describeRow(_controls.LB_GAMES->selectedItemIndex());
+    // A save cancelled went with the game it was of.
+    if (!result.durable && result.status != SaveStatus::Cancelled) {
+        _game.showMessagePopup(saveFailureMessage(result));
+    }
 }
 
 void SaveLoad::render() {
     GameGUI::render();
-    if (_confirmation && _confirmation->isVisible()) {
-        _confirmation->render();
+    if (_saveNameVisible) {
+        _saveNameGUI->render();
     }
-    if (_saveNameVisible && _saveNameGUI) _saveNameGUI->render();
 }
 
 void SaveLoad::addCharacterArrows() {
@@ -295,13 +486,36 @@ void SaveLoad::addCharacterArrows() {
 }
 
 void SaveLoad::refresh() {
-    dismissTransientState();
+    hideSaveName();
     _controls.BTN_SAVELOAD->setTextMessage(_services.resource.strings.getText(
         _mode == SaveLoadMode::Save ? kStrRefSave : kStrRefLoad));
-    _controls.LBL_AREANAME->setVisible(false);
     _character.reset();
     _charactersNamed = false;
-    refreshSavedGames();
+    loadSaves();
+    listSavedGames(0);
+}
+
+void SaveLoad::loadSaves() {
+    _saves = detail::prepareSaveBrowserEntries(
+        _game.savedGames(), _game.isTSL(), _mode, undatedSaveTime());
+    if (!_game.isTSL()) {
+        for (auto &save : _saves) {
+            // A folder marked corrupt is not read any further, and one without
+            // an archive has none to read.
+            if (!save.metadata.pcName.empty() || !save.valid() || !save.hasArchive) {
+                continue;
+            }
+            std::error_code ec;
+            const auto written = std::filesystem::last_write_time(save.descriptor.archive, ec);
+            auto known = _archivedCharacters.find(save.descriptor.directory);
+            if (ec || known == _archivedCharacters.end() || known->second.written != written) {
+                ArchivedCharacter character {written, savedGameCharacterName(save)};
+                known = _archivedCharacters.insert_or_assign(save.descriptor.directory, std::move(character)).first;
+            }
+            save.metadata.pcName = known->second.name;
+        }
+    }
+    refreshCharacters();
 }
 
 // The saves name their characters. The list opens on the party's character
@@ -346,7 +560,9 @@ void SaveLoad::refreshCharacters() {
 }
 
 void SaveLoad::showNextCharacter(int step) {
-    if (_characters.empty()) return;
+    if (_characters.empty()) {
+        return;
+    }
     const int count = static_cast<int>(_characters.size());
     auto shown = std::find(_characters.begin(), _characters.end(), _character.value_or(std::string()));
     const int index = shown == _characters.end() ? 0 : static_cast<int>(shown - _characters.begin());
@@ -358,48 +574,11 @@ bool SaveLoad::isListed(const SavedGame &save) const {
     return !_character || save.metadata.pcName.empty() || save.metadata.pcName == *_character;
 }
 
-void SaveLoad::activateSelection() {
-    int selected = getSelectedSaveNumber();
-    auto save = selected < 0 ? nullptr : findSave(static_cast<uint32_t>(selected));
-    auto activation = detail::evaluateSaveBrowserActivation(
-        _mode, _pendingRequestId.has_value(), selected >= 0, save != nullptr);
-    switch (activation) {
-    case detail::SaveBrowserActivation::SaveNew:
-        showSaveName(getNewSaveNumber(), "");
-        break;
-    case detail::SaveBrowserActivation::SaveExisting:
-        showSaveName(static_cast<uint32_t>(selected), save->metadata.savegameName);
-        break;
-    case detail::SaveBrowserActivation::LoadExisting:
-        debug(LogChannel::Loading, "SaveLoad: dispatching selected load slot %d", selected);
-        loadGame(static_cast<uint32_t>(selected));
-        break;
-    case detail::SaveBrowserActivation::None:
-        break;
-    }
-}
-
-void SaveLoad::refreshSavedGames(int row) {
-    _saves = detail::prepareSaveBrowserEntries(
-        _game.savedGames(), _game.isTSL(), _mode);
-    if (!_game.isTSL()) {
-        for (auto &save : _saves) {
-            if (!save.metadata.pcName.empty()) continue;
-            std::error_code ec;
-            const auto written = std::filesystem::last_write_time(save.descriptor.archive, ec);
-            auto known = _archivedCharacters.find(save.descriptor.directory);
-            if (ec || known == _archivedCharacters.end() || known->second.written != written) {
-                known = _archivedCharacters.insert_or_assign(
-                    save.descriptor.directory, ArchivedCharacter {written, savedGameCharacterName(save)}).first;
-            }
-            save.metadata.pcName = known->second.name;
-        }
-    }
-    refreshCharacters();
-    listSavedGames(row);
-}
-
-void SaveLoad::listSavedGames(int row) {
+void SaveLoad::listSavedGames(int selectedRow) {
+    auto &list = *_controls.LB_GAMES;
+    list.clearItems();
+    // Each row is a save entry high.
+    list.setItemAuthoredHeight(_game.isTSL() ? kTSLSaveRowHeight : kK1SaveRowHeight);
     // TSL names the shown character above the screenshot; KotOR's layout has
     // no such label, and names it in the title.
     std::string title = _services.resource.strings.getText(
@@ -410,229 +589,262 @@ void SaveLoad::listSavedGames(int row) {
         title += " - " + *_character;
     }
     _controls.LBL_PANELNAME->setTextMessage(std::move(title));
-    _selectedSaveSlot.reset();
-    _controls.LBL_AREANAME->setTextMessage("");
-    _controls.LBL_AREANAME->setVisible(false);
-    _controls.LBL_PLANETNAME->setTextMessage("");
-    _controls.LBL_PLANETNAME->setVisible(false);
-    _controls.LB_GAMES->clearItems();
+    auto &proto = list.protoItem();
+    float textWidth = std::max(0.0f, static_cast<float>(proto.extent().width - 2 * proto.border().dimension));
     if (_mode == SaveLoadMode::Save) {
         ListBox::Item item;
-        item.tag = "new";
-        item.text = "New Save Game";
-        _controls.LB_GAMES->addItem(std::move(item));
+        item.tag = kNewSaveRowTag;
+        item.text = _services.resource.strings.getText(kStrRefNewSave);
+        list.addItem(std::move(item));
     }
-    for (const auto &save : _saves) {
-        if (!isListed(save)) continue;
+    for (size_t i = 0; i < _saves.size(); ++i) {
+        const auto &save = _saves[i];
+        if (!isListed(save)) {
+            continue;
+        }
         ListBox::Item item;
-        item.tag = std::to_string(save.slot);
-        auto &proto = _controls.LB_GAMES->protoItem();
-        float textWidth = static_cast<float>(
-            proto.extent().width - 2 * proto.border().dimension);
-        item.text = saveListText(
-            save, *proto.text().font, std::max(0.0f, textWidth));
-        _controls.LB_GAMES->addItem(std::move(item));
+        item.tag = std::to_string(i);
+        item.text = elideLinesToWidth(rowText(save), *proto.text().font, textWidth);
+        // A TSL save made with modifications is greyed, as modifications are
+        // never in use.
+        if (_game.isTSL() && savedModded(save.metadata)) {
+            item.textColor = kTSLColorDisabledText;
+        }
+        list.addItem(std::move(item));
     }
-    if (_controls.LBL_SCREENSHOT) {
-        _controls.LBL_SCREENSHOT->setBorderFill(std::shared_ptr<Texture>());
+    // The selection describes its row; a list left with none, as filling it
+    // leaves it, is described as such.
+    int row = detail::selectionAfterDelete(selectedRow, list.getItemCount());
+    list.setSelectedItemIndex(row);
+    if (row < 0) {
+        describeRow(row);
     }
-    if (_controls.LBL_PM1) {
-        _controls.LBL_PM1->setBorderFill(std::shared_ptr<Texture>());
-    }
-    if (_controls.LBL_PM2) {
-        _controls.LBL_PM2->setBorderFill(std::shared_ptr<Texture>());
-    }
-    if (_controls.LBL_PM3) {
-        _controls.LBL_PM3->setBorderFill(std::shared_ptr<Texture>());
-    }
-    _controls.BTN_DELETE->setDisabled(true);
-    _controls.BTN_SAVELOAD->setDisabled(_mode != SaveLoadMode::Save);
-    _controls.BTN_SAVELOAD->setVisible(_mode == SaveLoadMode::Save);
-    // The game at the row is selected and shown, the last when the list is
-    // shorter; the list then takes the keyboard afresh, which shows its first
-    // game when none is selected.
-    const int count = _controls.LB_GAMES->getItemCount();
-    if (row > 0 && count > 0) {
-        const int selected = std::min(row, count - 1);
-        _controls.LB_GAMES->setSelectedItemIndex(selected);
-        chooseGame(_controls.LB_GAMES->getItemAt(selected).tag);
-    }
+    // The list takes the keyboard afresh.
     _gui->clearActiveControl();
     _gui->setActiveControl(*_controls.LB_GAMES);
 }
 
-void SaveLoad::chooseGame(const std::string &tag) {
-    _selectedSaveSlot.reset();
-    if (tag != "new") {
-        try {
-            _selectedSaveSlot = static_cast<uint32_t>(std::stoul(tag));
-        } catch (const std::exception &) {
-        }
+// A button is shown usable, or unusable as a Delete with no save to delete;
+// KotOR's border shows it too.
+void SaveLoad::colourButton(Button &button, bool usable) const {
+    showButtonUsable(button, usable);
+    if (!isTSL()) {
+        button.setBorderColor(usable ? kColorWhite : kColorDisabledIcon);
     }
-    refreshSelection();
 }
 
-void SaveLoad::refreshSelection() {
-    int selected = getSelectedSaveNumber();
-    const SavedGame *save = selected < 0 ? nullptr : findSave(selected);
-    _controls.BTN_DELETE->setDisabled(!save || _pendingRequestId.has_value());
-    _controls.BTN_SAVELOAD->setDisabled(
-        _pendingRequestId.has_value() || (_mode != SaveLoadMode::Save && !save));
-    _controls.BTN_SAVELOAD->setVisible(
-        _mode == SaveLoadMode::Save || static_cast<bool>(save));
-    if (!save) {
-        _controls.LBL_AREANAME->setTextMessage("");
-        _controls.LBL_AREANAME->setVisible(false);
-        _controls.LBL_PLANETNAME->setTextMessage("");
-        _controls.LBL_PLANETNAME->setVisible(false);
-        if (_controls.LBL_SCREENSHOT) {
-            _controls.LBL_SCREENSHOT->setBorderFill(std::shared_ptr<Texture>());
+void SaveLoad::describeRow(int row) {
+    const bool tsl = _game.isTSL();
+    const auto save = rowSave(row);
+
+    if (tsl) {
+        if (row < 0) {
+            _controls.LBL_TIMEPLAYED->setTextMessage("");
+        } else {
+            const auto [hours, minutes] = playedHoursAndMinutes(save ? save->get().metadata.timePlayed : 0);
+            _controls.LBL_TIMEPLAYED->setTextMessage(_game.getInterfaceText(
+                kStrRefTimePlayed, {{0, hours}, {1, minutes}}));
         }
-        if (_controls.LBL_PM1) {
-            _controls.LBL_PM1->setBorderFill(std::shared_ptr<Texture>());
-        }
-        if (_controls.LBL_PM2) {
-            _controls.LBL_PM2->setBorderFill(std::shared_ptr<Texture>());
-        }
-        if (_controls.LBL_PM3) {
-            _controls.LBL_PM3->setBorderFill(std::shared_ptr<Texture>());
-        }
-        return;
     }
+
+    std::string planetName;
+    std::string areaName;
     std::shared_ptr<Texture> screenshot;
-    if (save->screenshot) {
-        try {
-            auto screenshotBytes = *save->screenshot;
-            MemoryInputStream stream(screenshotBytes);
-            TgaReader reader(stream, "save_screen", TextureUsage::GUI);
-            reader.load();
-            screenshot = reader.texture();
-            if (screenshot) screenshot->init();
-        } catch (const std::exception &e) {
-            warn("Unable to decode save thumbnail: " + std::string(e.what()), LogChannel::Resources);
+    // The pictures a save names are shown by name, missing ones too.
+    std::string screenshotResRef;
+    std::array<std::string, 3> portraits;
+    std::string screenshotText;
+    bool cheatUsed = false;
+    if (save && save->get().valid()) {
+        const auto &metadata = save->get().metadata;
+        std::tie(planetName, areaName) = detail::splitAreaName(metadata.areaName, tsl);
+        portraits = {metadata.portrait0, metadata.portrait1, metadata.portrait2};
+        // A save made on entering a module shows its module's load screen.
+        if (metadata.pcAutoSave || metadata.rebootAutoSave) {
+            screenshotResRef = metadata.screenshot;
+        } else if (save->get().screenshot) {
+            try {
+                auto screenshotBytes = *save->get().screenshot;
+                MemoryInputStream stream {screenshotBytes};
+                TgaReader reader {stream, "save_screen", TextureUsage::GUI};
+                reader.load();
+                screenshot = reader.texture();
+                if (screenshot) {
+                    screenshot->init();
+                }
+            } catch (const std::exception &e) {
+                warn("Unable to decode save thumbnail: " + std::string(e.what()), LogChannel::Resources);
+            }
         }
+        cheatUsed = savedWithCheat(metadata, tsl);
+        if (cheatUsed) {
+            screenshotText = kCheatUsedText;
+        }
+    } else if (row < 0 && _mode != SaveLoadMode::Save) {
+        // The shown character has no save to load: TSL says so, and KotOR
+        // says there are no saved games.
+        screenshotText = _services.resource.strings.getText(tsl ? kStrRefNoCharacterSaves : kStrRefNoSavedGames);
+    } else {
+        screenshotText = _services.resource.strings.getText(kStrRefNewSave);
     }
-    if (_controls.LBL_SCREENSHOT) {
+
+    // While a save asked for is pending, nothing is saved, loaded or deleted;
+    // a save that is not loadable is not loaded either.
+    const bool unloadable = _mode != SaveLoadMode::Save && save && !detail::isLoadable(*save);
+    _controls.BTN_SAVELOAD->setDisabled(_pendingRequestId.has_value() || unloadable);
+    // Any save can be deleted, a corrupt one too.
+    _controls.BTN_DELETE->setDisabled(!save || _pendingRequestId.has_value());
+    colourButton(*_controls.BTN_DELETE, save.has_value());
+    _controls.LBL_PLANETNAME->setTextMessage(std::move(planetName));
+    _controls.LBL_AREANAME->setTextMessage(std::move(areaName));
+    if (!screenshotResRef.empty()) {
+        _controls.LBL_SCREENSHOT->setBorderFill(std::move(screenshotResRef));
+    } else {
         _controls.LBL_SCREENSHOT->setBorderFill(std::move(screenshot));
     }
-    auto separator = save->metadata.areaName.find(" - ");
-    auto planetName = separator == std::string::npos
-                          ? std::string()
-                          : save->metadata.areaName.substr(0, separator);
-    auto areaName = separator == std::string::npos
-                        ? save->metadata.areaName
-                        : save->metadata.areaName.substr(separator + 3);
-    if (_controls.LBL_AREANAME) {
-        _controls.LBL_AREANAME->setTextMessage(std::move(areaName));
-        _controls.LBL_AREANAME->setVisible(true);
-    }
-    if (_controls.LBL_PLANETNAME) {
-        _controls.LBL_PLANETNAME->setTextMessage(std::move(planetName));
-        _controls.LBL_PLANETNAME->setVisible(true);
-    }
-    if (_controls.LBL_TIMEPLAYED) {
-        _controls.LBL_TIMEPLAYED->setTextMessage(playedTime(save->metadata.timePlayed));
-    }
-    auto loadPortrait = [this](const std::string &resRef) {
-        std::shared_ptr<Texture> portrait;
-        if (resRef.empty()) return portrait;
-        try {
-            portrait = _services.resource.textures.get(
-                resRef, TextureUsage::GUI);
-        } catch (const std::exception &e) {
-            warn("Unable to load save portrait: " + std::string(e.what()), LogChannel::Resources);
-        }
-        return portrait;
-    };
-    if (_controls.LBL_PM1) {
-        _controls.LBL_PM1->setBorderFill(loadPortrait(save->metadata.portrait0));
-    }
-    if (_controls.LBL_PM2) {
-        _controls.LBL_PM2->setBorderFill(loadPortrait(save->metadata.portrait1));
-    }
-    if (_controls.LBL_PM3) {
-        _controls.LBL_PM3->setBorderFill(loadPortrait(save->metadata.portrait2));
-    }
+    _controls.LBL_SCREENSHOT->setTextMessage(std::move(screenshotText));
+    _controls.LBL_SCREENSHOT->setTextColor(cheatUsed ? kColorYellow : _screenshotTextColor);
+    _controls.LBL_PM1->setBorderFill(std::move(portraits[0]));
+    _controls.LBL_PM2->setBorderFill(std::move(portraits[1]));
+    _controls.LBL_PM3->setBorderFill(std::move(portraits[2]));
 }
 
-void SaveLoad::showStatus(std::string message) {
-    _controls.LBL_AREANAME->setTextMessage(std::move(message));
-    _controls.LBL_AREANAME->setVisible(true);
-}
-
-void SaveLoad::showSaveName(uint32_t slot, std::string name) {
-    if (!_saveNameGUI) {
-        saveGame(slot, std::move(name));
+void SaveLoad::activateRow(int row) {
+    if (row < 0 || row >= _controls.LB_GAMES->getItemCount()) {
         return;
     }
-    if (name.empty()) name = "Game " + std::to_string(slot);
+    const auto save = rowSave(row);
+    switch (detail::evaluateSaveBrowserActivation(_mode, _pendingRequestId.has_value(), save)) {
+    case detail::SaveBrowserActivation::SaveNew:
+        if (!hasSaveSpace()) {
+            return;
+        }
+        showSaveName(std::nullopt, "");
+        break;
+    case detail::SaveBrowserActivation::SaveExisting: {
+        // Overwriting a save is not refused for want of free space, and
+        // replaces the folder of the save chosen.
+        uint32_t slot = save->get().slot;
+        std::string name = save->get().metadata.savegameName;
+        auto directory = save->get().descriptor.directory;
+        _game.showConfirmPopup(
+            _services.resource.strings.getText(kStrRefConfirmOverwrite),
+            [this, slot, name, directory]() { showSaveName(slot, name, directory); });
+        break;
+    }
+    case detail::SaveBrowserActivation::ConfirmLoad: {
+        SavedGame chosen = save->get();
+        _game.showConfirmPopup(
+            _services.resource.strings.getText(kStrRefConfirmLoad),
+            [this, chosen]() { loadGame(chosen); });
+        break;
+    }
+    case detail::SaveBrowserActivation::Load:
+        loadGame(save->get());
+        break;
+    case detail::SaveBrowserActivation::None:
+        break;
+    }
+}
+
+void SaveLoad::back() {
+    leave(true);
+}
+
+void SaveLoad::exitScreen() {
+    leave(false);
+}
+
+void SaveLoad::leave(bool back) {
+    hideSaveName();
+    switch (detail::saveBrowserExit(_mode, back)) {
+    case detail::SaveBrowserExit::MainMenu:
+        _game.openMainMenu();
+        break;
+    case detail::SaveBrowserExit::OptionsTab:
+        // The screen lies over the menu, which shows its options page again
+        // without opening anew.
+        _game.openInGameMenuPage(InGameMenuTab::Options);
+        break;
+    case detail::SaveBrowserExit::DeathScreen:
+        _game.displayDeathMessage();
+        break;
+    case detail::SaveBrowserExit::EndGame:
+        _game.requestEndGame();
+        break;
+    }
+}
+
+bool SaveLoad::hasSaveSpace() {
+    // The options count as written once the configuration file holds something.
+    const auto &configuration = _game.options().game.configurationPath;
+    std::error_code error;
+    const auto configurationSize = std::filesystem::file_size(configuration, error);
+    const bool optionsWritten = !error && configurationSize > 0;
+    const uint64_t requiredBlocks = detail::requiredSaveSpace(optionsWritten) / kSaveSpaceBlockSize;
+    // Space that cannot be measured refuses nothing.
+    const auto freeSpace = savedGamesFreeSpace(_game.gamePath());
+    if (!freeSpace) {
+        return true;
+    }
+    const uint64_t freeBlocks = *freeSpace / kSaveSpaceBlockSize;
+    if (freeBlocks >= requiredBlocks) {
+        return true;
+    }
+    _game.showMessagePopup(_game.getInterfaceText(
+        _game.isTSL() ? kStrRefNoSpace : kStrRefK1NoSpace, {{0, saveSpaceShortfall(requiredBlocks, freeBlocks)}}));
+    return false;
+}
+
+void SaveLoad::showSaveName(std::optional<uint32_t> slot, const std::string &name,
+                            std::optional<std::filesystem::path> directory) {
     _saveNameSlot = slot;
+    _saveNameDirectory = std::move(directory);
     _saveNameInput.setText(name);
     _saveNameControls.EDITBOX->setTextMessage(name);
     _saveNameVisible = true;
+    // The box takes the keyboard as the panel comes up, sounding as it is
+    // entered.
+    _saveNameGUI->clearActiveControl();
+    playEnterSound();
+    _saveNameGUI->selectActiveControl(*_saveNameControls.EDITBOX);
+    _saveNameGUI->hoverOnOpening(_game.pointerPosition());
 }
 
-void SaveLoad::hideSaveName() { _saveNameVisible = false; }
+bool SaveLoad::saveNameBoxHoldsKeyboard() const {
+    auto active = _saveNameGUI->activeControl();
+    return active && &active->get() == _saveNameControls.EDITBOX.get();
+}
+
+// The box leaving takes the hilight from the control under the pointer.
+void SaveLoad::hideSaveName() {
+    _saveNameVisible = false;
+    _saveNameGUI->clearSelection();
+}
 
 void SaveLoad::confirmSaveName() {
-    auto name = std::string(_saveNameBuffer.str());
+    std::string name {_saveNameBuffer.empty() ? std::string_view() : _saveNameBuffer.str()};
     hideSaveName();
-    if (findSave(_saveNameSlot) && _confirmation) {
-        auto slot = _saveNameSlot;
-        _confirmation->showConfirm(
-            _services.resource.strings.getText(kStrRefConfirmOverwrite),
-            [this, slot, name = std::move(name)]() mutable {
-                saveGame(slot, std::move(name));
-            });
+    writeGame(_saveNameSlot, name, _saveNameDirectory);
+}
+
+// The save is asked for, and once it is taken the screen closes; a save not
+// taken says why, and a taken save that fails says so as it does (saveEnded).
+// A save written over keeps its slot and replaces its folder.
+void SaveLoad::writeGame(std::optional<uint32_t> slot, const std::string &name,
+                         std::optional<std::filesystem::path> directory) {
+    auto target = slot ? slot : nextManualSaveSlot(usedSaveSlots(_game.gamePath()));
+    if (!target) {
+        _game.showMessagePopup(_services.resource.strings.getText(kStrRefNoFreeSlot));
         return;
     }
-    saveGame(_saveNameSlot, std::move(name));
-}
-
-void SaveLoad::saveGame(uint32_t number, std::string name) {
-    auto result = _game.requestManualSave(number, std::move(name));
-    if (result.status == SaveStatus::Accepted) {
-        _pendingRequestId = result.requestId;
-        _controls.BTN_SAVELOAD->setDisabled(true);
-        _controls.BTN_DELETE->setDisabled(true);
-        showStatus("Saving game...");
-    } else {
-        showStatus(terminalMessage(result));
+    auto result = _game.requestManualSave(*target, name, std::move(directory));
+    if (result.status != SaveStatus::Accepted) {
+        _game.showMessagePopup(saveFailureMessage(result));
+        return;
     }
-}
-
-// The last save is the first one the load list offers for the current
-// character: the list starts with that character's saves and those naming no
-// character, most recent first. Only a save naming the character, in any
-// case, can be launched.
-bool SaveLoad::launchMostRecentSave() {
-    const std::string pcName = _game.party().playerCharacterName();
-    auto first = std::find_if(_saves.begin(), _saves.end(), [&pcName](const SavedGame &save) {
-        return save.metadata.pcName == pcName || save.metadata.pcName.empty();
-    });
-    if (first == _saves.end() || !boost::iequals(first->metadata.pcName, pcName)) {
-        return false;
-    }
-    loadGame(first->slot);
-    return true;
-}
-
-void SaveLoad::loadGame(uint32_t number) {
-    auto save = findSave(number);
-    if (!save) return;
-    try {
-        // A load from the main menu first fades the menu music out.
-        if (_mode == SaveLoadMode::LoadFromMainMenu) {
-            _game.fadeOutMenuMusic();
-        }
-        // Hand over the slot discovered by indexing. Reducing it to a name here
-        // would make the loader resolve the directory a second time, and the
-        // entity it found need not be the one the player selected.
-        _game.loadGame(save->descriptor);
-    } catch (const std::exception &e) {
-        warn("Unable to load selected save: " + std::string(e.what()), LogChannel::Loading);
-        showStatus("The selected game could not be loaded.");
-    }
+    _pendingRequestId = result.requestId;
+    exitScreen();
 }
 
 bool SaveLoad::consumeTerminalResult(
@@ -646,54 +858,128 @@ bool SaveLoad::consumeTerminalResult(
     return true;
 }
 
-void SaveLoad::dismissTransientState() {
-    // SaveLoad is a persistent controller. Screen changes must discard only
-    // view-local interaction state; an in-flight request remains observed.
-    _selectedSaveSlot.reset();
-    _saveNameVisible = false;
+// The saves are listed most recent first, and names are compared whatever
+// their case. A folder marked corrupt, or whose description cannot be read,
+// names no character, so it does not hide the saves listed after it. A save
+// without a timestamp is listed as made now, but how old it is isn't known, so
+// one with a timestamp comes before it here.
+std::optional<std::reference_wrapper<const SavedGame>> SaveLoad::mostRecentSave() const {
+    const std::string pcName = _game.party().playerCharacterName();
+    std::optional<std::reference_wrapper<const SavedGame>> undated;
+    for (const auto &save : _saves) {
+        if (!save.valid() || !detail::isLoadable(save) || !boost::iequals(save.metadata.pcName, pcName)) {
+            continue;
+        }
+        if (save.metadata.timestamp) {
+            return save;
+        }
+        if (!undated) {
+            undated = save;
+        }
+    }
+    return undated;
 }
 
-void SaveLoad::setMode(SaveLoadMode mode) { _mode = mode; }
-
-int SaveLoad::getSelectedSaveNumber() const {
-    return _selectedSaveSlot
-               ? static_cast<int>(*_selectedSaveSlot)
-               : -1;
+void SaveLoad::loadGame(const SavedGame &save) {
+    const bool fromMainMenu = _mode == SaveLoadMode::LoadFromMainMenu;
+    // Hand over the folder discovered by indexing. Reducing it to a name here
+    // would make the loader resolve the directory a second time, and the
+    // entity it found need not be the one the player selected. From the main
+    // menu its music fades out as the load begins.
+    _game.loadChosenGame(save.descriptor, fromMainMenu);
 }
 
-uint32_t SaveLoad::getNewSaveNumber() const { return nextManualSaveSlot(_saves); }
-
-const SavedGame *SaveLoad::findSave(uint32_t number) const {
-    auto found = std::find_if(_saves.begin(), _saves.end(), [number](const auto &save) {
-        return save.slot == number;
-    });
-    return found == _saves.end() ? nullptr : &*found;
-}
-
-void SaveLoad::deleteGame(uint32_t number) {
-    auto save = findSave(number);
-    if (!save) return;
-    if (_confirmation) {
-        _confirmation->showConfirm(
-            _services.resource.strings.getText(kStrRefConfirmDelete),
-            [this, number]() {
-                auto confirmed = findSave(number);
-                const int row = _controls.LB_GAMES->selectedItemIndex();
-                if (!confirmed ||
-                    !deleteSavedGame(_game.gamePath(), confirmed->descriptor)) {
-                    showStatus("The selected save could not be deleted.");
-                    return;
-                }
-                refreshSavedGames(row);
-            });
+void SaveLoad::deleteGame(int row) {
+    const auto save = rowSave(row);
+    if (!save || _pendingRequestId) {
         return;
     }
-    const int row = _controls.LB_GAMES->selectedItemIndex();
-    if (!deleteSavedGame(_game.gamePath(), save->descriptor)) {
-        showStatus("The selected save could not be deleted.");
-        return;
+    const auto descriptor = save->get().descriptor;
+    _game.showConfirmPopup(
+        _services.resource.strings.getText(kStrRefConfirmDelete),
+        [this, descriptor, row]() {
+            if (!deleteSavedGame(_game.gamePath(), descriptor)) {
+                warn("Unable to delete saved game '" + descriptor.directory.string() + "'", LogChannel::Game);
+                _game.showMessagePopup("The selected save could not be deleted.");
+            }
+            // A delete that fails can have removed some of the folder's files.
+            loadSaves();
+            if (detail::closesEmptyList(_mode, _saves.size())) {
+                exitScreen();
+                _game.showNoSavedGamesMessage();
+                return;
+            }
+            listSavedGames(row);
+        });
+}
+
+void SaveLoad::setMode(SaveLoadMode mode) {
+    _mode = mode;
+}
+
+// TSL dates a save without a timestamp as made now in game; from the main
+// menu it gives no date and lists the save after the dated ones.
+uint64_t SaveLoad::undatedSaveTime() const {
+    return _mode == SaveLoadMode::LoadFromMainMenu ? 0 : currentFileTime();
+}
+
+std::string SaveLoad::dateText(const SavedGame &save) {
+    static const char *const kMonths[] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const uint64_t timestamp = save.metadata.timestamp.value_or(undatedSaveTime());
+    if (timestamp == 0) {
+        return std::string();
     }
-    refreshSavedGames(row);
+    auto time = saveTime(timestamp);
+    return _game.getInterfaceText(kStrRefDate, {{0, kMonths[time.month - 1]},
+                                                {1, zeroPadded(time.day, 2)},
+                                                {2, zeroPadded(time.year, 4)},
+                                                {3, zeroPadded(time.hour, 2)},
+                                                {4, zeroPadded(time.minute, 2)},
+                                                {5, zeroPadded(time.second, 2)}});
+}
+
+std::string SaveLoad::rowText(const SavedGame &save) {
+    auto &strings = _services.resource.strings;
+    const auto &metadata = save.metadata;
+    if (_game.isTSL()) {
+        const std::string prefix = savedModded(metadata) ? kModdedPrefix : "";
+        if (save.slot >= 2) {
+            auto date = dateText(save);
+            return prefix + _game.getInterfaceText(kStrRefSaveRow, {{0, std::to_string(metadata.saveNumber.value_or(0))},
+                                                                    {1, metadata.savegameName},
+                                                                    {2, date}});
+        }
+        std::string title;
+        if (save.slot == 1) {
+            title = strings.getText(kStrRefAutoSave);
+        } else if (save.corrupt) {
+            title = save.descriptor.directory.filename().string();
+        } else {
+            title = strings.getText(kStrRefQuickSave);
+        }
+        return prefix + title + "\n" + dateText(save);
+    }
+    const auto [hours, minutes] = playedHoursAndMinutes(metadata.timePlayed);
+    if (save.slot >= 2) {
+        return _game.getInterfaceText(kStrRefK1SaveRow, {{0, std::to_string(save.slot - 1)},
+                                                         {1, hours},
+                                                         {2, minutes},
+                                                         {3, metadata.savegameName}});
+    }
+    auto title = strings.getText(save.slot == 1 ? kStrRefAutoSave : kStrRefK1QuickSave);
+    return title + _game.getInterfaceText(kStrRefK1TimePlayed, {{0, hours}, {1, minutes}});
+}
+
+std::optional<std::reference_wrapper<const SavedGame>> SaveLoad::rowSave(int row) const {
+    if (row < 0 || row >= _controls.LB_GAMES->getItemCount()) {
+        return std::nullopt;
+    }
+    const auto &tag = _controls.LB_GAMES->getItemAt(row).tag;
+    if (tag == kNewSaveRowTag) {
+        return std::nullopt;
+    }
+    return _saves[std::stoul(tag)];
 }
 
 } // namespace game

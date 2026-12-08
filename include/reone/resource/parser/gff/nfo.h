@@ -35,8 +35,12 @@ struct NFO {
     std::string areaName;
     std::string lastModule;
     std::string pcName;
-    uint32_t timePlayed;
-    bool cheatUsed;
+    uint32_t timePlayed {0};
+    /**
+     * CHEATUSED as saved: KotOR sets it for a cheat; in TSL its first bit
+     * marks a cheat and its second modifications.
+     */
+    uint32_t cheatUsed {0};
     std::string savegameName;
     std::optional<uint64_t> timestamp;
     std::optional<uint32_t> saveNumber;
@@ -51,10 +55,16 @@ struct NFO {
     std::string live4;
     std::string live5;
     std::string live6;
-    uint32_t liveContent;
+    uint32_t liveContent {0};
     std::string portrait0;
     std::string portrait1;
     std::string portrait2;
+    /** The save was taken on entering a module. */
+    bool pcAutoSave {false};
+    /** The save was taken as the game restarted. */
+    bool rebootAutoSave {false};
+    /** The texture an autosave shows as its picture. */
+    std::string screenshot;
 };
 
 NFO parseNFO(const Gff &gff);

@@ -34,8 +34,6 @@ static constexpr glm::vec3 kUnreadyBorderColor {0.4f, 0.4f, 0.3f};
 static constexpr glm::vec3 kReadyBorderColor = kTSLColorNewGreen;
 static constexpr glm::vec3 kUnreadyTextColor = kTSLColorNewGreen;
 static constexpr glm::vec3 kReadyTextColor {0.1f, 0.7f, 0.55f};
-/** Shown when no save of the current character can be launched. */
-static constexpr int kStrRefLastSaveUnavailable = 42491;
 
 void DeathDisplay::onGUILoaded() {
     // Every button takes the keyboard as the pointer comes onto it.
@@ -54,9 +52,10 @@ void DeathDisplay::onGUILoaded() {
             dismiss();
             break;
         case Game::LastSaveLaunch::Unavailable:
-            _game.showMessagePopup(_services.resource.strings.getText(kStrRefLastSaveUnavailable));
+            _game.showMessagePopup(_services.resource.strings.getText(kStrRefNoSavedGames));
             break;
         case Game::LastSaveLaunch::NoSaves:
+        case Game::LastSaveLaunch::Failed:
             break;
         }
     });
@@ -65,11 +64,10 @@ void DeathDisplay::onGUILoaded() {
             return;
         }
         _game.leaveGameOver(false);
-        if (_game.savedGames().empty()) {
-            return;
+        // With no save to load the panel stays and says so.
+        if (_game.openSaveLoad(SaveLoadMode::LoadAfterDeath)) {
+            dismiss();
         }
-        dismiss();
-        _game.openSaveLoad(SaveLoadMode::LoadAfterDeath);
     });
     _controls.BTN_QUIT->setOnClick([this]() {
         if (_readiness > 0.0f) {

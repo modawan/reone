@@ -30,9 +30,9 @@ namespace game {
  * existing confirmation message box; neither title borrows the other's layout.
  *
  * Each time the panel is put up it ignores its buttons for half a second,
- * showing them unready until then. Every button ends the game-over state; Load
- * Game and Last Save act only when there are saves, and a Last Save with no
- * save of the current character says so and leaves the panel up. Only the
+ * showing them unready until then. Every button ends the game-over state. Load
+ * Game and Last Save say so when there are no saves and leave the panel up, as
+ * does Last Save when no save of the current character can be loaded. Only the
  * pointer presses its buttons: the keys do nothing on it.
  */
 class DeathDisplay : public GameGUI {

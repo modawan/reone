@@ -84,6 +84,7 @@ static constexpr char kAutoSaveOnEnterColumn[] = "autosaveonenter";
 static constexpr char kSaveGroupColumn[] = "savegroup";
 static constexpr char kDeleteSaveGroupOnEnterColumn[] = "deletesavegrouponenter";
 static constexpr char kModuleNameColumn[] = "modulename";
+static constexpr char kAreaNameColumn[] = "areaname";
 
 static const std::vector<std::string> g_globalLipFiles {"global.mod", "localization.mod"};
 static constexpr char kK1LipFilename[] = "localization.mod";
@@ -1069,6 +1070,7 @@ static ModuleSaveRules moduleSaveRulesIn(const TwoDA *table, const std::string &
     }
     rules.includeInSave = table->getIntOpt(row, kIncludeInSaveColumn).value_or(1) != 0;
     rules.deleteSaveGroupOnEnter = table->getIntOpt(row, kDeleteSaveGroupOnEnterColumn);
+    rules.areaName = table->getIntOpt(row, kAreaNameColumn);
     auto autosave = boost::to_lower_copy(table->getString(row, kAutoSaveOnEnterColumn));
     if (autosave == "no") {
         rules.autosaveOnEnter = ModuleAutosave::Never;

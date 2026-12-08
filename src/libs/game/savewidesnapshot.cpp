@@ -570,9 +570,8 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildNfo() const {
     const auto &state = _game._party.persistedState();
     const auto &area = *_game._module->area();
     const auto &templateWorld = _metadata.templateWorld;
-    const std::string areaName = templateWorld        ? templateWorld->areaDisplayName
-                                 : area.localizedName().empty() ? area.name()
-                                                                : area.localizedName();
+    // The area's name as it reads in the game; an area without one has none.
+    const std::string areaName = templateWorld ? templateWorld->areaDisplayName : area.localizedName();
     put(*result, Gff::Field::newCExoString("AREANAME", areaName));
     put(*result, Gff::Field::newCExoString(
                      "LASTMODULE",
@@ -943,8 +942,6 @@ void SaveWideSnapshotBuilder::validate(const SaveWideSnapshot &snapshot) const {
     auto nfo = readGff(snapshot.looseSlotResources.at({"savenfo", ResType::Res}));
     const std::string areaDisplayName = _metadata.templateWorld
                                             ? _metadata.templateWorld->areaDisplayName
-                                        : _game._module->area()->localizedName().empty()
-                                            ? _game._module->area()->name()
                                             : _game._module->area()->localizedName();
     if (nfo->getString("LASTMODULE") != snapshot.moduleName ||
         nfo->getString("AREANAME") != areaDisplayName ||

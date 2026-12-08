@@ -4,11 +4,10 @@
 
 #include <algorithm>
 #include <cctype>
-#include <map>
-
 #include <functional>
 
 #include <boost/algorithm/string.hpp>
+#include <boost/format.hpp>
 
 #include "reone/resource/format/erfreader.h"
 #include "reone/resource/format/gffreader.h"
@@ -24,30 +23,32 @@ namespace {
 
 constexpr char kSavesDirectoryName[] = "saves";
 
-std::optional<uint32_t> parseSlot(const std::string &name) {
-    if (name.size() < 6 ||
-        !std::all_of(name.begin(), name.begin() + 6,
-                     [](unsigned char ch) { return std::isdigit(ch); }) ||
-        (name.size() > 6 && name[6] != ' ')) {
+// The slot a save's folder is named for: the six digits its name starts with,
+// ending the name or followed by a space; none for a folder of another name.
+std::optional<uint32_t> slotOfFolder(const std::string &name) {
+    constexpr size_t kDigits = 6;
+    if (name.size() < kDigits ||
+        !std::all_of(name.begin(), name.begin() + kDigits, [](unsigned char ch) { return std::isdigit(ch); }) ||
+        (name.size() > kDigits && name[kDigits] != ' ')) {
         return std::nullopt;
     }
-    try {
-        auto value = std::stoul(name.substr(0, 6));
-        if (value > 999999) return std::nullopt;
-        return static_cast<uint32_t>(value);
-    } catch (const std::exception &) {
-        return std::nullopt;
-    }
+    return static_cast<uint32_t>(std::stoul(name.substr(0, kDigits)));
 }
 
-uint32_t displayNumber(
-    uint32_t slot,
-    const resource::NFO &metadata) {
-    // TSL persists the display number. KotOR numbers manual saves from one;
-    // quick/autosaves occupy slots 0/1. The directory suffix stores the user-entered
-    // name and does not determine the display number.
-    if (metadata.saveNumber) return *metadata.saveNumber;
-    return slot >= 2 ? slot - 1 : slot;
+// The file of a save folder named \p name: the name as given when the folder
+// holds it, and otherwise the first file with that name in another case.
+std::filesystem::path folderFile(const std::filesystem::path &directory, const std::string &name) {
+    std::error_code ec;
+    auto exact = directory / name;
+    if (std::filesystem::exists(exact, ec)) {
+        return exact;
+    }
+    for (const auto &entry : std::filesystem::directory_iterator(directory, ec)) {
+        if (boost::iequals(entry.path().filename().string(), name)) {
+            return entry.path();
+        }
+    }
+    return exact;
 }
 
 ByteBuffer readFile(const std::filesystem::path &path) {
@@ -59,27 +60,56 @@ ByteBuffer readFile(const std::filesystem::path &path) {
     return result;
 }
 
-SavedGame readSlot(
-    uint32_t slot,
-    const std::filesystem::path &directory) {
-    auto archive = directory / "SAVEGAME.sav";
-    auto nfoPath = directory / "savenfo.res";
-    if (!std::filesystem::is_regular_file(archive) ||
-        !std::filesystem::is_regular_file(nfoPath)) {
-        throw std::runtime_error("required save-slot files are missing");
+// Whether a folder holds a whole save: SAVEGAME.sav and a description that
+// reads, and no corrupt mark.
+bool isCompleteSave(const std::filesystem::path &directory) {
+    if (!std::filesystem::is_regular_file(folderFile(directory, "SAVEGAME.sav")) ||
+        std::filesystem::exists(folderFile(directory, "CORRUPT"))) {
+        return false;
     }
-    FileInputStream nfoStream(nfoPath);
-    resource::GffReader reader(nfoStream);
+    const auto nfoPath = folderFile(directory, "savenfo.res");
+    if (!std::filesystem::is_regular_file(nfoPath)) {
+        return false;
+    }
+    FileInputStream nfoStream {nfoPath};
+    resource::GffReader reader {nfoStream};
     reader.load();
+    resource::parseNFO(*reader.root());
+    return true;
+}
 
+SavedGame readSlot(uint32_t slot, const std::filesystem::path &directory) {
     SavedGame result;
     result.slot = slot;
-    result.descriptor = {directory, archive};
-    result.metadata = resource::parseNFO(*reader.root());
-    result.displayNumber = displayNumber(slot, result.metadata);
-    auto screenshot = directory / "Screen.tga";
-    if (std::filesystem::is_regular_file(screenshot)) {
-        result.screenshot = readFile(screenshot);
+    // The folder's files are found whatever the case of their names.
+    result.descriptor = {directory, folderFile(directory, "SAVEGAME.sav")};
+    result.hasArchive = std::filesystem::is_regular_file(result.descriptor.archive);
+    result.corrupt = std::filesystem::exists(folderFile(directory, "CORRUPT"));
+    result.metadata.savegameName = result.corrupt ? kCorruptSaveGameName : kOldSaveGameName;
+    // A folder marked corrupt is listed as such, named "Bad", and nothing else
+    // in it is read. A description that cannot be read leaves the defaults.
+    if (!result.corrupt) {
+        try {
+            FileInputStream nfoStream {folderFile(directory, "savenfo.res")};
+            resource::GffReader reader {nfoStream};
+            reader.load();
+            const auto &root = *reader.root();
+            result.metadata = resource::parseNFO(root);
+            if (!root.readString(result.metadata.savegameName, "SAVEGAMENAME")) {
+                result.metadata.savegameName = kOldSaveGameName;
+            }
+        } catch (const std::exception &e) {
+            warn("Unable to read the description of saved game '" + directory.string() + "': " + e.what(), LogChannel::Resources);
+        }
+        // A picture that cannot be read counts as none.
+        try {
+            auto screenshot = folderFile(directory, "Screen.tga");
+            if (std::filesystem::is_regular_file(screenshot)) {
+                result.screenshot = readFile(screenshot);
+            }
+        } catch (const std::exception &e) {
+            warn("Unable to read the picture of saved game '" + directory.string() + "': " + e.what(), LogChannel::Resources);
+        }
     }
     return result;
 }
@@ -111,14 +141,14 @@ std::shared_ptr<resource::Gff> decodeGff(ByteBuffer &bytes) {
 }
 
 int controlledNpc(const std::filesystem::path &directory) {
-    for (const auto &entry : std::filesystem::directory_iterator(directory)) {
-        if (!boost::iequals(entry.path().filename().string(), "partytable.res")) continue;
-        FileInputStream stream(entry.path());
-        resource::GffReader reader(stream);
-        reader.load();
-        return reader.root()->getInt("PT_CONTROLLED_NP", -1);
+    const auto partyTable = folderFile(directory, "partytable.res");
+    if (!std::filesystem::is_regular_file(partyTable)) {
+        return -1;
     }
-    return -1;
+    FileInputStream stream(partyTable);
+    resource::GffReader reader(stream);
+    reader.load();
+    return reader.root()->getInt("PT_CONTROLLED_NP", -1);
 }
 
 } // namespace
@@ -212,57 +242,125 @@ std::filesystem::path savedGamesDirectory(const std::filesystem::path &gamePath)
     return chosen;
 }
 
-std::vector<SavedGame> discoverSavedGames(
-    const std::filesystem::path &gamePath,
-    std::optional<uint32_t> onlySlot) {
+std::vector<SavedGame> discoverSavedGames(const std::filesystem::path &gamePath) {
     std::vector<SavedGame> result;
     auto savesPath = savedGamesDirectory(gamePath);
     if (!std::filesystem::is_directory(savesPath)) return result;
 
-    // Numeric identity is authoritative. If external tools left duplicates,
-    // prefer the most recently modified complete slot deterministically.
-    std::map<uint32_t, std::pair<std::filesystem::file_time_type, SavedGame>> bySlot;
+    std::vector<std::pair<std::string, std::filesystem::path>> directories;
+    for (const auto &entry : std::filesystem::directory_iterator(savesPath)) {
+        try {
+            // A folder not named for a slot is no save. Among them are the
+            // hidden ones a save is written in before it takes its place, and
+            // the old save it replaces, which an interrupted save leaves
+            // behind.
+            auto status = entry.symlink_status();
+            const auto name = entry.path().filename().string();
+            if (std::filesystem::is_symlink(status) || !std::filesystem::is_directory(status) || !slotOfFolder(name)) {
+                continue;
+            }
+            directories.emplace_back(boost::to_lower_copy(name), entry.path());
+        } catch (const std::exception &e) {
+            warn("Error indexing saved game '" + entry.path().string() + "': " + e.what(), LogChannel::Game);
+        }
+    }
+    std::sort(directories.begin(), directories.end());
+    for (const auto &[name, directory] : directories) {
+        try {
+            result.push_back(readSlot(*slotOfFolder(name), directory));
+        } catch (const std::exception &e) {
+            warn("Error indexing saved game '" + directory.string() + "': " + e.what(), LogChannel::Game);
+        }
+    }
+    return result;
+}
+
+std::optional<std::filesystem::path> savedGameDirectoryOfSlot(const std::filesystem::path &gamePath, uint32_t slot) {
+    auto savesPath = savedGamesDirectory(gamePath);
+    if (!std::filesystem::is_directory(savesPath)) {
+        return std::nullopt;
+    }
+    std::optional<std::pair<std::filesystem::file_time_type, std::filesystem::path>> found;
     for (const auto &entry : std::filesystem::directory_iterator(savesPath)) {
         try {
             auto status = entry.symlink_status();
-            if (std::filesystem::is_symlink(status) ||
-                !std::filesystem::is_directory(status)) {
+            if (std::filesystem::is_symlink(status) || !std::filesystem::is_directory(status) ||
+                slotOfFolder(entry.path().filename().string()) != slot || !isCompleteSave(entry.path())) {
                 continue;
             }
-            auto slot = parseSlot(entry.path().filename().string());
-            if (!slot || (onlySlot && *slot != *onlySlot)) continue;
-            auto saved = readSlot(*slot, entry.path());
-            auto modified = std::filesystem::last_write_time(entry.path());
-            auto found = bySlot.find(*slot);
-            if (found == bySlot.end() || modified > found->second.first ||
-                (modified == found->second.first &&
-                 entry.path().string() < found->second.second.descriptor.directory.string())) {
-                bySlot[*slot] = {modified, std::move(saved)};
+            const auto modified = std::filesystem::last_write_time(entry.path());
+            if (!found || modified > found->first ||
+                (modified == found->first && entry.path().string() < found->second.string())) {
+                found = std::make_pair(modified, entry.path());
             }
         } catch (const std::exception &e) {
             warn("Error indexing saved game '" + entry.path().string() + "': " + e.what(), LogChannel::Game);
         }
     }
-    for (auto &[slot, saved] : bySlot) {
-        (void)slot;
-        result.push_back(std::move(saved.second));
+    if (!found) {
+        return std::nullopt;
     }
-    std::sort(result.begin(), result.end(), [](const auto &a, const auto &b) {
-        return a.slot < b.slot;
-    });
+    return found->second;
+}
+
+bool savedWithCheat(const resource::NFO &nfo, bool tsl) {
+    return tsl ? (nfo.cheatUsed & 1) != 0 : nfo.cheatUsed != 0;
+}
+
+bool savedModded(const resource::NFO &nfo) {
+    return (nfo.cheatUsed & 2) != 0;
+}
+
+std::set<uint32_t> usedSaveSlots(const std::filesystem::path &gamePath) {
+    std::set<uint32_t> result;
+    std::error_code error;
+    for (const auto &entry : std::filesystem::directory_iterator(savedGamesDirectory(gamePath), error)) {
+        try {
+            auto name = entry.path().filename().string();
+            // The hidden folder of a save being replaced is named for the
+            // save's own, between a dot and ".save-".
+            if (name.front() == '.') {
+                name.erase(0, 1);
+                name = name.substr(0, name.find(".save-"));
+            }
+            if (const auto slot = slotOfFolder(name)) {
+                result.insert(*slot);
+            }
+        } catch (const std::exception &e) {
+            warn("Error reading the number of a saved game: " + std::string(e.what()), LogChannel::Game);
+        }
+    }
     return result;
 }
 
-std::string saveGameNumberLabel(const SavedGame &save) {
-    return "Game " + std::to_string(save.displayNumber);
+std::optional<uint32_t> nextManualSaveSlot(const std::set<uint32_t> &used) {
+    constexpr uint32_t kFirstManualSaveSlot = 2; // 0/1 are quick/autosave identities.
+    const uint32_t next = used.empty() ? kFirstManualSaveSlot : std::max(kFirstManualSaveSlot, *used.rbegin() + 1);
+    if (next < kSaveSlotLimit) {
+        return next;
+    }
+    for (uint32_t slot = kFirstManualSaveSlot; slot < kSaveSlotLimit; ++slot) {
+        if (used.count(slot) == 0) {
+            return slot;
+        }
+    }
+    return std::nullopt;
 }
 
-uint32_t nextManualSaveSlot(const std::vector<SavedGame> &saves) {
-    uint32_t result = 2; // 0/1 are quick/autosave identities.
-    for (const auto &save : saves) {
-        if (save.slot >= result && save.slot < 999999) result = save.slot + 1;
+std::optional<uint64_t> savedGamesFreeSpace(const std::filesystem::path &gamePath) {
+    std::error_code error;
+    auto saves = savedGamesDirectory(gamePath);
+    const auto &measured = std::filesystem::is_directory(saves, error) ? saves : gamePath;
+    const auto space = std::filesystem::space(measured, error);
+    if (error) {
+        return std::nullopt;
     }
-    return result;
+    return space.available;
+}
+
+std::string saveSpaceShortfall(uint64_t requiredBlocks, uint64_t freeBlocks) {
+    const float megabytes = static_cast<float>((requiredBlocks - freeBlocks) * kSaveSpaceBlockSize) * 1e-6f;
+    return str(boost::format("%2.3f") % megabytes);
 }
 
 bool deleteSavedGame(
@@ -278,7 +376,7 @@ bool deleteSavedGame(
     }
     if (ec || slot.archive.parent_path() != slot.directory ||
         target.filename() != slot.directory.filename() ||
-        !parseSlot(target.filename().string())) {
+        !slotOfFolder(target.filename().string())) {
         return false;
     }
     return std::filesystem::remove_all(target, ec) > 0 && !ec;
