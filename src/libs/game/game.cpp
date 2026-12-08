@@ -1578,8 +1578,10 @@ void Game::updateFrame(float frameTime) {
 
     // Requests made by scripts, console handlers or UI code in the previous
     // update execute only after those call stacks have unwound. This precedes
-    // deferred module transition handling, so save+transition in one script
-    // deterministically captures the source module first.
+    // deferred module transition handling, so a save asked for with a
+    // transition captures the source module first; a script's autosave waits
+    // for the destination.
+    updateScriptAutoSave();
     processPendingSave();
 
     // Pazaak's boxes that waited behind a box over them, as the window's
@@ -3451,6 +3453,7 @@ void Game::resetGame() {
     // A new game and a load each start the autosave interval afresh.
     _secondsSinceSave = 0.0;
     _saveNumber = 0;
+    _scriptAutoSavePending = false;
     // No module has set what a save takes.
     _estimatedSaveSize = 0;
     _services.resource.director.onNewGame();

@@ -1273,6 +1273,12 @@ public:
     SaveResult requestAutoSave();
     /** The folder the autosave is written to. */
     std::filesystem::path autoSaveDirectory() const;
+    /**
+     * DoSinglePlayerAutoSave: the autosave is written once play can be
+     * saved; in TSL only while one of the first three party members has more
+     * than 1 hit point. Without room for it, it is dropped.
+     */
+    void requestScriptAutoSave() { _scriptAutoSavePending = true; }
     const std::optional<SaveResult> &lastSaveResult() const {
         return _lastSaveResult;
     }
@@ -2838,6 +2844,7 @@ private:
     uint32_t _saveNumber {0};
 
     std::optional<SaveRequest> _pendingSave;
+    bool _scriptAutoSavePending {false};
     /**
      * The bytes a save is expected to take, set as each module loads: the
      * game in progress's records, or 3,750,000 with none; with records,
@@ -3144,6 +3151,8 @@ private:
      *        fade
      */
     void resumeAfterSave(bool menuUp);
+    /** Asks for the autosave a script asked for, once a save can be made, unless it is dropped. */
+    void updateScriptAutoSave();
     void finalizeSaveRequest(const SaveRequest &request, SaveResult result);
     /**
      * Carry out a save request from \p committed: a save of a module left out
