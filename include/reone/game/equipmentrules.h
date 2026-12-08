@@ -207,7 +207,7 @@ EquipmentCandidateDecision evaluateEquipmentCandidate(
     int requestedSlot,
     const Item *item);
 
-/** The off-hand selection is closed while the main hand holds a large weapon. */
+/** An off hand's selection, in either weapon set, is closed while its main hand holds a large weapon. */
 EquipmentSlotActivationDecision evaluateEquipmentSlotActivation(
     const Creature &creature,
     int requestedSlot);

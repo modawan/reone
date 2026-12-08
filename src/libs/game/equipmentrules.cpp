@@ -510,11 +510,11 @@ EquipmentSlotActivationDecision evaluateEquipmentSlotActivation(
     EquipmentSlotActivationDecision result;
     result.requestedSlot = requestedSlot;
 
-    if (requestedSlot != InventorySlots::leftWeapon) {
+    if (!isOffHandWeaponSlot(requestedSlot)) {
         return result;
     }
 
-    result.pairedSlot = InventorySlots::rightWeapon;
+    result.pairedSlot = getPairedMainHandSlot(requestedSlot);
     auto mainHand = creature.getEquippedItem(result.pairedSlot);
     if (mainHand && mainHand->weaponSize() == CreatureSize::Large) {
         result.available = false;
@@ -629,6 +629,8 @@ std::shared_ptr<Item> takeEquipmentCandidate(
     auto split = game.newItemClone(*item);
     split->setStackSize(1);
     split->keepMarksOf(*item);
+    // One taken out is no longer new, as the last of a stack is not.
+    split->setNewlyAcquired(false);
     return split;
 }
 
