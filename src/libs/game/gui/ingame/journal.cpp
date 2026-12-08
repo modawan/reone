@@ -250,22 +250,18 @@ void JournalMenu::refresh() {
         if (journal.isCompleted(it->plotId) != _showCompleted) {
             continue;
         }
-        std::string name(journal.getQuestName(it->plotId));
-        if (name.empty()) {
-            name = it->plotId;
-        }
-        // TSL resolves the tokens of quest names and entries as it lists them.
-        if (_game.isTSL()) {
-            name = _game.substituteLogTokens(std::move(name));
-        }
-        rows.push_back({&*it, journal.findCategory(it->plotId), std::move(name)});
+        rows.push_back({&*it, journal.findCategory(it->plotId), journal.getQuestName(it->plotId)});
     }
     sortRows(rows, _sort);
 
     for (auto &row : rows) {
         ListBox::Item item;
         item.tag = row.quest->plotId;
-        item.text = std::move(row.name);
+        item.text = row.name.empty() ? row.quest->plotId : std::move(row.name);
+        // TSL resolves the tokens of quest names and entries as it shows them.
+        if (_game.isTSL()) {
+            item.text = _game.substituteLogTokens(std::move(item.text));
+        }
         if (row.quest->unread) {
             useK1NewEntryStyle(item);
         }
