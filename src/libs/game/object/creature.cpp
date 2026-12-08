@@ -1391,6 +1391,7 @@ void Creature::retireAreaRuntime(
     _lastAttackResult = AttackResultType::Invalid;
     _incomingAttacker = SavedObjectReference {};
     _attackerList.clear();
+    _lastForcePowerResult = -1;
     _receivedAttack = {};
     _lastWeaponUsed = script::kObjectInvalid;
     _partyCombatMode = false;

@@ -3162,12 +3162,8 @@ static Variable CreateObject(const std::vector<Variable> &args, const RoutineCon
     auto objectType = static_cast<ObjectType>(nObjectType);
     auto tmplt = boost::to_lower_copy(sTemplate);
 
-    // Execute: a waypoint is created and placed, but the script gets no
-    // handle to it.
+    // Execute
     auto object = ctx.game.module()->area()->createObject(objectType, tmplt, lLocation, bUseAppearAnimation != 0);
-    if (objectType == ObjectType::Waypoint) {
-        return Variable::ofObject(kObjectInvalid);
-    }
     return Variable::ofObject(getObjectIdOrInvalid(object));
 }
 
@@ -6933,29 +6929,19 @@ static Variable GetLastAttackResult(const std::vector<Variable> &args, const Rou
 }
 
 static Variable GetWasForcePowerSuccessful(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // No power ever records an outcome, so every creature answers -1.
+    // Only SetForcePowerUnsuccessful records an outcome.
     auto attacker = args.empty() ? dyn_cast<Creature>(getCaller(ctx)) : getCreatureOrNull(args, 0, ctx);
-    return Variable::ofInt(attacker ? -1 : 0);
+    return Variable::ofInt(attacker ? attacker->lastForcePowerResult() : 0);
 }
 
 static Variable GetFirstAttacker(const std::vector<Variable> &args, const RoutineContext &ctx) {
     auto creature = args.empty() ? dyn_cast<Creature>(getCaller(ctx)) : getCreatureOrNull(args, 0, ctx);
-    if (creature) {
-        creature->getFirstAttacker();
-    }
-    // The walk over the creature's attackers advances, but the answer is
-    // always OBJECT_INVALID.
-    return Variable::ofObject(kObjectInvalid);
+    return Variable::ofObject(creature ? creature->getFirstAttacker() : kObjectInvalid);
 }
 
 static Variable GetNextAttacker(const std::vector<Variable> &args, const RoutineContext &ctx) {
     auto creature = args.empty() ? dyn_cast<Creature>(getCaller(ctx)) : getCreatureOrNull(args, 0, ctx);
-    if (creature) {
-        creature->getNextAttacker();
-    }
-    // The walk over the creature's attackers advances, but the answer is
-    // always OBJECT_INVALID.
-    return Variable::ofObject(kObjectInvalid);
+    return Variable::ofObject(creature ? creature->getNextAttacker() : kObjectInvalid);
 }
 
 static Variable SetFormation(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -6973,8 +6959,15 @@ static Variable SetFormation(const std::vector<Variable> &args, const RoutineCon
 }
 
 static Variable SetForcePowerUnsuccessful(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // The routine records nothing and stops the calling script.
-    throw std::runtime_error("SetForcePowerUnsuccessful stops the script");
+    // Load
+    auto nResult = getInt(args, 0);
+    auto creature = args.size() < 2 ? dyn_cast<Creature>(getCaller(ctx)) : getCreatureOrNull(args, 1, ctx);
+
+    // Execute: GetWasForcePowerSuccessful answers with it from now on.
+    if (creature) {
+        creature->setLastForcePowerResult(nResult);
+    }
+    return Variable::ofNull();
 }
 
 static Variable GetIsDebilitated(const std::vector<Variable> &args, const RoutineContext &ctx) {
