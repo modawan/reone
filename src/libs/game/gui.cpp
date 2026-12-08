@@ -161,10 +161,14 @@ void GameGUI::poseView(ModelSceneNode &light, ModelSceneNode &creature, int good
     light.playAnimation(lightAnimation, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
 }
 
+std::shared_ptr<graphics::Model> GameGUI::creatureViewLight() const {
+    return _services.resource.models.get(kViewLightModel);
+}
+
 void GameGUI::showCreatureView(gui::Control &view, ISceneGraph &sceneGraph, Creature &creature,
                                int goodEvil, const std::string &tag, bool play) const {
     // Without its light model the view is not set up.
-    auto light = _services.resource.models.get(kViewLightModel);
+    auto light = creatureViewLight();
     if (!light) {
         return;
     }

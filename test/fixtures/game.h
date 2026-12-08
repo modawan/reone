@@ -81,6 +81,7 @@ class Module;
 class SaveLoad;
 class Sound;
 class MainMenu;
+class PartySelection;
 class Conversation;
 class DialogGUI;
 class HUD;
@@ -516,6 +517,8 @@ public:
     static bool hasPendingSave(const Game &game);
     static void setRuntimeSessionPlayable(Game &game, bool playable);
     static MainMenu &installMainMenu(Game &game);
+    static PartySelection &loadPartySelection(Game &game);
+    static void giveModulePlayer(Game &game, StaticCamera &camera);
     static void clearSnapshotModule(Game &game);
     static void clearSnapshotArea(Game &game);
     static void clearSnapshotPlayers(Game &game);
