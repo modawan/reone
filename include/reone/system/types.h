@@ -40,6 +40,7 @@ enum class LogSeverity {
 enum class LogChannel {
     Global,
     Resources,
+    ResourcesLookups,
     Graphics,
     Audio,
     GUI,

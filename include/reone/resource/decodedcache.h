@@ -63,8 +63,8 @@ public:
         }
         auto &resource = lookup.resource;
         _reads.push_back(Read {&resources, id, resource ? std::make_optional(resource->source) : std::nullopt});
-        if (Logger::instance.isEnabled(LogChannel::Resources, LogSeverity::Debug)) {
-            debug("Read " + id.string() + ": " + (resource ? describe(resource->source) : std::string("not found")), LogChannel::Resources);
+        if (Logger::instance.isEnabled(LogChannel::ResourcesLookups, LogSeverity::Debug)) {
+            debug("Read " + id.string() + ": " + (resource ? describe(resource->source) : std::string("not found")), LogChannel::ResourcesLookups);
         }
         return lookup;
     }
@@ -81,8 +81,8 @@ public:
     std::optional<ResourceSourceRef> locate(IResources &resources, const ResourceId &id) {
         auto source = resources.locate(id);
         _reads.push_back(Read {&resources, id, source});
-        if (Logger::instance.isEnabled(LogChannel::Resources, LogSeverity::Debug)) {
-            debug("Located " + id.string() + ": " + (source ? describe(*source) : std::string("not found")), LogChannel::Resources);
+        if (Logger::instance.isEnabled(LogChannel::ResourcesLookups, LogSeverity::Debug)) {
+            debug("Located " + id.string() + ": " + (source ? describe(*source) : std::string("not found")), LogChannel::ResourcesLookups);
         }
         return source;
     }
