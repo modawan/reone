@@ -56,7 +56,10 @@ static constexpr float kMinimapMapHeight = 256.0f;
 static constexpr float kFogBlotCells = 4.0f;
 
 /** The orange the map marks a companion in. */
-static const glm::vec3 kCompanionColor {1.0f, 0.5f, 0.0f};
+static const glm::vec3 kCompanionColor {0.98f, 0.45f, 0.0f};
+
+/** The image the map screen shows for an area without a map. */
+static constexpr char kStandInMapResRef[] = "lbl_mapm28aa";
 
 Map::Map(Game &game, ServicesView &services) :
     _game(game),
@@ -75,6 +78,7 @@ void Map::load(const std::string &area) {
 void Map::retireRuntimeSession() {
     _areaTexture.reset();
     _selectedNote.reset();
+    _hoveredNote.reset();
 }
 
 void Map::loadTextures(const std::string &area) {
@@ -102,7 +106,18 @@ const AreaMapState *Map::mapState() const {
 void Map::render(Mode mode, const glm::vec4 &bounds, float scale, float pulsingAlpha) {
     // While the party's map is disabled (TSL), nothing is drawn; the map screen
     // shows static through its own control.
-    if (isDisabled() || !isLoaded()) {
+    if (isDisabled()) {
+        return;
+    }
+    // An area without a map shows the stand-in image on the map screen, with
+    // nothing over it, and no minimap.
+    if (!mapState()) {
+        if (mode == Mode::Default) {
+            renderStandIn(bounds);
+        }
+        return;
+    }
+    if (!isLoaded()) {
         return;
     }
     // The minimap follows the party leader, so without one it shows nothing.
@@ -112,7 +127,7 @@ void Map::render(Mode mode, const glm::vec4 &bounds, float scale, float pulsingA
     const glm::vec4 rect(mapRect(mode, bounds, scale));
     _services.graphics.context.withBlendMode(BlendMode::Normal, [&]() {
         renderScissored(bounds, [&]() {
-            renderArea(rect);
+            renderArea(*_areaTexture, rect);
             renderFog(bounds, rect);
             renderNotes(mode, rect, scale);
             renderParty(mode, rect, scale, pulsingAlpha);
@@ -150,18 +165,31 @@ bool Map::isDisabled() const {
     return _game.isTSL() && _game.party().isMapDisabled();
 }
 
-void Map::renderArea(const glm::vec4 &rect) {
+void Map::renderStandIn(const glm::vec4 &bounds) {
+    if (!_standInLoaded) {
+        _standInTexture = _services.resource.textures.get(kStandInMapResRef, TextureUsage::AreaMap);
+        _standInLoaded = true;
+    }
+    if (!_standInTexture) {
+        return;
+    }
+    _services.graphics.context.withBlendMode(BlendMode::Normal, [&]() {
+        renderScissored(bounds, [&]() { renderArea(*_standInTexture, bounds); });
+    });
+}
+
+void Map::renderArea(graphics::Texture &texture, const glm::vec4 &rect) {
     // The image keeps its own proportions, scaled so its height spans the
     // map. KotOR's images are wider than the map they carry, and the empty
     // strip past the map's right edge falls outside the frame.
-    const float width = rect[3] * _areaTexture->width() / _areaTexture->height();
+    const float width = rect[3] * texture.width() / texture.height();
 
     glm::mat4 transform(1.0f);
     transform = glm::translate(transform, glm::vec3(rect[0], rect[1], 0.0f));
     transform = glm::scale(transform, glm::vec3(width, rect[3], 1.0f));
 
     // The map is drawn in the blending its texture's TXI asks for.
-    drawImageQuad(_services.graphics, *_areaTexture, transform, glm::vec4(1.0f), ShaderProgramId::mvpTexture);
+    drawImageQuad(_services.graphics, texture, transform, glm::vec4(1.0f), ShaderProgramId::mvpTexture);
 }
 
 // The blots are drawn together, in one draw while they fit one, each placed
@@ -250,15 +278,18 @@ void Map::renderNotes(Mode mode, const glm::vec4 &rect, float scale) {
     if (mode != Mode::Default) {
         return;
     }
-    const glm::vec3 selectedColor(_game.isTSL() ? kTSLGUIColorHilight : kGUIColorHilight);
-    const glm::vec3 color(_game.isTSL() ? kTSLGUIColorBase : kGUIColorBase);
+    // The selected note, and a note under the pointer, are lit: KotOR's in
+    // yellow over blue, TSL's in its bonus orange over its text green.
+    const bool tsl = _game.isTSL();
+    const glm::vec3 litColor(tsl ? kTSLColorBonus : kK1ColorYellow);
+    const glm::vec3 color(tsl ? kTSLColorNewText : kK1ColorBlue);
 
     for (const auto &marker : noteMarkers(rect, scale)) {
-        const bool selected = marker.waypoint == _selectedNote;
+        const bool lit = marker.waypoint == _selectedNote || marker.waypoint == _hoveredNote;
         renderMarker(
             marker.bounds,
             *_noteTexture,
-            glm::vec4(selected ? selectedColor : color, 1.0f),
+            glm::vec4(lit ? litColor : color, 1.0f),
             ShaderProgramId::mvpIcon);
     }
 }

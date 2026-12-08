@@ -163,23 +163,30 @@ bool MapMenu::handle(const input::Event &event) {
             break;
         }
     }
-    // A map note answers a click on the marker the map drew for it. The
-    // markers are drawn into the map control rather than being controls of
-    // their own, so the menu tests them against the same rects it drew.
+    // A note under the pointer is lit, and a click on it selects it.
+    if (event.type == input::EventType::MouseMotion) {
+        _game.map().setHoveredNote(noteAt(event.motion.x, event.motion.y));
+    }
     if (event.type == input::EventType::MouseButtonUp &&
         event.button.button == input::MouseButton::Left) {
-        for (const auto &marker :
-             _game.map().noteMarkers(mapBounds(), _gui->scale())) {
-            if (event.button.x >= marker.bounds[0] &&
-                event.button.x <= marker.bounds[0] + marker.bounds[2] &&
-                event.button.y >= marker.bounds[1] &&
-                event.button.y <= marker.bounds[1] + marker.bounds[3]) {
-                selectNote(marker.waypoint);
-                return true;
-            }
+        if (auto note = noteAt(event.button.x, event.button.y)) {
+            selectNote(note);
+            return true;
         }
     }
     return GameGUI::handle(event);
+}
+
+// The markers are drawn into the map control rather than being controls of
+// their own, so the menu tests them against the same rects it drew.
+std::shared_ptr<Waypoint> MapMenu::noteAt(int x, int y) const {
+    for (const auto &marker : _game.map().noteMarkers(mapBounds(), _gui->scale())) {
+        if (x >= marker.bounds[0] && x <= marker.bounds[0] + marker.bounds[2] &&
+            y >= marker.bounds[1] && y <= marker.bounds[1] + marker.bounds[3]) {
+            return marker.waypoint;
+        }
+    }
+    return nullptr;
 }
 
 void MapMenu::refreshControls() {
@@ -195,6 +202,7 @@ void MapMenu::refreshControls() {
         mapImage.fillStyle = _mapFillStyle;
     }
     _notes.clear();
+    _game.map().setHoveredNote(nullptr);
 
     // The map takes every note the area places, shown or not: a note can be
     // turned on, or its place explored, while the map is open.
