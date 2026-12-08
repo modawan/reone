@@ -233,9 +233,9 @@ void Engine::init() {
     _game->init();
 }
 
-// A frame while the game is in the middle of a load. The game's world is not
-// updated and nothing typed or clicked reaches it: what arrives waits in the
-// queue for the frame after the load, as it always has.
+// A frame while the game is in the middle of a load or a save. The game's world
+// is not updated and nothing typed or clicked reaches it: what arrives waits in
+// the queue for the frame after it.
 bool Engine::showLoadFrame() {
     bool quit = false;
     _inLoadFrame = true;

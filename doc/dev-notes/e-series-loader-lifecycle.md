@@ -351,8 +351,8 @@ prepare destination L plan and validate IFO/ARE/GIT/LYT
        records, and discard the destination's delete group (§11.7)
     -> capture supported Party action/delay continuation against source incarnations
     -> if re-entering the same module, reprepare against that snapshot
-    -> write the entry autosave when the destination calls for one (§11.7)
     -> prepare loading-screen presentation
+    -> write the entry autosave when the destination calls for one (§11.7)
     -> COMMIT STARTS
     -> retire source Area runtime and ordinary source runtime objects
     -> retire source saved graph and Module

@@ -36,6 +36,7 @@ enum class SaveEligibilityReason {
     SaveInProgress,
     NotStableExecutionPoint,
     InvalidSlot,
+    NotEnoughSpace,
 };
 
 enum class SaveStatus {
@@ -57,6 +58,8 @@ struct SaveRequest {
     std::string displayName;
     bool captureScreenshot {true};
     uint64_t requestId {0};
+    /** Set for the autosave written on the way into a module, which stores no new state of it. */
+    std::optional<TemplateWorldSave> templateWorld;
     /** The folder of the save written over, which the save replaces; none for the slot's own (Game::saveTarget). */
     std::optional<std::filesystem::path> directory;
 };
