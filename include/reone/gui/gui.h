@@ -771,7 +771,7 @@ private:
     /**
      * A key goes to the control holding the keyboard. A list moves its
      * selection a row on Up and Down, sounding as it moves unless Up selects
-     * its first row from none, and acts on its selected row on Return or
+     * its first row in view from none, and acts on its selected row on Return or
      * keypad Enter as the click that activates the row does, with its sound.
      * A button takes Return or keypad Enter as a click, with the click's
      * sound, and a chart as the choice of its focused icon; a slider steps
