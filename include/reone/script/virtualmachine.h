@@ -67,7 +67,9 @@ private:
     ExecutionState _savedState;
     bool _waiting {false};
     std::stringstream _logStream;
-    bool _logEnabled {false};
+    // Whether the running instruction is traced, decided as it starts so its
+    // operands, results and trace line agree.
+    bool _tracing {false};
 
     /**
      * Runs the program from \p insOff until it ends, halts or stops to wait;
