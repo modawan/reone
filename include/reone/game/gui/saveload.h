@@ -114,7 +114,7 @@ uint64_t requiredSaveSpace(bool optionsWritten);
 class SaveLoad : public GameGUI {
 public:
     /** The save name takes typing while it is asked for. */
-    bool wantsTextInput() const override { return _saveNameVisible; }
+    bool wantsTextInput() const override { return modalPanelOpen(); }
 
     SaveLoad(Game &game, ServicesView &services) :
         GameGUI(game, services) {
@@ -151,8 +151,6 @@ public:
      * Enter acts on the list's selected row.
      */
     bool handle(const input::Event &event) override;
-    void update(float dt) override;
-    void render() override;
 
     friend class TestGameModule;
 
@@ -215,7 +213,6 @@ private:
     TextBuffer _saveNameBuffer;
     gui::TextInput _saveNameInput {
         _saveNameBuffer, gui::TextInputFlags::console};
-    bool _saveNameVisible {false};
     /** The slot of the save the name box writes over; none for a new save. */
     std::optional<uint32_t> _saveNameSlot;
     /** The folder of the save the name box writes over; none for a new save. */

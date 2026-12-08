@@ -375,7 +375,7 @@ void SaveLoad::onGUILoaded() {
 }
 
 bool SaveLoad::handle(const input::Event &event) {
-    if (_saveNameVisible) {
+    if (modalPanelOpen()) {
         if (event.type == input::EventType::KeyDown) {
             // Enter and the keypad's Enter answer the name box as OK does,
             // Escape as Cancel does.
@@ -399,14 +399,11 @@ bool SaveLoad::handle(const input::Event &event) {
              event.key.code == input::KeyCode::Up || event.key.code == input::KeyCode::Down)) {
             return true;
         }
-        if (!saveNameBoxHoldsKeyboard()) {
-            return _saveNameGUI->handle(event);
-        }
-        if (_saveNameInput.handle(event)) {
+        if (saveNameBoxHoldsKeyboard() && _saveNameInput.handle(event)) {
             _saveNameControls.EDITBOX->setTextMessage(std::string(_saveNameBuffer.str()));
             return true;
         }
-        return _saveNameGUI->handle(event);
+        return GameGUI::handle(event);
     }
     // Escape goes back as Back does.
     if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
@@ -426,13 +423,6 @@ bool SaveLoad::handle(const input::Event &event) {
     return GameGUI::handle(event);
 }
 
-void SaveLoad::update(float dt) {
-    GameGUI::update(dt);
-    if (_saveNameVisible) {
-        _saveNameGUI->update(dt);
-    }
-}
-
 void SaveLoad::saveEnded(const SaveResult &result) {
     if (!consumeTerminalResult(result)) {
         return;
@@ -441,13 +431,6 @@ void SaveLoad::saveEnded(const SaveResult &result) {
     // A save cancelled went with the game it was of.
     if (!result.durable && result.status != SaveStatus::Cancelled) {
         _game.showMessagePopup(saveFailureMessage(result));
-    }
-}
-
-void SaveLoad::render() {
-    GameGUI::render();
-    if (_saveNameVisible) {
-        _saveNameGUI->render();
     }
 }
 
@@ -802,13 +785,12 @@ void SaveLoad::showSaveName(std::optional<uint32_t> slot, const std::string &nam
     _saveNameDirectory = std::move(directory);
     _saveNameInput.setText(name);
     _saveNameControls.EDITBOX->setTextMessage(name);
-    _saveNameVisible = true;
     // The box takes the keyboard as the panel comes up, sounding as it is
     // entered.
     _saveNameGUI->clearActiveControl();
     playEnterSound();
     _saveNameGUI->selectActiveControl(*_saveNameControls.EDITBOX);
-    _saveNameGUI->hoverOnOpening(_game.pointerPosition());
+    openModalPanel(_saveNameGUI);
 }
 
 bool SaveLoad::saveNameBoxHoldsKeyboard() const {
@@ -818,8 +800,7 @@ bool SaveLoad::saveNameBoxHoldsKeyboard() const {
 
 // The box leaving takes the hilight from the control under the pointer.
 void SaveLoad::hideSaveName() {
-    _saveNameVisible = false;
-    _saveNameGUI->clearSelection();
+    closeModalPanel();
 }
 
 void SaveLoad::confirmSaveName() {

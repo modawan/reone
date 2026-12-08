@@ -115,44 +115,6 @@ void JournalMenu::onGUILoaded() {
     _gui->setActiveControl(*_controls.LB_ITEMS);
 }
 
-bool JournalMenu::handle(const input::Event &event) {
-    if (!_questItemsOpen) {
-        return GameGUI::handle(event);
-    }
-    // The panel is modal; Escape leaves it the same way as Back, with a
-    // click, and its repeats do nothing.
-    if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
-        if (!event.key.repeat) {
-            onClick(_questItemsControls.BTN_BACK->tag());
-            closeQuestItemsPanel();
-        }
-        return true;
-    }
-    _questItemsGUI->handle(event);
-    return true;
-}
-
-void JournalMenu::update(float dt) {
-    GameGUI::update(dt);
-    if (_questItemsOpen) {
-        _questItemsGUI->update(dt);
-    }
-}
-
-void JournalMenu::render() {
-    GameGUI::render();
-    if (_questItemsOpen) {
-        _questItemsGUI->render();
-    }
-}
-
-void JournalMenu::clearSelection() {
-    if (_questItemsOpen) {
-        closeQuestItemsPanel();
-    }
-    GameGUI::clearSelection();
-}
-
 void JournalMenu::loadQuestItemsPanel() {
     _questItemsGUI = _services.gui.guis.get(guiResRef("questitem"), [this](IGUI &gui) { preload(gui); });
     if (!_questItemsGUI) {
@@ -175,7 +137,7 @@ void JournalMenu::loadQuestItemsPanel() {
     // Back never takes the keyboard from the item list.
     controls.BTN_BACK->setTakesKeyboardOnHover(false);
     controls.BTN_BACK->setOnClick([this]() {
-        closeQuestItemsPanel();
+        closeModalPanel();
     });
 }
 
@@ -205,12 +167,7 @@ void JournalMenu::openQuestItemsPanel() {
     }
     // The item list holds the keyboard until the pointer gives it to another control.
     _questItemsGUI->setActiveControl(list);
-    _questItemsOpen = true;
-}
-
-void JournalMenu::closeQuestItemsPanel() {
-    _questItemsGUI->clearSelection();
-    _questItemsOpen = false;
+    openModalPanel(_questItemsGUI);
 }
 
 void JournalMenu::showQuestItemDescription(int row) {

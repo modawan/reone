@@ -43,7 +43,7 @@ bool TestGameModule::consumeSaveLoadResult(
 }
 
 void TestGameModule::dismissSaveLoad(SaveLoad &saveLoad) {
-    saveLoad._saveNameVisible = false;
+    saveLoad.hideSaveName();
 }
 
 bool TestGameModule::hasSaveLoadPendingRequest(const SaveLoad &saveLoad) {
@@ -51,7 +51,7 @@ bool TestGameModule::hasSaveLoadPendingRequest(const SaveLoad &saveLoad) {
 }
 
 bool TestGameModule::hasSaveLoadTransientState(const SaveLoad &saveLoad) {
-    return saveLoad._saveNameVisible;
+    return saveLoad.modalPanelOpen();
 }
 
 TEST(SaveLoadFailureRecovery,

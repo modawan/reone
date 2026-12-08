@@ -46,7 +46,6 @@ public:
 
     bool handle(const input::Event &event) override;
     void update(float dt) override;
-    void render() override;
     void clearSelection() override;
 
     void refreshControls();
@@ -57,8 +56,6 @@ public:
      * stays as it was.
      */
     void open();
-    /** The script selection panel has its title where the in-game menu's navigation is. */
-    bool coversInGameMenu() const override { return _scriptSelectOpen; }
 
 private:
     static constexpr int kNumControlsGood = 10;
@@ -175,9 +172,6 @@ private:
     std::vector<ScriptRow> _scriptRows;
     /** The creature whose AI style the open panel sets. */
     uint32_t _scriptSubject {0};
-    bool _scriptSelectOpen {false};
-    /** The row whose description the panel shows, or -1 before any. */
-    int _scriptDescribedRow {-1};
 
     /** The creature the 3D view shows, for the leader it stands for. */
     std::shared_ptr<Creature> _shownCreature;
@@ -193,12 +187,13 @@ private:
     bool _levelUpOpened {false};
 
     void onGUILoaded() override;
+    /** A click sounds; a double click on a row of the AI script panel's list has the checkbox's sound. */
+    void onClick(const std::string &control) override;
 
     /** Load the AI script panel, one row per aiscripts row, and wire its buttons. */
     void loadScriptSelectPanel();
     /** Open the AI script panel for the leader, its current style marked and focused. */
     void openScriptSelectPanel();
-    void closeScriptSelectPanel();
     /** The row's style becomes the panel's creature's AI style, and the panel closes. */
     void selectScript(int row);
     void showScriptDescription(int row);

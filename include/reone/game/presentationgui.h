@@ -264,6 +264,8 @@ protected:
     void playEnterSound();
     /** Plays the sound of a click. */
     void playClickSound();
+    /** Plays the sound of a check box. */
+    void playCheckBoxSound();
     /**
      * A party member's vitality bar is green while the member is poisoned,
      * red otherwise: KotOR's by its fill image, TSL's by its fill colour.

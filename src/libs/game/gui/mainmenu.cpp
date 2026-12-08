@@ -441,31 +441,18 @@ bool MainMenu::handle(const input::Event &event) {
         }
         _restingPointer.reset();
     }
-    if (!_page) {
-        // Escape leaves the developer's module list.
-        if (event.type == input::EventType::KeyDown && !event.key.repeat &&
-            event.key.code == input::KeyCode::Escape && _controls.LB_MODULES && _controls.LB_MODULES->isVisible()) {
-            closeModuleSelection();
-            return true;
-        }
-        return GameGUI::handle(event);
-    }
-    // An open page takes every input; Escape, not repeated, closes it with a
-    // click, as Back does.
-    if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
-        if (!event.key.repeat) {
-            playClickSound();
-            closePage();
-        }
+    // Escape leaves the developer's module list.
+    if (event.type == input::EventType::KeyDown && !event.key.repeat && event.key.code == input::KeyCode::Escape &&
+        _controls.LB_MODULES && _controls.LB_MODULES->isVisible()) {
+        closeModuleSelection();
         return true;
     }
-    _page->handle(event);
-    return true;
+    return GameGUI::handle(event);
 }
 
 void MainMenu::onClick(const std::string &control) {
     static constexpr std::array<std::string_view, 4> kSilentMusicButtons {"BTN_PLAY", "BTN_LOOP", "BTN_STOP", "BTN_NEXT"};
-    if (_page && _page == _musicGUI.get() &&
+    if (_musicGUI && isTopModalPanel(*_musicGUI) &&
         std::find(kSilentMusicButtons.begin(), kSilentMusicButtons.end(), control) != kSilentMusicButtons.end()) {
         return;
     }
@@ -497,11 +484,7 @@ void MainMenu::update(float dt) {
             _fadingSong.reset();
         }
     }
-    if (!_page) {
-        return;
-    }
-    _page->update(dt);
-    if (_page != _musicGUI.get()) {
+    if (!_musicGUI || !isTopModalPanel(*_musicGUI)) {
         return;
     }
     _nextHold = std::max(0.0f, _nextHold - dt);
@@ -513,9 +496,6 @@ void MainMenu::update(float dt) {
 
 void MainMenu::render() {
     GameGUI::render();
-    if (_page) {
-        _page->render();
-    }
     _drawn = true;
 }
 
@@ -530,28 +510,14 @@ std::shared_ptr<IGUI> MainMenu::loadPage(const std::string &name) {
 
 // The menu's music fades out as a page opens, as it does for a new game, and
 // starts again when the page closes.
-void MainMenu::openPage(IGUI &page) {
+void MainMenu::openPage(std::shared_ptr<IGUI> page, std::function<void()> leave) {
     _game.fadeOutMenuMusic();
-    _page = &page;
-}
-
-void MainMenu::closePage() {
-    // The page gives up a held press first: the volume slider reports its
-    // value as it is released.
-    _page->clearSelection();
-    if (_page == _musicGUI.get()) {
-        for (auto *song : {&_song, &_fadingSong}) {
-            if (*song) {
-                (*song)->stop();
-                song->reset();
-            }
+    openModalPanel(std::move(page), [this, leave = std::move(leave)]() {
+        if (leave) {
+            leave();
         }
-        _playing = false;
-        // The player's volume was for the player alone.
-        _services.audio.mixer.setVolume(AudioType::Music, _optionsMusicVolume);
-    }
-    _page = nullptr;
-    _game.playMusic(_musicResRef);
+        _game.playMusic(_musicResRef);
+    });
 }
 
 void MainMenu::loadMoviesPage() {
@@ -589,7 +555,7 @@ void MainMenu::loadMoviesPage() {
         }
     });
     controls.BTN_BACK->setOnClick([this]() {
-        closePage();
+        closeModalPanel();
     });
     // The page's rows and Back sound as the menu's buttons do. Back never
     // takes the keyboard from the list.
@@ -642,7 +608,7 @@ void MainMenu::openMovies() {
     for (auto &[order, item] : rows) {
         list.addItem(std::move(item));
     }
-    openPage(*_moviesGUI);
+    openPage(_moviesGUI);
 }
 
 void MainMenu::loadMusicPage() {
@@ -695,7 +661,7 @@ void MainMenu::loadMusicPage() {
         playNextSong();
     });
     controls.BTN_BACK->setOnClick([this]() {
-        closePage();
+        closeModalPanel();
     });
     // The volume applies at once, to the songs played here only: closing the
     // page gives the options' music volume back.
@@ -709,10 +675,9 @@ void MainMenu::loadMusicPage() {
     // The page's buttons sound as the pointer reaches them, and a song as it
     // is chosen; a song played by a double click, and Back, click. Play, Loop,
     // Stop and Next make no click. The buttons never take the keyboard from
-    // the list.
-    for (const auto &button : {controls.BTN_PLAY, controls.BTN_LOOP, controls.BTN_STOP, controls.BTN_NEXT, controls.BTN_BACK}) {
-        button->setTakesKeyboardOnHover(false);
-    }
+    // the list; the volume takes it as the pointer moves on it, the page
+    // opened under it or not.
+    followKeyboard(*_musicGUI, {"BTN_PLAY", "BTN_LOOP", "BTN_STOP", "BTN_NEXT", "BTN_BACK"});
     _musicGUI->setEventListener(*this);
 }
 
@@ -754,7 +719,18 @@ void MainMenu::openMusic() {
     // would choose the first song.
     list.clearSelection();
     list.setTakesKeyboardOnHover(false);
-    openPage(*_musicGUI);
+    // Closing the page stops the player's songs and gives the options' music
+    // volume back, the player's volume being for the player alone.
+    openPage(_musicGUI, [this]() {
+        for (auto *song : {&_song, &_fadingSong}) {
+            if (*song) {
+                (*song)->stop();
+                song->reset();
+            }
+        }
+        _playing = false;
+        _services.audio.mixer.setVolume(AudioType::Music, _optionsMusicVolume);
+    });
 }
 
 // The chosen song's row is framed and written in the bonus colour, and the

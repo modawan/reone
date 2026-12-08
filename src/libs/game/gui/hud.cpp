@@ -847,7 +847,7 @@ void HUD::onClick(const std::string &control) {
     // The pause, solo and stealth toggles and TSL's weapon swap click like
     // checkboxes.
     if (control == "TB_PAUSE" || control == "TB_SOLO" || control == "TB_STEALTH" || control == "BTN_SWAPWEAPONS") {
-        _audioSource = _services.game.guiSounds.play(_services.game.guiSounds.getCheckboxCheck());
+        playCheckBoxSound();
         return;
     }
     // An action slot sounds its own acceptance or rejection, with no click before it.
