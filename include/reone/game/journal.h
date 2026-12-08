@@ -46,6 +46,8 @@ public:
         float xpPercentage {0.0f};
         /** The entry ends its quest. */
         bool end {false};
+        /** The quest's name; empty for a plot the global journal does not name. */
+        std::string name;
     };
 
     struct Quest {
@@ -70,11 +72,13 @@ public:
     void reset();
 
     /**
-     * Add a quest, or advance an existing one to a higher state. A lower or
-     * equal state is only applied when allowOverrideHigher is true.
+     * Add a quest, or advance an existing one to a higher state. A quest not
+     * yet given counts as at state 0, and a negative state is never given. A
+     * lower or equal state is only applied when allowOverrideHigher is true;
+     * the quest is then stamped, announced and gives its experience again.
      *
      * @param state ID of a journal entry within the quest category
-     * @return true if quest state changed
+     * @return true if the quest was given the state
      */
     bool addEntry(const std::string &plotId, int state, bool allowOverrideHigher = false);
 
@@ -120,8 +124,9 @@ public:
     const std::vector<Quest> &quests() const { return _quests; }
 
     /**
-     * Set a listener invoked whenever addEntry changes quest state. Not
-     * invoked by removeEntry or restoreEntry.
+     * Set a listener invoked whenever addEntry gives a quest the global
+     * journal names a state, and whenever removeEntry takes a quest away.
+     * Not invoked by restoreEntry.
      */
     void setOnQuestChanged(std::function<void(const EntryChange &)> fn) { _onQuestChanged = std::move(fn); }
     /**
@@ -165,7 +170,7 @@ private:
     bool _showsCompleted {false};
 
     void ensureLoaded();
-    void notifyQuestChanged(const resource::JRL::Category *category, const resource::JRL::Entry *entry);
+    void notifyQuestChanged(const resource::JRL::Category *category, bool end, float xpPercentage);
     Quest *findQuest(const std::string &plotId);
     std::string resolveLocText(const resource::JRL::LocText &text);
 };
