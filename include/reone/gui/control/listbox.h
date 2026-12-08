@@ -183,7 +183,7 @@ public:
     void setSelectedItemIndex(int index);
     /**
      * Moves the selection a row down or up, as the arrow keys do: with no row
-     * selected either way selects the first row; past either end the
+     * selected either way selects the first row in view; past either end the
      * selection wraps round when the list loops, and stays otherwise. The
      * selected row is scrolled into view. A held key stops at a wrap: its
      * repeats move nothing until it is pressed again.

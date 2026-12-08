@@ -448,7 +448,7 @@ bool GUI::handleKeyDown(const input::KeyEvent &key) {
             if (list.stepSelection(down, key.repeat)) {
                 // A list with its own sound sounds at every move. Another
                 // sounds as its selection moves, but not as Up selects its
-                // first row from none, nor as its rows scroll.
+                // first row in view from none, nor as its rows scroll.
                 const bool rowMoved = list.selectedItemIndex() >= 0 && (down || fromRow);
                 if (list.hasOwnSound() || rowMoved) {
                     onEntered(list.tag());

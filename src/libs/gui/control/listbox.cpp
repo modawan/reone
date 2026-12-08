@@ -754,7 +754,7 @@ bool ListBox::selectAdjacentItem(bool next, bool repeat) {
     if (count == 0) {
         return false;
     }
-    int index = 0;
+    int index = std::clamp(_itemOffset, 0, count - 1);
     if (_selectedItemIndex >= 0) {
         index = _selectedItemIndex + (next ? 1 : -1);
         if (index < 0 || index >= count) {
