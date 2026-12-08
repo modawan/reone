@@ -374,7 +374,11 @@ public:
     bool isOverflowing() const { return _overflowing; }
     const Item &getItemAt(int index) const;
     int getItemOffset() const { return _itemOffset; }
-    void setItemOffset(int offset);
+    /**
+     * Scrolls a list filled again back to \p offset, its offset before, but
+     * no further than keeps the list full.
+     */
+    void restoreItemOffset(int offset);
 
     Control &protoItem() const { return *_protoItem; }
     Control *protoItemOrNull() const { return _protoItem.get(); }

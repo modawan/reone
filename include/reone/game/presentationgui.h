@@ -70,6 +70,13 @@ struct PresentationServices {
 /** K1's combat font is substantially smaller than TSL's at the same GUI scale. */
 constexpr float kK1CombatTextScale = 2.0f;
 
+/** The name and icon of a list row that empties a slot. */
+constexpr int kNoItemStrRef = 363;
+constexpr char kNoItemIconResRef[] = "inone";
+
+/** The label of a button that closes a screen or a box. */
+constexpr int kCloseStrRef = 1582;
+
 class PresentationGUI : public gui::IGUIEventListener, boost::noncopyable {
 public:
     virtual void init();
@@ -153,6 +160,11 @@ protected:
      * three-digit plate.
      */
     std::shared_ptr<graphics::Texture> itemFrameTexture(int stackSize) const;
+    /**
+     * A list row showing an item: its icon on the frame its stack needs, and
+     * the stack's count in the item count colour when it holds more than one.
+     */
+    gui::ListBox::Item itemRow(std::shared_ptr<graphics::Texture> icon, int stackSize) const;
 
     /**
      * Points an item list at the slot silhouettes baked into this GUI's own
@@ -176,6 +188,14 @@ protected:
      */
     void useK1NewEntryStyle(gui::ListBox::Item &entry) const;
     /**
+     * Every row of an item list draws its border and its icon's frame in the
+     * item row colour, and in the item row hilight colour while hilighted;
+     * the text keeps the prototype's colour, and takes an active button's
+     * colour and pulse while hilighted, whatever control the layout makes
+     * the rows.
+     */
+    void useItemRowColors(gui::ListBox &listBox) const;
+    /**
      * An item list's rows are item entries: KotOR's 56 high, TSL's 36, each
      * stack count in its font, in the variant the GUIs show, and in its box
      * at the icon's lower right. Each row draws its item's icon, even where
@@ -189,6 +209,10 @@ protected:
      * lower right, centred whatever its length.
      */
     void useUpgradeListLayout(gui::ListBox &listBox) const;
+    /** An item list's hilighted row pulses its hilight frame, and its icon frame too. */
+    void usePulsingItemFrames(gui::ListBox &listBox) const;
+    /** The colour of an item row's stack count. */
+    glm::vec3 itemCountColor() const;
     /** A list of skill entries: each row is 42 high. */
     void useSkillEntryHeight(gui::ListBox &listBox) const;
 

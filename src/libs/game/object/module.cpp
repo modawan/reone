@@ -1475,12 +1475,12 @@ void Module::deliverDestruction(const std::shared_ptr<Object> &target, bool keep
         spawnBodyBag(*placeable);
     }
     // A held item leaves its holder, announced lost, told.
-    if (auto item = dyn_cast<Item>(target)) {
+    if (auto item = std::dynamic_pointer_cast<Item>(target)) {
         if (auto owner = _game.getObjectById(item->owner())) {
             if (item->isEquipped()) {
-                if (auto *creature = dyn_cast<Creature>(owner.get())) {
-                    creature->takeEquippedItem(item);
-                }
+                // An equipped item comes off as an unequip that is not
+                // instant does, then leaves the wearer's inventory.
+                releaseHeldItem(_game, item);
             } else {
                 owner->removeItemStack(item);
             }

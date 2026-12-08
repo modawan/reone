@@ -1620,6 +1620,7 @@ bool Object::removeItem(const std::shared_ptr<Item> &item, bool &last) {
         last = true;
         _items.erase(maybeItem);
         item->clearOwner();
+        item->setNewlyAcquired(false);
         if (Creature *creature = dyn_cast<Creature>(this)) {
             creature->itemAttributes().removeItem(item);
         }
@@ -1639,6 +1640,7 @@ bool Object::removeItemStack(const std::shared_ptr<Item> &item) {
         creature->itemAttributes().removeItem(item);
     }
     item->clearOwner();
+    item->setNewlyAcquired(false);
 
     return true;
 }

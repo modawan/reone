@@ -17,23 +17,19 @@
 
 #include "reone/game/gui/container.h"
 
-#include "reone/gui/control/imagebutton.h"
-#include "reone/resource/provider/textures.h"
-#include "reone/resource/strings.h"
-#include "reone/system/exception/validation.h"
-
 #include "reone/game/action/giveitem.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/itemdescription.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/item.h"
 #include "reone/game/object/placeable.h"
 #include "reone/game/party.h"
-
-using namespace reone::audio;
+#include "reone/gui/control/imagebutton.h"
+#include "reone/resource/strings.h"
+#include "reone/system/exception/validation.h"
 
 using namespace reone::gui;
-using namespace reone::graphics;
 using namespace reone::resource;
 
 namespace reone {
@@ -61,8 +57,9 @@ void ContainerGUI::onGUILoaded() {
     _giveItemMsg = _game.getInterfaceText(kSwitchToResRef) + " " + _game.getInterfaceText(kGiveItemResRef);
     _getItemsMsg = _game.getInterfaceText(kSwitchToResRef) + " " + _game.getInterfaceText(kGetItemsResRef);
 
-    // OK takes everything when the container held items at opening; while
-    // giving, it gives the selected entry's item and the screen stays open.
+    // OK takes everything when the container held items as they were first
+    // listed; while giving, it gives the selected entry's item and the screen
+    // stays open.
     _controls.BTN_OK->setOnClick([this]() {
         if (_mode == Mode::PlayerToContainer) {
             const int row = _controls.LB_ITEMS->selectedItemIndex();
@@ -71,7 +68,7 @@ void ContainerGUI::onGUILoaded() {
             }
             return;
         }
-        close(_heldItemsWhenOpened);
+        close(_heldItemsWhenListed);
     });
     _controls.BTN_CANCEL->setOnClick([this]() {
         close();
@@ -92,14 +89,13 @@ void ContainerGUI::configureItemsListBox() {
     text.align = Control::TextAlign::LeftCenter;
 
     protoItem.setText(text);
-    // A row and its icon are framed in KotOR's blue or TSL's green, and lit
-    // in KotOR's yellow or TSL's highlight.
-    protoItem.setBorderColor(_game.isTSL() ? kTSLColorNewGreen : kK1ColorBlue);
-    protoItem.setHilightColor(_game.isTSL() ? kTSLColorNewHighlight : kK1ColorYellow);
     useItemEntryLayout(*_controls.LB_ITEMS);
+    useItemRowColors(*_controls.LB_ITEMS);
 
-    // A click on an entry of the list of items to give gives its item.
-    _controls.LB_ITEMS->setOnItemClick([this](const std::string &tag) {
+    // In the list of items to give, a click selects an entry and a double
+    // click gives its item; pointing at an entry does neither.
+    _controls.LB_ITEMS->setSelectionMode(ListBox::SelectionMode::OnClick);
+    _controls.LB_ITEMS->setOnItemDoubleClick([this](const std::string &tag) {
         queueGiveOfEntry(tag);
     });
     // The list sounds at each step of the arrow keys, its scroll as much as
@@ -113,54 +109,40 @@ static bool listsItem(const Item &item, bool giving) {
     return !giving || (!item.isCredits() && !item.plotFlag());
 }
 
-std::vector<ContainerGUI::ListedEntry> ContainerGUI::listedEntries(const Object &source, bool giving) {
-    std::vector<ListedEntry> result;
-    for (const auto &item : source.items()) {
-        if (!listsItem(*item, giving)) {
-            continue;
-        }
-        result.emplace_back(item->id(), item->stackSize());
-    }
-    return result;
+std::function<bool(const Item &)> ContainerGUI::listedItems(bool giving) {
+    return [giving](const Item &item) { return listsItem(item, giving); };
 }
 
 void ContainerGUI::populateItems(Object &source, bool giving) {
     _controls.LB_ITEMS->clearItems();
-    _listed = listedEntries(source, giving);
+    _listed = HeldItems(source, listedItems(giving));
     for (auto &item : source.items()) {
         if (!listsItem(*item, giving)) {
             continue;
         }
 
         // An entry names the stack it shows.
-        ListBox::Item lbItem;
+        auto lbItem = itemRow(item->icon(), item->stackSize());
         lbItem.tag = std::to_string(item->id());
-        lbItem.text = item->localizedName();
-        // TSL shows item names with their actions hidden.
-        if (_game.isTSL()) {
-            lbItem.text = _game.substituteLogTokens(std::move(lbItem.text));
-        }
-        lbItem.iconTexture = item->icon();
-        lbItem.iconFrame = itemFrameTexture(item->stackSize());
-        if (item->stackSize() > 1) {
-            lbItem.iconText = std::to_string(item->stackSize());
-        }
-        // The count is KotOR's blue or TSL's text colour.
-        lbItem.iconTextColor = _game.isTSL() ? kTSLColorNewText : kK1ColorBlue;
-
+        lbItem.text = listedItemName(*item, _game);
         _controls.LB_ITEMS->addItem(std::move(lbItem));
     }
     // The list takes the keyboard afresh at each listing.
     _gui->clearActiveControl();
     _gui->setActiveControl(*_controls.LB_ITEMS);
+    // The container's caption follows what it holds as it is listed, and OK
+    // says what it does.
+    if (!giving) {
+        showTakeTexts(source);
+    }
 }
 
 void ContainerGUI::open(std::shared_ptr<Object> container) {
-    _heldItemsWhenOpened = !container->items().empty();
+    _heldItemsWhenListed = false;
     _container = container;
     showMode(Mode::ContainerToPlayer);
     _controls.LB_ITEMS->clearItems();
-    _listed.clear();
+    _listed = {};
     _itemsListed = false;
 }
 
@@ -186,8 +168,11 @@ void ContainerGUI::update(float dt) {
         return;
     }
     _itemsListed = true;
-    // A container that its open script destroyed lists nothing.
+    // A container that its open script destroyed lists nothing. What it
+    // holds once the script has run, and so shows, settles whether OK takes
+    // everything.
     if (auto container = _container.resolve()) {
+        _heldItemsWhenListed = !container->items().empty();
         populateItems(*container, /*giving=*/false);
     }
 }
@@ -204,13 +189,13 @@ void ContainerGUI::refreshItems() {
     } else {
         source = _container.resolve();
     }
-    if (!source || listedEntries(*source, giving) == _listed) {
+    if (!source || _listed.matches(*source, listedItems(giving))) {
         return;
     }
     const int offset = _controls.LB_ITEMS->getItemOffset();
     const int row = _controls.LB_ITEMS->selectedItemIndex();
     populateItems(*source, giving);
-    _controls.LB_ITEMS->setItemOffset(offset);
+    _controls.LB_ITEMS->restoreItemOffset(offset);
     const int count = _controls.LB_ITEMS->getItemCount();
     if (count > 0 && row >= 0) {
         _controls.LB_ITEMS->setSelectedItemIndex(std::min(row, count - 1));
@@ -225,11 +210,11 @@ Object &ContainerGUI::container() const {
     return *container;
 }
 
-// Every way out of the container closes its inventory. The game is back on
-// screen first, so a datapad the take-all shows stays up over it.
+// Every way out of the container closes its inventory. The container screen
+// closes first, so a datapad the take-all shows stays up over what is back.
 void ContainerGUI::close(bool takeAll) {
     auto placeable = std::dynamic_pointer_cast<Placeable>(_container.resolve());
-    _game.openInGame();
+    _game.closeContainerScreen();
     if (placeable) {
         placeable->closeInventory(*_game.party().getLeader(), takeAll);
     }
@@ -241,8 +226,8 @@ void ContainerGUI::closeTakingAll() {
 
 // Taking, the list only scrolls the container's items, a row at a time: no
 // entry is selected, and the pointer neither selects nor clicks one.
-// Giving, the pointer selects the list's entries and a click gives one; a
-// lit entry's frame and its icon's frame pulse.
+// Giving, a click selects an entry, and a double click, OK or Return gives
+// the selected one; a lit entry's frame and its icon's frame pulse.
 void ContainerGUI::showMode(Mode mode) {
     _mode = mode;
     const bool giving = mode == Mode::PlayerToContainer;
@@ -250,21 +235,39 @@ void ContainerGUI::showMode(Mode mode) {
     _controls.LB_ITEMS->protoItem().setHilightPulsing(giving, false);
     _controls.LB_ITEMS->setIconFrameHilightPulsing(giving);
     _controls.BTN_GIVEITEMS->setTextMessage(giving ? _getItemsMsg : _giveItemMsg);
-    const std::string okText = _services.resource.strings.getText(giving ? kGiveItemResRef : kGetItemsResRef);
-    _controls.BTN_OK->setTextMessage(okText);
-    // The label beside OK is only in layouts that carry it.
-    if (_controls.LBL_OK) {
-        _controls.LBL_OK->setTextMessage(okText);
+    if (giving) {
+        showOkText(kGiveItemResRef);
+        showCaption(kGiveCaptionResRef);
+    } else {
+        showTakeTexts(container());
     }
-    const int caption = giving ? kGiveCaptionResRef : takeCaption(container());
-    _controls.LBL_MESSAGE->setTextMessage(_services.resource.strings.getText(caption));
 }
 
-// The caption tells whether the container held items when it opened; TSL
-// tells of an empty body bag, or an empty container that is searched, that
-// nothing was found.
+// Taking, OK reads Get Items when it takes everything and Close when it takes
+// nothing, as when the container held nothing as its items were first listed,
+// even once the party has given it items.
+void ContainerGUI::showTakeTexts(const Object &container) {
+    showOkText(_heldItemsWhenListed ? kGetItemsResRef : kCloseStrRef);
+    showCaption(takeCaption(container));
+}
+
+void ContainerGUI::showOkText(int strRef) {
+    const std::string text = _services.resource.strings.getText(strRef);
+    _controls.BTN_OK->setTextMessage(text);
+    // The label beside OK is only in layouts that carry it.
+    if (_controls.LBL_OK) {
+        _controls.LBL_OK->setTextMessage(text);
+    }
+}
+
+void ContainerGUI::showCaption(int strRef) {
+    _controls.LBL_MESSAGE->setTextMessage(_services.resource.strings.getText(strRef));
+}
+
+// The caption tells whether the container holds items; TSL tells of an empty
+// body bag, or an empty container that is searched, that nothing was found.
 int ContainerGUI::takeCaption(const Object &container) const {
-    if (_heldItemsWhenOpened) {
+    if (!container.items().empty()) {
         return kInventoryResRef;
     }
     const auto *placeable = dyn_cast<const Placeable>(&container);

@@ -817,6 +817,16 @@ bool Item::isEquippable(int slot) const {
     return (_equipableSlots >> slot) & 1;
 }
 
+bool Item::isWornOnBody() const {
+    for (int slot : {InventorySlots::head, InventorySlots::body, InventorySlots::hands, InventorySlots::leftArm,
+                     InventorySlots::rightArm, InventorySlots::implant, InventorySlots::belt}) {
+        if (isEquippable(slot)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Item::isStackCompatibleWith(const Item &other) const {
     return _maxStackSize > 1 && isIdenticalTo(other);
 }

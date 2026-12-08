@@ -1293,6 +1293,15 @@ private:
 
 } // namespace
 
+std::string markEquipped(const std::string &name, const std::string &mark) {
+    return name + " (" + mark + ")";
+}
+
+std::string listedItemName(const Item &item, const Game &game) {
+    auto name = item.localizedName();
+    return game.isTSL() ? game.substituteLogTokens(std::move(name)) : name;
+}
+
 std::string buildItemDescription(const Item &item, const Game &game, ServicesView &services) {
     return ItemDescriptionBuilder(item, game, services).build();
 }

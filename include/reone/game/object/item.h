@@ -255,6 +255,8 @@ public:
 
     bool isEquippable() const;
     bool isEquippable(int slot) const;
+    /** Whether the item is worn on the head, body, hands or arms, as an implant or as a belt. */
+    bool isWornOnBody() const;
     /** Whether another item of a stack joins this one: a stackable item identical to it. */
     bool isStackCompatibleWith(const Item &other) const;
     /**

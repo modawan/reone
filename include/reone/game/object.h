@@ -312,8 +312,10 @@ public:
      * The object acquires an item: a creature counts credits, chemicals,
      * components and pazaak cards instead of keeping them (the item is
      * destroyed), and a stackable item joins matching stacks as far as they
-     * hold it. Returns the stack now holding the item, or null when it was
-     * counted.
+     * hold it. An inventory that keeps itself in order places the item by
+     * base item and name. An acquisition marks the item new: in KotOR the
+     * stack that holds it, in TSL only an item kept as an entry of its own.
+     * Returns the stack now holding the item, or null when it was counted.
      */
     std::shared_ptr<Item> addItem(const std::string &resRef, int stackSize = 1, std::optional<bool> dropable = true);
     /**
@@ -323,6 +325,7 @@ public:
     std::shared_ptr<Item> addItem(const std::shared_ptr<Item> &item, ItemStacking stacking = ItemStacking::Join);
     /** One item of a stack leaves the object; the last one takes the stack, which is no longer new. */
     bool removeItem(const std::shared_ptr<Item> &item, bool &last);
+    /** A whole stack leaves the object and is no longer new. */
     bool removeItemStack(const std::shared_ptr<Item> &item);
     /**
      * Every item moves to other, the last first.

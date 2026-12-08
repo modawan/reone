@@ -23,6 +23,7 @@
 #include "reone/gui/control/label.h"
 #include "reone/gui/control/listbox.h"
 
+#include "../helditems.h"
 #include "../object.h"
 #include "../runtimeref.h"
 
@@ -38,8 +39,8 @@ public:
     }
 
     /**
-     * Shows a container's inventory, recording whether it holds items now:
-     * that sets the caption, and whether OK takes everything.
+     * Shows a container's inventory. Whether OK takes everything is settled
+     * as its items are first listed.
      */
     void open(std::shared_ptr<Object> container);
     /**
@@ -49,7 +50,6 @@ public:
     bool handle(const input::Event &event) override;
     void update(float dt) override;
 
-    Object &container() const;
     bool displays(const Object &object) const { return _container.resolve().get() == &object; }
     /** The screen is closed from outside: the controlled creature takes everything left. */
     void closeTakingAll();
@@ -71,9 +71,6 @@ private:
         PlayerToContainer,
     };
 
-    /** A list entry: the id of the stack it shows and the stack's size. */
-    using ListedEntry = std::pair<uint32_t, int>;
-
     Mode _mode {Mode::ContainerToPlayer};
     RuntimeObjectRef<Object> _container;
     /**
@@ -81,15 +78,21 @@ private:
      * the screen opened has finished, its open and used scripts included.
      */
     bool _itemsListed {false};
-    /** Whether the container held items when the screen opened: OK then takes everything it holds. */
-    bool _heldItemsWhenOpened {false};
-    /** The entries the list shows, to tell when what it lists has changed. */
-    std::vector<ListedEntry> _listed;
+    /**
+     * Whether the container held items as they were first listed, its open
+     * script having run: OK then takes everything it holds.
+     */
+    bool _heldItemsWhenListed {false};
+    /** The stacks the list shows, to tell when what it lists has changed. */
+    HeldItems _listed;
 
     std::string _giveItemMsg;
     std::string _getItemsMsg;
 
     void onGUILoaded() override;
+
+    /** The container shown; throws once it is no longer a live object. */
+    Object &container() const;
 
     void bindControls() {
         _controls.BTN_CANCEL = findControl<gui::Button>("BTN_CANCEL");
@@ -101,14 +104,20 @@ private:
     }
 
     void configureItemsListBox();
-    /** The entries \p source gives the list; the list of items to give leaves out credits and plot items. */
-    static std::vector<ListedEntry> listedEntries(const Object &source, bool giving);
+    /** Which of its source's items the list shows: the list of items to give leaves out credits and plot items. */
+    static std::function<bool(const Item &)> listedItems(bool giving);
     /** Lists every item \p source holds; the list of items to give leaves out credits and plot items. */
     void populateItems(Object &source, bool giving);
     /** Sets the caption, the texts of OK and of the switch button, and whether the list's entries can be picked, for \p mode. */
     void showMode(Mode mode);
-    /** The caption over the container's items, for what it held when the screen opened. */
+    /** The caption over the container's items, for what it holds. */
     int takeCaption(const Object &container) const;
+    /** Shows the string \p strRef as the caption over the list. */
+    void showCaption(int strRef);
+    /** Shows the string \p strRef on OK, and on the label beside it where the layout has one. */
+    void showOkText(int strRef);
+    /** Taking from \p container: its caption, and OK's text for whether OK takes everything. */
+    void showTakeTexts(const Object &container);
     void switchMode();
     /** The leader gives the container the item of the list entry \p entry. */
     void queueGiveOfEntry(const std::string &entry);

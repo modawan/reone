@@ -9967,6 +9967,10 @@ void Game::openContainer(const std::shared_ptr<Object> &container) {
     changeScreen(Screen::Container);
 }
 
+void Game::closeContainerScreen() {
+    openInGame();
+}
+
 // A container closed from outside its screen leaves everything in it to the
 // controlled creature.
 void Game::closeContainer(const Object &container) {
@@ -12294,11 +12298,9 @@ void Game::closeMessagePopup() {
     }
 }
 
-static constexpr int kExamineCloseStrRef = 1582;
-
 void Game::showExamineBox(const std::string &message) {
     if (showMessagePopup(message)) {
-        _confirmPopup->setConfirmText(_services.resource.strings.getText(kExamineCloseStrRef));
+        _confirmPopup->setConfirmText(_services.resource.strings.getText(kCloseStrRef));
     }
 }
 

@@ -945,11 +945,12 @@ void ListBox::setIconSquares(bool squares) {
     }
 }
 
-void ListBox::setItemOffset(int offset) {
-    if (_items.size()) {
-        _anchoredItemIndex = -1;
-        _itemOffset = std::min(offset, static_cast<int>(_items.size() - 1));
-    }
+void ListBox::restoreItemOffset(int offset) {
+    _anchoredItemIndex = -1;
+    _itemOffset = 0;
+    updateItemSlots();
+    _itemOffset = std::clamp(offset, 0, getScrollPositions() - 1);
+    updateItemSlots();
 }
 
 void ListBox::scrollToItem(int index) {

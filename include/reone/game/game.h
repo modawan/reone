@@ -830,6 +830,8 @@ public:
     void closeStore();
     /** KotOR's examine box: a message box dismissed with Close. */
     void showExamineBox(const std::string &message);
+    /** Leaves the container screen for the world. */
+    void closeContainerScreen();
     /** Opens party selection over what is shown. */
     void openPartySelection(const PartySelectionContext &ctx);
     /** Closes party selection: what it was opened over comes back. */
