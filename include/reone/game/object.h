@@ -104,6 +104,8 @@ public:
     static constexpr char kFallbackConversationScript[] = "k_hen_dialogue01";
     /** Sight and reach lines run between points this far above the objects' positions. */
     static constexpr float kEyeHeight = 1.5f;
+    /** The most local numbers an object keeps, each a byte of its save record. */
+    static constexpr int kMaxLocalNumbers = 32;
 
     enum class RuntimeState {
         Constructing,

@@ -150,14 +150,15 @@ void putUnknown(Gff &record, const std::vector<Gff::Field> &fields) {
 
 std::shared_ptr<Gff> writeLocals(const Object &object) {
     std::array<uint32_t, 5> bits {};
-    std::array<uint8_t, 32> bytes {};
+    std::array<uint8_t, Object::kMaxLocalNumbers> bytes {};
     for (const auto &[index, value] : object.localBooleans()) {
         if (value && index >= 0 && index < 160) {
             bits[static_cast<size_t>(index / 32)] |= 1u << (index % 32);
         }
     }
     for (const auto &[index, value] : object.localNumbers()) {
-        if (index >= 0 && index < 32) {
+        if (index >= 0 && index < Object::kMaxLocalNumbers) {
+            // A local number is a signed byte.
             bytes[static_cast<size_t>(index)] = static_cast<uint8_t>(value);
         }
     }

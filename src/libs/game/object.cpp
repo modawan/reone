@@ -521,7 +521,7 @@ void Object::deserializeRuntimeState(
         }
 
         const auto bytes = variables->getList("ByteArray");
-        for (size_t index = 0; index < std::min<size_t>(bytes.size(), 32); ++index) {
+        for (size_t index = 0; index < std::min<size_t>(bytes.size(), kMaxLocalNumbers); ++index) {
             uint8_t value = 0;
             if (bytes[index]->readByte(value, "Variable") && value != 0) {
                 _localNumbers[static_cast<int>(index)] = static_cast<int8_t>(value);
