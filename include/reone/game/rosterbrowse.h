@@ -37,11 +37,12 @@ struct MenuPortraitButtons {
 };
 
 /**
- * KotOR's roster browse. In the modules that turn it on, the equipment and
- * inventory screens show the roster's companions, and the player character,
- * without passing control on. Each screen keeps its own
- * browse: the roster place it shows, and the roster places its two portrait
- * buttons show; the arrows beside the buttons page through the others.
+ * KotOR's roster browse. In the modules that turn it on, the equipment,
+ * inventory and abilities screens show the roster's companions,
+ * and the player character, without passing control on. Each screen keeps
+ * its own browse: the roster place it shows, and the roster places its two
+ * portrait buttons show; the arrows beside the buttons page through the
+ * others.
  */
 class RosterBrowse {
 public:
@@ -141,15 +142,18 @@ public:
     /**
      * The change-character key: the screen shows the next companion after the
      * shown place that can be shown, or the player character after the last.
+     * @return whether the screen shows another roster place than before
      */
-    void showNext(const Showable &showable) {
+    bool showNext(const Showable &showable) {
+        const int before = _shown;
         for (int npc = _shown + 1; npc <= kLastCompanion; ++npc) {
             if (showable(npc)) {
                 _shown = npc;
-                return;
+                return true;
             }
         }
         _shown = kPlayer;
+        return _shown != before;
     }
 
 private:

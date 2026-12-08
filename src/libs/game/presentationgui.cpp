@@ -658,12 +658,12 @@ bool PresentationGUI::changeCharacterOnKey(const MenuCharacterChange &change) {
     return change.showNext();
 }
 
-bool PresentationGUI::changeCharacterOnButton(int count, const MenuCharacterChange &change) {
+bool PresentationGUI::changeCharacterOnButton(int button, const MenuCharacterChange &change) {
     if (change.browsing()) {
-        change.showButton(count);
+        change.showButton(button);
         return true;
     }
-    return changeCharacterByPortrait(count, change.takeMember);
+    return changeCharacterByPortrait(button, change.takeMember);
 }
 
 bool PresentationGUI::changeCharacterOnArrow(bool right, const MenuCharacterChange &change) {

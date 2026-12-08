@@ -235,8 +235,10 @@ void InGameMenu::openCharacter() {
 
 void InGameMenu::openAbilities() {
     leaveTab(InGameMenuTab::Abilities);
-    _abilities->refreshControls();
+    // The view is shown once the tab is, as it selects its first entries
+    // and asks for its tutorial.
     _host->changeTab(InGameMenuTab::Abilities);
+    _abilities->open();
 }
 
 void InGameMenu::openPartySelection() {

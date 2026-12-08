@@ -24,11 +24,10 @@
 #include "reone/game/d20/skills.h"
 #include "reone/game/d20/spell.h"
 #include "reone/game/d20/spells.h"
-#include "reone/game/gui/chargen/iconselection.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/gui/chargen/iconselection.h"
 #include "reone/game/object/creature.h"
-#include "reone/game/party.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/iconchain.h"
 #include "reone/gui/control/imagebutton.h"
@@ -37,8 +36,6 @@
 #include "reone/resource/di/services.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/strings.h"
-
-using namespace reone::audio;
 
 using namespace reone::graphics;
 using namespace reone::gui;
@@ -110,10 +107,10 @@ void AbilitiesMenu::onGUILoaded() {
     callbacks.onItemFocus = [this](const std::string &item) {
         if (_view == View::Feats) {
             _featFocus = item;
-            showFeat(static_cast<FeatType>(stoi(item)));
+            showFeat(static_cast<FeatType>(std::stoi(item)));
         } else if (_view == View::Powers) {
             _powerFocus = item;
-            showPower(static_cast<SpellType>(stoi(item)));
+            showPower(static_cast<SpellType>(std::stoi(item)));
         }
     };
     auto &scrollBar = *_controls.LB_ABILITY->scrollBarOrNull();
@@ -131,6 +128,10 @@ void AbilitiesMenu::onGUILoaded() {
         protoItem.setIconInset(kTSLSkillIconInset);
     }
 
+    // The view's list or chart holds the keyboard; the buttons never take it.
+    followKeyboard(*_gui, {"BTN_SKILLS", "BTN_POWERS", "BTN_FEATS", "BTN_EXIT", "BTN_CHANGE1", "BTN_CHANGE2",
+                           "BTN_CHARLEFT", "BTN_CHARRIGHT"});
+
     _controls.BTN_SKILLS->setOnClick([this]() {
         setView(View::Skills);
     });
@@ -140,31 +141,21 @@ void AbilitiesMenu::onGUILoaded() {
     _controls.BTN_FEATS->setOnClick([this]() {
         setView(View::Feats);
     });
+    // KotOR's portrait buttons change the character, or browse the roster.
+    if (!_game.isTSL()) {
+        bindMenuPortraits(
+            _rosterBrowse, *_controls.BTN_CHANGE1, *_controls.BTN_CHANGE2, optionalControl(_controls.BTN_CHARLEFT),
+            optionalControl(_controls.BTN_CHARRIGHT),
+            [this](int button) {
+                if (changeMenuCharacterByButton(_rosterBrowse, button)) {
+                    refreshControls();
+                }
+            },
+            [this]() { refreshControls(); });
+    }
     _controls.BTN_EXIT->setOnClick([this]() {
         _game.openInGame();
     });
-    if (!_game.isTSL()) {
-        // A portrait hands control to its party member.
-        _controls.BTN_CHANGE1->setOnClick([this]() { changeCharacter(1); });
-        _controls.BTN_CHANGE2->setOnClick([this]() { changeCharacter(2); });
-        // The arrows step through the party: left to the member before the
-        // leader, right to the next.
-        if (auto left = findControl<Button>("BTN_CHARLEFT")) {
-            left->setOnClick([this]() {
-                if (stepMenuCharacter(-1)) {
-                    refreshControls();
-                }
-            });
-        }
-        if (auto right = findControl<Button>("BTN_CHARRIGHT")) {
-            right->setOnClick([this]() {
-                if (stepMenuCharacter(1)) {
-                    refreshControls();
-                }
-            });
-        }
-    }
-
     loadSkills();
     // The view last chosen, in this session or an earlier one.
     _view = _game.abilitiesView();
@@ -196,16 +187,35 @@ void AbilitiesMenu::loadSkills() {
     }
 }
 
-// KotOR shows the leader's portrait above the readout. Each view starts
+void AbilitiesMenu::open() {
+    _rosterBrowse.reset();
+    refreshControls();
+}
+
+bool AbilitiesMenu::handle(const input::Event &event) {
+    if (isPartyKey(event)) {
+        // With no one to change to, the view keeps its place.
+        if (changeMenuCharacterOnKey(_rosterBrowse)) {
+            refreshControls();
+        }
+        return true;
+    }
+    return GameGUI::handle(event);
+}
+
+// KotOR shows the character's portrait above the readout. Each view starts
 // again from its first entry.
 void AbilitiesMenu::refreshControls() {
     _controls.LB_ABILITY->clearSelection();
     _skillRow = -1;
     _featFocus.clear();
     _powerFocus.clear();
+    // The character is read first: a browse that gave way to the leader
+    // fills the portrait buttons afresh.
+    auto character = menuCharacter(_rosterBrowse);
     refreshPortraits();
     if (!_game.isTSL()) {
-        _controls.LBL_PORTRAIT->setBorderFill(_game.party().getLeader()->portraitResRefForGoodEvil());
+        _controls.LBL_PORTRAIT->setBorderFill(character->portraitResRefForGoodEvil());
     }
     setView(_view);
 }
@@ -214,8 +224,8 @@ void AbilitiesMenu::refreshControls() {
 // its place. The chosen view's button is lit, and the feats view has no value
 // readout.
 void AbilitiesMenu::setView(View view) {
-    auto leader = _game.party().getLeader();
-    const bool jedi = leader->attributes().getJediLevel() > 0;
+    auto character = menuCharacter(_rosterBrowse);
+    const bool jedi = character->attributes().getJediLevel() > 0;
     _controls.BTN_POWERS->setVisible(jedi);
     if (view == View::Powers && !jedi) {
         view = View::Skills;
@@ -261,11 +271,11 @@ void AbilitiesMenu::setView(View view) {
         showSkillsView();
         break;
     case View::Powers:
-        showPowersView(*leader);
+        showPowersView(*character);
         _gui->setActiveControl(*_chain);
         break;
     case View::Feats:
-        showFeatsView(*leader);
+        showFeatsView(*character);
         _gui->setActiveControl(*_chain);
         break;
     }
@@ -289,7 +299,7 @@ void AbilitiesMenu::showSkillsView() {
     }
     const int row = _controls.LB_ABILITY->selectedItemIndex();
     if (row >= 0) {
-        showSkill(static_cast<SkillType>(stoi(_controls.LB_ABILITY->getItemAt(row).tag)));
+        showSkill(static_cast<SkillType>(std::stoi(_controls.LB_ABILITY->getItemAt(row).tag)));
     }
 }
 
@@ -300,9 +310,9 @@ void AbilitiesMenu::showSkill(SkillType skill) {
     if (maybeSkillInfo == _skills.end()) {
         return;
     }
-    auto leader = _game.party().getLeader();
-    const int rank = leader->getUnopposedSkillRank(skill, true);
-    const int total = leader->getUnopposedSkillRank(skill);
+    auto character = menuCharacter(_rosterBrowse);
+    const int rank = character->getUnopposedSkillRank(skill, true);
+    const int total = character->getUnopposedSkillRank(skill);
     const int bonus = total - rank;
     _controls.LBL_RANKVAL->setTextMessage(std::to_string(rank));
     showChange(bonus > 0 ? "+" + std::to_string(bonus) : std::to_string(bonus), bonus);
@@ -373,15 +383,15 @@ void AbilitiesMenu::showFeat(FeatType type) {
 // yet to learn is shown as an unknown power, its costs hidden.
 void AbilitiesMenu::showPower(SpellType type) {
     auto spell = _services.game.spells.get(type);
-    auto leader = _game.party().getLeader();
+    auto character = menuCharacter(_rosterBrowse);
     const int base = spell->forcePointCost;
-    const int cost = leader->shownSpellForcePointCost(*spell);
+    const int cost = character->shownSpellForcePointCost(*spell);
     const int adjustment = cost - base;
 
     auto &strings = _services.resource.strings;
     std::string label(strings.getText(kStrRefAdjustment));
     if (!_game.isTSL() && adjustment != 0) {
-        const int band = leader->goodEvil() / 10;
+        const int band = character->goodEvil() / 10;
         if (band >= 6) {
             label = strings.getText(kStrRefLightSide) + " " + label;
         } else if (band != 5) {
@@ -392,7 +402,7 @@ void AbilitiesMenu::showPower(SpellType type) {
     _controls.LBL_RANKVAL->setTextMessage(std::to_string(base));
     showChange(adjustment > 0 ? "+" + std::to_string(adjustment) : std::to_string(adjustment), -adjustment);
     _controls.LBL_TOTALVAL->setTextMessage(std::to_string(cost));
-    if (_game.isTSL() && ISpells::isSecretPower(type) && !leader->attributes().hasSpell(type)) {
+    if (_game.isTSL() && ISpells::isSecretPower(type) && !character->attributes().hasSpell(type)) {
         _controls.LBL_RANKVAL->setTextMessage(kHiddenValue);
         showChange(kHiddenValue, 0);
         _controls.LBL_TOTALVAL->setTextMessage(kHiddenValue);
@@ -435,40 +445,15 @@ void AbilitiesMenu::onEntered(const std::string &control) {
     }
     const int row = _controls.LB_ABILITY->selectedItemIndex();
     if (row >= 0) {
-        showSkill(static_cast<SkillType>(stoi(_controls.LB_ABILITY->getItemAt(row).tag)));
-    }
-}
-
-bool AbilitiesMenu::handle(const input::Event &event) {
-    if (isPartyKey(event)) {
-        if (changeMenuCharacterOnPartyKey()) {
-            refreshControls();
-        }
-        return true;
-    }
-    return GameGUI::handle(event);
-}
-
-void AbilitiesMenu::changeCharacter(int member) {
-    if (changeMenuCharacterByPortrait(member)) {
-        refreshControls();
+        showSkill(static_cast<SkillType>(std::stoi(_controls.LB_ABILITY->getItemAt(row).tag)));
     }
 }
 
 void AbilitiesMenu::refreshPortraits() {
-    if (_game.isTSL())
-        return;
-
-    Party &party = _game.party();
-    std::shared_ptr<Creature> partyLeader(party.getLeader());
-    std::shared_ptr<Creature> partyMember1(party.getMember(1));
-    std::shared_ptr<Creature> partyMember2(party.getMember(2));
-
-    _controls.BTN_CHANGE1->setBorderFill(partyMember1 ? partyMember1->portraitResRefForGoodEvil() : std::string());
-    _controls.BTN_CHANGE1->setHilightFill(partyMember1 ? partyMember1->portraitResRefForGoodEvil() : std::string());
-
-    _controls.BTN_CHANGE2->setBorderFill(partyMember2 ? partyMember2->portraitResRefForGoodEvil() : std::string());
-    _controls.BTN_CHANGE2->setHilightFill(partyMember2 ? partyMember2->portraitResRefForGoodEvil() : std::string());
+    if (!_game.isTSL()) {
+        showMenuPortraits(_rosterBrowse, *_controls.BTN_CHANGE1, *_controls.BTN_CHANGE2,
+                          optionalControl(_controls.BTN_CHARLEFT), optionalControl(_controls.BTN_CHARRIGHT));
+    }
 }
 
 } // namespace game
