@@ -17,15 +17,16 @@
 
 #include "reone/game/gui/loadscreen.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include "reone/game/game.h"
 #include "reone/game/twodautil.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/audioclips.h"
+#include "reone/resource/provider/textures.h"
 #include "reone/resource/resources.h"
 
-using namespace reone::audio;
-
-using namespace reone::graphics;
 using namespace reone::gui;
 using namespace reone::resource;
 
@@ -40,65 +41,125 @@ void LoadingScreen::preload(IGUI &gui) {
     }
 }
 
-void LoadingScreen::onGUILoaded() {
-    if (!_game.isTSL()) {
-        loadBackground(BackgroundType::Load);
-    }
+/** The tag of the picture behind the loading screen. */
+static constexpr char kBackdropTag[] = "LBL_LOADBACKDROP";
 
+/** A picture behind the loading screen: its name and the screen size it is made for. */
+struct Backdrop {
+    std::string resRef;
+    glm::ivec2 size;
+};
+
+/**
+ * The picture behind the loading screen on a screen \p screenHeight high:
+ * the one made for the largest of the screen sizes it names that is no
+ * higher.
+ */
+static Backdrop backdropFor(int screenHeight) {
+    const glm::ivec2 size {screenHeight >= 1200   ? glm::ivec2(1600, 1200)
+                           : screenHeight >= 1024 ? glm::ivec2(1280, 1024)
+                           : screenHeight >= 960  ? glm::ivec2(1280, 960)
+                           : screenHeight >= 768  ? glm::ivec2(1024, 768)
+                                                  : glm::ivec2(800, 600)};
+    return {std::to_string(size.x) + "x" + std::to_string(size.y) + "load", size};
+}
+
+void LoadingScreen::onGUILoaded() {
     bindControls();
+
+    // Behind the screen is black fill, and over it the screen's picture.
+    _gui->setBackground(_presentation.textures.get("blackfill", graphics::TextureUsage::MainTex));
+    _backdrop = std::shared_ptr<Control>(_gui->newControl(ControlType::Label, kBackdropTag));
+    _backdrop->setBorderFillStyle(Control::Border::FillStyle::Stretch);
+    placeBackdrop();
+    _gui->setBackdrop(_backdrop);
+    _gui->rootControl().setOnLayoutRefreshed([this]() { placeBackdrop(); });
 
     _controls.LBL_HINT->setTextMessage("");
     // The bar counts the progress in hundredths, whatever maximum the layout
     // gives it.
     _controls.PB_PROGRESS->setMaxValue(100);
+    // The screen shows only the picture set for the load, and none until then.
+    _gui->rootControl().setBorderFill(_shownImage);
+    // The bar starts empty, whatever the layout holds.
+    _controls.PB_PROGRESS->setCurValue(0);
     _loadScreens = getRequiredTwoDA(_services.resource.twoDas, "loadscreens");
 }
 
-void LoadingScreen::setModuleImage(const std::string &moduleName) {
-    static constexpr char kImageColumn[] = "bmpresref";
-    static constexpr char kDefaultRow[] = "default";
-    // No module name gives no picture.
-    if (moduleName.empty()) {
-        _gui->rootControl().setBorderFill("");
-        return;
-    }
-    std::string image;
-    const int row = _loadScreens->indexByLabel(moduleName);
-    if (auto named = row != -1 ? _loadScreens->getStringOpt(row, kImageColumn) : std::nullopt) {
-        image = *named;
-    } else if (const std::string own = "load_" + moduleName;
-               _services.resource.resources.locate(ResourceId(own, ResType::Tga)) ||
-               _services.resource.resources.locate(ResourceId(own, ResType::Tpc))) {
-        image = own;
-    } else {
-        image = _loadScreens->getString(_loadScreens->indexByLabel(kDefaultRow), kImageColumn);
-    }
-    _gui->rootControl().setBorderFill(image);
+// The picture keeps its shape and the panel's scale on a screen of any shape:
+// it is as large as fits the screen, centred, so its slot for the module's
+// picture stays behind the panel, and the black fill shows round it. With no
+// picture held, as in TSL, which has none, the black fill shows alone.
+void LoadingScreen::placeBackdrop() {
+    const Backdrop backdrop {backdropFor(_graphicsOptions.height)};
+    const float fit {std::min(static_cast<float>(_graphicsOptions.width) / static_cast<float>(backdrop.size.x),
+                              static_cast<float>(_graphicsOptions.height) / static_cast<float>(backdrop.size.y))};
+    const int width {static_cast<int>(std::ceil(static_cast<float>(backdrop.size.x) * fit))};
+    const int height {static_cast<int>(std::ceil(static_cast<float>(backdrop.size.y) * fit))};
+    _backdrop->setExtent({(_graphicsOptions.width - width) / 2, (_graphicsOptions.height - height) / 2, width, height});
+    _backdrop->setBorderFill(hasImage(backdrop.resRef) ? backdrop.resRef : std::string());
 }
 
-// The music of the loading-screen table's row named by the module; failing
-// that, load_<module> when that MP3 exists; else the default row's. No module
-// name gives no music.
-std::string LoadingScreen::musicResRef(const std::string &moduleName) const {
-    static constexpr char kMusicColumn[] = "musicresref";
+bool LoadingScreen::hasImage(const std::string &resRef) const {
+    return _services.resource.resources.locate(ResourceId(resRef, ResType::Tga)) ||
+           _services.resource.resources.locate(ResourceId(resRef, ResType::Tpc));
+}
+
+// The column of the loading-screen table's row named by the module; failing
+// that, load_<module> when the module has its own; else the default row's. No
+// module name, or a screen not yet loaded, gives nothing.
+std::string LoadingScreen::moduleEntry(const std::string &moduleName, const char *column,
+                                       const std::function<bool(const std::string &)> &hasOwn) const {
     static constexpr char kDefaultRow[] = "default";
-    if (moduleName.empty()) {
+    if (moduleName.empty() || !_loadScreens) {
         return "";
     }
     const int row = _loadScreens->indexByLabel(moduleName);
-    if (auto named = row != -1 ? _loadScreens->getStringOpt(row, kMusicColumn) : std::nullopt) {
+    if (auto named = row != -1 ? _loadScreens->getStringOpt(row, column) : std::nullopt) {
         return *named;
     }
-    if (const std::string own = "load_" + moduleName;
-        _services.resource.audioClips.hasMp3(own)) {
+    if (const std::string own = "load_" + moduleName; hasOwn(own)) {
         return own;
     }
     const int defaultRow = _loadScreens->indexByLabel(kDefaultRow);
-    return defaultRow != -1 ? _loadScreens->getStringOpt(defaultRow, kMusicColumn).value_or("") : "";
+    return defaultRow != -1 ? _loadScreens->getStringOpt(defaultRow, column).value_or("") : "";
 }
 
-void LoadingScreen::setProgress(int progress) {
-    _controls.PB_PROGRESS->setCurValue(progress);
+std::string LoadingScreen::moduleImage(const std::string &moduleName) const {
+    return moduleEntry(moduleName, "bmpresref", [this](const std::string &resRef) {
+        return hasImage(resRef);
+    });
+}
+
+std::string LoadingScreen::musicResRef(const std::string &moduleName) const {
+    return moduleEntry(moduleName, "musicresref", [this](const std::string &resRef) {
+        return _services.resource.audioClips.hasMp3(resRef);
+    });
+}
+
+void LoadingScreen::clearImage() {
+    _shownImage.clear();
+    _gui->rootControl().setBorderFill(_shownImage);
+}
+
+// The controls take what the game has set as it changes.
+void LoadingScreen::render() {
+    if (_game.loadScreenImage() != _shownImage) {
+        _shownImage = _game.loadScreenImage();
+        // A picture that is not held leaves the one shown.
+        if (hasImage(_shownImage)) {
+            _gui->rootControl().setBorderFill(_shownImage);
+        }
+    }
+    if (_game.loadScreenProgress() != _shownProgress) {
+        _shownProgress = _game.loadScreenProgress();
+        _controls.PB_PROGRESS->setCurValue(_shownProgress);
+    }
+    if (_game.loadScreenHint() != _shownHint) {
+        _shownHint = _game.loadScreenHint();
+        _controls.LBL_HINT->setTextMessage(_shownHint);
+    }
+    GameGUI::render();
 }
 
 } // namespace game

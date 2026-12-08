@@ -319,6 +319,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/minigame.h
     ${GAME_INCLUDE_DIR}/minigameview.h
     ${GAME_INCLUDE_DIR}/modulesnapshot.h
+    ${GAME_INCLUDE_DIR}/loadscreenhints.h
     ${GAME_INCLUDE_DIR}/saveslotpublisher.h
     ${GAME_INCLUDE_DIR}/savewidesnapshot.h
     ${GAME_INCLUDE_DIR}/object.h
