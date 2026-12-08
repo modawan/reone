@@ -55,6 +55,14 @@ public:
         Buffer buffer {Buffer::Messages};
     };
 
+    /** A list the messages screen shows. KotOR has only the first two. */
+    enum class ShownList {
+        Dialog = 0,
+        Feedback = 1,
+        Combat = 2,
+        Effects = 3,
+    };
+
     /** A conversation line: who spoke it and what was said. */
     struct DialogEntry {
         std::string speaker;
@@ -64,6 +72,8 @@ public:
     /** Each list keeps this many lines and drops its oldest one when full. */
     static constexpr std::size_t kMaxEntries = 64;
     static constexpr uint32_t kFeedbackMessageType = 0x80;
+    /** The debug information type, which a saved line without a type is read as. */
+    static constexpr uint32_t kDebugInfoMessageType = 0x10000000;
 
     /**
      * Writes a line to a list. An empty line is not written. With the combat
@@ -79,6 +89,10 @@ public:
         _dialogEntries.clear();
     }
 
+    /** The list the messages screen shows as it opens: the last it showed, the dialog list at first. clear() keeps it. */
+    ShownList shownList() const { return _shownList; }
+    void setShownList(ShownList list) { _shownList = list; }
+
     /** TSL enables the combat list; with it disabled, its lines go to the message list. */
     void setCombatBufferEnabled(bool enabled) { _combatBufferEnabled = enabled; }
 
@@ -89,6 +103,7 @@ private:
     std::deque<Entry> _entries;
     std::deque<DialogEntry> _dialogEntries;
     bool _combatBufferEnabled {false};
+    ShownList _shownList {ShownList::Dialog};
 };
 
 } // namespace game

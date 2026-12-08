@@ -3548,7 +3548,7 @@ Game::PartyTable Game::parsePartyTable(const resource::Gff &ptGff) const {
     auto logMessage = [](const Gff &entry, const char *colorLabel, const char *typeLabel, const char *textLabel,
                          MessageLog::Buffer buffer) {
         uint8_t color = 0;
-        uint32_t type = 0;
+        uint32_t type = MessageLog::kDebugInfoMessageType;
         entry.readByte(color, colorLabel);
         entry.readDword(type, typeLabel);
         return MessageLog::Entry {

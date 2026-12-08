@@ -313,6 +313,11 @@ public:
      * it by; 0 for a control without a border.
      */
     int borderDimension() const;
+    /**
+     * The measure of the control's hilight down, as borderDimension's of its
+     * border; 0 for a control without a hilight.
+     */
+    int hilightDimension() const;
     /** The part two areas share; an empty area where they do not meet. */
     static Extent intersection(const Extent &a, const Extent &b);
     const Border &hilight() const { return *_hilight; }

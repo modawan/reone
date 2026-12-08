@@ -17,8 +17,11 @@
 
 #include "reone/game/gui/ingame/messages.h"
 
+#include "reone/game/combattables.h"
 #include "reone/game/game.h"
 #include "reone/game/messagelog.h"
+#include "reone/game/object/creature.h"
+#include "reone/game/party.h"
 #include "reone/gui/control/button.h"
 #include "reone/resource/strings.h"
 
@@ -38,11 +41,6 @@ static constexpr int kStrRefFeedback = 42167;
 static constexpr int kStrRefShowFeedback = 42142;
 static constexpr int kStrRefShowDialog = 42143;
 
-/** A feedback line's colour: KotOR's and TSL's; a highlighted line's in both. */
-static const glm::vec3 kFeedbackColor(0.0f, 0.66f, 0.98f);
-static const glm::vec3 kTSLFeedbackColor(0.1f, 0.7f, 0.55f);
-static const glm::vec3 kCombatColor(0.74f, 0.11f, 0.0f);
-
 // In TSL a feedback or combat line, or a conversation line's speaker name,
 // holding a token or a note is parsed again when the list shows it, and loses
 // its trailing spaces. K1 lists every line as it was logged.
@@ -55,51 +53,108 @@ static std::string getTslMessageLine(const Game &game, std::string text) {
     return text;
 }
 
+// The newest line is selected, which scrolls it into view.
+static void selectNewest(ListBox &list) {
+    list.setSelectedItemIndex(list.getItemCount() - 1);
+}
+
+bool MessagesMenu::handle(const input::Event &event) {
+    if (_game.isTSL() && event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape &&
+        !event.key.repeat) {
+        leave();
+        return true;
+    }
+    return GameGUI::handle(event);
+}
+
+// TSL's messages go back to the journal they opened within; KotOR's close
+// the menu.
+void MessagesMenu::leave() {
+    if (_game.isTSL()) {
+        _game.openInGameMenu(InGameMenuTab::Journal);
+    } else {
+        _game.openInGame();
+    }
+}
+
 void MessagesMenu::onGUILoaded() {
     loadBackground(BackgroundType::Menu);
     bindControls();
 
     _controls.BTN_EXIT->setOnClick([this]() {
-        if (_game.isTSL()) {
-            _game.openInGameMenu(InGameMenuTab::Journal);
-        } else {
-            _game.openInGame();
-        }
+        leave();
     });
+    // The log shown holds the keyboard; the buttons never take it.
+    if (_game.isTSL()) {
+        followKeyboard(*_gui, {"BTN_EXIT", "BTN_DIALOG", "BTN_FEEDBACK", "BTN_COMBAT", "BTN_EFFECTS"});
+    } else {
+        followKeyboard(*_gui, {"BTN_SHOW", "BTN_EXIT"});
+    }
     if (!_game.isTSL()) {
         _controls.BTN_SHOW->setOnClick([this]() {
             toggleMessages();
         });
-        // The logs' rows pulse their hilight frame.
-        for (const auto &list : {_controls.LB_MESSAGES, _controls.LB_DIALOG}) {
-            list->protoItem().setHilightPulsing(true, false);
-            list->setItemsInteractive(false);
-            list->setProtoMatchContent(true);
-        }
+        setUpList(*_controls.LB_MESSAGES, true);
+        setUpList(*_controls.LB_DIALOG, true);
+        // The dialog log draws the rows its edges cut; the feedback log only
+        // whole rows.
+        _controls.LB_DIALOG->setPartRowsDrawn(true);
         return;
     }
 
     useK2ShellTitle(_controls.LBL_MESSAGES);
 
     _controls.BTN_DIALOG->setOnClick([this]() {
-        setFilter(Filter::Dialog);
+        setFilter(MessageLog::ShownList::Dialog);
     });
     _controls.BTN_FEEDBACK->setOnClick([this]() {
-        setFilter(Filter::Feedback);
+        setFilter(MessageLog::ShownList::Feedback);
     });
     _controls.BTN_COMBAT->setOnClick([this]() {
-        setFilter(Filter::Combat);
+        setFilter(MessageLog::ShownList::Combat);
     });
     _controls.BTN_EFFECTS->setOnClick([this]() {
-        setFilter(Filter::Effects);
+        setFilter(MessageLog::ShownList::Effects);
     });
 
     for (const auto &list : {_controls.LB_MESSAGES, _controls.LB_COMBAT, _controls.LB_DIALOG}) {
-        list->protoItem().setHilightPulsing(true, false);
-        list->setItemsInteractive(false);
-        list->setProtoMatchContent(true);
+        setUpList(*list, true);
+        list->setPartRowsDrawn(true);
     }
-    resetFilter();
+    for (const auto &list : {_controls.LB_EFFECTS_GOOD, _controls.LB_EFFECTS_BAD}) {
+        setUpList(*list, false);
+        list->setPartRowsDrawn(true);
+    }
+}
+
+// A log's selection moves on a click or an arrow key, an effects list's under
+// the pointer. KotOR hilights the selected row with a pulsing yellow frame,
+// its text keeping its colour; TSL's frame has no art, and the row's text
+// takes the hilight colour.
+void MessagesMenu::setUpList(ListBox &list, bool log) {
+    list.setProtoMatchContent(true);
+    list.setProtoMatchContentFramed(true);
+    list.setIconSquares(false);
+    if (log) {
+        list.setSelectionMode(ListBox::SelectionMode::OnClick);
+    }
+    list.setBottomAnchoring(true);
+    list.protoItem().setHilightColor(_game.isTSL() ? kTSLColorNewHighlight : kK1ColorYellow);
+    if (log) {
+        list.protoItem().setHilightPulsing(true, false);
+    }
+    list.setSelectedTextKept(!_game.isTSL());
+}
+
+// A double click or Return on a list does nothing, and sounds nothing.
+void MessagesMenu::onClick(const std::string &control) {
+    for (const auto &list : {_controls.LB_MESSAGES, _controls.LB_DIALOG, _controls.LB_COMBAT,
+                             _controls.LB_EFFECTS_GOOD, _controls.LB_EFFECTS_BAD}) {
+        if (list && control == list->tag()) {
+            return;
+        }
+    }
+    GameGUI::onClick(control);
 }
 
 void MessagesMenu::refresh() {
@@ -118,19 +173,16 @@ void MessagesMenu::refresh() {
         item.text = speaker.empty() ? entry.text : speaker + ": " + entry.text;
         _controls.LB_DIALOG->addItem(std::move(item));
     }
-    _controls.LB_DIALOG->scrollToBottom();
+    selectNewest(*_controls.LB_DIALOG);
 
+    // Every line is listed, whatever its type.
     for (const MessageLog::Entry &entry : _game.messageLog().entries()) {
-        if ((entry.type & MessageLog::kFeedbackMessageType) == 0) {
-            continue;
-        }
-
         gui::ListBox::Item item;
         // Lines are resolved when they are written; K1 lists them as written.
         item.text = _game.isTSL() ? getTslMessageLine(_game, entry.text) : entry.text;
         item.textColor = entry.style == MessageLog::Style::Combat
-                             ? kCombatColor
-                             : (_game.isTSL() ? kTSLFeedbackColor : kFeedbackColor);
+                             ? kTSLColorRed
+                             : (_game.isTSL() ? kTSLColorNewText : kK1ColorBlue);
         // The list follows the line's buffer; the colour follows its highlight flag.
         if (_game.isTSL() && entry.buffer == MessageLog::Buffer::Combat) {
             _controls.LB_COMBAT->addItem(std::move(item));
@@ -138,14 +190,14 @@ void MessagesMenu::refresh() {
             _controls.LB_MESSAGES->addItem(std::move(item));
         }
     }
-    _controls.LB_MESSAGES->scrollToBottom();
+    selectNewest(*_controls.LB_MESSAGES);
     if (_game.isTSL()) {
-        _controls.LB_COMBAT->scrollToBottom();
-        refreshFilterVisibility();
+        selectNewest(*_controls.LB_COMBAT);
+        setFilter(_game.messageLog().shownList());
         return;
     }
 
-    if (_showingFeedback) {
+    if (_game.messageLog().shownList() == MessageLog::ShownList::Feedback) {
         showFeedbackMessages();
     } else {
         showDialogMessages();
@@ -155,51 +207,87 @@ void MessagesMenu::refresh() {
 void MessagesMenu::showDialogMessages() {
     _controls.LB_MESSAGES->setVisible(false);
     _controls.LB_DIALOG->setVisible(true);
+    _gui->setActiveControl(*_controls.LB_DIALOG);
     _controls.LBL_MESSAGES->setTextMessage(
         _services.resource.strings.getText(kStrRefMessages) + " - " +
         _services.resource.strings.getText(kStrRefDialog));
     _controls.BTN_SHOW->setTextMessage(
         _services.resource.strings.getText(kStrRefShowFeedback));
-    _showingFeedback = false;
+    _game.messageLog().setShownList(MessageLog::ShownList::Dialog);
 }
 
 void MessagesMenu::showFeedbackMessages() {
     _controls.LB_DIALOG->setVisible(false);
     _controls.LB_MESSAGES->setVisible(true);
+    _gui->setActiveControl(*_controls.LB_MESSAGES);
     _controls.LBL_MESSAGES->setTextMessage(
         _services.resource.strings.getText(kStrRefMessages) + " - " +
         _services.resource.strings.getText(kStrRefFeedback));
     _controls.BTN_SHOW->setTextMessage(
         _services.resource.strings.getText(kStrRefShowDialog));
-    _showingFeedback = true;
+    _game.messageLog().setShownList(MessageLog::ShownList::Feedback);
 }
 
 void MessagesMenu::toggleMessages() {
-    if (_showingFeedback) {
+    if (_game.messageLog().shownList() == MessageLog::ShownList::Feedback) {
         showDialogMessages();
     } else {
         showFeedbackMessages();
     }
 }
 
-void MessagesMenu::resetFilter() {
-    if (!_game.isTSL()) {
-        return;
+// The log a list shows takes the keyboard; the effects leave it where it was.
+void MessagesMenu::setFilter(MessageLog::ShownList list) {
+    _game.messageLog().setShownList(list);
+    if (list == MessageLog::ShownList::Effects) {
+        refreshEffects();
     }
-
-    setFilter(Filter::Dialog);
+    refreshFilterVisibility();
+    switch (list) {
+    case MessageLog::ShownList::Dialog:
+        _gui->setActiveControl(*_controls.LB_DIALOG);
+        break;
+    case MessageLog::ShownList::Feedback:
+        _gui->setActiveControl(*_controls.LB_MESSAGES);
+        break;
+    case MessageLog::ShownList::Combat:
+        _gui->setActiveControl(*_controls.LB_COMBAT);
+        break;
+    default:
+        break;
+    }
 }
 
-void MessagesMenu::setFilter(Filter filter) {
-    _filter = filter;
-    refreshFilterVisibility();
+// The effects page names the leader's effect icons that have a name, in the
+// order of their priority, those that help it apart from those that hinder
+// it, the first of each list selected. It is filled each time it is shown.
+void MessagesMenu::refreshEffects() {
+    _controls.LB_EFFECTS_GOOD->clearItems();
+    _controls.LB_EFFECTS_BAD->clearItems();
+    auto leader = _game.party().getLeader();
+    if (!leader) {
+        return;
+    }
+    for (const EffectIconRow &icon : leader->effectIcons()) {
+        // A name below 1 is none.
+        if (!icon.nameStrRef || *icon.nameStrRef <= 0) {
+            continue;
+        }
+        gui::ListBox::Item item;
+        item.text = _services.resource.strings.getText(*icon.nameStrRef);
+        auto &list = icon.good.value_or(false) ? _controls.LB_EFFECTS_GOOD : _controls.LB_EFFECTS_BAD;
+        list->addItem(std::move(item));
+    }
+    _controls.LB_EFFECTS_GOOD->setSelectedItemIndex(0);
+    _controls.LB_EFFECTS_BAD->setSelectedItemIndex(0);
 }
 
 void MessagesMenu::refreshFilterVisibility() {
-    bool dialog = _filter == Filter::Dialog;
-    bool feedback = _filter == Filter::Feedback;
-    bool combat = _filter == Filter::Combat;
-    bool effects = _filter == Filter::Effects;
+    const MessageLog::ShownList shown = _game.messageLog().shownList();
+    bool dialog = shown == MessageLog::ShownList::Dialog;
+    bool feedback = shown == MessageLog::ShownList::Feedback;
+    bool combat = shown == MessageLog::ShownList::Combat;
+    bool effects = shown == MessageLog::ShownList::Effects;
 
     updateK2FilterButton(_controls.BTN_DIALOG, dialog);
     updateK2FilterButton(_controls.BTN_FEEDBACK, feedback);
