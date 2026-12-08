@@ -43,7 +43,6 @@ public:
         std::vector<uint32_t> areaObjectIds;
         float areaPoints {0.0f};
         int32_t currentSpawns {0};
-        int32_t customScriptId {0};
         bool exhausted {false};
         uint32_t heartbeatDay {0};
         uint32_t heartbeatTime {0};

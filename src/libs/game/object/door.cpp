@@ -508,13 +508,11 @@ void Door::shutAtOnce() {
 }
 
 void Door::onClosed(uint32_t closerId) {
+    _lastClosedBy = closerId;
     if (_onClosed.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onClosed,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastClosedBy, Variable::ofObject(closerId)}});
+    _game.scriptRunner().run(_onClosed, _id);
 }
 
 bool Door::isLinked() const {
@@ -887,13 +885,11 @@ glm::vec3 Door::nearestActionPoint(const glm::vec3 &from, bool closed) const {
 }
 
 void Door::onOpen(uint32_t triggererId) {
+    _lastOpenedBy = triggererId;
     if (_onOpen.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onOpen,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastOpenedBy, Variable::ofObject(triggererId)}});
+    _game.scriptRunner().run(_onOpen, _id);
 }
 
 void Door::receiveClick(const std::shared_ptr<Object> &clicker, std::optional<int> transition) {

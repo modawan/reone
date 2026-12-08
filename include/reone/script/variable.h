@@ -102,15 +102,11 @@ struct Variable {
 
 enum class ArgKind {
     Caller,
-    UserDefinedEventNumber,
-    LastClosedBy,
-    LastOpenedBy,
     LastPerceived,
     LastPerceptionHeard,
     LastPerceptionInaudible,
     LastPerceptionSeen,
     LastPerceptionVanished,
-    LastUsedBy,
     LastAttacker,
     LastDamager,
     SpellId,

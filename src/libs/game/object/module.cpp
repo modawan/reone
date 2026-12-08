@@ -1326,7 +1326,7 @@ void Module::deliverSignalEvent(const SavedEventRecord &savedEvent, const std::s
     } else if (target.get() == this && type == Signal::ModuleLoaded) {
         receiveLoadedSignal(!event.integers.empty() && event.integers[0] != 0);
     } else if (auto store = dyn_cast<Store>(target); store && type == Signal::InventoryOpened) {
-        store->onOpened(callerId());
+        store->onOpened();
     } else if (encounter && (type == Signal::Heartbeat || type == Signal::Entered || type == Signal::Exited ||
                              type == Signal::EncounterExhausted)) {
         if (type == Signal::Heartbeat) {
@@ -1375,8 +1375,8 @@ void Module::deliverSignalEvent(const SavedEventRecord &savedEvent, const std::s
         // the caller is the one who spoke.
         target->receiveConversationEvent(conversationEventOf(event, callerId()));
     } else if (type == Signal::UserDefined && !event.integers.empty()) {
-        _game.scriptRunner().run(target->getOnUserDefined(), {{script::ArgKind::Caller, script::Variable::ofObject(target->id())},
-                                                              {script::ArgKind::UserDefinedEventNumber, script::Variable::ofInt(event.integers[0])}});
+        target->setUserDefinedEventNumber(event.integers[0]);
+        _game.scriptRunner().run(target->getOnUserDefined(), target->id());
     } else if (type == Signal::SpellCastAt && event.integers.size() >= 2) {
         deliverSpellCastAtSignal(event, *target);
     }

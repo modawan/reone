@@ -3194,12 +3194,9 @@ static Variable GetLastSpell(const std::vector<Variable> &args, const RoutineCon
 }
 
 static Variable GetUserDefinedEventNumber(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    if (const Variable *eventNum = ctx.execution.findArg(ArgKind::UserDefinedEventNumber)) {
-        return *eventNum;
-    }
-
-    return Variable::ofInt(-1);
+    // Execute: the caller's last event.
+    auto caller = getCallerOrNull(ctx);
+    return Variable::ofInt(caller ? caller->userDefinedEventNumber() : -1);
 }
 
 static Variable GetSpellId(const std::vector<Variable> &, const RoutineContext &ctx) {
@@ -3298,10 +3295,14 @@ static Variable GetLastPerceptionSeen(const std::vector<Variable> &args, const R
 
 static Variable GetLastClosedBy(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    if (const Variable *lastClosed = ctx.execution.findArg(ArgKind::LastClosedBy)) {
-        return *lastClosed;
+    uint32_t kept = kObjectInvalid;
+    auto caller = getCallerOrNull(ctx);
+    if (auto *door = caller ? dyn_cast<Door>(caller.get()) : nullptr) {
+        kept = door->lastClosedBy();
+    } else if (auto *placeable = caller ? dyn_cast<Placeable>(caller.get()) : nullptr) {
+        kept = placeable->lastClosedBy();
     }
-    return Variable::ofObject(kObjectInvalid);
+    return Variable::ofObject(kept);
 }
 
 static Variable GetLastPerceptionVanished(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -3856,18 +3857,16 @@ static Variable GetLastWeaponUsed(const std::vector<Variable> &args, const Routi
 }
 
 static Variable GetLastUsedBy(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    if (const Variable *usedBy = ctx.execution.findArg(ArgKind::LastUsedBy)) {
-        return *usedBy;
+    // Execute: the placeable keeps its last user, whom a conversation the use
+    // starts tests in its conditions. A door is used by opening it.
+    uint32_t kept = kObjectInvalid;
+    auto caller = getCallerOrNull(ctx);
+    if (auto *placeable = caller ? dyn_cast<Placeable>(caller.get()) : nullptr) {
+        kept = placeable->lastUsedBy();
+    } else if (auto *door = caller ? dyn_cast<Door>(caller.get()) : nullptr) {
+        kept = door->lastOpenedBy();
     }
-    // Outside OnUsed, the placeable's last user: a conversation the use
-    // starts tests it in its conditions.
-    const Variable *callerArg = ctx.execution.findArg(ArgKind::Caller);
-    auto caller = callerArg ? ctx.game.getObjectById(callerArg->objectId) : nullptr;
-    if (caller && caller->type() == ObjectType::Placeable) {
-        return Variable::ofObject(static_cast<const Placeable &>(*caller).lastUsedBy());
-    }
-    return Variable::ofObject(kObjectInvalid);
+    return Variable::ofObject(kept);
 }
 
 static Variable GetAbilityModifier(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -4450,10 +4449,14 @@ static Variable GetAttemptedSpellTarget(const std::vector<Variable> &args, const
 
 static Variable GetLastOpenedBy(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    if (const Variable *opened = ctx.execution.findArg(ArgKind::LastOpenedBy)) {
-        return *opened;
+    uint32_t kept = kObjectInvalid;
+    auto caller = getCallerOrNull(ctx);
+    if (auto *door = caller ? dyn_cast<Door>(caller.get()) : nullptr) {
+        kept = door->lastOpenedBy();
+    } else if (auto *placeable = caller ? dyn_cast<Placeable>(caller.get()) : nullptr) {
+        kept = placeable->lastOpenedBy();
     }
-    return Variable::ofObject(kObjectInvalid);
+    return Variable::ofObject(kept);
 }
 
 // Whether a class of the creature knows the power and the creature can meet
