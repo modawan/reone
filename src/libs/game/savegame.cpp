@@ -344,6 +344,10 @@ SaveResult Game::requestAutoSave() {
     return requestSave({SaveKind::Auto, kAutoSaveSlot, kAutoSaveName, true});
 }
 
+std::filesystem::path Game::autoSaveDirectory() const {
+    return saveTarget({SaveKind::Auto, kAutoSaveSlot, kAutoSaveName}).directory;
+}
+
 void Game::processPendingSave() {
     if (!_pendingSave) return;
     R_PROFILE_ZONE("Game::processPendingSave");

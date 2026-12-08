@@ -218,7 +218,7 @@ void GameGUI::releaseView(gui::Control &view, const std::string &sceneName) cons
     _services.scene.graphs.remove(sceneName);
 }
 
-void GameGUI::fitViewCamera(const gui::Control &view) const {
+void GameGUI::fitViewCamera(const gui::Control &view, float angle) const {
     const auto &extent = view.extent();
     if (view.sceneName().empty() || extent.height <= 0) {
         return;
@@ -227,7 +227,7 @@ void GameGUI::fitViewCamera(const gui::Control &view) const {
     if (!camera) {
         return;
     }
-    camera->get().setPerspectiveProjection(glm::radians(gui::kGUIViewAngle), extent.width / static_cast<float>(extent.height),
+    camera->get().setPerspectiveProjection(glm::radians(angle), extent.width / static_cast<float>(extent.height),
                                            gui::kGUIViewClipNear, gui::kGUIViewClipFar);
 }
 

@@ -4818,8 +4818,9 @@ void Game::startCreditSequence(bool transparentBackground, const std::string &mu
         return;
     }
     // Credits that cannot be loaded are not shown, so nothing is left up to
-    // take the input.
-    auto credits = std::make_unique<CreditsGUI>(*this, _services, transparentBackground, music);
+    // take the input. KotOR's GUI backdrop is drawn behind them but for the
+    // evil ending's.
+    auto credits = std::make_unique<CreditsGUI>(*this, _services, transparentBackground, music, !isTSL() && !_evilEndingInProgress);
     try {
         credits->init();
     } catch (const std::exception &e) {
@@ -7912,14 +7913,13 @@ void Game::openMainMenu() {
         auto mainMenu = std::make_unique<MainMenu>(*this, _services);
         mainMenu->init();
         _mainMenu = std::move(mainMenu);
-    } else {
-        _mainMenu->refreshScene();
     }
     if (!_saveLoad) {
         _saveLoad = tryLoadGUI<SaveLoad>();
     }
     playMusic(_mainMenu->musicResRef());
     changeScreen(Screen::MainMenu);
+    _mainMenu->open();
 }
 
 void Game::openMainMenuOptions() {
@@ -12518,7 +12518,9 @@ void Game::queryExit() {
     if (auto leader = _party.getLeader(); _module && leader && !leader->isInCombat() && !_gameOver) {
         exitFreeLook();
     }
-    if (!isPausedAtFrameEnd() && !_dialogUnderWay) {
+    // With no module there is no play to pause, and nothing would end the
+    // pause on Cancel.
+    if (_module && !isPausedAtFrameEnd() && !_dialogUnderWay) {
         // The pause also counts as an autopause.
         setPaused(true, PauseReason::Player, true);
     }

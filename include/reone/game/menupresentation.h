@@ -32,10 +32,13 @@ struct CreaturePresentation {
 };
 
 struct MenuPresentation {
+    /** The selector whose menu stands the remembered Sith Lord in its view. */
+    static constexpr int kSithLordSelector = 4;
+
     int selector {0};
     std::optional<CreaturePresentation> leader;
 
-    static int validateSelector(int value) { return value >= 0 && value <= 4 ? value : 0; }
+    static int validateSelector(int value) { return value >= 0 && value <= kSithLordSelector ? value : 0; }
     std::string modelResRef(bool tsl) const;
     static MenuPresentation load(const std::filesystem::path &path);
     void save(const std::filesystem::path &path) const;

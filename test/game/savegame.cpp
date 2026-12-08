@@ -1057,8 +1057,9 @@ struct TransitionFixture : SaveFixture {
 
     // The destination's layout names three rooms, each read slower than a
     // step is given, so that every frame reads one. The fixture still has no
-    // area to build: reading the last room ends the load there. A second
-    // module committed after it is stopped at its commit.
+    // area to build: reading the last room ends the load there, at the main
+    // menu, which asks for the model of its view. A second module committed
+    // after it is stopped at its commit.
     void stopAtLastRoom() {
         for (const char *name : {"room_a", "room_b", "room_c"}) {
             layout->rooms.push_back({name, glm::vec3(0.0f)});
@@ -1066,6 +1067,7 @@ struct TransitionFixture : SaveFixture {
         EXPECT_CALL(engine.resourceModule().layouts(), get("area_b"))
             .Times(AnyNumber())
             .WillRepeatedly(Return(layout));
+        EXPECT_CALL(engine.resourceModule().models(), get("mainmenu")).Times(AnyNumber());
         EXPECT_CALL(engine.resourceModule().models(), get(StartsWith("room_")))
             .Times(AnyNumber())
             .WillRepeatedly(Invoke([this](const std::string &name) -> std::shared_ptr<graphics::Model> {

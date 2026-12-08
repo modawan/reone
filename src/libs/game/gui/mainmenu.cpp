@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string_view>
 
 #include <boost/format.hpp>
@@ -27,8 +28,8 @@
 #include "reone/audio/source.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
-#include "reone/game/party.h"
 #include "reone/game/object/creature.h"
+#include "reone/game/savedgame.h"
 #include "reone/game/types.h"
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/model.h"
@@ -40,11 +41,14 @@
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/provider/models.h"
 #include "reone/resource/provider/movies.h"
+#include "reone/resource/provider/textures.h"
 #include "reone/resource/strings.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
 #include "reone/scene/node/camera.h"
+#include "reone/scene/node/model.h"
 #include "reone/scene/types.h"
+#include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
 
 using namespace reone::audio;
@@ -61,6 +65,17 @@ namespace game {
 // The 3D view's model loops this animation from this many seconds in.
 static constexpr char kViewAnimation[] = "default";
 static constexpr float kViewAnimationStart = 1.0f;
+
+// The buttons answer once the menu has been drawn and a twelfth of a second
+// has passed since: five frames at the reference frame rate.
+static constexpr float kClickDelay = 5.0f * kReferenceFrameTime;
+
+static constexpr int kK1SaveSpaceStrRef = 47992;
+static constexpr int kTSLSaveSpaceStrRef = 48737;
+// The free blocks the menu asks for: for the saved games, and once the
+// autosave folder exists.
+static constexpr uint64_t kSaveSpaceBlocks = 4802;
+static constexpr uint64_t kSaveSpaceBlocksWithAutoSave = 3202;
 
 // KotOR's movie list opens with a row that runs the credits, to their music.
 static constexpr char kCreditsRow[] = "credits";
@@ -83,71 +98,149 @@ MainMenu::MainMenu(Game &game, ServicesView &services) :
         _resRef = "mainmenu8x6_p";
         _musicResRef = "mus_sion";
     } else {
-        _resRef = "mainmenu16x12";
+        _resRef = "mainmenu";
         _musicResRef = "mus_theme_cult";
     }
 }
 
-void MainMenu::preload(IGUI &gui) {
-    GameGUI::preload(gui);
-    gui.setResolution(800, 600);
-}
-
 void MainMenu::onGUILoaded() {
-    if (!_game.isTSL()) {
-        loadBackground(BackgroundType::Menu);
+    // The menu fills the screen at the size its layout's panel has. KotOR's
+    // is 640 by 480 in some installs and 800 by 600 in others.
+    const auto &panel = _gui->rootControl().authoredExtent();
+    if (panel.width > 0 && panel.height > 0) {
+        _gui->setResolution(panel.width, panel.height);
+        _gui->refreshLayout();
     }
+    // Black shows wherever the 3D view has nothing to draw.
+    _gui->setBackground(_presentation.textures.get("blackfill", TextureUsage::MainTex));
 
     bindControls();
+
+    if (_controls.LBL_3DVIEW) {
+        placeView();
+        _controls.LBL_3DVIEW->setOnLayoutRefreshed([this]() { placeView(); });
+    }
 
     _controls.LB_MODULES->setVisible(false);
     _controls.LBL_NEWCONTENT->setVisible(false);
     _controls.LBL_BW->setVisible(false);
     _controls.LBL_LUCAS->setVisible(false);
 
-    if (_controls.BTN_MOREGAMES) {
-        _controls.BTN_MOREGAMES->setVisible(false);
-    }
-    if (_controls.BTN_TSLRCM) {
-        _controls.BTN_TSLRCM->setVisible(false);
-    }
-
-    // Hide warp button in developer mode
-    if (!_game.options().game.developer) {
-        _controls.BTN_WARP->setVisible(false);
+    // TSL's arrow keys stop on a hidden button but pass over a disabled one,
+    // so a button out of use is both. The warp button is for developers.
+    for (const auto &button : {_controls.BTN_MOREGAMES, _controls.BTN_TSLRCM,
+                               _game.options().game.developer ? nullptr : _controls.BTN_WARP}) {
+        if (button) {
+            button->setVisible(false);
+            button->setDisabled(true);
+        }
     }
 
     _controls.BTN_NEWGAME->setOnClick([this]() {
+        if (!acceptsClicks()) {
+            return;
+        }
         _game.startCharacterGeneration();
     });
     _controls.BTN_LOADGAME->setOnClick([this]() {
+        if (!acceptsClicks()) {
+            return;
+        }
         _game.openSaveLoad(SaveLoadMode::LoadFromMainMenu);
     });
     _controls.BTN_OPTIONS->setOnClick([this]() {
+        if (!acceptsClicks()) {
+            return;
+        }
         _game.openMainMenuOptions();
     });
     _controls.BTN_MOVIES->setOnClick([this]() {
+        if (!acceptsClicks()) {
+            return;
+        }
         openMovies();
     });
     loadMoviesPage();
     if (_game.isTSL()) {
+        // TSL's music list answers before the menu's first frames are drawn.
         _controls.BTN_MUSIC->setOnClick([this]() {
             openMusic();
         });
         loadMusicPage();
     }
     _controls.BTN_EXIT->setOnClick([this]() {
+        if (!acceptsClicks()) {
+            return;
+        }
         _game.quit();
     });
     _controls.BTN_WARP->setOnClick([this]() {
+        if (!acceptsClicks()) {
+            return;
+        }
         startModuleSelection();
     });
     _controls.LB_MODULES->setOnItemClick([this](const std::string &item) {
         onModuleSelected(item);
     });
 
-    setup3DView();
     configureButtons();
+    // Every button takes the keyboard as the pointer comes onto it.
+    followKeyboard(*_gui, {});
+}
+
+// New Game holds the keyboard as the menu opens.
+void MainMenu::open() {
+    _gui->clearActiveControl();
+    _gui->selectActiveControl(*_controls.BTN_NEWGAME);
+    _drawn = false;
+    _sinceDrawn.reset();
+    refreshScene();
+    _saveSpaceCheckDue = true;
+}
+
+// The button holding the keyboard is hilighted again, as the menu never
+// lost it; the hover waits for the pointer's next move.
+void MainMenu::hoverOnOpening(glm::ivec2 pointer) {
+    _restingPointer = pointer;
+    if (auto active = _gui->activeControl()) {
+        auto &control = active->get();
+        _gui->clearActiveControl();
+        _gui->selectActiveControl(control);
+    }
+}
+
+bool MainMenu::acceptsClicks() const {
+    return _sinceDrawn && *_sinceDrawn >= kClickDelay;
+}
+
+// When short of room the menu says by how much, in millions of bytes, and OK
+// quits the game. The room is measured where the saves go, whether or not
+// their folder exists yet; less is asked for once the autosave folder is
+// there. The check stays due while the message is not answered, so one
+// another box took the place of comes back.
+void MainMenu::checkSaveSpace() {
+    _saveSpaceCheckDue = false;
+    std::error_code error;
+    const bool autoSaveExists = std::filesystem::is_directory(_game.autoSaveDirectory(), error);
+    const uint64_t required = autoSaveExists ? kSaveSpaceBlocksWithAutoSave : kSaveSpaceBlocks;
+    // Space that cannot be measured is not warned of.
+    const auto freeSpace = savedGamesFreeSpace(_game.gamePath());
+    if (!freeSpace) {
+        return;
+    }
+    const uint64_t available = *freeSpace / kSaveSpaceBlockSize;
+    if (available >= required) {
+        return;
+    }
+    const auto text = _game.getInterfaceText(
+        _game.isTSL() ? kTSLSaveSpaceStrRef : kK1SaveSpaceStrRef,
+        {{0, saveSpaceShortfall(required, available)}});
+    _saveSpaceCheckDue = true;
+    _game.showMessagePopup(text, "", [this]() {
+        _saveSpaceCheckDue = false;
+        _game.quit();
+    });
 }
 
 void MainMenu::configureButtons() {
@@ -176,7 +269,23 @@ static AnimationProperties viewAnimationProperties() {
     return properties;
 }
 
-// A menu scene sees through the GUI view angle, in the GUI room, and opens with
+// The logo and the buttons keep the layout's shape, so the view sees wider by
+// as much as the screen reaches past the layout, and the scene stays in its
+// place behind them.
+void MainMenu::placeView() {
+    auto &view = *_controls.LBL_3DVIEW;
+    const float layoutHeight = view.authoredExtent().height * _gui->scale();
+    if (layoutHeight <= 0.0f || _graphicsOptions.width <= 0 || _graphicsOptions.height <= 0) {
+        return;
+    }
+    const glm::ivec2 &offset = _gui->controlOffset();
+    view.setExtent({-offset.x, -offset.y, _graphicsOptions.width, _graphicsOptions.height});
+    const float layoutSlope = std::tan(0.5f * glm::radians(kGUIViewAngle));
+    _viewAngle = glm::degrees(2.0f * std::atan(layoutSlope * _graphicsOptions.height / layoutHeight));
+    fitViewCamera(view, _viewAngle);
+}
+
+// A menu scene sees through the view's angle, in the GUI room, and opens with
 // its particles already running.
 SceneInitializer MainMenu::newViewInitializer(ISceneGraph &sceneGraph) const {
     const Control::Extent &extent = _controls.LBL_3DVIEW->extent();
@@ -184,49 +293,24 @@ SceneInitializer MainMenu::newViewInitializer(ISceneGraph &sceneGraph) const {
     initializer
         .aspect(extent.width / static_cast<float>(extent.height))
         .depth(kGUIViewClipNear, kGUIViewClipFar)
-        .perspective(glm::radians(kGUIViewAngle))
+        .perspective(glm::radians(_viewAngle))
         .room(newGUIRoom(sceneGraph, _services.resource.models))
         .prewarmEmitters();
     return initializer;
 }
 
-void MainMenu::setup3DView() {
-    if (_game.isTSL()) {
-        refreshScene();
+// The view is built alike in both games: the GUI room, the menu model looping its
+// default animation, and the camera at the model's camerahook, seeing the
+// view's angle. TSL picks its model from the remembered menu presentation
+// and may stand the remembered Sith Lord in it; KotOR always shows mainmenu.
+void MainMenu::refreshScene() {
+    if (!_controls.LBL_3DVIEW) {
         return;
     }
 
-    // The menu's scene is framed by its model's camerahook.
-    auto &sceneGraph = _services.scene.graphs.get(kSceneMainMenu);
-    std::shared_ptr<ModelSceneNode> model;
-    newViewInitializer(sceneGraph)
-        .modelSupplier([this, &model](ISceneGraph &graph) {
-            model = getKotorModel(graph);
-            return model;
-        })
-        .cameraFromModelNode("camerahook")
-        .invoke();
-    if (model) {
-        model->playAnimation(kViewAnimation, nullptr, viewAnimationProperties());
-    }
-
-    _controls.LBL_3DVIEW->setSceneName(kSceneMainMenu);
-}
-
-void MainMenu::refreshScene() {
-    if (!_game.isTSL() || !_controls.LBL_3DVIEW) return;
-
     if (_controls.LB_MODULES && _controls.LB_MODULES->isVisible()) {
-        _controls.LB_MODULES->setVisible(false);
-        for (auto &button : {_controls.BTN_EXIT, _controls.BTN_LOADGAME,
-                 _controls.BTN_MOVIES, _controls.BTN_NEWGAME, _controls.BTN_OPTIONS,
-                 _controls.BTN_MUSIC}) {
-            button->setVisible(true);
-        }
-        _controls.BTN_WARP->setVisible(_game.options().game.developer);
-        _controls.LBL_GAMELOGO->setVisible(true);
+        showMenu(true);
     }
-    _controls.LBL_3DVIEW->setVisible(true);
 
     // clear() drops roots but keeps the node arena. Replace only this scene so
     // repeated returns also release obsolete emitters, cameras and listeners.
@@ -234,27 +318,40 @@ void MainMenu::refreshScene() {
     _services.scene.graphs.reset(kSceneMainMenu);
     auto &sceneGraph = _services.scene.graphs.get(kSceneMainMenu);
     const auto &state = _game.options().game.menuPresentation;
-    auto model = _services.resource.models.get(state.modelResRef(true));
-    if (!model) return;
+    auto model = _services.resource.models.get(state.modelResRef(_game.isTSL()));
+    if (!model) {
+        return;
+    }
     auto environment = sceneGraph.newModel(model, ModelUsage::GUI);
-    if (!environment) return;
+    if (!environment) {
+        return;
+    }
     newViewInitializer(sceneGraph)
         .modelSupplier([environment](ISceneGraph &) { return environment; })
         .invoke();
-    // mainmenu03 also has a character-local camerahook. Select the scene's
-    // direct child by number, avoiding the duplicate-name lookup entirely.
+    // mainmenu03 also has a character-local camerahook, so the root's own
+    // child of that name comes first. A model without one leaves the camera
+    // where the scene put it.
     if (auto camera = sceneGraph.camera()) {
+        ModelNodeSceneNode *hook {nullptr};
         for (const auto &child : model->rootNode()->children()) {
             if (child->name() == "camerahook") {
-                environment->getNodeByNumber(child->number())->addChild(camera->get());
+                hook = environment->getNodeByNumber(child->number());
                 break;
             }
+        }
+        if (!hook) {
+            hook = environment->getNodeByName("camerahook");
+        }
+        if (hook) {
+            hook->addChild(camera->get());
         }
     }
     environment->playAnimation(kViewAnimation, nullptr, viewAnimationProperties());
     _controls.LBL_3DVIEW->setSceneName(kSceneMainMenu);
 
-    if (MenuPresentation::validateSelector(state.selector) == 4 && state.leader) {
+    if (_game.isTSL() && MenuPresentation::validateSelector(state.selector) == MenuPresentation::kSithLordSelector &&
+        state.leader) {
         try {
             _leader = _game.newPresentationCreature(kSceneMainMenu);
             _leader->setPresentation(*state.leader);
@@ -267,12 +364,12 @@ void MainMenu::refreshScene() {
             if (node) {
                 // Resolve through the supermodel and propagate to the head,
                 // without any runtime action or AI state.
-                auto animation = node->model().getAnimation("evil") ? "evil" : "pause1";
-                if (std::string_view(animation) != "evil") {
+                const bool evil = static_cast<bool>(node->model().getAnimation("evil"));
+                if (!evil) {
                     warn("Main menu leader model has no evil animation");
                 }
-                node->playAnimation(animation, nullptr,
-                    AnimationProperties::fromFlags(AnimationFlags::loop | AnimationFlags::propagate));
+                node->playAnimation(evil ? "evil" : "pause1", nullptr,
+                                    AnimationProperties::fromFlags(AnimationFlags::loop | AnimationFlags::propagate));
                 sceneGraph.addRoot(node);
             } else {
                 _leader.reset();
@@ -284,35 +381,43 @@ void MainMenu::refreshScene() {
     }
 }
 
-std::shared_ptr<ModelSceneNode> MainMenu::getKotorModel(ISceneGraph &sceneGraph) {
-    auto model = _services.resource.models.get("mainmenu");
-    if (!model) {
-        return nullptr;
-    }
-    return sceneGraph.newModel(model, ModelUsage::GUI);
-}
-
+// The developer's module list holds the keyboard on its first row as it
+// opens.
 void MainMenu::startModuleSelection() {
     loadModuleNames();
+    showMenu(false);
+    _gui->clearActiveControl();
+    _gui->setActiveControl(*_controls.LB_MODULES);
+}
 
-    _controls.LB_MODULES->setVisible(true);
-    _controls.BTN_EXIT->setVisible(false);
-    _controls.BTN_LOADGAME->setVisible(false);
-    _controls.BTN_MOVIES->setVisible(false);
-    _controls.BTN_NEWGAME->setVisible(false);
-    _controls.BTN_OPTIONS->setVisible(false);
-    _controls.BTN_WARP->setVisible(false);
-    _controls.LBL_3DVIEW->setVisible(false);
-    _controls.LBL_GAMELOGO->setVisible(false);
+// Leaving the module list brings the menu back, with New Game holding the
+// keyboard.
+void MainMenu::closeModuleSelection() {
+    showMenu(true);
+    _gui->clearActiveControl();
+    _gui->selectActiveControl(*_controls.BTN_NEWGAME);
+}
 
+// The developer's module list stands in place of the menu's buttons, logo
+// and view; the warp button shows only in developer mode.
+void MainMenu::showMenu(bool shown) {
+    _controls.LB_MODULES->setVisible(!shown);
+    for (auto &control : {_controls.BTN_EXIT, _controls.BTN_LOADGAME, _controls.BTN_MOVIES, _controls.BTN_NEWGAME,
+                          _controls.BTN_OPTIONS}) {
+        control->setVisible(shown);
+    }
+    _controls.BTN_WARP->setVisible(shown && _game.options().game.developer);
+    _controls.LBL_3DVIEW->setVisible(shown);
+    _controls.LBL_GAMELOGO->setVisible(shown);
     if (_game.isTSL()) {
-        _controls.BTN_MUSIC->setVisible(false);
+        _controls.BTN_MUSIC->setVisible(shown);
     } else {
-        _controls.LBL_MENUBG->setVisible(false);
+        _controls.LBL_MENUBG->setVisible(shown);
     }
 }
 
 void MainMenu::loadModuleNames() {
+    _controls.LB_MODULES->clearItems();
     for (auto &module : _game.moduleNames()) {
         ListBox::Item item;
         item.tag = module;
@@ -328,14 +433,30 @@ void MainMenu::onModuleSelected(const std::string &name) {
 }
 
 bool MainMenu::handle(const input::Event &event) {
+    // A box that closes puts the pointer back where it was, which is told a
+    // frame later as a move to where the pointer already rests.
+    if (event.type == input::EventType::MouseMotion) {
+        if (_restingPointer == glm::ivec2(event.motion.x, event.motion.y)) {
+            return true;
+        }
+        _restingPointer.reset();
+    }
     if (!_page) {
+        // Escape leaves the developer's module list.
+        if (event.type == input::EventType::KeyDown && !event.key.repeat &&
+            event.key.code == input::KeyCode::Escape && _controls.LB_MODULES && _controls.LB_MODULES->isVisible()) {
+            closeModuleSelection();
+            return true;
+        }
         return GameGUI::handle(event);
     }
-    // An open page takes every input; Escape closes it with a click, as Back
-    // does.
+    // An open page takes every input; Escape, not repeated, closes it with a
+    // click, as Back does.
     if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
-        playClickSound();
-        closePage();
+        if (!event.key.repeat) {
+            playClickSound();
+            closePage();
+        }
         return true;
     }
     _page->handle(event);
@@ -353,6 +474,20 @@ void MainMenu::onClick(const std::string &control) {
 
 void MainMenu::update(float dt) {
     GameGUI::update(dt);
+    // A message the menu came up with, such as a load that failed, goes first:
+    // a second one would take its place.
+    if (_saveSpaceCheckDue && !_game.isMessageBoxUp()) {
+        checkSaveSpace();
+    }
+    // The frame that first drew the menu may have been long, loading it, so
+    // the count begins after it.
+    if (!_sinceDrawn) {
+        if (_drawn) {
+            _sinceDrawn = 0.0f;
+        }
+    } else if (*_sinceDrawn < kClickDelay) {
+        *_sinceDrawn += dt;
+    }
     if (_fadingSong) {
         _fadeTime += dt;
         if (_fadeTime < kSongFadeTime) {
@@ -370,13 +505,8 @@ void MainMenu::update(float dt) {
         return;
     }
     _nextHold = std::max(0.0f, _nextHold - dt);
-    // The row the player moves to, by pointer or key, is the chosen song.
-    const int row = _musicControls.LB_MUSIC->selectedItemIndex();
-    if (row >= 0 && row != _chosenSong) {
-        chooseSong(row);
-    }
     // A song that ends gives way to the next unless it loops.
-    if (_playing && !_looping && (!_song || !_song->isPlaying())) {
+    if (_playing && !_looping && !_song->isPlaying()) {
         playNextSong();
     }
 }
@@ -386,10 +516,11 @@ void MainMenu::render() {
     if (_page) {
         _page->render();
     }
+    _drawn = true;
 }
 
 std::shared_ptr<IGUI> MainMenu::loadPage(const std::string &name) {
-    // The pages keep the layout size of their game, not the title screen's.
+    // The pages are laid out as the other screens of their game.
     auto gui = _services.gui.guis.get(guiResRef(name), [this](IGUI &gui) { GameGUI::preload(gui); });
     if (!gui) {
         throw ResourceNotFoundException("GUI not found: " + guiResRef(name));
@@ -405,16 +536,20 @@ void MainMenu::openPage(IGUI &page) {
 }
 
 void MainMenu::closePage() {
+    // The page gives up a held press first: the volume slider reports its
+    // value as it is released.
+    _page->clearSelection();
     if (_page == _musicGUI.get()) {
-        if (_song) {
-            _song->stop();
-            _song.reset();
+        for (auto *song : {&_song, &_fadingSong}) {
+            if (*song) {
+                (*song)->stop();
+                song->reset();
+            }
         }
         _playing = false;
         // The player's volume was for the player alone.
         _services.audio.mixer.setVolume(AudioType::Music, _optionsMusicVolume);
     }
-    _page->clearSelection();
     _page = nullptr;
     _game.playMusic(_musicResRef);
 }
@@ -526,13 +661,19 @@ void MainMenu::loadMusicPage() {
     controls.LB_MUSIC = std::static_pointer_cast<ListBox>(find("LB_MUSIC"));
     controls.SLI_VOLUME = std::static_pointer_cast<Slider>(find("SLI_VOLUME"));
     fillK2SectionStrip(controls.LBL_BAR1, controls.LBL_BAR2);
-    // The song under the pointer is the chosen one, and a click on a song, or
-    // Return, plays it, as Play does. Each song's row is a song row high.
-    controls.LB_MUSIC->setSelectionMode(ListBox::SelectionMode::OnHover);
+    // A press on a song chooses it, and it stays chosen as the pointer moves
+    // on; a double click, or Return, plays it, as Play does. Each song's row
+    // is a song row high.
+    controls.LB_MUSIC->setSelectionMode(ListBox::SelectionMode::OnClick);
     controls.LB_MUSIC->setItemAuthoredHeight(kSongRowHeight);
-    controls.LB_MUSIC->setOnItemClick([this](const std::string &tag) {
-        chooseSong(std::stoi(tag));
+    controls.LB_MUSIC->setOnItemDoubleClick([this](const std::string &) {
         playChosenSong();
+    });
+    // The row the player presses, or moves to by key, is the chosen song.
+    controls.LB_MUSIC->setOnSelectedItemChanged([this](int row) {
+        if (row >= 0) {
+            chooseSong(row);
+        }
     });
 
     controls.BTN_PLAY->setOnClick([this]() {
@@ -565,9 +706,10 @@ void MainMenu::loadMusicPage() {
     controls.SLI_VOLUME->setOnSelectionChanged([slider = controls.SLI_VOLUME.get()](bool selected) {
         slider->setThumbPulsing(selected);
     });
-    // The page's buttons and songs sound as the pointer reaches them, and a
-    // song and Back click as they are clicked; Play, Loop, Stop and Next make
-    // no click. The buttons never take the keyboard from the list.
+    // The page's buttons sound as the pointer reaches them, and a song as it
+    // is chosen; a song played by a double click, and Back, click. Play, Loop,
+    // Stop and Next make no click. The buttons never take the keyboard from
+    // the list.
     for (const auto &button : {controls.BTN_PLAY, controls.BTN_LOOP, controls.BTN_STOP, controls.BTN_NEXT, controls.BTN_BACK}) {
         button->setTakesKeyboardOnHover(false);
     }
@@ -594,7 +736,6 @@ void MainMenu::openMusic() {
         Song song {table->getString(row, "filename"),
                    _services.resource.strings.getText(table->getInt(row, "strrefname"))};
         ListBox::Item item;
-        item.tag = std::to_string(_songs.size());
         item.text = song.name;
         list.addItem(std::move(item));
         _songs.push_back(std::move(song));
@@ -608,8 +749,11 @@ void MainMenu::openMusic() {
     _musicControls.LBL_TRACKNUM->setTextMessage("");
     _optionsMusicVolume = _game.options().audio.musicVolume;
     _musicControls.SLI_VOLUME->setValue(_optionsMusicVolume);
-    // The page opens with no song chosen.
+    // The page opens with no song chosen. Until one is, the pointer coming
+    // back to the list from the volume does not give it the keyboard, which
+    // would choose the first song.
     list.clearSelection();
+    list.setTakesKeyboardOnHover(false);
     openPage(*_musicGUI);
 }
 
@@ -618,13 +762,18 @@ void MainMenu::openMusic() {
 void MainMenu::chooseSong(int row) {
     auto &list = *_musicControls.LB_MUSIC;
     if (_chosenSong >= 0 && _chosenSong < list.getItemCount()) {
-        list.setItemColors(_chosenSong, std::nullopt, std::nullopt);
+        list.clearItemColors(_chosenSong);
     }
     _chosenSong = row;
+    list.setTakesKeyboardOnHover(true);
+    _musicGUI->setActiveControl(list);
     list.setItemColors(row, kTSLColorBonus, kTSLColorBonus);
     _musicControls.LBL_TRACKNUM->setTextMessage(str(boost::format("%d/%d") % (row + 1) % _songs.size()));
 }
 
+// The song is decoded in the background, and is heard once it is ready. One
+// that is not there leaves the player stopped; one that turns out not to
+// decode gives way to the next, as a song that ends does.
 void MainMenu::playChosenSong() {
     if (_chosenSong < 0) {
         return;
@@ -633,31 +782,45 @@ void MainMenu::playChosenSong() {
         stopSong();
     }
     const auto &song = _songs[_chosenSong];
-    _song = _services.audio.mixer.play(
-        _services.resource.audioClips.get(song.resRef), AudioType::Music, kMusicSoundGroup, 1.0f, _looping);
-    _musicControls.LBL_TRACKNAME->setTextMessage(song.name);
-    _playing = true;
-}
-
-// Next moves to the following song, from the last to the first, and plays it.
-void MainMenu::playNextSong() {
-    if (_songs.empty()) {
-        return;
+    _song = _services.audio.mixer.playPending(
+        _services.resource.audioClips.request(song.resRef), AudioType::Music, kMusicSoundGroup, 1.0f, _looping);
+    _playing = _song && _song->isPlaying();
+    if (_playing) {
+        _playingSong = _chosenSong;
     }
-    const int next = _chosenSong >= 0 && _chosenSong + 1 < static_cast<int>(_songs.size()) ? _chosenSong + 1 : 0;
-    _musicControls.LB_MUSIC->setSelectedItemIndex(next);
-    _musicControls.LB_MUSIC->scrollToItem(next);
-    chooseSong(next);
-    playChosenSong();
+    _musicControls.LBL_TRACKNAME->setTextMessage(_playing ? song.name : "");
 }
 
+// Next moves to the song after the one playing that can be played, from the
+// last to the first, and plays it. The chosen one counts only when none plays.
+// Each song is tried once.
+void MainMenu::playNextSong() {
+    const int count = static_cast<int>(_songs.size());
+    const int from = _playing ? _playingSong : _chosenSong;
+    for (int step = 1; step <= count; ++step) {
+        // The list's selection chooses the song, and scrolls to it.
+        _musicControls.LB_MUSIC->setSelectedItemIndex((from + step) % count);
+        playChosenSong();
+        if (_playing) {
+            return;
+        }
+    }
+}
+
+// A song that is heard fades out. One still being decoded, which has no length
+// yet, stops at once, and leaves the song before it to its fade.
 void MainMenu::stopSong() {
     _playing = false;
-    if (_fadingSong) {
-        _fadingSong->stop();
+    if (_song->duration() > 0.0f) {
+        if (_fadingSong) {
+            _fadingSong->stop();
+        }
+        _fadingSong = std::move(_song);
+        _fadeTime = 0.0f;
+    } else {
+        _song->stop();
+        _song.reset();
     }
-    _fadingSong = std::move(_song);
-    _fadeTime = 0.0f;
     _musicControls.LBL_TRACKNAME->setTextMessage("");
 }
 

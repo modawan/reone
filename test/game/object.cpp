@@ -3491,7 +3491,6 @@ TEST(GameGUIScalingDefault, should_apply_default_scaling_to_main_menu) {
     NiceMock<gui::MockGUI> gui;
 
     EXPECT_CALL(gui, setScaling(gui::GUI::ScalingMode::Scaled));
-    EXPECT_CALL(gui, setResolution(800, 600));
 
     menu.preload(gui);
 }

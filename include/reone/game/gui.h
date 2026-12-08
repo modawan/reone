@@ -26,6 +26,7 @@
 #include <glm/vec3.hpp>
 
 #include "reone/game/di/services.h"
+#include "reone/gui/sceneinitializer.h"
 
 #include "presentationgui.h"
 
@@ -196,11 +197,11 @@ protected:
 
     /**
      * Fits the camera of the 3D view \p view to the view's extent as it is
-     * now, seeing as the GUI views do (gui::kGUIViewAngle, between
-     * gui::kGUIViewClipNear and gui::kGUIViewClipFar). A view that shows no
+     * now, seeing \p angle degrees from top to bottom between
+     * gui::kGUIViewClipNear and gui::kGUIViewClipFar. A view that shows no
      * scene is left as it is.
      */
-    void fitViewCamera(const gui::Control &view) const;
+    void fitViewCamera(const gui::Control &view, float angle = gui::kGUIViewAngle) const;
 };
 
 } // namespace reone::game

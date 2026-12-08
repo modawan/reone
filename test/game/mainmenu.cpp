@@ -37,16 +37,23 @@ using namespace testing;
 namespace reone::game {
 class MainMenuTestAccess {
 public:
-    static void bind(MainMenu &menu, std::shared_ptr<gui::IGUI> gui, std::shared_ptr<gui::Label> label) {
+    static void bind(MainMenu &menu, std::shared_ptr<gui::IGUI> gui, std::shared_ptr<gui::Label> label,
+                     std::shared_ptr<gui::Button> newGame) {
         menu._gui = std::move(gui);
         menu._controls.LBL_3DVIEW = std::move(label);
+        menu._controls.BTN_NEWGAME = std::move(newGame);
     }
-    static void setup(MainMenu &menu) { menu.setup3DView(); }
     static std::shared_ptr<Creature> leader(MainMenu &menu) { return menu._leader; }
 };
 
+// The menu opens on a GUI of its own, with its New Game button and 3D view.
 MainMenu &TestGameModule::installMainMenu(Game &game) {
     game._mainMenu = std::make_unique<MainMenu>(game, game._services);
+    auto &services = game._services;
+    auto gui = std::make_shared<NiceMock<gui::MockGUI>>();
+    auto label = std::make_shared<gui::Label>(*gui, services.scene.graphs, services.graphics, services.resource);
+    auto newGame = std::make_shared<gui::Button>(*gui, services.scene.graphs, services.graphics, services.resource);
+    MainMenuTestAccess::bind(*game._mainMenu, gui, label, newGame);
     return *game._mainMenu;
 }
 } // namespace reone::game
@@ -130,7 +137,9 @@ protected:
         extent.width = kViewWidth;
         extent.height = kViewHeight;
         label->setExtent(extent);
-        MainMenuTestAccess::bind(*menu, gui, label);
+        auto newGame = std::make_shared<gui::Button>(*gui, engine.sceneModule().graphs(),
+                                                     engine.graphicsModule().services(), engine.resourceModule().services());
+        MainMenuTestAccess::bind(*menu, gui, label, newGame);
     }
     TestEngine engine;
     StubConsole console;
@@ -253,7 +262,7 @@ TEST_F(MainMenuTest, cold_entry_keeps_persisted_state_and_k1_keeps_its_original_
     environment->update(16.1f);
     EXPECT_TRUE(environment->isAnimationPlaying("default"));
     create(GameID::KotOR);
-    MainMenuTestAccess::setup(*menu);
+    menu->refreshScene();
     ASSERT_EQ(1u, graph->roots.size());
     auto malak = graph->roots.front();
     EXPECT_EQ("mainmenu", malak.lock()->model().name());
@@ -262,8 +271,6 @@ TEST_F(MainMenuTest, cold_entry_keeps_persisted_state_and_k1_keeps_its_original_
     ASSERT_TRUE(camera);
     // KotOR's menu is framed as TSL's is.
     EXPECT_EQ(guiViewProjection(), camera->projection());
-    menu->refreshScene();
-    EXPECT_EQ(malak.lock(), graph->roots.front().lock());
 }
 
 TEST_F(MainMenuTest, both_menus_stand_in_the_turned_gui_room_a_second_into_their_loop) {
@@ -272,7 +279,7 @@ TEST_F(MainMenuTest, both_menus_stand_in_the_turned_gui_room_a_second_into_their
     for (auto id : {GameID::TSL, GameID::KotOR}) {
         resetGraph();
         create(id);
-        MainMenuTestAccess::setup(*menu);
+        menu->refreshScene();
 
         // The room comes first, turned half round about the up axis.
         ASSERT_EQ(2u, graph->roots.size());
@@ -308,7 +315,7 @@ TEST_F(MainMenuTest, k1_menu_shows_the_backdrop_plane_behind_its_camerahook) {
     k1Model->init();
     ON_CALL(engine.resourceModule().models(), get("mainmenu")).WillByDefault(Return(k1Model));
     create(GameID::KotOR);
-    MainMenuTestAccess::setup(*menu);
+    menu->refreshScene();
     ASSERT_TRUE(graph->camera());
     auto &cameraNode = graph->camera()->get();
     auto camera = cameraNode.camera();
