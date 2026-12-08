@@ -193,6 +193,9 @@ public:
     /** A damage bonus code; blank outside iprp_damagecost. */
     virtual DamageCost damageCost(int row) const = 0;
 
+    /** The number of rows of iprp_damagecost. */
+    virtual int damageCostCount() const = 0;
+
     /** A monster damage code; blank outside iprp_monstcost. */
     virtual MonsterDamageCost monsterDamageCost(int row) const = 0;
 
@@ -299,6 +302,7 @@ public:
     const CostTable &costTable(const std::string &resRef) const override;
     const CostTable &costTableAt(int index) const override;
     DamageCost damageCost(int row) const override;
+    int damageCostCount() const override;
     MonsterDamageCost monsterDamageCost(int row) const override;
     int damageTypeCount() const override;
     int protectionCount() const override;

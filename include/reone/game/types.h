@@ -1326,6 +1326,9 @@ enum class SavingThrow {
     Will = 3
 };
 
+/** The saving throw of an effect or item property that is on all of them. */
+constexpr int kAllSavingThrows = 0;
+
 /** The outcome of a saving throw, as scripts number it. */
 enum class SavingThrowResult {
     Failed = 0,

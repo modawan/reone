@@ -292,6 +292,10 @@ DamageCost CombatTables::damageCost(int row) const {
     return rowOrBlank(_damageCosts, row);
 }
 
+int CombatTables::damageCostCount() const {
+    return static_cast<int>(_damageCosts.size());
+}
+
 MonsterDamageCost CombatTables::monsterDamageCost(int row) const {
     return rowOrBlank(_monsterDamageCosts, row);
 }

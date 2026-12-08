@@ -72,7 +72,6 @@ static constexpr int kSleepIcon = 27;
 static constexpr int kSlowIcon = 28;
 
 // A frightened or droid-stunned creature loses this much from every saving throw.
-static constexpr int kAllSavingThrows = 0;
 static constexpr int kStateSavingThrowPenalty = 2;
 
 // An entangled creature's attack and Dexterity penalties; the attack penalty
