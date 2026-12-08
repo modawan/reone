@@ -89,11 +89,17 @@ if(NOT MSVC)
 endif()
 
 if(ENABLE_THROW_SITE_TRACES)
-    find_package(Boost QUIET OPTIONAL_COMPONENTS stacktrace_from_exception)
-    if(TARGET Boost::stacktrace_from_exception)
-        message(STATUS "Throw-site traces: on")
+    # Boost reads a recorded throw site back only in ELF binaries and MSVC
+    # builds. On macOS its library still records one at every throw.
+    if(APPLE OR (WIN32 AND NOT MSVC))
+        message(STATUS "Throw-site traces: off, Boost can't read them back on this platform")
     else()
-        message(STATUS "Throw-site traces: off, Boost doesn't provide them")
+        find_package(Boost QUIET OPTIONAL_COMPONENTS stacktrace_from_exception)
+        if(TARGET Boost::stacktrace_from_exception)
+            message(STATUS "Throw-site traces: on")
+        else()
+            message(STATUS "Throw-site traces: off, Boost doesn't provide them")
+        endif()
     endif()
 endif()
 
