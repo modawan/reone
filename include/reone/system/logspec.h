@@ -51,9 +51,9 @@ ParsedLogSpec parseLogSpec(std::string_view text);
 
 /**
  * Writes a spec as parseLogSpec reads it, such as "info,script=trace": the
- * default level, then each channel that has a level of its own, in LogChannel
- * order. Throws std::logic_error for a channel or severity outside its enum,
- * as the name lookups do.
+ * default level, then each channel that has a level of its own, in the order
+ * logChannels() lists them. Throws std::logic_error for a channel or severity
+ * outside its enum, as the name lookups do.
  */
 std::string formatLogSpec(const LogSpec &spec);
 
