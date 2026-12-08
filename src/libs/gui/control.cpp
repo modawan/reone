@@ -1011,6 +1011,11 @@ void Control::setBorderFill(std::shared_ptr<Texture> texture) {
     giveFill(_border, std::move(texture), false);
 }
 
+void Control::copyBorderFill(const Border &source) {
+    _borderFillResRef.clear();
+    giveFill(_border, source.fill, source.fillMissing);
+}
+
 void Control::setBorderFillStyle(Border::FillStyle style) {
     if (!_border) {
         _border = std::make_shared<Border>();
@@ -1102,6 +1107,11 @@ void Control::setHilightFill(std::string resRef) {
 void Control::setHilightFill(std::shared_ptr<Texture> texture) {
     _hilightFillResRef.clear();
     giveFill(_hilight, std::move(texture), false);
+}
+
+void Control::copyHilightFill(const Border &source) {
+    _hilightFillResRef.clear();
+    giveFill(_hilight, source.fill, source.fillMissing);
 }
 
 void Control::setHilightFillStyle(Border::FillStyle style) {

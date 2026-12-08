@@ -387,6 +387,8 @@ public:
     void setBorderFill(std::string resRef);
     /** Sets the border's fill to \p texture; none takes the fill away. */
     void setBorderFill(std::shared_ptr<graphics::Texture> texture);
+    /** Sets the border's fill to \p source's: its art, the missing art it names, or none. */
+    void copyBorderFill(const Border &source);
     /** Sets how the border's fill covers the area inside its frame; a control without a border gets one with no pieces. */
     void setBorderFillStyle(Border::FillStyle style);
     void setBorderFillTransform(Border::FillTransform transform);
@@ -422,6 +424,8 @@ public:
     void setHilightFill(std::string resRef);
     /** Sets the hilight's fill to \p texture; none takes the fill away. */
     void setHilightFill(std::shared_ptr<graphics::Texture> texture);
+    /** Sets the hilight's fill to \p source's: its art, the missing art it names, or none. */
+    void copyHilightFill(const Border &source);
     /** Sets how the hilight's fill covers the area inside its frame; a control without a hilight gets one with no pieces. */
     void setHilightFillStyle(Border::FillStyle style);
     void setHilightFillTransform(Border::FillTransform transform);

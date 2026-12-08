@@ -155,6 +155,8 @@ public:
     static constexpr int kNoFuryDamageBonus = -1;
     /** The most experience a creature holds; an addition past it is refused. */
     static constexpr int kMaxExperience = std::numeric_limits<int>::max();
+    /** The experience table's amount for a level no experience reaches. */
+    static constexpr uint32_t kUnreachableExperience = 0xFFFFFFFF;
     /** The SoundSetFile value of a creature record without a voice. */
     static constexpr int kNoSoundSetId = 0xffff;
     /** The node of a character's body model its head is attached at. */
@@ -737,7 +739,7 @@ public:
     /**
      * The experience table's amount at the creature's level, up to and
      * including the title's maximum level; none past it. The maximum level's
-     * row normally holds 0xFFFFFFFF, the amount no experience reaches.
+     * row normally holds kUnreachableExperience.
      */
     std::optional<uint32_t> getNeededXP() const;
     /**

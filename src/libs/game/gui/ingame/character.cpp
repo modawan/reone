@@ -51,9 +51,6 @@ static constexpr int kScriptSelectTutorial = 10;
 // The question before an automatic level-up: from level <CUSTOM0> to <CUSTOM1>.
 static constexpr int kAutoLevelUpConfirmStrRef = 36811;
 
-/** The experience table's amount for a level no experience reaches. */
-static constexpr uint32_t kUnreachableExperience = 0xFFFFFFFF;
-
 // A mouse button going down on the 3D view's button turns the character a
 // step, the left button one way and the right the other, and the button
 // held goes on turning it smoothly, as far each tenth of a second.
@@ -492,7 +489,7 @@ void CharacterMenu::refreshExperience(const Creature &character) {
     if (needed) {
         showText(*_controls.LBL_NEEDED_XP, std::to_string(static_cast<int>(*needed)));
     }
-    const bool neededShown = needed && *needed != kUnreachableExperience;
+    const bool neededShown = needed && *needed != Creature::kUnreachableExperience;
     _controls.LBL_NEEDED_XP->setVisible(neededShown);
     _controls.LBL_NEXT_LEVEL->setVisible(neededShown);
 }

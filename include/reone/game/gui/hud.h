@@ -20,6 +20,7 @@
 #include <array>
 #include <functional>
 #include <optional>
+#include <string>
 
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
@@ -39,6 +40,8 @@
 namespace reone {
 
 namespace game {
+
+class Creature;
 
 class HUD : public GameGUI {
     friend class TestGameModule;
@@ -72,6 +75,8 @@ public:
      */
     TargetMenuPart targetMenuPartAt(int x, int y) const;
     void update(float dt) override;
+    /** The HUD comes back: the pause panel shown with it is laid out anew, then the pointer hovers as on any screen. */
+    void hoverOnOpening(glm::ivec2 pointer) override;
     void render() override;
     void renderModal();
     /** Leave the hovered control, and the action slot the pointer is on. */
@@ -274,6 +279,34 @@ private:
     float _combatMessageRemaining {0.0f};
     /** The line last shown on the combat line. */
     int _combatMessageStrref {0};
+    /** A party portrait's controls; only KotOR's layout has the level-up mark's background. */
+    struct PortraitControls {
+        gui::Button *button {nullptr};
+        gui::Label *portrait {nullptr};
+        gui::Label *back {nullptr};
+        gui::Label *levelUp {nullptr};
+        gui::Label *levelUpBackground {nullptr};
+        gui::Label *debilitated {nullptr};
+        gui::ProgressBar *vitality {nullptr};
+        gui::ProgressBar *force {nullptr};
+    };
+    /** The leader's portrait and the two after it. */
+    std::array<PortraitControls, 3> _portraits;
+    /** What a portrait's tooltip was last made from, so it is made again only when that changes. */
+    struct PortraitTooltipSource {
+        const Creature *member {nullptr};
+        std::string firstName;
+        std::string lastName;
+        int currentHitPoints {0};
+        int maxHitPoints {0};
+        int currentForce {0};
+        int maxForce {0};
+        int level {0};
+        int xp {0};
+
+        bool operator==(const PortraitTooltipSource &other) const;
+    };
+    std::array<PortraitTooltipSource, 3> _portraitTooltipSources;
     /** Whether each portrait's vitality bar was last shown poisoned. */
     std::array<std::optional<bool>, 3> _portraitPoisoned;
     bool _capturePresentation {false};
@@ -292,6 +325,8 @@ private:
      */
     void placeOnCanvas();
     void preload(gui::IGUI &gui) override;
+    /** Gather each party portrait's controls. */
+    void bindPortraits();
     void onGUILoaded() override;
     /** The main-interface indicator of a status row; the net shift and the influence and Force rows have none. */
     std::optional<std::reference_wrapper<gui::Label>> statusFlashLabel(StatusSummaryCategory category) const;
@@ -424,6 +459,18 @@ private:
     std::optional<int> portraitMemberIndex(int portrait) const;
     /** TSL: build the box the action bar's announcements and prompts show in. */
     void loadNoticeBox();
+    /** A party portrait's tooltip: its member's name, vitality, Force, level and the experience its next level needs. */
+    std::string portraitTooltip(const Creature &member) const;
+    /** Gives portrait \p index the tooltip of \p member, when what it is made from has changed. */
+    void updatePortraitTooltip(int index, const Creature &member);
+    /** Shows, flashes or drops the pending status reports, once they are due (statusSummaryDue). */
+    void updateStatusSummary(float dt);
+    /**
+     * Whether the minimap shows: with the Mini Map option on, outside the
+     * minigames, while there is a map to show and the party's map isn't
+     * disabled.
+     */
+    bool minimapShown() const;
 
     void toggleCombat(bool enabled);
     /** Clear All: the leader leaves combat mode and drops its actions, and the action bar its rejection. */
