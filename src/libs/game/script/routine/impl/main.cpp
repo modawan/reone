@@ -1110,14 +1110,7 @@ static Variable RemoveEffect(const std::vector<Variable> &args, const RoutineCon
 }
 
 static Variable GetIsEffectValid(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    bool valid;
-    try {
-        auto eEffect = getEffect(args, 0);
-        valid = static_cast<bool>(eEffect);
-    } catch (const RoutineArgumentException &ignored) {
-        valid = false;
-    }
-    return Variable::ofInt(static_cast<int>(valid));
+    return Variable::ofInt(getEffectOrNull(args, 0) ? 1 : 0);
 }
 
 static Variable GetEffectDurationType(const std::vector<Variable> &args, const RoutineContext &ctx) {

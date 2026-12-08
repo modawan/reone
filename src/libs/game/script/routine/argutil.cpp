@@ -93,12 +93,6 @@ static inline void throwIfObjectNotArea(const std::shared_ptr<Object> &object) {
     }
 }
 
-static inline void throwIfInvalidEffect(const std::shared_ptr<Effect> &effect) {
-    if (!effect || effect->type() == EffectType::Invalid) {
-        throw RoutineArgumentException("Invalid effect");
-    }
-}
-
 static inline void throwIfInvalidEvent(const std::shared_ptr<Event> &event) {
     if (!event) {
         throw RoutineArgumentException("Invalid event");
@@ -169,13 +163,27 @@ std::shared_ptr<Object> getObject(const std::vector<Variable> &args, int index, 
 }
 
 std::shared_ptr<Effect> getEffect(const std::vector<Variable> &args, int index) {
+    auto effect = getEffectOrNull(args, index);
+    if (!effect) {
+        throw RoutineArgumentException("Invalid effect");
+    }
+    return effect;
+}
+
+std::shared_ptr<Effect> getEffectOrNull(const std::vector<Variable> &args, int index) {
     throwIfMissing(args, index);
     throwIfUnexpectedType(VariableType::Effect, args[index].type);
     auto effect = std::static_pointer_cast<Effect>(args[index].engineType);
-    throwIfInvalidEffect(effect);
+    if (!effect || effect->type() == EffectType::Invalid) {
+        return nullptr;
+    }
     // A script effect is passed by value: a routine that transforms it must
     // not change the caller's effect.
     return effect->cloneEffect();
+}
+
+Variable invalidEffect(const RoutineContext &ctx) {
+    return Variable::ofEffect(ctx.game.newEffect<Effect>(EffectType::Invalid));
 }
 
 std::shared_ptr<Event> getEvent(const std::vector<Variable> &args, int index) {

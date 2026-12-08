@@ -505,7 +505,6 @@ static constexpr float kWalkStartSearchRadius = 2.0f;
 static constexpr int kMaximumDamageEffectModifier = 36;
 static constexpr int kMaximumElementalDamageBonus = 108;
 static constexpr int kBaseDamageFlag = 0x4000;
-static constexpr int kAllSavingThrows = 0;
 static constexpr int kFortitudeSavingThrow = 1;
 static constexpr int kReflexSavingThrow = 2;
 static constexpr int kWillSavingThrow = 3;
@@ -8266,8 +8265,8 @@ void Creature::moveAlignmentTo(int value) {
 
 bool Creature::isEffectLinkImmune(const Effect &effect) const {
     if (const auto *link = dynamic_cast<const LinkEffectsEffect *>(&effect)) {
-        return isEffectLinkImmune(*link->childEffect()) ||
-               isEffectLinkImmune(*link->parentEffect());
+        return (link->childEffect() && isEffectLinkImmune(*link->childEffect())) ||
+               (link->parentEffect() && isEffectLinkImmune(*link->parentEffect()));
     }
     EffectInstance record = effect.saveFacingInstance();
     int state = record.serializedType == SavedEffectTypes::setState ? record.integerParameter(0) : 0;
