@@ -52,7 +52,8 @@ public:
     void refreshControls();
     /**
      * Shows the sheet as it opens: its 3D view shows the leader afresh,
-     * facing the camera.
+     * facing the camera. Back from a level-up the sheet opened, the view
+     * stays as it was.
      */
     void open();
     /** The script selection panel has its title where the in-game menu's navigation is. */
@@ -187,6 +188,8 @@ private:
     bool _turnButtonHovered {false};
     /** The way a held mouse button turns the view's character: -1 or 1. */
     std::optional<int> _heldTurn;
+    /** Whether the sheet opened the level-up shown over it. */
+    bool _levelUpOpened {false};
 
     void onGUILoaded() override;
 
