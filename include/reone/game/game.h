@@ -1344,6 +1344,8 @@ public:
     void saveGraphicsOptions() const;
     /** Open these planet groups of the main menu's music list, and record them in the configuration. */
     void unlockPlanetSongs(int songs);
+    /** In TSL, open the main menu music list's songs of the planet a module loaded is on. */
+    void unlockModuleSongs(const std::string &moduleName);
     /**
      * Play \p resRef as the menu music, looping, in place of any; empty stops
      * it. Menu music keeps the area's music suspended.
@@ -2156,7 +2158,6 @@ public:
         const std::string &name,
         bool initialSaveRestore,
         std::shared_ptr<const resource::SaveWorkingState> workingState);
-    void unlockPlanetSongsOf(const std::string &name);
     /** Checks what the director prepared and makes it a destination to load. */
     PreparedDestinationModule validateDestination(
         std::unique_ptr<resource::PreparedModuleLoad> resources,

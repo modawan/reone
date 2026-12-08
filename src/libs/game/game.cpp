@@ -2308,15 +2308,6 @@ struct LoadEpochGuard {
 
 } // namespace
 
-// Every module the sequel loads but 950COR opens the music list's songs of its
-// planet, the leading digit of its name.
-void Game::unlockPlanetSongsOf(const std::string &name) {
-    if (isTSL() && !name.empty() && std::isdigit(static_cast<unsigned char>(name.front())) &&
-        !boost::iequals(name, "950cor")) {
-        unlockPlanetSongs(1 << (name.front() - '0'));
-    }
-}
-
 bool Game::loadModule(
     const std::string &name,
     std::string entry,
@@ -2324,7 +2315,7 @@ bool Game::loadModule(
     assert(!isTransitionPending() && "a module loaded while a transition is under way");
     info("Preparing module '" + name + "'", LogChannel::Loading);
     LoadEpochGuard loadEpochGuard {_timingDiscontinuity};
-    unlockPlanetSongsOf(name);
+    unlockModuleSongs(name);
     PreparedDestinationModule prepared;
     try {
         prepared = prepareDestinationModule(
@@ -3480,6 +3471,9 @@ bool Game::restoreSaveLoad(PreparedSaveLoad prepared) {
     R_PROFILE_ZONE("Game::restoreSaveLoad");
     const NFO &nfo = prepared.nfo;
     _cheatUsed = nfo.cheatUsed;
+    // A saved game's module opens its planet's songs, as any module TSL loads
+    // does.
+    unlockModuleSongs(prepared.destination.name);
     // The loading screen's hints carry on where the saved game left them:
     // TSL keeps the story turns of the first ten areas, KotOR its one. The
     // next story hint of the area is shown. An autosave taken on the way into
@@ -6592,7 +6586,7 @@ bool Game::beginTransition() {
     releaseInputOnModuleEntry();
     const std::string &name = request->module;
     info("Preparing module '" + name + "'", LogChannel::Loading);
-    unlockPlanetSongsOf(name);
+    unlockModuleSongs(name);
     try {
         request->preparation = _services.resource.director.beginModulePreparation(
             name, _services.resource.director.committedSaveWorkingState());
@@ -8184,6 +8178,19 @@ void Game::saveGraphicsOptions() const {
     reone::game::saveGraphicsOptions(_options.game.configurationPath, _options.graphics);
     saveDisplayOptions(_options.game.configurationPath, _options.game.brightness,
                        isTSL() ? std::optional<bool>(_options.game.forceSpeed) : std::nullopt);
+}
+
+// The module whose planet songs stay locked when it loads.
+static constexpr char kLockedSongsModule[] = "950cor";
+
+// Every module the sequel loads but 950COR opens the music list's songs of
+// its planet, the leading digit of its name.
+void Game::unlockModuleSongs(const std::string &moduleName) {
+    if (!isTSL() || moduleName.empty() || boost::iequals(moduleName, kLockedSongsModule) ||
+        !std::isdigit(static_cast<unsigned char>(moduleName.front()))) {
+        return;
+    }
+    unlockPlanetSongs(1 << (moduleName.front() - '0'));
 }
 
 void Game::unlockPlanetSongs(int songs) {
