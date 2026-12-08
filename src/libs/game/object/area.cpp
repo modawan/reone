@@ -629,6 +629,13 @@ void Area::loadGIT(
 void Area::loadProperties(const resource::Gff &git) {
     // A field the area file leaves out keeps its current value. The restrict
     // mode and TSL's disabled transit are kept from the area file.
+    // Where nothing says whether rain or snow falls, it is as the last roll
+    // left it.
+    if (git.readBool(_weatherRolled, "WeatherStarted")) {
+        _weatherOn = _weatherRolled;
+    }
+    git.readBool(_weatherOn, "WeatherOn");
+    git.readFloat(_weatherTimer, "WeatherTimer");
     auto properties = git.findStruct("AreaProperties");
     if (!properties) {
         return;
@@ -958,8 +965,11 @@ void Area::updateWeather(float dt) {
     if (_weatherTimer <= 0.0f) {
         const int roll = randomInt(0, 99);
         const int chance = _chanceRain != 0 ? _chanceRain : (_chanceSnow != 0 ? _chanceSnow : _chanceLightning);
-        if (chance != 0) {
-            _weatherOn = roll < chance;
+        // A roll that comes out as the last one did leaves what a script
+        // started or stopped since.
+        if (const bool on = roll < chance; on != _weatherRolled) {
+            _weatherRolled = on;
+            _weatherOn = on;
         }
         // A stall longer than a whole period rolls once, not once for each.
         _weatherTimer = _weatherTimer + kWeatherRollSeconds > 0.0f ? _weatherTimer + kWeatherRollSeconds : kWeatherRollSeconds;

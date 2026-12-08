@@ -8361,10 +8361,11 @@ static Variable EnableRain(const std::vector<Variable> &args, const RoutineConte
     // Load
     auto nFlag = getInt(args, 0);
 
-    // Transform
-
     // Execute
-    throw RoutineNotImplementedException("EnableRain");
+    if (auto module = ctx.game.module(); module && module->area()) {
+        module->area()->enableRain(nFlag != 0);
+    }
+    return Variable::ofNull();
 }
 
 static Variable DisplayMessageBox(const std::vector<Variable> &args, const RoutineContext &ctx) {
