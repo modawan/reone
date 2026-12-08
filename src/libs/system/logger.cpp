@@ -17,6 +17,7 @@
 
 #include "reone/system/logger.h"
 #include "reone/system/checkutil.h"
+#include "reone/system/crashreport.h"
 #include "reone/system/lognames.h"
 #include "reone/system/threadutil.h"
 
@@ -25,6 +26,18 @@
 namespace reone {
 
 static constexpr int kBufferSize = 512;
+
+// A line's backtrace, set off from its message. Inside a catch block, the
+// stack the exception was thrown from also holds the frames that caught it.
+static std::string backtraceForLine() {
+    auto thrownFrom = thrownFromBacktrace();
+    auto text = thrownFrom.empty() ? "\nBacktrace:\n" + currentBacktrace() : "\nThrown from:\n" + thrownFrom;
+    // Every frame ends its own line, and append ends the line it writes.
+    if (text.back() == '\n') {
+        text.pop_back();
+    }
+    return text;
+}
 
 Logger Logger::instance;
 
@@ -64,6 +77,10 @@ LogSpec Logger::spec() const {
     return _spec;
 }
 
+void Logger::setBacktraceSeverity(LogSeverity severity) {
+    _backtraceSeverity.store(severity, std::memory_order_relaxed);
+}
+
 void Logger::deinit() {
     if (!_inited) {
         return;
@@ -78,6 +95,9 @@ void Logger::append(std::string message,
                     LogSeverity severity) {
     if (!isEnabled(channel, severity)) {
         return;
+    }
+    if (severity >= _backtraceSeverity.load(std::memory_order_relaxed)) {
+        message += backtraceForLine();
     }
 
     // Print time in seconds from the start of the program (from the logger
