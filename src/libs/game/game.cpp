@@ -2458,11 +2458,11 @@ void Game::endSourceSession(const std::string &destination) {
         retireActiveModuleRuntime();
     }
 
-    // Do not carry a displayed or pending batch, indicator, or GUI controls
-    // across module teardown. OnLoad events start a new batch for the
-    // destination module.
+    // Pending status reports, and the reports still to be swallowed, carry
+    // over to the destination module, whose OnLoad reports join them; a
+    // displayed batch, the indicators and the GUI controls do not.
     _floatingText.reset();
-    _statusSummary.reset();
+    _statusSummary.acknowledge();
     if (_hud) {
         _hud->resetStatusSummaryPresentation();
     }
@@ -3531,6 +3531,7 @@ Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor 
         for (size_t i = 1; i <= kAutosaveMovieCount; ++i) {
             autosave.movies.push_back(params->getString("MOVIE" + std::to_string(i)));
         }
+        autosave.statusSummary = params->findStruct("STATUSSUMMARY");
         prepared.autosave = std::move(autosave);
     }
     validatePartyLoad(prepared.partyTable.get());
@@ -3734,6 +3735,18 @@ bool Game::restoreSaveLoad(PreparedSaveLoad prepared) {
         captureSaveResourceShadow(
             {SaveResourceKind::Inventory, {}}, *prepared.inventory);
         deserializeInventory(*prepared.inventory);
+    }
+
+    // The status reports pending when the save was made: TSL keeps them with
+    // the party, in the last entry of its cost multipliers, and an autosave
+    // taken on the way into a module with the entry, which has the last word.
+    if (isTSL() && prepared.partyTable) {
+        if (auto tail = partyListTail(*prepared.partyTable, kPartyCostMultiplierList)) {
+            _statusSummary.restore(*tail);
+        }
+    }
+    if (prepared.autosave && prepared.autosave->statusSummary) {
+        _statusSummary.restore(*prepared.autosave->statusSummary);
     }
 
     const bool loaded = loadPreparedModule(
@@ -4045,17 +4058,17 @@ Game::PartyTable Game::parsePartyTable(const resource::Gff &ptGff) const {
     }
     // TSL keeps whether the map and regeneration are disabled in the last
     // entry of the base items' cost multipliers.
-    if (const auto multipliers = ptGff.getList("PT_COST_MULT_LIS"); !multipliers.empty()) {
-        state.mapDisabled = multipliers.back()->getBool("PT_DISABLEMAP");
-        state.regenerationDisabled = multipliers.back()->getBool("PT_DISABLEREGEN");
+    if (const auto tail = partyListTail(ptGff, kPartyCostMultiplierList)) {
+        state.mapDisabled = tail->getBool("PT_DISABLEMAP");
+        state.regenerationDisabled = tail->getBool("PT_DISABLEREGEN");
     }
     // TSL keeps the party's forfeit conditions, and the one last broken, in
     // the side deck's last entry.
-    if (const auto sideDeck = ptGff.getList("PT_PAZSIDELIST"); !sideDeck.empty()) {
-        state.forfeitViolation = sideDeck.back()->getInt("FORFEITVIOL");
-        state.forfeitConditions = sideDeck.back()->getInt("FORFEITCONDS");
+    if (const auto tail = partyListTail(ptGff, kPartySideDeckList)) {
+        state.forfeitViolation = tail->getInt("FORFEITVIOL");
+        state.forfeitConditions = tail->getInt("FORFEITCONDS");
     }
-    for (const auto &entry : ptGff.getList("PT_COST_MULT_LIS")) {
+    for (const auto &entry : ptGff.getList(kPartyCostMultiplierList)) {
         state.baseItemCostMultipliers.push_back(entry->getFloat("PT_COST_MULT_VAL", 1.0f));
     }
     for (const auto &entry : ptGff.getList("PT_ITEM_COST_LST")) {
@@ -4125,7 +4138,7 @@ void Game::deserializeGalaxyMap(resource::Gff &ptGff) {
 
 void Game::deserializePazaakPartyTable(resource::Gff &ptGff) {
     const auto &pazaakCards = ptGff.getList("PT_PAZAAKCARDS");
-    const auto &pazaakSide = ptGff.getList("PT_PAZSIDELIST");
+    const auto &pazaakSide = ptGff.getList(kPartySideDeckList);
     // The saved list holds a count of each of the title's card types, then
     // one more entry that is not a card and stays out of the collection.
     const size_t cardTypes = isTSL() ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;

@@ -228,7 +228,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     // The base items' cost multipliers go into the entries the table was
     // loaded with, which keep what else the game wrote there. A table without
     // them starts with a neutral multiplier for each base item.
-    auto baseItemCosts = result->getList("PT_COST_MULT_LIS");
+    auto baseItemCosts = result->getList(kPartyCostMultiplierList);
     for (size_t i = 0; i < state.baseItemCostMultipliers.size(); ++i) {
         auto multiplier = Gff::Field::newFloat("PT_COST_MULT_VAL", state.baseItemCostMultipliers[i]);
         if (i < baseItemCosts.size()) {
@@ -243,7 +243,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
             baseItemCosts.push_back(Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 1.0f)).build());
         }
     }
-    put(*result, Gff::Field::newList("PT_COST_MULT_LIS", std::move(baseItemCosts)));
+    put(*result, Gff::Field::newList(kPartyCostMultiplierList, std::move(baseItemCosts)));
     std::vector<std::shared_ptr<Gff>> itemCosts;
     for (const auto &[tag, multiplier] : state.itemCostMultipliers) {
         itemCosts.push_back(Gff::Builder()
@@ -350,14 +350,18 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
         put(*result, Gff::Field::newList("PT_INFLUENCE", std::move(influence)));
 
         // The base items' cost multipliers carry the map and regeneration
-        // switches in their last entry.
-        auto multipliers = result->getList("PT_COST_MULT_LIS");
+        // switches and the pending status reports in their last entry, where
+        // loading reads them.
+        auto multipliers = result->getList(kPartyCostMultiplierList);
         if (multipliers.empty()) {
             throw ValidationException("no base item cost multiplier to carry the map and regeneration switches");
         }
         put(*multipliers.back(), Gff::Field::newInt("PT_DISABLEMAP", state.mapDisabled));
         put(*multipliers.back(), Gff::Field::newInt("PT_DISABLEREGEN", state.regenerationDisabled));
-        put(*result, Gff::Field::newList("PT_COST_MULT_LIS", std::move(multipliers)));
+        for (auto &field : _game._statusSummary.savedFields(true)) {
+            put(*multipliers.back(), std::move(field));
+        }
+        put(*result, Gff::Field::newList(kPartyCostMultiplierList, std::move(multipliers)));
     }
 
     const size_t tutorialBytes = tsl ? Party::kTutorialShownBytes : Party::kK1TutorialShownBytes;
@@ -427,7 +431,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
         put(*sideDeck.back(), Gff::Field::newInt("FORFEITVIOL", state.forfeitViolation));
         put(*sideDeck.back(), Gff::Field::newInt("FORFEITCONDS", state.forfeitConditions));
     }
-    put(*result, Gff::Field::newList("PT_PAZSIDELIST", std::move(sideDeck)));
+    put(*result, Gff::Field::newList(kPartySideDeckList, std::move(sideDeck)));
 
     std::vector<std::shared_ptr<Gff>> journal;
     for (const auto &quest : _game._journal.quests()) {
@@ -681,6 +685,13 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildModuleEntryNfo() const {
     put(*result, Gff::Field::newCExoString("SCREENSHOT", entry.loadScreen));
     putSessionNfoFields(*result);
 
+    // The status reports pending as the module is left carry over to the
+    // module entered.
+    auto summary = Gff::Builder().type(0).build();
+    for (auto &field : _game._statusSummary.savedFields(_game.isTSL())) {
+        put(*summary, std::move(field));
+    }
+
     auto params = Gff::Builder().type(0).build();
     put(*params, Gff::Field::newCExoString("LOADMUSIC", entry.loadMusic));
     put(*params, Gff::Field::newCExoString("STARTWAYPOINT", entry.startWaypoint));
@@ -696,10 +707,16 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildModuleEntryNfo() const {
     put(*params, Gff::Field::newWord("TIME_MILLISECOND", entry.millisecond));
     put(*params, Gff::Field::newDword("TIME_PAUSEDAY", entry.pauseDay));
     put(*params, Gff::Field::newDword("TIME_PAUSETIME", entry.pauseTime));
+    put(*params, Gff::Field::newStruct("STATUSSUMMARY", std::move(summary)));
     put(*result, Gff::Field::newStruct("AUTOSAVEPARAMS", std::move(params)));
 
     putPortraits(*result);
     return result;
+}
+
+std::shared_ptr<Gff> partyListTail(const Gff &partyTable, const std::string &list) {
+    const auto entries = partyTable.getList(list);
+    return entries.empty() ? nullptr : entries.back();
 }
 
 ByteBuffer SaveWideSnapshotBuilder::availableNpcRecord(
@@ -941,7 +958,7 @@ void SaveWideSnapshotBuilder::validate(const SaveWideSnapshot &snapshot) const {
     const size_t cardTypes = _game.isTSL() ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
     if (party->getList("PT_AVAIL_NPCS").size() != npcCount ||
         party->getList("PT_PAZAAKCARDS").size() != cardTypes + 1 ||
-        party->getList("PT_PAZSIDELIST").size() != Party::kK1PazaakSideDeckSize) {
+        party->getList(kPartySideDeckList).size() != Party::kK1PazaakSideDeckSize) {
         throw ValidationException("generated PARTYTABLE title topology is invalid");
     }
     if (!_game.isTSL() &&

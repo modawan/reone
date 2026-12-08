@@ -1245,6 +1245,8 @@ public:
             std::string loadMusic;
             /** The movies of the transition the save was taken on. */
             std::vector<std::string> movies;
+            /** The status reports pending at the save (StatusSummaryAccumulator::restore); none when absent. */
+            std::shared_ptr<resource::Gff> statusSummary;
         };
 
         std::unique_ptr<resource::SaveSessionState> session;
