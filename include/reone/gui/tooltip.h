@@ -97,7 +97,7 @@ public:
 
     /** The wait runs; once it is over, the control the pointer is on shows its tooltip, if it has one. */
     void update(float dt);
-    /** Draws the tooltip shown, in its control's current text. */
+    /** Draws the tooltip shown, in its control's current text; nothing while that text is empty. */
     void render();
 
 private:

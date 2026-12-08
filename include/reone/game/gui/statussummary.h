@@ -60,6 +60,10 @@ private:
     std::function<void(StatusSummaryCategory)> _flash;
 
     void onGUILoaded() override;
+    /**
+     * Closes the summary shown: its entries are taken as seen, the pointer
+     * goes back, the summary's pause ends and the summary's cycle finishes.
+     */
     void acknowledge();
     void clearPresentation();
     /** Puts the pointer back where it stood when the summary opened. */

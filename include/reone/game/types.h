@@ -156,6 +156,13 @@ constexpr glm::vec3 kColorDisabledIcon = kK1ColorDisabledIcon;
  * as KotOR's workbench button's frame with something to act on.
  */
 constexpr glm::vec3 kColorWhite = kK1ColorEnabledIcon;
+/**
+ * KotOR's new-entry purple, which the floating experience text and the HUD's
+ * line for a walk that cannot get round use too.
+ */
+constexpr glm::vec3 kColorPurple = kGUIColorNew;
+/** The orange of the floating level-up text, and of the HUD's line for a debilitated leader. */
+constexpr glm::vec3 kColorOrange = glm::vec3(0.98f, 0.45f, 0.0f);
 /** The colour TSL gives the text of a disabled label or button. */
 constexpr glm::vec3 kTSLColorDisabledControlText = glm::vec3(0.13f, 0.9f, 0.7f);
 

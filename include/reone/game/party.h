@@ -338,7 +338,7 @@ public:
      *
      * @param sound whether the new leader makes its select sound
      */
-    void setPartyLeaderByIndex(int index, bool sound = true);
+    void setPartyLeaderByIndex(int index, bool sound);
     /**
      * The player hands the lead to the member at \p index in one leader
      * change, as changing character does: the members ahead of it move to

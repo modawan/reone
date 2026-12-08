@@ -30,10 +30,6 @@ class Button;
 class Label;
 } // namespace gui
 
-namespace graphics {
-class Texture;
-} // namespace graphics
-
 namespace game {
 
 struct ServicesView;
@@ -102,8 +98,12 @@ public:
      * uses any other kit on it.
      */
     void usePartyItemOn(int memberIndex);
-    /** The party member at \p memberIndex is pointed at, or none is, while the bar waits for one. */
-    void pointAtPartyItemTarget(std::optional<int> memberIndex);
+    /**
+     * The pointer comes onto the party member at \p memberIndex, or leaves it,
+     * while the bar waits for one. The next member may be come onto before the
+     * last is left.
+     */
+    void pointAtPartyItemTarget(std::optional<int> memberIndex, bool pointed);
     /** Stop waiting for the party member to use a healing item on. */
     void cancelPartyItemTarget();
 
@@ -121,10 +121,11 @@ private:
         std::shared_ptr<gui::Button> action;
         std::shared_ptr<gui::Button> up;
         std::shared_ptr<gui::Button> down;
-        std::shared_ptr<graphics::Texture> upBorderFill;
-        std::shared_ptr<graphics::Texture> upHilightFill;
-        std::shared_ptr<graphics::Texture> downBorderFill;
-        std::shared_ptr<graphics::Texture> downHilightFill;
+        /** The arrows' borders and hilights as loaded, whose fills show while the slot offers more than one entry. */
+        gui::Control::Border upBorder;
+        gui::Control::Border upHilight;
+        gui::Control::Border downBorder;
+        gui::Control::Border downHilight;
         /** The entry the slot is set to; while the slot no longer offers it, the slot shows its first entry. */
         std::optional<ContextAction> selection;
         ActionIconBlink blink;

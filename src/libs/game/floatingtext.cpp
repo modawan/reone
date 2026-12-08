@@ -51,11 +51,11 @@ static constexpr int kMissStrRef = 1373;
 static constexpr int kExperienceStrRef = 38551;
 static constexpr int kLevelUpStrRef = 32154;
 
-static const glm::vec3 kDamageColor(0.74f, 0.11f, 0.0f);
-static const glm::vec3 kHealColor(0.28f, 0.92f, 0.11f);
+static const glm::vec3 kDamageColor = kColorRed;
+static const glm::vec3 kHealColor = kColorGreen;
 static const glm::vec3 kMissColor(1.0f);
-static const glm::vec3 kExperienceColor(0.95f, 0.0f, 0.85f);
-static const glm::vec3 kLevelUpColor(0.98f, 0.45f, 0.0f);
+static const glm::vec3 kExperienceColor = kColorPurple;
+static const glm::vec3 kLevelUpColor = kColorOrange;
 
 static glm::vec2 projectToScreen(
     const glm::vec3 &position,
@@ -214,6 +214,7 @@ void FloatingText::render() {
     const glm::vec3 cameraPosition = graphicsCamera->position();
     const float layoutScale = std::min(options.width / 800.0f, options.height / 600.0f) * options.guiScale;
     const float textScale = layoutScale * options.guiTextScale * kK1CombatTextScale;
+    // An object's texts stack a line apart.
     const float lineHeight = _font->lineAdvance(textScale);
 
     _services.graphics.uniforms.setGlobals([&options](auto &globals) {

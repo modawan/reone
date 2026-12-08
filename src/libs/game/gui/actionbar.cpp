@@ -185,10 +185,10 @@ void ActionBar::addSlot(std::shared_ptr<gui::Button> button,
     slot.action = action;
     slot.up = up;
     slot.down = down;
-    slot.upBorderFill = up->border().fill;
-    slot.upHilightFill = up->hilight().fill;
-    slot.downBorderFill = down->border().fill;
-    slot.downHilightFill = down->hilight().fill;
+    slot.upBorder = up->border();
+    slot.upHilight = up->hilight();
+    slot.downBorder = down->border();
+    slot.downHilight = down->hilight();
     _slots.push_back(std::move(slot));
     up->setBorderFill(std::shared_ptr<graphics::Texture>());
     up->setHilightFill(std::shared_ptr<graphics::Texture>());
@@ -455,9 +455,14 @@ void ActionBar::usePartyItemOn(int memberIndex) {
                       menuItemLocation(user, *member));
 }
 
-void ActionBar::pointAtPartyItemTarget(std::optional<int> memberIndex) {
-    if (_partyItemTarget) {
+void ActionBar::pointAtPartyItemTarget(std::optional<int> memberIndex, bool pointed) {
+    if (!_partyItemTarget) {
+        return;
+    }
+    if (pointed) {
         _pointedMember = memberIndex;
+    } else if (_pointedMember == memberIndex) {
+        _pointedMember.reset();
     }
 }
 
@@ -633,10 +638,8 @@ void ActionBar::update(float dt) {
             break;
         }
         case 4: {
-            // TSL: behaviours.
-            if (_game.isTSL()) {
-                slot.actions = leader->behaviorMenuActions();
-            }
+            // Behaviours.
+            slot.actions = leader->behaviorMenuActions();
             break;
         }
         case 5: {
@@ -669,10 +672,11 @@ void ActionBar::update(float dt) {
             }
         }
         bool showArrows = slot.actions.size() > 1;
-        guiSlot.up->setBorderFill(showArrows ? guiSlot.upBorderFill : nullptr);
-        guiSlot.up->setHilightFill(showArrows ? guiSlot.upHilightFill : nullptr);
-        guiSlot.down->setBorderFill(showArrows ? guiSlot.downBorderFill : nullptr);
-        guiSlot.down->setHilightFill(showArrows ? guiSlot.downHilightFill : nullptr);
+        const gui::Control::Border noFill {};
+        guiSlot.up->copyBorderFill(showArrows ? guiSlot.upBorder : noFill);
+        guiSlot.up->copyHilightFill(showArrows ? guiSlot.upHilight : noFill);
+        guiSlot.down->copyBorderFill(showArrows ? guiSlot.downBorder : noFill);
+        guiSlot.down->copyHilightFill(showArrows ? guiSlot.downHilight : noFill);
         guiSlot.blink.update(dt);
         guiSlot.blink.follow(slot, _services);
         // A slot with no entries shows its frame at half strength.

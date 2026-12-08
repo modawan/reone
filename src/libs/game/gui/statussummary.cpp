@@ -134,6 +134,7 @@ void StatusSummary::onGUILoaded() {
     centerRootInCanvas(_game.isTSL() ? 800 : 640, _game.isTSL() ? 600 : 480);
 
     _ok = findControl<Button>("BTN_OK");
+    followKeyboard(*_gui, {"BTN_OK"});
     for (size_t i = 0; i < _rows.size(); ++i) {
         auto &row = _rows[i];
         row.icon = findControl<Label>(kIconTags[i]);
@@ -176,6 +177,7 @@ bool StatusSummary::presentPending() {
     // The pointer goes to the middle of OK, and back where it was as the
     // summary closes.
     _pointerReturn = pointAtControl("BTN_OK");
+    hoverOnOpening(_game.pointerPosition());
     // A summary that reports a journal update asks for its tutorial window.
     const auto &displayed = _accumulator.displayed();
     if (displayed && displayed->entry(StatusSummaryCategory::Journal).active) {
@@ -309,7 +311,7 @@ void StatusSummary::layoutDisplayedBatch() {
             const auto &side = entry.amount > 0
                                    ? _rows[static_cast<size_t>(StatusSummaryCategory::LightSideShift)]
                                    : _rows[static_cast<size_t>(StatusSummaryCategory::DarkSideShift)];
-            row.icon->setBorderFill(side.icon->border().fill);
+            row.icon->copyBorderFill(side.icon->border());
         }
         row.icon->setVisible(true);
         placed.push_back(*row.icon);

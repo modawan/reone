@@ -146,6 +146,10 @@ void Tooltip::render() {
     // The text follows its control's, sized again from the place it was
     // shown at.
     const auto &text = _shown->control.get().tooltip();
+    // A tooltip whose text has gone is not drawn.
+    if (text.empty()) {
+        return;
+    }
     if (text != _shownText) {
         fit(text);
     }
