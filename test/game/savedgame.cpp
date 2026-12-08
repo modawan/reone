@@ -87,31 +87,28 @@ TEST_F(SaveBrowserTest, discoversDirectorySlotsWithMetadata) {
     EXPECT_EQ(*saves[1].screenshot, ByteBuffer({'t', 'g', 'a'}));
 }
 
-TEST_F(SaveBrowserTest, k1RetailGameSuffixIsDisplayOnlyWhileSlotRemainsDurableIdentity) {
+TEST_F(SaveBrowserTest, k1RetailGameSuffixDoesNotChangeTheSlot) {
     auto directory = addSlot("000164 - game163", "Dan-ruins");
 
     auto saves = discoverSavedGames(_root);
 
     ASSERT_EQ(saves.size(), 1);
     EXPECT_EQ(saves[0].slot, 164u);
-    EXPECT_EQ(saves[0].displayNumber, 163u);
-    EXPECT_EQ(saveGameNumberLabel(saves[0]), "Game 163");
     EXPECT_EQ(saves[0].descriptor.directory, directory);
     EXPECT_EQ(saves[0].descriptor.archive, directory / "SAVEGAME.sav");
 }
 
-TEST_F(SaveBrowserTest, k1DisplayNumberCannotRedirectAnExactSlotMutation) {
+TEST_F(SaveBrowserTest, k1GameSuffixCannotRedirectAnExactSlotMutation) {
     auto unrelated = addSlot("000163 - game162", "Keep slot 163");
     auto selectedDirectory = addSlot("000164 - game163", "Overwrite slot 164");
     auto saves = discoverSavedGames(_root);
     auto selected = std::find_if(saves.begin(), saves.end(), [](const SavedGame &save) {
-        return save.displayNumber == 163;
+        return save.slot == 164;
     });
 
     ASSERT_NE(selected, saves.end());
-    EXPECT_EQ(selected->slot, 164u);
     EXPECT_EQ(selected->descriptor.directory, selectedDirectory);
-    EXPECT_EQ(nextManualSaveSlot(saves), 165u);
+    EXPECT_EQ(nextManualSaveSlot(usedSaveSlots(_root)), 165u);
     ASSERT_TRUE(deleteSavedGame(_root, selected->descriptor));
     EXPECT_FALSE(std::filesystem::exists(selectedDirectory));
     EXPECT_TRUE(std::filesystem::exists(unrelated));
@@ -124,34 +121,31 @@ TEST_F(SaveBrowserTest, k2NfoSaveNumberControlsDisplayButNotDurableIdentity) {
 
     ASSERT_EQ(saves.size(), 1);
     EXPECT_EQ(saves[0].slot, 164u);
-    EXPECT_EQ(saves[0].displayNumber, 91u);
     EXPECT_EQ(saves[0].metadata.saveNumber, 91u);
     EXPECT_EQ(saves[0].metadata.timestamp, 134317923752070828ULL);
     EXPECT_EQ(saves[0].descriptor.directory, directory);
 }
 
-TEST_F(SaveBrowserTest, k1ManualSaveUsesManualDisplaySequence) {
+TEST_F(SaveBrowserTest, aNewSaveTakesTheSlotAfterTheHighest) {
     addSlot("000998 - FINAL_K1_SAVE", "FINAL_K1_SAVE");
 
     auto saves = discoverSavedGames(_root);
 
     ASSERT_EQ(saves.size(), 1);
     EXPECT_EQ(saves[0].slot, 998u);
-    EXPECT_EQ(saves[0].displayNumber, 997u);
-    EXPECT_EQ(nextManualSaveSlot(saves), 999u);
+    EXPECT_EQ(nextManualSaveSlot(usedSaveSlots(_root)), 999u);
 }
 
-TEST_F(SaveBrowserTest, k1UserDirectorySuffixCannotOverrideManualDisplaySequence) {
+TEST_F(SaveBrowserTest, aGameLikeSuffixDoesNotChangeTheSlot) {
     addSlot("000164 - game999", "User chose a game-like name");
 
     auto saves = discoverSavedGames(_root);
 
     ASSERT_EQ(saves.size(), 1);
     EXPECT_EQ(saves[0].slot, 164u);
-    EXPECT_EQ(saves[0].displayNumber, 163u);
 }
 
-TEST_F(SaveBrowserTest, quickAndAutosaveIdentitiesDoNotUnderflowDisplayNumbers) {
+TEST_F(SaveBrowserTest, quickAndAutosaveSlotsLeaveTheFirstManualSlotFree) {
     addSlot("000000 - QUICKSAVE", "QUICKSAVE");
     addSlot("000001 - AUTOSAVE", "AUTOSAVE");
 
@@ -159,13 +153,11 @@ TEST_F(SaveBrowserTest, quickAndAutosaveIdentitiesDoNotUnderflowDisplayNumbers) 
 
     ASSERT_EQ(saves.size(), 2);
     EXPECT_EQ(saves[0].slot, 0u);
-    EXPECT_EQ(saves[0].displayNumber, 0u);
     EXPECT_EQ(saves[1].slot, 1u);
-    EXPECT_EQ(saves[1].displayNumber, 1u);
-    EXPECT_EQ(nextManualSaveSlot(saves), 2u);
+    EXPECT_EQ(nextManualSaveSlot(usedSaveSlots(_root)), 2u);
 }
 
-TEST_F(SaveBrowserTest, omitsIncompleteMalformedAndNonSlotEntries) {
+TEST_F(SaveBrowserTest, listsIncompleteAndMalformedSlotsButOmitsNonSlotEntries) {
     auto incomplete = _root / "saves" / "000004 Incomplete";
     std::filesystem::create_directories(incomplete);
     std::ofstream(incomplete / "SAVEGAME.sav").put('x');
@@ -174,34 +166,41 @@ TEST_F(SaveBrowserTest, omitsIncompleteMalformedAndNonSlotEntries) {
     std::ofstream(malformed / "SAVEGAME.sav").put('x');
     std::ofstream(malformed / "savenfo.res").write("bad", 3);
     addSlot("not-a-slot", "Ignored");
-
-    EXPECT_TRUE(discoverSavedGames(_root).empty());
-}
-
-TEST_F(SaveBrowserTest, numericIdentityDeduplicatesAndNewestCompleteDirectoryWins) {
-    auto oldDirectory = addSlot("000012 Old", "Old");
-    auto newDirectory = addSlot("000012 New", "New");
-    auto oldTime = std::filesystem::file_time_type::clock::now() - std::chrono::hours(1);
-    auto newTime = std::filesystem::file_time_type::clock::now();
-    std::filesystem::last_write_time(oldDirectory, oldTime);
-    std::filesystem::last_write_time(newDirectory, newTime);
+    addSlot("0 - QUICKSAVE", "Ignored");
+    addSlot("5 - notes", "Ignored");
+    std::filesystem::create_directories(_root / "saves" / "old runs");
 
     auto saves = discoverSavedGames(_root);
 
-    ASSERT_EQ(saves.size(), 1);
+    ASSERT_EQ(saves.size(), 2);
+    EXPECT_EQ(saves[0].slot, 4u);
+    EXPECT_EQ(saves[0].metadata.savegameName, kOldSaveGameName);
+    EXPECT_EQ(saves[1].slot, 5u);
+    EXPECT_EQ(saves[1].metadata.savegameName, kOldSaveGameName);
+    EXPECT_FALSE(savedGameDirectoryOfSlot(_root, 0));
+}
+
+TEST_F(SaveBrowserTest, foldersOfOneSlotAreListedApartInNameOrder) {
+    auto oldDirectory = addSlot("000012 Old", "Old");
+    auto newDirectory = addSlot("000012 New", "New");
+
+    auto saves = discoverSavedGames(_root);
+
+    ASSERT_EQ(saves.size(), 2);
     EXPECT_EQ(saves[0].slot, 12);
-    EXPECT_EQ(saves[0].metadata.savegameName, "New");
     EXPECT_EQ(saves[0].descriptor.directory, newDirectory);
+    EXPECT_EQ(saves[1].slot, 12);
+    EXPECT_EQ(saves[1].descriptor.directory, oldDirectory);
 }
 
 TEST_F(SaveBrowserTest, manualAllocationReservesRetailQuickAndAutoSlots) {
-    EXPECT_EQ(nextManualSaveSlot({}), 2);
+    EXPECT_EQ(nextManualSaveSlot({}), 2u);
     addSlot("000002 First");
     addSlot("000009 Later");
-    EXPECT_EQ(nextManualSaveSlot(discoverSavedGames(_root)), 10);
+    EXPECT_EQ(nextManualSaveSlot(usedSaveSlots(_root)), 10u);
 }
 
-TEST_F(SaveBrowserTest, oneSlotIsTheSaveFullDiscoveryGivesForIt) {
+TEST_F(SaveBrowserTest, aSaveWrittenOverGoesToItsSlotsNewestWholeFolder) {
     const auto now = std::filesystem::file_time_type::clock::now();
     const auto earlier = now - std::chrono::hours(1);
     auto incomplete = [this](const std::string &directoryName) {
@@ -242,21 +241,14 @@ TEST_F(SaveBrowserTest, oneSlotIsTheSaveFullDiscoveryGivesForIt) {
     std::filesystem::create_directory_symlink(
         expected[2], _root / "saves" / "000008 - Link", noLinks);
 
-    const auto all = discoverSavedGames(_root);
-    ASSERT_EQ(expected.size(), all.size());
-    for (const auto &save : all) {
-        EXPECT_EQ(expected[save.slot], save.descriptor.directory);
-    }
     for (uint32_t slot = 0; slot <= 8; ++slot) {
-        const auto saves = discoverSavedGames(_root, slot);
+        const auto directory = savedGameDirectoryOfSlot(_root, slot);
         if (expected.count(slot) == 0) {
-            EXPECT_TRUE(saves.empty()) << slot;
+            EXPECT_FALSE(directory) << slot;
             continue;
         }
-        ASSERT_EQ(1u, saves.size()) << slot;
-        EXPECT_EQ(slot, saves[0].slot);
-        EXPECT_EQ(expected[slot], saves[0].descriptor.directory);
-        EXPECT_EQ(expected[slot] / "SAVEGAME.sav", saves[0].descriptor.archive);
+        ASSERT_TRUE(directory) << slot;
+        EXPECT_EQ(expected[slot], *directory);
     }
 }
 
@@ -276,6 +268,10 @@ TEST_F(SaveBrowserTest, deletesOnlyTheExactValidatedSlotDirectory) {
     SaveSlotDescriptor outside {_root, _root / "SAVEGAME.sav"};
     EXPECT_FALSE(deleteSavedGame(_root, outside));
     EXPECT_TRUE(std::filesystem::exists(_root));
+
+    auto notASlot = addSlot("5 - notes");
+    EXPECT_FALSE(deleteSavedGame(_root, {notASlot, notASlot / "SAVEGAME.sav"}));
+    EXPECT_TRUE(std::filesystem::exists(notASlot));
 }
 
 } // namespace
@@ -387,14 +383,6 @@ TEST_F(SaveRootCasingTest, resolvesTheCanonicalRootWhenNoSaveDirectoryExistsYet)
     // then
     EXPECT_EQ("saves", resolved.filename().string());
     EXPECT_EQ(_root, resolved.parent_path());
-    EXPECT_TRUE(discoverSavedGames(_root).empty());
-}
-
-TEST_F(SaveRootCasingTest, stillRejectsIncompleteSlotsUnderAnUppercaseSaveRoot) {
-    // given a slot missing savenfo.res
-    addSlot("Saves", "000002 - Game1", /*complete=*/false);
-
-    // when / then case-safe discovery must not weaken structural validation
     EXPECT_TRUE(discoverSavedGames(_root).empty());
 }
 

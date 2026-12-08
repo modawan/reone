@@ -176,6 +176,8 @@ struct ModuleSaveRules {
     /** Entering the module discards the saved state of every module in this group. */
     std::optional<int> deleteSaveGroupOnEnter;
     ModuleAutosave autosaveOnEnter {ModuleAutosave::Never};
+    /** The string naming the module in the autosave of entering it; none without one. */
+    std::optional<int> areaName;
 };
 
 /**

@@ -9,6 +9,9 @@
 #include <iomanip>
 #include <sstream>
 
+#include <boost/algorithm/string.hpp>
+
+#include "reone/game/gui/saveload.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
 #include "reone/game/portraits.h"
@@ -16,7 +19,6 @@
 #include "reone/graphics/context.h"
 #include "reone/graphics/format/tgawriter.h"
 #include "reone/resource/director.h"
-#include "reone/resource/parser/gff/are.h"
 #include "reone/resource/parser/gff/ifo.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/fileutil.h"
@@ -98,17 +100,19 @@ constexpr uint32_t kQuickSaveSlot = 0;
 constexpr uint32_t kAutoSaveSlot = 1;
 // Played time after the last save or load before an autosave is due.
 constexpr double kAutosaveIntervalSeconds = 15.0 * 60.0;
-constexpr uint32_t kMaxSemanticSlot = 999999;
 constexpr uint64_t kFileTimeEpochOffset = 116444736000000000ULL;
 constexpr uint64_t kFileTimeTicksPerSecond = 10000000ULL;
 constexpr int64_t kSecondsPerMinute = 60;
 constexpr int64_t kSecondsPerHour = 3600;
 constexpr int64_t kSecondsPerDay = 86400;
 
+// The days of the proleptic Gregorian calendar are counted in eras of 400
+// years.
+constexpr int64_t kDaysFromMarchOfYear0To1970 = 719468;
+constexpr int64_t kDaysPerEra = 146097;
+
 // The days from 1 January 1970 to a date in the proleptic Gregorian calendar.
 int64_t daysFromCivil(int64_t year, int64_t month, int64_t day) {
-    static constexpr int64_t kDaysFromMarchOfYear0To1970 = 719468;
-    static constexpr int64_t kDaysPerEra = 146097;
     // Years counted from March, so a leap day ends the year.
     year -= month <= 2 ? 1 : 0;
     const int64_t era = (year >= 0 ? year : year - 399) / 400;
@@ -117,6 +121,21 @@ int64_t daysFromCivil(int64_t year, int64_t month, int64_t day) {
     const int64_t dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
     return era * kDaysPerEra + dayOfEra - kDaysFromMarchOfYear0To1970;
 }
+
+// The date \p days days after 1 January 1970, for any count of days.
+void civilFromDays(int64_t days, int &year, int &month, int &day) {
+    days += kDaysFromMarchOfYear0To1970;
+    const int64_t era = (days >= 0 ? days : days - (kDaysPerEra - 1)) / kDaysPerEra;
+    const int64_t dayOfEra = days - era * kDaysPerEra;
+    const int64_t yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
+    const int64_t dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
+    const int64_t monthFromMarch = (5 * dayOfYear + 2) / 153;
+    day = static_cast<int>(dayOfYear - (153 * monthFromMarch + 2) / 5 + 1);
+    month = static_cast<int>(monthFromMarch < 10 ? monthFromMarch + 3 : monthFromMarch - 9);
+    year = static_cast<int>(yearOfEra + era * 400 + (month <= 2 ? 1 : 0));
+}
+
+} // namespace
 
 // A save's timestamp holds local time. It is counted in 64 bits from the
 // calendar fields of the local time; when the local time can't be had, from
@@ -142,6 +161,26 @@ uint64_t currentFileTime() {
            subsecondTicks.count();
 }
 
+// The timestamp counts from 1601 and holds local time, so it is read without
+// a time zone; whatever it holds is a date.
+SaveTime saveTime(uint64_t timestamp) {
+    static constexpr int64_t kDaysFrom1601To1970 =
+        static_cast<int64_t>(kFileTimeEpochOffset / kFileTimeTicksPerSecond / kSecondsPerDay);
+    const uint64_t seconds = timestamp / kFileTimeTicksPerSecond;
+    const auto secondOfDay = static_cast<int64_t>(seconds % kSecondsPerDay);
+    SaveTime result;
+    civilFromDays(static_cast<int64_t>(seconds / kSecondsPerDay) - kDaysFrom1601To1970, result.year, result.month, result.day);
+    result.hour = static_cast<int>(secondOfDay / kSecondsPerHour);
+    result.minute = static_cast<int>(secondOfDay / kSecondsPerMinute % kSecondsPerMinute);
+    result.second = static_cast<int>(secondOfDay % kSecondsPerMinute);
+    return result;
+}
+
+namespace {
+
+constexpr char kQuickSaveName[] = "QUICKSAVE";
+constexpr char kAutoSaveName[] = "AUTOSAVE";
+
 std::string safeDisplayName(std::string name, uint32_t slot) {
     if (name.empty()) {
         name = "Game" + std::to_string(slot);
@@ -165,11 +204,13 @@ std::string safeDisplayName(std::string name, uint32_t slot) {
     return name;
 }
 
+// Whether a file of a save folder is one a save writes itself, or marks that
+// save alone, so it is not carried into the next save.
 bool isManagedLooseFile(std::string name) {
     boost::to_lower(name);
     static const std::set<std::string> managed {
         "savegame.sav", "globalvars.res", "partytable.res", "savenfo.res",
-        "screen.tga", "pifo.ifo"};
+        "screen.tga", "pifo.ifo", "corrupt"};
     return managed.count(name) != 0 || name.find(".save-") != std::string::npos;
 }
 
@@ -240,16 +281,20 @@ SaveEligibilityReason Game::saveEligibility(bool requireStablePoint) const {
 SaveResult Game::requestSave(SaveRequest request) {
     if (request.kind == SaveKind::Quick) {
         request.slot = kQuickSaveSlot;
-        request.displayName = "QUICKSAVE";
+        request.displayName = kQuickSaveName;
     } else if (request.kind == SaveKind::Auto) {
         request.slot = kAutoSaveSlot;
-        request.displayName = "AUTOSAVE";
+        request.displayName = kAutoSaveName;
     }
-    if (request.slot > kMaxSemanticSlot) {
+    if (request.slot > kMaxSaveSlot) {
         return {SaveStatus::NotAllowed, SaveEligibilityReason::InvalidSlot,
                 SaveSlotPublishError::None, "Save slot is outside 0..999999"};
     }
-    request.displayName = safeDisplayName(std::move(request.displayName), request.slot);
+    // A manual save keeps its name as typed; only the quick save and the
+    // autosave name their folder after it.
+    if (request.slot < 2) {
+        request.displayName = safeDisplayName(std::move(request.displayName), request.slot);
+    }
     if (_pendingSave || _saveInProgress) {
         return {SaveStatus::Busy, SaveEligibilityReason::SaveInProgress,
                 SaveSlotPublishError::None, "Another save request is pending"};
@@ -280,16 +325,23 @@ SaveResult Game::requestSave(SaveRequest request) {
     return result;
 }
 
-SaveResult Game::requestManualSave(uint32_t slot, std::string displayName) {
-    return requestSave({SaveKind::Manual, slot, std::move(displayName), true});
+// The save's number becomes the slot's once the save is accepted.
+SaveResult Game::requestManualSave(uint32_t slot, std::string displayName, std::optional<std::filesystem::path> directory) {
+    SaveRequest request {SaveKind::Manual, slot, std::move(displayName), true};
+    request.directory = std::move(directory);
+    auto result = requestSave(std::move(request));
+    if (result.status == SaveStatus::Accepted) {
+        _saveNumber = slot;
+    }
+    return result;
 }
 
 SaveResult Game::requestQuickSave() {
-    return requestSave({SaveKind::Quick, kQuickSaveSlot, "QUICKSAVE", true});
+    return requestSave({SaveKind::Quick, kQuickSaveSlot, kQuickSaveName, true});
 }
 
 SaveResult Game::requestAutoSave() {
-    return requestSave({SaveKind::Auto, kAutoSaveSlot, "AUTOSAVE", true});
+    return requestSave({SaveKind::Auto, kAutoSaveSlot, kAutoSaveName, true});
 }
 
 void Game::processPendingSave() {
@@ -362,6 +414,9 @@ void Game::finalizeSaveRequest(const SaveRequest &request, SaveResult result) {
             warn("Unable to publish developer save result: " + std::string(e.what()), LogChannel::Game);
         }
     }
+    if (_saveLoad) {
+        _saveLoad->saveEnded(*_lastSaveResult);
+    }
     if (_saveSeams.terminalResult) {
         try {
             _saveSeams.terminalResult(request, *_lastSaveResult);
@@ -374,7 +429,7 @@ void Game::finalizeSaveRequest(const SaveRequest &request, SaveResult result) {
 SaveMetadataInput Game::buildSaveMetadata(const SaveRequest &request) const {
     SaveMetadataInput metadata;
     metadata.displayName = request.displayName;
-    metadata.saveNumber = request.slot;
+    metadata.saveNumber = _saveNumber;
     metadata.timestamp = _saveSeams.timestamp
                              ? _saveSeams.timestamp()
                              : currentFileTime();
@@ -410,23 +465,26 @@ SaveMetadataInput Game::buildSaveMetadata(const SaveRequest &request) const {
     return metadata;
 }
 
+// A save goes to the folder chosen in the list, if one was. Otherwise it goes
+// to the folder its slot names: "Game" and the slot less one for a manual
+// save, else the quick save's or the autosave's name. When that folder does
+// not exist, the newest whole save of the slot in a folder of another name is
+// written over, but not by a new save made in the save screen: it was asked to
+// replace none. The name typed is kept in savenfo.res.
 resource::SaveSlotDescriptor Game::saveTarget(const SaveRequest &request) const {
     std::ostringstream prefix;
     prefix << std::setw(6) << std::setfill('0') << request.slot;
-    auto saves = savedGamesDirectory(_path);
-    // A save keeps the user-entered title in SAVEGAMENAME. Manual directory
-    // suffixes use the allocation sequence after reserved quick/autosave slots.
-    // Existing exact slot directories are retained below for overwrite identity.
     auto suffix = request.slot >= 2
                       ? "Game" + std::to_string(request.slot - 1)
                       : request.displayName;
-    auto directory = saves / (prefix.str() + " - " + suffix);
-    // Durable storage identity is the numeric slot. Reuse an existing complete slot
-    // even if its directory suffix differs from the newly entered display
-    // name; the authoritative user-facing name lives in savenfo.res.
-    if (std::filesystem::is_directory(saves)) {
-        auto existing = discoverSavedGames(_path, request.slot);
-        if (!existing.empty()) directory = existing.front().descriptor.directory;
+    auto directory = savedGamesDirectory(_path) / (prefix.str() + " - " + suffix);
+    std::error_code ec;
+    if (request.directory) {
+        directory = *request.directory;
+    } else if (request.kind != SaveKind::Manual && !std::filesystem::is_directory(directory, ec)) {
+        if (auto existing = savedGameDirectoryOfSlot(_path, request.slot)) {
+            directory = *existing;
+        }
     }
     return {directory, directory / "SAVEGAME.sav"};
 }
@@ -478,8 +536,7 @@ SaveResult Game::executeSave(SaveRequest request) {
         TemplateWorldSave world;
         world.moduleName = _module->name();
         world.areaName = area.name();
-        world.areaDisplayName =
-            area.localizedName().empty() ? area.name() : area.localizedName();
+        world.areaDisplayName = area.localizedName();
         world.pauseDay = worldTimeDay();
         world.pauseTime = worldTimeOfDay();
         templateWorld = std::move(world);
@@ -525,6 +582,15 @@ SaveResult Game::publishSave(
     info("Save request #" + std::to_string(request.requestId) +
              " E3d complete; serializing save-wide state",
          LogChannel::Game);
+    // The time played since the last save, load or new game counts to the
+    // nearest second.
+    static constexpr double kHalfSecond = 0.5;
+    if (_playedTimeFraction >= kHalfSecond) {
+        auto state = _party.persistedState();
+        ++state.playedSeconds;
+        _party.setPersistedState(std::move(state));
+    }
+    _playedTimeFraction = 0.0;
     auto metadata = buildSaveMetadata(request);
     metadata.templateWorld = std::move(templateWorld);
     auto wideResult = _saveSeams.captureSaveWide
@@ -707,14 +773,13 @@ void Game::writeEntryAutosave(
     const std::string &entry,
     std::shared_ptr<const resource::SaveWorkingState> workingState) {
     auto ifo = resource::generated::parseIFO(*destination.ifo);
-    auto are = resource::generated::parseARE(*destination.are);
     TemplateWorldSave world;
     world.moduleName = destination.name;
     world.areaName = ifo.Mod_Entry_Area;
-    world.areaDisplayName = _services.resource.strings.getText(are.Name.first);
-    if (world.areaDisplayName.empty()) {
-        world.areaDisplayName = world.areaName;
-    }
+    // The module save table names the module entered; a module without a name
+    // there has none.
+    const auto areaName = _services.resource.director.moduleSaveRules(destination.name).areaName;
+    world.areaDisplayName = areaName ? _services.resource.strings.getText(*areaName) : std::string();
     world.startWaypoint = entry.empty() ? "*" : entry;
     // Recorded for the autosave's own load; this transition's loading screen
     // keeps the music it already had.

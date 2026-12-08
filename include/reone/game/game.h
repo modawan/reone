@@ -775,6 +775,11 @@ public:
      * runs neither.
      */
     void openInGameMenu(InGameMenuTab tab);
+    /**
+     * Opens the in-game menu at \p tab, a page it offers, without its opening
+     * script, as when a screen laid over the menu closes back to it.
+     */
+    void openInGameMenuPage(InGameMenuTab tab);
     /** The in-game menu has come up on a page, or moved to another: k_pend_screenchg runs. */
     void onInGameMenuPageChanged();
     /** The roster index whose inventory the menu shows, or -1 when it is closed. */
@@ -857,7 +862,10 @@ public:
      * None when the puppet can't be had or there is no area.
      */
     std::shared_ptr<Creature> spawnPuppet(int puppet, const glm::vec3 &position, float facing);
-    void openSaveLoad(SaveLoadMode mode);
+    /** Whether the screen opened; with nothing to load it says so instead. */
+    bool openSaveLoad(SaveLoadMode mode);
+    /** Say in the message box that there is no saved game to load. */
+    void showNoSavedGamesMessage();
     /** Opens the galaxy map on the planet, unless the screen can't be taken over or its travel script is running. */
     void openGalaxyMap(int initialPlanet);
     /** Whether a map's travel script is running: the galaxy map's, or the return to base. */
@@ -1178,12 +1186,28 @@ public:
      */
     bool isTransitionPending() const { return _transition || _load; }
 
-    // Load a savegame. The slot is the durable identity discovered by
-    // discoverSavedGames(); it is mounted verbatim rather than re-resolved, so
-    // the slot the player picked is the slot that gets loaded. Not while a
-    // transition is pending, as with loadModule. A transition only scheduled
-    // ends with the session, unless the save cannot be prepared.
-    bool loadGame(const resource::SaveSlotDescriptor &slot);
+    /**
+     * Load a savegame. The slot is the durable identity discovered by
+     * discoverSavedGames(); it is mounted verbatim rather than re-resolved, so
+     * the slot the player picked is the slot that gets loaded. Not while a
+     * transition is pending, as with loadModule. The save is checked at once,
+     * and a save that cannot be loaded throws with the game untouched. Once
+     * the save is accepted every sound stops. A transition only scheduled ends
+     * with the session, unless the save cannot be prepared.
+     *
+     * @param fadeMenuMusic the main menu's music fades out once the save is
+     *        checked, before it is loaded
+     * @return whether the game was loaded
+     */
+    bool loadGame(const resource::SaveSlotDescriptor &slot, bool fadeMenuMusic = false);
+    /**
+     * Load the saved game the player chose, as loadGame does. A save that
+     * cannot be loaded is logged, and a message box says so: the game goes on
+     * as it was, or returns to the main menu when the load fails partway.
+     *
+     * @return whether the game was loaded
+     */
+    bool loadChosenGame(const resource::SaveSlotDescriptor &slot, bool fadeMenuMusic = false);
 
     struct PreparedDestinationModule {
         std::string name;
@@ -1232,7 +1256,13 @@ public:
     const std::filesystem::path &gamePath() const { return _path; }
 
     SaveResult requestSave(SaveRequest request);
-    SaveResult requestManualSave(uint32_t slot, std::string displayName);
+    /**
+     * Asks for a save in \p slot. One written over a save chosen in the list
+     * goes into that save's \p directory; a new save, without one, goes into
+     * the slot's own folder and never into another folder of that number.
+     */
+    SaveResult requestManualSave(uint32_t slot, std::string displayName,
+                                 std::optional<std::filesystem::path> directory = std::nullopt);
     SaveResult requestQuickSave();
     SaveResult requestAutoSave();
     const std::optional<SaveResult> &lastSaveResult() const {
@@ -1791,11 +1821,18 @@ public:
     bool isCreditSequenceInProgress() const { return static_cast<bool>(_credits); }
     /** How loading the most recent save after death went. */
     enum class LastSaveLaunch {
+        /** There are no saves, and a message box has said so. */
         NoSaves,
         Launched,
-        Unavailable
+        /** No save of the current character can be loaded. */
+        Unavailable,
+        /** The save did not load, and a message box has said so. */
+        Failed
     };
-    /** Load the current character's most recent save instead of ending the game. */
+    /**
+     * Load the current character's most recent save instead of ending the
+     * game; with no saves it says so.
+     */
     LastSaveLaunch launchMostRecentSave();
     /** Whether a panel holds the input instead of the world: a popup in play, or an exclusive screen. */
     bool hasModalPanel() const;
@@ -2169,6 +2206,8 @@ public:
         std::unique_ptr<resource::PreparedModuleLoad> resources,
         bool initialSaveRestore);
     bool restoreSaveLoad(PreparedSaveLoad prepared);
+    /** Give up the current session for a checked save and restore the save. */
+    bool commitSaveLoad(PreparedSaveLoad prepared);
     bool loadPreparedModule(
         PreparedDestinationModule prepared,
         std::string entry,
@@ -2773,6 +2812,12 @@ private:
     void openDialogGate();
     /** Counts the world's \p dt toward the wait unless time is stopped or a movie plays. */
     void advanceDialogGate(float dt);
+    /**
+     * The number a TSL save's description carries: the slot of the last save
+     * made from the save screen, kept by later saves of any kind; none once a
+     * game is loaded or a new game is started.
+     */
+    uint32_t _saveNumber {0};
 
     std::optional<SaveRequest> _pendingSave;
     std::optional<SaveResult> _lastSaveResult;
@@ -3020,8 +3065,6 @@ private:
     bool openLevelUpScreen(bool forced);
     /** Return to \p underneath; a conversation that ended under the closing screen, or went with the session, is gone. */
     void returnToScreen(Screen underneath);
-    /** Opens the in-game menu at \p tab, a page it offers, without its opening script. */
-    void openInGameMenuPage(InGameMenuTab tab);
 
     /**
      * TSL: the main menu's character as the game in progress leaves it. The

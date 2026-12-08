@@ -16,11 +16,9 @@ namespace {
 
 SavedGame browserSave(
     uint32_t slot,
-    uint32_t displayNumber = 0,
     std::optional<uint64_t> timestamp = std::nullopt) {
     SavedGame result;
     result.slot = slot;
-    result.displayNumber = displayNumber ? displayNumber : slot;
     result.metadata.timestamp = timestamp;
     return result;
 }
@@ -45,7 +43,7 @@ bool TestGameModule::consumeSaveLoadResult(
 }
 
 void TestGameModule::dismissSaveLoad(SaveLoad &saveLoad) {
-    saveLoad.dismissTransientState();
+    saveLoad._saveNameVisible = false;
 }
 
 bool TestGameModule::hasSaveLoadPendingRequest(const SaveLoad &saveLoad) {
@@ -53,7 +51,7 @@ bool TestGameModule::hasSaveLoadPendingRequest(const SaveLoad &saveLoad) {
 }
 
 bool TestGameModule::hasSaveLoadTransientState(const SaveLoad &saveLoad) {
-    return saveLoad._selectedSaveSlot.has_value() || saveLoad._saveNameVisible;
+    return saveLoad._saveNameVisible;
 }
 
 TEST(SaveLoadFailureRecovery,
@@ -97,94 +95,93 @@ TEST(SaveLoadFailureRecovery,
     EXPECT_FALSE(TestGameModule::hasSaveLoadPendingRequest(saveLoad));
 }
 
-TEST(SaveBrowserOrdering, k1_load_keeps_special_and_manual_slots_in_durable_order) {
+TEST(SaveBrowserOrdering, k1_load_keeps_the_folder_order) {
     auto saves = detail::prepareSaveBrowserEntries(
-        {browserSave(19, 0, 100), browserSave(1, 0, 500), browserSave(7, 0, 200),
-         browserSave(0, 0, 400), browserSave(3, 0, 300)},
-        false, SaveLoadMode::LoadFromMainMenu);
+        {browserSave(19, 100), browserSave(1, 500), browserSave(7, 200),
+         browserSave(0, 400), browserSave(3, 300)},
+        false, SaveLoadMode::LoadFromMainMenu, 1000);
 
-    EXPECT_EQ(browserSlots(saves), (std::vector<uint32_t> {0, 1, 3, 7, 19}));
+    EXPECT_EQ(browserSlots(saves), (std::vector<uint32_t> {19, 1, 7, 0, 3}));
 }
 
-TEST(SaveBrowserOrdering, k1_save_omits_reserved_slots_and_keeps_manuals_oldest_first) {
+TEST(SaveBrowserOrdering, k1_save_omits_reserved_slots_and_keeps_the_folder_order) {
     auto saves = detail::prepareSaveBrowserEntries(
         {browserSave(19), browserSave(1), browserSave(7), browserSave(0), browserSave(3)},
-        false, SaveLoadMode::Save);
+        false, SaveLoadMode::Save, 1000);
 
-    EXPECT_EQ(browserSlots(saves), (std::vector<uint32_t> {3, 7, 19}));
+    EXPECT_EQ(browserSlots(saves), (std::vector<uint32_t> {19, 7, 3}));
 }
 
 TEST(SaveBrowserOrdering, k2_load_orders_all_rows_by_persisted_timestamp_newest_first) {
     auto saves = detail::prepareSaveBrowserEntries(
-        {browserSave(19, 0, 500), browserSave(1, 0, 450), browserSave(7, 0, 300),
-         browserSave(0, 0, 350), browserSave(3, 0, 100)},
-        true, SaveLoadMode::LoadFromInGame);
+        {browserSave(19, 500), browserSave(1, 450), browserSave(7, 300),
+         browserSave(0, 350), browserSave(3, 100)},
+        true, SaveLoadMode::LoadFromInGame, 1000);
 
     EXPECT_EQ(browserSlots(saves), (std::vector<uint32_t> {19, 1, 0, 7, 3}));
 }
 
 TEST(SaveBrowserOrdering, k2_save_omits_reserved_slots_and_places_newest_manual_first) {
     auto saves = detail::prepareSaveBrowserEntries(
-        {browserSave(19, 0, 500), browserSave(1, 0, 450), browserSave(7, 0, 300),
-         browserSave(0, 0, 350), browserSave(3, 0, 100)},
-        true, SaveLoadMode::Save);
+        {browserSave(19, 500), browserSave(1, 450), browserSave(7, 300),
+         browserSave(0, 350), browserSave(3, 100)},
+        true, SaveLoadMode::Save, 1000);
 
     EXPECT_EQ(browserSlots(saves), (std::vector<uint32_t> {19, 7, 3}));
 }
 
-TEST(SaveBrowserOrdering, presentation_order_does_not_change_durable_or_display_identity) {
-    auto older = browserSave(164, 91, 100);
-    auto newer = browserSave(998, 12, 200);
+TEST(SaveBrowserOrdering, presentation_order_does_not_change_the_slots) {
+    auto older = browserSave(164, 100);
+    auto newer = browserSave(998, 200);
     auto saves = detail::prepareSaveBrowserEntries(
-        {older, newer}, true, SaveLoadMode::LoadFromMainMenu);
+        {older, newer}, true, SaveLoadMode::LoadFromMainMenu, 1000);
 
     ASSERT_EQ(saves.size(), 2);
     EXPECT_EQ(saves[0].slot, 998u);
-    EXPECT_EQ(saves[0].displayNumber, 12u);
     EXPECT_EQ(saves[1].slot, 164u);
-    EXPECT_EQ(saves[1].displayNumber, 91u);
 }
 
 TEST(SaveBrowserActivation, single_selection_has_no_controller_action_until_activated) {
+    auto save = browserSave(1);
     EXPECT_EQ(detail::evaluateSaveBrowserActivation(
-                  SaveLoadMode::LoadFromMainMenu, false, false, false),
+                  SaveLoadMode::LoadFromMainMenu, false, std::nullopt),
               detail::SaveBrowserActivation::None);
     EXPECT_EQ(detail::evaluateSaveBrowserActivation(
-                  SaveLoadMode::LoadFromMainMenu, false, true, true),
-              detail::SaveBrowserActivation::LoadExisting);
+                  SaveLoadMode::LoadFromMainMenu, false, save),
+              detail::SaveBrowserActivation::Load);
 }
 
 TEST(SaveBrowserActivation, save_activation_uses_name_and_overwrite_paths) {
+    auto save = browserSave(1);
     EXPECT_EQ(detail::evaluateSaveBrowserActivation(
-                  SaveLoadMode::Save, false, false, false),
+                  SaveLoadMode::Save, false, std::nullopt),
               detail::SaveBrowserActivation::SaveNew);
     EXPECT_EQ(detail::evaluateSaveBrowserActivation(
-                  SaveLoadMode::Save, false, true, true),
+                  SaveLoadMode::Save, false, save),
               detail::SaveBrowserActivation::SaveExisting);
-    EXPECT_EQ(detail::evaluateSaveBrowserActivation(
-                  SaveLoadMode::Save, false, true, false),
-              detail::SaveBrowserActivation::None);
 }
 
 TEST(SaveBrowserActivation, pending_request_suppresses_repeated_double_click_activation) {
+    auto save = browserSave(1);
     EXPECT_EQ(detail::evaluateSaveBrowserActivation(
-                  SaveLoadMode::Save, true, false, false),
+                  SaveLoadMode::Save, true, std::nullopt),
               detail::SaveBrowserActivation::None);
     EXPECT_EQ(detail::evaluateSaveBrowserActivation(
-                  SaveLoadMode::Save, true, true, true),
+                  SaveLoadMode::Save, true, save),
               detail::SaveBrowserActivation::None);
     EXPECT_EQ(detail::evaluateSaveBrowserActivation(
-                  SaveLoadMode::LoadFromInGame, true, true, true),
+                  SaveLoadMode::LoadFromInGame, true, save),
               detail::SaveBrowserActivation::None);
 }
 
 TEST(SaveBrowserActivation, load_activation_matches_in_k1_and_k2_controller_modes) {
+    auto save = browserSave(1);
     EXPECT_EQ(detail::evaluateSaveBrowserActivation(
-                  SaveLoadMode::LoadFromMainMenu, false, true, true),
-              detail::SaveBrowserActivation::LoadExisting);
+                  SaveLoadMode::LoadFromMainMenu, false, save),
+              detail::SaveBrowserActivation::Load);
     EXPECT_EQ(detail::evaluateSaveBrowserActivation(
-                  SaveLoadMode::LoadFromInGame, false, true, true),
-              detail::SaveBrowserActivation::LoadExisting);
+                  SaveLoadMode::LoadFromInGame, false, save),
+              detail::SaveBrowserActivation::ConfirmLoad);
 }
 
 void TestGameModule::addSaveLoadCharacterArrows(SaveLoad &saveLoad, std::shared_ptr<gui::IGUI> gui) {

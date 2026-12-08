@@ -526,22 +526,23 @@ TEST_F(SaveFixture, save_goes_to_the_directory_its_slot_has_whatever_the_suffix)
     addSave("000000 - Renamed quicksave");
     addSave("000001 Renamed autosave");
     addSave("000010 - Renamed by hand");
-    addSave("000011 - Game10");
+    addSave("000011");
 
     ASSERT_EQ(SaveStatus::Accepted, game->requestQuickSave().status);
     TestGameModule::processPendingSave(*game);
     ASSERT_EQ(SaveStatus::Accepted, game->requestAutoSave().status);
     TestGameModule::processPendingSave(*game);
-    ASSERT_EQ(SaveStatus::Accepted, game->requestManualSave(10, "Manual").status);
+    ASSERT_EQ(SaveStatus::Accepted, game->requestSave({SaveKind::Developer, 10, "Console", true}).status);
     TestGameModule::processPendingSave(*game);
-    ASSERT_EQ(SaveStatus::Accepted, game->requestManualSave(12, "Manual").status);
+    // A new save goes into its own folder, beside another of its number.
+    ASSERT_EQ(SaveStatus::Accepted, game->requestManualSave(11, "Manual").status);
     TestGameModule::processPendingSave(*game);
 
     ASSERT_EQ(4u, packageTargets.size());
     EXPECT_EQ("000000 - Renamed quicksave", packageTargets[0].directory.filename());
     EXPECT_EQ("000001 Renamed autosave", packageTargets[1].directory.filename());
     EXPECT_EQ("000010 - Renamed by hand", packageTargets[2].directory.filename());
-    EXPECT_EQ("000012 - Game11", packageTargets[3].directory.filename());
+    EXPECT_EQ("000011 - Game10", packageTargets[3].directory.filename());
 }
 
 TEST_F(SaveFixture, loose_passthrough_comes_only_from_the_current_source_slot) {
