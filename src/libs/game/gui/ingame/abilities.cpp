@@ -155,6 +155,8 @@ void AbilitiesMenu::onGUILoaded() {
     }
 
     loadSkills();
+    // The view last chosen, in this session or an earlier one.
+    _view = _game.abilitiesView();
 }
 
 void AbilitiesMenu::loadSkills() {
@@ -211,6 +213,7 @@ void AbilitiesMenu::setView(View view) {
         _skillRow = _controls.LB_ABILITY->selectedItemIndex();
     }
     _view = view;
+    _game.setAbilitiesView(view);
 
     const bool tsl = _game.isTSL();
     const std::pair<std::shared_ptr<Button>, View> buttons[] {

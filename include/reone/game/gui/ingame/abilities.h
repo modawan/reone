@@ -37,6 +37,13 @@ namespace game {
 
 class Creature;
 
+/** The abilities screen's views. */
+enum class AbilitiesView {
+    Skills,
+    Powers,
+    Feats
+};
+
 /**
  * The party leader's skills, Force powers and feats, one view at a time. The
  * powers and feats are shown as chains of icons; the powers view is offered
@@ -53,11 +60,7 @@ public:
     void refreshControls();
 
 private:
-    enum class View {
-        Skills,
-        Powers,
-        Feats
-    };
+    using View = AbilitiesView;
 
     struct SkillInfo {
         SkillType skill;
