@@ -256,18 +256,18 @@ void ComputerGUI::refreshSkills() {
 void ComputerGUI::setMessage(std::string message) {
     refreshSkills();
 
-    ListBox::Item item;
-    item.text = std::move(message);
-
+    // The message is one block of text, scrolled a line at a time.
     _controls.LB_MESSAGE->clearItems();
-    _controls.LB_MESSAGE->addItem(std::move(item));
+    _controls.LB_MESSAGE->addTextLinesAsItems(message);
     // The replies of the entry are listed when it ends.
     _controls.LB_REPLIES->clearItems();
+    _controls.LB_REPLIES->setScrollBarDrawn(false);
 }
 
 void ComputerGUI::setReplyLines(std::vector<std::string> lines) {
     _controls.LB_REPLIES->clearItems();
 
+    bool listed {false};
     for (size_t i = 0; i < lines.size(); ++i) {
         if (lines[i].empty()) {
             continue;
@@ -276,7 +276,10 @@ void ComputerGUI::setReplyLines(std::vector<std::string> lines) {
         item.tag = std::to_string(i);
         item.text = lines[i];
         _controls.LB_REPLIES->addItem(std::move(item));
+        listed = true;
     }
+    // The bar is drawn only while replies are listed and overflow the list.
+    _controls.LB_REPLIES->setScrollBarDrawn(listed && _controls.LB_REPLIES->isOverflowing());
     // The first reply is selected as the replies are listed, and replies the
     // player chooses from hold the keyboard.
     _controls.LB_REPLIES->setSelectedItemIndex(0);
