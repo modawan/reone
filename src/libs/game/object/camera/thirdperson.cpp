@@ -276,6 +276,11 @@ bool ThirdPersonCamera::handleMouseButtonUp(const input::MouseButtonEvent &event
 void ThirdPersonCamera::update(float dt) {
     Camera::update(dt);
 
+    // Without input the frame's mouse travel goes.
+    if (!_takesInput) {
+        _mouseTurn = 0.0f;
+        _mouseRise = 0.0f;
+    }
     if (_deathOrbit) {
         _mouseTurn = 0.0f;
         _mouseRise = 0.0f;
@@ -296,7 +301,7 @@ void ThirdPersonCamera::update(float dt) {
     if (isStiffChase()) {
         easeStiffChase(dt);
     }
-    const bool turnKey = _rotateCW || _rotateCCW;
+    const bool turnKey {_takesInput && (_rotateCW || _rotateCCW)};
     if (turnKey) {
         releaseLookAt();
     }
@@ -427,7 +432,7 @@ float ThirdPersonCamera::integrateCombatTurn(float input, float dt) {
 // travel at once and leaves its speed as a velocity to coast off; with
 // neither, the turn brakes. Both follow the mouse whatever the frame rate.
 void ThirdPersonCamera::updateCombatTurn(float dt) {
-    const float input = _rotateCCW ? 1.0f : (_rotateCW ? -1.0f : 0.0f);
+    const float input {!_takesInput ? 0.0f : (_rotateCCW ? 1.0f : (_rotateCW ? -1.0f : 0.0f))};
     float turned;
     const float sensitivity = isMouseLookMode() ? mouseSensitivity(_game.options().game.mouse.sensitivity) : 0.0f;
     const float mouse = mouseTravelStrength(_mouseTurn, dt) * sensitivity;

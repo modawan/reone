@@ -778,6 +778,13 @@ public:
     int modListenCheck() const { return _modListenCheck; }
     /** Have a creature look around at once, as when it stops leading the party. */
     void perceiveNow(const std::shared_ptr<Creature> &observer);
+    /**
+     * Mark the objects that exist for the player: the creatures the controlled
+     * creature perceives, the party and those always updated, and the doors,
+     * placeables, items, areas of effect and triggers within its perception
+     * range; every creature while a minigame has taken the leader.
+     */
+    void updatePresence();
 
     ObjectList &getObjectsByType(ObjectType type);
     std::shared_ptr<Object> getObjectByTag(const std::string &tag, int nth = 0) const;
@@ -1356,8 +1363,6 @@ private:
                           PerceptionEvent event);
     /** Run the notices of the pass that found them. */
     void dispatchPerceptionNotices();
-    /** Mark the creatures the player is aware of. */
-    void updatePresence();
     void updateObjectSelection();
     /** Whether the object under the pointer counts as hostile for its target range. */
     bool isHostileUnderPointer(const Object &object, const Creature &leader) const;

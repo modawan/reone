@@ -1582,8 +1582,8 @@ void Module::update(float dt) {
         return;
     }
 
-    // The drive runs whatever camera shows the scene; outside play it runs
-    // unsteered.
+    // The drive runs whatever camera shows the scene; outside play's input
+    // class it runs unsteered.
     _player->update(dt);
     _area->update(dt);
     if (held()) {

@@ -102,6 +102,12 @@ public:
     bool isDeathOrbit() const { return _deathOrbit; }
 
     /**
+     * Whether the player's input turns and tilts the camera. Without it the
+     * held keys and buttons stay held, but neither they nor the mouse's
+     * travel move the view.
+     */
+    void setTakesInput(bool takes) { _takesInput = takes; }
+    /**
      * Play moves the limits the view tilts within. Under mouse look without
      * the left button, while the mouse moves vertically or the tilt-up limit
      * is above zero, they widen to the style's free-look limits; otherwise
@@ -134,6 +140,7 @@ private:
     float _viewPitch {0.0f}; /**< the view's pitch, in degrees from straight down */
     float _lookUp {0.0f};    /**< how far the view may tilt up, in degrees (see updateTiltLimits) */
     float _lookDown {0.0f};  /**< how far the view may tilt down, in degrees (see updateTiltLimits) */
+    bool _takesInput {true}; /**< see setTakesInput */
     glm::vec3 _eyePosition {0.0f};
 
     // Look-at swing

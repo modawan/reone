@@ -45,10 +45,6 @@ bool Player::handle(const input::Event &event) {
         return handleKeyDown(event.key);
     case input::EventType::KeyUp:
         return handleKeyUp(event.key);
-    case input::EventType::MouseButtonDown:
-        return handleMouseButtonDown(event.button);
-    case input::EventType::MouseButtonUp:
-        return handleMouseButtonUp(event.button);
     default:
         return false;
     }
@@ -107,22 +103,6 @@ bool Player::handleKeyUp(const input::KeyEvent &event) {
     return false;
 }
 
-bool Player::handleMouseButtonDown(const input::MouseButtonEvent &event) {
-    if (event.button == input::MouseButton::Left) {
-        return _camera.isMouseLookMode();
-    }
-
-    return false;
-}
-
-bool Player::handleMouseButtonUp(const input::MouseButtonEvent &event) {
-    if (event.button == input::MouseButton::Left) {
-        return _camera.isMouseLookMode();
-    }
-
-    return false;
-}
-
 // A leader that is debilitated, lacks the will to move, or is busy with
 // something else is not moved by the drive.
 static bool holdsDrivenLeader(const Creature &leader) {
@@ -159,12 +139,12 @@ void Player::update(float dt) {
     if (partyLeader->isTemporarilyDead()) {
         return;
     }
-    // Only play steers: the third-person camera on the play screen. Under free
-    // look, a conversation's camera, a menu or a minigame the drive runs on
-    // unsteered: it slows, stops and carries the leader as it would with the
-    // keys let go.
-    const bool steered = !game.isFreeLook() && game.cameraType() == CameraType::ThirdPerson &&
-                         game.currentScreen() == Game::Screen::InGame;
+    // Only play's input class steers. Otherwise, in free look among others,
+    // the drive runs on unsteered: it slows, stops and carries the leader as
+    // it would with the keys let go. The developer's free camera takes the
+    // keys for itself.
+    const bool steered = !game.isFreeLook() && game.cameraType() != CameraType::FirstPerson &&
+                         game.inputClass() == InputClass::Play;
     glm::vec2 steering(0.0f);
     if (steered) {
         steering = steeringInput();
@@ -197,8 +177,8 @@ void Player::update(float dt) {
     // The leader's drive ends once the drive no longer moves it.
     _driveUpdateDelay = 0.0f;
     partyLeader->removeActionsOfType(ActionType::Drive);
-    // The combat camera turns the leader while it shows the scene: not under
-    // free look's or a conversation's camera.
+    // The combat camera turns the leader whatever the input class, while it
+    // shows the scene: not under free look's or a conversation's camera.
     if (outcome == DriveOutcome::Still && game.getActiveCamera() == &_camera) {
         faceCombatTarget(*partyLeader, dt);
     }
@@ -254,7 +234,7 @@ glm::vec2 Player::steeringInput() const {
         steering = glm::vec2((_moveRight ? 1.0f : 0.0f) - (_moveLeft ? 1.0f : 0.0f),
                              (_moveForward ? 1.0f : 0.0f) - (_moveBackward ? 1.0f : 0.0f));
     }
-    if (_module.game().isLeftButtonHeld() && _camera.isMouseLookMode() && steering.y >= 0.0f) {
+    if (_module.game().isLeftButtonHeld() && _module.game().isMouseLooking() && steering.y >= 0.0f) {
         steering.y = 1.0f;
     }
     if (steering.x != 0.0f && steering.y != 0.0f) {
@@ -447,6 +427,7 @@ void Player::stopMovement() {
     _moveLeft = false;
     _moveBackward = false;
     _moveRight = false;
+    _walk = false;
     _driveUpdateDelay = 0.0f;
 
     std::shared_ptr<Creature> partyLeader(_party.getLeader());

@@ -2139,7 +2139,7 @@ void Object::setFacing(float facing) {
 
 void Object::updateSceneNodeEnabled() {
     if (_sceneNode) {
-        _sceneNode->setEnabled(_present);
+        _sceneNode->setEnabled(_present && _inScene);
         _sceneNode->setRendered(_visible);
     }
 }
@@ -2159,6 +2159,16 @@ void Object::setPresent(bool present) {
     }
 
     _present = present;
+
+    updateSceneNodeEnabled();
+}
+
+void Object::setInScene(bool inScene) {
+    if (_inScene == inScene) {
+        return;
+    }
+
+    _inScene = inScene;
 
     updateSceneNodeEnabled();
 }

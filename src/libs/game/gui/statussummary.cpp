@@ -211,6 +211,8 @@ void StatusSummary::acknowledge() {
     _accumulator.acknowledge();
     clearPresentation();
     returnPointer();
+    // Closing the summary gives play the keys.
+    _game.setInputClass(InputClass::Play);
     _game.endStatusSummaryPause();
     _game.finishStatusSummaryCycle();
 }

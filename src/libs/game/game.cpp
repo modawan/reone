@@ -563,22 +563,6 @@ static bool runsWorld(Game::Screen screen) {
     }
 }
 
-// The screens that hold the input as menus: all but play, a conversation and
-// the minigames.
-static bool holdsInputAsMenu(Game::Screen screen) {
-    switch (screen) {
-    case Game::Screen::None:
-    case Game::Screen::Loading:
-    case Game::Screen::InGame:
-    case Game::Screen::Conversation:
-    case Game::Screen::SwoopRace:
-    case Game::Screen::Turret:
-        return false;
-    default:
-        return true;
-    }
-}
-
 bool Game::holdsWorld() const {
     return _paused || pausesWorld(_screen);
 }
@@ -1323,10 +1307,24 @@ bool Game::isCoolingDown(const input::Event &event) {
            event.button.button == input::MouseButton::Left;
 }
 
-// The mouse buttons act as the player has them. The pointer is on the
-// control the screens shown find under it, or on none; a move no screen
-// follows starts the tooltip's wait again.
+// Either Shift is the alternate actions key.
+static bool isAlternateActionsKey(input::KeyCode key) {
+    return key == input::KeyCode::LeftShift || key == input::KeyCode::RightShift;
+}
+
+// The mouse buttons act as the player has them.
 bool Game::handle(const input::Event &event) {
+    // Pressing a Shift holds the alternate actions key and releasing one lets
+    // it go. A press counts only in the input classes whose keymap column
+    // takes the Shift's event, the menus' while a menu, the credits or a popup
+    // has the keys, and a release in all of them. A Shift the player has bound
+    // to one of play's actions is only that action's.
+    if (event.type == input::EventType::KeyUp && isAlternateActionsKey(event.key.code)) {
+        _alternateActionsHeld = false;
+    } else if (event.type == input::EventType::KeyDown && isAlternateActionsKey(event.key.code) &&
+               !isPlayerBoundKey(event.key.code) && inputClassTakesKey(event.key.code, _inputClass)) {
+        _alternateActionsHeld = true;
+    }
     // With the mouse buttons reversed, each acts as the other.
     const bool button = event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseButtonUp;
     if (button && _options.game.mouse.reverseButtons &&
@@ -1335,6 +1333,8 @@ bool Game::handle(const input::Event &event) {
         reversed.button.button = event.button.button == input::MouseButton::Left ? input::MouseButton::Right : input::MouseButton::Left;
         return handleInput(reversed);
     }
+    // The pointer is on the control the screens shown find under it, or on
+    // none; a move no screen follows starts the tooltip's wait again.
     if (event.type == input::EventType::MouseMotion) {
         auto &tooltip = _services.gui.guis.tooltip();
         tooltip.beginPointerMove();
@@ -1346,18 +1346,6 @@ bool Game::handle(const input::Event &event) {
 }
 
 bool Game::handleInput(const input::Event &event) {
-    // Either Shift is the alternate actions key: pressing one holds it and
-    // releasing one lets it go. While a menu, the credits or a popup holds
-    // the input, a Shift is taken only when its keymap row lets menus take
-    // it; otherwise the key stays as it was when the menu opened.
-    const bool menuHoldsInput = holdsInputAsMenu(_screen) || _credits || (_confirmPopup && _confirmPopup->isVisible()) ||
-                                (_tutorialPopup && _tutorialPopup->isVisible()) ||
-                                (_datapadBox && _datapadBox->isVisible());
-    if ((event.type == input::EventType::KeyDown || event.type == input::EventType::KeyUp) &&
-        (event.key.code == input::KeyCode::LeftShift || event.key.code == input::KeyCode::RightShift) &&
-        (!menuHoldsInput || _menusTakeAlternateActions[event.key.code == input::KeyCode::LeftShift ? 0 : 1])) {
-        _alternateActionsHeld = event.type == input::EventType::KeyDown;
-    }
     // While the player's input is held only releases pass, except to a movie,
     // which takes the input while it plays.
     if (_playerInputBlocked && !_movie && event.type != input::EventType::KeyUp &&
@@ -1407,10 +1395,12 @@ bool Game::handleInput(const input::Event &event) {
         return true;
     }
     // The tooltips key shows tooltips at once while it is held, on the
-    // screens of a module. The developer's chord on it is the developer's.
+    // screens of a module, in the input classes whose keymap column takes it.
+    // The developer's chord on it is the developer's.
     const bool tooltipsKeyDown {event.type == input::EventType::KeyDown && !event.key.repeat &&
                                 !(_options.game.developer && isDeveloperOverlayChord(event.key))};
-    if (tooltipsKeyDown && isInputEventKey(InputEvents::tooltips, event.key.code) && _module) {
+    if (tooltipsKeyDown && isInputEventKey(InputEvents::tooltips, event.key.code) && _module &&
+        inputClassTakesKey(event.key.code, _inputClass)) {
         setTooltipInstantMode(true);
         return true;
     }
@@ -1426,6 +1416,11 @@ bool Game::handleInput(const input::Event &event) {
         }
         popup->handle(event);
         return true;
+    }
+    // A key bound to one of play's events reaches play only in the input
+    // classes that take that event.
+    if (event.type == input::EventType::KeyDown && playTakesKeys() && !inputClassTakesKey(event.key.code, _inputClass)) {
+        return false;
     }
 
     switch (event.type) {
@@ -1470,7 +1465,20 @@ bool Game::handleInput(const input::Event &event) {
 
     if (!_movie) {
         auto gui = getScreenGUI();
-        if (gui && gui->handle(event)) {
+        // While the mouse turns the camera, the screen does not follow the
+        // pointer.
+        const bool turning {event.type == input::EventType::MouseMotion && relativeMouseMode()};
+        // A conversation that has given play its pointer back leaves a
+        // button to the HUD where none of its own controls is under the
+        // pointer.
+        const bool button {event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseButtonUp};
+        const auto hudUnderPointer = [this]() {
+            return conversationGivesInputToPlay() && _hudPanelShown && !isPointerOnConversation();
+        };
+        if (button && hudUnderPointer() && _hud->handle(event)) {
+            return true;
+        }
+        if (gui && !turning && gui->handle(event)) {
             return true;
         }
         // The game speed keys act once the screen has declined them, so that
@@ -1503,6 +1511,29 @@ bool Game::handleInput(const input::Event &event) {
                 return true;
             }
             break;
+        case Screen::Conversation: {
+            // Once the conversation has given them back, play keeps its
+            // interface and keys, but not the menu keys; the HUD takes the
+            // pointer only where none of the conversation's controls is.
+            if (!conversationGivesInputToPlay()) {
+                break;
+            }
+            if (hudUnderPointer() && !turning && _hud->handle(event)) {
+                return true;
+            }
+            if (_party.handle(event)) {
+                return true;
+            }
+            auto camera = getActiveCamera();
+            if (camera && camera->handle(event)) {
+                return true;
+            }
+            const bool key = keyDown || event.type == input::EventType::KeyUp;
+            if (key && _module->handle(event)) {
+                return true;
+            }
+            break;
+        }
         case Screen::SwoopRace:
             if (_swoopRace.handle(event)) {
                 return true;
@@ -1721,7 +1752,10 @@ void Game::updateFrame(float frameTime) {
     _services.audio.mixer.setDucked(isTSL() && isConversationActive(), kDuckedSoundGroups);
     syncPartyCombatMode();
     syncEngineCameraMode();
-    if (_screen == Screen::InGame && _globalFade.opacity() <= 0.0f) {
+    // Passive selection and the members' combat modes follow play's and free
+    // look's input classes, whatever screen shows, while no fade runs.
+    const bool selects {_inputClass == InputClass::Play || _inputClass == InputClass::FreeLook};
+    if (_module && selects && _globalFade.opacity() <= 0.0f) {
         updatePassiveSelection(_worldClockStep);
         // Each member's party combat mode follows its own targets. Leaving the
         // mode lets the next enemy sighting count at once.
@@ -1857,8 +1891,9 @@ void Game::updateFrame(float frameTime) {
     }
     syncPartyCombatMode();
     commitTutorialWindow();
-    // While play shows the main interface, a TSL follower that can level up
-    // does so by itself rather than showing a mark.
+    // While the main interface shows, in play or over a conversation, a TSL
+    // follower that can level up does so by itself rather than showing a
+    // mark.
     if (_screen == Screen::InGame) {
         _party.levelUpFollowersByThemselves();
     }
@@ -1872,6 +1907,10 @@ void Game::updateFrame(float frameTime) {
     // camera in this frame, not through the one its last line had.
     if (_screen == Screen::Conversation) {
         takeConversationCamera();
+    }
+    if (conversationGivesInputToPlay() && _hudPanelShown) {
+        _party.levelUpFollowersByThemselves();
+        _hud->update(dt);
     }
     if ((_screen == Screen::Turret || _screen == Screen::SwoopRace) && _hud) {
         _hud->updateMinigamePause(dt);
@@ -1897,6 +1936,7 @@ void Game::updateFrame(float frameTime) {
         }
         if (_credits->isFinished()) {
             _credits.reset();
+            giveBackInputClass(_creditsInputClass);
             // The evil ending, and its music, end with the credits.
             _evilEndingInProgress = false;
             if (_endingMusic) {
@@ -2103,13 +2143,116 @@ bool Game::handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event) {
     return false;
 }
 
+// A conversation that has given them back leaves play's keys alone.
+bool Game::playHasKeys() const {
+    return _screen == Screen::InGame || conversationGivesInputToPlay();
+}
+
+bool Game::playTakesKeys() const {
+    return playHasKeys() && !(_hud && _hud->isStatusSummaryShown());
+}
+
+void Game::setInputClass(InputClass inputClass, bool hidesHUD) {
+    if (inputClass == _inputClass) {
+        return;
+    }
+    const bool hudPanelReturns {inputClass == InputClass::Play && !_hudPanelShown};
+    switch (inputClass) {
+    case InputClass::Play:
+        // The leader a minigame area took out of the scene comes back as the
+        // leader of the moment, and is drawn though its turret hid the party.
+        if (_minigameTookLeader) {
+            if (auto leader = _party.getLeader()) {
+                leader->setInScene(true);
+                leader->setVisible(true);
+                _minigameTookLeader = false;
+            }
+        }
+        _hudPanelShown = true;
+        _menusHaveInput = false;
+        _minigameHidesPointer = false;
+        break;
+    case InputClass::Minigame:
+        if (!_module || !_module->area()->hasMinigame()) {
+            return;
+        }
+        _module->area()->hilightObject(nullptr);
+        _hudPanelShown = false;
+        _minigameHidesPointer = true;
+        break;
+    case InputClass::Menu:
+        if (_hudPanelShown) {
+            _minigameHidesPointer = false;
+        }
+        if (hidesHUD) {
+            _hudPanelShown = false;
+        }
+        _menusHaveInput = true;
+        break;
+    case InputClass::Dialog:
+        if (_module) {
+            _module->area()->hilightObject(nullptr);
+        }
+        break;
+    default:
+        break;
+    }
+    _inputClass = inputClass;
+    // The minigame's keys start the area's turret, unless it is running or a
+    // module load is under way, whose arrival starts it after the module's
+    // load script (startScheduledTurret); a swoop race starts as its module
+    // loads.
+    if (inputClass == InputClass::Minigame && !_load && !isMiniGameActive() &&
+        _module->area()->miniGame().type == MinigameType::Turret) {
+        openTurret();
+    }
+    // The HUD hovers what is under the pointer as its panel comes back over
+    // the world; under another screen it does as that screen closes.
+    if (hudPanelReturns && _screen == Screen::InGame) {
+        if (auto *hud = getScreenGUI()) {
+            hud->hoverOnOpening(pointerPosition());
+        }
+    }
+}
+
+InputClass Game::areaInputClass() const {
+    return _module && _module->area()->hasMinigame() ? InputClass::Minigame : InputClass::Play;
+}
+
+InputClass Game::returningInputClass() const {
+    return isMiniGameActive() ? InputClass::Minigame : InputClass::Play;
+}
+
+// The keys a conversation still has go to the running minigame, if there is
+// one, and to play otherwise.
+void Game::finishConversationPresentation() {
+    if (_inputClass == InputClass::Dialog) {
+        setInputClass(returningInputClass());
+    }
+}
+
+void Game::giveBackInputClass(InputClass inputClass) {
+    if (_inputClass != InputClass::Menu) {
+        return;
+    }
+    const bool ended = (inputClass == InputClass::Dialog && !(_conversation && _conversation->isRunning())) ||
+                       (inputClass == InputClass::FreeLook && !_freeLook) ||
+                       (inputClass == InputClass::Minigame && !isMiniGameActive());
+    setInputClass(ended ? returningInputClass() : inputClass);
+}
+
+bool Game::inputClassTakesKey(input::KeyCode key, InputClass inputClass) const {
+    const auto bound {_playKeyInputClasses.find(key)};
+    return bound == _playKeyInputClasses.end() || (bound->second & (1 << static_cast<int>(inputClass))) != 0;
+}
+
 static constexpr uint64_t kQuickLoadCooldownMicros = 1'000'000;
 
 bool Game::handleKeyDown(const input::KeyEvent &event) {
     if (event.repeat)
         return false;
 
-    const bool inPlay {_screen == Screen::InGame};
+    const bool inPlay {playTakesKeys()};
     if (inPlay && handleFreeLookKey(event)) {
         return true;
     }
@@ -2232,15 +2375,12 @@ bool Game::handleMouseMotion(const input::MouseMotionEvent &event) {
 }
 
 bool Game::handleMouseButtonDown(const input::MouseButtonEvent &event) {
-    // Clicks do nothing in free-look.
-    if (_freeLook && _screen == Screen::InGame) {
-        return true;
-    }
     if (event.button != input::MouseButton::Left) {
-        return false;
+        // Other buttons do nothing in free look while play has the keys.
+        return _freeLook && playHasKeys();
     }
     _pointer->setPressed(true);
-    return false;
+    return dropsLeftClick();
 }
 
 bool Game::handleMouseButtonUp(const input::MouseButtonEvent &event) {
@@ -2248,7 +2388,15 @@ bool Game::handleMouseButtonUp(const input::MouseButtonEvent &event) {
         return false;
     }
     _pointer->setPressed(false);
-    return false;
+    return dropsLeftClick();
+}
+
+// While the mouse turns the camera, or play has the keys in the free-look
+// input class, which can outlast free look itself, a left press and its
+// release reach neither the screen nor the world. The button still drives
+// the leader ahead.
+bool Game::dropsLeftClick() const {
+    return isMouseLooking() || (_inputClass == InputClass::FreeLook && playHasKeys());
 }
 
 static int64_t toMillis(std::chrono::steady_clock::duration duration) {
@@ -3241,6 +3389,17 @@ void Game::buildDestination(ModuleLoad &load) {
     if (!isConversationActive()) {
         openInGame();
     }
+    // The arrival gives play the keys, or the area's minigame, which takes the
+    // leader out of the scene, its turret starting after the module's load
+    // script; every creature then exists for the player at once.
+    setInputClass(areaInputClass());
+    if (_inputClass == InputClass::Minigame) {
+        if (auto leader = _party.getLeader()) {
+            leader->setInScene(false);
+            _minigameTookLeader = true;
+            _module->area()->updatePresence();
+        }
+    }
     loaded = true;
     // A module whose area declares a swoop race starts it. Its
     // scripts run the race, and end it by leaving the module.
@@ -3393,6 +3552,9 @@ void Game::retireRuntimeSession() {
     _updatedCameraType.reset();
     _followCameraZoom = 1.0f;
     _freeLook = false;
+    setInputClass(InputClass::Play);
+    // The next session's player is the creature play controls.
+    _minigameTookLeader = false;
     disableVideoEffect();
     _scriptVideoEffectHeld = false;
     _playerInputBlocked = false;
@@ -4913,6 +5075,9 @@ void Game::runDeathSequence() {
 void Game::displayDeathMessage() {
     setRelativeMouseMode(false);
     changeScreen(Screen::Death);
+    setInputClass(InputClass::Menu, false);
+    // The pointer shows over a minigame that ended the game.
+    _minigameHidesPointer = false;
     if (isTSL()) {
         if (!_deathDisplay) {
             _deathDisplay = std::make_unique<DeathDisplay>(*this, _services);
@@ -4967,6 +5132,11 @@ void Game::startCreditSequence(bool transparentBackground, const std::string &mu
     }
     _credits = std::move(credits);
     _areaMusic.fadeOutSounds();
+    // The credits have the keys while they are up, then whoever had them. They
+    // take the release of a key held as they start.
+    stopMovement();
+    _creditsInputClass = _inputClass;
+    setInputClass(InputClass::Menu);
 }
 
 void Game::hurryDeathSequence() {
@@ -5076,21 +5246,9 @@ bool Game::handleFreeLookKey(const input::KeyEvent &event) {
         _services.game.guiSounds.play(_services.game.guiSounds.getActionAccepted());
         return true;
     }
-    // Keys free look does not take.
-    switch (event.code) {
-    case input::KeyCode::Space:
-    case input::KeyCode::G:
-    case input::KeyCode::X:
-    case input::KeyCode::Y:
-        return true;
-    default:
-        break;
-    }
-    if (isInputEventKey(InputEvents::quickLoad, event.code)) {
-        return true;
-    }
-    // The menu key, the menu pages and the pause key leave free-look and then
-    // act.
+    // The menu key, the menu pages and the second pause key leave free-look
+    // and then act. The first pause key and quick load never reach free look:
+    // its input class does not take them.
     if (keybinds.pause.check(event.code) || isInputEventKey(InputEvents::menu, event.code) || menuPageOfKey(event.code)) {
         exitFreeLook();
     }
@@ -5165,12 +5323,12 @@ bool Game::handleMenuKey(const input::KeyEvent &event) {
     return true;
 }
 
-// Entering turns the leader to where the camera looked and looks from its
-// head. Free-look is entered and left only in a module's area.
+// Free look turns the leader to where the camera looked, looks from the
+// leader's head, hides the HUD and has the keys.
 void Game::enterFreeLook() {
     auto leader = _party.getLeader();
     auto &area = *_module->area();
-    _module->player().stopMovement();
+    stopMovement();
     auto &thirdPerson = *area.getCamera<ThirdPersonCamera>(CameraType::ThirdPerson);
     auto &firstPerson = *area.getCamera<FirstPersonCamera>(CameraType::FirstPerson);
     leader->setFacing(thirdPerson.facing());
@@ -5178,6 +5336,7 @@ void Game::enterFreeLook() {
     enableVideoEffect(leader->freeLookVideoEffect());
     _cameraType = CameraType::FirstPerson;
     _freeLook = true;
+    setInputClass(InputClass::FreeLook);
     // The leader at rest shows its pause or ready loop, never the injured one.
     leader->refreshPauseAnimation();
     setRelativeMouseMode(true);
@@ -5202,6 +5361,9 @@ void Game::exitFreeLook() {
     }
     setRelativeMouseMode(false);
     area.updateRoomVisibility();
+    if (_inputClass == InputClass::FreeLook) {
+        setInputClass(InputClass::Play);
+    }
 }
 
 // Free-look ends when play leaves the world, a party member is in combat
@@ -6403,8 +6565,14 @@ void Game::renderGUI() {
     R_PROFILE_ZONE("Game::renderGUI");
     setGUIProjection();
     bool gameplayHUD = _screen == Screen::InGame || _screen == Screen::SwoopRace || _screen == Screen::Turret;
+    // A conversation shows play's HUD under its own panels once it has given
+    // play its input back. The HUD is drawn while its panel is up.
     if (_screen == Screen::InGame) {
-        if (_cameraType == CameraType::ThirdPerson) {
+        if (_cameraType == CameraType::ThirdPerson && _hudPanelShown) {
+            renderHUD();
+        }
+    } else if (conversationGivesInputToPlay()) {
+        if (_hudPanelShown) {
             renderHUD();
         }
     } else if (gameplayHUD) {
@@ -6452,9 +6620,10 @@ void Game::renderGUI() {
         _services.gui.guis.tooltip().render();
     }
     // The credits cover everything, the fade included, and hide the pointer.
-    // The pointer also hides while the mouse turns the camera, and while a
+    // The pointer also hides while the mouse turns the camera, while a
     // conversation's line hides it with the conversation on top and no
-    // message box over it.
+    // message box over it, and while a minigame's input class does, unless a
+    // message box is up.
     if (_credits) {
         _credits->render();
     } else {
@@ -6462,7 +6631,8 @@ void Game::renderGUI() {
         // position waits with the rest of the input until the load ends.
         _pointer->render(_options.graphics,
                          relativeMouseMode() || _screen == Screen::Loading ||
-                             (_conversationHidesPointer && _screen == Screen::Conversation && !topShownPopup()));
+                             (_conversationHidesPointer && _screen == Screen::Conversation && !topShownPopup()) ||
+                             (_minigameHidesPointer && !topShownPopup()));
     }
     renderDeveloperOverlay();
 }
@@ -7209,9 +7379,12 @@ void Game::updateCamera(float dt, float worldDt) {
     }
     Camera *camera = getActiveCamera();
     if (camera) {
-        // Play moves the view's tilt limits each frame, while the leader is not
-        // down for the moment.
-        if (_screen == Screen::InGame) {
+        // While the minigame has the keys, play's camera takes no turn or tilt
+        // from them.
+        thirdPerson.setTakesInput(_inputClass != InputClass::Minigame);
+        // Play moves the view's tilt limits each frame it has the keys, while
+        // the leader is not down for the moment.
+        if (playHasKeys() && _inputClass == InputClass::Play) {
             auto leader = _party.getLeader();
             if (leader && !leader->isTemporarilyDead()) {
                 thirdPerson.updateTiltLimits(_leftButtonHeld, _module->player().steersBack(), dt);
@@ -7444,8 +7617,6 @@ static constexpr int kFirstControllerKey = 110;
 static constexpr int kNonKeyboardKeyStrRefK1 = 48144;
 static constexpr int kNonKeyboardKeyStrRefTSL = 48724;
 static constexpr char kUnnamedKey[] = "N/A";
-// The alternate actions events, the left Shift's and then the right's.
-static constexpr int kAlternateActionsInputEvent = 221;
 static constexpr int kLeftAltKey = 26;
 
 /** An input event the engine defines itself, and the key it takes. */
@@ -7511,6 +7682,9 @@ static constexpr std::array<EngineInputEvent, 29> kEngineInputEventsTSL {{
     {0xb9, 8},
     {0xbb, 88},
 }};
+
+// The keymap.2da column of each input class, in the classes' order.
+static constexpr std::array<const char *, 6> kInputClassColumns {"icpc", "icminigame", "icpcgui", "icdialog", "icfreelook", "icmovie"};
 
 // The key a bindablekeys.2da key name stands for, among the keys the
 // keyboard input reports.
@@ -7658,9 +7832,11 @@ void Game::initInputEvents() {
     if (!languageHasKeys) {
         column = "language0";
     }
-    // The rows the single-key events' keys come from.
+    // The rows the events' keys come from: each key is bound to the input
+    // classes of its row once the player's bindings have taken their place.
     struct MappedKey {
         int event;
+        bool alternate;
         int row;
     };
     std::vector<MappedKey> mappedKeys;
@@ -7678,7 +7854,7 @@ void Game::initInputEvents() {
         }
         const bool leftAlt = !tsl && event == InputEvents::leftLookAbout;
         _inputEvents[event] = InputEventKeys {leftAlt ? kLeftAltKey : key, std::nullopt};
-        mappedKeys.push_back({event, row});
+        mappedKeys.push_back({event, false, row});
     }
     // A two-key event is made from its A and B rows when both give a key that
     // is not negative and the two differ, or are both 0: the B key is its key
@@ -7695,15 +7871,33 @@ void Game::initInputEvents() {
             continue;
         }
         _inputEvents[event] = InputEventKeys {keyB, keyA};
+        mappedKeys.push_back({event, true, rowA});
+        mappedKeys.push_back({event, false, rowB});
     }
     bindPlayerKeys();
 
+    const auto classesOf = [&keymap](int row) {
+        int classes {0};
+        for (size_t inputClass = 0; inputClass < kInputClassColumns.size(); ++inputClass) {
+            if (keymap->getInt(row, kInputClassColumns[inputClass], 0) == 1) {
+                classes |= 1 << inputClass;
+            }
+        }
+        return classes;
+    };
+    static constexpr int kPlayClasses {(1 << static_cast<int>(InputClass::Play)) | (1 << static_cast<int>(InputClass::FreeLook))};
     // A key the player binds makes none of the other events that play or free
     // look takes: those lose theirs.
-    for (const MappedKey &mapped : mappedKeys) {
-        const bool inPlay {keymap->getInt(mapped.row, "icpc", 0) == 1 || keymap->getInt(mapped.row, "icfreelook", 0) == 1};
-        if (inPlay && !isPlayerBoundEvent(mapped.event) && isPlayerBoundKey(keyCodeOf(_inputEvents.at(mapped.event).key))) {
-            _inputEvents.erase(mapped.event);
+    const auto losesKey = [&](const MappedKey &mapped) {
+        return mapped.event < InputEvents::firstTwoKey && !isPlayerBoundEvent(mapped.event) &&
+               (classesOf(mapped.row) & kPlayClasses) != 0 && isPlayerBoundKey(keyCodeOf(_inputEvents.at(mapped.event).key));
+    };
+    for (auto mapped = mappedKeys.begin(); mapped != mappedKeys.end();) {
+        if (losesKey(*mapped)) {
+            _inputEvents.erase(mapped->event);
+            mapped = mappedKeys.erase(mapped);
+        } else {
+            ++mapped;
         }
     }
     if (tsl) {
@@ -7714,11 +7908,40 @@ void Game::initInputEvents() {
         _freeLookKey.reset();
     }
 
-    // A menu that holds the input takes an alternate actions event only when
-    // its row's ICPCGUI is set.
-    for (size_t i = 0; i < _menusTakeAlternateActions.size(); ++i) {
-        const int row = rowOf(kAlternateActionsInputEvent + static_cast<int>(i), "");
-        _menusTakeAlternateActions[i] = enabled(row) && keymap->getInt(row, "icpcgui", 0) != 0;
+    // Play's events are those that play or free look takes. A keyboard key
+    // that makes one reaches play in the input classes whose column takes
+    // that event. Either Shift, and the tooltips key, are kept in the classes
+    // their rows take, play's or not.
+    _playKeyInputClasses.clear();
+    for (const MappedKey &mapped : mappedKeys) {
+        const auto &eventKeys = _inputEvents.at(mapped.event);
+        const auto code {keyCodeOf(mapped.alternate ? eventKeys.alternateKey.value_or(-1) : eventKeys.key)};
+        if (!code) {
+            continue;
+        }
+        const int classes {classesOf(mapped.row)};
+        if ((classes & kPlayClasses) != 0 || isAlternateActionsKey(*code) || mapped.event == InputEvents::tooltips) {
+            _playKeyInputClasses[*code] |= classes;
+        }
+    }
+    // Both keys the player binds to an action are held to its row's classes,
+    // whether or not the game has a name for them.
+    const auto &binds = _options.game.activeKeybinds();
+    for (const PlayerBoundEvent &bound : kPlayerBoundEvents) {
+        const auto mapped = std::find_if(mappedKeys.begin(), mappedKeys.end(), [&bound](const MappedKey &key) {
+            return key.event == bound.event && key.alternate == bound.alternate;
+        });
+        if (mapped == mappedKeys.end()) {
+            continue;
+        }
+        const Keybind &binding = binds.*bound.binding;
+        for (const input::KeyCode code : {binding.keyCode, binding.keyCodeAlt}) {
+            // A row of the second key's own is not the first key's.
+            if (code == input::KeyCode::Unknown || (bound.secondKey && code != binding.keyCodeAlt)) {
+                continue;
+            }
+            _playKeyInputClasses[code] |= classesOf(mapped->row);
+        }
     }
 }
 
@@ -8422,6 +8645,8 @@ void Game::showSoloModeQuery(bool forStealth) {
     } else if (_party.isSoloMode()) {
         strRef = leader->isStealthed() ? kSoloModeOffStealthedStrRef : kSoloModeOffStrRef;
     }
+    // The query takes the release of a key held as it opens.
+    stopMovement();
     const bool pausedBefore = isPausedAtFrameEnd();
     if (!pausedBefore) {
         setPaused(true);
@@ -8447,6 +8672,9 @@ void Game::showSoloModeQuery(bool forStealth) {
             restorePause();
         },
         restorePause);
+    // The query has the keys, as a message box does, and gives them back
+    // when it closes; it also takes play's HUD down while it is up.
+    _hudPanelShown = false;
     _soloModeQueryOpen = true;
 }
 
@@ -9532,9 +9760,10 @@ std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Ar
 // Driving out of combat mode lets go of the target after half a second of
 // world time.
 void Game::releaseTargetOnMove(float dt) {
-    // While the leader is down for the moment, the count stands as it is.
+    // Outside play's input class, free look's included, or while the leader is
+    // down for the moment, the count stands as it is.
     auto leader = _party.getLeader();
-    if (leader && leader->isTemporarilyDead()) {
+    if (_inputClass != InputClass::Play || (leader && leader->isTemporarilyDead())) {
         return;
     }
     // A deferred autopause holds the target too.
@@ -10011,9 +10240,18 @@ Game::Screen Game::gameplayScreen() const {
 // The in-game menu closes with the sound of a panel removed.
 void Game::openInGame() {
     _runtimeSessionPlayable = static_cast<bool>(_module);
-    const bool menuCloses = _screen == Screen::InGameMenu;
-    changeScreen(gameplayScreen());
+    // Closing the in-game menu or the galaxy map gives play the keys, or a
+    // running minigame its own.
+    const bool inGameMenuCloses {_screen == Screen::InGameMenu};
+    const bool menuCloses {inGameMenuCloses || _screen == Screen::GalaxyMap};
+    // The in-game menu closes back to a conversation still going on under it.
+    const bool conversationUnderneath = inGameMenuCloses && _conversation && _conversation->isRunning();
+    const Screen screen {gameplayScreen()};
+    changeScreen(conversationUnderneath ? Screen::Conversation : screen);
     if (menuCloses) {
+        setInputClass(returningInputClass());
+    }
+    if (inGameMenuCloses) {
         _services.game.guiSounds.play(_services.game.guiSounds.getPanelRemoved());
     }
 }
@@ -10275,9 +10513,9 @@ void Game::openTurret() {
     changeScreen(Screen::Turret);
 
     // Every started session is a lifecycle session. A session started in
-    // place - the startturret developer command - captures no origin, and
-    // leaving it leaves the player where they are. A session started on
-    // arrival overwrites this with the origin the transition captured.
+    // place, or on arrival with none scheduled, captures no origin, and
+    // leaving it leaves the player where they are. A scheduled one overwrites
+    // this with the origin the transition captured.
     _turretLifecycle = MinigameLifecycle();
     _turretLifecycle.active = true;
 
@@ -10321,8 +10559,15 @@ void Game::openTurret() {
           motion.tunnelInfinite().x, motion.tunnelInfinite().y, motion.tunnelInfinite().z);
 }
 
+// A turret area entered with no turret scheduled, and no turret session
+// under way, starts its turret with no origin to go back to.
 void Game::startScheduledTurret() {
     if (!_pendingTurret.active) {
+        auto area = _module ? _module->area() : nullptr;
+        if (area && area->hasMinigame() && area->miniGame().type == MinigameType::Turret && !_turret.isActive() &&
+            !_turretLifecycle.active) {
+            openTurret();
+        }
         return;
     }
     PendingTurretRequest request = _pendingTurret;
@@ -10349,6 +10594,9 @@ void Game::closeTurret() {
     _cameraType = _savedCameraType;
     setRelativeMouseMode(_cameraType == CameraType::FirstPerson);
     openInGame();
+    // A turret that ends where it stands leaves play the keys; one that goes
+    // back to its origin takes the origin's at the arrival.
+    setInputClass(InputClass::Play);
     debug("turret: stopped (party restored, camera reset)", LogChannel::Game);
 }
 
@@ -10461,11 +10709,15 @@ void Game::openInGameMenu(InGameMenuTab tab) {
 }
 
 void Game::openInGameMenuPage(InGameMenuTab tab) {
+    // The menu takes the release of a key held as it opens.
+    stopMovement();
+    setRelativeMouseMode(false);
     setCursorType(CursorType::Default);
     // The menus end the choice of a party member to use an item on.
     cancelPartyItemTarget();
     _inGame->open(tab);
     changeScreen(Screen::InGameMenu);
+    setInputClass(InputClass::Menu);
 }
 
 void Game::onInGameMenuPageChanged() {
@@ -10483,10 +10735,12 @@ void Game::openContainer(const std::shared_ptr<Object> &container) {
         _containerPointerReturn = _container->pointAtControl("BTN_OK");
     }
     changeScreen(Screen::Container);
+    setInputClass(InputClass::Menu);
 }
 
 void Game::closeContainerScreen() {
     openInGame();
+    setInputClass(returningInputClass());
 }
 
 // A container closed from outside its screen leaves everything in it to the
@@ -10509,6 +10763,7 @@ void Game::openStore(const std::shared_ptr<Store> &store) {
         _storeUnderneath = _screen;
     }
     changeScreen(Screen::Store);
+    setInputClass(InputClass::Menu);
     _services.game.guiSounds.play(_services.game.guiSounds.getPanelAdded());
     endBark();
 }
@@ -10519,6 +10774,7 @@ void Game::closeStore() {
     } else {
         changeScreen(_storeUnderneath);
     }
+    setInputClass(returningInputClass());
 }
 
 // Party selection opens over what is shown, a conversation included, which
@@ -10543,12 +10799,13 @@ void Game::openPartySelection(const PartySelectionContext &ctx) {
     _partySelect->prepare(ctx);
     _partySelectionUnderneath = _screen;
     changeScreen(Screen::PartySelection);
+    setInputClass(InputClass::Menu);
 }
 
 // The screen party selection was opened over comes back, or the world when
-// that was a conversation that has ended meanwhile. Play has the keys back,
-// over a conversation that comes back too for the rest of it. The in-game
-// menu's party page closes the menu.
+// that was a conversation that has ended meanwhile. Play, or a running
+// minigame, has the keys back, over a conversation that comes back too for the
+// rest of it. The in-game menu's party page closes the menu.
 void Game::closePartySelection() {
     if (_screen != Screen::PartySelection) {
         openInGame();
@@ -10556,6 +10813,12 @@ void Game::closePartySelection() {
     }
     const Screen underneath = _partySelectionUnderneath;
     returnToScreen(underneath);
+    // Play, or a running minigame, takes the input back, also under a
+    // conversation the selection covered. A menu it was opened over keeps it.
+    if (underneath == Screen::InGame || underneath == Screen::Conversation || underneath == Screen::Turret ||
+        underneath == Screen::SwoopRace) {
+        setInputClass(returningInputClass());
+    }
 }
 
 bool Game::isPartySelectionRealized(
@@ -10766,12 +11029,13 @@ void Game::returnToBase() {
     _runningReturnScript = false;
 }
 
+// The galaxy map takes the menus' input class.
 void Game::openGalaxyMap(int initialPlanet) {
-    if (isTravelScriptRunning()) {
-        // The travel script this panel dispatched must not reopen it.
+    if (!canPanelTakeScreenFrom(_screen) || _dialogUnderWay || _menusHaveInput) {
         return;
     }
-    if (!canPanelTakeScreenFrom(_screen)) {
+    if (isTravelScriptRunning()) {
+        // The travel script this panel dispatched must not reopen it.
         return;
     }
     const bool opened = openPanelScreen(_galaxyMap, Screen::GalaxyMap, [initialPlanet](GalaxyMap &map) {
@@ -10779,10 +11043,12 @@ void Game::openGalaxyMap(int initialPlanet) {
         // where the party already is before anything can move the selection.
         map.prepare(initialPlanet);
     });
-    // The map opens with the sound of a panel coming up.
+    // The map opens with the sound of a panel coming up, and takes the menus'
+    // input class.
     if (opened) {
         _services.game.guiSounds.play(_services.game.guiSounds.getPanelAdded());
         endBark();
+        setInputClass(InputClass::Menu);
     }
 }
 
@@ -10803,6 +11069,7 @@ void Game::openLabStation(std::shared_ptr<Creature> character) {
     });
 }
 
+// Play, or a running minigame, takes the input back as a station closes.
 void Game::closeStation(Screen station) {
     auto found = _stationReturnScreens.find(station);
     // A station closed already has nothing to return to.
@@ -10825,9 +11092,10 @@ void Game::closeStation(Screen station) {
     if (underneath == Screen::InGame || conversationGone) {
         _runtimeSessionPlayable = static_cast<bool>(_module);
         _screen = Screen::InGame;
-        return;
+    } else {
+        _screen = underneath;
     }
-    _screen = underneath;
+    setInputClass(returningInputClass());
 }
 
 bool Game::holdsConversation() const {
@@ -11027,7 +11295,7 @@ bool Game::startPazaakFlow(
             _pazaakWager->refresh();
         }
         changeScreen(Screen::PazaakWager);
-        introducePazaakSideDeck();
+        beginPazaakInput();
     } else {
         showPazaakSetup();
     }
@@ -11079,12 +11347,15 @@ void Game::showPazaakSetup() {
         _pazaakSetup->placeKeyboard();
     }
     changeScreen(Screen::PazaakSetup);
-    introducePazaakSideDeck();
+    beginPazaakInput();
 }
 
-// The tutorial introduces the side deck as it first opens, over the wager
-// when one is asked.
-void Game::introducePazaakSideDeck() {
+// A pazaak match has the keys until it ends, when play, or a running
+// minigame, has them (abortPazaak, finishPazaak, which quitPazaak ends in). The
+// tutorial introduces the side deck as it first opens, over the wager when one
+// is asked; its box finds the match with the keys.
+void Game::beginPazaakInput() {
+    setInputClass(InputClass::Menu);
     if (!_pazaakTutorial.sideDeck) {
         _pazaakTutorial.sideDeck = true;
         queuePazaakHelp({kPazaakSideDeckHelp});
@@ -11430,6 +11701,7 @@ void Game::abortPazaak() {
         return;
     }
     releasePazaakFlow(true);
+    setInputClass(returningInputClass());
 }
 
 void Game::completePazaakIfReady() {
@@ -11473,6 +11745,7 @@ void Game::finishPazaak(PazaakCompletedResult result) {
     // Release ownership before external script execution so re-entrant or
     // repeated completion cannot invoke the continuation twice.
     releasePazaakFlow(true);
+    setInputClass(returningInputClass());
 
     if (developmentLaunch) {
         switch (result) {
@@ -11553,6 +11826,8 @@ bool Game::openLevelUpScreen(bool forced) {
     if (!_charGen) {
         return false;
     }
+    // The level-up takes the release of a key held as it opens.
+    stopMovement();
 
     if (forced) {
         _levelUpReturnScreen = _screen;
@@ -11565,12 +11840,18 @@ bool Game::openLevelUpScreen(bool forced) {
     setCursorType(CursorType::Default);
     _charGen->startLevelUp(forced);
     changeScreen(Screen::CharacterGeneration);
+    // The level-up has the keys while it is open.
+    if (forced) {
+        _levelUpInputClass = _inputClass;
+    }
+    setInputClass(InputClass::Menu);
     return true;
 }
 
-// Finishing a forced level-up resumes play if the level-up paused it; a pause
-// the player had put on stays. A level-up the character page opened lies
-// over the menu, which does not open again as it closes.
+// Finishing a forced level-up gives the keys back to whoever had them, and
+// resumes play if the level-up paused it; a pause the player had put on
+// stays. A level-up the character page opened lies over the menu, which does
+// not open again as it closes.
 void Game::closeLevelUp(bool forced) {
     if (!forced) {
         openInGameMenuPage(InGameMenuTab::Character);
@@ -11581,6 +11862,7 @@ void Game::closeLevelUp(bool forced) {
         setPaused(false);
     }
     returnToScreen(_levelUpReturnScreen);
+    giveBackInputClass(_levelUpInputClass);
 }
 
 // A conversation that a script ended under the closing screen, or that went
@@ -11729,7 +12011,13 @@ bool Game::startDialog(const std::shared_ptr<Object> &owner, const std::string &
         stopMovement();
         setRelativeMouseMode(false);
         setCursorType(CursorType::Default);
+        // A conversation that opens ends free look, and takes the keys until
+        // it ends or hands them on.
+        exitFreeLook();
         changeScreen(Screen::Conversation);
+        setInputClass(InputClass::Dialog);
+        // Play's HUD goes until play has the keys again.
+        _hudPanelShown = false;
     });
     return true;
 }
@@ -11820,6 +12108,14 @@ void Game::endConversationStealth(const std::shared_ptr<Object> &owner, const st
             creature->setStealthMode(false, true);
         }
     }
+}
+
+bool Game::isPointerOnConversation() const {
+    return conversationGivesInputToPlay() && _conversation->pointsAtControl();
+}
+
+bool Game::conversationGivesInputToPlay() const {
+    return _screen == Screen::Conversation && _conversation && _inputClass != InputClass::Dialog;
 }
 
 void Game::resumeConversation() {
@@ -12013,7 +12309,7 @@ GameGUI *Game::guiForScreen(Screen screen) const {
     case Screen::CharacterGeneration:
         return _charGen.get();
     case Screen::InGame:
-        return _cameraType == game::CameraType::ThirdPerson ? _hud.get() : nullptr;
+        return _cameraType == game::CameraType::ThirdPerson && _hudPanelShown ? _hud.get() : nullptr;
     case Screen::InGameMenu:
         return _inGame.get();
     case Screen::Conversation:

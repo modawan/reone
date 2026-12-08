@@ -297,6 +297,20 @@ enum class CameraType {
     Dialog
 };
 
+/**
+ * Who has the player's keys: play's events take only the keys pressed in the
+ * classes whose keymap columns take them, and only play steers the leader. A
+ * script names a class by its number.
+ */
+enum class InputClass {
+    Play = 0,
+    Minigame = 1,
+    Menu = 2,
+    Dialog = 3,
+    FreeLook = 4,
+    Movie = 5
+};
+
 enum class EffectType {
     Invalid = 0,
     DamageResistance = 1,
