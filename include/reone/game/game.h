@@ -1022,10 +1022,13 @@ public:
     /** The status summary closes: the pause it made ends. */
     void endStatusSummaryPause();
 
-    /** Award the whole-number percentage used by the GivePlotXP script routine. */
+    /** Award the whole-number percentage of a plot's experience the GivePlotXP script routine names, rounded up. */
     void awardPlotXP(const std::string &plotName, int percentage);
 
-    /** Award an authored DLG/JRL fraction, where 0.2 means twenty percent. */
+    /**
+     * Award a conversation's fraction of a plot's experience, where 0.2 means
+     * twenty percent: the percentage is rounded up, then the experience.
+     */
     void awardPlotXPByIndex(int plotIndex, float fraction);
 
     Screen currentScreen() const {

@@ -60,6 +60,12 @@ enum class XPSource {
     Script /**< a script award naming a creature outside the party, or a class gained */
 };
 
+/**
+ * An amount of experience worked out in floats, kept within int range; a NaN
+ * gives the least int.
+ */
+int experienceInRange(float xp);
+
 enum class RosterKind {
     Npc,
     Puppet,

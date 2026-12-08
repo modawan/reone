@@ -4511,7 +4511,7 @@ static Variable GetJournalQuestExperience(const std::vector<Variable> &args, con
     auto szPlotID = getString(args, 0);
 
     // Execute
-    return Variable::ofInt(ctx.game.journal().plotXP(szPlotID));
+    return Variable::ofInt(ctx.game.journal().questXP(szPlotID));
 }
 
 static Variable JumpToObject(const std::vector<Variable> &args, const RoutineContext &ctx) {

@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include <boost/algorithm/string/case_conv.hpp>
@@ -66,6 +67,16 @@ static constexpr int kExperienceGainedStrRef = 42438;
 static constexpr int kK1GeneralXPRow = 9;
 static constexpr int kTSLGeneralXPRow = 13;
 static constexpr int kFullShare = 100;
+
+int experienceInRange(float xp) {
+    if (xp >= 2147483648.0f) {
+        return std::numeric_limits<int>::max();
+    }
+    if (!(xp > -2147483648.0f)) {
+        return std::numeric_limits<int>::min();
+    }
+    return static_cast<int>(xp);
+}
 
 static constexpr char kBlueprintResRefCarth[] = "p_carth";
 static constexpr char kBlueprintResRefBastila[] = "p_bastilla";
@@ -964,9 +975,9 @@ void Party::awardXP(int amount, XPSource source) {
         return;
     }
     // The pool takes the award at face value; the companion bonus is paid to
-    // the recipients only.
-    _xp += amount;
-    const int paid = amount + companionXPBonus(amount);
+    // the recipients only. Both stop at the largest int.
+    _xp = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(_xp) + amount, std::numeric_limits<int>::max()));
+    const int paid = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(amount) + companionXPBonus(amount), std::numeric_limits<int>::max()));
     // The followers are paid, then the creature under the player's control:
     // a companion controlled in the player character's place is paid in its
     // stead. A follower levels up by itself as soon as it is paid.
@@ -1066,7 +1077,7 @@ void Party::receiveExperience(Creature &creature, int amount) {
     auto identity = rosterIdentity(creature);
     float share = identity && identity->kind == RosterKind::Npc ? percentXP(identity->slot) / static_cast<float>(kFullShare) : 1.0f;
     share *= percentXP(_game.isTSL() ? kTSLGeneralXPRow : kK1GeneralXPRow) / static_cast<float>(kFullShare);
-    creature.giveXP(static_cast<int>(std::ceil(static_cast<float>(amount) * share)));
+    creature.giveXP(experienceInRange(std::ceil(static_cast<float>(amount) * share)));
     if (_game.isTSL() && creature.isPlayerCreated()) {
         _game.setGlobalNumber("G_PC_LEVEL", creature.potentialLevel());
     }
@@ -1084,15 +1095,17 @@ static constexpr int kLevelXPStep = 500;
 
 void Party::applyJoiningExperience(int npc, Creature &creature) {
     const int percent = rosterPercent(percentXP(npc));
-    const int share = static_cast<int>(percent / 100.0f * static_cast<float>(_xp));
+    const int share = experienceInRange(percent / 100.0f * static_cast<float>(_xp));
     const int level = creature.attributes().getAggregateLevel();
     // The experience a character of this level has at least.
     const int levelXP = kLevelXPStep * level * (level - 1);
+    // How far the share falls short of it, up to the largest int.
+    const int missing = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(levelXP) - share, std::numeric_limits<int>::max()));
     if (_game.isTSL()) {
         creature.setJoiningXP(0);
-        receiveExperience(creature, levelXP - share > 0 ? levelXP - share : share);
+        receiveExperience(creature, missing > 0 ? missing : share);
     } else {
-        creature.setJoiningXP(share >= levelXP ? 0 : levelXP - share);
+        creature.setJoiningXP(missing > 0 ? missing : 0);
     }
 }
 
@@ -1218,10 +1231,11 @@ void Party::spawnIntoPlayerFaction(Creature &creature) const {
 void Party::catchUpExperience(int npc, Creature &creature) {
     const int percent = rosterPercent(percentXP(npc));
     const int earned = creature.xp() - creature.joiningXP();
-    if (earned >= static_cast<int>(static_cast<float>(_xp) * (percent / 100.0f))) {
+    if (earned >= experienceInRange(static_cast<float>(_xp) * (percent / 100.0f))) {
         return;
     }
-    receiveExperience(creature, _xp - static_cast<int>(static_cast<float>(earned) / static_cast<float>(percent) * 100.0f));
+    const int64_t owed = static_cast<int64_t>(_xp) - experienceInRange(static_cast<float>(earned) / static_cast<float>(percent) * 100.0f);
+    receiveExperience(creature, static_cast<int>(std::clamp<int64_t>(owed, std::numeric_limits<int>::min(), std::numeric_limits<int>::max())));
     levelUpByItself(creature);
 }
 
