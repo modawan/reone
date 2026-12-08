@@ -29,7 +29,7 @@ TEST(LogNames, should_find_each_channel_by_its_own_name) {
 
 TEST(LogNames, should_find_each_severity_by_its_own_name) {
     for (auto severity : {LogSeverity::Trace, LogSeverity::Debug, LogSeverity::Info, LogSeverity::Warn,
-                          LogSeverity::Error, LogSeverity::None}) {
+                          LogSeverity::Error, LogSeverity::Off}) {
         EXPECT_EQ(severity, logSeverityFromName(logSeverityName(severity)));
     }
 }
@@ -59,7 +59,7 @@ TEST(LogNames, should_list_every_channel) {
 
 TEST(LogNames, should_list_severities_lowest_first) {
     auto expected = std::vector<LogSeverity> {LogSeverity::Trace, LogSeverity::Debug, LogSeverity::Info,
-                                              LogSeverity::Warn, LogSeverity::Error, LogSeverity::None};
+                                              LogSeverity::Warn, LogSeverity::Error, LogSeverity::Off};
 
     EXPECT_EQ(expected, logSeverities());
 }
