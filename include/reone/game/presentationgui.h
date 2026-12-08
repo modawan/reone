@@ -268,7 +268,6 @@ protected:
     /** A list of skill entries: each row is 42 high. */
     void useSkillEntryHeight(gui::ListBox &listBox) const;
 
-    void fillK2SectionStrip(const std::shared_ptr<gui::Control> &topBar, const std::shared_ptr<gui::Control> &bottomBar);
     /**
      * Colours a TSL filter button's text: the chosen one in the active
      * entry's colour, the others in \p otherColor.

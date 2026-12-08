@@ -527,10 +527,7 @@ void MainMenu::loadMoviesPage() {
     controls.BTN_BACK = std::static_pointer_cast<Button>(find("BTN_BACK"));
     controls.LB_MOVIES = std::static_pointer_cast<ListBox>(find("LB_MOVIES"));
     if (_game.isTSL()) {
-        controls.LBL_BAR1 = std::static_pointer_cast<Label>(find("LBL_BAR1"));
-        controls.LBL_BAR2 = std::static_pointer_cast<Label>(find("LBL_BAR2"));
         controls.LBL_UNLOCKED_VALUE = std::static_pointer_cast<Label>(find("LBL_UNLOCKED_VALUE"));
-        fillK2SectionStrip(controls.LBL_BAR1, controls.LBL_BAR2);
     }
     // A movie's row is framed in KotOR's blue and lit yellow, or in TSL's
     // green, lit in its highlight colour and written in its text colour; the
@@ -620,13 +617,10 @@ void MainMenu::loadMusicPage() {
     controls.BTN_NEXT = std::static_pointer_cast<Button>(find("BTN_NEXT"));
     controls.BTN_PLAY = std::static_pointer_cast<Button>(find("BTN_PLAY"));
     controls.BTN_STOP = std::static_pointer_cast<Button>(find("BTN_STOP"));
-    controls.LBL_BAR1 = std::static_pointer_cast<Label>(find("LBL_BAR1"));
-    controls.LBL_BAR2 = std::static_pointer_cast<Label>(find("LBL_BAR2"));
     controls.LBL_TRACKNAME = std::static_pointer_cast<Label>(find("LBL_TRACKNAME"));
     controls.LBL_TRACKNUM = std::static_pointer_cast<Label>(find("LBL_TRACKNUM"));
     controls.LB_MUSIC = std::static_pointer_cast<ListBox>(find("LB_MUSIC"));
     controls.SLI_VOLUME = std::static_pointer_cast<Slider>(find("SLI_VOLUME"));
-    fillK2SectionStrip(controls.LBL_BAR1, controls.LBL_BAR2);
     // A press on a song chooses it, and it stays chosen as the pointer moves
     // on; a double click, or Return, plays it, as Play does. Each song's row
     // is a song row high.
