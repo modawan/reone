@@ -322,7 +322,7 @@ void JournalMenu::swapQuests() {
 
 // KotOR titles the list with its sort and offers the other list and the next
 // sort on its buttons; the sequel names the list shown beside its sort
-// buttons, the chosen one in white.
+// buttons, the chosen one in the active entry's colour.
 void JournalMenu::updateListControls() {
     auto &strings = _services.resource.strings;
     if (_game.isTSL()) {

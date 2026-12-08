@@ -183,7 +183,11 @@ protected:
 
     void fillK2SectionStrip(const std::shared_ptr<gui::Control> &topBar, const std::shared_ptr<gui::Control> &bottomBar);
     void useK2ShellTitle(const std::shared_ptr<gui::Control> &control);
-    void updateK2FilterButton(const std::shared_ptr<gui::Control> &button, bool selected);
+    /**
+     * Colours a TSL filter button's text: the chosen one in the active
+     * entry's colour, the others in \p otherColor.
+     */
+    void updateK2FilterButton(const std::shared_ptr<gui::Control> &button, bool selected, const glm::vec3 &otherColor = kTSLColorNewText);
     /**
      * Turns KotOR's right party arrow to point right: the layouts give both
      * arrows beside the party portraits the left-pointing art. Does nothing

@@ -424,14 +424,14 @@ void PresentationGUI::useK2ShellTitle(const std::shared_ptr<Control> &control) {
     control->setVisible(false);
 }
 
-void PresentationGUI::updateK2FilterButton(const std::shared_ptr<Control> &button, bool selected) {
+void PresentationGUI::updateK2FilterButton(const std::shared_ptr<Control> &button, bool selected, const glm::vec3 &otherColor) {
     if (!button) {
         return;
     }
 
     // The chosen filter is told apart by its text colour alone; it is not
     // selected, so its text pulses only while hovered, as any button's.
-    button->setTextColor(selected ? glm::vec3 {1.0f} : _baseColor);
+    button->setTextColor(selected ? kTSLColorNewHighlight : otherColor);
 }
 
 void PresentationGUI::turnK1PartyArrowRight() {
