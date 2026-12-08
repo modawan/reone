@@ -76,6 +76,7 @@ struct TransactionMarker {
 struct ExpectedSlot {
     std::map<std::string, ByteBuffer> files;
     std::set<ResourceId> outerIds;
+    /** None for a save without its module's state. */
     std::optional<ResourceId> activeModule;
     std::string moduleName;
     std::string areaName;
@@ -324,7 +325,7 @@ void validateTga(const ByteBuffer &bytes) {
 void validatePassthrough(const std::map<std::string, ByteBuffer> &files) {
     static const std::set<std::string> managed {
         lower(kArchiveName), lower(kGlobalsName), lower(kPartyName),
-        lower(kNfoName), lower(kScreenshotName)};
+        lower(kNfoName), lower(kScreenshotName), lower(kPlayerInfoName)};
     std::set<std::string> seen;
     for (const auto &[name, bytes] : files) {
         (void)bytes;
@@ -446,6 +447,12 @@ void validateExpectedInput(const SaveSlotPackageInput &input) {
     if (lower(nfo->getString("LASTMODULE")) != lower(input.saveWide.moduleName)) {
         throw std::invalid_argument(
             "Save metadata does not identify the active module");
+    }
+    // Only an autosave written on the way into a module, which has no module
+    // being played to store, is marked as one.
+    if (current && nfo->getBool("PCAUTOSAVE")) {
+        throw std::invalid_argument(
+            "Save metadata marks a save of the module being played as an autosave on entering it");
     }
     (void)resource::parseNFO(*nfo);
     if (!current && !nfo->findStruct("AUTOSAVEPARAMS")) {
@@ -622,7 +629,8 @@ ExpectedSlot compose(const SaveSlotPackageInput &input) {
         for (const auto &id : {
                  ResourceId("globalvars", ResType::Res),
                  ResourceId("partytable", ResType::Res),
-                 ResourceId("savenfo", ResType::Res)}) {
+                 ResourceId("savenfo", ResType::Res),
+                 ResourceId("pifo", ResType::Ifo)}) {
             if (value.contains(id)) {
                 result.addError("Loose managed resource leaked into outer archive: " +
                                 id.string());

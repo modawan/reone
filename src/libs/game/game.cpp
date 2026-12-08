@@ -2658,7 +2658,9 @@ std::shared_ptr<Game::ModuleLoad> Game::beginLoad(
     _transitionInProgress = true;
     _loadFrames = 0;
     _longestLoadGap = {};
-    _loadingFromSaveGame = initialSaveRestore;
+    // An autosave taken on the way into a module is entered as the module
+    // is, and is no load from a saved game.
+    _loadingFromSaveGame = initialSaveRestore && !load->prepared.placesPartyAtEntry;
     // A module entered for the first time in this game shows the next
     // gameplay hint, one visited before the next story hint of its area,
     // from the moment the load begins. A loaded game has chosen its hint
@@ -3463,7 +3465,9 @@ Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor 
             throw ValidationException(
                 "Template-world save restore requires AUTOSAVEPARAMS");
         }
-        prepared.destination.placesPartyAtEntry = !templateWorld;
+        // An autosave taken on the way into a module resumes as the module is
+        // entered.
+        prepared.destination.placesPartyAtEntry = !templateWorld || prepared.nfo.pcAutoSave;
         PreparedSaveLoad::AutosaveRestoreState autosave;
         autosave.startWaypoint = params->getString("STARTWAYPOINT");
         if (autosave.startWaypoint == "*") {
@@ -3472,6 +3476,9 @@ Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor 
         autosave.pauseDay = params->getUint("TIME_PAUSEDAY");
         autosave.pauseTime = params->getUint("TIME_PAUSETIME");
         autosave.loadMusic = params->getString("LOADMUSIC");
+        for (size_t i = 1; i <= kAutosaveMovieCount; ++i) {
+            autosave.movies.push_back(params->getString("MOVIE" + std::to_string(i)));
+        }
         prepared.autosave = std::move(autosave);
     }
     validatePartyLoad(prepared.partyTable.get());
@@ -3561,12 +3568,9 @@ bool Game::restoreSaveLoad(PreparedSaveLoad prepared) {
     unlockModuleSongs(prepared.destination.name);
     // The loading screen's hints carry on where the saved game left them:
     // TSL keeps the story turns of the first ten areas, KotOR its one. The
-    // next story hint of the area is shown. An autosave taken on the way into
-    // a module keeps the hint already shown, and its turns.
-    if (!prepared.destination.placesPartyAtEntry) {
-        _loadScreenHints.restoreTurns(nfo);
-        showNextLoadScreenHint(prepared.destination.name, true);
-    }
+    // next story hint of the area is shown.
+    _loadScreenHints.restoreTurns(nfo);
+    showNextLoadScreenHint(prepared.destination.name, true);
     captureSaveResourceShadow({SaveResourceKind::Nfo, {}}, *prepared.saveInfo);
 
     // The exact plan inspected before reset now replaces the active module
@@ -3642,6 +3646,14 @@ bool Game::restoreSaveLoad(PreparedSaveLoad prepared) {
             SerializedIdentityContext::detachedRecord("pifo.ifo"));
         entry = prepared.autosave->startWaypoint;
     }
+    // The movies of the transition an autosave was taken on wait again for
+    // the module, and so keep the loading screen silent; the load ends with
+    // them unplayed.
+    if (prepared.autosave) {
+        for (const auto &movie : prepared.autosave->movies) {
+            listMovie(movie, _moduleTransitionMovies);
+        }
+    }
 
     // Party creation clears the detached companion ActionList before binding
     // its representation into the active area.
@@ -3672,11 +3684,13 @@ bool Game::restoreSaveLoad(PreparedSaveLoad prepared) {
         deserializeInventory(*prepared.inventory);
     }
 
-    return loadPreparedModule(
+    const bool loaded = loadPreparedModule(
         std::move(prepared.destination),
         std::move(entry),
         /*initialSaveRestore=*/true,
         /*resourcesCommitted=*/true);
+    _moduleTransitionMovies.clear();
+    return loaded;
 }
 
 void Game::validatePartyLoad(const resource::Gff *partyTable) const {

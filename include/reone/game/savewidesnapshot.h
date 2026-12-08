@@ -24,10 +24,14 @@ namespace game {
 class Game;
 class Creature;
 
+/** The movies of the transition an autosave of entering a module keeps. */
+constexpr size_t kAutosaveMovieCount = 6;
+
 /**
  * A save that holds no state for the module it names, so loading it builds
- * that module from its installed templates. It records where the party stands
- * in that fresh module and the world time to resume at.
+ * that module from its installed templates, or restores the state the game
+ * had already kept of it. It records where the party stands in that module
+ * and the world time to resume at.
  */
 struct TemplateWorldSave {
     std::string moduleName;
@@ -38,6 +42,23 @@ struct TemplateWorldSave {
     std::string loadMusic;
     uint32_t pauseDay {0};
     uint32_t pauseTime {0};
+    /**
+     * The autosave written on the way into the module: loading it enters the
+     * module as the transition would have.
+     */
+    bool enteringModule {false};
+    /** The module's load screen, shown for an autosave of entering it in the list. */
+    std::string loadScreen;
+    /** The movies of the transition, as many as the save keeps. */
+    std::array<std::string, kAutosaveMovieCount> movies {};
+    /** The world's calendar time as the module is entered. */
+    uint32_t year {0};
+    uint32_t month {0};
+    uint32_t day {0};
+    uint32_t hour {0};
+    uint32_t minute {0};
+    uint32_t second {0};
+    uint32_t millisecond {0};
 };
 
 struct SaveMetadataInput {
@@ -114,7 +135,13 @@ private:
     std::shared_ptr<resource::Gff> buildInventory() const;
     std::shared_ptr<resource::Gff> buildFactions() const;
     std::shared_ptr<resource::Gff> buildNfo() const;
-    /** The controlled creature as the player list every save carries. */
+    /** Put the fields every save description takes from the session into \p result. */
+    void putSessionNfoFields(resource::Gff &result) const;
+    /** Put a portrait into \p result for each party place that has one, and none for the others. */
+    void putPortraits(resource::Gff &result) const;
+    /** The description of the autosave written on the way into a module. */
+    std::shared_ptr<resource::Gff> buildModuleEntryNfo() const;
+    /** The controlled creature as the player list a save without its module's state carries. */
     std::shared_ptr<resource::Gff> buildPlayerInfo() const;
     void validate(const SaveWideSnapshot &snapshot) const;
 };
