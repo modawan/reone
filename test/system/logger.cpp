@@ -21,55 +21,63 @@
 
 using namespace reone;
 
+// Whether a logger started from the spec would write a message of this
+// channel and severity.
+static bool writes(const LogSpec &spec, LogChannel channel, LogSeverity severity) {
+    Logger logger;
+    logger.init(spec, std::make_unique<std::ostringstream>());
+    return logger.isEnabled(channel, severity);
+}
+
 TEST(Logger, should_write_a_channel_without_its_own_severity_from_the_default) {
     auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Global, LogSeverity::Debug}};
 
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Warn, channels, LogChannel::Graphics, LogSeverity::Warn));
-    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Warn, channels, LogChannel::Graphics, LogSeverity::Info));
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Warn, channels, LogChannel::Global, LogSeverity::Debug));
+    EXPECT_TRUE(writes(LogSpec {LogSeverity::Warn, channels}, LogChannel::Graphics, LogSeverity::Warn));
+    EXPECT_FALSE(writes(LogSpec {LogSeverity::Warn, channels}, LogChannel::Graphics, LogSeverity::Info));
+    EXPECT_TRUE(writes(LogSpec {LogSeverity::Warn, channels}, LogChannel::Global, LogSeverity::Debug));
 }
 
 TEST(Logger, should_write_trace_only_when_its_channel_allows_it) {
     auto debugOnly = std::map<LogChannel, LogSeverity> {{LogChannel::Script, LogSeverity::Debug}};
     auto withTrace = std::map<LogChannel, LogSeverity> {{LogChannel::Script, LogSeverity::Trace}};
 
-    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Debug, debugOnly, LogChannel::Script, LogSeverity::Trace));
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Debug, withTrace, LogChannel::Script, LogSeverity::Trace));
+    EXPECT_FALSE(writes(LogSpec {LogSeverity::Debug, debugOnly}, LogChannel::Script, LogSeverity::Trace));
+    EXPECT_TRUE(writes(LogSpec {LogSeverity::Debug, withTrace}, LogChannel::Script, LogSeverity::Trace));
 }
 
 TEST(Logger, should_write_a_channel_set_below_the_default_from_its_own_severity) {
     auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Script, LogSeverity::Trace}};
 
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Script, LogSeverity::Trace));
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Script, LogSeverity::Warn));
-    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Graphics, LogSeverity::Warn));
+    EXPECT_TRUE(writes(LogSpec {LogSeverity::Error, channels}, LogChannel::Script, LogSeverity::Trace));
+    EXPECT_TRUE(writes(LogSpec {LogSeverity::Error, channels}, LogChannel::Script, LogSeverity::Warn));
+    EXPECT_FALSE(writes(LogSpec {LogSeverity::Error, channels}, LogChannel::Graphics, LogSeverity::Warn));
 }
 
 TEST(Logger, should_drop_info_on_a_channel_set_above_the_default) {
     auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Resources, LogSeverity::Warn}};
 
-    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Resources, LogSeverity::Info));
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Resources, LogSeverity::Warn));
+    EXPECT_FALSE(writes(LogSpec {LogSeverity::Debug, channels}, LogChannel::Resources, LogSeverity::Info));
+    EXPECT_TRUE(writes(LogSpec {LogSeverity::Debug, channels}, LogChannel::Resources, LogSeverity::Warn));
 }
 
 TEST(Logger, should_drop_warnings_on_a_channel_set_above_the_default) {
     auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Resources, LogSeverity::Error}};
 
-    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Resources, LogSeverity::Warn));
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Resources, LogSeverity::Error));
+    EXPECT_FALSE(writes(LogSpec {LogSeverity::Debug, channels}, LogChannel::Resources, LogSeverity::Warn));
+    EXPECT_TRUE(writes(LogSpec {LogSeverity::Debug, channels}, LogChannel::Resources, LogSeverity::Error));
 }
 
 TEST(Logger, should_drop_errors_on_a_channel_set_to_off) {
     auto channels = std::map<LogChannel, LogSeverity> {{LogChannel::Resources, LogSeverity::Off}};
 
-    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Debug, channels, LogChannel::Resources, LogSeverity::Error));
+    EXPECT_FALSE(writes(LogSpec {LogSeverity::Debug, channels}, LogChannel::Resources, LogSeverity::Error));
 }
 
 TEST(Logger, should_drop_anything_below_the_default) {
     auto channels = std::map<LogChannel, LogSeverity> {};
 
-    EXPECT_FALSE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Graphics, LogSeverity::Warn));
-    EXPECT_TRUE(Logger::passesFilter(LogSeverity::Error, channels, LogChannel::Graphics, LogSeverity::Error));
+    EXPECT_FALSE(writes(LogSpec {LogSeverity::Error, channels}, LogChannel::Graphics, LogSeverity::Warn));
+    EXPECT_TRUE(writes(LogSpec {LogSeverity::Error, channels}, LogChannel::Graphics, LogSeverity::Error));
 }
 
 static bool contains(const std::stringbuf &output, const std::string &text) {
@@ -263,6 +271,65 @@ TEST(Logger, should_leave_a_parent_channel_alone_when_only_its_child_has_a_level
 
     EXPECT_FALSE(contains(output, "run debug"));
     EXPECT_TRUE(contains(output, "action debug"));
+}
+
+TEST(Logger, should_write_from_the_levels_a_later_spec_sets) {
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Info}, std::make_unique<std::ostringstream>());
+
+    logger.setSpec(LogSpec {LogSeverity::Info, {{LogChannel::Script, LogSeverity::Debug}}});
+    EXPECT_TRUE(logger.isEnabled(LogChannel::Script, LogSeverity::Debug));
+
+    logger.setSpec(LogSpec {LogSeverity::Warn});
+    EXPECT_FALSE(logger.isEnabled(LogChannel::Script, LogSeverity::Debug));
+    EXPECT_FALSE(logger.isEnabled(LogChannel::Global, LogSeverity::Info));
+}
+
+TEST(Logger, should_keep_a_child_channel_following_its_parent_after_a_later_spec) {
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Info, {{LogChannel::Script, LogSeverity::Debug}}},
+                std::make_unique<std::ostringstream>());
+
+    logger.setSpec(LogSpec {LogSeverity::Info, {{LogChannel::Script, LogSeverity::Warn}}});
+
+    EXPECT_FALSE(logger.isEnabled(LogChannel::ScriptActions, LogSeverity::Info));
+    EXPECT_TRUE(logger.isEnabled(LogChannel::ScriptActions, LogSeverity::Warn));
+}
+
+TEST(Logger, should_give_back_the_spec_it_was_last_set_from) {
+    auto first = LogSpec {LogSeverity::Debug, {{LogChannel::Graphics, LogSeverity::Error}}};
+    auto second = LogSpec {LogSeverity::Warn, {{LogChannel::ScriptActions, LogSeverity::Trace}}};
+    Logger logger;
+    logger.init(first, std::make_unique<std::ostringstream>());
+
+    logger.setSpec(second);
+
+    EXPECT_EQ(second.defaultSeverity, logger.spec().defaultSeverity);
+    EXPECT_EQ(second.channelSeverities, logger.spec().channelSeverities);
+}
+
+TEST(Logger, should_take_a_new_spec_while_another_thread_logs) {
+    auto quiet = LogSpec {LogSeverity::Info};
+    auto loud = LogSpec {LogSeverity::Info, {{LogChannel::Script, LogSeverity::Debug}}};
+    std::stringbuf output;
+    Logger logger;
+    logger.init(quiet, std::make_unique<std::ostream>(&output));
+
+    // Arbitrary counts, enough that the two threads usually overlap.
+    std::thread writer([&logger] {
+        for (int i = 0; i < 2000; ++i) {
+            logger.append("while changing", LogChannel::Script, LogSeverity::Debug);
+        }
+    });
+    for (int i = 0; i < 200; ++i) {
+        logger.setSpec(i % 2 == 0 ? loud : quiet);
+    }
+    writer.join();
+    logger.setSpec(loud);
+    logger.append("after changing", LogChannel::Script, LogSeverity::Debug);
+    logger.flush();
+
+    EXPECT_TRUE(contains(output, "after changing"));
 }
 
 static void appendFromAnotherThread(Logger &logger, const std::string &message) {

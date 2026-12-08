@@ -35,14 +35,23 @@ public:
      * Writes each channel's lines from the level the spec gives it: its own,
      * or else its parent's, or else the default. A file, when given, is
      * emptied and then appended to; without one, lines go to std::clog. Call
-     * it before other threads log, since the filter reads the severities
-     * without a lock. Throws ValidationException when the logger is already
-     * initialized.
+     * it before other threads log, since they read what it sets up without a
+     * lock. Throws ValidationException when the logger is already initialized.
      */
     void init(const LogSpec &spec, std::optional<std::string> filename);
 
     /** Writes to the given stream rather than a file or the console. */
     void init(const LogSpec &spec, std::unique_ptr<std::ostream> stream);
+
+    /**
+     * Sets every channel's level from a new spec, as init does, replacing
+     * the old one whole. Other threads can log meanwhile; a line logged while
+     * it runs is checked against its channel's old level or its new one.
+     */
+    void setSpec(const LogSpec &spec);
+
+    /** The spec the levels come from, as init or setSpec last set it. */
+    LogSpec spec() const;
 
     void append(std::string message,
                 LogChannel channel,
@@ -69,21 +78,7 @@ public:
 
     /** Whether a message of this channel and severity would be written. */
     bool isEnabled(LogChannel channel, LogSeverity severity) const {
-        return _inited && passesFilter(_defaultSeverity, _channelSeverities, channel, severity);
-    }
-
-    /**
-     * Whether a message clears its channel's own severity, or the default for
-     * a channel without one. The map holds levels with parents already
-     * applied, as init works them out, so a child missing from it follows the
-     * default, not its parent.
-     */
-    static bool passesFilter(LogSeverity defaultSeverity,
-                             const std::map<LogChannel, LogSeverity> &channelSeverities,
-                             LogChannel channel,
-                             LogSeverity severity) {
-        auto it = channelSeverities.find(channel);
-        return severity >= (it != channelSeverities.end() ? it->second : defaultSeverity);
+        return _inited && severity >= _levels[static_cast<std::size_t>(channel)].load(std::memory_order_relaxed);
     }
 
     /** Whether messages are written yet; before init they are dropped. */
@@ -96,8 +91,15 @@ public:
     int64_t initTimeNs() const { return _initTimeNs; }
 
 private:
-    LogSeverity _defaultSeverity {LogSeverity::Warn};
-    std::map<LogChannel, LogSeverity> _channelSeverities;
+    // Each channel's level, parents already applied, indexed by channel.
+    // setSpec stores them and isEnabled loads them, both relaxed, since a
+    // level is read on its own and nothing else is published with it.
+    std::array<std::atomic<LogSeverity>, kLogChannelCount> _levels {};
+    // The spec the levels come from. Guarded by _specMutex, which setSpec
+    // also holds while it stores the levels, so two setSpec calls can't
+    // interleave.
+    LogSpec _spec;
+    mutable std::mutex _specMutex;
     std::unique_ptr<std::ostream> _stream;
     std::optional<std::string> _filename;
     bool _inited {false};
