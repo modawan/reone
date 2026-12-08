@@ -49,8 +49,6 @@ namespace reone {
 
 namespace gui {
 
-static constexpr glm::vec3 kInvalidItemBorderColor {1.0f, 0.0f, 0.0f};
-
 void ListBox::clearItems() {
     _items.clear();
     _textBlockLines.clear();
@@ -1274,10 +1272,6 @@ void ListBox::renderItemWithButtonProtoIcon(
 
     _protoItem->setExtent(textExtent);
     _protoItem->setTextLines(item._textLines);
-    if (item.invalid) {
-        _protoItem->setBorderColorOverride(kInvalidItemBorderColor);
-        _protoItem->setUseBorderColorOverride(true);
-    }
     _protoItem->render(screenSize, offset, pass);
     _protoItem->setExtent(originalExtent);
 
@@ -1286,6 +1280,9 @@ void ListBox::renderItemWithButtonProtoIcon(
     // unless given its own.
     ImageButton::IconSlotLook look;
     look.frameColor = ImageButton::iconFrameColor(*_protoItem, std::nullopt, _iconFrameHilightPulsing ? std::optional<float>(_gui.pulsingAlpha()) : std::nullopt);
+    if (item.iconFrameAlpha && !(_protoItem->isSelected() && _protoItem->hasHilight())) {
+        look.frameColor.a = *item.iconFrameAlpha;
+    }
     look.textColor = item.iconTextColor.value_or(_protoItem->text().color);
     look.centred = _iconsCentred;
     look.artScale = _protoItem->frameScale();

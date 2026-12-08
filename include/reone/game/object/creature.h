@@ -1070,6 +1070,8 @@ public:
      * game is paused or a menu is open.
      */
     bool requestSwitchWeapons(bool immediate);
+    /** The weapon swap and the flourish share one second of real time between uses. */
+    bool isSwitchWeaponsCoolingDown() const;
     /** An item used in combat holds back the next item use for three seconds of game time. */
     bool isItemUseCoolingDown() const { return _itemUseCooldown > 0.0f; }
     void startItemUseCooldown();
@@ -3214,8 +3216,6 @@ private:
     void removePureAlignmentPowers(bool good);
     /** Held powers of the same kind are taken off and applied afresh. */
     void addPureAlignmentPowers(bool good);
-    /** The weapon swap and the flourish share one second of real time between uses. */
-    bool isSwitchWeaponsCoolingDown() const;
     void startSwitchWeaponsCooldown();
     void updateExcitement();
     void updateForcedMove(float dt);

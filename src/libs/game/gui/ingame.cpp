@@ -58,8 +58,8 @@ void InGameMenu::init() {
 
 void InGameMenu::loadEquipment() {
     _equip = std::make_shared<Equipment>(_game.gameId(), _game.options().graphics,
-        _presentation, _services.resource.strings, newEquipmentMenuBacking(_game, _services),
-        [this]() { _game.openInGame(); });
+                                         _presentation, newEquipmentMenuBacking(_game, _services),
+                                         [this]() { _game.openInGame(); });
     _equip->setOnSlotOpened([this]() { _game.requestTutorialWindow(kEquipSlotTutorial); });
     _equip->setOnMessage([this](const std::string &message) { _game.showMessagePopup(message); });
     _equip->init();
@@ -68,9 +68,9 @@ void InGameMenu::loadEquipment() {
 
 void InGameMenu::loadInventory() {
     _inventory = std::make_shared<InventoryMenu>(_game.gameId(), _game.options().graphics,
-        _presentation, newInventoryMenuBacking(_game, _services),
-        [this]() { _game.openInGame(); });
-    _inventory->setOnMessage([this](int strRef) { _game.showMessagePopup(_services.resource.strings.getText(strRef)); });
+                                                 _presentation, newInventoryMenuBacking(_game, _services),
+                                                 [this]() { _game.openInGame(); });
+    _inventory->setOnMessage([this](const std::string &message) { _game.showMessagePopup(message); });
     _inventory->init();
     _host->registerScreen(InGameMenuTab::Inventory, _inventory);
 }
@@ -200,30 +200,29 @@ void InGameMenu::open(InGameMenuTab tab) {
     }
 }
 
-void InGameMenu::openEquipment() {
+void InGameMenu::beginEquipmentSession() {
     leaveTab(InGameMenuTab::Equipment);
     if (!_equipmentOpen) {
         _equip->beginSession();
         _equipmentOpen = true;
     }
-    _equip->update();
+}
+
+void InGameMenu::openEquipment() {
+    beginEquipmentSession();
+    _equip->refresh();
     _host->changeTab(InGameMenuTab::Equipment);
 }
 
 void InGameMenu::openEquipmentItems() {
-    leaveTab(InGameMenuTab::Equipment);
-    if (!_equipmentOpen) {
-        _equip->beginSession();
-        _equipmentOpen = true;
-    }
+    beginEquipmentSession();
     _equip->openItems();
     _host->changeTab(InGameMenuTab::Equipment);
 }
 
 void InGameMenu::openInventory() {
     leaveTab(InGameMenuTab::Inventory);
-    _inventory->refreshPortraits();
-    _inventory->refreshItems();
+    _inventory->open();
     _host->changeTab(InGameMenuTab::Inventory);
     _game.requestTutorialWindow(kInventoryTutorial);
 }
@@ -336,6 +335,8 @@ bool InGameMenu::changeCharacterFromFooter(int place) {
 
 InGameMenuFooter InGameMenu::footer() const {
     InGameMenuFooter view;
+    // An open equipment list disables the portrait buttons.
+    view.canChangeCharacter = !(_host->activeTab() == InGameMenuTab::Equipment && _equip->itemListOpen());
     view.newItems = _game.party().hasNewItems();
     view.newJournalEntries = _game.journal().hasNewEntries();
     for (int i = 0; i < 3; ++i) {

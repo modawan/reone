@@ -302,7 +302,6 @@ public:
      * and anything else, a blank cell included, names the first.
      */
     int baseBodyVariation() const { return _baseBodyVariation; }
-    const std::string &itemClass() const { return _itemClass; }
     const std::string &localizedName() const { return _localizedName.str(); }
     float attackRange() const { return _attackRange; }
     /**

@@ -95,6 +95,8 @@ public:
 private:
     /** End the equipment screen's session and forget the character it browsed. */
     void closeEquipment();
+    /** Leave the tab shown for equipment, and open the equipment screen's session. */
+    void beginEquipmentSession();
 
     void openEquipment();
     void openInventory();

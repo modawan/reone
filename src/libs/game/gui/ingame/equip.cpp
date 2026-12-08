@@ -17,13 +17,10 @@
 
 #include "reone/game/gui/ingame/equip.h"
 
-#include "reone/audio/mixer.h"
 #include "reone/game/gui/sounds.h"
+#include "reone/game/itemdescription.h"
 #include "reone/input/event.h"
 #include "reone/resource/provider/textures.h"
-#include "reone/resource/strings.h"
-
-using namespace reone::audio;
 
 using namespace reone::graphics;
 using namespace reone::gui;
@@ -36,20 +33,12 @@ namespace game {
 // The opacity a weapon that takes both hands shows with in the off hand's slot.
 static constexpr float kSharedWeaponAlpha = 0.25f;
 
-static constexpr int kStrRefNone = 363;
-static constexpr int kStrRefEquipped = 32346;
-// The back button's labels: Cancel over an open slot's items, Close over the overview.
+// The back button's label over an open slot's items; over the overview it is Close.
 static constexpr int kStrRefCancelButton = 1581;
-static constexpr int kStrRefCloseButton = 1582;
 // KotOR titles an open slot's item list.
 static constexpr int kStrRefK1SelectTitle = 38154;
-static constexpr char kNoneItemTag[] = "[none]";
-static constexpr char kEquippedItemTag[] = "[equipped]";
-// KotOR shows a raised damage or attack value in green, others in blue.
-static constexpr glm::vec3 kK1RaisedValueColor {0.28f, 0.92f, 0.11f};
-static constexpr glm::vec3 kK1ValueColor {0.0f, 0.66f, 0.98f};
 
-static std::unordered_map<Equipment::Slot, std::string> g_slotNames = {
+static const std::unordered_map<Equipment::Slot, std::string> g_slotNames = {
     {Equipment::Slot::Implant, "IMPLANT"},
     {Equipment::Slot::Head, "HEAD"},
     {Equipment::Slot::Hands, "HANDS"},
@@ -81,33 +70,19 @@ static const std::unordered_map<Equipment::Slot, SlotNameStrRefs> kSlotStrRefs =
     {Equipment::Slot::WeapL2, {31378, 31378}},
     {Equipment::Slot::WeapR2, {31379, 31379}}};
 
-static int getInventorySlot(Equipment::Slot slot);
-
-static void tintK2PanelFill(const std::shared_ptr<ListBox> &listBox, const glm::vec3 &baseColor) {
-    if (!listBox) {
-        return;
-    }
-    listBox->setBorderColor(baseColor);
+// A row framed as unusable is framed in red.
+static std::optional<glm::vec3> rowFrameColor(const ItemRefusal &refusal) {
+    return refusal.framed ? std::make_optional(kColorRed) : std::nullopt;
 }
 
 void Equipment::onGUILoaded() {
     loadBackground(BackgroundType::Menu);
     bindControls();
 
-    if (_controls.LBL_BAR1)
-        _lblBar.push_back(_controls.LBL_BAR1);
-    if (_controls.LBL_BAR2)
-        _lblBar.push_back(_controls.LBL_BAR2);
-    if (_controls.LBL_BAR3)
-        _lblBar.push_back(_controls.LBL_BAR3);
-    if (_controls.LBL_BAR4)
-        _lblBar.push_back(_controls.LBL_BAR4);
-    if (_controls.LBL_BAR5)
-        _lblBar.push_back(_controls.LBL_BAR5);
-
     for (auto &slotName : g_slotNames) {
-        if ((slotName.first == Slot::WeapL2 || slotName.first == Slot::WeapR2) && !isTSL())
+        if ((slotName.first == Slot::WeapL2 || slotName.first == Slot::WeapR2) && !isTSL()) {
             continue;
+        }
         _lblInv[slotName.first] = findControl<Label>("LBL_INV_" + slotName.second);
         if (_lblInv[slotName.first]) {
             _lblInv[slotName.first]->setSharpenBorderFillAlpha(true);
@@ -116,40 +91,36 @@ void Equipment::onGUILoaded() {
     }
 
     turnK1PartyArrowRight();
-    // The portraits beside the shown character give control to those members.
-    if (_controls.BTN_CHANGE1) {
-        _controls.BTN_CHANGE1->setOnClick([this]() { changeCharacter(1); });
-    }
-    if (_controls.BTN_CHANGE2) {
-        _controls.BTN_CHANGE2->setOnClick([this]() { changeCharacter(2); });
-    }
-    if (!isTSL()) {
-        // KotOR's arrows step through the party: left to the member standing
-        // before the shown character, and right to the next.
-        if (auto left = findControl<Button>("BTN_CHARLEFT")) {
-            left->setOnClick([this]() { stepCharacter(-1); });
-        }
-        if (auto right = findControl<Button>("BTN_CHARRIGHT")) {
-            right->setOnClick([this]() { stepCharacter(1); });
-        }
-    }
     if (isTSL()) {
         fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
-    }
-    if (_controls.BTN_NEXTNPC)
+        // The roster buttons show the next or previous companion, the slot
+        // last entered entered again.
         _controls.BTN_NEXTNPC->setOnClick([this]() {
             if (_backing) {
                 _backing->nextCharacter();
             }
-            update();
+            showAgain();
         });
-    if (_controls.BTN_PREVNPC)
         _controls.BTN_PREVNPC->setOnClick([this]() {
             if (_backing) {
                 _backing->previousCharacter();
             }
-            update();
+            showAgain();
         });
+        _controls.BTN_SWAPWEAPONS->setOnClick([this]() { swapWeapons(); });
+    } else {
+        // The portraits beside the shown character give control to the
+        // members they show.
+        _controls.BTN_CHANGE1->setOnClick([this]() { changeCharacter(1); });
+        _controls.BTN_CHANGE2->setOnClick([this]() { changeCharacter(2); });
+        // The arrows beside them, where the screen has them.
+        if (_controls.BTN_CHARLEFT) {
+            _controls.BTN_CHARLEFT->setOnClick([this]() { pressPortraitArrow(false); });
+        }
+        if (_controls.BTN_CHARRIGHT) {
+            _controls.BTN_CHARRIGHT->setOnClick([this]() { pressPortraitArrow(true); });
+        }
+    }
     _controls.LB_DESC->setVisible(false);
     _controls.LB_DESC->setProtoMatchContent(true);
     _controls.LBL_CANTEQUIP->setVisible(false);
@@ -157,25 +128,17 @@ void Equipment::onGUILoaded() {
 
     configureItemsListBox();
 
-    // TSL asks for the shown character's weapon sets to be swapped; the slots
-    // show the swap once it is made.
-    if (isTSL() && _controls.BTN_SWAPWEAPONS)
-        _controls.BTN_SWAPWEAPONS->setOnClick([this]() {
-            if (!_backing) {
-                return;
-            }
-            _backing->switchWeapons();
-            update();
-        });
     // The equip button is shown only over an open slot's items.
     _controls.BTN_EQUIP->setOnClick([this]() {
-        confirmSelectedCandidate();
+        confirmSelectedRow();
     });
     _controls.BTN_BACK->setOnClick([this]() {
         if (_selectedSlot == Slot::None) {
-            if (_onExit) _onExit();
+            if (_onExit) {
+                _onExit();
+            }
         } else {
-            selectSlot(Slot::None);
+            cancelList();
         }
     });
 
@@ -184,95 +147,75 @@ void Equipment::onGUILoaded() {
         // KotOR's slot buttons pulse their hilight's fill; TSL's never pulse.
         slotButton.second->setHilightPulsing(false, !isTSL());
         slotButton.second->setOnClick([this, slot]() {
-            _view = _backing ? _backing->readEquipment(getInventorySlot(slot)) : EquipmentView {};
-            // A slot that will not open says why in a message box.
-            if (!_view.slotAvailable) {
-                if (_view.slotRefusalStrRef != 0 && _onMessage) {
-                    _onMessage(_strings.getText(_view.slotRefusalStrRef));
-                }
-                return;
-            }
-
-            selectSlot(slot);
-            if (_onSlotOpened) {
+            if (openSlot(slot) && _onSlotOpened) {
                 _onSlotOpened();
             }
         });
         slotButton.second->setOnSelectionChanged([this, slot](bool selected) {
-            if (selected) {
-                enterSlot(slot);
+            if (!selected) {
+                return;
             }
+            // One slot is lit at a time, the one listed: another the pointer
+            // rests on goes out until the pointer moves.
+            for (auto &[other, button] : _btnInv) {
+                if (other != slot) {
+                    button->setSelected(false);
+                }
+            }
+            _keyboardSlot = slot;
+            activateSlot(slot);
+            nameSlot(slot);
         });
     }
-}
-
-void Equipment::enterSlot(Slot slot) {
-    activateSlot(slot);
-    const auto &strRefs = kSlotStrRefs.at(slot);
-    _controls.LBL_SLOTNAME->setTextMessage(interfaceText(_view.droid ? strRefs.droid : strRefs.normal));
-}
-
-void Equipment::showChangedCharacter() {
-    const Slot entered = _selectedSlot == Slot::None ? _activeSlot : Slot::None;
-    update();
-    if (entered != Slot::None) {
-        enterSlot(entered);
+    // A slot keeps the keyboard, and its hilight, until another takes it; the
+    // other buttons never take it.
+    if (isTSL()) {
+        followKeyboard(*_gui, {"BTN_EQUIP", "BTN_BACK", "BTN_SWAPWEAPONS", "BTN_PREVNPC", "BTN_NEXTNPC"});
+    } else {
+        followKeyboard(*_gui, {"BTN_EQUIP", "BTN_BACK", "BTN_CHANGE1", "BTN_CHANGE2", "BTN_CHARLEFT", "BTN_CHARRIGHT"});
     }
+    // The body slot holds the keyboard until another control takes it.
+    _gui->setActiveControl(*_btnInv.at(Slot::Body));
 }
 
 void Equipment::configureItemsListBox() {
     _controls.LB_ITEMS->setItemsInteractive(false);
-    _controls.LB_ITEMS->setSelectionMode(ListBox::SelectionMode::OnClick);
-    _controls.LB_ITEMS->setRenderItemIconsForButtonProto(true);
-    // See InventoryMenu: K1's baked slot strip has a fractional period in
-    // authored pixels, so the rows are repainted over it and this is a free
-    // density knob. K2's equipment list uses its tighter two-pixel gap.
-    _controls.LB_ITEMS->setPadding(isTSL() ? 2 : 8);
-    useBakedItemSlotArt(*_controls.LB_ITEMS);
-    _controls.LB_ITEMS->setOnItemClick([this](const std::string &item) {
-        onItemsListBoxItemClick(item);
+    // K2's equipment list uses its tighter two-pixel gap.
+    useItemList(*_controls.LB_ITEMS, *_controls.LB_DESC, isTSL() ? 2 : 8);
+    _controls.LB_ITEMS->setOnItemDoubleClick([this](const std::string &) {
+        confirmSelectedRow();
     });
-    _controls.LB_ITEMS->setOnItemDoubleClick([this](const std::string &item) {
-        confirmSelectedCandidate();
-    });
-
-    auto &protoItem = _controls.LB_ITEMS->protoItem();
-
-    if (isTSL()) {
-        tintK2PanelFill(_controls.LB_ITEMS, _baseColor);
-        tintK2PanelFill(_controls.LB_DESC, _baseColor);
-    }
-    useK1ListEntryColors(protoItem);
 }
 
-void Equipment::clearCandidateDescription() {
-    _selectedItemIdx = -1;
-    _controls.LB_DESC->clearItems();
-}
-
+// The chosen row of the open list is described.
 void Equipment::updateCandidateDescription() {
+    _controls.LB_DESC->clearItems();
     if (_selectedSlot == Slot::None) {
-        clearCandidateDescription();
         return;
     }
-
-    int selectedItemIdx = _controls.LB_ITEMS->selectedItemIndex();
-    if (selectedItemIdx == _selectedItemIdx)
-        return;
-
-    _selectedItemIdx = selectedItemIdx;
-    _controls.LB_DESC->clearItems();
-
-    if (selectedItemIdx < 0 || selectedItemIdx >= _controls.LB_ITEMS->getItemCount())
-        return;
-
-    if (selectedItemIdx < static_cast<int>(_listedItems.size())) {
-        const auto &item = _listedItems[selectedItemIdx];
+    if (_chosenRow >= 0 && _chosenRow < static_cast<int>(_listedItems.size())) {
+        const auto &item = _listedItems[_chosenRow];
         _controls.LB_DESC->addTextLinesAsItems(item.description);
-        // An item the screen will not equip says why, and Equip is disabled.
-        _controls.LBL_CANTEQUIP->setTextMessage(item.refusalStrRef != 0 ? interfaceText(item.refusalStrRef) : "");
-        _controls.LBL_CANTEQUIP->setVisible(item.refusalStrRef != 0);
-        _controls.BTN_EQUIP->setDisabled(item.refusalStrRef != 0);
+        showRefusal(item.refusal.strRef);
+    }
+}
+
+// An item the screen will not equip says why, and Equip is disabled and
+// shown unusable; KotOR's attack, defense and vitality give way to the
+// message.
+void Equipment::showRefusal(int strRef) {
+    const bool refused {strRef != 0};
+    _controls.LBL_CANTEQUIP->setTextMessage(refused ? interfaceText(strRef) : "");
+    _controls.LBL_CANTEQUIP->setVisible(refused);
+    _controls.BTN_EQUIP->setDisabled(refused);
+    showButtonUsable(*_controls.BTN_EQUIP, !refused);
+    if (isTSL()) {
+        return;
+    }
+    for (const auto &label : {_controls.LBL_ATKL, _controls.LBL_ATKR, _controls.LBL_DEF, _controls.LBL_TOHITL,
+                              _controls.LBL_TOHITR, _controls.LBL_VITALITY, _controls.LBL_ATTACK_INFO,
+                              _controls.LBL_DEF_INFO, _controls.LBL_TOHIT, _controls.LBL_DAMAGE}) {
+        label->setVisible(!refused);
     }
 }
 
@@ -305,36 +248,106 @@ static int getInventorySlot(Equipment::Slot slot) {
     }
 }
 
-void Equipment::confirmSelectedCandidate() {
-    int selectedItemIdx = _controls.LB_ITEMS->selectedItemIndex();
-    if (selectedItemIdx < 0 || selectedItemIdx >= _controls.LB_ITEMS->getItemCount())
+// A newly selected row of the open list is described, once the row the
+// selection moved off is left, and nothing is put on. The row selected when
+// the list opens is only shown.
+void Equipment::chooseSelectedRow() {
+    if (_selectedSlot == Slot::None || !_backing) {
         return;
-
-    confirmCandidateItem(_controls.LB_ITEMS->getItemAt(selectedItemIdx).tag);
+    }
+    const int index = _controls.LB_ITEMS->selectedItemIndex();
+    if (index < 0 || index >= static_cast<int>(_listedItems.size()) || index == _chosenRow) {
+        return;
+    }
+    leaveRow(_chosenRow);
+    _chosenRow = index;
+    updateCandidateDescription();
+    showChosenValues();
+    playClickSound();
 }
 
-void Equipment::confirmCandidateItem(const std::string &item) {
-    if (_selectedSlot == Slot::None || !_backing || _awaitingRevision) return;
-    if (item == kEquippedItemTag) { selectSlot(Slot::None); return; }
-    auto index = _controls.LB_ITEMS->selectedItemIndex();
-    if (index < 0 || index >= static_cast<int>(_listedItems.size()) || !_listedItems[index].valid) return;
-    // Choosing an item or clearing the slot sounds when it is asked for,
-    // whatever the outcome.
-    auto sound = item == kNoneItemTag ? _presentation.sounds.getInventoryDrop() : _presentation.sounds.getInventorySelect();
-    _audioSource = _presentation.sounds.play(sound);
+// Over an open list KotOR shows the values as they would be with the chosen
+// row's item on; TSL hides them there.
+void Equipment::showChosenValues() {
+    const bool preview = !isTSL() && _selectedSlot != Slot::None && chosenRowUsable();
+    showEquipment(preview ? _backing->previewEquipment(_listedItems[_chosenRow].handle) : _backing->readEquipmentStats());
+}
+
+bool Equipment::chosenRowUsable() const {
+    return _chosenRow >= 0 && _chosenRow < static_cast<int>(_listedItems.size()) &&
+           !_listedItems[_chosenRow].refusal.refused();
+}
+
+// OK, a double click or Return puts the chosen row's item on, or takes off
+// what the slot holds, and closes the list once that is answered. A row that
+// cannot be put on keeps the list open, showing why.
+void Equipment::confirmSelectedRow() {
+    chooseSelectedRow();
+    if (_selectedSlot == Slot::None || !_backing || _awaitingRevision || !chosenRowUsable()) {
+        return;
+    }
+    const auto handle = _listedItems[_chosenRow].handle;
     _awaitingRevision = _view.revision;
-    _backing->equip(_view.revision, _listedItems[index].handle, getInventorySlot(_selectedSlot));
+    _awaitingClear = handle == 0;
+    _backing->equip(_view.revision, handle, getInventorySlot(_selectedSlot));
     receiveEquipmentResult();
 }
 
 void Equipment::receiveEquipmentResult() {
-    if (!_backing || !_awaitingRevision) return;
-    auto result = _backing->equipmentResult();
-    if (!result || result->revision != *_awaitingRevision) return;
+    if (!_backing || !_awaitingRevision) {
+        return;
+    }
+    const auto result = _backing->equipmentResult();
+    if (!result || result->revision != *_awaitingRevision) {
+        return;
+    }
+    // Putting an item on or clearing the slot sounds when it changed something.
+    if (result->outcome == EquipmentRequestOutcome::Applied) {
+        auto sound = _awaitingClear ? _presentation.sounds.getInventoryDrop() : _presentation.sounds.getInventorySelect();
+        _audioSource = _presentation.sounds.play(sound);
+    }
+    closeList();
+}
+
+// Escape, or Back, closes the list with nothing changed.
+void Equipment::cancelList() {
+    playClickSound();
+    closeList();
+}
+
+// The list leaves its chosen row before the backing lets go of its rows. The
+// slot whose list closes takes the keyboard and stays entered. KotOR clears
+// the list's title.
+void Equipment::closeList() {
+    leaveRow(_chosenRow);
     _awaitingRevision.reset();
     updateEquipment();
-    if (result->outcome != EquipmentRequestOutcome::Rejected) selectSlot(Slot::None);
-    else activateSlot(_selectedSlot);
+    const Slot slot = _selectedSlot;
+    selectSlot(Slot::None);
+    giveKeyboard(slot);
+    if (!isTSL()) {
+        _controls.LBL_SELECTTITLE->setTextMessage("");
+    }
+}
+
+// The button's selection enters the slot, so it is let go first in case the
+// pointer left it selected.
+void Equipment::giveKeyboard(Slot slot) {
+    auto &button = *_btnInv.at(slot);
+    _gui->clearActiveControl();
+    button.setSelected(false);
+    _gui->selectActiveControl(button);
+}
+
+// TSL swaps the controlled character's weapon sets, except while an item
+// list is open or the roster is browsed. The slots show the swap once it is
+// made.
+void Equipment::swapWeapons() {
+    if (_selectedSlot != Slot::None || browsingRoster() || !_backing) {
+        return;
+    }
+    _backing->switchWeapons();
+    _controls.BTN_SWAPWEAPONS->setDisabled(_backing->weaponSwapCoolingDown());
 }
 
 std::string Equipment::interfaceText(int strRef) const {
@@ -346,11 +359,38 @@ void Equipment::setBacking(std::shared_ptr<IEquipmentMenuBacking> backing) {
     _view = {};
     _listedItems.clear();
     _awaitingRevision.reset();
-    if (_gui) update();
+    if (_gui) {
+        refresh();
+    }
 }
 
-void Equipment::onItemsListBoxItemClick(const std::string &item) {
-    updateCandidateDescription();
+// A row of the open list clicks as the selection moves onto it; a double click
+// on it then makes no sound but the item's.
+void Equipment::onClick(const std::string &control) {
+    if (control == _controls.LB_ITEMS->tag()) {
+        return;
+    }
+    PresentationGUI::onClick(control);
+}
+
+void Equipment::onEntered(const std::string &control) {
+    PresentationGUI::onEntered(control);
+    if (control == _controls.LB_ITEMS->tag() && _selectedSlot != Slot::None) {
+        chooseSelectedRow();
+    }
+}
+
+void Equipment::onSelectionChanged(const std::string &control, bool selected) {
+    PresentationGUI::onSelectionChanged(control, selected);
+    if (control == _controls.LB_ITEMS->tag() && !selected && _selectedSlot != Slot::None) {
+        leaveRow(_chosenRow);
+    }
+}
+
+void Equipment::leaveRow(int row) {
+    if (_backing && row >= 0 && row < static_cast<int>(_listedItems.size())) {
+        _backing->leaveItem(_listedItems[row].handle);
+    }
 }
 
 void Equipment::beginSession() {
@@ -360,87 +400,168 @@ void Equipment::beginSession() {
 }
 
 void Equipment::endSession() {
+    // Leaving the screen closes an open list with nothing changed.
+    if (_selectedSlot != Slot::None) {
+        closeList();
+    }
     if (_backing) {
         _backing->endEquipment();
     }
-    _view.canBrowseCharacters = false;
+    _view.subject.rosterBrowse = false;
 }
 
-void Equipment::update() {
+void Equipment::refresh() {
     // A fresh presentation session must not react to the previous session's result.
     _awaitingRevision.reset();
     updateEquipment();
-    updatePortraits();
-    for (const auto &button : {_controls.BTN_NEXTNPC, _controls.BTN_PREVNPC}) {
-        if (button) {
-            button->setVisible(_view.canBrowseCharacters);
-            button->setSelectable(_view.canBrowseCharacters);
-        }
-    }
     selectSlot(Slot::None);
-    if (!isTSL()) _controls.LBL_VITALITY->setTextMessage(_view.subject.vitality);
-    _controls.LBL_DEF->setTextMessage(_view.subject.defense);
+    // The slot whose button last held the keyboard is entered again.
+    giveKeyboard(_keyboardSlot);
 }
 
 bool Equipment::handle(const input::Event &event) {
-    // Escape closes an open item list with a click and leaves the slot as it was.
     if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape &&
         _selectedSlot != Slot::None) {
-        onClick("");
-        selectSlot(Slot::None);
+        cancelList();
         return true;
     }
-    // With no list open, the party key sounds, whether or not control passes,
-    // and gives control to the next member standing.
-    if (isPartyKey(event) && _selectedSlot == Slot::None) {
-        if (changeCharacterOnPartyKey([this](int by) { return _backing && _backing->stepCharacter(by); })) {
-            showChangedCharacter();
+    if (isPartyKey(event)) {
+        if (_selectedSlot != Slot::None) {
+            // The party key does nothing over an open list.
+            return true;
+        }
+        if (changeCharacterOnKey(characterChange())) {
+            showAgain();
         }
         return true;
     }
     return PresentationGUI::handle(event);
 }
 
-// The page shows the character again only when control passed: an open item
-// list stays open after a change that changes no one.
-void Equipment::changeCharacter(int place) {
-    if (_backing && changeCharacterByPortrait(place, [this](int at) { return _backing->changeCharacter(at); })) {
-        showChangedCharacter();
+MenuCharacterChange Equipment::characterChange() {
+    return MenuCharacterChange {
+        [this]() { return browsingRoster(); },
+        [this]() {
+            if (!_backing) {
+                return false;
+            }
+            const int shown = _backing->browsedRosterIndex();
+            _backing->nextCharacter();
+            return _backing->browsedRosterIndex() != shown;
+        },
+        [this](int count) {
+            if (_backing) {
+                _backing->showPortraitCharacter(count);
+            }
+        },
+        [this](int count) { return _backing && _backing->changeCharacter(count); },
+        [this](int place) { return _backing && _backing->changeToMember(place); }};
+}
+
+void Equipment::changeCharacter(int count) {
+    if (changeCharacterOnButton(count, characterChange())) {
+        showAgain();
     }
 }
 
-void Equipment::stepCharacter(int count) {
-    if (_backing && changeCharacterByPortrait(count, [this](int by) { return _backing->stepCharacter(by); })) {
-        showChangedCharacter();
+void Equipment::pressPortraitArrow(bool right) {
+    if (!browsingRoster()) {
+        if (changeCharacterOnArrow(right, characterChange())) {
+            showAgain();
+        }
+        return;
+    }
+    if (!_backing) {
+        return;
+    }
+    _backing->pagePortraits(right);
+    _view.subject = _backing->readEquipmentStats().subject;
+    updatePortraits();
+}
+
+void Equipment::refreshCharacter() {
+    if (_selectedSlot != Slot::None) {
+        closeList();
+    }
+    showAgain();
+}
+
+void Equipment::showAgain() {
+    _awaitingRevision.reset();
+    updateEquipment();
+    updatePortraits();
+    activateSlot(_activeSlot);
+    if (_activeSlot != Slot::None) {
+        nameSlot(_activeSlot);
     }
 }
 
+void Equipment::nameSlot(Slot slot) {
+    const auto &strRefs = kSlotStrRefs.at(slot);
+    _controls.LBL_SLOTNAME->setTextMessage(interfaceText(_view.droid ? strRefs.droid : strRefs.normal));
+}
+
+// Objects still run their actions under the menu, a weapon swap among them,
+// and an item put on can run a script, so the slots and values are read
+// afresh every frame, whether or not a list is open. When the character
+// shown, what it wears or the party's items change other than by a request,
+// the slot entered lists its items again, and an open list closes with nothing
+// put on.
 void Equipment::update(float dt) {
     PresentationGUI::update(dt);
-    // The slots show what the character has on at every frame; with an item
-    // list open they are hidden.
-    if (_selectedSlot == Slot::None) {
-        updateEquipment();
-    }
     receiveEquipmentResult();
-    updateCandidateDescription();
+    if (_backing) {
+        if (!_backing->viewChanged()) {
+            showChosenValues();
+        } else if (_selectedSlot == Slot::None) {
+            showAgain();
+        } else {
+            closeList();
+        }
+    }
+    // TSL's swap button rests while the controlled character's last swap
+    // holds the next back.
+    if (isTSL()) {
+        _controls.BTN_SWAPWEAPONS->setDisabled(!_backing || _backing->weaponSwapCoolingDown());
+    }
 }
 
 void Equipment::openItems() {
-    update();
-    selectSlot(Slot::Body);
+    _keyboardSlot = Slot::Body;
+    refresh();
+    // The refresh has just read the body slot.
+    openSlot(Slot::Body, _view);
 }
 
+bool Equipment::openSlot(Slot slot, std::optional<EquipmentView> read) {
+    auto view = read ? std::move(*read) : readSlot(slot);
+    // A slot that will not open says why in a message box.
+    if (!view.slotAvailable) {
+        if (view.slotRefusalStrRef != 0 && _onMessage) {
+            _onMessage(interfaceText(view.slotRefusalStrRef));
+        }
+        return false;
+    }
+    selectSlot(slot, std::move(view));
+    return true;
+}
+
+// KotOR shows a portrait button for each member after the leader, or while
+// the roster is browsed for the companions the browse puts on them, but none
+// over an open list. The arrows beside them show with the members' buttons,
+// or while the roster is browsed when the browse has them.
 void Equipment::updatePortraits() {
-    if (isTSL()) return;
-    _controls.LBL_PORTRAIT->setBorderFill(_view.subject.portraits[0]);
-    _controls.BTN_CHANGE1->setBorderFill(_view.subject.portraits[1]);
-    _controls.BTN_CHANGE1->setHilightFill(_view.subject.portraits[1]);
-    _controls.BTN_CHANGE2->setBorderFill(_view.subject.portraits[2]);
-    _controls.BTN_CHANGE2->setHilightFill(_view.subject.portraits[2]);
+    if (isTSL()) {
+        return;
+    }
+    const auto &subject = _view.subject;
+    _controls.LBL_PORTRAIT->setBorderFill(subject.portrait);
+    showPortraitButtons(_selectedSlot == Slot::None ? subject.portraitButtons : MenuPortraitButtons {},
+                        *_controls.BTN_CHANGE1, *_controls.BTN_CHANGE2,
+                        optionalControl(_controls.BTN_CHARLEFT), optionalControl(_controls.BTN_CHARRIGHT));
 }
 
-void Equipment::selectSlot(Slot slot) {
+void Equipment::selectSlot(Slot slot, std::optional<EquipmentView> read) {
     bool noneSelected = slot == Slot::None;
 
     for (auto &lbl : _lblInv) {
@@ -454,7 +575,7 @@ void Equipment::selectSlot(Slot slot) {
     _controls.LBL_SLOTNAME->setVisible(noneSelected);
     // Over the overview the back button closes the screen and is its only
     // button; over a slot's items it goes back, beside the equip button.
-    _controls.BTN_BACK->setTextMessage(interfaceText(noneSelected ? kStrRefCloseButton : kStrRefCancelButton));
+    _controls.BTN_BACK->setTextMessage(interfaceText(noneSelected ? kCloseStrRef : kStrRefCancelButton));
     _controls.BTN_EQUIP->setVisible(!noneSelected);
     if (!isTSL() && !noneSelected) {
         _controls.LBL_SELECTTITLE->setTextMessage(interfaceText(kStrRefK1SelectTitle));
@@ -467,19 +588,21 @@ void Equipment::selectSlot(Slot slot) {
         _controls.LBL_TXTBAR->setVisible(noneSelected);
     }
     _selectedSlot = slot;
+    updatePortraits();
 
-    activateSlot(slot);
     if (noneSelected) {
-        clearCandidateDescription();
-    } else {
-        // An opened slot's item list takes the keyboard.
-        _gui->setActiveControl(*_controls.LB_ITEMS);
+        updateCandidateDescription();
+        return;
     }
+    activateSlot(slot, std::move(read));
+    // An opened slot's item list takes the keyboard.
+    _gui->setActiveControl(*_controls.LB_ITEMS);
 }
 
 void Equipment::updateK2LoadoutOverlayVisibility(bool visible) {
-    if (!isTSL())
+    if (!isTSL()) {
         return;
+    }
 
     auto setVisible = [visible](auto &control) {
         if (control) {
@@ -487,22 +610,24 @@ void Equipment::updateK2LoadoutOverlayVisibility(bool visible) {
         }
     };
 
+    // While the roster is browsed the roster buttons stand in for the swap
+    // button; an open item list hides both.
+    _controls.BTN_SWAPWEAPONS->setVisible(visible && !browsingRoster());
+    for (const auto &button : {_controls.BTN_NEXTNPC, _controls.BTN_PREVNPC}) {
+        button->setVisible(visible && browsingRoster());
+    }
     // K2's normal loadout/stat art overlaps the candidate description panel.
-    setVisible(_controls.BTN_SWAPWEAPONS);
     setVisible(_controls.LBL_ATKL);
     setVisible(_controls.LBL_ATKL2);
     setVisible(_controls.LBL_ATKR);
     setVisible(_controls.LBL_ATKR2);
     setVisible(_controls.LBL_ATTACKMOD);
-    setVisible(_controls.LBL_ATTACK_INFO);
     setVisible(_controls.LBL_BACK1);
     setVisible(_controls.LBL_DAMAGE);
     setVisible(_controls.LBL_DAMTEXT);
     setVisible(_controls.LBL_DEF);
     setVisible(_controls.LBL_DEF_BACK);
-    setVisible(_controls.LBL_DEF_INFO);
     setVisible(_controls.LBL_DEF_TEXT);
-    setVisible(_controls.LBL_SELECTTITLE);
     setVisible(_controls.LBL_TOHIT);
     setVisible(_controls.LBL_TOHITL);
     setVisible(_controls.LBL_TOHITL2);
@@ -510,115 +635,137 @@ void Equipment::updateK2LoadoutOverlayVisibility(bool visible) {
     setVisible(_controls.LBL_TOHITR2);
 }
 
-void Equipment::activateSlot(Slot slot) {
+EquipmentView Equipment::readSlot(Slot slot) const {
+    if (!_backing) {
+        return EquipmentView {};
+    }
+    return _backing->readEquipment(slot == Slot::None ? -1 : getInventorySlot(slot));
+}
+
+void Equipment::activateSlot(Slot slot, std::optional<EquipmentView> read) {
     _activeSlot = slot;
     _controls.LB_ITEMS->setItemsInteractive(_selectedSlot != Slot::None);
-    _controls.LBL_CANTEQUIP->setTextMessage("");
-    _controls.LBL_CANTEQUIP->setVisible(false);
-    _controls.BTN_EQUIP->setDisabled(false);
-    clearCandidateDescription();
-    updateItems();
+    showRefusal(0);
+    updateItems(read ? std::move(*read) : readSlot(slot));
     updateCandidateDescription();
 }
 
 void Equipment::updateEquipment() {
     _view = _backing ? _backing->readEquipmentOverview() : EquipmentView {};
+    showEquipment(_view);
+}
+
+// TSL frames the slots the character's appearance locks in red.
+void Equipment::showEquipment(const EquipmentView &view) {
     for (auto &[slot, label] : _lblInv) {
-        auto equipped = _view.equipment.find(getInventorySlot(slot));
-        label->setBorderFill(equipped == _view.equipment.end() ? getEmptySlotIcon(slot) : equipped->second);
-        label->setBorderAlpha(_view.sharedSlots.count(getInventorySlot(slot)) > 0 ? kSharedWeaponAlpha : 1.0f);
+        const int inventorySlot {getInventorySlot(slot)};
+        auto equipped = view.equipment.find(inventorySlot);
+        label->setBorderFill(equipped == view.equipment.end() ? getEmptySlotIcon(slot, view.droid) : equipped->second);
+        label->setBorderAlpha(view.sharedSlots.count(inventorySlot) > 0 ? kSharedWeaponAlpha : 1.0f);
     }
-    _controls.LBL_ATKR->setTextMessage(_view.mainDamage);
-    _controls.LBL_ATKL->setTextMessage(_view.offDamage);
-    _controls.LBL_TOHITL->setTextMessage(_view.offAttack);
-    _controls.LBL_TOHITR->setTextMessage(_view.mainAttack);
+    if (isTSL()) {
+        for (auto &[slot, button] : _btnInv) {
+            button->setBorderColor(view.lockedSlots.count(getInventorySlot(slot)) != 0 ? kColorRed : kTSLColorNewGreen);
+        }
+    }
+    showText(*_controls.LBL_ATKR, view.mainDamage);
+    showText(*_controls.LBL_ATKL, view.offDamage);
+    showText(*_controls.LBL_TOHITL, view.offAttack);
+    showText(*_controls.LBL_TOHITR, view.mainAttack);
     if (isTSL()) {
         // Only TSL has a second weapon set, and only some of its equipment
         // layouts label one: equip_p.gui ships the second set's slots without
         // the attack and damage labels beside them.
-        auto setTextMessage = [](const std::shared_ptr<Label> &control, const std::string &text) {
+        auto showLabelText = [](const std::shared_ptr<Label> &control, const std::string &text) {
             if (control) {
-                control->setTextMessage(text);
+                showText(*control, text);
             }
         };
-        setTextMessage(_controls.LBL_ATKR2, _view.mainDamage2);
-        setTextMessage(_controls.LBL_ATKL2, _view.offDamage2);
-        setTextMessage(_controls.LBL_TOHITL2, _view.offAttack2);
-        setTextMessage(_controls.LBL_TOHITR2, _view.mainAttack2);
+        showLabelText(_controls.LBL_ATKR2, view.mainDamage2);
+        showLabelText(_controls.LBL_ATKL2, view.offDamage2);
+        showLabelText(_controls.LBL_TOHITL2, view.offAttack2);
+        showLabelText(_controls.LBL_TOHITR2, view.mainAttack2);
     } else {
-        auto color = [](bool raised) { return raised ? kK1RaisedValueColor : kK1ValueColor; };
-        _controls.LBL_ATKR->setTextColor(color(_view.mainDamageRaised));
-        _controls.LBL_ATKL->setTextColor(color(_view.offDamageRaised));
-        _controls.LBL_TOHITL->setTextColor(color(_view.offAttackRaised));
-        _controls.LBL_TOHITR->setTextColor(color(_view.mainAttackRaised));
+        // KotOR shows a raised damage or attack value in green, others in blue.
+        auto color = [](bool raised) { return raised ? kColorGreen : kK1ColorBlue; };
+        _controls.LBL_ATKR->setTextColor(color(view.mainDamageRaised));
+        _controls.LBL_ATKL->setTextColor(color(view.offDamageRaised));
+        _controls.LBL_TOHITL->setTextColor(color(view.offAttackRaised));
+        _controls.LBL_TOHITR->setTextColor(color(view.mainAttackRaised));
+        showVitality(*_controls.LBL_VITALITY, view.subject.currentHitPoints, view.subject.maxHitPoints);
     }
+    showText(*_controls.LBL_DEF, view.subject.defense);
 }
 
-std::shared_ptr<Texture> Equipment::getEmptySlotIcon(Slot slot) const {
-    std::string resRef;
+// A droid's empty slots show icons of their own, named with a "d" after the "i".
+std::shared_ptr<Texture> Equipment::getEmptySlotIcon(Slot slot, bool droid) const {
+    std::string name;
     switch (slot) {
     case Slot::Implant:
-        resRef = "iimplant";
+        name = "implant";
         break;
     case Slot::Head:
-        resRef = "ihead";
+        name = "head";
         break;
     case Slot::Hands:
-        resRef = "ihands";
+        name = "hands";
         break;
     case Slot::ArmL:
-        resRef = "iforearm_l";
+        name = "forearm_l";
         break;
     case Slot::Body:
-        resRef = "iarmor";
+        name = "armor";
         break;
     case Slot::ArmR:
-        resRef = "iforearm_r";
+        name = "forearm_r";
         break;
     case Slot::WeapL:
     case Slot::WeapL2:
-        resRef = "iweap_l";
+        name = "weap_l";
         break;
     case Slot::Belt:
-        resRef = "ibelt";
+        name = "belt";
         break;
     case Slot::WeapR:
     case Slot::WeapR2:
-        resRef = "iweap_r";
+        name = "weap_r";
         break;
     default:
         return nullptr;
     }
 
-    return _presentation.textures.get(resRef, TextureUsage::GUI);
+    return _presentation.textures.get(std::string(droid ? "id" : "i") + name, TextureUsage::GUI);
 }
 
-void Equipment::updateItems() {
+void Equipment::updateItems(EquipmentView view) {
     _controls.LB_ITEMS->clearItems();
-    clearCandidateDescription();
-    _view = _backing ? _backing->readEquipment(_activeSlot == Slot::None ? -1 : getInventorySlot(_activeSlot)) : EquipmentView {};
+    _view = std::move(view);
     _listedItems.clear();
     if (_activeSlot != Slot::None) {
         MenuItemView none;
-        none.name = interfaceText(kStrRefNone);
-        none.icon = _presentation.textures.get("inone", TextureUsage::GUI);
+        none.name = interfaceText(kNoItemStrRef);
+        none.icon = _presentation.textures.get(kNoItemIconResRef, TextureUsage::GUI);
         _listedItems.push_back(std::move(none));
     }
-    if (_view.slotAvailable) _listedItems.insert(_listedItems.end(), _view.items.begin(), _view.items.end());
+    _listedItems.insert(_listedItems.end(), _view.items.begin(), _view.items.end());
     bool equipped = false;
     for (const auto &item : _listedItems) {
-        ListBox::Item row;
-        row.tag = item.handle == 0 ? kNoneItemTag : (item.equipped ? kEquippedItemTag : std::to_string(item.handle));
-        row.text = item.name + (item.equipped ? " (" + interfaceText(kStrRefEquipped) + ")" : "");
-        row.iconTexture = item.icon;
-        row.iconFrame = itemFrameTexture(item.stackSize);
-        row.invalid = !item.valid;
-        if (item.stackSize > 1) row.iconText = std::to_string(item.stackSize);
+        auto row = itemRow(item.icon, item.stackSize);
+        row.text = item.equipped ? markEquipped(item.name, interfaceText(kEquippedItemStrRef)) : item.name;
+        row.frameColor = rowFrameColor(item.refusal);
+        // Until a list opens, KotOR's rows and TSL's none row show no frame;
+        // their icons keep theirs.
+        if (_selectedSlot == Slot::None && (!isTSL() || item.handle == 0)) {
+            row.frameAlpha = 0.0f;
+            row.iconFrameAlpha = 1.0f;
+        }
         _controls.LB_ITEMS->addItem(std::move(row));
         equipped = equipped || item.equipped;
     }
-    if (_selectedSlot != Slot::None && _view.slotAvailable)
+    if (_selectedSlot != Slot::None && _view.slotAvailable) {
         _controls.LB_ITEMS->setSelectedItemIndex(equipped ? 1 : 0);
+    }
+    _chosenRow = _controls.LB_ITEMS->selectedItemIndex();
 }
 
 } // namespace game

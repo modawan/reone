@@ -68,11 +68,9 @@ PresentationGUI::PresentationGUI(resource::GameID gameId,
     if (isTSL()) {
         _baseColor = kTSLGUIColorBase;
         _hilightColor = kTSLGUIColorHilight;
-        _disabledColor = kTSLGUIColorDisabled;
     } else {
         _baseColor = kGUIColorBase;
         _hilightColor = kGUIColorHilight;
-        _disabledColor = kGUIColorDisabled;
     }
 }
 
@@ -413,6 +411,19 @@ void PresentationGUI::useItemRowColors(ListBox &listBox) const {
     protoItem.setText(std::move(text));
 }
 
+void PresentationGUI::useItemList(ListBox &items, ListBox &description, int padding) {
+    useItemEntryLayout(items);
+    items.setSelectionMode(ListBox::SelectionMode::OnClick);
+    items.setPadding(padding);
+    useBakedItemSlotArt(items);
+    usePulsingItemFrames(items);
+    if (isTSL()) {
+        items.setBorderColor(_baseColor);
+        description.setBorderColor(_baseColor);
+    }
+    useItemRowColors(items);
+}
+
 void PresentationGUI::useItemEntryLayout(ListBox &listBox) const {
     listBox.setIconTextFont(kItemCountFont);
     if (isTSL()) {
@@ -530,6 +541,24 @@ void PresentationGUI::fillK2SectionStrip(const std::shared_ptr<Control> &topBar,
     fill->setBorderFill("uibit_fill_2wt");
     fill->setBorderColor(topBar->border().color);
     gui.addControlToFront(std::move(fill), IGUI::ControlCoordinates::Authored);
+}
+
+void PresentationGUI::showText(Control &label, std::string text) {
+    if (label.text().text != text) {
+        label.setTextMessage(std::move(text));
+    }
+}
+
+void PresentationGUI::showVitality(Control &label, int current, int maximum) {
+    const std::string plain = std::to_string(current) + "/" + std::to_string(maximum);
+    const std::string wrapping = std::to_string(current) + "/ " + std::to_string(maximum);
+    if (label.text().text == plain || label.text().text == wrapping) {
+        return;
+    }
+    label.setTextMessage(plain);
+    if (label.textBlockHeight(static_cast<int>(label.textLines().size())) > label.textLineUnit()) {
+        label.setTextMessage(wrapping);
+    }
 }
 
 void PresentationGUI::showVitalityPoisoned(ProgressBar &bar, bool poisoned) const {

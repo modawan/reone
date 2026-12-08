@@ -21,19 +21,22 @@ descriptions, icons, stack counts and effective subject values come from current
 engine getters and description/equipment helpers. These copied views are not an
 immutable content database.
 
-Each equipment read invalidates the previous selection handles. A request carries
-its read revision, item handle and slot. The backing checks exact runtime
-incarnations, current subject and inventory, stack count and equipment freshness;
-the gameplay operation also checks live registration and source ownership. A
-zero handle explicitly requests clearing. Tags, resource names and list positions
-are not item identity. Replacing or releasing a presenter's backing clears its
-selection and pending result tracking.
+Reading a slot or the overview invalidates the previous selection handles;
+reading the values alone, as the screen does every frame, does not, nor does
+previewing them as they would be with a listed item on. A request carries its
+read revision, item handle and slot, and the slot is read again after it. The
+backing checks exact runtime incarnations, current subject and inventory, stack
+count and equipment freshness; the gameplay operation also checks live
+registration and source ownership. A zero handle explicitly requests clearing.
+Tags, resource names and list positions are not item identity. Replacing or
+releasing a presenter's backing clears its selection and pending result
+tracking.
 
 Command delivery and completion are separate interface operations. The ordinary
 backing completes synchronously, while the presenter waits for the matching
-result before refreshing from authority. Sending a request does not decrement a
-count or move an icon optimistically. Inventory's currently disabled use-item
-button retains its existing behavior.
+result before it closes the list. The values and slots are read again every
+frame. Sending a request does not decrement a count or move an icon
+optimistically.
 
 `applyEquipmentOperation` delegates the existing candidate evaluation, splitting,
 replacement and ownership primitives. It has no hidden party lookup. Rejection

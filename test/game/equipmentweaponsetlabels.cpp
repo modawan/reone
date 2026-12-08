@@ -52,11 +52,11 @@ TEST_F(EquipmentWeaponSetLabels, tsl_equipment_updates_when_the_second_weapon_se
     guis.absent = kSecondWeaponSetLabels;
     auto backing = weaponSets();
     auto equipment = std::make_shared<Equipment>(
-        GameID::TSL, options, services(guis), resources.services().strings, backing, []() {});
+        GameID::TSL, options, services(guis), backing, []() {});
     equipment->init();
 
     // Without the guard this dereferences LBL_ATKR2 and faults.
-    equipment->update();
+    equipment->refresh();
 
     auto screen = guis.screens.at("equip_p");
     for (const auto &tag : kSecondWeaponSetLabels) {
@@ -73,10 +73,10 @@ TEST_F(EquipmentWeaponSetLabels, tsl_equipment_fills_the_second_weapon_set_label
     ScreenResources guis(options, scene, graphics, resources);
     auto backing = weaponSets();
     auto equipment = std::make_shared<Equipment>(
-        GameID::TSL, options, services(guis), resources.services().strings, backing, []() {});
+        GameID::TSL, options, services(guis), backing, []() {});
     equipment->init();
 
-    equipment->update();
+    equipment->refresh();
 
     auto screen = guis.screens.at("equip_p");
     EXPECT_EQ("1-6", labelText(screen, "LBL_ATKR"));
@@ -96,10 +96,10 @@ TEST_F(EquipmentWeaponSetLabels, kotor_equipment_keeps_its_single_weapon_set) {
     guis.absent = kSecondWeaponSetLabels;
     auto backing = weaponSets();
     auto equipment = std::make_shared<Equipment>(
-        GameID::KotOR, options, services(guis), resources.services().strings, backing, []() {});
+        GameID::KotOR, options, services(guis), backing, []() {});
     equipment->init();
 
-    equipment->update();
+    equipment->refresh();
 
     auto screen = guis.screens.at("equip");
     EXPECT_EQ("1-6", labelText(screen, "LBL_ATKR"));
@@ -115,11 +115,11 @@ TEST_F(EquipmentWeaponSetLabels, kotor_equipment_loads_when_party_arrows_are_abs
     guis.absent = {"BTN_CHARLEFT", "BTN_CHARRIGHT"};
     auto backing = weaponSets();
     auto equipment = std::make_shared<Equipment>(
-        GameID::KotOR, options, services(guis), resources.services().strings, backing, []() {});
+        GameID::KotOR, options, services(guis), backing, []() {});
 
     // Without the guard this dereferences BTN_CHARRIGHT / BTN_CHARLEFT and faults.
     equipment->init();
-    equipment->update();
+    equipment->refresh();
 
     auto screen = guis.screens.at("equip");
     EXPECT_EQ(nullptr, screen->findControl("BTN_CHARLEFT"));

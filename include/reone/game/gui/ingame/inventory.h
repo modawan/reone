@@ -48,19 +48,26 @@ public:
     }
 
     void setBacking(std::shared_ptr<IInventoryMenuBacking> backing);
-    /** The party key gives control to the next member standing, whose items the screen then shows. */
-    bool handle(const input::Event &event) override;
-    /** Shows a message by its string reference. */
-    void setOnMessage(std::function<void(int)> callback) { _onMessage = std::move(callback); }
+    /** Shows a message box, as when an entry's item cannot be used. */
+    void setOnMessage(std::function<void(const std::string &)> callback) { _onMessage = std::move(callback); }
 
-    void refreshPortraits();
-    /** Lists the items again and selects the given row, or the last one when the list is shorter. */
-    void refreshItems(int selectedRow = 0);
-    void refreshCharacter() override {
-        refreshPortraits();
-        refreshItems();
-    }
-    /** The items the player looked at while the inventory was shown are no longer new. */
+    /**
+     * The party key sounds, then passes control on to the next living
+     * member, the roster browsed or not.
+     */
+    bool handle(const input::Event &event) override;
+    void update(float dt) override;
+
+    /**
+     * The inventory opens: in KotOR's roster-browsing modules it browses the
+     * roster from the leader. It is read as refresh reads it.
+     */
+    void open();
+    /** Reads the inventory again: shows its subject, and lists its items from the first, selected. */
+    void refresh();
+    /** The page shows the character now led, as refresh does. */
+    void refreshCharacter() override { refresh(); }
+    /** The new items selected while the inventory was shown stop being new. */
     void markViewedItemsSeen();
 
 private:
@@ -105,19 +112,60 @@ private:
     InventoryView _view;
     std::shared_ptr<IInventoryMenuBacking> _backing;
     std::function<void()> _onExit;
-    std::function<void(int)> _onMessage;
-    /** The use button's authored text colour, shown while it is available. */
-    glm::vec3 _useItemTextColor {1.0f};
+    std::function<void(const std::string &)> _onMessage;
+    /** KotOR's use button's authored border colour, shown while the list has items. */
+    glm::vec3 _useItemBorderColor {1.0f};
 
     void onGUILoaded() override;
+    /** The pointer leaving the item list leaves the selected row. */
+    void onSelectionChanged(const std::string &control, bool selected) override;
+    /**
+     * KotOR's portrait buttons: control goes to the member the button shows,
+     * party place \p count; while the roster is browsed they show the
+     * companion the button shows, passing none on.
+     */
+    void changeCharacter(int count);
+    /**
+     * KotOR's arrows: while the roster is browsed they page the portrait
+     * buttons; otherwise control passes on to the next living member, or back
+     * to the previous.
+     */
+    void pressPortraitArrow(bool right);
+    /** How the screen changes character: through its backing, which browses the roster in KotOR's browse modules. */
+    MenuCharacterChange characterChange();
     void configureItemsListBox();
     void configureFilterControls();
+    /** Shows the read subject's portraits, credits and values. */
+    void showSubject();
+    /**
+     * Reads the inventory again, the list keeping its scroll offset and its
+     * selected item, and the item's description its own. No row is selected
+     * once that item is gone, so that Use does not go on to the item that
+     * took its place.
+     */
+    void refreshInPlace();
+    /**
+     * Lists the read items from \p offset, or as near as keeps the list full,
+     * with the given row selected, in view or not, or none for -1.
+     */
+    void listItems(int selectedRow, int offset);
+    /** The interface string of strRef, its tokens resolved; empty without a backing. */
+    std::string interfaceText(int strRef) const;
     void refreshCredits();
     void refreshStats();
     void advanceK1Filter();
     void setFilter(InventoryFilter filter);
     void updateFilterControls();
+    /**
+     * Describes the row the selection moved to. The row it left and the row it
+     * came onto are told to the backing, which keeps track of new items.
+     */
     void updateItemDescription();
+    /**
+     * The row the selection is on is left: the backing is told, and a row
+     * whose item stops being new takes the colours of other rows.
+     */
+    void leaveItemRow();
     void clearItemDescription();
     /** Use the selected entry's item, show why it cannot be used, or do nothing, as the entry says. */
     void activateSelectedItem();
@@ -127,10 +175,6 @@ private:
     void bindControls() {
         _controls.BTN_ALL = findControl<gui::Button>("BTN_ALL");
         _controls.BTN_ARMOR = findControl<gui::Button>("BTN_ARMOR");
-        _controls.BTN_CHANGE1 = findControl<gui::Button>("BTN_CHANGE1");
-        _controls.BTN_CHANGE2 = findControl<gui::Button>("BTN_CHANGE2");
-        _controls.BTN_CHARLEFT = findControl<gui::Button>("BTN_CHARLEFT");
-        _controls.BTN_CHARRIGHT = findControl<gui::Button>("BTN_CHARRIGHT");
         _controls.BTN_DATAPADS = findControl<gui::Button>("BTN_DATAPADS");
         _controls.BTN_EXIT = findControl<gui::Button>("BTN_EXIT");
         _controls.BTN_MISC = findControl<gui::Button>("BTN_MISC");
@@ -156,6 +200,15 @@ private:
         _controls.LBL_VIT = findControl<gui::Label>("LBL_VIT");
         _controls.LB_DESCRIPTION = findControl<gui::ListBox>("LB_DESCRIPTION");
         _controls.LB_ITEMS = findControl<gui::ListBox>("LB_ITEMS");
+        if (!isTSL()) {
+            // Only KotOR's screen has portrait buttons of its own; TSL's are
+            // the menu's footer.
+            _controls.BTN_CHANGE1 = findControl<gui::Button>("BTN_CHANGE1");
+            _controls.BTN_CHANGE2 = findControl<gui::Button>("BTN_CHANGE2");
+            // The arrows beside them, where the screen has them.
+            _controls.BTN_CHARLEFT = findControl<gui::Button>("BTN_CHARLEFT");
+            _controls.BTN_CHARRIGHT = findControl<gui::Button>("BTN_CHARRIGHT");
+        }
     }
 };
 
