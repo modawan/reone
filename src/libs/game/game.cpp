@@ -8838,9 +8838,14 @@ Game::Screen Game::gameplayScreen() const {
     return Screen::InGame;
 }
 
+// The in-game menu closes with the sound of a panel removed.
 void Game::openInGame() {
     _runtimeSessionPlayable = static_cast<bool>(_module);
+    const bool menuCloses = _screen == Screen::InGameMenu;
     changeScreen(gameplayScreen());
+    if (menuCloses) {
+        _services.game.guiSounds.play(_services.game.guiSounds.getPanelRemoved());
+    }
 }
 
 namespace {
@@ -9264,7 +9269,8 @@ void Game::openInGameMenu(InGameMenuTab tab) {
     // The menu runs its opening script with no caller when it opens over the
     // game, not when it moves between pages, and before any page reads what
     // the script sets.
-    if (_screen != Screen::InGameMenu) {
+    const bool opening = _screen != Screen::InGameMenu;
+    if (opening) {
         _scriptRunner->run(kInGameMenuOpenScript);
     }
     setCursorType(CursorType::Default);
@@ -9302,6 +9308,10 @@ void Game::openInGameMenu(InGameMenuTab tab) {
         break;
     }
     changeScreen(Screen::InGameMenu);
+    // It comes up with the sound of a panel added.
+    if (opening) {
+        _services.game.guiSounds.play(_services.game.guiSounds.getPanelAdded());
+    }
 }
 
 void Game::openContainer(const std::shared_ptr<Object> &container) {
