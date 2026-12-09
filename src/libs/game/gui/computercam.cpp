@@ -30,6 +30,7 @@ void ComputerCamGUI::preload(gui::IGUI &gui) {
 void ComputerCamGUI::onGUILoaded() {
     _gui->setHilightFollowsKeyboard(true);
     _returnLabel = findControl<gui::Label>("LBL_RETURN");
+    _returnLabel->setTextOutlined(true);
 }
 
 void ComputerCamGUI::setReturnLabelVisible(bool visible) {

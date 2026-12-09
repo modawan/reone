@@ -284,6 +284,17 @@ void Control::render(const glm::ivec2 &screenSize,
     const glm::ivec2 textOffset(offset.x + textArea.left - _extent.left, offset.y + textArea.top - _extent.top);
     const glm::ivec2 textSize(textArea.width, textArea.height);
 
+    // An outline's black copies go first, under the border and fill, at the
+    // text's alpha, all four together in as few draws as their glyphs allow.
+    if (_text.outlined && !_textLines.empty()) {
+        const int outlineOffset = textOutlineOffset(_scale);
+        _text.font->beginLines(glm::vec4(0.0f, 0.0f, 0.0f, shownTextColor().a));
+        for (const glm::ivec2 &corner : kTextOutlineCorners) {
+            queueText(_textLines, textOffset + corner * outlineOffset, textSize);
+        }
+        _text.font->finishLines();
+    }
+
     // The borders this control is currently showing, in the order they stack:
     // its own border, its HILIGHT border, or - where the hilight is authored to
     // sit over the border rather than replace it - both.
@@ -644,16 +655,17 @@ const glm::vec3 &Control::getBorderColor() const {
     return (_selected && hilight) ? hilight->color : shownBorder()->color;
 }
 
+// The lines shown are drawn together, in as few draws as their glyphs allow.
 void Control::renderText(const std::vector<std::string> &lines,
                          const glm::ivec2 &offset,
                          const glm::ivec2 &size,
                          IRenderPass &pass) {
-    glm::ivec2 position;
-    TextGravity gravity;
-    const Extent area = innerExtent({_extent.left, _extent.top, size.x, size.y});
-    getTextPosition(position, static_cast<int>(lines.size()), area, gravity);
+    _text.font->beginLines(shownTextColor());
+    queueText(lines, offset, size);
+    _text.font->finishLines();
+}
 
-    glm::vec3 linePosition(0.0f);
+glm::vec4 Control::shownTextColor() const {
     const auto &hilight = shownHilight();
     auto textColor = _text.color;
     if (_selected && _text.selectedColor) {
@@ -662,7 +674,16 @@ void Control::renderText(const std::vector<std::string> &lines,
         textColor = hilight->color;
     }
     const bool pulsing = _text.pulsing || (_selected && _text.hilightPulsing);
-    glm::vec4 color {textColor, pulsing ? _gui.pulsingAlpha() : _text.opacity};
+    return {textColor, pulsing ? _gui.pulsingAlpha() : _text.opacity};
+}
+
+void Control::queueText(const std::vector<std::string> &lines, const glm::ivec2 &offset, const glm::ivec2 &size) {
+    glm::ivec2 position;
+    TextGravity gravity;
+    const Extent area = innerExtent({_extent.left, _extent.top, size.x, size.y});
+    getTextPosition(position, static_cast<int>(lines.size()), area, gravity);
+
+    glm::vec3 linePosition(0.0f);
 
     // Each line is drawn a line advance below the one before, unrounded.
     const float lineAdvance = _text.font->lineAdvance(_scale);
@@ -693,9 +714,6 @@ void Control::renderText(const std::vector<std::string> &lines,
     const float lineTop = vertical == kTextAlignMiddle ? -0.5f * fontHeight : (vertical == kTextAlignBottom ? -fontHeight : 0.0f);
     const float areaBottom = static_cast<float>(area.top + area.height + offset.y);
     linePosition.y += static_cast<float>(first) * lineAdvance;
-    // The lines shown are drawn together, in as few draws as their glyphs
-    // allow.
-    _text.font->beginLines(color);
     for (int i = first; i < lineCount; ++i) {
         if (i > first && linePosition.y + lineTop > areaBottom) {
             break;
@@ -703,7 +721,6 @@ void Control::renderText(const std::vector<std::string> &lines,
         _text.font->queueLine(lines[i], linePosition, gravity, _scale);
         linePosition.y += lineAdvance;
     }
-    _text.font->finishLines();
 }
 
 int Control::textBlockHeight(int lineCount) const {
