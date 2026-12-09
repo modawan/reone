@@ -65,6 +65,10 @@ public:
 
     const std::string &musicResRef() const { return _musicResRef; }
 
+protected:
+    /** A control clicks as it is clicked, but for the music page's Play, Loop, Stop and Next. */
+    void onClick(const std::string &control) override;
+
 private:
     friend class MainMenuTestAccess;
     struct Controls {
