@@ -20,8 +20,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -445,31 +445,40 @@ struct MinigameInput {
     int brake {0};
 };
 
+/** Where a minigame's key moves the player. */
+enum class MinigameDirection {
+    Up,
+    Down,
+    Left,
+    Right
+};
+
 /**
- * The keys held in a minigame. Each direction has an arrow and a letter, either
- * of which turns that way. Opposite directions held together cancel out, and
- * one of them let go leaves the other.
+ * The keys held in a minigame that move the player. Each direction has an
+ * arrow and a key of its own, either of which moves that way. Opposite
+ * directions held together cancel out, and one of them let go leaves the
+ * other.
  */
 class MinigameKeys {
 public:
-    void press(input::KeyCode key) { _held.insert(key); }
+    void press(input::KeyCode key, MinigameDirection direction) { _held[key] = direction; }
     void release(input::KeyCode key) { _held.erase(key); }
     void clear() { _held.clear(); }
 
     /** -1 to the left, +1 to the right, 0 neither way. */
     int horizontal() const {
-        return isHeld(input::KeyCode::Right, input::KeyCode::D) - isHeld(input::KeyCode::Left, input::KeyCode::A);
+        return isHeld(MinigameDirection::Right) - isHeld(MinigameDirection::Left);
     }
     /** -1 down, +1 up, 0 neither way. */
     int vertical() const {
-        return isHeld(input::KeyCode::Up, input::KeyCode::W) - isHeld(input::KeyCode::Down, input::KeyCode::S);
+        return isHeld(MinigameDirection::Up) - isHeld(MinigameDirection::Down);
     }
 
 private:
-    std::set<input::KeyCode> _held;
+    std::map<input::KeyCode, MinigameDirection> _held;
 
-    bool isHeld(input::KeyCode first, input::KeyCode second) const {
-        return _held.count(first) > 0 || _held.count(second) > 0;
+    bool isHeld(MinigameDirection direction) const {
+        return std::any_of(_held.begin(), _held.end(), [direction](const auto &held) { return held.second == direction; });
     }
 };
 

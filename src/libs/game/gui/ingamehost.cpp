@@ -124,10 +124,15 @@ void InGameMenuHost::onGUILoaded() {
     updateTabButtons();
 }
 
+bool InGameMenuHost::isPageCovered() const {
+    const auto page = getActiveTabGUI();
+    return page && page->coversInGameMenu();
+}
+
 bool InGameMenuHost::handle(const input::Event &event) {
     auto tabGui = getActiveTabGUI();
     const bool key = event.type == input::EventType::KeyDown || event.type == input::EventType::KeyUp;
-    if (key && !(tabGui && tabGui->coversInGameMenu())) {
+    if (key && !isPageCovered()) {
         const bool taken = tabGui && tabGui->handle(event);
         // Return and Enter would click the bar's button for the page shown.
         const bool enter = event.key.code == input::KeyCode::Return || event.key.code == input::KeyCode::KeypadEnter;
@@ -184,7 +189,7 @@ void InGameMenuHost::renderEffectStacks(IContext &context) {
     if (!isTSL() || !_gui) {
         return;
     }
-    if (auto tabGui = getActiveTabGUI(); tabGui && tabGui->coversInGameMenu()) {
+    if (isPageCovered()) {
         return;
     }
     const auto &portrait = _controls.LBL_CHAR1->extent();

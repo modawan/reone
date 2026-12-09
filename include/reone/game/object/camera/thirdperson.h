@@ -51,8 +51,9 @@ public:
     void update(float dt) override;
     void stopMovement() override;
     /**
-     * Whether the mouse turns the camera: while the right button or a Ctrl key
-     * holds mouse look, or, with the Mouse Look option, while neither does.
+     * Whether the mouse turns the camera: while the right button or a
+     * look-about key holds mouse look, or, with the Mouse Look option, while
+     * neither does.
      */
     bool isMouseLookMode() const override;
 

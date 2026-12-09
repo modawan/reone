@@ -1920,51 +1920,38 @@ int Turret::pitchSign() const {
 }
 
 bool Turret::handleKeyDown(const input::KeyEvent &event) {
-    _keys.press(event.code);
-    switch (event.code) {
-    case input::KeyCode::Up:
-    case input::KeyCode::W:
-    case input::KeyCode::Down:
-    case input::KeyCode::S:
-    case input::KeyCode::Left:
-    case input::KeyCode::A:
-    case input::KeyCode::Right:
-    case input::KeyCode::D:
-        return true;
-    case input::KeyCode::Space:
+    // The turret aims with the minigames' move keys and the arrows, and fires
+    // and pauses with the minigames' keys, all as bound; a key bound to two of
+    // these does both.
+    bool taken {false};
+    if (const auto direction = _game.minigameDirectionOf(event.code)) {
+        _keys.press(event.code, *direction);
+        taken = true;
+    }
+    if (_game.isInputEventKey(InputEvents::minigameFire, event.code)) {
         // A held key does not fire again.
         if (!event.repeat) {
             pullTrigger();
         }
-        return true;
-    case input::KeyCode::Escape:
-    case input::KeyCode::Pause:
-        // Escape pauses the minigame; it does not leave it.
+        taken = true;
+    }
+    if (_game.isInputEventKey(InputEvents::minigamePause, event.code) ||
+        _game.isInputEventKey(InputEvents::pauseAlternate, event.code)) {
+        // The pause key pauses the minigame; it does not leave it.
         if (!event.repeat) {
             _game.pressPauseKey();
         }
-        return true;
-    default:
-        return false;
+        taken = true;
     }
+    return taken;
 }
 
 bool Turret::handleKeyUp(const input::KeyEvent &event) {
     _keys.release(event.code);
-    switch (event.code) {
-    case input::KeyCode::Up:
-    case input::KeyCode::W:
-    case input::KeyCode::Down:
-    case input::KeyCode::S:
-    case input::KeyCode::Left:
-    case input::KeyCode::A:
-    case input::KeyCode::Right:
-    case input::KeyCode::D:
-    case input::KeyCode::Space:
+    if (_game.minigameDirectionOf(event.code)) {
         return true;
-    default:
-        return false;
     }
+    return _game.isInputEventKey(InputEvents::minigameFire, event.code);
 }
 
 bool Turret::handleMouseMotion(const input::MouseMotionEvent &event) {

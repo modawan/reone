@@ -914,10 +914,7 @@ Game::~Game() {
 void Game::init() {
     R_PROFILE_ZONE("Game::init");
     _services.scene.graphs.setBlendedModelOrder(isTSL() ? scene::BlendedModelOrder::DoorsFirst : scene::BlendedModelOrder::CharactersFirst);
-    _options.game.activeKeybindsIndex = loadActiveKeybinds(_options.game.configurationPath, _options.game.activeKeybindsIndex);
-    for (int i = 0; i < _options.game.keybinds.size(); ++i) {
-        _options.game.keybinds.at(i) = KeybindOptions::load(_options.game.configurationPath, i);
-    }
+    _options.game.keymapping = KeymappingOptions::load(_options.game.configurationPath, isTSL());
     _options.game.autoPause = AutoPauseOptions::load(_options.game.configurationPath, isTSL());
     _options.game.feedback = FeedbackOptions::load(_options.game.configurationPath);
     // TSL stretches a border fill of the whole-extent style over its
@@ -1348,12 +1345,11 @@ bool Game::handle(const input::Event &event) {
     // Pressing a Shift holds the alternate actions key and releasing one lets
     // it go. A press counts only in the input classes whose keymap column
     // takes the Shift's event, the menus' while a menu, the credits or a popup
-    // has the keys, and a release in all of them. A Shift the player has bound
-    // to one of play's actions is only that action's.
+    // has the keys, and a release in all of them.
     if (event.type == input::EventType::KeyUp && isAlternateActionsKey(event.key.code)) {
         _alternateActionsHeld = false;
     } else if (event.type == input::EventType::KeyDown && isAlternateActionsKey(event.key.code) &&
-               !isPlayerBoundKey(event.key.code) && inputClassTakesKey(event.key.code, _inputClass)) {
+               inputClassTakesKey(event.key.code, _inputClass)) {
         _alternateActionsHeld = true;
     }
     // With the mouse buttons reversed, each acts as the other.
@@ -1421,7 +1417,6 @@ bool Game::handleInput(const input::Event &event) {
     if (event.type == input::EventType::KeyUp && _tooltipsInstant &&
         isInputEventKey(InputEvents::tooltips, event.key.code)) {
         setTooltipInstantMode(false);
-        return true;
     }
     if (_movie) {
         return handleMovieInput(event);
@@ -1430,16 +1425,25 @@ bool Game::handleInput(const input::Event &event) {
         _credits->handle(event);
         return true;
     }
+    // While a key is being bound, the keyboard's keys go to the binding alone,
+    // unless a message box is up.
+    if (_keyCapture && !topShownPopup() && (event.type == input::EventType::KeyDown || event.type == input::EventType::KeyUp)) {
+        if (event.type == input::EventType::KeyDown && !event.key.repeat) {
+            auto capture = _keyCapture;
+            capture(event.key.code);
+        }
+        return true;
+    }
     // The tooltips key shows tooltips at once while it is held, on the
     // screens of a module, in the input classes whose keymap column takes it,
-    // play's while a conversation waits for its first line. The developer's
+    // play's while a conversation waits for its first line, and goes on to
+    // whatever else it is bound to or the screen does with it. The developer's
     // chord on it is the developer's.
     const bool tooltipsKeyDown {event.type == input::EventType::KeyDown && !event.key.repeat &&
                                 !(_options.game.developer && isDeveloperOverlayChord(event.key))};
     if (tooltipsKeyDown && isInputEventKey(InputEvents::tooltips, event.key.code) && _module &&
         inputClassTakesKey(event.key.code, _inputClass)) {
         setTooltipInstantMode(true);
-        return true;
     }
     // The message box on top takes the input first.
     if (ConfirmPopup *popup = topShownPopup()) {
@@ -1515,6 +1519,14 @@ bool Game::handleInput(const input::Event &event) {
         if (button && hudUnderPointer() && _hud->handle(event)) {
             return true;
         }
+        // A key that changes the in-game menu's page is not the page's, though
+        // it may be bound to one that moves in it, unless a box is over the
+        // page.
+        if (event.type == input::EventType::KeyDown && _screen == Screen::InGameMenu && isMenuPageKey(event.key.code) &&
+            !_inGame->isPageCovered()) {
+            handleMenuKey(event.key);
+            return true;
+        }
         if (gui && !turning && gui->handle(event)) {
             return true;
         }
@@ -1524,8 +1536,8 @@ bool Game::handleInput(const input::Event &event) {
         if (keyDown && handleGameSpeedKey(event.key)) {
             return true;
         }
-        // The menu keys reach the in-game menu once its page has declined
-        // them.
+        // The menu key reaches the in-game menu once its page has declined
+        // it.
         switch (_screen) {
         case Screen::InGame: {
             if (keyDown && handleMenuKey(event.key)) {
@@ -5417,6 +5429,11 @@ std::optional<InGameMenuTab> Game::menuPageOfKey(input::KeyCode key) const {
     return std::nullopt;
 }
 
+bool Game::isMenuPageKey(input::KeyCode key) const {
+    return isInputEventKey(InputEvents::previousMenuPage, key) || isInputEventKey(InputEvents::nextMenuPage, key) ||
+           menuPageOfKey(key);
+}
+
 // Over the in-game menu, the previous and next page keys step through the
 // pages in the page keys' order, wrapping round at either end, and the menu
 // key closes the menu when the page does not take the key. Otherwise,
@@ -7835,7 +7852,8 @@ static constexpr int kFirstControllerKey = 110;
 static constexpr int kNonKeyboardKeyStrRefK1 = 48144;
 static constexpr int kNonKeyboardKeyStrRefTSL = 48724;
 static constexpr char kUnnamedKey[] = "N/A";
-static constexpr int kLeftAltKey = 26;
+// The part of a bound key's number that names the key.
+static constexpr int kKeyNumberMask = 0xff;
 
 /** An input event the engine defines itself, and the key it takes. */
 struct EngineInputEvent {
@@ -7931,7 +7949,26 @@ static std::optional<input::KeyCode> keyOfName(const std::string &name) {
         {"PRINTSCREEN", input::KeyCode::PrintScreen},
         {"SPACE", input::KeyCode::Space},
         {"NUMPADENTER", input::KeyCode::KeypadEnter},
+        {"NUMPAD0", input::KeyCode::Keypad0},
+        {"NUMPAD1", input::KeyCode::Keypad1},
+        {"NUMPAD2", input::KeyCode::Keypad2},
+        {"NUMPAD3", input::KeyCode::Keypad3},
+        {"NUMPAD4", input::KeyCode::Keypad4},
+        {"NUMPAD5", input::KeyCode::Keypad5},
+        {"NUMPAD6", input::KeyCode::Keypad6},
+        {"NUMPAD7", input::KeyCode::Keypad7},
+        {"NUMPAD8", input::KeyCode::Keypad8},
+        {"NUMPAD9", input::KeyCode::Keypad9},
+        {"NUMPADDECIMAL", input::KeyCode::KeypadPeriod},
+        {"NUMPADMINUS", input::KeyCode::KeypadMinus},
+        {"NUMPADPLUS", input::KeyCode::KeypadPlus},
+        {"NUMPADCOMMA", input::KeyCode::KeypadComma},
+        {"MULTIPLY", input::KeyCode::KeypadMultiply},
+        {"DIVIDE", input::KeyCode::KeypadDivide},
         {"CAPSLOCK", input::KeyCode::CapsLock},
+        {"F13", input::KeyCode::F13},
+        {"F14", input::KeyCode::F14},
+        {"F15", input::KeyCode::F15},
         {"PAUSE", input::KeyCode::Pause},
         {"MINUS", input::KeyCode::Minus},
         {"EQUALS", input::KeyCode::Equals},
@@ -7958,18 +7995,17 @@ static std::optional<input::KeyCode> keyOfName(const std::string &name) {
         if (number >= 1 && number <= 12) {
             return static_cast<input::KeyCode>(static_cast<int>(input::KeyCode::F1) + number - 1);
         }
-        return std::nullopt;
     }
     const auto named {kNamedKeys.find(key)};
     return named != kNamedKeys.end() ? std::optional<input::KeyCode>(named->second) : std::nullopt;
 }
 
-/** An action the player binds, the keymap.2da event it takes the key of, and which of a two-key event's keys. */
+/** An action of play, the keymap.2da event whose key it takes, and which of a two-key event's keys. */
 struct PlayerBoundEvent {
     Keybind KeybindOptions::*binding;
     int event;
     bool alternate;
-    /** The binding's second key is the event's. */
+    /** The event's key is the action's second key. */
     bool secondKey;
 };
 
@@ -7999,9 +8035,14 @@ static constexpr std::array<PlayerBoundEvent, 23> kPlayerBoundEvents {{
     {&KeybindOptions::personalMinesAction, InputEvents::personalMinesAction, false, false},
 }};
 
-static bool isPlayerBoundEvent(int event) {
-    return std::any_of(kPlayerBoundEvents.begin(), kPlayerBoundEvents.end(),
-                       [event](const PlayerBoundEvent &bound) { return bound.event == event; });
+int Game::inputClassesOfRow(const TwoDA &keymap, int row) {
+    int classes {0};
+    for (size_t inputClass = 0; inputClass < kInputClassColumns.size(); ++inputClass) {
+        if (keymap.getInt(row, kInputClassColumns[inputClass], 0) == 1) {
+            classes |= 1 << inputClass;
+        }
+    }
+    return classes;
 }
 
 void Game::initInputEvents() {
@@ -8021,10 +8062,15 @@ void Game::initInputEvents() {
     auto keys = getRequiredTwoDA(_services.resource.twoDas, "bindablekeys");
     auto keymap = getRequiredTwoDA(_services.resource.twoDas, "keymap");
     _keyNameStrRefs.clear();
+    _keyNames.clear();
     _keyCodes.clear();
+    _bindableKeys.clear();
     for (int row = 0; row < keys->getRowCount(); ++row) {
+        const std::string name {keys->getString(row, "keyname")};
         _keyNameStrRefs.push_back(keys->getInt(row, "keynamestrref", -1));
-        _keyCodes.push_back(keyOfName(keys->getString(row, "keyname")));
+        _keyNames.push_back(name.substr(name.find('_') + 1));
+        _keyCodes.push_back(keyOfName(name));
+        _bindableKeys.push_back(keys->getInt(row, "bindable", 0) != 0);
     }
 
     const int lastMappedEvent = tsl ? InputEvents::lastMappedTSL : InputEvents::lastMappedK1;
@@ -8050,8 +8096,22 @@ void Game::initInputEvents() {
     if (!languageHasKeys) {
         column = "language0";
     }
+    // A row the player bound takes the bound key, in its lowest byte, in
+    // place of the keymap's. Each row's key and its keymap key are kept for
+    // the keyboard configuration page, 0 for none.
+    const auto &bound = _options.game.keymapping.keys;
+    _keymapRowKeys.clear();
+    _keymapDefaultKeys.clear();
+    const auto keyOfRow = [&](int row, const std::string &label) {
+        const int keymapKey = keymap->getInt(row, column, -1);
+        _keymapDefaultKeys[label] = std::max(0, keymapKey);
+        const auto boundKey = bound.find(label);
+        const int key = boundKey != bound.end() ? (boundKey->second & kKeyNumberMask) : keymapKey;
+        _keymapRowKeys[label] = std::max(0, key);
+        return key;
+    };
     // The rows the events' keys come from: each key is bound to the input
-    // classes of its row once the player's bindings have taken their place.
+    // classes of its row.
     struct MappedKey {
         int event;
         bool alternate;
@@ -8063,15 +8123,15 @@ void Game::initInputEvents() {
     _freeLookKey.reset();
     for (int event = InputEvents::firstMapped; event <= lastMappedEvent; ++event) {
         const int row = rowOf(event, "");
+        const std::string label {"action" + std::to_string(event)};
         if (!tsl && event == InputEvents::freeLook && enabled(row)) {
-            _freeLookKey = keyCodeOf(keymap->getInt(row, column, -1));
+            _freeLookKey = keyCodeOf(keyOfRow(row, label));
         }
-        const int key = makesEvent(event, row) ? keymap->getInt(row, column, -1) : -1;
+        const int key = makesEvent(event, row) ? keyOfRow(row, label) : -1;
         if (key < 0) {
             continue;
         }
-        const bool leftAlt = !tsl && event == InputEvents::leftLookAbout;
-        _inputEvents[event] = InputEventKeys {leftAlt ? kLeftAltKey : key, std::nullopt};
+        _inputEvents[event] = InputEventKeys {key, std::nullopt};
         mappedKeys.push_back({event, false, row});
     }
     // A two-key event is made from its A and B rows when both give a key that
@@ -8083,8 +8143,8 @@ void Game::initInputEvents() {
         if (!enabled(rowA) || rowB == -1) {
             continue;
         }
-        const int keyA = keymap->getInt(rowA, column, -1);
-        const int keyB = keymap->getInt(rowB, column, -1);
+        const int keyA = keyOfRow(rowA, "action" + std::to_string(event) + "a");
+        const int keyB = keyOfRow(rowB, "action" + std::to_string(event) + "b");
         if (keyA < 0 || keyB < 0 || (keyA == keyB && keyA != 0)) {
             continue;
         }
@@ -8092,112 +8152,66 @@ void Game::initInputEvents() {
         mappedKeys.push_back({event, true, rowA});
         mappedKeys.push_back({event, false, rowB});
     }
-    bindPlayerKeys();
-
-    const auto classesOf = [&keymap](int row) {
-        int classes {0};
-        for (size_t inputClass = 0; inputClass < kInputClassColumns.size(); ++inputClass) {
-            if (keymap->getInt(row, kInputClassColumns[inputClass], 0) == 1) {
-                classes |= 1 << inputClass;
-            }
-        }
-        return classes;
-    };
-    static constexpr int kPlayClasses {(1 << static_cast<int>(InputClass::Play)) | (1 << static_cast<int>(InputClass::FreeLook))};
-    // A key the player binds makes none of the other events that play or free
-    // look takes: those lose theirs.
-    const auto losesKey = [&](const MappedKey &mapped) {
-        return mapped.event < InputEvents::firstTwoKey && !isPlayerBoundEvent(mapped.event) &&
-               (classesOf(mapped.row) & kPlayClasses) != 0 && isPlayerBoundKey(keyCodeOf(_inputEvents.at(mapped.event).key));
-    };
-    for (auto mapped = mappedKeys.begin(); mapped != mappedKeys.end();) {
-        if (losesKey(*mapped)) {
-            _inputEvents.erase(mapped->event);
-            mapped = mappedKeys.erase(mapped);
-        } else {
-            ++mapped;
-        }
-    }
     if (tsl) {
         if (const auto freeLook = _inputEvents.find(InputEvents::freeLook); freeLook != _inputEvents.end()) {
             _freeLookKey = keyCodeOf(freeLook->second.key);
         }
-    } else if (isPlayerBoundKey(_freeLookKey)) {
-        _freeLookKey.reset();
     }
+
+    static constexpr int kPlayClasses {(1 << static_cast<int>(InputClass::Play)) | (1 << static_cast<int>(InputClass::FreeLook))};
 
     // Play's events are those that play or free look takes. A keyboard key
     // that makes one reaches play in the input classes whose column takes
     // that event. Either Shift, and the tooltips key, are kept in the classes
-    // their rows take, play's or not.
+    // their rows take, play's or not. A look-about key bound to another of
+    // play's events too keeps to that event's classes, so that the event does
+    // not act where only looking about does.
     _playKeyInputClasses.clear();
+    const auto isLookAbout = [](const MappedKey &mapped) {
+        return mapped.event == InputEvents::leftLookAbout || mapped.event == InputEvents::rightLookAbout;
+    };
+    std::stable_partition(mappedKeys.begin(), mappedKeys.end(), [&isLookAbout](const MappedKey &mapped) { return !isLookAbout(mapped); });
     for (const MappedKey &mapped : mappedKeys) {
         const auto &eventKeys = _inputEvents.at(mapped.event);
         const auto code {keyCodeOf(mapped.alternate ? eventKeys.alternateKey.value_or(-1) : eventKeys.key)};
         if (!code) {
             continue;
         }
-        const int classes {classesOf(mapped.row)};
+        const int classes {inputClassesOfRow(*keymap, mapped.row)};
         if ((classes & kPlayClasses) != 0 || isAlternateActionsKey(*code) || mapped.event == InputEvents::tooltips) {
-            _playKeyInputClasses[*code] |= classes;
-        }
-    }
-    // Both keys the player binds to an action are held to its row's classes,
-    // whether or not the game has a name for them.
-    const auto &binds = _options.game.activeKeybinds();
-    for (const PlayerBoundEvent &bound : kPlayerBoundEvents) {
-        const auto mapped = std::find_if(mappedKeys.begin(), mappedKeys.end(), [&bound](const MappedKey &key) {
-            return key.event == bound.event && key.alternate == bound.alternate;
-        });
-        if (mapped == mappedKeys.end()) {
-            continue;
-        }
-        const Keybind &binding = binds.*bound.binding;
-        for (const input::KeyCode code : {binding.keyCode, binding.keyCodeAlt}) {
-            // A row of the second key's own is not the first key's.
-            if (code == input::KeyCode::Unknown || (bound.secondKey && code != binding.keyCodeAlt)) {
-                continue;
+            const auto [bound, added] = _playKeyInputClasses.try_emplace(*code, classes);
+            if (!added && !isLookAbout(mapped)) {
+                bound->second |= classes;
             }
-            _playKeyInputClasses[code] |= classesOf(mapped->row);
         }
     }
-}
-
-bool Game::isPlayerBoundKey(std::optional<input::KeyCode> key) const {
-    return key && _playerBoundKeys.count(*key) != 0;
+    bindPlayerKeys();
 }
 
 bool Game::isLookAboutKey(input::KeyCode key) const {
-    return (key == input::KeyCode::LeftControl || key == input::KeyCode::RightControl) && !isPlayerBoundKey(key);
+    return isInputEventKey(InputEvents::leftLookAbout, key) || isInputEventKey(InputEvents::rightLookAbout, key);
 }
 
+// Each action takes the key its event has, or none when the event's key is
+// not a keyboard key. An action whose event the keymap does not make keeps
+// its key unless one of play's events has taken it.
 void Game::bindPlayerKeys() {
-    _playerBoundKeys.clear();
-    const auto &binds = _options.game.activeKeybinds();
+    static const KeybindOptions kDefaults {};
+    auto &binds = _options.game.activeKeybinds();
     for (const PlayerBoundEvent &bound : kPlayerBoundEvents) {
-        const Keybind &binding = binds.*bound.binding;
-        // An action the player binds acts on both its keys, its event made or
-        // not.
-        for (const input::KeyCode code : {binding.keyCode, binding.keyCodeAlt}) {
-            if (code != input::KeyCode::Unknown) {
-                _playerBoundKeys.insert(code);
-            }
-        }
-        auto eventKeys = _inputEvents.find(bound.event);
+        Keybind &binding = binds.*bound.binding;
+        auto &keyCode = bound.secondKey ? binding.keyCodeAlt : binding.keyCode;
+        const auto eventKeys = _inputEvents.find(bound.event);
         if (eventKeys == _inputEvents.end()) {
+            const Keybind &kept = kDefaults.*bound.binding;
+            keyCode = bound.secondKey ? kept.keyCodeAlt : kept.keyCode;
+            if (_playKeyInputClasses.count(keyCode) != 0 || keyCode == _freeLookKey) {
+                keyCode = input::KeyCode::Unknown;
+            }
             continue;
         }
-        const input::KeyCode code {bound.secondKey ? binding.keyCodeAlt : binding.keyCode};
-        if (code == input::KeyCode::Unknown) {
-            continue;
-        }
-        // A key the game has no name for is read as none.
-        const int key {keyOf(code).value_or(0)};
-        if (!bound.alternate) {
-            eventKeys->second.key = key;
-        } else if (eventKeys->second.alternateKey) {
-            eventKeys->second.alternateKey = key;
-        }
+        const int key = bound.alternate ? eventKeys->second.alternateKey.value_or(0) : eventKeys->second.key;
+        keyCode = keyCodeOf(key).value_or(input::KeyCode::Unknown);
     }
 }
 
@@ -8227,6 +8241,117 @@ bool Game::isInputEventKey(int inputEvent, input::KeyCode key) const {
     return makes(eventKeys->second.key) || (eventKeys->second.alternateKey && makes(*eventKeys->second.alternateKey));
 }
 
+bool Game::isTwoKeyEventKey(int inputEvent, bool alternate, input::KeyCode key) const {
+    const auto eventKeys = _inputEvents.find(inputEvent);
+    if (eventKeys == _inputEvents.end()) {
+        return false;
+    }
+    const auto eventKey = alternate ? eventKeys->second.alternateKey : std::optional<int>(eventKeys->second.key);
+    return eventKey && keyCodeOf(*eventKey) == key;
+}
+
+// Each direction takes its minigame key and its arrow; a minigame key comes
+// before an arrow.
+std::optional<MinigameDirection> Game::minigameDirectionOf(input::KeyCode key) const {
+    static constexpr struct {
+        int upDown;
+        int leftRight;
+    } kEvents[] {{InputEvents::minigameMove, InputEvents::minigameMoveSideways},
+                 {InputEvents::arrowsUpDown, InputEvents::arrowsLeftRight}};
+    for (const auto &events : kEvents) {
+        if (isTwoKeyEventKey(events.upDown, true, key)) {
+            return MinigameDirection::Up;
+        }
+        if (isTwoKeyEventKey(events.upDown, false, key)) {
+            return MinigameDirection::Down;
+        }
+        if (isTwoKeyEventKey(events.leftRight, true, key)) {
+            return MinigameDirection::Left;
+        }
+        if (isTwoKeyEventKey(events.leftRight, false, key)) {
+            return MinigameDirection::Right;
+        }
+    }
+    return std::nullopt;
+}
+
+int Game::keymapRowKey(const std::string &label) const {
+    const auto key = _keymapRowKeys.find(label);
+    return key != _keymapRowKeys.end() ? key->second : 0;
+}
+
+int Game::keymapDefaultKey(const std::string &label) const {
+    const auto key = _keymapDefaultKeys.find(label);
+    return key != _keymapDefaultKeys.end() ? key->second : 0;
+}
+
+// The key that opens the developer console is never bound.
+std::optional<int> Game::bindableKeyOf(input::KeyCode code) const {
+    if (code == input::KeyCode::Backquote) {
+        return std::nullopt;
+    }
+    const auto key = keyOf(code);
+    if (!key) {
+        return std::nullopt;
+    }
+    const size_t row = static_cast<size_t>(*key - kFirstKeyboardKey);
+    return row < _bindableKeys.size() && _bindableKeys[row] ? key : std::nullopt;
+}
+
+std::string Game::keyName(int key) const {
+    auto &strings = _services.resource.strings;
+    if (key < kFirstKeyboardKey || key >= kFirstControllerKey) {
+        return strings.getText(isTSL() ? kNonKeyboardKeyStrRefTSL : kNonKeyboardKeyStrRefK1);
+    }
+    return nameOfKeyRow(static_cast<size_t>(key - kFirstKeyboardKey));
+}
+
+// A key the table gives no name is called by the character it types, or by
+// the table's own name for it.
+std::string Game::nameOfKeyRow(size_t row) const {
+    if (row >= _keyNameStrRefs.size()) {
+        return kUnnamedKey;
+    }
+    if (_keyNameStrRefs[row] > 0) {
+        // TSL's Page Down has a stray number for a name.
+        const std::string text {_services.resource.strings.getText(_keyNameStrRefs[row])};
+        const bool number {text.size() > 1 && std::all_of(text.begin(), text.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; })};
+        if (!number) {
+            return text;
+        }
+    }
+    const int code {static_cast<int>(_keyCodes[row].value_or(input::KeyCode::Unknown))};
+    return code > ' ' && code < 0x7f ? std::string(1, static_cast<char>(code)) : _keyNames[row];
+}
+
+void Game::bindKeymapKeys(const std::map<std::string, int> &keys) {
+    for (const auto &[label, key] : keys) {
+        _options.game.keymapping.keys[label] = key;
+    }
+    _options.game.keymapping.save(_options.game.configurationPath, isTSL());
+    // The tooltips and look-about keys held now may be others once the keys
+    // are bound.
+    if (_tooltipsInstant) {
+        setTooltipInstantMode(false);
+    }
+    _mouseLookHeld = false;
+    initInputEvents();
+    if (_hud) {
+        _hud->loadTooltips();
+    }
+    if (_inGame) {
+        _inGame->loadTooltips();
+    }
+}
+
+void Game::captureKeys(std::function<void(input::KeyCode)> capture) {
+    _keyCapture = std::move(capture);
+}
+
+void Game::stopCapturingKeys() {
+    _keyCapture = {};
+}
+
 bool Game::isChangeCharacterKey(const input::KeyEvent &key) const {
     return !key.repeat && isInputEventKey(InputEvents::changeCharacter, key.code);
 }
@@ -8239,10 +8364,10 @@ std::string Game::tooltipText(int strRef, int inputEvent) const {
         return text;
     }
     const int keyRow {event->second.key - kFirstKeyboardKey};
-    if (keyRow < 0 || keyRow >= static_cast<int>(_keyNameStrRefs.size()) || _keyNameStrRefs[keyRow] <= 0) {
+    if (keyRow < 0 || keyRow >= static_cast<int>(_keyNameStrRefs.size())) {
         return text;
     }
-    return text + " : " + strings.getText(_keyNameStrRefs[keyRow]);
+    return text + " : " + nameOfKeyRow(static_cast<size_t>(keyRow));
 }
 
 // Text between "<" and ">" names a token; "<<" and "{{" stand for "<" and
@@ -8441,7 +8566,7 @@ std::string Game::getTokenValue(const std::string &name, const std::map<int, std
             // The name of the key bound to the input event the default names;
             // a two-key event names its alternate key when strref1 is 2 or
             // more. Without an event or a key it reads string 0. A keyboard
-            // key is named by its bindablekeys.2da text.
+            // key is named as keyName has it.
             value = strings.getText(0);
             const auto event = _inputEvents.find(defaultValue);
             if (event == _inputEvents.end()) {
@@ -8452,12 +8577,7 @@ std::string Game::getTokenValue(const std::string &name, const std::map<int, std
             if (key == 0) {
                 break;
             }
-            if (key < kFirstKeyboardKey || key >= kFirstControllerKey) {
-                value = strings.getText(isTSL() ? kNonKeyboardKeyStrRefTSL : kNonKeyboardKeyStrRefK1);
-                break;
-            }
-            const size_t keyRow = key - kFirstKeyboardKey;
-            value = keyRow < _keyNameStrRefs.size() ? strings.getText(_keyNameStrRefs[keyRow]) : kUnnamedKey;
+            value = keyName(key);
             break;
         }
         case StringTokenAction::MouseButton: {
@@ -9128,12 +9248,6 @@ void Game::saveMouseOptions() const {
 
 void Game::saveGameplayOptions() const {
     _options.game.gameplay.save(_options.game.configurationPath);
-}
-
-void Game::saveKeybindOptions() const {
-    for (int i = 0; i < _options.game.keybinds.size(); ++i) {
-        _options.game.keybinds[i].save(_options.game.configurationPath, i);
-    }
 }
 
 void Game::saveSoundOptions() const {
@@ -12544,6 +12658,10 @@ void Game::changeScreen(Screen screen) {
     // A pending status summary waits again in full once play is back.
     if (_screen == Screen::InGame && screen != Screen::InGame && _hud) {
         _hud->restartStatusSummaryWait();
+    }
+    // A key being bound is left unbound as the screen changes.
+    if (screen != _screen) {
+        stopCapturingKeys();
     }
     // In TSL a screen opening over play ends a mouse look the right button
     // toggled on, a conversation's only with its first line

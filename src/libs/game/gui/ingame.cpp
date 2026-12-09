@@ -167,6 +167,10 @@ int InGameMenu::inventoryCharacter() const {
     return _equipmentOpen ? _equip->browsedRosterIndex() : -1;
 }
 
+bool InGameMenu::isPageCovered() const {
+    return _host && _host->isPageCovered();
+}
+
 InGameMenuTab InGameMenu::activeTab() const {
     return _host ? pageOf(_host->activeTab()) : InGameMenuTab::None;
 }

@@ -60,6 +60,8 @@ public:
     /** Picks the layout for the screen (chooseLayout) and loads it. */
     void init() override;
     bool handle(const input::Event &event) override;
+    /** Gives the menu bar, the mode buttons and the action bars their tooltips, naming their keys as bound now. */
+    void loadTooltips();
     /**
      * Whether a HUD control that takes clicks, an action slot's frame around
      * its icon and arrows, or the HUD's plain art lies under the screen
@@ -477,8 +479,6 @@ private:
     std::optional<int> portraitMemberIndex(int portrait) const;
     /** TSL: build the box the action bar's announcements and prompts show in. */
     void loadNoticeBox();
-    /** Gives the menu bar, the mode buttons and the action bars their tooltips. */
-    void loadTooltips();
     /** Makes the line that tooltips show at once, over the combat line. */
     void loadTooltipMessage();
     /** A party portrait's tooltip: its member's name, vitality, Force, level and the experience its next level needs. */

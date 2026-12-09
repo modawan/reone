@@ -10,6 +10,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -52,6 +53,11 @@ struct Keybind {
         return this->keyCode == keyCode || keyCodeAlt == keyCode;
     }
 };
+/**
+ * The keys play takes for its actions, each filled from the keymap row of its
+ * input event once the keys are read (Game::bindPlayerKeys); an action without
+ * a row keeps the key here.
+ */
 struct KeybindOptions {
     Keybind moveForward {input::KeyCode::W};
     Keybind moveBackward {input::KeyCode::S};
@@ -76,9 +82,22 @@ struct KeybindOptions {
     Keybind personalMedicalAction {input::KeyCode::Key5};
     Keybind personalOtherAction {input::KeyCode::Key6};
     Keybind personalMinesAction {input::KeyCode::Key7};
+};
 
-    static KeybindOptions load(const std::filesystem::path &path, const int index);
-    void save(const std::filesystem::path &path, const int index) const;
+/**
+ * The keys bound on the keyboard configuration page, kept in the
+ * configuration's Keymapping section, or for TSL its Keymapping TSL section,
+ * as the games keep theirs: each under its keymap.2da row ("Action209",
+ * "Action280A") as a key number. A row the section does not name keeps the
+ * keymap's key.
+ */
+struct KeymappingOptions {
+    /** The keys by row label, lower case ("action209", "action280a"). */
+    std::map<std::string, int> keys;
+
+    static KeymappingOptions load(const std::filesystem::path &path, bool tsl);
+    /** Write the keys into the configuration, keeping every other line. */
+    void save(const std::filesystem::path &path, bool tsl) const;
 };
 
 /**
@@ -111,9 +130,6 @@ struct FeedbackOptions {
 int loadDifficultyLevel(const std::filesystem::path &path, int level);
 /** Write the difficulty level into the configuration, keeping every other line. */
 void saveDifficultyLevel(const std::filesystem::path &path, int level);
-
-int loadActiveKeybinds(const std::filesystem::path &path, int activeKeybinds);
-void saveActiveKeybinds(const std::filesystem::path &path, int activeKeybinds);
 
 /** Each bit of the unlocked planet songs opens one group of the main menu's music list; there are eleven. */
 constexpr int kAllPlanetSongs = 0x7ff;
@@ -178,7 +194,7 @@ struct StartGraphicsOptions {
 
 /** How the mouse turns the camera, kept in the configuration's Game Options section. */
 struct MouseOptions {
-    /** The mouse turns the camera unless the right button or a Ctrl key is held. */
+    /** The mouse turns the camera unless the right button or a look-about key is held. */
     bool mouseLook {false};
     /** How strongly the mouse's travel turns the camera, from 0 to 255 (see mouseSensitivity). */
     int sensitivity {44};

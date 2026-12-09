@@ -36,7 +36,6 @@ struct GameOptions {
     bool wheelZoom {false};
     FeedbackOptions feedback;
     int clientDifficulty {1}; /**< Easy=0, Normal=1, Difficult=2, Default=3 */
-    int activeKeybindsIndex {0};
     /** The graphics page's brightness, from 0 to kMaxBrightness; the renderer's gamma follows it. */
     int brightness {kDefaultBrightness};
     /** TSL's Force Speed option: an asked-for speed blur is drawn. */
@@ -62,11 +61,13 @@ struct GameOptions {
      * side again), which every new game is told.
      */
     int gameCompleted {0};
-    std::array<KeybindOptions, 1> keybinds;
+    KeybindOptions keybinds;
+    /** The keys bound on the keyboard configuration page. */
+    KeymappingOptions keymapping;
     std::filesystem::path configurationPath; // Empty for embedded/test hosts.
 
     KeybindOptions &activeKeybinds() {
-        return keybinds.at(activeKeybindsIndex);
+        return keybinds;
     }
 };
 
