@@ -9742,6 +9742,7 @@ bool Game::startPazaakFlow(
     _pazaakTutorial = {};
     params.availableCredits = _party.gold();
     params.paceAutomaticDraws = _pazaakPaceAutomaticDraws;
+    params.standWhenAhead = isTSL();
     if (auto player = _party.player()) {
         params.playerName = player->name();
     }
