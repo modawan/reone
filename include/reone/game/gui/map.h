@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "reone/graphics/imagequad.h"
 #include "reone/graphics/texture.h"
 
 namespace reone {
@@ -85,6 +86,9 @@ public:
 private:
     Game &_game;
     ServicesView &_services;
+
+    /** The fog's blots of the frame being drawn, kept to be filled again each frame. */
+    std::vector<graphics::ImageQuad> _fogQuads;
 
     std::shared_ptr<graphics::Texture> _areaTexture;
     std::shared_ptr<graphics::Texture> _arrowTexture;
