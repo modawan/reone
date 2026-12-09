@@ -20,6 +20,7 @@
 #include "reone/system/logutil.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -75,6 +76,16 @@ std::optional<int> pazaakResultStrRef(PazaakPresentationEventType event) {
 }
 
 namespace {
+
+constexpr glm::vec3 kTSLPazaakGold {0.8f, 0.65f, 0.2f};
+// The games' cyan and red, which End Turn and Stand flash.
+constexpr glm::vec3 kFlashCyan {0.4f, 1.0f, 1.0f};
+constexpr glm::vec3 kFlashRed {0.74f, 0.11f, 0.0f};
+constexpr float kFlashDuration = 0.8f;
+// A flash swings between the dim colour and its own 3.75 times a second.
+constexpr float kFlashRate = 23.561945f;
+// A dimmed card shows its art at two thirds of its brightness.
+constexpr glm::vec3 kDimmedCardColor {0.667f};
 
 std::string signedText(int value) {
     return std::string(value >= 0 ? "+" : "") + std::to_string(value);
@@ -252,10 +263,17 @@ void setCardFace(
     label.setVisible(true);
 }
 
+// The card's art is tinted by its frame colour.
+void setCardDimmed(Control &button, bool dimmed) {
+    button.setBorderColor(dimmed ? kDimmedCardColor : glm::vec3(1.0f));
+}
+
+// A side's board cards dim once it has stood.
 void setBoardSlot(
     Control &button,
     Control &label,
     const PazaakBoardSlot &slot,
+    bool dimmed,
     bool tsl) {
 
     if (!slot.occupied) {
@@ -269,6 +287,24 @@ void setBoardSlot(
         boardCardText(slot),
         false,
         tsl);
+    setCardDimmed(button, dimmed);
+}
+
+glm::vec3 actionColor(bool enabled, bool tsl) {
+    if (tsl) {
+        return enabled ? kTSLPazaakGold : kTSLColorDisabledText;
+    }
+    return enabled ? kK1ColorBlue : kK1ColorDisabledText;
+}
+
+// End Turn, Stand and the side deck's Accept keep their text colour under
+// the pointer. TSL colours their frames too.
+void setActionColor(Button &button, const glm::vec3 &color, bool tsl) {
+    button.setTextColor(color);
+    button.setSelectedTextColor(color);
+    if (tsl) {
+        button.setBorderColor(color);
+    }
 }
 
 } // namespace
@@ -447,7 +483,6 @@ bool PazaakSetupGUI::handle(const input::Event &event) {
 }
 
 static constexpr int kConfirmSideDeckStrRef = 32322;
-static constexpr glm::vec3 kTSLPazaakGold {0.8f, 0.65f, 0.2f};
 
 // The help TSL gives a card type the player owns, when the pointer is over
 // it among the available cards.
@@ -600,7 +635,55 @@ void PazaakSetupGUI::onGUILoaded() {
     if (_controls.help) {
         _controls.help->setTextMessage("");
     }
+    linkCardMoves();
     refresh();
+}
+
+// The arrows move round the chosen cards in two rows of five, and round the
+// available cards: KotOR's three columns of six, TSL's four rows of six,
+// the last card left out.
+void PazaakSetupGUI::linkCardMoves() {
+    using Direction = Control::MoveDirection;
+    auto link = [](auto &cards, size_t from, Direction direction, size_t to) {
+        if (cards[from] && cards[to]) {
+            cards[from]->setMoveTo(direction, cards[to]->id());
+        }
+    };
+    auto &chosen = _controls.chosenButtons;
+    for (size_t i = 0; i < chosen.size(); ++i) {
+        link(chosen, i, Direction::Left, (i + 9) % 10);
+        link(chosen, i, Direction::Right, (i + 1) % 10);
+        link(chosen, i, Direction::Up, (i + 8) % 10);
+        link(chosen, i, Direction::Down, (i + 2) % 10);
+    }
+    auto &available = _controls.availableButtons;
+    if (_game.isTSL()) {
+        static constexpr size_t kCount = 24;
+        for (size_t i = 0; i < kCount; ++i) {
+            link(available, i, Direction::Up, (i + 18) % kCount);
+            link(available, i, Direction::Down, (i + 6) % kCount);
+            link(available, i, Direction::Left, 6 * (i / 6) + (i + 5) % 6);
+            link(available, i, Direction::Right, 6 * (i / 6) + (i + 1) % 6);
+        }
+        link(available, 17, Direction::Down, 5);
+        link(available, 5, Direction::Up, 17);
+        link(available, 22, Direction::Right, 18);
+        link(available, 18, Direction::Left, 22);
+    } else {
+        static constexpr size_t kCount = 18;
+        for (size_t i = 0; i < kCount; ++i) {
+            link(available, i, Direction::Left, (i + 12) % kCount);
+            link(available, i, Direction::Right, (i + 6) % kCount);
+            link(available, i, Direction::Up, 6 * (i / 6) + (i + 5) % 6);
+            link(available, i, Direction::Down, 6 * (i / 6) + (i + 1) % 6);
+        }
+    }
+}
+
+void PazaakSetupGUI::placeKeyboard() {
+    if (_controls.availableButtons[0]) {
+        _gui->setActiveControl(*_controls.availableButtons[0]);
+    }
 }
 
 std::optional<size_t> PazaakSetupGUI::chosenSlotUnderPointer() const {
@@ -678,6 +761,7 @@ void PazaakSetupGUI::refresh() {
             text,
             remaining > 0,
             _game.isTSL());
+        setCardDimmed(*_controls.availableButtons[i], remaining == 0);
         _controls.availableButtons[i]->setDraggable(remaining > 0);
         _controls.availableButtons[i]->setSelected(
             _selectedAvailable && *_selectedAvailable == i);
@@ -704,13 +788,9 @@ void PazaakSetupGUI::refresh() {
     }
     const bool complete = session->canConfirmSetup();
     _controls.accept->setDisabled(!complete);
-    // TSL's Accept is pazaak gold once the side deck is full, dark tan until
-    // then.
-    if (_game.isTSL()) {
-        const glm::vec3 &color = complete ? kTSLPazaakGold : kTSLColorDisabledText;
-        _controls.accept->setTextColor(color);
-        _controls.accept->setBorderColor(color);
-    }
+    // Accept is blue in KotOR, pazaak gold in TSL, once the side deck is
+    // full, and dim until then.
+    setActionColor(*_controls.accept, actionColor(complete, _game.isTSL()), _game.isTSL());
     if (_controls.cancel) {
         _controls.cancel->setDisabled(
             !_selectedAvailable ||
@@ -885,6 +965,9 @@ void PazaakBoardGUI::onGUILoaded() {
             }
         };
         const auto projection = session->boardProjection();
+        if (projection.canEndTurn) {
+            startFlash(_endTurnFlash, kFlashCyan);
+        }
         if (projection.canEndTurn && projection.playerTotal >= kTutorialEndTurnMinimum) {
             _game.askPazaakTutorial(kTutorialEndTurnHelp, kEndTurnStrRef, endTurn);
         } else {
@@ -902,6 +985,9 @@ void PazaakBoardGUI::onGUILoaded() {
             }
         };
         const auto projection = session->boardProjection();
+        if (projection.canStand) {
+            startFlash(_standFlash, kFlashCyan);
+        }
         if (projection.canStand && projection.playerTotal <= kTutorialStandMaximum) {
             _game.askPazaakTutorial(kTutorialStandHelp, kStandStrRef, stand);
         } else {
@@ -982,21 +1068,34 @@ void PazaakBoardGUI::refresh() {
     _controls.playerTotal->setTextMessage(std::to_string(projection.playerTotal));
     _controls.opponentTotal->setTextMessage(std::to_string(projection.opponentTotal));
 
-    _controls.playerTurn->setBorderFill("");
-    _controls.opponentTurn->setBorderFill("");
-    _controls.playerTurn->setTextMessage("");
-    _controls.opponentTurn->setTextMessage("");
-    _controls.playerTurn->setVisible(false);
-    _controls.opponentTurn->setVisible(false);
-
-    // The turn light marks the active participant while a set is in progress.
-    // Set and match results are shown in a box (playPendingAudio).
+    // The turn light marks the active participant, and stays on the side
+    // that was last until a turn starts. KotOR hides the other light, TSL
+    // shows it off. Set and match results are shown in a box
+    // (playPendingAudio).
     if (projection.playerActive) {
-        _controls.playerTurn->setVisible(true);
-        _controls.playerTurn->setBorderFill(turnLightTexture(tsl));
+        _playerLit = true;
     } else if (projection.opponentActive) {
-        _controls.opponentTurn->setVisible(true);
-        _controls.opponentTurn->setBorderFill(turnLightTexture(tsl));
+        _playerLit = false;
+    }
+    const std::pair<Label *, bool> lights[] {
+        {_controls.playerTurn.get(), _playerLit == true},
+        {_controls.opponentTurn.get(), _playerLit == false},
+    };
+    for (const auto &[light, lit] : lights) {
+        light->setTextMessage("");
+        light->setVisible(lit || tsl);
+        light->setBorderFill(lit ? turnLightTexture(tsl) : (tsl ? "pz_playerliteoff" : ""));
+    }
+
+    // KotOR gives End Turn the keyboard as each set starts.
+    if (session->match()) {
+        const bool setUnderWay = projection.state == PazaakBoardState::PlayerTurn ||
+                                 projection.state == PazaakBoardState::AwaitingOpponentPolicy;
+        const bool setStarting = !_shownState || *_shownState == PazaakBoardState::SetComplete;
+        if (!tsl && setUnderWay && setStarting) {
+            _gui->setActiveControl(*_controls.endTurn);
+        }
+        _shownState = projection.state;
     }
 
     for (size_t i = 0; i < kBoardSize; ++i) {
@@ -1004,11 +1103,13 @@ void PazaakBoardGUI::refresh() {
             *_controls.playerBoardButtons[i],
             *_controls.playerBoardLabels[i],
             projection.playerBoard[i],
+            projection.playerStood,
             tsl);
         setBoardSlot(
             *_controls.opponentBoardButtons[i],
             *_controls.opponentBoardLabels[i],
             projection.opponentBoard[i],
+            projection.opponentStood,
             tsl);
     }
     // Every switch control is hidden and cleared first, then only the controls
@@ -1048,6 +1149,8 @@ void PazaakBoardGUI::refresh() {
                 playerText,
                 player.playable,
                 tsl);
+            // The hand dims but while the player may play from it.
+            setCardDimmed(*_controls.playerHandButtons[i], !player.playable);
         } else {
             clearCard(
                 *_controls.playerHandButtons[i],
@@ -1123,7 +1226,55 @@ void PazaakBoardGUI::refresh() {
 
     _controls.endTurn->setDisabled(!projection.canEndTurn);
     _controls.stand->setDisabled(!projection.canStand);
+    colorActionButton(*_controls.endTurn, _endTurnFlash);
+    colorActionButton(*_controls.stand, _standFlash);
     playPendingAudio();
+}
+
+void PazaakBoardGUI::update(float dt) {
+    GameGUI::update(dt);
+    const std::pair<Button *, Flash *> flashes[] {
+        {_controls.endTurn.get(), &_endTurnFlash},
+        {_controls.stand.get(), &_standFlash},
+    };
+    for (const auto &[button, flash] : flashes) {
+        if (button && flash->remaining >= 0.0f) {
+            flash->remaining -= dt;
+            colorActionButton(*button, *flash);
+        }
+    }
+}
+
+void PazaakBoardGUI::startFlash(Flash &flash, const glm::vec3 &color) {
+    flash.remaining = kFlashDuration;
+    flash.color = color;
+}
+
+// While it flashes, the button's colour swings between the dim colour and
+// the flash's; after, it is the enabled or dim colour.
+void PazaakBoardGUI::colorActionButton(Button &button, const Flash &flash) {
+    const bool tsl = _game.isTSL();
+    if (flash.remaining < 0.0f) {
+        setActionColor(button, actionColor(!button.isDisabled(), tsl), tsl);
+        return;
+    }
+    const float blend = (std::sin(flash.remaining * kFlashRate) + 1.0f) * 0.5f;
+    setActionColor(button, actionColor(false, tsl) * (1.0f - blend) + flash.color * blend, tsl);
+}
+
+// KotOR flashes Stand red when the opponent stands, TSL only clicks. Both
+// flash End Turn red when the opponent ends its turn.
+void PazaakBoardGUI::showOpponentEvent(PazaakOpponentEvent event) {
+    auto &sounds = _services.game.guiSounds;
+    if (event == PazaakOpponentEvent::Stand) {
+        if (!_game.isTSL()) {
+            startFlash(_standFlash, kFlashRed);
+        }
+        sounds.play(sounds.getOnClick());
+    } else if (event == PazaakOpponentEvent::EndTurn) {
+        startFlash(_endTurnFlash, kFlashRed);
+        sounds.play(sounds.getOnClick());
+    }
 }
 
 void PazaakBoardGUI::playPendingAudio() {
@@ -1137,6 +1288,14 @@ void PazaakBoardGUI::playPendingAudio() {
     for (const PazaakPresentationEvent &event : events) {
         if (const char *resRef = pazaakAudioResRef(event.type)) {
             playAudio(resRef);
+        }
+        if (event.bust) {
+            playAudio("mgs_warnbust");
+        }
+        // KotOR flashes Stand as the player's draw makes the player stand.
+        if (event.stood && event.participant == Participant::One && !_game.isTSL()) {
+            startFlash(_standFlash, kFlashCyan);
+            colorActionButton(*_controls.stand, _standFlash);
         }
         if (auto strRef = pazaakResultStrRef(event.type)) {
             _game.showPazaakResult(*strRef);

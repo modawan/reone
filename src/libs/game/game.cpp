@@ -1544,10 +1544,12 @@ void Game::updateFrame(float frameTime) {
             while (_pazaakSession && _pazaakSession->opponentStepDue() && !topShownPopup() &&
                    _pazaakOpponentEventElapsed >= kPazaakOpponentEventDelay) {
                 _pazaakOpponentEventElapsed -= kPazaakOpponentEventDelay;
-                if (_pazaakSession->advanceOpponentEvent() == PazaakOpponentEvent::None) {
+                const PazaakOpponentEvent event = _pazaakSession->advanceOpponentEvent();
+                if (event == PazaakOpponentEvent::None) {
                     break;
                 }
                 if (_pazaakBoard) {
+                    _pazaakBoard->showOpponentEvent(event);
                     _pazaakBoard->refresh();
                 }
                 completePazaakIfReady();
@@ -9907,6 +9909,7 @@ void Game::showPazaakSetup() {
     }
     if (_pazaakSetup) {
         _pazaakSetup->refresh();
+        _pazaakSetup->placeKeyboard();
     }
     changeScreen(Screen::PazaakSetup);
     introducePazaakSideDeck();
