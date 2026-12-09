@@ -410,6 +410,16 @@ void HUD::onGUILoaded() {
     _controls.LBL_ITEMRCVD->setVisible(false);
     _controls.LBL_ITEMLOST->setVisible(false);
     _controls.LBL_LIGHTSHIFT->setVisible(false);
+    // Every status mark and the level-up marks pulse their fill whenever they
+    // show.
+    for (size_t i = 0; i < _statusFlashes.size(); ++i) {
+        if (auto mark = statusFlashLabel(static_cast<StatusSummaryCategory>(i))) {
+            mark->get().setBorderPulsing(false, true);
+        }
+    }
+    for (const auto &mark : {_controls.LBL_LEVELUP1, _controls.LBL_LEVELUP2, _controls.LBL_LEVELUP3}) {
+        mark->setBorderPulsing(false, true);
+    }
     _controls.LBL_MAP->setVisible(false);
     _controls.LBL_NAME->setVisible(false);
     _controls.LBL_NAMEBG->setVisible(false);
@@ -418,12 +428,13 @@ void HUD::onGUILoaded() {
     _controls.LBL_ARROW->setVisible(false);
     _controls.BTN_TARGET0->setVisible(false);
 
-    // KotOR shows its three mouldings; TSL only the second.
+    // Every moulding the layout holds shows: KotOR's three, TSL's first and
+    // third, the third the box behind its action bars.
     if (_game.isTSL()) {
-        _controls.LBL_MOULDING1->setVisible(false);
-        _controls.LBL_MOULDING3->setVisible(false);
         // The weapon swap queues through the leader's combat round.
         _controls.BTN_SWAPWEAPONS->setOnClick([this]() {
+            // Its picture flips with every click, whichever weapons are in hand.
+            _controls.BTN_SWAPWEAPONS->toggle();
             if (auto leader = _game.party().getLeader()) {
                 leader->requestSwitchWeapons(false);
             }
@@ -853,8 +864,9 @@ void HUD::resetStatusSummaryPresentation() {
 }
 
 void HUD::onClick(const std::string &control) {
-    // The pause, solo and stealth toggles click like checkboxes.
-    if (control == "TB_PAUSE" || control == "TB_SOLO" || control == "TB_STEALTH") {
+    // The pause, solo and stealth toggles and TSL's weapon swap click like
+    // checkboxes.
+    if (control == "TB_PAUSE" || control == "TB_SOLO" || control == "TB_STEALTH" || control == "BTN_SWAPWEAPONS") {
         _audioSource = _services.game.guiSounds.play(_services.game.guiSounds.getCheckboxCheck());
         return;
     }
@@ -1211,8 +1223,9 @@ std::optional<TransitionPortal> HUD::currentTransitionCandidate() const {
 }
 
 void HUD::render() {
-    _gui->render();
+    // The minimap lies under its frame.
     renderMinimap();
+    _gui->render();
 
     _barkBubble->render();
     if (_areaTransition && _areaTransition->isVisible()) {

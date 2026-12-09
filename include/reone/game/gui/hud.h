@@ -78,7 +78,10 @@ public:
      */
     void updateMinigamePause(float dt) { updatePausePanel(dt); }
     void renderMinigamePause();
-    /** Click the pause, solo and stealth toggles like checkboxes; an action slot sounds its own outcome. */
+    /**
+     * Click the pause, solo and stealth toggles and TSL's weapon swap like
+     * checkboxes; an action slot sounds its own outcome.
+     */
     void onClick(const std::string &control) override;
 
     BarkBubble &barkBubble() const { return *_barkBubble; }
