@@ -58,17 +58,18 @@ static constexpr float kFogBlotCells = 4.0f;
 /** The orange the map marks a companion in. */
 static const glm::vec3 kCompanionColor {0.98f, 0.45f, 0.0f};
 
+/** The leader's arrow on the map screen. */
+static constexpr char kMapArrowResRef[] = "mm_barrow";
+
 /** The image the map screen shows for an area without a map. */
 static constexpr char kStandInMapResRef[] = "lbl_mapm28aa";
 
 Map::Map(Game &game, ServicesView &services) :
     _game(game),
     _services(services) {
-    if (game.isTSL()) {
-        _arrowResRef = "mm_barrow_p";
-    } else {
-        _arrowResRef = "mm_barrow";
-    }
+    // TSL's minimap has an arrow of its own; its map screen, and both of
+    // KotOR's maps, draw the map screen's.
+    _minimapArrowResRef = game.isTSL() ? "mm_barrow_p" : kMapArrowResRef;
 }
 
 void Map::load(const std::string &area) {
@@ -85,7 +86,10 @@ void Map::loadTextures(const std::string &area) {
     _areaTexture = _services.resource.textures.get(AreaMapState::imageResRef(area), TextureUsage::AreaMap);
 
     if (!_arrowTexture) {
-        _arrowTexture = _services.resource.textures.get(_arrowResRef, TextureUsage::GUI);
+        _arrowTexture = _services.resource.textures.get(kMapArrowResRef, TextureUsage::GUI);
+    }
+    if (!_minimapArrowTexture) {
+        _minimapArrowTexture = _services.resource.textures.get(_minimapArrowResRef, TextureUsage::GUI);
     }
     if (!_noteTexture) {
         _noteTexture = _services.resource.textures.get("whitetarget", TextureUsage::GUI);
@@ -322,9 +326,11 @@ void Map::renderParty(Mode mode, const glm::vec4 &rect, float scale, float pulsi
             ShaderProgramId::mvpIcon);
     }
 
-    // A party with no leader has no arrow.
+    // A party with no leader has no arrow, nor does a game without the
+    // arrow's art.
     auto leader = party.getLeader();
-    if (!leader) {
+    const auto &arrow = mode == Mode::Minimap ? _minimapArrowTexture : _arrowTexture;
+    if (!leader || !arrow) {
         return;
     }
     auto mapPos = state->toMapPosition(glm::vec2(leader->position()));
@@ -349,7 +355,7 @@ void Map::renderParty(Mode mode, const glm::vec4 &rect, float scale, float pulsi
     // On the map screen the arrow pulses; on the minimap it is steady.
     const float alpha = mode == Mode::Default ? pulsingAlpha : 1.0f;
 
-    drawImageQuad(_services.graphics, *_arrowTexture, transform, glm::vec4(1.0f, 1.0f, 1.0f, alpha), ShaderProgramId::mvpIcon);
+    drawImageQuad(_services.graphics, *arrow, transform, glm::vec4(1.0f, 1.0f, 1.0f, alpha), ShaderProgramId::mvpIcon);
 }
 
 // A marker is drawn in the blending its texture's TXI asks for.
