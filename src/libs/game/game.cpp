@@ -11660,8 +11660,10 @@ bool Game::showMessagePopup(
     return true;
 }
 
+// TSL adds a script's message box without its opening sound.
 void Game::showScriptMessageBox(const std::string &text, const std::string &iconResRef) {
-    if (!showMessagePopup(text, boost::to_lower_copy(iconResRef), [this]() { releaseBoxPause(_scriptBoxHoldsPause); })) {
+    auto onConfirm = [this]() { releaseBoxPause(_scriptBoxHoldsPause); };
+    if (!showMessagePopup(text, boost::to_lower_copy(iconResRef), std::move(onConfirm), std::nullopt, false)) {
         return;
     }
     holdBoxPause(_scriptBoxHoldsPause);
