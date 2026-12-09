@@ -127,6 +127,37 @@ TEST(OptionsConfiguration, the_game_completed_record_round_trips_without_losing_
     EXPECT_NE(std::string::npos, configuration.read().find("Difficulty Level=2"));
 }
 
+TEST(OptionsConfiguration, a_keybind_the_saved_keys_do_not_name_keeps_its_default) {
+    TemporaryConfiguration configuration;
+    // Keys saved before a bind existed name the others only.
+    configuration.write("[Keybinds 0]\r\npauseKeyCode=112\r\npauseKeyCodeAlt=0\r\n");
+
+    const KeybindOptions defaults {};
+    const auto loaded = KeybindOptions::load(configuration.path, 0);
+
+    EXPECT_EQ(static_cast<input::KeyCode>(112), loaded.pause.keyCode);
+    EXPECT_EQ(static_cast<input::KeyCode>(0), loaded.pause.keyCodeAlt);
+    EXPECT_EQ(defaults.defaultAction.keyCode, loaded.defaultAction.keyCode);
+    EXPECT_EQ(defaults.defaultAction.keyCodeAlt, loaded.defaultAction.keyCodeAlt);
+    EXPECT_EQ(defaults.cancelCombat.keyCode, loaded.cancelCombat.keyCode);
+}
+
+TEST(OptionsConfiguration, saved_keybinds_load_as_they_were_saved) {
+    TemporaryConfiguration configuration;
+    KeybindOptions keybinds;
+    keybinds.defaultAction = Keybind {static_cast<input::KeyCode>(101), static_cast<input::KeyCode>(102)};
+    keybinds.pause = Keybind {static_cast<input::KeyCode>(0), static_cast<input::KeyCode>(0)};
+    keybinds.save(configuration.path, 1);
+
+    const auto loaded = KeybindOptions::load(configuration.path, 1);
+
+    EXPECT_EQ(static_cast<input::KeyCode>(101), loaded.defaultAction.keyCode);
+    EXPECT_EQ(static_cast<input::KeyCode>(102), loaded.defaultAction.keyCodeAlt);
+    // A bind saved as no key stays unbound.
+    EXPECT_EQ(static_cast<input::KeyCode>(0), loaded.pause.keyCode);
+    EXPECT_EQ(static_cast<input::KeyCode>(0), loaded.pause.keyCodeAlt);
+}
+
 TEST(EnvironmentalEffectsOption, the_choice_is_kept_and_reaches_the_mixer) {
     TestEngine &engine = testEngine();
     StubConsole console;
