@@ -17,6 +17,8 @@
 
 #include "frame.h"
 
+#include <wx/tglbtn.h>
+
 #include "reone/graphics/types.h"
 #include "reone/system/lognames.h"
 #include "reone/system/logspec.h"
@@ -356,11 +358,25 @@ LauncherFrame::LauncherFrame() :
     // The channels scroll, so the box keeps to the height of the columns
     // beside it however many channels there are.
     auto logChannelsWindow = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
-    // Two columns, a channel's name and its dropdown, with gaps as wide as the
-    // borders around the window's other controls.
-    auto logChannelsSizer = new wxFlexGridSizer(2, wxSize(3, 3));
-    logChannelsSizer->AddGrowableCol(1);
-    for (auto channel : logChannels()) {
+    // Three columns, a parent's toggle that shows or hides the rows under it,
+    // a channel's name and its dropdown, with gaps as wide as the borders
+    // around the window's other controls.
+    auto logChannelsSizer = new wxFlexGridSizer(3, wxSize(3, 3));
+    logChannelsSizer->AddGrowableCol(2);
+    auto channels = logChannels();
+    std::set<LogChannel> logChannelParents;
+    for (auto channel : channels) {
+        if (auto parent = logChannelParent(channel)) {
+            logChannelParents.insert(*parent);
+        }
+    }
+    struct LogChannelChildren {
+        wxToggleButton *toggle {nullptr};
+        std::vector<wxSizerItem *> cells;
+        bool open {false};
+    };
+    std::map<LogChannel, LogChannelChildren> logChannelChildren;
+    for (auto channel : channels) {
         // The first choice writes nothing for the channel, so it follows the
         // Level above, or its parent for a child.
         auto parent = logChannelParent(channel);
@@ -393,8 +409,27 @@ LauncherFrame::LauncherFrame() :
         if (parent) {
             nameFlags.DoubleBorder(wxLEFT);
         }
-        logChannelsSizer->Add(nameText, nameFlags);
-        logChannelsSizer->Add(choice, wxSizerFlags(1).Expand());
+        wxSizerItem *toggleCell = nullptr;
+        if (logChannelParents.count(channel)) {
+            auto toggle = new wxToggleButton(logChannelsWindow, wxID_ANY, "+");
+            toggle->SetToolTip(wxString("Show the channels under ") + name);
+            toggle->MoveBeforeInTabOrder(choice);
+            auto toggleSide = choice->GetBestSize().y;
+            toggle->SetMinSize(wxSize(toggleSide, toggleSide));
+            toggleCell = logChannelsSizer->Add(toggle, wxSizerFlags(0).CenterVertical());
+            logChannelChildren[channel].toggle = toggle;
+        } else {
+            toggleCell = logChannelsSizer->Add(0, 0);
+        }
+        auto nameCell = logChannelsSizer->Add(nameText, nameFlags);
+        auto choiceCell = logChannelsSizer->Add(choice, wxSizerFlags(1).Expand());
+        if (parent) {
+            auto &children = logChannelChildren[*parent];
+            children.cells.insert(children.cells.end(), {toggleCell, nameCell, choiceCell});
+            if (own != logSpec.channelSeverities.end()) {
+                children.open = true;
+            }
+        }
         _choiceLogChannels.emplace_back(channel, choice);
     }
     // An overlay scrollbar, as GTK and macOS draw them, sits over the rows, so
@@ -411,6 +446,27 @@ LauncherFrame::LauncherFrame() :
     // usable when the other columns are short.
     logChannelsWindow->SetMinSize(
         wxSize(logChannelsWindowSizer->GetMinSize().x + scrollbarWidth, 4 * logChannelRowHeight));
+
+    // Children start hidden, so the list needs no scrollbar until its parents
+    // outgrow the box. A parent with a child given its own level starts open,
+    // so that level shows. The min width above counts every row, so opening a
+    // parent never needs more.
+    auto showLogChannelChildren = [](wxToggleButton *toggle, const std::vector<wxSizerItem *> &cells) {
+        for (auto cell : cells) {
+            cell->Show(toggle->GetValue());
+        }
+        toggle->SetLabel(toggle->GetValue() ? "-" : "+");
+    };
+    for (auto &[parent, children] : logChannelChildren) {
+        children.toggle->SetValue(children.open);
+        showLogChannelChildren(children.toggle, children.cells);
+        children.toggle->Bind(
+            wxEVT_TOGGLEBUTTON,
+            [showLogChannelChildren, logChannelsWindow, toggle = children.toggle, cells = std::move(children.cells)](wxCommandEvent &) {
+                showLogChannelChildren(toggle, cells);
+                logChannelsWindow->FitInside();
+            });
+    }
 
     auto labelLogBacktraces = new wxStaticText(this, wxID_ANY, "Backtraces from", wxDefaultPosition, wxDefaultSize);
     _choiceLogBacktraces = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, logSeverityChoices);
