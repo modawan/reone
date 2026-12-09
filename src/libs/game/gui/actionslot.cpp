@@ -57,6 +57,8 @@ static constexpr float kRejectionDuration = 5.0f;
 static constexpr float kAnnouncementDuration = 4.0f;
 /** The opacity of an icon that cannot be used. */
 static constexpr float kUnavailableIconOpacity = 0.25f;
+/** The seconds a blinking icon takes to fade out, and again to fade back in. */
+static constexpr float kIconBlinkStepSeconds = 0.1f;
 
 void ActionMenuFeedback::reject(PowerUnavailableReason reason, ServicesView &services) {
     switch (reason) {
@@ -154,7 +156,50 @@ bool isSameEntry(const ContextAction &left, const ContextAction &right) {
     return EntryIdentity(left) == EntryIdentity(right);
 }
 
+static std::shared_ptr<graphics::Texture> contextActionIcon(const ContextAction &action, ServicesView &services);
+
 void renderContextActionIcon(const ContextAction &action, glm::mat4 transform, bool enabled, ServicesView &services) {
+    renderContextActionIconWithOpacity(action, transform, enabled ? 1.0f : kUnavailableIconOpacity, services);
+}
+
+void ActionIconBlink::start(const ContextAction &entry, ServicesView &services) {
+    _remaining = 2.0f * kIconBlinkStepSeconds;
+    _icon = contextActionIcon(entry, services);
+}
+
+void ActionIconBlink::update(float dt) {
+    _remaining = std::max(0.0f, _remaining - dt);
+    if (_remaining <= 0.0f) {
+        _icon.reset();
+    }
+}
+
+void ActionIconBlink::follow(const ActionSlot &slot, ServicesView &services) {
+    if (_remaining <= 0.0f) {
+        return;
+    }
+    std::shared_ptr<graphics::Texture> shown;
+    if (slot.indexSelected < slot.actions.size()) {
+        shown = contextActionIcon(slot.actions[slot.indexSelected], services);
+    }
+    if (shown != _icon) {
+        _remaining = 0.0f;
+        _icon.reset();
+    }
+}
+
+std::optional<float> ActionIconBlink::opacity() const {
+    if (_remaining <= 0.0f) {
+        return std::nullopt;
+    }
+    if (_remaining > kIconBlinkStepSeconds) {
+        return (_remaining - kIconBlinkStepSeconds) / kIconBlinkStepSeconds;
+    }
+    return 1.0f - _remaining / kIconBlinkStepSeconds;
+}
+
+/** The icon an action menu shows for \p action; none when it has none. */
+static std::shared_ptr<graphics::Texture> contextActionIcon(const ContextAction &action, ServicesView &services) {
     std::shared_ptr<graphics::Texture> texture;
 
     if (action.implant) {
@@ -204,13 +249,18 @@ void renderContextActionIcon(const ContextAction &action, glm::mat4 transform, b
     default:
         break;
     }
+    return texture;
+}
+
+void renderContextActionIconWithOpacity(const ContextAction &action, glm::mat4 transform, float opacity, ServicesView &services) {
+    auto texture = contextActionIcon(action, services);
     if (!texture)
         return;
 
     // An icon whose TXI blends it additively is added onto what lies behind
     // it, as a control's fill is, so its dark ground does not show.
     graphics::drawImageQuad(services.graphics, *texture, transform,
-                            glm::vec4(1.0f, 1.0f, 1.0f, enabled ? 1.0f : kUnavailableIconOpacity),
+                            glm::vec4(1.0f, 1.0f, 1.0f, opacity),
                             graphics::ShaderProgramId::mvpIcon);
 }
 

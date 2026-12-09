@@ -311,6 +311,27 @@ TEST_F(HUDInputTest, a_target_entry_clicked_with_shift_held_first_clears_the_que
     EXPECT_FALSE(_leader->hasOrdinaryActionsPending());
 }
 
+TEST_F(HUDInputTest, a_taken_icon_blinks_out_and_back_in_over_two_tenths_of_a_second) {
+    ActionIconBlink blink;
+    EXPECT_FALSE(blink.opacity());
+
+    blink.start(ContextAction(ActionType::AttackObject), _game->services());
+    EXPECT_NEAR(1.0f, *blink.opacity(), 1e-4f);
+    blink.update(0.05f);
+    EXPECT_NEAR(0.5f, *blink.opacity(), 1e-4f);
+    blink.update(0.05f);
+    EXPECT_NEAR(0.0f, *blink.opacity(), 1e-4f);
+    blink.update(0.05f);
+    EXPECT_NEAR(0.5f, *blink.opacity(), 1e-4f);
+    blink.update(0.06f);
+    EXPECT_FALSE(blink.opacity());
+
+    // One long frame ends it however long it is.
+    blink.start(ContextAction(ActionType::AttackObject), _game->services());
+    blink.update(2.0f);
+    EXPECT_FALSE(blink.opacity());
+}
+
 TEST_F(HUDInputTest, a_click_in_the_world_does_nothing_while_a_conversation_is_under_way) {
     _game->setDialogUnderWay(true);
     EXPECT_CALL(_sceneGraph, pickModelAt(_, _, _)).Times(0);

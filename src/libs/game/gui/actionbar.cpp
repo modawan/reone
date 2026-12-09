@@ -298,6 +298,7 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
         _feedback.reject(ctxAction.availability.reason, _services);
         return;
     }
+    _slots[slotIndex].blink.start(ctxAction, _services);
     // Every entry runs inside the bar's wrapper. Out of combat mode it first
     // drops the leader's pending round entries; when the entry is done and
     // combat mode is still off, it clears the leader's actions, before the
@@ -649,6 +650,8 @@ void ActionBar::update(float dt) {
         guiSlot.up->setHilightFill(showArrows ? guiSlot.upHilightFill : nullptr);
         guiSlot.down->setBorderFill(showArrows ? guiSlot.downBorderFill : nullptr);
         guiSlot.down->setHilightFill(showArrows ? guiSlot.downHilightFill : nullptr);
+        guiSlot.blink.update(dt);
+        guiSlot.blink.follow(slot, _services);
     }
 
     // The description is set only when its text changes, as setting it wraps
@@ -695,9 +698,14 @@ void ActionBar::render() {
         glm::mat4 transform(1.0f);
         transform = glm::translate(transform, glm::vec3(icon.left, icon.top, 0.0f));
         transform = glm::scale(transform, glm::vec3(icon.width, icon.height, 1.0f));
-        // Every slot is greyed while the leader is down.
+        // Every slot is greyed while the leader is down; a blinking icon
+        // takes the blink's opacity instead.
         const ContextAction &action = actions[slot.slot.indexSelected];
-        renderContextActionIcon(action, transform, action.availability.available() && !_leaderDown, _services);
+        if (const auto opacity = slot.blink.opacity()) {
+            renderContextActionIconWithOpacity(action, transform, *opacity, _services);
+        } else {
+            renderContextActionIcon(action, transform, action.availability.available() && !_leaderDown, _services);
+        }
     }
 }
 
