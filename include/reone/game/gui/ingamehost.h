@@ -24,6 +24,12 @@
 #include "reone/gui/control/progressbar.h"
 #include <array>
 
+namespace reone::graphics {
+
+class IContext;
+
+}
+
 namespace reone::game {
 
 struct InGameMenuFooter {
@@ -36,6 +42,9 @@ struct InGameMenuFooter {
     std::array<Member, 3> members;
     bool subjectPresent {false};
     bool subjectDebilitated {false};
+    /** The beneficial and harmful effects the main portrait stacks; none while it shows a mark. */
+    int beneficialEffects {0};
+    int harmfulEffects {0};
     std::string name;
     std::array<std::string, 2> classes;
     std::array<std::string, 2> levels;
@@ -61,6 +70,11 @@ public:
     bool handle(const input::Event &event) override;
     void update(float dt) override;
     void render() override;
+    /**
+     * Draws TSL's effect stacks over the main portrait, above the bar, unless
+     * the page covers the bar.
+     */
+    void renderEffectStacks(graphics::IContext &context);
     /** Leaving the menu also leaves its active tab. */
     void clearSelection() override;
 
@@ -140,6 +154,9 @@ private:
     std::function<InGameMenuFooter()> _footer;
     /** Hands control to the party member a footer portrait shows. */
     std::function<void(int)> _changeCharacter;
+    /** The main portrait's effect stacks as the footer last showed them. */
+    int _beneficialEffects {0};
+    int _harmfulEffects {0};
 
     void preload(gui::IGUI &gui) override;
     void onGUILoaded() override;

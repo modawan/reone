@@ -35,6 +35,7 @@
 #include "reone/game/effect/visual.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/map.h"
+#include "reone/game/gui/portraitmarks.h"
 #include "reone/game/gui/sounds.h"
 #include "reone/game/object/area.h"
 #include "reone/game/object/camera.h"
@@ -75,124 +76,6 @@ namespace game {
 static float interfaceScalar(bool tsl, int screenWidth) {
     return tsl && screenWidth > 1022 ? 1.0f + ((screenWidth - 1022) / 1024) * 0.5f : 1.0f;
 }
-
-/**
- * The state a party portrait shows, in order of precedence: fallen, able to
- * level up, held helpless. A fallen member shows no mark; a pending level-up
- * shows ahead of being held helpless.
- */
-enum class PortraitState {
-    Normal,
-    Down,
-    LevelUp,
-    Debilitated
-};
-
-static PortraitState portraitState(const Creature &member) {
-    if (member.isDead() || member.isTemporarilyDead()) {
-        return PortraitState::Down;
-    }
-    if (member.isLevelUpPending()) {
-        return PortraitState::LevelUp;
-    }
-    if (member.isDebilitated()) {
-        return PortraitState::Debilitated;
-    }
-    return PortraitState::Normal;
-}
-
-// Effect stacks
-//
-// Each portrait shows one icon for every beneficial effect on its member and
-// one for every harmful effect, stacked over the portrait. A member who is
-// fallen, able to level up or held helpless shows no stacks. The icons are
-// laid out to the pixel by the rules below.
-
-/** The leader's portrait stacks at most nine icons of a kind; another member's at most five. */
-static constexpr int kLeaderEffectStackMax = 9;
-static constexpr int kMemberEffectStackMax = 5;
-/** A stack of up to four icons is centred on the portrait's effect icon. */
-static constexpr int kCentredEffectStackMax = 4;
-/** A longer harmful stack starts this far above the bottom of the portrait. */
-static constexpr int kLeaderEffectStackBottomMargin = 16;
-static constexpr int kMemberEffectStackBottomMargin = 8;
-
-/** The distance between the icons of a stack, before scaling. */
-static int effectStackSpacing(int count, bool leader) {
-    if (!leader) {
-        return 5;
-    }
-    switch (count) {
-    case 6:
-        return 8;
-    case 7:
-        return 7;
-    case 8:
-        return 6;
-    case 9:
-        return 5;
-    default:
-        return 10;
-    }
-}
-
-/** In a stack of seven or eight icons, the gaps after the first and the third icon are a pixel narrower. */
-static bool isEffectStackGapNarrowed(int count, int index) {
-    return (count == 7 || count == 8) && (index == 0 || index == 2);
-}
-
-/**
- * Draw \p label once for each icon of a stack of \p effects, clipped to the
- * portrait. Beneficial icons are drawn from the top down, harmful ones from the
- * bottom up.
- */
-static void renderEffectStack(
-    Label &label,
-    const Control::Extent &portrait,
-    int effects,
-    bool leader,
-    bool beneficial,
-    float scalar,
-    const glm::ivec2 &screenSize,
-    const glm::ivec2 &controlOffset,
-    scene::IRenderPass &pass,
-    graphics::IContext &context) {
-
-    const int count = std::min(effects, leader ? kLeaderEffectStackMax : kMemberEffectStackMax);
-    if (count == 0) {
-        return;
-    }
-    const int spacing = static_cast<int>(effectStackSpacing(count, leader) * scalar);
-    const int direction = beneficial ? 1 : -1;
-    int top;
-    if (count <= kCentredEffectStackMax) {
-        top = label.extent().top - direction * (count - 1) * (spacing / 2);
-    } else if (beneficial) {
-        top = portrait.top + 1;
-    } else {
-        const int bottomMargin = leader ? kLeaderEffectStackBottomMargin : kMemberEffectStackBottomMargin;
-        top = portrait.top + portrait.height - bottomMargin - 1;
-    }
-
-    const glm::ivec4 clip {controlOffset.x + portrait.left, controlOffset.y + portrait.top, portrait.width, portrait.height};
-
-    bool wasVisible = label.isVisible();
-    label.setVisible(true);
-    graphics::withScissorRect(context, screenSize, clip, [&]() {
-        for (int index = 0; index < count; ++index) {
-            glm::ivec2 offset = controlOffset;
-            offset.y += top - label.extent().top;
-            label.render(screenSize, offset, pass);
-            top += direction * spacing;
-            if (isEffectStackGapNarrowed(count, index)) {
-                top -= direction;
-            }
-        }
-    });
-    label.setVisible(wasVisible);
-}
-
-// END Effect stacks
 
 // Pause indicator
 

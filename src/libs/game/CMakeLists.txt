@@ -304,6 +304,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/gui/map.h
     ${GAME_INCLUDE_DIR}/gui/partyselect.h
     ${GAME_INCLUDE_DIR}/gui/pazaak.h
+    ${GAME_INCLUDE_DIR}/gui/portraitmarks.h
     ${GAME_INCLUDE_DIR}/gui/saveload.h
     ${GAME_INCLUDE_DIR}/gui/selectoverlay.h
     ${GAME_INCLUDE_DIR}/gui/skillinfobox.h
@@ -477,6 +478,7 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/gui/map.cpp
     ${GAME_SOURCE_DIR}/gui/partyselect.cpp
     ${GAME_SOURCE_DIR}/gui/pazaak.cpp
+    ${GAME_SOURCE_DIR}/gui/portraitmarks.cpp
     ${GAME_SOURCE_DIR}/gui/saveload.cpp
     ${GAME_SOURCE_DIR}/gui/selectoverlay.cpp
     ${GAME_SOURCE_DIR}/gui/skillinfobox.cpp

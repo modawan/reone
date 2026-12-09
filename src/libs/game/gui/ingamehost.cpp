@@ -20,7 +20,9 @@
 #include <algorithm>
 #include <array>
 
+#include "reone/game/gui/portraitmarks.h"
 #include "reone/game/types.h"
+#include "reone/graphics/context.h"
 #include "reone/resource/provider/textures.h"
 
 using namespace reone::audio;
@@ -79,6 +81,8 @@ void InGameMenuHost::onGUILoaded() {
         tintK2TopNavigationIcon(_controls.LBLH_JOU, _baseColor);
         tintK2TopNavigationIcon(_controls.LBLH_MAP, _baseColor);
         tintK2TopNavigationIcon(_controls.LBLH_OPT, _baseColor);
+        // The main portrait's level-up mark pulses its fill.
+        _controls.LBL_LEVELUP1->setBorderPulsing(false, true);
         _controls.LBL_SECTITLE->setBorderFill(std::string());
         updateK2SectionTitle();
         refreshK2Footer(currentFooter());
@@ -164,6 +168,26 @@ void InGameMenuHost::render() {
         }
     }
     PresentationGUI::render();
+}
+
+// The stacks are drawn as the HUD draws the leader's, in the main portrait.
+void InGameMenuHost::renderEffectStacks(IContext &context) {
+    if (!isTSL() || !_gui) {
+        return;
+    }
+    if (auto tabGui = getActiveTabGUI(); tabGui && tabGui->coversInGameMenu()) {
+        return;
+    }
+    const auto &portrait = _controls.LBL_CHAR1->extent();
+    const glm::ivec2 screenSize {_graphicsOptions.width, _graphicsOptions.height};
+    const glm::ivec2 &controlOffset = _gui->controlOffset();
+    const float scalar = _gui->scale();
+    _gui->withRenderPass([&](scene::IRenderPass &pass) {
+        renderEffectStack(*_controls.LBL_CMBTEFCTINC1, portrait, _beneficialEffects, true, true, scalar, screenSize,
+                          controlOffset, pass, context);
+        renderEffectStack(*_controls.LBL_CMBTEFCTRED1, portrait, _harmfulEffects, true, false, scalar, screenSize,
+                          controlOffset, pass, context);
+    });
 }
 
 void InGameMenuHost::clearSelection() {
@@ -291,6 +315,8 @@ void InGameMenuHost::refreshK2Footer(const InGameMenuFooter &footer) {
         levelUpLabels[i]->setVisible(member.levelUp);
     }
 
+    _beneficialEffects = footer.beneficialEffects;
+    _harmfulEffects = footer.harmfulEffects;
     if (!footer.subjectPresent) {
         hide(_controls.LBL_CHARNAME);
         hide(_controls.LBL_TOP_CLASS1);
