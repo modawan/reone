@@ -679,13 +679,17 @@ void Control::renderText(const std::vector<std::string> &lines,
     const float lineTop = vertical == kTextAlignMiddle ? -0.5f * fontHeight : (vertical == kTextAlignBottom ? -fontHeight : 0.0f);
     const float areaBottom = static_cast<float>(area.top + area.height + offset.y);
     linePosition.y += static_cast<float>(first) * lineAdvance;
+    // The lines shown are drawn together, in as few draws as their glyphs
+    // allow.
+    _text.font->beginLines(color);
     for (int i = first; i < lineCount; ++i) {
         if (i > first && linePosition.y + lineTop > areaBottom) {
             break;
         }
-        _text.font->render(lines[i], linePosition, color, gravity, _scale);
+        _text.font->queueLine(lines[i], linePosition, gravity, _scale);
         linePosition.y += lineAdvance;
     }
+    _text.font->finishLines();
 }
 
 int Control::textBlockHeight(int lineCount) const {
