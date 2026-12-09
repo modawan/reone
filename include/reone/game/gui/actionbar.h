@@ -18,6 +18,7 @@
 #pragma once
 
 #include "reone/gui/control.h"
+#include "reone/input/event.h"
 #include "reone/script/types.h"
 
 #include "actionslot.h"
@@ -61,6 +62,19 @@ public:
                  std::shared_ptr<gui::Button> down);
 
     void update(float dt);
+    /** The slot whose frame, around its icon and arrows, lies under the screen point; none elsewhere. */
+    std::optional<size_t> slotAt(int x, int y) const;
+    /**
+     * The slot the pointer is on through its frame, which hilights the frame
+     * and shows the description as the icon does; none once it leaves.
+     */
+    void setPointedSlot(std::optional<size_t> index) { _pointedSlot = index; }
+    /**
+     * The wheel turned with the pointer on a slot's frame around its icon and
+     * arrows, which the GUI leaves: it scrolls the slot as over its arrows.
+     * Whether the pointer was on one.
+     */
+    bool handleFrameWheel(const input::MouseWheelEvent &event);
     /** \p tag names the action button or a scroll arrow of one of the bar's slots, which sound for themselves. */
     bool ownsActionControl(const std::string &tag) const;
     void render();
@@ -149,9 +163,21 @@ private:
     /** The party member pointed at while the bar waits for one. */
     std::optional<int> _pointedMember;
     std::function<void()> _clearAll;
+    /** The wheel's turns over a slot's frame, gathered into whole steps. */
+    input::WheelSteps _frameWheelSteps;
+    /** The slot whose frame the wheel's turns were gathered over. */
+    std::optional<size_t> _frameWheelSlot;
+    /** The slot the pointer is on through its frame (setPointedSlot). */
+    std::optional<size_t> _pointedSlot;
 
     /** Scroll \p guiSlot to its previous entry for a positive \p y, otherwise to its next. */
     void handleMouseWheel(Slot &guiSlot, int x, int y);
+    /**
+     * The wheel or an arrow on slot \p index: scrolls it as handleMouseWheel
+     * does, then autopauses if the options ask and brings the action menu's
+     * tutorial, whether or not it stepped.
+     */
+    void scrollSlot(size_t index, int y);
     /**
      * Gives the description and its background the description's width and
      * the height its lines want, ending at the description's layout bottom.

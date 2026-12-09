@@ -473,12 +473,11 @@ bool SelectionOverlay::handleMouseWheel(const input::MouseWheelEvent &event) {
         return false;
 
     ActionSlot &slot = _actionSlots[_selectedActionSlot];
-    if (slot.actions.empty())
-        return false;
 
     // Each step of the wheel over a slot scrolls it like its arrows, up to
     // the previous entry; a fraction of a step waits for the next turn over
-    // the same slot.
+    // the same slot. A slot of fewer than two entries, an empty one beside
+    // others included, steps nothing but takes the turn as the others do.
     if (_wheelSlot != _selectedActionSlot) {
         _wheelSteps = input::WheelSteps();
         _wheelSlot = _selectedActionSlot;

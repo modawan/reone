@@ -895,6 +895,13 @@ bool HUD::handle(const input::Event &event) {
     // controls, drawn over them, before both (holdsPointer).
     switch (event.type) {
     case input::EventType::MouseMotion: {
+        // The pointer on an action slot's frame is on that slot, unless a
+        // target menu control, drawn over it, takes it.
+        std::optional<size_t> slot;
+        if (!_game.isMouseLooking() && !_select.controlAt(event.motion.x, event.motion.y)) {
+            slot = _actionBar.slotAt(event.motion.x, event.motion.y);
+        }
+        _actionBar.setPointedSlot(slot);
         if (holdsPointer(event.motion.x, event.motion.y)) {
             _select.clearHover();
             return _gui->handle(event);
@@ -912,7 +919,9 @@ bool HUD::handle(const input::Event &event) {
     }
     case input::EventType::MouseButtonDown:
         if (holdsPointer(event.button.x, event.button.y)) {
-            return _gui->handle(event);
+            // A press on an action slot's frame, around its icon and arrows,
+            // is taken and does nothing.
+            return _gui->handle(event) || _actionBar.slotAt(event.button.x, event.button.y).has_value();
         }
         // A press while the mouse turns the camera moves the leader; the
         // hidden pointer clicks no HUD control.
@@ -932,7 +941,12 @@ bool HUD::handle(const input::Event &event) {
     if (_select.handle(event)) {
         return true;
     }
-    return _gui->handle(event);
+    if (_gui->handle(event)) {
+        return true;
+    }
+    // The GUI leaves the wheel on an action slot's frame around its icon and
+    // arrows to the action bar.
+    return event.type == input::EventType::MouseWheel && _actionBar.handleFrameWheel(event.wheel);
 }
 
 bool HUD::holdsPointer(int x, int y) const {
@@ -947,7 +961,12 @@ bool HUD::holdsPointer(int x, int y) const {
     if (_select.controlAt(x, y)) {
         return false;
     }
-    return _gui && _gui->hasSelectableControlAt(x, y);
+    return (_gui && _gui->hasSelectableControlAt(x, y)) || _actionBar.slotAt(x, y).has_value();
+}
+
+void HUD::clearSelection() {
+    GameGUI::clearSelection();
+    _actionBar.setPointedSlot(std::nullopt);
 }
 
 TargetMenuPart HUD::targetMenuPartAt(int x, int y) const {
