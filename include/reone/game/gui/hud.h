@@ -50,8 +50,11 @@ public:
         _actionBar(game, services),
         _areaTransition(nullptr) {
         _resRef = guiResRef("mipc28x6");
+        _layout.resRef = _resRef;
     }
 
+    /** Picks the layout for the screen (chooseLayout) and loads it. */
+    void init() override;
     bool handle(const input::Event &event) override;
     /**
      * Whether a HUD control that takes clicks, or an action slot's frame
@@ -246,6 +249,15 @@ private:
     int _pauseLayoutPlace {0};
     int pausePlace() const;
 
+    /** A layout of the HUD and the screen size it is made for. */
+    struct Layout {
+        std::string resRef;
+        glm::ivec2 size {800, 600};
+    };
+
+    /** The layout loaded, picked for the screen as the game picks it as the HUD loads (init). */
+    Layout _layout;
+
     SelectionOverlay _select;
     ActionBar _actionBar;
     std::unique_ptr<BarkBubble> _barkBubble;
@@ -268,6 +280,17 @@ private:
     bool _captureCombatPresentation {false};
     bool _captureTransitionPresentation {false};
 
+    /**
+     * KotOR's HUD made for the screen's size, as the game picks it, or the
+     * 800x600 one; TSL's one HUD.
+     */
+    Layout chooseLayout() const;
+    /**
+     * Moves the controls of a layout made for a larger screen onto the
+     * 800x600 canvas the HUD is scaled from, each where the 800x600 layout
+     * places its own, and lays the HUD out again.
+     */
+    void placeOnCanvas();
     void preload(gui::IGUI &gui) override;
     void onGUILoaded() override;
     /** The main-interface indicator of a status row; the net shift and the influence and Force rows have none. */

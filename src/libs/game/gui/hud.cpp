@@ -52,8 +52,10 @@
 #include "reone/gui/control/label.h"
 #include "reone/gui/guis.h"
 #include "reone/resource/exception/notfound.h"
+#include "reone/resource/parser/gff/gui.h"
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/provider/fonts.h"
+#include "reone/resource/provider/gffs.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/strings.h"
 #include "reone/system/logutil.h"
@@ -169,6 +171,20 @@ static constexpr int kLeaderDebilitatedCombatMessage = 47915;
 static constexpr int kDarkSideVisual = 9014;
 static constexpr int kLightSideVisual = 9015;
 
+/** The canvas the HUD is laid out on and scaled from, whatever its layout. */
+static constexpr glm::ivec2 kLayoutCanvasSize {800, 600};
+/** The combat controls, centred under the screen's middle. */
+static constexpr const char *kCentredCombatControls[] = {
+    "BTN_CLEARALL", "BTN_CLEARONE", "BTN_CLEARONE2",
+    "LBL_CMBTMODEMSG", "LBL_CMBTMSGBG", "LBL_COMBATBG1", "LBL_COMBATBG2", "LBL_COMBATBG3",
+    "LBL_QUEUE0", "LBL_QUEUE1", "LBL_QUEUE2", "LBL_QUEUE3"};
+/**
+ * The controls KotOR's layouts for larger screens stretch with the screen:
+ * the combat line and its backing across the top, and the margin bounding
+ * the hover reticle.
+ */
+static constexpr const char *kStretchedControls[] = {"LBL_CMBTMODEMSG", "LBL_CMBTMSGBG", "LBL_ARROW_MARGIN"};
+
 static void tintHUDMenuButton(const std::shared_ptr<Button> &button, const glm::vec3 &baseColor) {
     if (!button) {
         return;
@@ -176,21 +192,98 @@ static void tintHUDMenuButton(const std::shared_ptr<Button> &button, const glm::
     button->setBorderColor(baseColor);
 }
 
+void HUD::init() {
+    // Picked as the HUD loads rather than as it is made, so making one reads
+    // no files.
+    _layout = chooseLayout();
+    _resRef = _layout.resRef;
+    GameGUI::init();
+}
+
+HUD::Layout HUD::chooseLayout() const {
+    if (isTSL()) {
+        return {guiResRef("mipc28x6"), kLayoutCanvasSize};
+    }
+    // KotOR has a HUD for each of the screen sizes it offered, picked by the
+    // screen's width and, 1280 wide, its height; any other screen takes the
+    // 800x600 one. A layout missing from the game's files gives way to the
+    // next one here: KotOR ships no layout for 1280x1024, whose screen takes
+    // the 1280x960 one, made for the same width. Whichever it is, the HUD is
+    // placed on the 800x600 canvas (placeOnCanvas) and scaled from it.
+    const GraphicsOptions &options = _game.options().graphics;
+    SmallVector<Layout, 3> candidates;
+    if (options.width == 1024) {
+        candidates.push_back({"mipc210x7", {1024, 768}});
+    } else if (options.width == 1280 && options.height == 1024) {
+        candidates.push_back({"mipc212x10", {1280, 1024}});
+        candidates.push_back({"mipc212x9", {1280, 960}});
+    } else if (options.width == 1280 && options.height == 960) {
+        candidates.push_back({"mipc212x9", {1280, 960}});
+    } else if (options.width == 1600) {
+        candidates.push_back({"mipc216x12", {1600, 1200}});
+    }
+    candidates.push_back({"mipc28x6", kLayoutCanvasSize});
+    for (size_t i = 0; i + 1 < candidates.size(); ++i) {
+        if (_services.resource.gffs.get(candidates[i].resRef, ResType::Gui)) {
+            return candidates[i];
+        }
+    }
+    return candidates.back();
+}
+
+// Places the HUD's controls of a layout made for a larger screen on the
+// 800x600 canvas, on one axis: a control in the far half of the layout's
+// \p size comes \p extra nearer, a centred one half of it, and one stretched
+// across the middle keeps its near edge and is \p extra shorter.
+static void placeOnCanvasAxis(int &position, int &length, int size, int extra, bool stretched, bool centred) {
+    if (stretched && 2 * position < size && 2 * (position + length) > size) {
+        length -= extra;
+    } else if (centred) {
+        position -= extra / 2;
+    } else if (2 * position >= size) {
+        position -= extra;
+    }
+}
+
+void HUD::placeOnCanvas() {
+    if (_layout.size == kLayoutCanvasSize) {
+        return;
+    }
+    const auto gff = _services.resource.gffs.get(_layout.resRef, ResType::Gui);
+    if (!gff) {
+        return;
+    }
+    const glm::ivec2 extra = _layout.size - kLayoutCanvasSize;
+    const auto layout = resource::generated::parseGUI(*gff);
+    for (const auto &entry : layout.CONTROLS) {
+        auto control = _gui->findControl(entry.TAG);
+        if (!control) {
+            continue;
+        }
+        const bool stretched = std::find(std::begin(kStretchedControls), std::end(kStretchedControls), entry.TAG) != std::end(kStretchedControls);
+        const bool centred = std::find(std::begin(kCentredCombatControls), std::end(kCentredCombatControls), entry.TAG) != std::end(kCentredCombatControls);
+        // From the layout's own extent, so a HUD built again on the same
+        // controls places them once.
+        Control::Extent extent(entry.EXTENT.LEFT, entry.EXTENT.TOP, entry.EXTENT.WIDTH, entry.EXTENT.HEIGHT);
+        placeOnCanvasAxis(extent.left, extent.width, _layout.size.x, extra.x, stretched, centred);
+        placeOnCanvasAxis(extent.top, extent.height, _layout.size.y, extra.y, stretched, false);
+        control->setAuthoredExtent(std::move(extent));
+    }
+    _gui->refreshLayout();
+}
+
 void HUD::preload(IGUI &gui) {
     gui.setResolution(kHUDCanvasWidth, kHUDCanvasHeight);
     gui.setScaling(GUI::ScalingMode::PositionRelativeToCenter);
     gui.setImageButtonTextPulses(isTSL());
 
-    static constexpr const char *kCentredCombatControls[] = {
-        "BTN_CLEARALL", "BTN_CLEARONE", "BTN_CLEARONE2",
-        "LBL_CMBTMODEMSG", "LBL_CMBTMSGBG", "LBL_COMBATBG1", "LBL_COMBATBG2", "LBL_COMBATBG3",
-        "LBL_QUEUE0", "LBL_QUEUE1", "LBL_QUEUE2", "LBL_QUEUE3"};
     for (auto tag : kCentredCombatControls) {
         gui.setControlScaling(tag, GUI::ScalingMode::ScaledRelativeToCenter);
     }
 }
 
 void HUD::onGUILoaded() {
+    placeOnCanvas();
     bindControls();
 
     if (!_game.isTSL()) {
