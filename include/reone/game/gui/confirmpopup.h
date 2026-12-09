@@ -122,6 +122,8 @@ public:
 
     bool isVisible() const { return _visible; }
 
+    void update(float dt) override;
+
 protected:
     /** @param datapad whether the box is TSL's datapad box, on the datapad's layout */
     ConfirmPopup(Game &game, ServicesView &services, bool datapad) :
@@ -163,6 +165,10 @@ private:
     /** Where the box shown is placed, and the extent on screen it is placed beside. */
     PopupPlacement _placement {PopupPlacement::MidScreen};
     gui::Control::Extent _placementTarget;
+    /** The box opened and the pointer is yet to go to its button. */
+    bool _pointPending {false};
+    /** Where the pointer goes back to as the box closes. */
+    std::optional<glm::ivec2> _pointerReturn;
 
     // The box as loaded; every message is laid out again from it.
     gui::Control::Extent _rootExtent;
@@ -189,6 +195,11 @@ private:
      */
     void open(const std::string &message, const std::string &iconResRef, bool allowCancel,
               const std::optional<PopupColors> &colors, bool openSound = true);
+    /**
+     * Puts the pointer in the middle of Cancel, or of OK when the box has no
+     * Cancel, and the box hovers it.
+     */
+    void pointAtButton();
 
     /**
      * Lays the message out from the box as loaded. An icon makes the box

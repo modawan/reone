@@ -162,6 +162,11 @@ void ConfirmPopup::show(const std::string &message, const std::string &iconResRe
 
 void ConfirmPopup::open(const std::string &message, const std::string &iconResRef, bool allowCancel,
                         const std::optional<PopupColors> &colors, bool openSound) {
+    // The pointer goes to a button only as the box comes up, not when one
+    // shown takes a new message.
+    if (!_visible) {
+        _pointPending = true;
+    }
     // A box without colours of its own keeps those it has.
     if (colors) {
         applyColors(*colors);
@@ -488,7 +493,33 @@ void ConfirmPopup::placeBeside(PopupPlacement placement, const gui::Control::Ext
     layoutMessage();
 }
 
+// As a box opens, both games move the pointer to its Cancel, or to OK when
+// it has none, and back where it was as the box closes. The move waits for
+// the box's first update, once whoever opened it has placed it and named its
+// buttons.
+void ConfirmPopup::update(float dt) {
+    if (_pointPending && _visible) {
+        _pointPending = false;
+        pointAtButton();
+    }
+    GameGUI::update(dt);
+}
+
+void ConfirmPopup::pointAtButton() {
+    const auto centre = screenCentreOf(_controls.BTN_CANCEL->isVisible() ? "BTN_CANCEL" : "BTN_OK");
+    if (!centre) {
+        return;
+    }
+    _pointerReturn = _game.movePointerForOpening(*centre);
+    hoverOnOpening(*centre);
+}
+
 void ConfirmPopup::hide() {
+    _pointPending = false;
+    if (_pointerReturn) {
+        _game.movePointerTo(*_pointerReturn);
+        _pointerReturn.reset();
+    }
     // TSL leaves a box that was shown in the interface green and the
     // highlight colour, which the next box without colours of its own keeps;
     // the datapad box keeps its own.
