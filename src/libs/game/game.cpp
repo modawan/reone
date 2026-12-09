@@ -9775,7 +9775,21 @@ void Game::closeStore() {
     }
 }
 
+// No party selection opens while the player controls a companion, or over
+// one already open, nor, unless a script opens it, in an area that cannot be
+// left. It needs an area, as the games need the player to be in one: the
+// checks of whether the party may change read it. One a script opens comes up
+// with the sound of a panel coming up.
 void Game::openPartySelection(const PartySelectionContext &ctx) {
+    if (_screen == Screen::PartySelection || _party.controlledNpc() != kNpcPlayer || !_module || !_module->area()) {
+        return;
+    }
+    if (!ctx.openedByScript && _module->area()->isUnescapable()) {
+        return;
+    }
+    if (ctx.openedByScript) {
+        _services.game.guiSounds.play(_services.game.guiSounds.getPanelAdded());
+    }
     stopMovement();
     setRelativeMouseMode(false);
     setCursorType(CursorType::Default);

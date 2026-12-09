@@ -262,6 +262,8 @@ private:
     std::string memberPicture(const Creature &member) const;
     /** Runs the exit script a script gave, if any; \p accepted when the selection was accepted. */
     void runExitScript(bool accepted);
+    /** Closing a selection a script opened lifts the player's pause and plays the party-accepted sound. */
+    void endScriptOpened();
 };
 
 } // namespace game
