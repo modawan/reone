@@ -271,6 +271,11 @@ void ActionBar::stepSlot(size_t index) {
 }
 
 void ActionBar::handleMouseButtonDown(size_t slotIndex) {
+    // With the alternate actions key held, all the leader's actions are
+    // cleared first, whatever the slot holds.
+    if (_game.alternateActionsHeld() && _clearAll) {
+        _clearAll();
+    }
     // Any entry ends the choice of a party member to use an item on.
     cancelPartyItemTarget();
     ActionSlot &slot = _slots[slotIndex].slot;

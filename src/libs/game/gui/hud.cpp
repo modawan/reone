@@ -483,12 +483,15 @@ void HUD::onGUILoaded() {
     // that cannot be commanded keeps, its pending round entries and its targets.
     // The button shows only while the leader is in combat mode.
     // It also takes the rejection message off the action bar.
-    _controls.BTN_CLEARALL->setOnClick([this]() {
-        const auto leader = _game.party().getLeader();
-        leader->setPartyCombatMode(false);
-        _game.combat().clearAllOrders(*leader);
-        _actionBar.clearRejection();
-    });
+    _controls.BTN_CLEARALL->setOnClick([this]() { clearAllActions(); });
+    // An entry clicked with the alternate actions key held clears all first,
+    // with the click sound.
+    auto clearAllWithClick = [this]() {
+        _audioSource = _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
+        clearAllActions();
+    };
+    _actionBar.setOnClearAll(clearAllWithClick);
+    _select.setOnClearAll(clearAllWithClick);
     // Both clear-one buttons clear one action.
     _controls.BTN_CLEARONE->setOnClick([this]() { _game.clearOneAction(); });
     _controls.BTN_CLEARONE2->setOnClick([this]() { _game.clearOneAction(); });
@@ -1314,6 +1317,16 @@ void HUD::updateCombatMessage(float dt) {
 }
 
 // END Combat-mode lines
+
+void HUD::clearAllActions() {
+    const auto leader = _game.party().getLeader();
+    if (!leader) {
+        return;
+    }
+    leader->setPartyCombatMode(false);
+    _game.combat().clearAllOrders(*leader);
+    _actionBar.clearRejection();
+}
 
 void HUD::pressTargetActionKey(int column) {
     if (_game.alternateActionsHeld()) {

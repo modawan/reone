@@ -380,6 +380,8 @@ private:
     void loadNoticeBox();
 
     void toggleCombat(bool enabled);
+    /** Clear All: the leader leaves combat mode and drops its actions, and the action bar its rejection. */
+    void clearAllActions();
     /** Fade the shown timed combat-mode line, then bring back the idle line. */
     void updateCombatMessage(float dt);
     /** Show the leader's queued orders and pending round entries in the action queue. */

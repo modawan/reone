@@ -365,7 +365,7 @@ public:
     static bool hasHUDSelection(const Game &game);
     /** Installs a HUD drawn by \p gui as the game's, unloaded otherwise. */
     static HUD &installHUD(Game &game, std::shared_ptr<gui::IGUI> gui);
-    /** Shows the target menu over \p target, one entry in each column. */
+    /** Shows the target menu over \p target, in the middle of the screen, one entry in each column. */
     static void showHUDTargetMenu(HUD &hud, std::shared_ptr<Object> target);
     /** The screen point at the top left of a target menu column. */
     static glm::ivec2 hudTargetMenuColumn(const HUD &hud, int column);
@@ -375,6 +375,10 @@ public:
     static void addHUDTargetMenuEntry(HUD &hud, int column);
     /** The entry target menu column \p column shows. */
     static int hudTargetMenuEntry(const HUD &hud, int column);
+    /** The screen point at the middle of a target menu column's icon. */
+    static glm::ivec2 hudTargetMenuIcon(const HUD &hud, int column);
+    /** Lets the HUD clear all the leader's actions, as its layout's Clear All does. */
+    static void wireHUDClearAll(HUD &hud);
     // Game::stopMovement is private and its public callers need in-game
     // menus that only exist once a module has been loaded.
     static void stopMovement(Game &game);

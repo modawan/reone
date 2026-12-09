@@ -18,6 +18,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <map>
 #include <optional>
 
@@ -77,6 +78,8 @@ public:
     bool handle(const input::Event &event);
     /** Drop the pointer's hover of a target menu column, as when it moves off the menu. */
     void clearHover();
+    /** What clears all the leader's actions, which an entry clicked with the alternate actions key held does first. */
+    void setOnClearAll(std::function<void()> clearAll) { _clearAll = std::move(clearAll); }
     /** Take the entry column \p index shows, as a click on its icon does. */
     void useColumn(int index);
     /**
@@ -184,6 +187,7 @@ private:
      */
     std::map<SelectionGroup, std::array<std::optional<EntryIdentity>, kNumActionSlots>> _selections;
     ActionMenuFeedback _feedback;
+    std::function<void()> _clearAll;
     /** The wheel's turns over a slot, gathered into whole steps. */
     input::WheelSteps _wheelSteps;
     /** The slot the wheel's turns were gathered over. */
