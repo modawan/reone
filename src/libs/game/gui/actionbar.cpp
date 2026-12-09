@@ -203,9 +203,7 @@ void ActionBar::addSlot(std::shared_ptr<gui::Button> button,
 
     // A wheel notch over a slot scrolls it like its arrows.
     auto cycleOnMouseWheel = [slotIndex, this](int x, int y) {
-        handleMouseWheel(_slots[slotIndex], x, y);
-        _game.requestAutoPause(AutoPauseReason::ActionMenu);
-        _game.requestTutorialWindow(kActionMenuTutorial);
+        scrollSlot(slotIndex, y);
     };
     action->setOnMouseWheel(cycleOnMouseWheel);
     up->setOnMouseWheel(cycleOnMouseWheel);
@@ -220,25 +218,46 @@ void ActionBar::addSlot(std::shared_ptr<gui::Button> button,
         if (_slots[slotIndex].slot.actions.size() < 2) {
             return;
         }
-        handleMouseWheel(_slots[slotIndex], 0, 1);
-        _game.requestAutoPause(AutoPauseReason::ActionMenu);
-        _game.requestTutorialWindow(kActionMenuTutorial);
+        scrollSlot(slotIndex, 1);
     });
     down->setOnClick([slotIndex, this]() {
         if (_slots[slotIndex].slot.actions.size() < 2) {
             return;
         }
-        handleMouseWheel(_slots[slotIndex], 0, -1);
-        _game.requestAutoPause(AutoPauseReason::ActionMenu);
-        _game.requestTutorialWindow(kActionMenuTutorial);
+        scrollSlot(slotIndex, -1);
     });
+}
 
-    auto handleSelectionChanged = [slotIndex, this](bool selected) {
-        _slots[slotIndex].button->setSelected(selected);
-    };
-    action->setOnSelectionChanged(handleSelectionChanged);
-    up->setOnSelectionChanged(handleSelectionChanged);
-    down->setOnSelectionChanged(handleSelectionChanged);
+void ActionBar::scrollSlot(size_t index, int y) {
+    handleMouseWheel(_slots[index], 0, y);
+    _game.requestAutoPause(AutoPauseReason::ActionMenu);
+    _game.requestTutorialWindow(kActionMenuTutorial);
+}
+
+std::optional<size_t> ActionBar::slotAt(int x, int y) const {
+    for (size_t i = 0; i < _slots.size(); ++i) {
+        const auto &frame = *_slots[i].button;
+        if (frame.isVisible() && frame.extent().contains(x, y)) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+bool ActionBar::handleFrameWheel(const input::MouseWheelEvent &event) {
+    const auto index = _pointedSlot;
+    if (!index) {
+        return false;
+    }
+    if (_frameWheelSlot != index) {
+        _frameWheelSteps = input::WheelSteps();
+        _frameWheelSlot = index;
+    }
+    const auto steps = _frameWheelSteps.take(event);
+    if (steps.y != 0) {
+        scrollSlot(*index, steps.y);
+    }
+    return true;
 }
 
 void ActionBar::handleMouseWheel(Slot &guiSlot, int x, int y) {
@@ -587,6 +606,10 @@ void ActionBar::update(float dt) {
     for (size_t i = 0; i < _slots.size(); ++i) {
         Slot &guiSlot = _slots[i];
         ActionSlot &slot = guiSlot.slot;
+        // The pointer on the slot's frame, its icon or its arrows is on the
+        // slot, which hilights its frame and shows its description.
+        guiSlot.button->setSelected(_pointedSlot == i || guiSlot.action->isSelected() || guiSlot.up->isSelected() ||
+                                    guiSlot.down->isSelected());
         slot.actions.clear();
         switch (i) {
         case 0: {

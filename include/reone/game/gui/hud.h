@@ -54,8 +54,9 @@ public:
 
     bool handle(const input::Event &event) override;
     /**
-     * Whether a HUD control that takes clicks lies under the screen point, so
-     * that the HUD, not the world behind it, holds the pointer there; not
+     * Whether a HUD control that takes clicks, or an action slot's frame
+     * around its icon and arrows, lies under the screen point, so that the
+     * HUD, not the world behind it, holds the pointer there; not
      * where one of the target menu's controls, drawn over them, lies
      * (SelectionOverlay::controlAt), unless the pause indicator's control
      * does. Never while the mouse turns the camera, which hides the pointer.
@@ -70,6 +71,8 @@ public:
     void update(float dt) override;
     void render() override;
     void renderModal();
+    /** Leave the hovered control, and the action slot the pointer is on. */
+    void clearSelection() override;
 
     /**
      * A minigame shows play's pause indicator, centred on the screen, and none
