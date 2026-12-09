@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include "types.h"
 
 namespace reone {
@@ -69,6 +71,20 @@ public:
         const glm::vec4 &color,
         TextGravity align = TextGravity::CenterCenter,
         float scale = 1.0f);
+
+    /**
+     * Starts a block of lines in \p color. Each line queueLine adds is placed
+     * as render places its text, and their glyphs are drawn together,
+     * kMaxTextChars to a draw; finishLines draws what is left.
+     */
+    void beginLines(const glm::vec4 &color);
+    /** @param scale multiplies glyph size and advance, for scaled layouts */
+    void queueLine(
+        std::string_view text,
+        const glm::vec3 &position,
+        TextGravity align = TextGravity::CenterCenter,
+        float scale = 1.0f);
+    void finishLines();
 
     /** The width \p text takes when drawn at \p scale: the sum of its glyph advances. */
     float measure(std::string_view text, float scale = 1.0f) const;
@@ -126,9 +142,28 @@ private:
 
     // END Services
 
+    /** A glyph waiting to be drawn: where it goes, its size, and its place in the texture. */
+    struct QueuedGlyph {
+        glm::vec4 posScale {0.0f};
+        glm::vec4 uv {0.0f};
+    };
+
+    /** The glyphs waiting to be drawn, at most kMaxTextChars. */
+    std::vector<QueuedGlyph> _queuedGlyphs;
+    /** The colour of the block of lines begun, until its first glyph takes up the program. */
+    std::optional<glm::vec4> _linesColor;
+
     glm::vec2 getTextOffset(std::string_view text, TextGravity gravity, float scale = 1.0f) const;
-    /** Draws \p line, at most kMaxTextChars glyphs, in one draw, as renderLine does. */
-    void renderRun(std::string_view line, const glm::vec3 &position, glm::vec3 &textOffset, float scale);
+    /** Takes up the text program, the font's texture and \p color for the draws that follow. */
+    void beginText(const glm::vec4 &color);
+    /**
+     * Queues the glyphs of \p text from \p position offset by \p textOffset,
+     * which each glyph moves on by its glyph advance, drawing the queue
+     * whenever it is full.
+     */
+    void queueGlyphs(std::string_view text, const glm::vec3 &position, glm::vec3 &textOffset, float scale);
+    /** Draws the queued glyphs in one draw, and empties the queue. */
+    void drawQueuedGlyphs();
     /** How far the pen moves on after drawing \p glyph, unrounded: its width and the spacing after it, at \p scale. */
     float glyphAdvance(const Glyph &glyph, float scale) const;
 };
