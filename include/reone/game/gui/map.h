@@ -77,6 +77,7 @@ public:
 
     void setSelectedNote(std::shared_ptr<Waypoint> waypoint) { _selectedNote = std::move(waypoint); }
     /** The note under the pointer on the map screen, drawn lit; none for no note. */
+    const std::shared_ptr<Waypoint> &hoveredNote() const { return _hoveredNote; }
     void setHoveredNote(std::shared_ptr<Waypoint> waypoint) { _hoveredNote = std::move(waypoint); }
 
     /**
