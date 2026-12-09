@@ -186,16 +186,6 @@ public:
         return result;
     }
 
-    bool exists(const std::string &section) const {
-        for (const auto &line : _lines) {
-            if (auto header = sectionHeader(line)) {
-                if (header == section)
-                    return true;
-            }
-        }
-        return false;
-    }
-
     /** The whole number of a key in a section, as last set there; none when the key is absent or holds no number. */
     std::optional<int> number(const std::string &section, const std::string &key) const {
         return lastValue<int>(section, key);
@@ -236,15 +226,14 @@ public:
     }
 
     std::optional<Keybind> keybind(const std::string &section, const std::string &keyPrefix) const {
-        auto value = Keybind();
-
-        if (exists(section)) {
-            value.keyCode = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCode") % keyPrefix)).value_or(0));
-            value.keyCodeAlt = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCodeAlt") % keyPrefix)).value_or(0));
-        } else {
+        // A bind the section does not name keeps its default.
+        auto keyCode = number(section, str(boost::format("%sKeyCode") % keyPrefix));
+        if (!keyCode) {
             return std::nullopt;
         }
-
+        auto value = Keybind();
+        value.keyCode = static_cast<input::KeyCode>(*keyCode);
+        value.keyCodeAlt = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCodeAlt") % keyPrefix)).value_or(0));
         return value;
     }
 
