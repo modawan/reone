@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include "reone/gui/control/label.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/node/model.h"
@@ -267,6 +269,9 @@ private:
 
     // END Sub GUI
 
+    /** When a new character creation showed the class selection, on the system clock. */
+    std::optional<uint32_t> _classSelectionShownMillis;
+
     void onGUILoaded() override;
 
     void bindControls() {
@@ -341,6 +346,8 @@ private:
     GameGUI *getSubGUI() const;
     /** Whether the main panel is shown behind the panel in front: it is not during the class selection. */
     bool mainPanelShown() const;
+    /** Whether Escape is still ignored as the class selection opens. */
+    bool escapeCoolingDown() const;
 
     void setAttributesVisible(bool visible);
 
