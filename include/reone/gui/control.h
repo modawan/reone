@@ -212,6 +212,12 @@ public:
          * alpha; deselecting the control stops the text's pulse.
          */
         bool hilightPulsing {false};
+        /**
+         * The text is outlined by black copies of itself on each diagonal
+         * (graphics::kTextOutlineCorners), at its alpha, drawn under the
+         * control's border and fill.
+         */
+        bool outlined {false};
     };
 
     /**
@@ -430,6 +436,8 @@ public:
     void setBorderPulsing(bool frame, bool fill);
     /** Sets the alpha the text is drawn with. */
     void setTextOpacity(float opacity) { _text.opacity = opacity; }
+    /** Sets whether the text is outlined in black (Text::outlined). */
+    void setTextOutlined(bool outlined) { _text.outlined = outlined; }
     void setTextMessage(std::string text);
     /** Sets the font the text is named in; it shows the variant the GUI's font size picks. */
     void setTextFont(std::string baseFont);
@@ -702,6 +710,13 @@ protected:
                     const glm::ivec2 &offset,
                     const glm::ivec2 &size,
                     scene::IRenderPass &pass);
+    /** The colour and alpha the text is drawn in now: lit, pulsing or plain. */
+    glm::vec4 shownTextColor() const;
+    /**
+     * Queues the lines of text the area shows on the font's block of lines
+     * begun (graphics::Font::beginLines), placed as renderText places them.
+     */
+    void queueText(const std::vector<std::string> &lines, const glm::ivec2 &offset, const glm::ivec2 &size);
 
     virtual const glm::vec3 &getBorderColor() const;
 

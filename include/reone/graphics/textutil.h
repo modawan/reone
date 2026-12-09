@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <array>
+
 namespace reone {
 
 namespace graphics {
@@ -24,6 +26,18 @@ namespace graphics {
 class Font;
 
 std::vector<std::string> breakText(const std::string &text, Font &font, int maxWidth, float scale = 1.0f);
+
+/**
+ * The diagonals an outline's black copies of a text sit on, in the order
+ * they are drawn, each a text outline offset from the text.
+ */
+constexpr std::array<glm::ivec2, 4> kTextOutlineCorners {{{-1, 1}, {1, 1}, {1, -1}, {-1, -1}}};
+
+/**
+ * How far an outline's copies sit from text drawn at \p scale: a pixel
+ * scaled with the text, in whole pixels and never under one.
+ */
+int textOutlineOffset(float scale);
 
 } // namespace graphics
 

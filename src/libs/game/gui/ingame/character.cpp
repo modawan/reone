@@ -130,6 +130,10 @@ void CharacterMenu::onGUILoaded() {
     if (_controls.LBL_BAR6)
         _lblBar.push_back(_controls.LBL_BAR6);
 
+    // The alignment meter's light and dark labels are outlined in black.
+    _controls.LBL_LIGHT->setTextOutlined(true);
+    _controls.LBL_DARK->setTextOutlined(true);
+
     if (_game.isTSL()) {
         useK2ShellTitle(_controls.LBL_TITLE);
         _controls.BTN_CHANGE1 = _inGameMenu.getBtnChange2();
