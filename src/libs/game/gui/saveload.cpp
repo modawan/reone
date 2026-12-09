@@ -146,9 +146,14 @@ void SaveLoad::onGUILoaded() {
     _controls.LBL_AREANAME->setVisible(false);
     _controls.LB_GAMES->setSelectionMode(ListBox::SelectionMode::OnClick);
     _controls.LB_GAMES->setPadding(3);
-    _controls.LB_GAMES->protoItem().setUseBorderColorOverride(true);
-    _controls.LB_GAMES->protoItem().setBorderColorOverride(_baseColor);
-    _controls.LB_GAMES->protoItem().setHilightColor(_hilightColor);
+    // KotOR frames the save rows in its blue and lights them yellow; TSL
+    // keeps the layout's colours. In both, a lit row's frame pulses.
+    if (!_game.isTSL()) {
+        _controls.LB_GAMES->protoItem().setUseBorderColorOverride(true);
+        _controls.LB_GAMES->protoItem().setBorderColorOverride(kK1ColorBlue);
+        _controls.LB_GAMES->protoItem().setHilightColor(kK1ColorYellow);
+    }
+    _controls.LB_GAMES->protoItem().setHilightPulsing(true, false);
     if (_controls.CB_CLOUDSAVE) {
         _controls.CB_CLOUDSAVE->showAsCheckBox(_baseColor, _hilightColor);
     }
@@ -224,8 +229,9 @@ bool SaveLoad::handle(const input::Event &event) {
         }
         return _saveNameGUI->handle(event);
     }
-    // Left and right change the character, as the arrows do.
-    if (event.type == input::EventType::KeyDown && !_pendingRequestId &&
+    // In KotOR, left and right change the character, as the arrows do; TSL
+    // changes it with its Filter button alone.
+    if (!_game.isTSL() && event.type == input::EventType::KeyDown && !_pendingRequestId &&
         (event.key.code == input::KeyCode::Left || event.key.code == input::KeyCode::Right)) {
         showNextCharacter(event.key.code == input::KeyCode::Left ? -1 : 1);
         return true;
@@ -294,14 +300,21 @@ void SaveLoad::refresh() {
         _mode == SaveLoadMode::Save ? kStrRefSave : kStrRefLoad));
     _controls.LBL_AREANAME->setVisible(false);
     _character.reset();
+    _charactersNamed = false;
     refreshSavedGames();
 }
 
 // The saves name their characters. The list opens on the party's character
 // when a game is in progress, whether or not a save names it yet, and
 // otherwise on the character of the first save. Without the character
-// arrows it opens on none, listing every save.
+// arrows it opens on none, listing every save. The characters are named
+// once as the screen opens: a delete or a save keeps them, and the one shown,
+// even when none of its saves is left.
 void SaveLoad::refreshCharacters() {
+    if (_charactersNamed) {
+        return;
+    }
+    _charactersNamed = true;
     _characters.clear();
     if (!_characterFilterAvailable) {
         _character.reset();
