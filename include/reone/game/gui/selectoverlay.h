@@ -23,6 +23,7 @@
 #include <optional>
 
 #include "reone/graphics/font.h"
+#include "reone/graphics/imagequad.h"
 #include "reone/graphics/texture.h"
 #include "reone/gui/control.h"
 #include "reone/input/event.h"
@@ -286,13 +287,23 @@ private:
     void renderActionBar(bool leaderDown);
 
     void renderActionFrame(int index);
-    void renderActionArrows(int index);
-    void renderActionArrow(int index, bool previous);
+    /** Draws every column's arrows, those of one art together. */
+    void renderActionArrows();
+    /**
+     * Where column \p index's arrow to its previous or next entry goes, on
+     * whole pixels, and how its art is mapped.
+     */
+    graphics::ImageQuad actionArrowQuad(int index, bool previous) const;
     void renderActionIcon(int index, bool leaderDown);
 
     void layOutColumns(const std::array<ColumnControls, kNumActionSlots> &columns);
     /** Where a part of a column stands on screen: left, top, width, height. */
     glm::vec4 getColumnScreenRect(const glm::ivec4 &part) const;
+    /**
+     * Where a part of a column is drawn: its screen rectangle on whole
+     * pixels, the menu's origin rounded once and the part's edges from it.
+     */
+    glm::ivec4 getColumnPixelRect(const glm::ivec4 &part) const;
     /** Where column \p index stands on screen: its frame, arrows and icon together. */
     glm::vec4 getColumnScreenBounds(int index) const;
     /** The part of column \p index under the point, None between its parts. */
