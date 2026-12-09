@@ -415,15 +415,6 @@ void PresentationGUI::fillK2SectionStrip(const std::shared_ptr<Control> &topBar,
     gui.addControlToFront(std::move(fill), IGUI::ControlCoordinates::Authored);
 }
 
-void PresentationGUI::useK2ShellTitle(const std::shared_ptr<Control> &control) {
-    if (!isTSL() || !control) {
-        return;
-    }
-
-    _k2InGameTitleControl = control;
-    control->setVisible(false);
-}
-
 void PresentationGUI::updateK2FilterButton(const std::shared_ptr<Control> &button, bool selected, const glm::vec3 &otherColor) {
     if (!button) {
         return;

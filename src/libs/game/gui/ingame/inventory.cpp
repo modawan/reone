@@ -130,7 +130,6 @@ void InventoryMenu::onGUILoaded() {
     configureFilterControls();
     if (isTSL()) {
         fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
-        useK2ShellTitle(_controls.LBL_INV);
     }
     if (_controls.LB_DESCRIPTION) {
         _controls.LB_DESCRIPTION->setProtoMatchContent(true);

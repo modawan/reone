@@ -23,7 +23,6 @@
 #include "reone/game/gui/portraitmarks.h"
 #include "reone/game/types.h"
 #include "reone/graphics/context.h"
-#include "reone/resource/provider/textures.h"
 
 using namespace reone::audio;
 
@@ -83,8 +82,6 @@ void InGameMenuHost::onGUILoaded() {
         tintK2TopNavigationIcon(_controls.LBLH_OPT, _baseColor);
         // The main portrait's level-up mark pulses its fill.
         _controls.LBL_LEVELUP1->setBorderPulsing(false, true);
-        _controls.LBL_SECTITLE->setBorderFill(std::string());
-        updateK2SectionTitle();
         refreshK2Footer(currentFooter());
         // A small footer portrait hands control to its party member.
         if (_changeCharacter) {
@@ -207,32 +204,8 @@ void InGameMenuHost::changeTab(InGameMenuTab tab) {
     _tab = tab;
     if (!_gui)
         return;
-    updateK2SectionTitle();
     updateTabButtons();
     refreshK2Footer(currentFooter());
-}
-
-void InGameMenuHost::updateK2SectionTitle() {
-    if (!isTSL() || !_controls.LBL_SECTITLE) {
-        return;
-    }
-
-    auto border = _controls.LBL_SECTITLE->border();
-    border.edge = _presentation.textures.get("uibit_brdr_16bet", TextureUsage::GUI);
-    border.corner = _presentation.textures.get("uibit_brdr_16bct", TextureUsage::GUI);
-    // The frame names its art, held or missing; the fill goes.
-    border.edgeMissing = !border.edge;
-    border.cornerMissing = !border.corner;
-    border.clearFill();
-    _controls.LBL_SECTITLE->setBorder(std::move(border));
-
-    auto activeTab = getActiveTabGUI();
-    auto titleControl = activeTab ? activeTab->k2InGameTitleControl() : nullptr;
-    if (titleControl) {
-        _controls.LBL_SECTITLE->setText(titleControl->text());
-    } else {
-        _controls.LBL_SECTITLE->setTextMessage(std::string());
-    }
 }
 
 void InGameMenuHost::pulseNewIndicators(const InGameMenuFooter &footer) {

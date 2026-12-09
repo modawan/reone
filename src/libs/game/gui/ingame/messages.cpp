@@ -102,8 +102,6 @@ void MessagesMenu::onGUILoaded() {
         return;
     }
 
-    useK2ShellTitle(_controls.LBL_MESSAGES);
-
     _controls.BTN_DIALOG->setOnClick([this]() {
         setFilter(MessageLog::ShownList::Dialog);
     });

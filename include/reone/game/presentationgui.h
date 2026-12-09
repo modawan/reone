@@ -92,8 +92,6 @@ public:
     /** Where the named control is drawn on screen; none when the layout lacks it. */
     std::optional<gui::Control::Extent> screenExtentOf(const std::string &tag) const;
 
-    std::shared_ptr<gui::Control> k2InGameTitleControl() const { return _k2InGameTitleControl; }
-
     /** Whether the screen now covers the whole in-game menu, whose navigation is then not drawn. */
     virtual bool coversInGameMenu() const { return false; }
 
@@ -113,7 +111,6 @@ protected:
 
     std::shared_ptr<gui::IGUI> _gui;
     std::shared_ptr<audio::AudioSource> _audioSource;
-    std::shared_ptr<gui::Control> _k2InGameTitleControl;
 
     glm::vec3 _baseColor {0.0f};
     glm::vec3 _disabledColor {0.0f};
@@ -182,7 +179,6 @@ protected:
     void useSkillEntryHeight(gui::ListBox &listBox) const;
 
     void fillK2SectionStrip(const std::shared_ptr<gui::Control> &topBar, const std::shared_ptr<gui::Control> &bottomBar);
-    void useK2ShellTitle(const std::shared_ptr<gui::Control> &control);
     /**
      * Colours a TSL filter button's text: the chosen one in the active
      * entry's colour, the others in \p otherColor.

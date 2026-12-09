@@ -131,7 +131,6 @@ void CharacterMenu::onGUILoaded() {
         _lblBar.push_back(_controls.LBL_BAR6);
 
     if (_game.isTSL()) {
-        useK2ShellTitle(_controls.LBL_TITLE);
         _controls.BTN_CHANGE1 = _inGameMenu.getBtnChange2();
         _controls.BTN_CHANGE2 = _inGameMenu.getBtnChange3();
     }
