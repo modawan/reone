@@ -65,6 +65,10 @@ enum class PazaakPresentationEventType {
 struct PazaakPresentationEvent {
     PazaakPresentationEventType type;
     std::optional<pazaak::Participant> participant;
+    /** A main-deck draw took the drawer's total past 20. */
+    bool bust {false};
+    /** A main-deck draw made the drawer stand. */
+    bool stood {false};
 };
 
 struct PazaakCollectionCard {
@@ -128,6 +132,11 @@ struct PazaakSessionParams {
     std::optional<pazaak::SideDeck> opponentSideDeck;
     float resultPresentationDuration {1.5f};
     bool paceAutomaticDraws {false};
+    /**
+     * After the player's draw or hand card, the player stands when the
+     * opponent has stood and the player is ahead, both under 20.
+     */
+    bool standWhenAhead {false};
 };
 
 class PazaakSession {

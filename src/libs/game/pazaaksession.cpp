@@ -521,8 +521,12 @@ ActionError PazaakSession::applyAcceptedCommand(const Command &command) {
     }
 
     if (std::holds_alternative<DrawCommand>(command)) {
+        const ParticipantSetState &drawer = _match->set().participant(actor);
         _presentationEvents.push_back(
-            {PazaakPresentationEventType::MainDeckDrawn, actor});
+            {PazaakPresentationEventType::MainDeckDrawn,
+             actor,
+             drawer.total() > kTargetTotal,
+             drawer.stood() || drawer.hasNineCardPriority()});
     } else if (std::holds_alternative<PlayHandCardCommand>(command)) {
         _presentationEvents.push_back(
             {PazaakPresentationEventType::HandCardPlayed, actor});
@@ -535,6 +539,24 @@ ActionError PazaakSession::applyAcceptedCommand(const Command &command) {
                (_match->set().activeParticipant() != previousActive ||
                 previousStage != TurnStage::AwaitingDraw)) {
         queueTurnStarted(_match->set().activeParticipant());
+    }
+
+    const bool playerCard = actor == Participant::One &&
+                            (std::holds_alternative<DrawCommand>(command) ||
+                             std::holds_alternative<PlayHandCardCommand>(command));
+    if (playerCard && _params.standWhenAhead) {
+        const SetState &set = _match->set();
+        const ParticipantSetState &player = set.participant(Participant::One);
+        const ParticipantSetState &opponent = set.participant(Participant::Two);
+        if (set.result() == SetResult::InProgress &&
+            set.activeParticipant() == Participant::One &&
+            set.turnStage() == TurnStage::AwaitingAction &&
+            opponent.stood() &&
+            player.total() > opponent.total() &&
+            player.total() < kTargetTotal &&
+            opponent.total() < kTargetTotal) {
+            applyAcceptedCommand(StandCommand {Participant::One});
+        }
     }
     return ActionError::None;
 }
