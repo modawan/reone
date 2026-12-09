@@ -32,7 +32,8 @@ namespace game {
  * Each time the panel is put up it ignores its buttons for half a second,
  * showing them unready until then. Every button ends the game-over state; Load
  * Game and Last Save act only when there are saves, and a Last Save with no
- * save of the current character says so and leaves the panel up.
+ * save of the current character says so and leaves the panel up. Only the
+ * pointer presses its buttons: the keys do nothing on it.
  */
 class DeathDisplay : public GameGUI {
 public:
@@ -47,6 +48,7 @@ public:
     void dismiss() { _presented = false; }
     bool isPresented() const { return _presented; }
 
+    bool handle(const input::Event &event) override;
     void update(float dt) override;
 
 private:
