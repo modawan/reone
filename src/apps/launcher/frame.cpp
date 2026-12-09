@@ -353,6 +353,9 @@ LauncherFrame::LauncherFrame() :
     _choiceLogSeverity->SetSelection(levelIndex(logSpec.defaultSeverity));
 
     auto labelLogChannels = new wxStaticText(this, wxID_ANY, "Channels", wxDefaultPosition, wxDefaultSize);
+    // The channels scroll, so the box keeps to the height of the columns
+    // beside it however many channels there are.
+    auto logChannelsWindow = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
     // Two columns, a channel's name and its dropdown, with gaps as wide as the
     // borders around the window's other controls.
     auto logChannelsSizer = new wxFlexGridSizer(2, wxSize(3, 3));
@@ -366,12 +369,26 @@ LauncherFrame::LauncherFrame() :
         for (const auto &label : logSeverityChoices) {
             choices.Add(label);
         }
-        auto choice = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, choices);
+        auto choice = new wxChoice(logChannelsWindow, wxID_ANY, wxDefaultPosition, wxDefaultSize, choices);
+        // GTK's dropdowns take the wheel to change their selection. Here it
+        // scrolls the list, so scrolling past a channel leaves its level alone.
+        choice->Bind(wxEVT_MOUSEWHEEL, [this, logChannelsWindow](wxMouseEvent &event) {
+            if (event.GetWheelAxis() != wxMOUSE_WHEEL_VERTICAL) {
+                return;
+            }
+            _logChannelsWheelRotation += event.GetWheelRotation();
+            auto notches = _logChannelsWheelRotation / event.GetWheelDelta();
+            _logChannelsWheelRotation -= notches * event.GetWheelDelta();
+            int x = 0;
+            int y = 0;
+            logChannelsWindow->GetViewStart(&x, &y);
+            logChannelsWindow->Scroll(-1, y - notches * event.GetLinesPerAction());
+        });
         auto own = logSpec.channelSeverities.find(channel);
         choice->SetSelection(own != logSpec.channelSeverities.end() ? levelIndex(own->second) + 1 : 0);
         // A child sits under its parent, named by the part after the dot.
         wxString name(logChannelName(channel));
-        auto nameText = new wxStaticText(this, wxID_ANY, parent ? name.AfterLast('.') : name);
+        auto nameText = new wxStaticText(logChannelsWindow, wxID_ANY, parent ? name.AfterLast('.') : name);
         auto nameFlags = wxSizerFlags(0).CenterVertical();
         if (parent) {
             nameFlags.DoubleBorder(wxLEFT);
@@ -380,6 +397,20 @@ LauncherFrame::LauncherFrame() :
         logChannelsSizer->Add(choice, wxSizerFlags(1).Expand());
         _choiceLogChannels.emplace_back(channel, choice);
     }
+    // An overlay scrollbar, as GTK and macOS draw them, sits over the rows, so
+    // the rows keep clear of one. The min width also leaves room for a classic
+    // scrollbar, which takes its width out of the window.
+    auto scrollbarWidth = wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, logChannelsWindow);
+    auto logChannelsWindowSizer = new wxBoxSizer(wxVERTICAL);
+    logChannelsWindowSizer->Add(logChannelsSizer, wxSizerFlags(1).Expand().Border(wxRIGHT, scrollbarWidth));
+    logChannelsWindow->SetSizer(logChannelsWindowSizer);
+    // One scroll unit is one row.
+    auto logChannelRowHeight = _choiceLogChannels.front().second->GetBestSize().y + logChannelsSizer->GetVGap();
+    logChannelsWindow->SetScrollRate(0, logChannelRowHeight);
+    // The height of four rows is arbitrary, a floor that keeps the list
+    // usable when the other columns are short.
+    logChannelsWindow->SetMinSize(
+        wxSize(logChannelsWindowSizer->GetMinSize().x + scrollbarWidth, 4 * logChannelRowHeight));
 
     auto labelLogBacktraces = new wxStaticText(this, wxID_ANY, "Backtraces from", wxDefaultPosition, wxDefaultSize);
     _choiceLogBacktraces = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, logSeverityChoices);
@@ -389,7 +420,7 @@ LauncherFrame::LauncherFrame() :
     loggingSizer->Add(labelLogSeverity, wxSizerFlags(0).Expand());
     loggingSizer->Add(_choiceLogSeverity, wxSizerFlags(0).Expand());
     loggingSizer->Add(labelLogChannels, wxSizerFlags(0).Expand());
-    loggingSizer->Add(logChannelsSizer, wxSizerFlags(0).Expand());
+    loggingSizer->Add(logChannelsWindow, wxSizerFlags(1).Expand());
     loggingSizer->Add(labelLogBacktraces, wxSizerFlags(0).Expand());
     loggingSizer->Add(_choiceLogBacktraces, wxSizerFlags(0).Expand());
 
