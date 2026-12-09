@@ -92,12 +92,19 @@ void ContainerGUI::configureItemsListBox() {
     text.align = Control::TextAlign::LeftCenter;
 
     protoItem.setText(text);
-    useK1ListEntryColors(protoItem);
+    // A row and its icon are framed in KotOR's blue or TSL's green, and lit
+    // in KotOR's yellow or TSL's highlight.
+    protoItem.setBorderColor(_game.isTSL() ? kTSLColorNewGreen : kK1ColorBlue);
+    protoItem.setHilightColor(_game.isTSL() ? kTSLColorNewHighlight : kK1ColorYellow);
+    useItemEntryLayout(*_controls.LB_ITEMS);
 
     // A click on an entry of the list of items to give gives its item.
     _controls.LB_ITEMS->setOnItemClick([this](const std::string &tag) {
         queueGiveOfEntry(tag);
     });
+    // The list sounds at each step of the arrow keys, its scroll as much as
+    // its selection.
+    _controls.LB_ITEMS->setOwnSound(true);
 }
 
 // Whether the list shows an item: the list of items to give leaves out
@@ -138,6 +145,8 @@ void ContainerGUI::populateItems(Object &source, bool giving) {
         if (item->stackSize() > 1) {
             lbItem.iconText = std::to_string(item->stackSize());
         }
+        // The count is KotOR's blue or TSL's text colour.
+        lbItem.iconTextColor = _game.isTSL() ? kTSLColorNewText : kK1ColorBlue;
 
         _controls.LB_ITEMS->addItem(std::move(lbItem));
     }
@@ -153,6 +162,21 @@ void ContainerGUI::open(std::shared_ptr<Object> container) {
     _controls.LB_ITEMS->clearItems();
     _listed.clear();
     _itemsListed = false;
+}
+
+bool ContainerGUI::handle(const input::Event &event) {
+    if (event.type == input::EventType::KeyDown) {
+        const auto key {event.key.code};
+        const bool escape {key == input::KeyCode::Escape};
+        const bool enter {key == input::KeyCode::Return || key == input::KeyCode::KeypadEnter};
+        if (escape || (enter && _mode == Mode::ContainerToPlayer)) {
+            if (!event.key.repeat) {
+                clickControl(escape ? "BTN_CANCEL" : "BTN_OK");
+            }
+            return true;
+        }
+    }
+    return GameGUI::handle(event);
 }
 
 void ContainerGUI::update(float dt) {
@@ -217,11 +241,14 @@ void ContainerGUI::closeTakingAll() {
 
 // Taking, the list only scrolls the container's items, a row at a time: no
 // entry is selected, and the pointer neither selects nor clicks one.
-// Giving, the pointer selects the list's entries and a click gives one.
+// Giving, the pointer selects the list's entries and a click gives one; a
+// lit entry's frame and its icon's frame pulse.
 void ContainerGUI::showMode(Mode mode) {
     _mode = mode;
     const bool giving = mode == Mode::PlayerToContainer;
     _controls.LB_ITEMS->setScrollOnly(!giving);
+    _controls.LB_ITEMS->protoItem().setHilightPulsing(giving, false);
+    _controls.LB_ITEMS->setIconFrameHilightPulsing(giving);
     _controls.BTN_GIVEITEMS->setTextMessage(giving ? _getItemsMsg : _giveItemMsg);
     const std::string okText = _services.resource.strings.getText(giving ? kGiveItemResRef : kGetItemsResRef);
     _controls.BTN_OK->setTextMessage(okText);

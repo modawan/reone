@@ -41,7 +41,12 @@ public:
      * Shows a container's inventory, recording whether it holds items now:
      * that sets the caption, and whether OK takes everything.
      */
-    void open(std::shared_ptr<Object> contanier);
+    void open(std::shared_ptr<Object> container);
+    /**
+     * Escape closes the screen as Cancel does and, while the container's
+     * items are shown, Return as OK does; their repeats do nothing.
+     */
+    bool handle(const input::Event &event) override;
     void update(float dt) override;
 
     Object &container() const;
