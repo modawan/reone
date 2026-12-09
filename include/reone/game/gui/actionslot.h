@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -27,6 +28,12 @@ namespace reone {
 namespace audio {
 
 class AudioSource;
+
+}
+
+namespace graphics {
+
+class Texture;
 
 }
 
@@ -82,6 +89,26 @@ struct ActionSlot {
 };
 
 /**
+ * A personal bar's icon blinks as its entry is taken: it fades out over a
+ * tenth of a second and back in over the next. Another icon taking its
+ * place ends the blink.
+ */
+class ActionIconBlink {
+public:
+    /** Starts the blink on the icon of \p entry. */
+    void start(const ContextAction &entry, ServicesView &services);
+    void update(float dt);
+    /** Ends the blink when the entry \p slot shows has another icon than the one it started on. */
+    void follow(const ActionSlot &slot, ServicesView &services);
+    /** The icon's opacity while it blinks, in place of its usual one; none once it is done. */
+    std::optional<float> opacity() const;
+
+private:
+    float _remaining {0.0f};
+    std::shared_ptr<graphics::Texture> _icon;
+};
+
+/**
  * What tells a menu entry from another: its kind and its power, item, feat,
  * skill, form, implant mode or behaviour.
  */
@@ -104,6 +131,9 @@ struct EntryIdentity {
 
 /** The two entries are the same power, item, feat, skill, form, implant mode or behaviour. */
 bool isSameEntry(const ContextAction &left, const ContextAction &right);
+
+/** Draw the icon of \p action at \p opacity. */
+void renderContextActionIconWithOpacity(const ContextAction &action, glm::mat4 transform, float opacity, ServicesView &services);
 
 /** Draw the icon of \p action, dimmed unless \p enabled. */
 void renderContextActionIcon(const ContextAction &action, glm::mat4 transform, bool enabled, ServicesView &services);

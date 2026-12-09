@@ -111,6 +111,7 @@ private:
         std::shared_ptr<graphics::Texture> downHilightFill;
         /** The entry the slot is set to; while the slot no longer offers it, the slot shows its first entry. */
         std::optional<ContextAction> selection;
+        ActionIconBlink blink;
     };
 
     /** An item the leader can draw on, and whether the leader wears it. */
