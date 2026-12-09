@@ -51,9 +51,10 @@ TEST(LogNames, should_not_find_an_unknown_name) {
 
 TEST(LogNames, should_list_every_channel) {
     auto expected = std::vector<LogChannel> {LogChannel::Global, LogChannel::Resources, LogChannel::ResourcesLookups,
-                                             LogChannel::Graphics, LogChannel::Audio, LogChannel::GUI,
+                                             LogChannel::Loading, LogChannel::Graphics, LogChannel::Audio,
+                                             LogChannel::GUI, LogChannel::Scene, LogChannel::Game,
                                              LogChannel::Perception, LogChannel::Conversation, LogChannel::Combat,
-                                             LogChannel::Script, LogChannel::ScriptActions};
+                                             LogChannel::Script, LogChannel::ScriptActions, LogChannel::Tools};
 
     EXPECT_EQ(expected, logChannels());
 }

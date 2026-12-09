@@ -91,7 +91,7 @@ By default the game draws the cursor at the end of each frame, so it moves only 
 
 Levels, from the most written to the least: `trace`, `debug`, `info`, `warn`, `error` and `off`. Without a level on its own, the default is `info`.
 
-Channels: `global`, `resources`, `graphics`, `audio`, `gui`, `perception`, `conversation`, `combat` and `script`, with `resources.lookups` under `resources` and `script.actions` under `script`. `resources.lookups` logs, at debug, each resource looked up to load the textures, models, scripts and other game files the engine caches, and which source answered it, if any. The script channel logs script runs at debug and every instruction at trace, and `script.actions` logs the engine actions scripts call at debug, with their warnings and errors.
+Channels: `global`, `resources`, `loading`, `graphics`, `audio`, `gui`, `scene`, `game`, `perception`, `conversation`, `combat`, `script` and `tools`, with `resources.lookups` under `resources` and `script.actions` under `script`. `resources.lookups` logs, at debug, each resource looked up to load the textures, models, scripts and other game files the engine caches, and which source answered it, if any. The script channel logs script runs at debug and every instruction at trace, and `script.actions` logs the engine actions scripts call at debug, with their warnings and errors.
 
 An entry the engine can't read is skipped, with a warning on the error stream and in the log saying why. That includes the numbers older configurations used for `logsev`. The `logch` channel mask is gone: a `logch` line in `reone.cfg` is ignored, and `--logch` on the command line is an unknown option.
 
