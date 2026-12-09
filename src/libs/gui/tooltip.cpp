@@ -94,6 +94,16 @@ void Tooltip::closePanel(const IGUI &gui) {
     }
 }
 
+// Another part is another control to the tooltip: one held back since a
+// press may show again after the wait.
+void Tooltip::restart() {
+    if (_shown) {
+        remove();
+    }
+    setTemporarilyDisabled(false);
+    resetTimer();
+}
+
 void Tooltip::press() {
     if (_shown) {
         remove();

@@ -92,6 +92,12 @@ public:
      * tooltip held back since a press may show again after the next wait.
      */
     void turnWheel(bool overList);
+    /**
+     * The control the pointer is on shows another part, as a list another
+     * row: a tooltip shown goes, one held back since a press is let go, and
+     * the wait starts again.
+     */
+    void restart();
     /** \p gui is gone: the tooltip forgets its controls. */
     void forget(const IGUI &gui);
 

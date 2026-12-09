@@ -124,6 +124,9 @@ constexpr glm::vec3 kColorPurple = glm::vec3(0.95f, 0.0f, 0.85f);
 /** The orange both games show a level gained and the maps' companions in, and KotOR the HUD's line for a debilitated leader. */
 constexpr glm::vec3 kColorOrange = glm::vec3(0.98f, 0.45f, 0.0f);
 
+/** KotOR's standard blue: a key mapping row's frame and an unchosen filter's text. */
+constexpr glm::vec3 kK1ColorStandardBlue = glm::vec3(0.0f, 0.64f, 0.96f);
+
 /** The colour of plain values on TSL's in-game screens. */
 constexpr glm::vec3 kTSLColorNewText = glm::vec3(0.1f, 0.7f, 0.55f);
 /** The colour of raised values, and lowered costs, on TSL's in-game screens. */

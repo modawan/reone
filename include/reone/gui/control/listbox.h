@@ -21,6 +21,7 @@
 #include "imagebutton.h"
 #include "scrollbar.h"
 
+#include <functional>
 #include <optional>
 
 namespace reone {
@@ -63,6 +64,21 @@ public:
         std::optional<bool> on;
         /** A line of a block of text, which the pointer does not enter. */
         bool textLine {false};
+        /**
+         * A box drawn through the prototype at the row's right end, as a
+         * second column, the row's own text keeping the rest less a gap: its
+         * text, its width and the gap, in authored pixels, its border colour
+         * in place of the prototype's, and whether its border pulses. The
+         * box is never hilighted.
+         */
+        struct SideBox {
+            std::string text;
+            int width {0};
+            int gap {0};
+            std::optional<glm::vec3> borderColor;
+            bool pulsing {false};
+        };
+        std::optional<SideBox> sideBox;
 
         std::vector<std::string> _textLines;
     };
@@ -85,6 +101,11 @@ public:
 
     void clearItems();
     void addItem(Item &&item);
+    /**
+     * Change a row without rebuilding the list: its colours and side box. Its
+     * text is not broken into lines again.
+     */
+    void updateItem(int index, const std::function<void(Item &)> &change) { change(_items.at(static_cast<size_t>(index))); }
     /** Change a row's on state without rebuilding the list. */
     void setItemOn(int index, bool on) { _items.at(static_cast<size_t>(index)).on = on; }
     /**
@@ -137,11 +158,11 @@ public:
     /**
      * A press on a drawn row or on the enabled scroll bar, shown whether or
      * not the rows fit, keeps the mouse with the list until the release; a
-     * press elsewhere does nothing. In a list that selects on click, a press
-     * on another row than the selected one selects it and chooses it. On the
-     * scroll bar, an arrow scrolls a row as
-     * the wheel does, the track before or after the thumb a page back or on
-     * (scrollPage), and the thumb drags (ScrollBar::press).
+     * press elsewhere does nothing. A press on another row than the
+     * selected one selects it, and in a list that selects on click chooses it.
+     * On the scroll bar, an arrow scrolls a row as the wheel does, the track
+     * before or after the thumb a page back or on (scrollPage), and the thumb
+     * drags (ScrollBar::press).
      *
      * @return whether the list keeps the mouse
      */
@@ -282,6 +303,8 @@ public:
      * layout.
      */
     void setItemAuthoredHeight(int height);
+    /** Sets the rows' authored height so that, as laid out now, they are \p height screen pixels tall. */
+    void setItemHeight(int height);
     /**
      * Whether the enabled scroll bar is drawn; it takes the press either way.
      * Drawn unless set otherwise.
@@ -407,6 +430,8 @@ public:
      * Clearing the rows or the selection does not call it.
      */
     void setOnSelectedItemChanged(std::function<void(int)> fn) { _onSelectedItemChanged = std::move(fn); }
+    /** Called as the pointer moves onto another drawn row of the list, or off the rows (-1). */
+    void setOnPointedItemChanged(std::function<void(int)> fn) { _onPointedItemChanged = std::move(fn); }
     void setOnItemDoubleClick(std::function<void(const std::string &)> fn) { _onItemDoubleClick = std::move(fn); }
 
     // END Event listeners
@@ -482,6 +507,9 @@ private:
     std::function<void(const std::string &)> _onItemClick;
     std::function<void(const std::string &)> _onItemDoubleClick;
     std::function<void(int)> _onSelectedItemChanged;
+    std::function<void(int)> _onPointedItemChanged;
+    /** The drawn row the pointer was last on, or -1. */
+    int _pointedItemIndex {-1};
 
     // END Event listeners
 
@@ -600,6 +628,17 @@ private:
         const glm::ivec2 &screenSize,
         const glm::ivec2 &offset,
         const Item &item,
+        scene::IRenderPass &pass);
+    /** The width a row's side box and its gap take from the row's text; 0 without one. */
+    int sideBoxRoom(const Item &item) const;
+    /** A width in the prototype's authored pixels, at the width the prototype is drawn at. */
+    int scaledProtoWidth(int authoredWidth) const;
+    /** Draws a row's side box through the prototype, at the right end of the row's extent \p row. */
+    void renderSideBox(
+        const glm::ivec2 &screenSize,
+        const glm::ivec2 &offset,
+        const Control::Extent &row,
+        const Item::SideBox &box,
         scene::IRenderPass &pass);
 };
 

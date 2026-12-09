@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <tuple>
 
 #include <boost/format.hpp>
@@ -31,8 +32,10 @@
 #include "reone/graphics/window.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/guis.h"
+#include "reone/resource/2da.h"
 #include "reone/resource/exception/notfound.h"
 #include "reone/resource/parser/gff/gui.h"
+#include "reone/resource/provider/2das.h"
 #include "reone/resource/provider/gffs.h"
 #include "reone/resource/strings.h"
 
@@ -167,6 +170,7 @@ void OptionsMenu::onGUILoaded() {
                                     _advancedSoundControls.LB_DESC, _mouseControls.LB_DESC}) {
         description->setOwnSound(true);
     }
+    loadKeymapPanel();
 }
 
 /** How far below its layout KotOR's main menu sets its options, in layout units. */
@@ -541,6 +545,9 @@ void OptionsMenu::loadGameplayPanel() {
     }
     controls.BTN_MOUSE->setOnClick([this]() {
         openMousePanel();
+    });
+    std::static_pointer_cast<Button>(find("BTN_KEYMAP"))->setOnClick([this]() {
+        openKeymapPanel();
     });
     // The defaults are the normal difficulty, autosave and combat movement
     // on, and the other boxes off.
@@ -1474,6 +1481,312 @@ void OptionsMenu::showMouseOptions() {
     const auto &mouse = _game.options().game.mouse;
     _mouseControls.SLI_MOUSESEN->setValue(mouse.sensitivity);
     _mouseControls.CB_REVBUTTONS->setOn(mouse.reverseButtons);
+}
+
+// Keyboard configuration
+
+// The page shows the two-key rows, each A row before its B row, then the
+// single-key rows, of the input events the title knows.
+static constexpr int kKeymapTwoKeyRows = InputEvents::lastTwoKey - InputEvents::firstTwoKey + 1;
+// A row's key is drawn in a box this wide at the row's right end, this far
+// from the row's name, in the list's authored pixels.
+static constexpr int kKeymapKeyBoxWidth = 195;
+static constexpr int kKeymapKeyBoxGap = 2;
+
+void OptionsMenu::loadKeymapPanel() {
+    _keymapGUI = loadPage("optkeymapping");
+    // The filters never take the keyboard.
+    followKeyboard(*_keymapGUI, {"BTN_Filter_Move", "BTN_Filter_Game", "BTN_Filter_Mini"});
+    auto find = [this](const std::string &tag) { return _keymapGUI->findControl(tag); };
+    auto &controls = _keymapControls;
+    controls.BTN_Accept = std::static_pointer_cast<Button>(find("BTN_Accept"));
+    controls.BTN_Cancel = std::static_pointer_cast<Button>(find("BTN_Cancel"));
+    controls.BTN_Default = std::static_pointer_cast<Button>(find("BTN_Default"));
+    controls.BTN_Filter_Game = std::static_pointer_cast<Button>(find("BTN_Filter_Game"));
+    controls.BTN_Filter_Mini = std::static_pointer_cast<Button>(find("BTN_Filter_Mini"));
+    controls.BTN_Filter_Move = std::static_pointer_cast<Button>(find("BTN_Filter_Move"));
+    controls.LST_EventList = std::static_pointer_cast<ListBox>(find("LST_EventList"));
+    _keymapFilterColors = {controls.BTN_Filter_Move->text().color, controls.BTN_Filter_Game->text().color,
+                           controls.BTN_Filter_Mini->text().color};
+
+    // Choosing a filter ends a binding.
+    controls.BTN_Filter_Move->setOnClick([this]() {
+        captureKeymapKey(std::nullopt);
+        showKeymapFilter(0, true);
+    });
+    controls.BTN_Filter_Game->setOnClick([this]() {
+        captureKeymapKey(std::nullopt);
+        showKeymapFilter(1, true);
+    });
+    controls.BTN_Filter_Mini->setOnClick([this]() {
+        captureKeymapKey(std::nullopt);
+        showKeymapFilter(2, true);
+    });
+    // A click or Return on a row that can change binds the next key to it; a
+    // click on another row ends the binding before it.
+    auto &list = *controls.LST_EventList;
+    list.setOnSelectedItemChanged([this](int) {
+        captureKeymapKey(std::nullopt);
+    });
+    list.setOnItemClick([this](const std::string &tag) {
+        const size_t row = static_cast<size_t>(std::stoi(tag));
+        if (!_keymapRows.at(row).fixed) {
+            captureKeymapKey(row);
+        }
+    });
+    // A row's tooltip is its description; the wait starts again on each row
+    // the pointer moves onto.
+    list.setOnPointedItemChanged([this](int index) {
+        std::string text;
+        if (index >= 0 && index < static_cast<int>(_keymapShown.size())) {
+            text = _services.resource.strings.getText(_keymapRows[_keymapShown[static_cast<size_t>(index)]].descriptionStrRef);
+        }
+        _keymapControls.LST_EventList->setTooltip(std::move(text));
+        _services.gui.guis.tooltip().restart();
+    });
+    // Default gives every row that can change the keymap's key; Accept keeps
+    // the changes and Cancel drops them.
+    controls.BTN_Default->setOnClick([this]() {
+        for (size_t i = 0; i < _keymapRows.size(); ++i) {
+            auto &row = _keymapRows[i];
+            if (row.fixed) {
+                continue;
+            }
+            row.key = _game.keymapDefaultKey(row.label);
+            row.changed = row.key != row.originalKey;
+            row.touched = true;
+        }
+        for (size_t i = 0; i < _keymapShown.size(); ++i) {
+            showKeymapRow(_keymapShown[i]);
+        }
+    });
+    controls.BTN_Accept->setOnClick([this]() {
+        acceptKeymap();
+    });
+    controls.BTN_Cancel->setOnClick([this]() {
+        closeModalPanel();
+    });
+}
+
+void OptionsMenu::openKeymapPanel() {
+    readKeymapRows();
+    auto &controls = _keymapControls;
+    // A row is twice as high as its text, in the font now chosen, and its
+    // frame.
+    auto &list = *controls.LST_EventList;
+    const auto &proto = list.protoItem();
+    list.setItemHeight(2 * (proto.idealTextHeight(1) + std::max(proto.borderDimension(), proto.hilightDimension())));
+    controls.BTN_Filter_Move->setTextColor(_keymapFilterColors[0]);
+    controls.BTN_Filter_Game->setTextColor(_keymapFilterColors[1]);
+    controls.BTN_Filter_Mini->setTextColor(_keymapFilterColors[2]);
+    showKeymapFilter(0, false);
+    // The page enters the control under the pointer as it opens, and then
+    // its list holds the keyboard. Closing the page, by Cancel, Escape or
+    // leaving the options, ends a binding.
+    _keymapGUI->clearActiveControl();
+    openModalPanel(_keymapGUI, [this]() {
+        captureKeymapKey(std::nullopt);
+    });
+    _keymapGUI->setActiveControl(list);
+}
+
+// A row shows unless it is disabled, or neither can be remapped nor must be
+// shown; one that must be shown is fixed, whether or not it can be remapped.
+void OptionsMenu::readKeymapRows() {
+    _keymapRows.clear();
+    auto keymap = _services.resource.twoDas.get("keymap");
+    if (!keymap) {
+        return;
+    }
+    std::vector<std::string> labels;
+    for (int i = 0; i < kKeymapTwoKeyRows; ++i) {
+        const std::string event = std::to_string(InputEvents::firstTwoKey + i);
+        labels.push_back("action" + event + "a");
+        labels.push_back("action" + event + "b");
+    }
+    const int lastSingle = _game.isTSL() ? InputEvents::lastMappedTSL : InputEvents::lastMappedK1;
+    for (int event = InputEvents::firstMapped; event <= lastSingle; ++event) {
+        labels.push_back("action" + std::to_string(event));
+    }
+    for (const auto &label : labels) {
+        const int index = keymap->indexByLabel(label);
+        if (index == -1) {
+            continue;
+        }
+        const bool remappable = keymap->getInt(index, "remappable", 0) != 0;
+        const bool forceDisplay = keymap->getInt(index, "forcedisplay", 0) != 0;
+        if ((!remappable && !forceDisplay) || keymap->getInt(index, "disabled", 0) == 1) {
+            continue;
+        }
+        KeymapRow row;
+        row.label = label;
+        row.filter = keymap->getInt(index, "page", 0);
+        row.sortPosition = keymap->getInt(index, "sortpos", -1);
+        row.nameStrRef = keymap->getInt(index, "actionstrref", -1);
+        row.descriptionStrRef = keymap->getInt(index, "descstrref", -1);
+        // Rows that share an input class cannot share a key.
+        row.inputClasses = Game::inputClassesOfRow(*keymap, index);
+        row.fixed = forceDisplay;
+        row.originalKey = _game.keymapRowKey(label);
+        row.key = row.originalKey;
+        _keymapRows.push_back(std::move(row));
+    }
+}
+
+// The filter's rows go in their sort order, rows that sort alike in the order
+// read. The chosen filter is drawn in KotOR's yellow or TSL's highlight; once
+// a filter has been chosen, the others are drawn in KotOR's blue or TSL's text
+// colour.
+void OptionsMenu::showKeymapFilter(int filter, bool chosenByPlayer) {
+    const bool tsl = _game.isTSL();
+    const glm::vec3 chosen {tsl ? kTSLColorNewHighlight : kGUIColorHilight};
+    const glm::vec3 other {tsl ? kTSLColorNewText : kK1ColorStandardBlue};
+    auto &controls = _keymapControls;
+    const std::array<Button *, 3> buttons {controls.BTN_Filter_Move.get(), controls.BTN_Filter_Game.get(), controls.BTN_Filter_Mini.get()};
+    for (int i = 0; i < static_cast<int>(buttons.size()); ++i) {
+        if (i == filter) {
+            buttons[static_cast<size_t>(i)]->setTextColor(chosen);
+        } else if (chosenByPlayer) {
+            buttons[static_cast<size_t>(i)]->setTextColor(other);
+        }
+    }
+
+    _keymapShown.clear();
+    for (size_t i = 0; i < _keymapRows.size(); ++i) {
+        if (_keymapRows[i].filter == filter) {
+            _keymapShown.push_back(i);
+        }
+    }
+    std::stable_sort(_keymapShown.begin(), _keymapShown.end(), [this](size_t a, size_t b) {
+        return _keymapRows[a].sortPosition < _keymapRows[b].sortPosition;
+    });
+    // The rows go, and the description of the one the pointer was on with them.
+    auto &list = *controls.LST_EventList;
+    list.clearItems();
+    list.setTooltip({});
+    for (size_t row : _keymapShown) {
+        list.addItem(keymapItem(row));
+    }
+}
+
+// A row names its action, and its key in a box at its right end, "None Set"
+// for none. Once its key has been set or its binding ended, a changed row is
+// framed in KotOR's purple or TSL's bonus colour and another in KotOR's blue or
+// TSL's green; a fixed row is otherwise framed grey with its name dimmed. The row
+// being bound frames its key in KotOR's yellow or TSL's highlight, pulsing.
+ListBox::Item OptionsMenu::keymapItem(size_t index) const {
+    const auto &row = _keymapRows[index];
+    const bool tsl = _game.isTSL();
+    ListBox::Item item;
+    item.tag = std::to_string(index);
+    item.text = _services.resource.strings.getText(row.nameStrRef);
+    ListBox::Item::SideBox box;
+    box.text = _game.keyName(row.key);
+    box.width = kKeymapKeyBoxWidth;
+    box.gap = kKeymapKeyBoxGap;
+    std::optional<glm::vec3> frame;
+    if (row.touched) {
+        frame = row.changed ? (tsl ? kTSLColorNewBonus : kColorPurple) : (tsl ? kTSLColorNewGreen : kK1ColorStandardBlue);
+        item.borderColor = frame;
+        box.borderColor = frame;
+    } else if (row.fixed) {
+        item.borderColor = kColorDisabledIcon;
+    }
+    if (row.fixed) {
+        item.textColor = tsl ? kTSLColorDisabledText : kK1ColorDisabledText;
+        item.hilightColor = kColorDisabledIcon;
+    }
+    if (_keymapCapture == index) {
+        box.borderColor = tsl ? kTSLColorNewHighlight : kGUIColorHilight;
+        box.pulsing = true;
+    }
+    item.sideBox = std::move(box);
+    return item;
+}
+
+void OptionsMenu::showKeymapRow(size_t row) {
+    const auto shown = std::find(_keymapShown.begin(), _keymapShown.end(), row);
+    if (shown == _keymapShown.end()) {
+        return;
+    }
+    auto item = keymapItem(row);
+    _keymapControls.LST_EventList->updateItem(static_cast<int>(shown - _keymapShown.begin()), [&item](ListBox::Item &listed) {
+        listed.borderColor = item.borderColor;
+        listed.textColor = item.textColor;
+        listed.hilightColor = item.hilightColor;
+        listed.sideBox = std::move(item.sideBox);
+    });
+}
+
+// While a row is being bound every keyboard key goes to it, and the pointer
+// leaves it chosen until another row is clicked. A row stops being bound once
+// a key is set, Escape is pressed, another row or a filter is clicked or the
+// page closes, and then shows whether it changed.
+void OptionsMenu::captureKeymapKey(std::optional<size_t> row) {
+    if (_keymapCapture && _keymapCapture != row) {
+        const size_t previous = *_keymapCapture;
+        _keymapCapture.reset();
+        _keymapRows[previous].touched = true;
+        showKeymapRow(previous);
+    }
+    _keymapCapture = row;
+    _keymapControls.LST_EventList->setSelectionMode(row ? ListBox::SelectionMode::OnClick : ListBox::SelectionMode::OnHover);
+    if (!row) {
+        _game.stopCapturingKeys();
+        return;
+    }
+    _game.captureKeys([this](input::KeyCode code) {
+        bindCapturedKey(code);
+    });
+    showKeymapRow(*row);
+}
+
+// Escape ends the binding with a click. A key the player may not bind is
+// passed over and the binding goes on. Another key is set with a click, and
+// leaves every other row with that key that shares an input class with the row
+// without one.
+void OptionsMenu::bindCapturedKey(input::KeyCode code) {
+    if (!_keymapCapture) {
+        return;
+    }
+    if (code == input::KeyCode::Escape) {
+        captureKeymapKey(std::nullopt);
+        playClickSound();
+        return;
+    }
+    const auto key = _game.bindableKeyOf(code);
+    if (!key) {
+        return;
+    }
+    const size_t bound = *_keymapCapture;
+    for (size_t i = 0; i < _keymapRows.size(); ++i) {
+        auto &other = _keymapRows[i];
+        if (i == bound || (other.inputClasses & _keymapRows[bound].inputClasses) == 0 || other.key != *key) {
+            continue;
+        }
+        other.key = 0;
+        other.changed = other.key != other.originalKey;
+        other.touched = true;
+        showKeymapRow(i);
+    }
+    auto &row = _keymapRows[bound];
+    row.key = *key;
+    row.changed = row.key != row.originalKey;
+    captureKeymapKey(std::nullopt);
+    playClickSound();
+}
+
+void OptionsMenu::acceptKeymap() {
+    std::map<std::string, int> keys;
+    for (const auto &row : _keymapRows) {
+        if (!row.fixed && row.changed) {
+            keys[row.label] = row.key;
+        }
+    }
+    if (!keys.empty()) {
+        _game.bindKeymapKeys(keys);
+    }
+    closeModalPanel();
 }
 
 } // namespace game
