@@ -180,16 +180,20 @@ void ComputerGUI::onGUILoaded() {
     _humClip = _services.resource.audioClips.get(kHumResRef);
 }
 
+// The message and the replies keep their layout's text colour: KotOR's
+// lavender, TSL's pale olive.
 void ComputerGUI::configureMessage() {
+    // The message is a label: the pointer neither selects it nor gives the
+    // list the keys.
+    _controls.LB_MESSAGE->setItemsInteractive(false);
     _controls.LB_MESSAGE->setProtoMatchContent(true);
-    _controls.LB_MESSAGE->protoItem().setHilightColor(_hilightColor);
-    _controls.LB_MESSAGE->protoItem().setTextColor(_baseColor);
 }
 
+// The reply under the pointer or the keys lights up in KotOR's yellow, or in
+// TSL in white.
 void ComputerGUI::configureReplies() {
     _controls.LB_REPLIES->setProtoMatchContent(true);
-    _controls.LB_REPLIES->protoItem().setHilightColor(_hilightColor);
-    _controls.LB_REPLIES->protoItem().setTextColor(_baseColor);
+    _controls.LB_REPLIES->protoItem().setHilightColor(isTSL() ? kColorWhite : _hilightColor);
     _controls.LB_REPLIES->setOnItemClick([this](auto &item) {
         int replyIdx = stoi(item);
         pickReply(replyIdx);
