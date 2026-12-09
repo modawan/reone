@@ -22,6 +22,7 @@
 #include "../fixtures/game.h"
 #include "../fixtures/scene.h"
 
+#include "reone/game/action/wait.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/hud.h"
 #include "reone/game/object/area.h"
@@ -49,6 +50,7 @@ void reone::game::TestGameModule::showHUDTargetMenu(HUD &hud, std::shared_ptr<Ob
     auto &select = hud._select;
     select._selectedObject = std::move(target);
     select._selectedScreenCoords = glm::vec3(0.5f, 0.5f, 0.5f);
+    select._menuScreenCoords = glm::vec3(0.5f, 0.5f, 0.5f);
     select._actionSlots.clear();
     for (int i = 0; i < SelectionOverlay::kNumActionSlots; ++i) {
         ActionSlot slot;
@@ -71,6 +73,15 @@ int reone::game::TestGameModule::hudTargetMenuHover(const HUD &hud) {
 
 void reone::game::TestGameModule::addHUDTargetMenuEntry(HUD &hud, int column) {
     hud._select._actionSlots[column].actions.emplace_back(ActionType::AttackObject);
+}
+
+glm::ivec2 reone::game::TestGameModule::hudTargetMenuIcon(const HUD &hud, int column) {
+    const glm::vec4 icon = hud._select.getColumnScreenRect(hud._select._columns[column].icon);
+    return {static_cast<int>(icon.x + 0.5f * icon.z), static_cast<int>(icon.y + 0.5f * icon.w)};
+}
+
+void reone::game::TestGameModule::wireHUDClearAll(HUD &hud) {
+    hud._select.setOnClearAll([&hud]() { hud.clearAllActions(); });
 }
 
 int reone::game::TestGameModule::hudTargetMenuEntry(const HUD &hud, int column) {
@@ -276,6 +287,28 @@ TEST_F(HUDInputTest, the_action_keys_do_nothing_while_a_conversation_is_under_wa
     _game->setDialogUnderWay(false);
     _game->pressTargetActionKey(0);
     EXPECT_EQ(1, TestGameModule::hudTargetMenuEntry(*_hud, 0));
+}
+
+TEST_F(HUDInputTest, a_target_entry_clicked_with_shift_held_first_clears_the_queue) {
+    TestGameModule::showHUDTargetMenu(*_hud, _companion);
+    TestGameModule::wireHUDClearAll(*_hud);
+    const glm::ivec2 icon = TestGameModule::hudTargetMenuIcon(*_hud, 0);
+    _leader->setPartyCombatMode(true);
+    _leader->addAction(_game->newAction<WaitAction>(10.0f));
+
+    // A plain click leaves the queue as it is.
+    _game->handle(motion(icon));
+    _game->handle(press(icon));
+    _game->handle(release(icon));
+    EXPECT_TRUE(_leader->partyCombatMode());
+    EXPECT_TRUE(_leader->hasOrdinaryActionsPending());
+
+    // With Shift held the click clears it first, leaving combat mode.
+    _game->handle(keyDown(input::KeyCode::LeftShift));
+    _game->handle(press(icon));
+    _game->handle(release(icon));
+    EXPECT_FALSE(_leader->partyCombatMode());
+    EXPECT_FALSE(_leader->hasOrdinaryActionsPending());
 }
 
 TEST_F(HUDInputTest, a_click_in_the_world_does_nothing_while_a_conversation_is_under_way) {

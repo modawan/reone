@@ -66,6 +66,8 @@ public:
     void render();
     /** Take the rejection message off the bar's description. */
     void clearRejection() { _feedback.clearRejection(); }
+    /** What clears all the leader's actions, which an entry clicked with the alternate actions key held does first. */
+    void setOnClearAll(std::function<void()> clearAll) { _clearAll = std::move(clearAll); }
     /** Take the entry slot \p index shows, as a click on its icon does. */
     void useSlot(size_t index);
     /**
@@ -145,6 +147,7 @@ private:
     std::optional<PartyItemTarget> _partyItemTarget;
     /** The party member pointed at while the bar waits for one. */
     std::optional<int> _pointedMember;
+    std::function<void()> _clearAll;
 
     /** Scroll \p guiSlot to its previous entry for a positive \p y, otherwise to its next. */
     void handleMouseWheel(Slot &guiSlot, int x, int y);

@@ -387,6 +387,11 @@ void SelectionOverlay::useColumn(int index) {
     if (!columnsShown()) {
         return;
     }
+    // With the alternate actions key held, all the leader's actions are
+    // cleared first.
+    if (_game.alternateActionsHeld() && _clearAll) {
+        _clearAll();
+    }
 
     std::shared_ptr<Creature> leader(_game.party().getLeader());
     if (!leader)
