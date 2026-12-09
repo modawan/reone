@@ -103,7 +103,7 @@ const std::array<std::pair<std::string_view, bool AutoPauseOptions::*>, 6> kAuto
     {"New Target Selected", &AutoPauseOptions::newTargetSelected},
 }};
 
-const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 15> kKeybindOptionsKeys {{
+const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 22> kKeybindOptionsKeys {{
     {"moveForward", &KeybindOptions::moveForward},
     {"moveBackward", &KeybindOptions::moveBackward},
     {"moveLeft", &KeybindOptions::moveLeft},
@@ -119,6 +119,13 @@ const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 15> kKe
     {"cancelCombat", &KeybindOptions::cancelCombat},
     {"defaultAction", &KeybindOptions::defaultAction},
     {"pause", &KeybindOptions::pause},
+    {"targetLeftAction", &KeybindOptions::targetLeftAction},
+    {"targetMiddleAction", &KeybindOptions::targetMiddleAction},
+    {"targetRightAction", &KeybindOptions::targetRightAction},
+    {"personalPowerAction", &KeybindOptions::personalPowerAction},
+    {"personalMedicalAction", &KeybindOptions::personalMedicalAction},
+    {"personalOtherAction", &KeybindOptions::personalOtherAction},
+    {"personalMinesAction", &KeybindOptions::personalMinesAction},
 }};
 
 std::string trim(const std::string &s) {

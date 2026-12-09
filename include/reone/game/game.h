@@ -950,6 +950,14 @@ public:
     void presentCombatMessage(int strref);
     /** End the choice of a party member to use an item on, if the main interface is making one. */
     void cancelPartyItemTarget();
+    /**
+     * A target column's key, \p column from the left, for the main interface,
+     * while play is on the screen with no conversation under way and the game
+     * not over.
+     */
+    void pressTargetActionKey(int column);
+    /** A personal bar's key, \p bar from the left, for the main interface, under the same rule. */
+    void pressPersonalActionKey(int bar);
     /** Append a feedback line from a string reference, filling the given custom tokens. */
     void addFeedbackMessage(int strRef, const std::map<int, std::string> &tokens = {});
 
@@ -2363,6 +2371,8 @@ private:
 
     /** Whether the tutorial window is open and over the other message box, or that box is closed. */
     bool isTutorialPopupOver() const;
+    /** Play is on the screen, with no conversation under way and the game not over. */
+    bool actionKeysLive() const;
     /**
      * The other message box, about to be shown, goes over the tutorial window
      * unless it is shown already. A box it is showing gives way to it (see

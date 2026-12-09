@@ -65,6 +65,14 @@ struct KeybindOptions {
     Keybind cancelCombat {input::KeyCode::F};
     Keybind defaultAction {input::KeyCode::R};
     Keybind pause {input::KeyCode::Space, input::KeyCode::Pause};
+    /** The target columns' keys, from the left, and the personal bars': powers, healing, other items, mines. */
+    Keybind targetLeftAction {input::KeyCode::Key1};
+    Keybind targetMiddleAction {input::KeyCode::Key2};
+    Keybind targetRightAction {input::KeyCode::Key3};
+    Keybind personalPowerAction {input::KeyCode::Key4};
+    Keybind personalMedicalAction {input::KeyCode::Key5};
+    Keybind personalOtherAction {input::KeyCode::Key6};
+    Keybind personalMinesAction {input::KeyCode::Key7};
 
     static KeybindOptions load(const std::filesystem::path &path, const int index);
     void save(const std::filesystem::path &path, const int index) const;

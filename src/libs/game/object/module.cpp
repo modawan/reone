@@ -18,6 +18,7 @@
 #include "reone/game/object/module.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -1861,7 +1862,31 @@ bool Module::handleKeyDown(const input::KeyEvent &event) {
             onObjectClick(selected, false);
         }
         return true;
-    } else if (keybinds.cycleTargetLeft.check(event.code) || keybinds.cycleTargetRight.check(event.code)) {
+    }
+    // The action menus' keys take the entry a target column or a personal
+    // bar shows; they do not repeat.
+    const std::array<Keybind *, 3> targetKeys {
+        &keybinds.targetLeftAction, &keybinds.targetMiddleAction, &keybinds.targetRightAction};
+    for (int column = 0; column < static_cast<int>(targetKeys.size()); ++column) {
+        if (targetKeys[column]->check(event.code)) {
+            if (!event.repeat) {
+                _game.pressTargetActionKey(column);
+            }
+            return true;
+        }
+    }
+    const std::array<Keybind *, 4> personalKeys {
+        &keybinds.personalPowerAction, &keybinds.personalMedicalAction, &keybinds.personalOtherAction,
+        &keybinds.personalMinesAction};
+    for (int bar = 0; bar < static_cast<int>(personalKeys.size()); ++bar) {
+        if (personalKeys[bar]->check(event.code)) {
+            if (!event.repeat) {
+                _game.pressPersonalActionKey(bar);
+            }
+            return true;
+        }
+    }
+    if (keybinds.cycleTargetLeft.check(event.code) || keybinds.cycleTargetRight.check(event.code)) {
         // Either key ends the choice of a party member to use an item on.
         _game.cancelPartyItemTarget();
         if (_game.cameraType() != CameraType::ThirdPerson) {

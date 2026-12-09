@@ -100,6 +100,16 @@ public:
     void resetStatusSummaryPresentation();
     /** End the action bar's choice of a party member to use an item on. */
     void cancelPartyItemTarget() { _actionBar.cancelPartyItemTarget(); }
+    /**
+     * A target column's key: takes the entry column \p column shows, or with
+     * the alternate actions key held steps it to its next entry.
+     */
+    void pressTargetActionKey(int column);
+    /**
+     * A personal bar's key: takes the entry bar \p bar shows, or with the
+     * alternate actions key held steps it to its next entry.
+     */
+    void pressPersonalActionKey(int bar);
 
     /** Exposes representative HUD state for the scripted gallery fixture. */
     void showCapturePresentation(bool combat);
