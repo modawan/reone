@@ -96,6 +96,9 @@ private:
     wxChoice *_choiceLogSeverity;
     std::vector<std::pair<LogChannel, wxChoice *>> _choiceLogChannels;
     wxChoice *_choiceLogBacktraces;
+    // Touchpads turn the wheel a fraction of a notch at a time, so the
+    // rotation over the channel dropdowns adds up until it makes a notch.
+    int _logChannelsWheelRotation {0};
 
     void OnLaunch(wxCommandEvent &event);
     void OnSaveConfig(wxCommandEvent &event);
