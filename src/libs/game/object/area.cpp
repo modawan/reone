@@ -4470,7 +4470,7 @@ int Area::soundOcclusion(const Creature &listener, const Creature &source, const
 void Area::notifyPerception(const std::shared_ptr<Creature> &observer, const std::shared_ptr<Object> &target,
                             PerceptionEvent event) {
     static const char *const kNames[] = {"heard by", "inaudible to", "seen by", "vanished from"};
-    debug(LogChannel::Perception, "%s %s %s", target->tag(), kNames[static_cast<int>(event)], observer->tag());
+    debug(LogChannel::GamePerception, "%s %s %s", target->tag(), kNames[static_cast<int>(event)], observer->tag());
     _perceptionNotices.push_back({observer, target, event});
 }
 

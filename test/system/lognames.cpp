@@ -53,7 +53,7 @@ TEST(LogNames, should_list_every_channel) {
     auto expected = std::vector<LogChannel> {LogChannel::Global, LogChannel::Resources, LogChannel::ResourcesLookups,
                                              LogChannel::Loading, LogChannel::Graphics, LogChannel::Audio,
                                              LogChannel::GUI, LogChannel::Scene, LogChannel::Game,
-                                             LogChannel::Perception, LogChannel::Conversation, LogChannel::Combat,
+                                             LogChannel::GamePerception, LogChannel::GameConversation, LogChannel::GameCombat,
                                              LogChannel::Script, LogChannel::ScriptActions, LogChannel::Tools};
 
     EXPECT_EQ(expected, logChannels());
@@ -83,6 +83,13 @@ TEST(LogNames, should_spell_each_channels_name_in_its_identifier) {
 TEST(LogNames, should_give_a_child_channel_its_parent) {
     EXPECT_EQ(LogChannel::Script, logChannelParent(LogChannel::ScriptActions));
     EXPECT_EQ(std::nullopt, logChannelParent(LogChannel::Script));
+}
+
+TEST(LogNames, should_give_a_parent_to_each_dotted_name) {
+    for (auto channel : logChannels()) {
+        auto name = std::string(logChannelName(channel));
+        EXPECT_EQ(name.find('.') != std::string::npos, logChannelParent(channel).has_value()) << name;
+    }
 }
 
 TEST(LogNames, should_list_each_child_channel_under_its_parent) {

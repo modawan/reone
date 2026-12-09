@@ -226,7 +226,7 @@ static AttackResolution computeAttack(
 
     if (attacker.hasAssuredHit()) {
         resolution.result = AttackResultType::HitSuccessful;
-        debug(LogChannel::Combat, "computeAttack: assured hit: roll(%d)", resolution.roll);
+        debug(LogChannel::GameCombat, "computeAttack: assured hit: roll(%d)", resolution.roll);
         return resolution;
     }
 
@@ -241,14 +241,14 @@ static AttackResolution computeAttack(
     if (resolution.roll == 1) {
         resolution.result = AttackResultType::Miss;
         resolution.naturalOne = true;
-        debug(LogChannel::Combat, "computeAttack: miss: roll(1)");
+        debug(LogChannel::GameCombat, "computeAttack: miss: roll(1)");
         return resolution;
     }
 
     if (resolution.roll != 20 &&
         (resolution.roll + attackBonus) < defense) {
         resolution.result = AttackResultType::Miss;
-        debug(LogChannel::Combat, "computeAttack: miss: roll(%d), bonus(%d), defense(%d)", resolution.roll, attackBonus, defense);
+        debug(LogChannel::GameCombat, "computeAttack: miss: roll(%d), bonus(%d), defense(%d)", resolution.roll, attackBonus, defense);
         return resolution;
     }
 
@@ -286,8 +286,8 @@ static AttackResolution computeAttack(
             resolution.criticalHitImmune = criticalHitImmune;
             if (!criticalHitImmune) {
                 resolution.result = AttackResultType::CriticalHit;
-                debug(LogChannel::Combat, "computeAttack: critical hit: roll(%d), confirmation(%d),"
-                                          " bonus(%d), defense(%d), critical threat(%d)",
+                debug(LogChannel::GameCombat, "computeAttack: critical hit: roll(%d), confirmation(%d),"
+                                              " bonus(%d), defense(%d), critical threat(%d)",
                       resolution.roll, resolution.criticalConfirmationRoll, attackBonus, defense, criticalThreat);
                 return resolution;
             }
@@ -295,8 +295,8 @@ static AttackResolution computeAttack(
     }
 
     resolution.result = AttackResultType::HitSuccessful;
-    debug(LogChannel::Combat, "computeAttack: hit: roll(%d), bonus(%d), defense(%d),"
-                              " critical threat(%d)",
+    debug(LogChannel::GameCombat, "computeAttack: hit: roll(%d), bonus(%d), defense(%d),"
+                                  " critical threat(%d)",
           resolution.roll, attackBonus, defense, criticalThreat);
 
     return resolution;
@@ -405,7 +405,7 @@ static void computeWeaponDamage(
         handType));
     damage.setCutsDoors(weapon->cutsDoors());
 
-    debug(LogChannel::Combat, "computeWeaponDamage: %s -> %s (%d)", attacker.tag(), target.tag(), damage.total());
+    debug(LogChannel::GameCombat, "computeWeaponDamage: %s -> %s (%d)", attacker.tag(), target.tag(), damage.total());
 }
 
 /**
@@ -494,7 +494,7 @@ static void computeUnarmedDamage(
         false,
         handType));
 
-    debug(LogChannel::Combat, "computeUnarmedDamage: %s -> %s (%d)", attacker.tag(), target.tag(), damage.total());
+    debug(LogChannel::GameCombat, "computeUnarmedDamage: %s -> %s (%d)", attacker.tag(), target.tag(), damage.total());
 }
 
 static bool grantsExtraMainHandAttack(FeatType feat) {

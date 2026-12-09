@@ -179,7 +179,7 @@ void Conversation::start(const std::shared_ptr<Dialog> &dialog, const std::share
     }
     _pendingEntry.reset();
     _unspokenStartEntry.reset();
-    debug(LogChannel::Conversation, "Start %s", dialog->resRef);
+    debug(LogChannel::GameConversation, "Start %s", dialog->resRef);
 
     _paused = false;
     _endReached = false;
@@ -398,7 +398,7 @@ void Conversation::loadStartEntry(const std::function<void()> &opening) {
         return;
     }
     if (entryIdx == -1) {
-        debug("Finish (no active start entry)", LogChannel::Conversation);
+        debug("Finish (no active start entry)", LogChannel::GameConversation);
         finish();
         return;
     }
@@ -654,7 +654,7 @@ static std::string getVariedSound(const Dialog::EntryReply &node, int variation)
 void Conversation::loadEntry(int index, bool start) {
     auto generation = _generation;
     auto dialog = _dialog; // retain nodes across callbacks, including conditions
-    debug(LogChannel::Conversation, "Load entry %d", index);
+    debug(LogChannel::GameConversation, "Load entry %d", index);
     if (start) {
         _game.areaMusic().playDialogAmbientTrack(_dialog->ambientTrack);
     }
@@ -1258,7 +1258,7 @@ void Conversation::pickReply(int index) {
     }
     auto generation = _generation;
     const Dialog::EntryReply &reply = *_replies[index];
-    debug(LogChannel::Conversation, "Pick reply %d", index);
+    debug(LogChannel::GameConversation, "Pick reply %d", index);
 
     // The chosen reply goes to the dialog list under the party leader's name.
     if (auto leader = _game.party().getLeader()) {
@@ -1293,7 +1293,7 @@ void Conversation::pickReply(int index) {
             return;
         }
         if (entryIdx == -1) {
-            debug("Finish (no active entries)", LogChannel::Conversation);
+            debug("Finish (no active entries)", LogChannel::GameConversation);
             finish();
             return;
         }
@@ -1492,7 +1492,7 @@ void Conversation::endCurrentEntry() {
     if (_autoPickFirstReply) {
         pickReply(0);
     } else if (_replies.empty()) {
-        debug("Finish (no active replies", LogChannel::Conversation);
+        debug("Finish (no active replies", LogChannel::GameConversation);
         finish();
     } else if (_autoSkip) {
         if (std::optional<int> reply = _autoSkip->trySkipReply()) {

@@ -271,7 +271,7 @@ void StartConversationAction::execute(std::shared_ptr<Action> self, Object &acto
     // immediate extra greeting when the current dialogue ends.
     if (_game.isConversationActive()) {
         debug("Discarding StartConversation, a conversation is already active",
-              LogChannel::Conversation);
+              LogChannel::GameConversation);
         // The running conversation stays under way.
         _game.globalFade().finishDialog(_fadeDialog);
         _fadeDialog.reset();
