@@ -162,14 +162,32 @@ bool MapMenu::handle(const input::Event &event) {
             break;
         }
     }
-    // A note under the pointer is lit, and a click on it selects it.
+    // A note under the pointer is lit, sounding as the pointer reaches it,
+    // and a press and release on the same note selects it.
     if (event.type == input::EventType::MouseMotion) {
-        _game.map().setHoveredNote(noteAt(event.motion.x, event.motion.y));
+        auto note = noteAt(event.motion.x, event.motion.y);
+        if (note && note != _game.map().hoveredNote()) {
+            playEnterSound();
+        }
+        _game.map().setHoveredNote(std::move(note));
+    }
+    if (event.type == input::EventType::MouseButtonDown &&
+        event.button.button == input::MouseButton::Left) {
+        _pressedNote = noteAt(event.button.x, event.button.y);
     }
     if (event.type == input::EventType::MouseButtonUp &&
         event.button.button == input::MouseButton::Left) {
-        if (auto note = noteAt(event.button.x, event.button.y)) {
+        // Taking the pressed note leaves none pressed.
+        const std::shared_ptr<Waypoint> pressed = std::move(_pressedNote);
+        auto note = noteAt(event.button.x, event.button.y);
+        if (note && note == pressed) {
+            // Choosing another note brings the pointer onto the selected
+            // note's marker, which sounds as the pointer reaching a note does.
+            const bool another = note != selectedNote();
             selectNote(note);
+            if (another) {
+                playEnterSound();
+            }
             return true;
         }
     }
@@ -177,15 +195,29 @@ bool MapMenu::handle(const input::Event &event) {
 }
 
 // The markers are drawn into the map control rather than being controls of
-// their own, so the menu tests them against the same rects it drew.
+// their own, so the menu tests them against the same rects it drew. The
+// selected note's marker, drawn larger, answers first where it overlaps
+// another; otherwise the first marker the point lies in.
 std::shared_ptr<Waypoint> MapMenu::noteAt(int x, int y) const {
+    const std::shared_ptr<Waypoint> selected = selectedNote();
+    std::shared_ptr<Waypoint> found;
     for (const auto &marker : _game.map().noteMarkers(mapBounds(), _gui->scale())) {
-        if (x >= marker.bounds[0] && x <= marker.bounds[0] + marker.bounds[2] &&
-            y >= marker.bounds[1] && y <= marker.bounds[1] + marker.bounds[3]) {
+        if (x < marker.bounds[0] || x > marker.bounds[0] + marker.bounds[2] ||
+            y < marker.bounds[1] || y > marker.bounds[1] + marker.bounds[3]) {
+            continue;
+        }
+        if (marker.waypoint == selected) {
             return marker.waypoint;
         }
+        if (!found) {
+            found = marker.waypoint;
+        }
     }
-    return nullptr;
+    return found;
+}
+
+std::shared_ptr<Waypoint> MapMenu::selectedNote() const {
+    return _selectedNoteIdx != -1 ? _notes[_selectedNoteIdx] : nullptr;
 }
 
 void MapMenu::refreshControls() {
@@ -201,6 +233,7 @@ void MapMenu::refreshControls() {
         mapImage.fillStyle = _mapFillStyle;
     }
     _notes.clear();
+    _pressedNote.reset();
     _game.map().setHoveredNote(nullptr);
 
     // The map takes every note the area places, shown or not: a note can be
@@ -292,12 +325,8 @@ int MapMenu::travelRefusal() const {
 }
 
 void MapMenu::refreshSelectedNote() {
-    std::shared_ptr<Waypoint> note;
-
     // The label keeps the selected note's text until the selection changes.
-    if (_selectedNoteIdx != -1) {
-        note = _notes[_selectedNoteIdx];
-    }
+    const std::shared_ptr<Waypoint> note = selectedNote();
     if (note && !note->mapNote().empty()) {
         std::string text(_services.resource.strings.getText(kStrRefMapNote));
         text += ": ";
