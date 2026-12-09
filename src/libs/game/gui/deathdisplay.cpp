@@ -90,6 +90,15 @@ void DeathDisplay::present() {
     showButtonsReady(false);
 }
 
+// The panel takes every key and acts on none: Return does not press the
+// button under the pointer, nor do the arrows move between them.
+bool DeathDisplay::handle(const input::Event &event) {
+    if (event.type == input::EventType::KeyDown || event.type == input::EventType::KeyUp) {
+        return true;
+    }
+    return GameGUI::handle(event);
+}
+
 void DeathDisplay::update(float dt) {
     if (_readiness > 0.0f) {
         _readiness -= dt;
