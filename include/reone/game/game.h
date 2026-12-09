@@ -924,6 +924,8 @@ public:
     /** A script shows placed camera \p cameraId in the running conversation; nothing happens without one. */
     void showConversationPlacedCamera(int cameraId);
 
+    /** Ends the bark under way, if any, and stops its sound. */
+    void endBark();
     /**
      * Shows \p text in the bark bubble for \p duration seconds, barked by
      * \p speaker, or with no speaker. A bark with a speaker shows only while
