@@ -18,6 +18,8 @@
 #include "reone/game/gui/mainmenu.h"
 
 #include <algorithm>
+#include <array>
+#include <string_view>
 
 #include <boost/format.hpp>
 
@@ -329,13 +331,24 @@ bool MainMenu::handle(const input::Event &event) {
     if (!_page) {
         return GameGUI::handle(event);
     }
-    // An open page takes every input; Escape closes it as Close does.
+    // An open page takes every input; Escape closes it with a click, as Back
+    // does.
     if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
+        playClickSound();
         closePage();
         return true;
     }
     _page->handle(event);
     return true;
+}
+
+void MainMenu::onClick(const std::string &control) {
+    static constexpr std::array<std::string_view, 4> kSilentMusicButtons {"BTN_PLAY", "BTN_LOOP", "BTN_STOP", "BTN_NEXT"};
+    if (_page && _page == _musicGUI.get() &&
+        std::find(kSilentMusicButtons.begin(), kSilentMusicButtons.end(), control) != kSilentMusicButtons.end()) {
+        return;
+    }
+    GameGUI::onClick(control);
 }
 
 void MainMenu::update(float dt) {
@@ -443,6 +456,10 @@ void MainMenu::loadMoviesPage() {
     controls.BTN_BACK->setOnClick([this]() {
         closePage();
     });
+    // The page's rows and Back sound as the menu's buttons do. Back never
+    // takes the keyboard from the list.
+    controls.BTN_BACK->setTakesKeyboardOnHover(false);
+    _moviesGUI->setEventListener(*this);
 }
 
 // The list offers each movie of the game that the movie table names, and that
@@ -453,6 +470,9 @@ void MainMenu::loadMoviesPage() {
 void MainMenu::openMovies() {
     auto &list = *_movieControls.LB_MOVIES;
     list.clearItems();
+    // The list holds the keyboard from the start, with no row selected:
+    // Up or Down selects the first.
+    _moviesGUI->setActiveControl(list);
 
     auto table = _services.resource.twoDas.get("movies");
     const auto &shown = _game.options().game.moviesShown;
@@ -541,6 +561,17 @@ void MainMenu::loadMusicPage() {
     controls.SLI_VOLUME->setOnValueChanged([this](int volume) {
         _services.audio.mixer.setVolume(AudioType::Music, volume);
     });
+    // The volume's thumb pulses while the pointer or the keyboard is on it.
+    controls.SLI_VOLUME->setOnSelectionChanged([slider = controls.SLI_VOLUME.get()](bool selected) {
+        slider->setThumbPulsing(selected);
+    });
+    // The page's buttons and songs sound as the pointer reaches them, and a
+    // song and Back click as they are clicked; Play, Loop, Stop and Next make
+    // no click. The buttons never take the keyboard from the list.
+    for (const auto &button : {controls.BTN_PLAY, controls.BTN_LOOP, controls.BTN_STOP, controls.BTN_NEXT, controls.BTN_BACK}) {
+        button->setTakesKeyboardOnHover(false);
+    }
+    _musicGUI->setEventListener(*this);
 }
 
 // The list offers every song of the music table whose planet is open; the
@@ -549,6 +580,9 @@ void MainMenu::openMusic() {
     auto &list = *_musicControls.LB_MUSIC;
     list.clearItems();
     _songs.clear();
+    // The list holds the keyboard from the start, with no song chosen: Up or
+    // Down chooses the first.
+    _musicGUI->setActiveControl(list);
 
     auto table = _services.resource.twoDas.get("musictable");
     const int open = _game.options().game.unlockedPlanetSongs | 1;
