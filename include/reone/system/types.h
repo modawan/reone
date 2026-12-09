@@ -43,14 +43,18 @@ enum class LogSeverity {
     X(Global, "global", std::nullopt)                               \
     X(Resources, "resources", std::nullopt)                         \
     X(ResourcesLookups, "resources.lookups", LogChannel::Resources) \
+    X(Loading, "loading", std::nullopt)                             \
     X(Graphics, "graphics", std::nullopt)                           \
     X(Audio, "audio", std::nullopt)                                 \
     X(GUI, "gui", std::nullopt)                                     \
+    X(Scene, "scene", std::nullopt)                                 \
+    X(Game, "game", std::nullopt)                                   \
     X(Perception, "perception", std::nullopt)                       \
     X(Conversation, "conversation", std::nullopt)                   \
     X(Combat, "combat", std::nullopt)                               \
     X(Script, "script", std::nullopt)                               \
-    X(ScriptActions, "script.actions", LogChannel::Script)
+    X(ScriptActions, "script.actions", LogChannel::Script)          \
+    X(Tools, "tools", std::nullopt)
 
 enum class LogChannel {
 #define REONE_LOG_CHANNEL_ENUMERATOR(identifier, name, parent) identifier,
