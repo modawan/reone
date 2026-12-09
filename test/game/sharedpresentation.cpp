@@ -291,15 +291,13 @@ TEST_F(SharedPresentation, registration_and_availability_work_in_both_directions
     EXPECT_EQ(InGameMenuTab::Inventory, host.activeTab());
 }
 
-TEST_F(SharedPresentation, independent_hosts_refresh_supplied_k2_titles_and_footers_on_reopening) {
+TEST_F(SharedPresentation, independent_hosts_refresh_supplied_k2_footers_on_reopening) {
     ScreenResources left(options, scene, graphics, resources), right(options, scene, graphics, resources);
     auto first = items("First", 1, 2), second = items("Second", 1, 4);
     auto inv1 = std::make_shared<InventoryMenu>(GameID::TSL, options, services(left), first, []() {});
     auto inv2 = std::make_shared<InventoryMenu>(GameID::TSL, options, services(right), second, []() {});
     inv1->init();
     inv2->init();
-    inv1->k2InGameTitleControl()->setTextMessage("First title");
-    inv2->k2InGameTitleControl()->setTextMessage("Second title");
     InGameMenuFooter a, b;
     a.subjectPresent = b.subjectPresent = true;
     a.name = "First subject";
@@ -319,8 +317,6 @@ TEST_F(SharedPresentation, independent_hosts_refresh_supplied_k2_titles_and_foot
     host1.changeTab(InGameMenuTab::Inventory);
     host2.changeTab(InGameMenuTab::Inventory);
     auto text = [](ScreenResources &guis, const std::string &tag) { return guis.screens.at("top_p")->findControl(tag)->text().text; };
-    EXPECT_EQ("First title", text(left, "LBL_SECTITLE"));
-    EXPECT_EQ("Second title", text(right, "LBL_SECTITLE"));
     EXPECT_EQ("First subject", text(left, "LBL_CHARNAME"));
     EXPECT_EQ("7", text(right, "LBL_TOP_CLASS1LEVEL"));
     a = {};

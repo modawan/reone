@@ -133,7 +133,6 @@ void Equipment::onGUILoaded() {
         }
     }
     if (isTSL()) {
-        useK2ShellTitle(_controls.LBL_TITLE);
         fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
     }
     if (_controls.BTN_NEXTNPC)

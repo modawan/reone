@@ -91,7 +91,6 @@ void AbilitiesMenu::onGUILoaded() {
     _controls.LB_DESC->setProtoMatchContent(true);
     if (_game.isTSL()) {
         fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
-        useK2ShellTitle(_controls.LBL_ABILITIES);
         _controls.LB_DESC_FEATS->setProtoMatchContent(true);
     }
     useK1ListEntryColors(protoItem);

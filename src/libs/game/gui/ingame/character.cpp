@@ -135,7 +135,6 @@ void CharacterMenu::onGUILoaded() {
     _controls.LBL_DARK->setTextOutlined(true);
 
     if (_game.isTSL()) {
-        useK2ShellTitle(_controls.LBL_TITLE);
         _controls.BTN_CHANGE1 = _inGameMenu.getBtnChange2();
         _controls.BTN_CHANGE2 = _inGameMenu.getBtnChange3();
     }

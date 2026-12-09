@@ -79,7 +79,6 @@ void MapMenu::onGUILoaded() {
         _controls.BTN_RETURN->setVisible(false);
         _controls.BTN_RETURN->setDisabled(true);
         fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
-        useK2ShellTitle(_controls.LBL_TITLE);
     }
 
     if (!_game.isTSL()) {

@@ -89,13 +89,6 @@ void PartySelection::onGUILoaded() {
 
     bindControls();
 
-    if (_game.isTSL()) {
-        // LBL_BAR1 and LBL_BAR2 are not a section-title strip here: they are
-        // authored twenty pixels apart with the available-slot count centred
-        // between them. Collapsing them the way the in-game menus do strands
-        // the count below the strip, so the bars keep their authored places.
-        useK2ShellTitle(_controls.LBL_TITLE);
-    }
     _acceptTextColor = _controls.BTN_ACCEPT->text().color;
 
     for (int i = 0; i < npcCount(); ++i) {

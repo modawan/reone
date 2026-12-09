@@ -156,10 +156,6 @@ void OptionsMenu::loadFrontPage() {
     const bool tsl = _game.isTSL();
     if (tsl) {
         fillK2SectionStrip(_controls.LBL_BAR1, _controls.LBL_BAR2);
-        // The in-game menu's title bar names the tab.
-        if (_inGame) {
-            useK2ShellTitle(_controls.LBL_TITLE);
-        }
     }
 
     // The options, first to last: the in-game menu's load and save before
