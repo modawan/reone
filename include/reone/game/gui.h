@@ -55,6 +55,8 @@ public:
      * none when the layout lacks the control.
      */
     std::optional<glm::ivec2> pointAtControl(const std::string &tag);
+    /** The middle of the named control on screen; none when the layout lacks it. */
+    std::optional<glm::ivec2> screenCentreOf(const std::string &tag) const;
 
 protected:
     /**
