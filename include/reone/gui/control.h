@@ -369,6 +369,8 @@ public:
     void setBorderColor(glm::vec3 color);
     /** Sets the opacity every piece of the border is drawn with. */
     void setBorderAlpha(float alpha);
+    /** Sets the opacity every piece of the hilight is drawn with. */
+    void setHilightAlpha(float alpha);
     void setBorderColorOverride(glm::vec3 color);
     void setDisabled(bool disabled);
     /** Sets whether the control takes the keyboard when the pointer comes onto it. */
