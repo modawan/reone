@@ -214,12 +214,20 @@ void ActionBar::addSlot(std::shared_ptr<gui::Button> button,
     action->setOnClick([slotIndex, this]() {
         handleMouseButtonDown(slotIndex);
     });
+    // The arrows of a slot of fewer than two entries show nothing and take
+    // no click.
     up->setOnClick([slotIndex, this]() {
+        if (_slots[slotIndex].slot.actions.size() < 2) {
+            return;
+        }
         handleMouseWheel(_slots[slotIndex], 0, 1);
         _game.requestAutoPause(AutoPauseReason::ActionMenu);
         _game.requestTutorialWindow(kActionMenuTutorial);
     });
     down->setOnClick([slotIndex, this]() {
+        if (_slots[slotIndex].slot.actions.size() < 2) {
+            return;
+        }
         handleMouseWheel(_slots[slotIndex], 0, -1);
         _game.requestAutoPause(AutoPauseReason::ActionMenu);
         _game.requestTutorialWindow(kActionMenuTutorial);
@@ -652,6 +660,10 @@ void ActionBar::update(float dt) {
         guiSlot.down->setHilightFill(showArrows ? guiSlot.downHilightFill : nullptr);
         guiSlot.blink.update(dt);
         guiSlot.blink.follow(slot, _services);
+        // A slot with no entries shows its frame at half strength.
+        const float frameAlpha = slot.actions.empty() ? kEmptyActionFrameAlpha : 1.0f;
+        guiSlot.button->setBorderAlpha(frameAlpha);
+        guiSlot.button->setHilightAlpha(frameAlpha);
     }
 
     // The description is set only when its text changes, as setting it wraps

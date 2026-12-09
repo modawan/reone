@@ -991,6 +991,12 @@ void Control::setBorderAlpha(float alpha) {
     }
 }
 
+void Control::setHilightAlpha(float alpha) {
+    if (_hilight) {
+        _hilight->alpha = alpha;
+    }
+}
+
 void Control::setBorderColorOverride(glm::vec3 color) {
     _borderColorOverride = std::move(color);
 }

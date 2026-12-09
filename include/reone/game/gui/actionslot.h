@@ -88,6 +88,9 @@ struct ActionSlot {
     size_t indexSelected {0};
 };
 
+/** The opacity of the frame of a personal bar or target column with no entries, hovered or not. */
+inline constexpr float kEmptyActionFrameAlpha = 0.5f;
+
 /**
  * A personal bar's icon blinks as its entry is taken: it fades out over a
  * tenth of a second and back in over the next. Another icon taking its

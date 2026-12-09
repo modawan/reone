@@ -852,7 +852,10 @@ void SelectionOverlay::renderActionFrame(int index) {
     transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
     transform = glm::scale(transform, glm::vec3(rect.z, rect.w, 1.0f));
 
-    drawImageQuad(_services.graphics, *frameTexture, transform, glm::vec4(1.0f), ShaderProgramId::mvpTexture);
+    // A column with no entries, beside one with some, shows its frame at half
+    // strength.
+    const float alpha = _actionSlots[index].actions.empty() ? kEmptyActionFrameAlpha : 1.0f;
+    drawImageQuad(_services.graphics, *frameTexture, transform, glm::vec4(1.0f, 1.0f, 1.0f, alpha), ShaderProgramId::mvpTexture);
 }
 
 void SelectionOverlay::renderActionArrows(int index) {
