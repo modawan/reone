@@ -24,6 +24,7 @@
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/ingame/itembacking.h"
+#include "reone/game/gui/portraitmarks.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/party.h"
 #include "reone/game/types.h"
@@ -237,7 +238,10 @@ void InGameMenu::clearSelection() { if (_host) _host->clearSelection(); }
 
 bool InGameMenu::handle(const input::Event &event) { return _host->handle(event); }
 void InGameMenu::update(float dt) { _host->update(dt); }
-void InGameMenu::render() { _host->render(); }
+void InGameMenu::render() {
+    _host->render();
+    _host->renderEffectStacks(_services.graphics.context);
+}
 std::shared_ptr<Button> InGameMenu::getBtnChange2() { return _host->getBtnChange2(); }
 std::shared_ptr<Button> InGameMenu::getBtnChange3() { return _host->getBtnChange3(); }
 
@@ -293,8 +297,18 @@ InGameMenuFooter InGameMenu::footer() const {
     if (!leader) return view;
     view.subjectPresent = true;
     // A fallen character or one with a level-up pending shows no helpless mark.
-    view.subjectDebilitated = !leader->isDead() && !leader->isTemporarilyDead() &&
-                              !leader->isLevelUpPending() && leader->isDebilitated();
+    const PortraitState state = portraitState(*leader);
+    view.subjectDebilitated = state == PortraitState::Debilitated;
+    // A fallen subject shows no level-up mark, and one with a mark shows no
+    // effect stacks.
+    if (view.members[0].present) {
+        view.members[0].levelUp = state == PortraitState::LevelUp;
+    }
+    if (state == PortraitState::Normal) {
+        const auto counts = leader->effectStackCounts();
+        view.beneficialEffects = counts.positive;
+        view.harmfulEffects = counts.negative;
+    }
     view.name = leader->name();
     // TSL shows the character's name with its actions hidden, resolved for
     // that character.
