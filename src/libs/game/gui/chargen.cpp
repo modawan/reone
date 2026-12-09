@@ -37,6 +37,7 @@
 #include "reone/resource/strings.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
+#include "reone/system/clock.h"
 
 using namespace reone::audio;
 
@@ -197,7 +198,7 @@ bool CharacterGeneration::handle(const input::Event &event) {
     // Escape acts as the back button of the panel in front; its repeats do
     // nothing.
     if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
-        if (!event.key.repeat) {
+        if (!event.key.repeat && !escapeCoolingDown()) {
             getSubGUI()->clickControl(_screen == CharGenScreen::Powers ? "BACK_BTN" : "BTN_BACK");
         }
         return true;
@@ -206,6 +207,15 @@ bool CharacterGeneration::handle(const input::Event &event) {
         return true;
     }
     return mainPanelShown() && _gui->handle(event);
+}
+
+// Both games ignore Escape for half a second as the class selection of a new
+// character opens, not as it is returned to.
+static constexpr uint32_t kClassSelectionEscapeCooldownMillis = 500;
+
+bool CharacterGeneration::escapeCoolingDown() const {
+    return _screen == CharGenScreen::ClassSelection && _classSelectionShownMillis &&
+           _services.system.clock.millis() - *_classSelectionShownMillis < kClassSelectionEscapeCooldownMillis;
 }
 
 // The class selection comes before the main panel exists.
@@ -327,6 +337,7 @@ void CharacterGeneration::startCreation() {
     showLevelUpTitle(false);
     _classSelection->setupClassButtons();
     openClassSelection();
+    _classSelectionShownMillis = _services.system.clock.millis();
 }
 
 void CharacterGeneration::startCustom() {
