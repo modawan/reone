@@ -49,6 +49,8 @@ public:
 
     void init() override;
     void clearSelection() override;
+    /** Gives the page buttons, and KotOR's character change buttons, their tooltips, naming their keys as bound now. */
+    void loadTooltips();
 
     bool handle(const input::Event &event) override;
     void update(float dt) override;
@@ -59,6 +61,8 @@ public:
 
     /** The page shown; TSL's messages show as the journal's page. */
     InGameMenuTab activeTab() const;
+    /** Whether a modal panel of the page shown is over the menu. */
+    bool isPageCovered() const;
 
     /** Whether the menu has a page for \p tab: KotOR has no party selection. */
     bool offers(InGameMenuTab tab) const;
@@ -136,8 +140,6 @@ private:
     void loadJournal();
     void loadMap();
     void loadOptions();
-    /** Gives the page buttons, and KotOR's character change buttons, their tooltips. */
-    void loadTooltips();
 };
 
 /**

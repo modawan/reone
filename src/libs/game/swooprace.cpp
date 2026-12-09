@@ -428,48 +428,48 @@ bool SwoopRace::handle(const input::Event &event) {
     switch (event.type) {
     case input::EventType::KeyDown:
     case input::EventType::KeyUp: {
-        bool down = event.type == input::EventType::KeyDown;
-        if (down) {
-            _keys.press(event.key.code);
-        } else {
-            _keys.release(event.key.code);
+        // The race takes the minigames' keys and the arrows, as bound.
+        const bool down = event.type == input::EventType::KeyDown;
+        const auto code = event.key.code;
+        const auto direction = _game.minigameDirectionOf(code);
+        if (down && direction) {
+            _keys.press(code, *direction);
+        } else if (!down) {
+            _keys.release(code);
         }
         // The key that cancels combat gives up a paused TSL race.
         if (down && !event.key.repeat && _game.isTSL() && _game.isPaused() &&
-            _game.options().game.activeKeybinds().cancelCombat.check(event.key.code)) {
+            _game.options().game.activeKeybinds().cancelCombat.check(code)) {
             _game.setGlobalBoolean(kForfeitGlobal, true);
             _game.setPaused(false, PauseReason::Player);
             return true;
         }
-        switch (event.key.code) {
-        case input::KeyCode::Left:
-        case input::KeyCode::A:
-        case input::KeyCode::Right:
-        case input::KeyCode::D:
-            return true;
-        case input::KeyCode::Space:
-            // The gear shift. A held key does not shift again.
-            if (down && !event.key.repeat) {
+        // A key bound to two of these does both. A held key acts once.
+        const bool pressed {down && !event.key.repeat};
+        bool taken {direction == MinigameDirection::Left || direction == MinigameDirection::Right};
+        if (_game.isInputEventKey(InputEvents::minigameFire, code)) {
+            // The gear shift.
+            if (pressed) {
                 press(_game.isTSL() ? in.accelerate : in.fire);
             }
-            return true;
-        case input::KeyCode::Down:
-        case input::KeyCode::S:
+            taken = true;
+        }
+        if (direction == MinigameDirection::Down) {
             // Brake: the jump of the TSL swoop races.
-            if (down && !event.key.repeat) {
+            if (pressed) {
                 press(in.brake);
             }
-            return true;
-        case input::KeyCode::Escape:
-        case input::KeyCode::Pause:
-            // Escape pauses the race; it does not leave it.
-            if (down && !event.key.repeat) {
+            taken = true;
+        }
+        if (_game.isInputEventKey(InputEvents::minigamePause, code) ||
+            _game.isInputEventKey(InputEvents::pauseAlternate, code)) {
+            // The pause key pauses the race; it does not leave it.
+            if (pressed) {
                 _game.pressPauseKey();
             }
-            return true;
-        default:
-            return false;
+            taken = true;
         }
+        return taken;
     }
     case input::EventType::MouseMotion:
         // The mouse steers in TSL only, and not while paused.

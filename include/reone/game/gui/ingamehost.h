@@ -103,6 +103,8 @@ public:
     bool available(InGameMenuTab tab) const;
     void changeTab(InGameMenuTab tab);
     InGameMenuTab activeTab() const { return _tab; }
+    /** Whether a modal panel of the page shown is over the menu. */
+    bool isPageCovered() const;
     /**
      * The page bar's keyboard moves to the button of the page shown, which is
      * selected; nothing changes for a page without a button of its own. The

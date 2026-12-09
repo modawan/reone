@@ -410,6 +410,8 @@ public:
      * that event, any other key always.
      */
     bool inputClassTakesKey(input::KeyCode key, InputClass inputClass) const;
+    /** The input classes whose columns of keymap.2da's row \p row take its event, one bit per class. */
+    static int inputClassesOfRow(const resource::TwoDA &keymap, int row);
     /**
      * Free look ends other than by one of its own ways out: at the first line
      * of a conversation under which it was entered, or when its camera takes
@@ -458,15 +460,16 @@ public:
     /** The left press being handled, or still held, is used up: its release does nothing, whatever comes on screen before it. */
     void useUpLeftPress() { _leftPressUsedUp = true; }
     /**
-     * Whether the right button or a Ctrl key holds mouse look. The hold
-     * outlasts areas and modules. In KotOR only the right button, the Ctrl
-     * keys and the quick-load key change it, and the right button's press and
-     * release reach it on every screen; in both games a Ctrl key's release
-     * does. In TSL the quick-load key, stopping play's camera, a screen
-     * opening over play and starting a module end it too.
+     * Whether the right button or a look-about key holds mouse look. The hold
+     * outlasts areas and modules. In KotOR only the right button, the
+     * look-about keys, the quick-load key and binding new keys change it, and
+     * the right button's press and release reach it on every screen; in both
+     * games a look-about key's release does. In TSL the quick-load key,
+     * binding new keys, stopping play's camera, a screen opening over play and
+     * starting a module end it too.
      */
     bool isMouseLookHeld() const { return _mouseLookHeld; }
-    /** Starts or ends the mouse-look hold of the right button or a Ctrl key. */
+    /** Starts or ends the mouse-look hold of the right button or a look-about key. */
     void setMouseLookHeld(bool held) { _mouseLookHeld = held; }
     /** Stops the leader's steering and the camera's turning; in TSL it ends the mouse-look hold too. */
     void stopMovement();
@@ -1480,10 +1483,38 @@ public:
     std::string tooltipText(int strRef, int inputEvent) const;
     /** Whether \p key is one of the keys that make \p inputEvent (see InputEvents). */
     bool isInputEventKey(int inputEvent, input::KeyCode key) const;
-    /** Whether the player has bound \p key to one of play's actions, as its first key or its second; it then does nothing else in play. */
-    bool isPlayerBoundKey(std::optional<input::KeyCode> key) const;
-    /** Whether \p key turns the camera with the mouse while held: either Ctrl key, unless the player has bound it. */
+    /** Whether \p key turns the camera with the mouse while held, as bound. */
     bool isLookAboutKey(input::KeyCode key) const;
+    /**
+     * Whether \p key is a two-key event's alternate key, its A row's, when
+     * \p alternate, or else its key, its B row's.
+     */
+    bool isTwoKeyEventKey(int inputEvent, bool alternate, input::KeyCode key) const;
+    /** Where \p key moves a minigame's player, as bound; none for a key that does not. */
+    std::optional<MinigameDirection> minigameDirectionOf(input::KeyCode key) const;
+    /**
+     * The key number a keymap.2da row (by label, "action209" or "action280a")
+     * takes now, bound or not; 0 for none.
+     */
+    int keymapRowKey(const std::string &label) const;
+    /** The key number a keymap.2da row gives before the player binds it; 0 for none. */
+    int keymapDefaultKey(const std::string &label) const;
+    /** The key number of a keyboard key the player may bind (bindablekeys.2da), the console's left out; none for another key. */
+    std::optional<int> bindableKeyOf(input::KeyCode code) const;
+    /** What a key number reads as: its bindablekeys.2da name, or the title's "None Set" for none or a key off the keyboard. */
+    std::string keyName(int key) const;
+    /**
+     * Bind keys to keymap.2da rows by label, as the keyboard configuration
+     * page accepts them: they are written to the configuration, every input
+     * event takes its keys again, and the tooltips name the new keys.
+     */
+    void bindKeymapKeys(const std::map<std::string, int> &keys);
+    /**
+     * While set, every press of a keyboard key goes to \p capture alone, and
+     * its release nowhere, until stopCapturingKeys.
+     */
+    void captureKeys(std::function<void(input::KeyCode)> capture);
+    void stopCapturingKeys();
     /** Whether \p key is a first press of the change-character key, not a repeat. */
     bool isChangeCharacterKey(const input::KeyEvent &key) const;
     /**
@@ -1498,7 +1529,7 @@ public:
     void setDifficultyLevel(int level) { _options.game.clientDifficulty = level; }
     /** Write the difficulty level to the configuration. */
     void saveDifficultyLevel() const;
-    /** Whether the mouse turns the camera unless the right button or a Ctrl key is held. */
+    /** Whether the mouse turns the camera unless the right button or a look-about key is held. */
     bool mouseLook() const { return _options.game.mouse.mouseLook; }
     void setMouseLook(bool on) { _options.game.mouse.mouseLook = on; }
     /** The left and right mouse buttons trade places, or not. */
@@ -1546,7 +1577,6 @@ public:
      */
     float followCameraZoom() const { return _followCameraZoom; }
     void setFollowCameraZoom(float zoom) { _followCameraZoom = zoom; }
-    void saveKeybindOptions() const;
     /** Write the sound options to the configuration. */
     void saveSoundOptions() const;
     /** Write the graphics options, the brightness and TSL's Force Speed to the configuration. */
@@ -2573,8 +2603,17 @@ private:
     std::vector<int> _keyNameStrRefs;
     /** The keyboard keys of bindablekeys.2da, by keyboard key from the first; none for one the game does not know. */
     std::vector<std::optional<input::KeyCode>> _keyCodes;
+    /** The bindablekeys.2da name of each keyboard key, past its prefix, from the first. */
+    std::vector<std::string> _keyNames;
     /** The free-look key, which KotOR takes outside its input events. */
     std::optional<input::KeyCode> _freeLookKey;
+    /** Whether each keyboard key of bindablekeys.2da may be bound, from the first. */
+    std::vector<bool> _bindableKeys;
+    /** The key number each keymap.2da row takes now, and the one the keymap gives it, by label. */
+    std::unordered_map<std::string, int> _keymapRowKeys;
+    std::unordered_map<std::string, int> _keymapDefaultKeys;
+    /** Where the keyboard's keys go while a key is being bound. */
+    std::function<void(input::KeyCode)> _keyCapture;
     std::vector<TutorialRow> _tutorials;
     /** The feedbacktext.2da strings; none where blank. */
     std::vector<std::optional<int>> _feedbackTexts;
@@ -2622,8 +2661,6 @@ private:
      * whose keymap column takes its event.
      */
     std::unordered_map<input::KeyCode, int> _playKeyInputClasses;
-    /** See isPlayerBoundKey. */
-    std::set<input::KeyCode> _playerBoundKeys;
     bool _playerInputBlocked {false};
     /** The size of the screen the tooltips' panel was loaded for; none before the first load. */
     std::optional<glm::ivec2> _tooltipPanelScreenSize;
@@ -3668,6 +3705,8 @@ private:
     bool handleMenuKey(const input::KeyEvent &event);
     /** The in-game menu page whose key \p key is, if any: TSL's fifth page is party selection. */
     std::optional<InGameMenuTab> menuPageOfKey(input::KeyCode key) const;
+    /** Whether \p key opens a page of the in-game menu or steps through them. */
+    bool isMenuPageKey(input::KeyCode key) const;
     void updateFreeLookExits();
 
     // Stop the active turret lifecycle session and return to the stored origin
@@ -3952,11 +3991,10 @@ private:
      * names.
      */
     void initInputEvents();
-    /**
-     * The player's key bindings take the keymap's place for the events of
-     * the actions they bind, where the keymap gives those events keys.
-     */
+    /** Play's actions take the keys of their input events. */
     void bindPlayerKeys();
+    /** What the keyboard key of a bindablekeys.2da row, from the first, is called. */
+    std::string nameOfKeyRow(size_t row) const;
     /** The keyboard key a bindablekeys.2da key number names, if the game knows it. */
     std::optional<input::KeyCode> keyCodeOf(int key) const;
     /** The bindablekeys.2da key number of a keyboard key, if it has one. */

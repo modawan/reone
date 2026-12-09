@@ -188,12 +188,16 @@ bool ThirdPersonCamera::updateZoom(float dt) {
     return true;
 }
 
-// The turn keys work whether or not the mouse turns the camera. A look-about
-// key, like the right button, turns the camera with the mouse while held; its
+// The turn keys work whether or not the mouse turns the camera. Either
+// look-about key, like the right button, turns the camera with the mouse while
+// held, and goes on to the action of play it may be bound to as well; its
 // release is taken before any screen (Game::handleInput).
 bool ThirdPersonCamera::handleKeyDown(const input::KeyEvent &event) {
     auto &keybinds = _game.options().game.activeKeybinds();
 
+    if (_game.isLookAboutKey(event.code)) {
+        _game.setMouseLookHeld(true);
+    }
     // TSL's turn keys end the party-target mode.
     if (_game.isTSL() &&
         (keybinds.cameraRotateLeft.check(event.code) || keybinds.cameraRotateRight.check(event.code))) {
@@ -213,9 +217,6 @@ bool ThirdPersonCamera::handleKeyDown(const input::KeyEvent &event) {
             _rotationSpeed = kMinRotationSpeed;
             return true;
         }
-    } else if (_game.isLookAboutKey(event.code)) {
-        _game.setMouseLookHeld(true);
-        return true;
     }
 
     return false;
@@ -250,8 +251,8 @@ bool ThirdPersonCamera::handleMouseMotion(const input::MouseMotionEvent &event) 
     return false;
 }
 
-// The right button and the Ctrl keys share one hold: any press starts it and
-// any release ends it. KotOR's right button holds it on every screen, which
+// The right button and the look-about keys share one hold: any press starts it
+// and any release ends it. KotOR's right button holds it on every screen, which
 // Game::handle sees to.
 bool ThirdPersonCamera::handleMouseButtonDown(const input::MouseButtonEvent &event) {
     if (event.button == input::MouseButton::Right) {

@@ -1451,8 +1451,11 @@ struct InputEvents {
     static constexpr int firstMenuPage = equipmentPage;
     static constexpr int lastMenuPage = optionsPage;
     static constexpr int quickSave = 218;
-    /** KotOR's left look-about. */
+    /** The minigames' fire. */
+    static constexpr int minigameFire = 217;
+    /** The left look-about, and the right, which turn the camera with the mouse while held. */
     static constexpr int leftLookAbout = 219;
+    static constexpr int rightLookAbout = 220;
     /** The key that opens and closes the in-game menu. */
     static constexpr int menu = 223;
     /** The pause key's second binding. */
@@ -1478,6 +1481,8 @@ struct InputEvents {
     /** The action bars' arrows. */
     static constexpr int actionMenuUp = 248;
     static constexpr int actionMenuDown = 249;
+    /** The minigames' pause. */
+    static constexpr int minigamePause = 253;
     static constexpr int quickLoad = 263;
     static constexpr int stealth = 264;
     /** TSL's weapon swap. */
@@ -1490,8 +1495,15 @@ struct InputEvents {
     static constexpr int move = 280;
     /** Left (A) and right (B). */
     static constexpr int moveSideways = 281;
+    /** The minigames' up (A) and down (B). */
+    static constexpr int minigameMove = 282;
+    /** The minigames' left (A) and right (B). */
+    static constexpr int minigameMoveSideways = 283;
     /** The camera's turn left (A) and right (B). */
     static constexpr int cameraRotate = 284;
+    /** The arrow keys, up (A) and down (B), and left (A) and right (B). */
+    static constexpr int arrowsUpDown = 285;
+    static constexpr int arrowsLeftRight = 286;
     static constexpr int lastTwoKey = 286;
 };
 

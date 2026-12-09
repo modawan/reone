@@ -360,7 +360,6 @@ void OptionsMenu::saveOptions() {
     _game.saveDifficultyLevel();
     _game.saveMouseOptions();
     _game.saveGameplayOptions();
-    _game.saveKeybindOptions();
     _game.saveSoundOptions();
     _game.saveGraphicsOptions();
 }
