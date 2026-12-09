@@ -86,6 +86,15 @@ public:
     void addItem(Item &&item);
     /** Change a row's on state without rebuilding the list. */
     void setItemOn(int index, bool on) { _items.at(static_cast<size_t>(index)).on = on; }
+    /**
+     * The row at \p index takes \p border as its border colour and \p text as
+     * its text colour; none gives it the prototype's back.
+     */
+    void setItemColors(int index, std::optional<glm::vec3> border, std::optional<glm::vec3> text) {
+        auto &item = _items.at(static_cast<size_t>(index));
+        item.borderColor = border;
+        item.textColor = text;
+    }
     /** The row at \p index shows the prototype's frames again. */
     void clearItemFrameStyle(int index) {
         auto &item = _items.at(static_cast<size_t>(index));
