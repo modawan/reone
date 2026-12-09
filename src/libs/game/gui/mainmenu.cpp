@@ -65,6 +65,10 @@ static constexpr char kCreditsRow[] = "credits";
 static constexpr char kCreditsMusic[] = "credits";
 static constexpr int kCreditsStrRef = 47918;
 
+// Each movie's row is this high in both games, and each song's in TSL.
+static constexpr int kMovieRowHeight = 56;
+static constexpr int kSongRowHeight = 36;
+
 // A click on Next is not answered again for a second; a stopped song fades
 // out over half a second.
 static constexpr float kNextSongHold = 1.0f;
@@ -156,9 +160,12 @@ void MainMenu::configureButtons() {
     }
 }
 
+// KotOR shows a button's text in its blue; TSL's buttons keep the colours
+// their layout gives them, as do KotOR's hilights.
 void MainMenu::setButtonColors(Control &control) {
-    control.setTextColor(_baseColor);
-    control.setHilightColor(_hilightColor);
+    if (!_game.isTSL()) {
+        control.setTextColor(kK1ColorBlue);
+    }
 }
 
 static AnimationProperties viewAnimationProperties() {
@@ -411,7 +418,20 @@ void MainMenu::loadMoviesPage() {
         controls.LBL_UNLOCKED_VALUE = std::static_pointer_cast<Label>(find("LBL_UNLOCKED_VALUE"));
         fillK2SectionStrip(controls.LBL_BAR1, controls.LBL_BAR2);
     }
-    useK1ListEntryColors(controls.LB_MOVIES->protoItem());
+    // A movie's row is framed in KotOR's blue and lit yellow, or in TSL's
+    // green, lit in its highlight colour and written in its text colour; the
+    // light pulses, its fill too in TSL.
+    auto &proto = controls.LB_MOVIES->protoItem();
+    if (_game.isTSL()) {
+        proto.setBorderColor(kTSLColorNewGreen);
+        proto.setHilightColor(kTSLColorNewHighlight);
+        proto.setTextColor(kTSLColorNewText);
+    } else {
+        proto.setBorderColor(kK1ColorBlue);
+        proto.setHilightColor(kK1ColorYellow);
+    }
+    proto.setHilightPulsing(true, _game.isTSL());
+    controls.LB_MOVIES->setItemAuthoredHeight(kMovieRowHeight);
 
     controls.LB_MOVIES->setOnItemClick([this](const std::string &name) {
         if (!_game.isTSL() && name == kCreditsRow) {
@@ -428,7 +448,8 @@ void MainMenu::loadMoviesPage() {
 // The list offers each movie of the game that the movie table names, and that
 // the table always shows or the player has seen, in the table's order and
 // otherwise by name. A row without a name in the table is captioned with the
-// movie's own.
+// movie's own. TSL counts the movies offered against every movie the game
+// has.
 void MainMenu::openMovies() {
     auto &list = *_movieControls.LB_MOVIES;
     list.clearItems();
@@ -461,7 +482,7 @@ void MainMenu::openMovies() {
         list.addItem(std::move(credits));
     } else {
         _movieControls.LBL_UNLOCKED_VALUE->setTextMessage(
-            str(boost::format("%d / %d") % rows.size() % table->getRowCount()));
+            str(boost::format("%d / %d") % rows.size() % _services.resource.movies.names().size()));
     }
     for (auto &[order, item] : rows) {
         list.addItem(std::move(item));
@@ -485,8 +506,14 @@ void MainMenu::loadMusicPage() {
     controls.LB_MUSIC = std::static_pointer_cast<ListBox>(find("LB_MUSIC"));
     controls.SLI_VOLUME = std::static_pointer_cast<Slider>(find("SLI_VOLUME"));
     fillK2SectionStrip(controls.LBL_BAR1, controls.LBL_BAR2);
-    // A click chooses a song; Play plays it.
-    controls.LB_MUSIC->setSelectionMode(ListBox::SelectionMode::OnClick);
+    // The song under the pointer is the chosen one, and a click on a song, or
+    // Return, plays it, as Play does. Each song's row is a song row high.
+    controls.LB_MUSIC->setSelectionMode(ListBox::SelectionMode::OnHover);
+    controls.LB_MUSIC->setItemAuthoredHeight(kSongRowHeight);
+    controls.LB_MUSIC->setOnItemClick([this](const std::string &tag) {
+        chooseSong(std::stoi(tag));
+        playChosenSong();
+    });
 
     controls.BTN_PLAY->setOnClick([this]() {
         playChosenSong();
@@ -547,15 +574,20 @@ void MainMenu::openMusic() {
     _musicControls.LBL_TRACKNUM->setTextMessage("");
     _optionsMusicVolume = _game.options().audio.musicVolume;
     _musicControls.SLI_VOLUME->setValue(_optionsMusicVolume);
-    if (!_songs.empty()) {
-        list.setSelectedItemIndex(0);
-        chooseSong(0);
-    }
+    // The page opens with no song chosen.
+    list.clearSelection();
     openPage(*_musicGUI);
 }
 
+// The chosen song's row is framed and written in the bonus colour, and the
+// one chosen before it gets the list's colours back.
 void MainMenu::chooseSong(int row) {
+    auto &list = *_musicControls.LB_MUSIC;
+    if (_chosenSong >= 0 && _chosenSong < list.getItemCount()) {
+        list.setItemColors(_chosenSong, std::nullopt, std::nullopt);
+    }
     _chosenSong = row;
+    list.setItemColors(row, kTSLColorBonus, kTSLColorBonus);
     _musicControls.LBL_TRACKNUM->setTextMessage(str(boost::format("%d/%d") % (row + 1) % _songs.size()));
 }
 
