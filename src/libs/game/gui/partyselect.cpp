@@ -23,6 +23,7 @@
 #include "reone/game/d20/class.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/gui/sounds.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
 #include "reone/game/party.h"
@@ -132,11 +133,13 @@ void PartySelection::bindEventHandlers() {
         releaseMaterialized();
         _game.openInGame();
         runExitScript(true);
+        endScriptOpened();
     });
     _controls.BTN_BACK->setOnClick([this]() {
         releaseMaterialized();
         _game.openInGame();
         runExitScript(false);
+        endScriptOpened();
     });
     _controls.BTN_NPC0->setOnClick([this]() {
         onNpcButtonClick(0);
@@ -453,6 +456,18 @@ void PartySelection::runExitScript(bool accepted) {
         _game.scriptRunner().setRunScriptVar(accepted ? 1 : 0);
     }
     _game.scriptRunner().run(_context.exitScript);
+}
+
+// A selection a script opened lifts the player's pause as it closes, and
+// closes with the sound of the party accepted.
+void PartySelection::endScriptOpened() {
+    if (!_context.openedByScript) {
+        return;
+    }
+    if (_game.isPausedAtFrameEnd()) {
+        _game.setPaused(false, PauseReason::Player);
+    }
+    _services.game.guiSounds.play(_services.game.guiSounds.getPanelRemoved());
 }
 
 // A portrait adds or takes out its companion on a double click, or on Return;
