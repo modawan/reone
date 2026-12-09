@@ -7297,10 +7297,18 @@ void Game::setFeedbackOptions(const FeedbackOptions &options) {
 void Game::loadTooltipPanel() {
     const int width = _options.graphics.width;
     const int height = _options.graphics.height;
+    const auto load = [this](const std::string &resRef) {
+        return _services.gui.guis.get(resRef, [](gui::IGUI &gui) {
+            gui.setScaling(gui::IGUI::ScalingMode::PositionRelativeToCenter);
+        });
+    };
     std::string resRef {"tooltip8X6_p"};
+    std::shared_ptr<gui::IGUI> panel;
     int layoutWidth {800};
     int layoutHeight {600};
-    if (!isTSL()) {
+    if (isTSL()) {
+        panel = load(resRef);
+    } else {
         struct Panel {
             int minHeight;
             const char *resRef;
@@ -7311,21 +7319,26 @@ void Game::loadTooltipPanel() {
                                                         {960, "tooltip12X9", 1280},
                                                         {768, "tooltip10X8", 1024},
                                                         {0, "tooltip8X6", 800}}};
-        const auto found = std::find_if(kPanels.begin(), kPanels.end(), [height](const Panel &candidate) {
-            return height >= candidate.minHeight;
+        auto candidate = std::find_if(kPanels.begin(), kPanels.end(), [height](const Panel &entry) {
+            return height >= entry.minHeight;
         });
-        const Panel &chosen = found != kPanels.end() ? *found : kPanels.back();
-        resRef = chosen.resRef;
-        // The width keeps the screen's shape, so the height alone sets the
-        // scale.
-        layoutHeight = chosen.madeWidth * 3 / 4;
-        layoutWidth = height > 0
-                          ? static_cast<int>(std::lround(static_cast<float>(width) * static_cast<float>(layoutHeight) / static_cast<float>(height)))
-                          : chosen.madeWidth;
+        if (candidate == kPanels.end()) {
+            candidate = std::prev(kPanels.end());
+        }
+        // A panel the install lacks gives way to the next smaller one:
+        // tooltip12x10 comes in the PC patch's patch.erf, and without it
+        // those heights take tooltip12X9, made for the same width.
+        for (; candidate != kPanels.end() && !panel; ++candidate) {
+            resRef = candidate->resRef;
+            panel = load(resRef);
+            // The width keeps the screen's shape, so the height alone sets
+            // the scale.
+            layoutHeight = candidate->madeWidth * 3 / 4;
+            layoutWidth = height > 0
+                              ? static_cast<int>(std::lround(static_cast<float>(width) * static_cast<float>(layoutHeight) / static_cast<float>(height)))
+                              : candidate->madeWidth;
+        }
     }
-    auto panel = _services.gui.guis.get(resRef, [](gui::IGUI &gui) {
-        gui.setScaling(gui::IGUI::ScalingMode::PositionRelativeToCenter);
-    });
     // Without its panel the game runs without tooltips.
     if (!panel) {
         warn("Game: tooltip panel not found: " + resRef);
