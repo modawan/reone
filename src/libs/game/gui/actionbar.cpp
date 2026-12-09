@@ -234,16 +234,20 @@ void ActionBar::addSlot(std::shared_ptr<gui::Button> button,
 }
 
 void ActionBar::handleMouseWheel(Slot &guiSlot, int x, int y) {
-    // Scrolling ends the choice of a party member to use an item on. A slot
-    // of two or more entries moves to the previous or next one, wrapping,
-    // and sounds it.
+    // Scrolling ends the choice of a party member to use an item on.
     cancelPartyItemTarget();
+    stepEntry(guiSlot, y > 0);
+}
+
+// A slot of two or more entries moves to the previous or next one, wrapping,
+// and sounds it.
+void ActionBar::stepEntry(Slot &guiSlot, bool previous) {
     ActionSlot &slot = guiSlot.slot;
     if (slot.actions.size() < 2) {
         return;
     }
 
-    if (y > 0) {
+    if (previous) {
         slot.indexSelected = slot.indexSelected == 0
                                  ? slot.actions.size() - 1
                                  : slot.indexSelected - 1;
@@ -252,6 +256,18 @@ void ActionBar::handleMouseWheel(Slot &guiSlot, int x, int y) {
     }
     guiSlot.selection = slot.actions[slot.indexSelected];
     _feedback.scroll(_services);
+}
+
+void ActionBar::useSlot(size_t index) {
+    if (index < _slots.size()) {
+        handleMouseButtonDown(index);
+    }
+}
+
+void ActionBar::stepSlot(size_t index) {
+    if (index < _slots.size()) {
+        stepEntry(_slots[index], false);
+    }
 }
 
 void ActionBar::handleMouseButtonDown(size_t slotIndex) {

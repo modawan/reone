@@ -77,6 +77,14 @@ public:
     bool handle(const input::Event &event);
     /** Drop the pointer's hover of a target menu column, as when it moves off the menu. */
     void clearHover();
+    /** Take the entry column \p index shows, as a click on its icon does. */
+    void useColumn(int index);
+    /**
+     * Step column \p index to its next entry, as its down arrow does but for
+     * the autopause, the tutorial and the end of the choice of a party
+     * member to use an item on.
+     */
+    void stepColumn(int index);
     void update(float dt);
     /** Draw the reticles and the target menu, whose icons all grey while \p leaderDown. */
     void render(bool leaderDown);

@@ -1315,6 +1315,22 @@ void HUD::updateCombatMessage(float dt) {
 
 // END Combat-mode lines
 
+void HUD::pressTargetActionKey(int column) {
+    if (_game.alternateActionsHeld()) {
+        _select.stepColumn(column);
+    } else {
+        _select.useColumn(column);
+    }
+}
+
+void HUD::pressPersonalActionKey(int bar) {
+    if (_game.alternateActionsHeld()) {
+        _actionBar.stepSlot(bar);
+    } else {
+        _actionBar.useSlot(bar);
+    }
+}
+
 void HUD::toggleCombat(bool enabled) {
     _controls.BTN_CLEARALL->setVisible(enabled);
     _controls.BTN_CLEARONE->setVisible(enabled);

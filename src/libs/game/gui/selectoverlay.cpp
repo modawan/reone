@@ -357,8 +357,11 @@ bool SelectionOverlay::handleMouseButtonDown(const input::MouseButtonEvent &even
     if (band == ActionBand::None) {
         return true;
     }
-    // The arrows and the entries end the choice of a party member to use an
-    // item on.
+    if (band == ActionBand::Icon) {
+        useColumn(_selectedActionSlot);
+        return true;
+    }
+    // The arrows end the choice of a party member to use an item on.
     _game.cancelPartyItemTarget();
     if (band == ActionBand::Previous) {
         cycleActionSlot(slot, _selections[_selectionGroup][_selectedActionSlot], true, _feedback, _services);
@@ -370,20 +373,33 @@ bool SelectionOverlay::handleMouseButtonDown(const input::MouseButtonEvent &even
         cycleActionSlot(slot, _selections[_selectionGroup][_selectedActionSlot], false, _feedback, _services);
         _game.requestAutoPause(AutoPauseReason::ActionMenu);
         _game.requestTutorialWindow(kActionMenuTutorial);
-        return true;
+    }
+    return true;
+}
+
+void SelectionOverlay::useColumn(int index) {
+    if (index < 0 || index >= kNumActionSlots) {
+        return;
+    }
+    // A column's key ends the choice of a party member to use an item on,
+    // whether or not the menu shows, and so does the entry.
+    _game.cancelPartyItemTarget();
+    if (!columnsShown()) {
+        return;
     }
 
     std::shared_ptr<Creature> leader(_game.party().getLeader());
     if (!leader)
-        return false;
+        return;
 
     std::shared_ptr<Area> area(_game.module()->area());
     auto selectedObject = area->selectedObject();
     if (!selectedObject)
-        return false;
+        return;
 
+    ActionSlot &slot = _actionSlots[index];
     if (slot.indexSelected >= slot.actions.size())
-        return false;
+        return;
 
     ContextAction &ctxAction = slot.actions[slot.indexSelected];
     const auto outcome = giveContextOrder(_game, _services, leader, selectedObject, ctxAction, _selectedHostile,
@@ -391,7 +407,13 @@ bool SelectionOverlay::handleMouseButtonDown(const input::MouseButtonEvent &even
     if (!outcome.available) {
         _feedback.reject(outcome.reason, _services);
     }
-    return true;
+}
+
+void SelectionOverlay::stepColumn(int index) {
+    if (!columnsShown() || index < 0 || index >= kNumActionSlots) {
+        return;
+    }
+    cycleActionSlot(_actionSlots[index], _selections[_selectionGroup][index], false, _feedback, _services);
 }
 
 bool SelectionOverlay::handleMouseWheel(const input::MouseWheelEvent &event) {

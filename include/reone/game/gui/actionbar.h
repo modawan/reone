@@ -66,6 +66,14 @@ public:
     void render();
     /** Take the rejection message off the bar's description. */
     void clearRejection() { _feedback.clearRejection(); }
+    /** Take the entry slot \p index shows, as a click on its icon does. */
+    void useSlot(size_t index);
+    /**
+     * Step slot \p index to its next entry, as its down arrow does but for
+     * the autopause, the tutorial and the end of the choice of a party
+     * member to use an item on.
+     */
+    void stepSlot(size_t index);
 
     /** The leader is dead or temporarily dead, which greys every action menu. */
     bool isLeaderDown() const { return _leaderDown; }
@@ -148,6 +156,8 @@ private:
     void handleMouseButtonDown(size_t slotIndex);
     /** Select the entry of \p guiSlot that is the leader's current form, implant mode or behaviour. */
     void showCurrentSelection(Slot &guiSlot, const Creature &leader) const;
+    /** Move \p guiSlot to its previous entry if \p previous, otherwise to its next, wrapping, when it has two or more. */
+    void stepEntry(Slot &guiSlot, bool previous);
     /**
      * TSL: a healing item from its slot goes to a party member the player
      * picks. A party of one, or a squad recovery kit, uses it on the leader

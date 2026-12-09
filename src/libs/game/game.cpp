@@ -10740,6 +10740,22 @@ void Game::cancelPartyItemTarget() {
     }
 }
 
+bool Game::actionKeysLive() const {
+    return _hud && _screen == Screen::InGame && !_dialogUnderWay && !_gameOver;
+}
+
+void Game::pressTargetActionKey(int column) {
+    if (actionKeysLive()) {
+        _hud->pressTargetActionKey(column);
+    }
+}
+
+void Game::pressPersonalActionKey(int bar) {
+    if (actionKeysLive()) {
+        _hud->pressPersonalActionKey(bar);
+    }
+}
+
 void Game::submitStatusSummary(
     StatusSummaryCategory category,
     int amount,

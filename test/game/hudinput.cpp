@@ -69,6 +69,14 @@ int reone::game::TestGameModule::hudTargetMenuHover(const HUD &hud) {
     return hud._select._selectedActionSlot;
 }
 
+void reone::game::TestGameModule::addHUDTargetMenuEntry(HUD &hud, int column) {
+    hud._select._actionSlots[column].actions.emplace_back(ActionType::AttackObject);
+}
+
+int reone::game::TestGameModule::hudTargetMenuEntry(const HUD &hud, int column) {
+    return static_cast<int>(hud._select._actionSlots[column].indexSelected);
+}
+
 namespace {
 
 // modawan/reone#263: party members walk behind the leader, often low on the
@@ -131,6 +139,14 @@ protected:
 
     static input::Event release(glm::ivec2 point) {
         return input::Event::newMouseButtonUp({input::MouseButton::Left, false, 1, point.x, point.y});
+    }
+
+    static input::Event keyDown(input::KeyCode code, bool repeat = false) {
+        return input::Event::newKeyDown(input::KeyEvent {true, code, 0, repeat});
+    }
+
+    static input::Event keyUp(input::KeyCode code) {
+        return input::Event::newKeyUp(input::KeyEvent {false, code, 0, false});
     }
 
     TestEngine _engine;
@@ -226,6 +242,40 @@ TEST_F(HUDInputTest, the_target_menu_takes_the_pointer_and_the_click_over_a_hud_
     EXPECT_TRUE(_game->handle(press(point)));
     _game->handle(release(point));
     EXPECT_EQ(0, _clicks);
+}
+
+TEST_F(HUDInputTest, a_target_column_key_with_shift_held_steps_its_column) {
+    TestGameModule::showHUDTargetMenu(*_hud, _companion);
+    TestGameModule::addHUDTargetMenuEntry(*_hud, 1);
+
+    // The middle column's key with Shift held steps that column alone.
+    _game->handle(keyDown(input::KeyCode::LeftShift));
+    EXPECT_TRUE(_game->handle(keyDown(input::KeyCode::Key2)));
+    EXPECT_EQ(1, TestGameModule::hudTargetMenuEntry(*_hud, 1));
+    EXPECT_EQ(0, TestGameModule::hudTargetMenuEntry(*_hud, 0));
+
+    // A held key does not repeat.
+    EXPECT_TRUE(_game->handle(keyDown(input::KeyCode::Key2, true)));
+    EXPECT_EQ(1, TestGameModule::hudTargetMenuEntry(*_hud, 1));
+
+    // Again, it steps round to the first entry.
+    _game->handle(keyUp(input::KeyCode::Key2));
+    _game->handle(keyDown(input::KeyCode::Key2));
+    EXPECT_EQ(0, TestGameModule::hudTargetMenuEntry(*_hud, 1));
+}
+
+TEST_F(HUDInputTest, the_action_keys_do_nothing_while_a_conversation_is_under_way) {
+    TestGameModule::showHUDTargetMenu(*_hud, _companion);
+    TestGameModule::addHUDTargetMenuEntry(*_hud, 0);
+    _game->handle(keyDown(input::KeyCode::LeftShift));
+
+    _game->setDialogUnderWay(true);
+    _game->pressTargetActionKey(0);
+    EXPECT_EQ(0, TestGameModule::hudTargetMenuEntry(*_hud, 0));
+
+    _game->setDialogUnderWay(false);
+    _game->pressTargetActionKey(0);
+    EXPECT_EQ(1, TestGameModule::hudTargetMenuEntry(*_hud, 0));
 }
 
 TEST_F(HUDInputTest, a_click_in_the_world_does_nothing_while_a_conversation_is_under_way) {

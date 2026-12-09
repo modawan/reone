@@ -371,6 +371,10 @@ public:
     static glm::ivec2 hudTargetMenuColumn(const HUD &hud, int column);
     /** The target menu column under the pointer, or -1. */
     static int hudTargetMenuHover(const HUD &hud);
+    /** Gives target menu column \p column one more entry. */
+    static void addHUDTargetMenuEntry(HUD &hud, int column);
+    /** The entry target menu column \p column shows. */
+    static int hudTargetMenuEntry(const HUD &hud, int column);
     // Game::stopMovement is private and its public callers need in-game
     // menus that only exist once a module has been loaded.
     static void stopMovement(Game &game);
