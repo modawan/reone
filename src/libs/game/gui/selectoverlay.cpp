@@ -265,6 +265,29 @@ glm::vec4 SelectionOverlay::getColumnScreenRect(const glm::ivec4 &part) const {
     return {left + part.x * scale, top + part.y * scale, part.z * scale, part.w * scale};
 }
 
+// A point on the screen, as glm::project gives it, moved to the nearest
+// whole pixel. The menu and the reticles stand on one, as the game places
+// them, so a menu's parts and its reticle move together.
+static glm::vec3 onWholePixels(const glm::vec3 &coords, const GraphicsOptions &opts) {
+    const float width = static_cast<float>(opts.width);
+    const float height = static_cast<float>(opts.height);
+    return {std::round(coords.x * width) / width, 1.0f - std::round((1.0f - coords.y) * height) / height, coords.z};
+}
+
+// Each part's edges are rounded from the menu's origin, rounded once, so the
+// parts keep their places on one another on whole pixels.
+glm::ivec4 SelectionOverlay::getColumnPixelRect(const glm::ivec4 &part) const {
+    const glm::vec4 origin = getColumnScreenRect(glm::ivec4(0));
+    const float left = std::round(origin.x);
+    const float top = std::round(origin.y);
+    const float scale = layoutScale();
+    const int partLeft = static_cast<int>(std::lround(left + part.x * scale));
+    const int partTop = static_cast<int>(std::lround(top + part.y * scale));
+    const int partRight = static_cast<int>(std::lround(left + (part.x + part.z) * scale));
+    const int partBottom = static_cast<int>(std::lround(top + (part.y + part.w) * scale));
+    return {partLeft, partTop, partRight - partLeft, partBottom - partTop};
+}
+
 static bool rectContains(const glm::vec4 &rect, float x, float y) {
     return x >= rect.x && y >= rect.y && x < rect.x + rect.z && y < rect.y + rect.w;
 }
@@ -834,8 +857,11 @@ void SelectionOverlay::renderSelectedReticle() {
 void SelectionOverlay::renderReticle(Texture &texture, const glm::vec3 &screenCoords, float width, float height, float alpha) {
     const GraphicsOptions &opts = _game.options().graphics;
 
+    // The reticle stands around its point moved to whole pixels, as the menu
+    // above it does, so the two keep their places on one another.
+    const glm::vec3 point = onWholePixels(screenCoords, opts);
     glm::mat4 transform(1.0f);
-    transform = glm::translate(transform, glm::vec3((opts.width * screenCoords.x) - width / 2, (opts.height * (1.0f - screenCoords.y)) - height / 2, 0.0f));
+    transform = glm::translate(transform, glm::vec3((opts.width * point.x) - width / 2, (opts.height * (1.0f - point.y)) - height / 2, 0.0f));
     transform = glm::scale(transform, glm::vec3(width, height, 1.0f));
 
     // The reticle is drawn in the blending its texture's TXI asks for, as
@@ -858,7 +884,7 @@ void SelectionOverlay::updateMenuScreenCoords(const Object &object, const glm::m
         return;
     }
     if (object.type() != ObjectType::Creature) {
-        _menuScreenCoords = _selectedScreenCoords;
+        _menuScreenCoords = onWholePixels(_selectedScreenCoords, _game.options().graphics);
         return;
     }
     const bool tall = boost::iequals(object.tag(), "zaalbar") || boost::iequals(object.tag(), "hk47");
@@ -871,7 +897,7 @@ void SelectionOverlay::updateMenuScreenCoords(const Object &object, const glm::m
     }
 
     static const glm::vec4 viewport(0.0f, 0.0f, 1.0f, 1.0f);
-    _menuScreenCoords = glm::project(anchor, view, projection, viewport);
+    _menuScreenCoords = onWholePixels(glm::project(anchor, view, projection, viewport), _game.options().graphics);
 }
 
 // A placeable with an inventory that holds nothing says so after its name:
@@ -1099,9 +1125,15 @@ void SelectionOverlay::renderActionBar(bool leaderDown) {
     if (!_hasActions)
         return;
 
+    // The columns never overlap, so each layer is drawn across all of them
+    // before the next goes over it: the frames, the arrows, then the icons.
+    // A column comes out as when it is drawn whole, and the arrows of one art
+    // share a draw.
     for (int i = 0; i < kNumActionSlots; ++i) {
         renderActionFrame(i);
-        renderActionArrows(i);
+    }
+    renderActionArrows();
+    for (int i = 0; i < kNumActionSlots; ++i) {
         renderActionIcon(i, leaderDown);
     }
 }
@@ -1115,7 +1147,7 @@ void SelectionOverlay::renderActionFrame(int index) {
     } else {
         frameTexture = _friendlyScroll;
     }
-    const glm::vec4 rect = getColumnScreenRect(_columns[index].frame);
+    const glm::vec4 rect(getColumnPixelRect(_columns[index].frame));
     glm::mat4 transform(1.0f);
     transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
     transform = glm::scale(transform, glm::vec3(rect.z, rect.w, 1.0f));
@@ -1126,23 +1158,34 @@ void SelectionOverlay::renderActionFrame(int index) {
     drawImageQuad(_services.graphics, *frameTexture, transform, glm::vec4(1.0f, 1.0f, 1.0f, alpha), ShaderProgramId::mvpTexture);
 }
 
-void SelectionOverlay::renderActionArrows(int index) {
-    if (_actionSlots[index].actions.size() < 2)
-        return;
-
-    renderActionArrow(index, true);
-    renderActionArrow(index, false);
+void SelectionOverlay::renderActionArrows() {
+    // Only a column with entries to step through shows its arrows; the one
+    // the pointer is on is lit.
+    std::vector<ImageQuad> arrows;
+    std::vector<ImageQuad> hilightedArrows;
+    for (int i = 0; i < kNumActionSlots; ++i) {
+        if (_actionSlots[i].actions.size() < 2) {
+            continue;
+        }
+        for (const bool previous : {true, false}) {
+            const bool hilighted = i == _selectedActionSlot &&
+                                   _hilightedActionBand == (previous ? ActionBand::Previous : ActionBand::Next);
+            (hilighted ? hilightedArrows : arrows).push_back(actionArrowQuad(i, previous));
+        }
+    }
+    auto &graphics = _services.graphics;
+    if (!arrows.empty() && _actionArrow) {
+        drawImages(graphics.context, graphics.uniforms, graphics.shaderRegistry, graphics.meshRegistry, graphics.statistic,
+                   _actionArrow.get(), arrows, glm::vec4(1.0f), true, 0);
+    }
+    if (!hilightedArrows.empty() && _hilightedActionArrow) {
+        drawImages(graphics.context, graphics.uniforms, graphics.shaderRegistry, graphics.meshRegistry, graphics.statistic,
+                   _hilightedActionArrow.get(), hilightedArrows, glm::vec4(1.0f), true, 0);
+    }
 }
 
-void SelectionOverlay::renderActionArrow(int index, bool previous) {
-    bool hilighted = index == _selectedActionSlot &&
-                     _hilightedActionBand == (previous ? ActionBand::Previous : ActionBand::Next);
-    auto texture = hilighted ? _hilightedActionArrow : _actionArrow;
-
-    const glm::vec4 rect = getColumnScreenRect(previous ? _columns[index].previous : _columns[index].next);
-    glm::mat4 transform(1.0f);
-    transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
-    transform = glm::scale(transform, glm::vec3(rect.z, rect.w, 1.0f));
+ImageQuad SelectionOverlay::actionArrowQuad(int index, bool previous) const {
+    const glm::ivec4 rect = getColumnPixelRect(previous ? _columns[index].previous : _columns[index].next);
 
     // The arrow to the next entry is the previous one's art turned over.
     const glm::mat3x4 uv = previous ? glm::mat3x4(1.0f)
@@ -1150,7 +1193,7 @@ void SelectionOverlay::renderActionArrow(int index, bool previous) {
                                           glm::vec4(-1.0f, 0.0f, 0.0f, 0.0f),
                                           glm::vec4(0.0f, -1.0f, 0.0f, 0.0f),
                                           glm::vec4(1.0f, 1.0f, 0.0f, 0.0f));
-    drawImageQuad(_services.graphics, *texture, transform, glm::vec4(1.0f), ShaderProgramId::mvpIcon, uv);
+    return ImageQuad {{rect.x, rect.y}, {rect.z, rect.w}, uv};
 }
 
 bool SelectionOverlay::getActionScreenCoords(int index, float &x, float &y) const {
@@ -1172,7 +1215,7 @@ void SelectionOverlay::renderActionIcon(int index, bool leaderDown) {
 
     // The icon fills the column's icon control, where and as large as the
     // layout has it.
-    const glm::vec4 rect = getColumnScreenRect(_columns[index].icon);
+    const glm::vec4 rect(getColumnPixelRect(_columns[index].icon));
     glm::mat4 transform(1.0f);
     transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
     transform = glm::scale(transform, glm::vec3(rect.z, rect.w, 1.0f));
