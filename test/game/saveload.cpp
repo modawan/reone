@@ -194,6 +194,8 @@ void TestGameModule::addSaveLoadCharacterArrows(SaveLoad &saveLoad, std::shared_
 
 std::vector<uint32_t> TestGameModule::listedSaveLoadSlots(SaveLoad &saveLoad, std::vector<SavedGame> saves) {
     saveLoad._saves = std::move(saves);
+    // Names the characters afresh, as the screen's opening does.
+    saveLoad._charactersNamed = false;
     saveLoad.refreshCharacters();
     std::vector<uint32_t> slots;
     for (const auto &save : saveLoad._saves) {

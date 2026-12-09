@@ -122,6 +122,8 @@ private:
     std::optional<std::string> _character;
     /** Whether the list keeps to one character's saves: not when the map layout has no BTN_UP for the arrows. */
     bool _characterFilterAvailable {true};
+    /** Whether the characters have been named since the screen last opened. */
+    bool _charactersNamed {false};
     struct ArchivedCharacter {
         std::filesystem::file_time_type written;
         std::string name;
@@ -187,8 +189,9 @@ private:
     void addCharacterArrows();
     void refreshSelection();
     /**
-     * Names the characters afresh, keeping the shown one while saves or the
-     * party still name it. Without the character arrows it names none.
+     * Names the characters as the screen opens; until it opens again, the
+     * names and the shown one stay. Without the character arrows it names
+     * none.
      */
     void refreshCharacters();
     /** The list moves \p step characters on, wrapping at either end. */
