@@ -17,6 +17,11 @@
 
 #pragma once
 
+#include <array>
+#include <optional>
+#include <string>
+#include <vector>
+
 #include "reone/graphics/types.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
@@ -228,6 +233,38 @@ private:
         std::shared_ptr<gui::Slider> SLI_MOUSESEN;
     };
 
+    struct KeymapControls {
+        std::shared_ptr<gui::Button> BTN_Accept;
+        std::shared_ptr<gui::Button> BTN_Cancel;
+        std::shared_ptr<gui::Button> BTN_Default;
+        std::shared_ptr<gui::Button> BTN_Filter_Game;
+        std::shared_ptr<gui::Button> BTN_Filter_Mini;
+        std::shared_ptr<gui::Button> BTN_Filter_Move;
+        std::shared_ptr<gui::ListBox> LST_EventList;
+    };
+
+    /** A keymap.2da row the keyboard configuration page shows, and the key the page gives it. */
+    struct KeymapRow {
+        /** The row's label, lower case: "action209", "action280a". */
+        std::string label;
+        /** The filter that shows the row: movement, game or minigame. */
+        int filter {0};
+        /** Where the row stands among its filter's. */
+        int sortPosition {-1};
+        int nameStrRef {-1};
+        int descriptionStrRef {-1};
+        /** The input classes whose keys the row's key must not share, one bit each. */
+        int inputClasses {0};
+        /** Shown, but its key cannot be changed. */
+        bool fixed {false};
+        /** The key the row has as the page opens, and the key the page gives it, by number; 0 for none. */
+        int originalKey {0};
+        int key {0};
+        bool changed {false};
+        /** The row's key was set or its binding ended, so its frames show whether it changed. */
+        bool touched {false};
+    };
+
     bool _inGame;
     Controls _controls;
     InGameControls _inGameControls;
@@ -270,6 +307,16 @@ private:
 
     std::shared_ptr<gui::IGUI> _mouseGUI;
     MouseControls _mouseControls;
+
+    std::shared_ptr<gui::IGUI> _keymapGUI;
+    KeymapControls _keymapControls;
+    std::vector<KeymapRow> _keymapRows;
+    /** The filters' text colours in the layout: movement's, game's and minigame's. */
+    std::array<glm::vec3, 3> _keymapFilterColors {};
+    /** The rows of the filter shown, by list row, as indices into the page's rows. */
+    std::vector<size_t> _keymapShown;
+    /** The row a key is being bound to, as an index into the page's rows. */
+    std::optional<size_t> _keymapCapture;
 
     void onGUILoaded() override;
     /**
@@ -387,6 +434,25 @@ private:
     /** Open the mouse page on the current options, the sensitivity holding the keyboard (openFocusedPage). */
     void openMousePanel();
     void showMouseOptions();
+
+    /** Load the keyboard configuration page and wire its filters, rows and buttons. */
+    void loadKeymapPanel();
+    /** Open the keyboard configuration page on the keys bound now, on its movement filter. */
+    void openKeymapPanel();
+    /** Read the rows the page shows, with their keys now. */
+    void readKeymapRows();
+    /** Show a filter's rows, its button lit, and the others unlit when \p chosenByPlayer. */
+    void showKeymapFilter(int filter, bool chosenByPlayer);
+    /** Draw a page row's list row again: its key, its frames and its key's frame. */
+    void showKeymapRow(size_t row);
+    /** A row's list row as the page draws it. */
+    gui::ListBox::Item keymapItem(size_t row) const;
+    /** Bind the next key to \p row, or to none, which ends a binding. */
+    void captureKeymapKey(std::optional<size_t> row);
+    /** A key pressed while a row is being bound. */
+    void bindCapturedKey(input::KeyCode code);
+    /** Give each changed row its key, and close the page. */
+    void acceptKeymap();
 
     /** Every toggle on an options page, and every row of its option list, is a checkbox drawn in the GUI's colours. */
     void showCheckBoxes(gui::IGUI &panel);

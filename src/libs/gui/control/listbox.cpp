@@ -55,6 +55,7 @@ void ListBox::clearItems() {
     _itemOffset = 0;
     _anchoredItemIndex = -1;
     _selectedItemIndex = -1;
+    _pointedItemIndex = -1;
 }
 
 void ListBox::addItem(Item &&item) {
@@ -67,7 +68,7 @@ void ListBox::addItem(Item &&item) {
         matchProtoToRows();
     }
     if (const auto &font = _protoItem->text().font) {
-        item._textLines = breakText(item.text, *font, getItemTextWidth(), _protoItem->scale());
+        item._textLines = breakText(item.text, *font, getItemTextWidth() - sideBoxRoom(item), _protoItem->scale());
     }
     _items.push_back(std::move(item));
 
@@ -139,8 +140,14 @@ bool ListBox::handleMouseMotion(int x, int y) {
     if (!_itemsInteractive) {
         return false;
     }
+    const int itemIdx = getDrawnItemIndex(x, y);
+    if (itemIdx != _pointedItemIndex) {
+        _pointedItemIndex = itemIdx;
+        if (_onPointedItemChanged) {
+            _onPointedItemChanged(itemIdx);
+        }
+    }
     if (_selectionMode == SelectionMode::OnHover) {
-        int itemIdx = getDrawnItemIndex(x, y);
         if (itemIdx != -1 && !_items[itemIdx].textLine) {
             selectByPointer(itemIdx);
         }
@@ -319,9 +326,12 @@ bool ListBox::handleMouseDown(int x, int y) {
     // which releases the list.
     const bool holdsRow = getDrawnItemIndex(x, y) != -1;
     _holdsRow = holdsRow;
-    if (_pressedItemIndex != -1 && _selectionMode == SelectionMode::OnClick && _pressedItemIndex != _selectedItemIndex) {
+    // A press chooses the row under the pointer in either mode: a list that
+    // selects on hover may have another row selected, by the keyboard say,
+    // since the pointer last moved.
+    if (_pressedItemIndex != -1 && _pressedItemIndex != _selectedItemIndex) {
         selectByPointer(_pressedItemIndex);
-        if (_onItemClick) {
+        if (_selectionMode == SelectionMode::OnClick && _onItemClick) {
             _onItemClick(_items[_pressedItemIndex].tag);
         }
     }
@@ -582,14 +592,27 @@ void ListBox::render(const glm::ivec2 &screenSize,
         }
         _protoItem->setSelected(_selectedItemIndex == itemIdx && !_selectionUnhilighted);
 
-        const RowLook look(*_protoItem, item, _selectedTextKept);
-        if (_protoItem->type() == ControlType::ImageButton) {
-            static_cast<ImageButton &>(*_protoItem).render(itemOffset, item._textLines, item.iconText, item.iconTexture, item.iconFrame, pass, item.iconTextColor);
-        } else if (shouldRenderItemIconsForButtonProto()) {
-            renderItemWithButtonProtoIcon(screenSize, itemOffset, item, pass);
-        } else {
-            _protoItem->setTextLines(item._textLines);
-            _protoItem->render(screenSize, itemOffset, pass);
+        // A row with a side box keeps the rest of its width, less the gap.
+        const Control::Extent rowExtent = _protoItem->extent();
+        if (item.sideBox) {
+            auto narrowed = rowExtent;
+            narrowed.width = std::max(0, rowExtent.width - sideBoxRoom(item));
+            _protoItem->setExtent(std::move(narrowed));
+        }
+        {
+            const RowLook look(*_protoItem, item, _selectedTextKept);
+            if (_protoItem->type() == ControlType::ImageButton) {
+                static_cast<ImageButton &>(*_protoItem).render(itemOffset, item._textLines, item.iconText, item.iconTexture, item.iconFrame, pass, item.iconTextColor);
+            } else if (shouldRenderItemIconsForButtonProto()) {
+                renderItemWithButtonProtoIcon(screenSize, itemOffset, item, pass);
+            } else {
+                _protoItem->setTextLines(item._textLines);
+                _protoItem->render(screenSize, itemOffset, pass);
+            }
+        }
+        if (item.sideBox) {
+            renderSideBox(screenSize, itemOffset, rowExtent, *item.sideBox, pass);
+            _protoItem->setExtent(rowExtent);
         }
     };
     const auto renderRows = [&]() {
@@ -621,6 +644,54 @@ void ListBox::render(const glm::ivec2 &screenSize,
     if (rowsStretch) {
         _protoItem->setExtentHeight(protoHeight);
     }
+}
+
+// The box is the prototype narrowed to the box's width at the row's right
+// end, unselected, with the box's text, border colour and pulse.
+void ListBox::renderSideBox(const glm::ivec2 &screenSize,
+                            const glm::ivec2 &offset,
+                            const Control::Extent &row,
+                            const Item::SideBox &box,
+                            IRenderPass &pass) {
+    _protoItem->setExtent(row);
+    auto extent = row;
+    extent.width = std::min(row.width, scaledProtoWidth(box.width));
+    extent.left = row.left + row.width - extent.width;
+    _protoItem->setExtent(std::move(extent));
+    const bool selected = _protoItem->isSelected();
+    _protoItem->setSelected(false);
+    std::optional<glm::vec3> borderColor;
+    std::optional<std::pair<bool, bool>> pulse;
+    if (_protoItem->hasBorder()) {
+        auto &border = _protoItem->border();
+        if (box.borderColor) {
+            borderColor = border.color;
+            _protoItem->setBorderColor(*box.borderColor);
+        }
+        pulse = std::make_pair(border.pulseFrame, border.pulseFill);
+        _protoItem->setBorderPulsing(box.pulsing, box.pulsing);
+    }
+    _protoItem->setTextLines({box.text});
+    _protoItem->render(screenSize, offset, pass);
+    if (borderColor) {
+        _protoItem->setBorderColor(*borderColor);
+    }
+    if (pulse) {
+        _protoItem->setBorderPulsing(pulse->first, pulse->second);
+    }
+    _protoItem->setSelected(selected);
+}
+
+int ListBox::sideBoxRoom(const Item &item) const {
+    return item.sideBox ? scaledProtoWidth(item.sideBox->width + item.sideBox->gap) : 0;
+}
+
+int ListBox::scaledProtoWidth(int authoredWidth) const {
+    const int authored = _protoItem->authoredExtent().width;
+    if (authored <= 0) {
+        return authoredWidth;
+    }
+    return static_cast<int>(std::lround(static_cast<float>(authoredWidth) * static_cast<float>(_protoItem->extent().width) / static_cast<float>(authored)));
 }
 
 void ListBox::renderScrollBar(const glm::ivec2 &screenSize, const glm::ivec2 &offset, IRenderPass &pass) {
@@ -1026,6 +1097,10 @@ void ListBox::setItemAuthoredHeight(int height) {
     updateItemsLayout();
 }
 
+void ListBox::setItemHeight(int height) {
+    setItemAuthoredHeight(static_cast<int>(std::ceil(static_cast<float>(height) / _layoutScale)));
+}
+
 int ListBox::scaledItemHeight() const {
     return static_cast<int>(_protoItem->authoredExtent().height * _layoutScale);
 }
@@ -1042,7 +1117,7 @@ void ListBox::updateItemsLayout() {
     int textWidth = getItemTextWidth();
     const auto &font = _protoItem->text().font;
     for (auto &item : _items) {
-        item._textLines = font ? breakText(item.text, *font, textWidth, _protoItem->scale()) : std::vector<std::string> {};
+        item._textLines = font ? breakText(item.text, *font, textWidth - sideBoxRoom(item), _protoItem->scale()) : std::vector<std::string> {};
     }
     updateItemSlots();
 }
