@@ -391,7 +391,7 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
             } else {
                 order = [this, leader, spell = ctxAction.spell]() { _game.sendMenuCast(*leader, spell, leader); };
             }
-            debug(LogChannel::Combat, "Spell selected: actor=%u spell=%d target=%u", leader->id(), static_cast<int>(ctxAction.spell->type), leader->id());
+            debug(LogChannel::GameCombat, "Spell selected: actor=%u spell=%d target=%u", leader->id(), static_cast<int>(ctxAction.spell->type), leader->id());
         }
     }
     if (!leader->partyCombatMode()) {

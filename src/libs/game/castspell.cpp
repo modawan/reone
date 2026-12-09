@@ -939,7 +939,7 @@ bool equipmentAllowsSpell(const Creature &caster, const Spell &spell) {
 bool admitSpellCast(const Object &actor, const Spell &spell, bool freeCast, bool itemCast,
                     std::optional<SpellSelection> selection) {
     const auto reject = [&](const char *reason) {
-        debug(LogChannel::Combat, "Spell rejected: actor=%u spell=%d reason=%s", actor.id(), static_cast<int>(spell.type), reason);
+        debug(LogChannel::GameCombat, "Spell rejected: actor=%u spell=%d reason=%s", actor.id(), static_cast<int>(spell.type), reason);
         return false;
     };
     if (actor.isDead()) {
@@ -1051,7 +1051,7 @@ bool commitSpellCast(Object &actor, const Spell &spell, bool freeCast, bool inst
         return false;
     }
     actor.setSpellCastContext(context);
-    debug(LogChannel::Combat, "Spell committed: actor=%u spell=%d level=%d cost=%d", actor.id(), context.spellId, context.casterLevel, context.forcePointCost);
+    debug(LogChannel::GameCombat, "Spell committed: actor=%u spell=%d level=%d cost=%d", actor.id(), context.spellId, context.casterLevel, context.forcePointCost);
     return true;
 }
 
@@ -1151,7 +1151,7 @@ bool queueSpellImpact(Game &game, const Spell &spell, Object &caster,
         warn("Spell impact rejected: object reference could not be resolved");
         return false;
     }
-    debug(LogChannel::Combat, "Spell queued: actor=%u spell=%d delay=%u script=%s", caster.id(), context.spellId, delayMilliseconds, spell.impactScript);
+    debug(LogChannel::GameCombat, "Spell queued: actor=%u spell=%d delay=%u script=%s", caster.id(), context.spellId, delayMilliseconds, spell.impactScript);
     module->enqueueBoundSaveEvent(std::move(event));
     return true;
 }
@@ -1200,9 +1200,9 @@ void runSpellImpact(Game &game, const Spell &spell, Object &caster,
         ~ClearEffectSpell() { caster.setEffectSpellId(kNoEffectSpell); }
     } clearEffectSpell {caster};
     caster.setEffectSpellId(static_cast<uint32_t>(spell.type));
-    debug(LogChannel::Combat, "Spell impact: actor=%u spell=%d target=%u script=%s", caster.id(), static_cast<int>(spell.type), (target ? target->id() : script::kObjectInvalid), spell.impactScript);
+    debug(LogChannel::GameCombat, "Spell impact: actor=%u spell=%d target=%u script=%s", caster.id(), static_cast<int>(spell.type), (target ? target->id() : script::kObjectInvalid), spell.impactScript);
     const int result = game.scriptRunner().run(spell.impactScript, args);
-    debug(LogChannel::Combat, "Spell script returned: actor=%u spell=%d result=%d", caster.id(), static_cast<int>(spell.type), result);
+    debug(LogChannel::GameCombat, "Spell script returned: actor=%u spell=%d result=%d", caster.id(), static_cast<int>(spell.type), result);
 }
 
 } // namespace game

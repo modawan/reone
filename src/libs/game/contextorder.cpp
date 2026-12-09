@@ -234,7 +234,7 @@ ContextOrderOutcome giveContextOrder(
                 game.sendMenuCast(*leader, spell, selectedObject);
             };
         }
-        debug(LogChannel::Combat, "Spell selected: actor=%u spell=%d target=%u", leader->id(), static_cast<int>(ctxAction.spell->type), selectedObject->id());
+        debug(LogChannel::GameCombat, "Spell selected: actor=%u spell=%d target=%u", leader->id(), static_cast<int>(ctxAction.spell->type), selectedObject->id());
         break;
     }
     default:

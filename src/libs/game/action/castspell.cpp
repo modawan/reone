@@ -397,7 +397,7 @@ void CastSpellAction::execute(std::shared_ptr<Action> self, Object &actor, float
         if (_item) {
             setClearable(false);
         }
-        debug(LogChannel::Combat, "Spell started: actor=%u spell=%d", actor.id(), static_cast<int>(_spell->type));
+        debug(LogChannel::GameCombat, "Spell started: actor=%u spell=%d", actor.id(), static_cast<int>(_spell->type));
         if (creature) {
             creature->beginSpellActivity(static_cast<int>(_spell->type), _item.has_value());
             float pause = _spell->conjTime + _spell->castTime + _spell->catchTime;
@@ -643,7 +643,7 @@ void CastSpellAction::releaseMovementRestriction(Object &caster) {
 
 void CastSpellAction::finish(Object &caster, bool keepCastHold) {
     if (!isCompleted()) {
-        debug(LogChannel::Combat, "Spell finished: actor=%u spell=%d committed=%d released=%d", caster.id(), static_cast<int>(_spell->type), _committed, _dispatched);
+        debug(LogChannel::GameCombat, "Spell finished: actor=%u spell=%d committed=%d released=%d", caster.id(), static_cast<int>(_spell->type), _committed, _dispatched);
     }
     auto *creature = dyn_cast<Creature>(&caster);
     // The cast lets go of the spell target it set; a finished item use also

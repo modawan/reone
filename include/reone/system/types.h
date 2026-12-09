@@ -36,9 +36,10 @@ enum class LogSeverity {
 };
 
 // Every log channel, as X(identifier, name, parent). A child comes right
-// after its parent, so lists of channels show it under its parent. Children
-// go one level deep, and a child's name is its parent's, a dot and its own.
-// The identifier spells the name without the dots.
+// after its parent and any children before it, so lists of channels show it
+// under its parent. Children go one level deep, and a child's name is its
+// parent's, a dot and its own. The identifier spells the name without the
+// dots.
 #define REONE_LOG_CHANNELS(X)                                       \
     X(Global, "global", std::nullopt)                               \
     X(Resources, "resources", std::nullopt)                         \
@@ -49,9 +50,9 @@ enum class LogSeverity {
     X(GUI, "gui", std::nullopt)                                     \
     X(Scene, "scene", std::nullopt)                                 \
     X(Game, "game", std::nullopt)                                   \
-    X(Perception, "perception", std::nullopt)                       \
-    X(Conversation, "conversation", std::nullopt)                   \
-    X(Combat, "combat", std::nullopt)                               \
+    X(GamePerception, "game.perception", LogChannel::Game)          \
+    X(GameConversation, "game.conversation", LogChannel::Game)      \
+    X(GameCombat, "game.combat", LogChannel::Game)                  \
     X(Script, "script", std::nullopt)                               \
     X(ScriptActions, "script.actions", LogChannel::Script)          \
     X(Tools, "tools", std::nullopt)
