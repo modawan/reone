@@ -39,8 +39,8 @@ soundvol | sound volume in percents | 85
 movievol | movie volume in percents | 85
 voices2d | number of 2D voices, half for streams | 24
 voices3d | number of 3D voices | 16
-logsev | log levels, see below | info
-logbacktraces | least severe log level whose lines carry a backtrace, see below | error
+logsev | log levels, see [Logging](logging.md#log-levels) | info
+logbacktraces | least severe log level whose lines carry a backtrace, see [Logging](logging.md#backtraces) | error
 
 Options can be passed on the command line, e.g. `engine --game GAME_DIR --dev 1`, or set as `name=value` in `reone.cfg` in the current working directory. Command-line values take precedence. GUI scale values must be finite and greater than zero.
 
@@ -78,27 +78,3 @@ By default the game draws the cursor at the end of each frame, so it moves only 
 - 2 - 4x
 - 3 - 8x
 - 4 - 16x
-
-### Log Levels
-
-`logsev` sets how much each log channel writes, as entries separated by commas:
-
-- A level on its own is the default for every channel, as in `logsev=debug`.
-- `channel=level` gives one channel a level of its own, as in `logsev=info,script=trace`.
-- A channel's level decides everything it writes, warnings and errors included, so `graphics=error` hides graphics warnings and `script=off` silences scripts.
-- A channel on its own logs from trace. A later entry for the same channel wins, and names match whatever their case.
-- A child channel, such as `script.actions`, follows its parent's level unless it has its own, which wins wherever it appears in the spec. So `logsev=info,script=debug,script.actions=info` shows script runs without the engine actions they call.
-
-Levels, from the most written to the least: `trace`, `debug`, `info`, `warn`, `error` and `off`. Without a level on its own, the default is `info`.
-
-Channels: `global`, `resources`, `loading`, `graphics`, `audio`, `gui`, `scene`, `game`, `script` and `tools`, with `resources.lookups` under `resources`, `game.perception`, `game.conversation` and `game.combat` under `game`, and `script.actions` under `script`. `resources.lookups` logs, at debug, each resource looked up to load the textures, models, scripts and other game files the engine caches, and which source answered it, if any. The script channel logs script runs at debug and every instruction at trace, and `script.actions` logs the engine actions scripts call at debug, with their warnings and errors.
-
-An entry the engine can't read is skipped, with a warning on the error stream and in the log saying why. That includes the numbers older configurations used for `logsev`. The `logch` channel mask is gone: a `logch` line in `reone.cfg` is ignored, and `--logch` on the command line is an unknown option.
-
-`logsev` can be given only once in `reone.cfg`, so list every channel in that one value. A `--logsev` on the command line replaces the one in `reone.cfg`; the two aren't merged. On the command line, quote a spec that has spaces in it, as in `--logsev "warn, script=debug"`, or the part after the space is lost.
-
-The console's `logsev` command takes a spec the same way, without quotes, and replaces every level with it until the game closes, without changing `reone.cfg`. A spec with an entry it can't read changes nothing, and the console says why. Each change is logged at info on `global`, with the levels before and after. On its own, `logsev` prints the levels in use.
-
-### Backtraces
-
-Error lines carry a backtrace after their message. An error logged while the engine handles an exception gives where it was thrown, where the build records that, and any other line gives the stack it was logged from. `logbacktraces` sets the least severe level whose lines carry one: `logbacktraces=warn` adds them to warnings, and `logbacktraces=off` leaves them out. A value that isn't a level is skipped with a warning, and errors keep theirs.
