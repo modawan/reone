@@ -94,7 +94,10 @@ private:
     std::vector<graphics::ImageQuad> _fogQuads;
 
     std::shared_ptr<graphics::Texture> _areaTexture;
+    /** The leader's arrow on the map screen. */
     std::shared_ptr<graphics::Texture> _arrowTexture;
+    /** The leader's arrow on the minimap. */
+    std::shared_ptr<graphics::Texture> _minimapArrowTexture;
     std::shared_ptr<graphics::Texture> _noteTexture;
     std::shared_ptr<graphics::Texture> _companionTexture;
     std::shared_ptr<graphics::Texture> _fogTexture;
@@ -102,7 +105,7 @@ private:
     std::shared_ptr<graphics::Texture> _standInTexture;
     bool _standInLoaded {false};
 
-    std::string _arrowResRef;
+    std::string _minimapArrowResRef;
     std::shared_ptr<Waypoint> _selectedNote;
     std::shared_ptr<Waypoint> _hoveredNote;
 
