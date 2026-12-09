@@ -28,6 +28,7 @@
 #include "reone/graphics/camera.h"
 #include "reone/graphics/context.h"
 #include "reone/graphics/font.h"
+#include "reone/graphics/textutil.h"
 #include "reone/graphics/uniforms.h"
 #include "reone/gui/di/services.h"
 #include "reone/gui/guis.h"
@@ -295,6 +296,18 @@ void FloatingText::render() {
                                           (entry.stack - 0.5f) * lineHeight;
                                 float alpha = entry.remaining / getDuration(entry.style);
 
+                                // Black copies on each diagonal outline the
+                                // text, drawn before it, all four together.
+                                const float outlineOffset = static_cast<float>(textOutlineOffset(textScale));
+                                _font->beginLines(glm::vec4(0.0f, 0.0f, 0.0f, alpha));
+                                for (const glm::ivec2 &corner : kTextOutlineCorners) {
+                                    _font->queueLine(
+                                        entry.text,
+                                        glm::vec3(x + corner.x * outlineOffset, y + corner.y * outlineOffset, 0.0f),
+                                        TextGravity::CenterCenter,
+                                        textScale);
+                                }
+                                _font->finishLines();
                                 _font->render(
                                     entry.text,
                                     glm::vec3(x, y, 0.0f),
