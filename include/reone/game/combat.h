@@ -147,7 +147,7 @@ struct CombatRound {
 
     SmallVector<RoundAction, 2> actions;
 
-    /** Two creatures take their turns in the round. */
+    /** The round's two creatures are engaged with each other. */
     bool duel {false};
     uint64_t id {0};
     /** The creature that masters an engaged exchange, and the one it engages. */
@@ -174,9 +174,9 @@ struct CombatRound {
 
 /**
  * Combat is used schedule attacks and form rounds. When a creature starts an
- * attack, Combat creates a new round for it. If the target attacks back, and
- * the original attack is not finished yet, the corresponding round becomes a
- * duel (a CombatRound with more than 1 attack).
+ * attack, Combat creates a new round for it. If the target attacks back while
+ * that round runs, its side joins the round with a round of its own; the
+ * round is a duel only when the two are engaged.
  *
  * A physical attack also engages a target that attacks no one else, whether
  * or not it attacks back; engaged melee exchanges enable "cinematic"
@@ -765,7 +765,8 @@ private:
         const Creature &attacker) const;
     /**
      * Appends the action to a round whose roles it reverses: one its target
-     * started against the attacker, which becomes a duel.
+     * started against the attacker. The new side starts its own round; the
+     * round is a duel when the attacker engages its target.
      */
     std::shared_ptr<CombatRound> tryAppendAction(
         const std::shared_ptr<Action> &action,

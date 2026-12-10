@@ -560,7 +560,7 @@ struct SavedRoundClock {
     SavedObjectReference engaged;
     /** The command took over the round from an earlier, finished command. */
     bool joined {false};
-    /** Two creatures take their turns in the round. */
+    /** The round's two creatures are engaged with each other. */
     bool duel {false};
     static SavedRoundClock fromGff(const resource::Gff &, const SerializedIdentityContext &);
     std::shared_ptr<resource::Gff> toGff() const;

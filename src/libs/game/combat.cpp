@@ -283,19 +283,12 @@ std::shared_ptr<CombatRound> Combat::tryAppendAction(
             continue;
         }
 
-        // Found a round to append. The new side starts in step with the
-        // creature it answers, and its round goes on from there on its own.
-        const auto state = reversed->state;
-        const float time = reversed->time;
-        const float duration = reversed->duration;
+        // Found a round to append. The new side starts its own round from the
+        // beginning. The two make a pair only when they are engaged.
         round->actions.emplace_back(
             action, attacker, target, actorQueueAssociated);
-        auto &appended = round->actions.back();
-        appended.slot = 1;
-        appended.state = state;
-        appended.time = time;
-        appended.duration = duration;
-        round->duel = true;
+        round->actions.back().slot = 1;
+        round->duel = isEngagedBy(*attacker, static_cast<const Creature &>(*target));
         return round;
     }
     return nullptr;
