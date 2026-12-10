@@ -70,7 +70,6 @@ private:
     LocString readCExoLocStringFieldData(uint32_t off);
     int32_t readStrRefFieldData(uint32_t off);
     ByteBuffer readByteBufferFieldData(uint32_t off);
-    ByteBuffer readByteBufferFieldData(uint32_t off, int size);
     std::vector<uint32_t> readList(uint32_t off);
 };
 
