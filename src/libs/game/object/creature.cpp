@@ -6763,14 +6763,11 @@ void Creature::stopVoiceAndFootsteps() {
     stopLoopingSounds();
 }
 
-void Creature::runAttackedScript(uint32_t attackerId) {
+void Creature::runAttackedScript() {
     if (_onAttacked.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onAttacked,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastAttacker, Variable::ofObject(attackerId)}});
+    _game.scriptRunner().run(_onAttacked, _id);
 }
 
 void Creature::runDamagedScript() {
@@ -6781,22 +6778,14 @@ void Creature::runDamagedScript() {
         _game.party().getLeader().get() == this) {
         return;
     }
-    _game.scriptRunner().run(
-        _onDamaged,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastAttacker, Variable::ofObject(getLastDamager())},
-         {script::ArgKind::LastDamager, Variable::ofObject(getLastDamager())}});
+    _game.scriptRunner().run(_onDamaged, _id);
 }
 
 void Creature::runDeathScript() {
     if (_onDeath.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onDeath,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastAttacker, Variable::ofObject(getLastDamager())},
-         {script::ArgKind::LastDamager, Variable::ofObject(getLastDamager())}});
+    _game.scriptRunner().run(_onDeath, _id);
 }
 
 // The wield type is the weapon class of the hands, with empty hands under the
@@ -7832,7 +7821,7 @@ void Creature::receiveAttackEvent(std::optional<std::reference_wrapper<const Att
     broadcastCombatState(attackerId);
     // Neither a dead creature nor an incapacitated party member reacts.
     if (!isDead() && !isTemporarilyDead()) {
-        runAttackedScript(attackerId);
+        runAttackedScript();
         if (isRuntimeLive()) {
             removeMindTrickEffects();
         }

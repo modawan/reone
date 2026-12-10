@@ -102,17 +102,7 @@ struct Variable {
 
 enum class ArgKind {
     Caller,
-    LastPerceived,
-    LastPerceptionHeard,
-    LastPerceptionInaudible,
-    LastPerceptionSeen,
-    LastPerceptionVanished,
-    LastAttacker,
-    LastDamager,
-    SpellId,
-    SpellLocation,
     ObjectsInArea,
-    ObjectsInShape,
     ScriptParam1,
     ScriptParam2,
     ScriptParam3,

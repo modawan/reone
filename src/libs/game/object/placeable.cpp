@@ -427,11 +427,7 @@ void Placeable::runDamagedScript() {
     if (_onDamaged.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onDamaged,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastAttacker, Variable::ofObject(getLastDamager())},
-         {script::ArgKind::LastDamager, Variable::ofObject(getLastDamager())}});
+    _game.scriptRunner().run(_onDamaged, _id);
 }
 
 void Placeable::enterDestroyedState() {

@@ -319,10 +319,8 @@ static Variable ExecuteScript(const std::vector<Variable> &args, const RoutineCo
         scriptArgs.emplace_back(script::ArgKind::Caller, Variable::ofObject(targetId));
     }
 
-    // Copy all arguments from the parent execution context. This essentially
-    // extends lifetime of arguments to the callee script. For example, onNotice
-    // scripts call ExecuteScript for k_ai_master, which in turn needs
-    // GetLastPerception and other perception arguments.
+    // The script also gets the other arguments of the one that runs it, such
+    // as the script parameters.
     for (const Argument &origArg : ctx.execution.args) {
         scriptArgs.emplace_back(origArg);
     }
