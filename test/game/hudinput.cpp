@@ -214,8 +214,8 @@ TEST_F(HUDInputTest, pointing_at_a_hud_control_hilights_nothing_in_the_world) {
 }
 
 // Picking tests room geometry, and a high-polling mouse sends many moves a
-// frame: the moves only note where the pointer went, and the frame's hover
-// update picks once, where the last of them left it.
+// frame: the moves pick nothing, and the frame's hover update picks once,
+// where the last of them left the pointer.
 TEST_F(HUDInputTest, several_moves_in_a_frame_pick_once_where_the_last_one_ends) {
     EXPECT_CALL(_sceneGraph, pickModelAt(_, _, _)).Times(0);
     for (int x : {200, 210, 220}) {
@@ -227,8 +227,9 @@ TEST_F(HUDInputTest, several_moves_in_a_frame_pick_once_where_the_last_one_ends)
     _game->module()->updateHover();
     Mock::VerifyAndClearExpectations(&_sceneGraph);
 
-    // Nothing moved since: the next frame picks nothing.
-    EXPECT_CALL(_sceneGraph, pickModelAt(_, _, _)).Times(0);
+    // With the pointer still, the next frame picks again where it stands,
+    // for what has moved under it.
+    EXPECT_CALL(_sceneGraph, pickModelAt(220, 200, _leader.get())).WillOnce(Return(nullptr));
     _game->module()->updateHover();
 }
 
