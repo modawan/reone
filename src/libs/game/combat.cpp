@@ -2755,18 +2755,9 @@ void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneR
     } else if (const auto placeable = std::dynamic_pointer_cast<Placeable>(kept); placeable && !spellRound && placeable->isOpen()) {
         kept.reset();
     }
-    // Round commands still waiting keep the round from staying on its target:
-    // the round's pending entries, and the casts and attacks that wait in the
-    // queue without one.
-    bool pending = hasScheduled(*actor);
-    for (const auto &node : actor->actions().nodes) {
-        if (!node->action || node->action == entry.action || node->action->isCompleted() || node->action->isCancelled()) {
-            continue;
-        }
-        Action &queued = node->action->combatAction();
-        if (isa<AttackObjectAction>(&queued) || isa<UseFeatAction>(&queued) || isa<CastSpellAction>(&queued))
-            pending = true;
-    }
+    // Only the round's pending entries keep the round from staying on its
+    // target. Attacks, feats and casts in the action queue do not.
+    const bool pending = hasScheduled(*actor);
     // A target that died hands the round on to a new one in any case.
     bool retarget = died;
     bool stays = false;
