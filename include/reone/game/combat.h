@@ -704,13 +704,12 @@ private:
      * end-of-round script still reads the round before it.
      */
     void closeRound(Creature &actor, const std::vector<std::pair<CombatRound::RoundAction, bool>> &ended,
-                    int runEndRound, bool suppressScript, bool ranOut);
+                    int runEndRound, bool suppressScript);
     /**
      * The controlled creature fights on into the next round with the command
-     * of \p entry. A round that \p ranOut does so even when that command was
-     * cleared.
+     * of \p entry, even when that command was cleared.
      */
-    void continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound, bool ranOut);
+    void continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound);
     /** Schedules the leader's next attack on \p target as an entry on its round, for its dispatcher to hand on. */
     void scheduleContinuation(Creature &actor, const std::shared_ptr<Object> &target);
 

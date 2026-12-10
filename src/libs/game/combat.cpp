@@ -2023,15 +2023,15 @@ void Combat::endRound(Creature &actor, int runEndRound) {
     }
     releasePartner(actor);
     transferEquipment(actor);
-    closeRound(actor, finished, runEndRound, suppressed, false);
+    closeRound(actor, finished, runEndRound, suppressed);
 }
 
 void Combat::closeRound(Creature &actor, const std::vector<std::pair<CombatRound::RoundAction, bool>> &ended,
-                        int runEndRound, bool suppressScript, bool ranOut) {
+                        int runEndRound, bool suppressScript) {
     finishOwner(actor, runEndRound, suppressScript);
     if (runEndRound) {
         for (const auto &[entry, cutscene] : ended) {
-            continueOwner(entry, cutscene, ranOut);
+            continueOwner(entry, cutscene);
         }
     }
     actor.recordCombatRound();
@@ -2690,7 +2690,7 @@ void Combat::finishEntry(CombatRound &round, size_t index) {
     // queued lifetime. Undelivered events read the cleared records.
     ended.action->retireCombatRound();
     releasePartner(*actor);
-    closeRound(*actor, {{ended, cutscene}}, 1, ended.action->combatAction().suppressesEndRoundScript() || cutscene, true);
+    closeRound(*actor, {{ended, cutscene}}, 1, ended.action->combatAction().suppressesEndRoundScript() || cutscene);
 }
 
 // The leader's next attack is an entry on its round, as the player's orders
@@ -2711,13 +2711,13 @@ void Combat::scheduleContinuation(Creature &actor, const std::shared_ptr<Object>
     }
 }
 
-// A round that runs out hands the creature on whether or not its command was
-// cleared; a round ended early does so only for a command still standing.
-void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound, bool ranOut) {
+// A round that ends with its end-of-round work hands the creature on, whether
+// or not its command was cleared.
+void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound) {
     auto actor = entry.attacker.resolve();
-    if (!actor || (entry.action->isCancelled() && !ranOut) ||
-        isUnavailableAttackTarget(*actor) || cutsceneRound)
+    if (!actor || isUnavailableAttackTarget(*actor) || cutsceneRound) {
         return;
+    }
     // Only the controlled creature fights on into the next round.
     if (actor != _game.party().getLeader()) {
         return;
