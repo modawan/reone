@@ -22,7 +22,10 @@ namespace reone {
 int MemoryInputStream::read(char *outData, int length) {
     size_t available = _length - _position;
     size_t numRead = std::min(available, static_cast<size_t>(length));
-    std::memcpy(outData, &_data[_position], numRead);
+    // memcpy needs a valid source even for no bytes, and an empty stream has none.
+    if (numRead > 0) {
+        std::memcpy(outData, &_data[_position], numRead);
+    }
     if (numRead < length) {
         _position = _length;
     } else {
