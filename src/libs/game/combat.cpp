@@ -2028,10 +2028,11 @@ void Combat::endRound(Creature &actor, int runEndRound) {
 
 void Combat::closeRound(Creature &actor, const std::vector<std::pair<CombatRound::RoundAction, bool>> &ended,
                         int runEndRound, bool suppressScript) {
+    const AttemptedTargets attempted {_game.getObjectById(actor.getAttemptedAttackTarget()), actor.attemptedSpellTarget()};
     finishOwner(actor, runEndRound, suppressScript);
     if (runEndRound) {
         for (const auto &[entry, cutscene] : ended) {
-            continueOwner(entry, cutscene);
+            continueOwner(entry, cutscene, attempted);
         }
     }
     actor.recordCombatRound();
@@ -2713,7 +2714,7 @@ void Combat::scheduleContinuation(Creature &actor, const std::shared_ptr<Object>
 
 // A round that ends with its end-of-round work hands the creature on, whether
 // or not its command was cleared.
-void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound) {
+void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound, const AttemptedTargets &attempted) {
     auto actor = entry.attacker.resolve();
     if (!actor || isUnavailableAttackTarget(*actor) || cutsceneRound) {
         return;
@@ -2783,9 +2784,12 @@ void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneR
         std::shared_ptr<Creature> enemy;
         auto &area = *_game.module()->area();
         const float searchRange = actor->maxCleaveRange(*actor);
-        // After a kill the search starts around the fallen target.
-        if (died) {
-            enemy = findNearestEnemy(area, *actor, *roundCreature, searchRange);
+        // After a kill the search starts around the creature's attempted
+        // target, its attempted spell target after a spell round, and passes
+        // over that creature.
+        const auto from = std::dynamic_pointer_cast<Creature>(spellRound ? attempted.spell : attempted.attack);
+        if (died && from) {
+            enemy = findNearestEnemy(area, *actor, *from, searchRange, std::cref<Object>(*from));
         }
         if (!enemy) {
             enemy = findNearestEnemy(area, *actor, *actor, searchRange);
