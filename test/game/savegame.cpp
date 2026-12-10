@@ -194,6 +194,13 @@ struct SaveFixture : Test {
         // A failed load lands on the main menu.
         TestGameModule::installMainMenu(*game);
         area = game->newArea();
+        // A game update frames the area's third-person camera, so the area has
+        // its cameras, each with a scene node.
+        ON_CALL(sceneGraph, newCamera()).WillByDefault(Invoke([this]() {
+            return std::make_shared<scene::CameraSceneNode>(
+                sceneGraph, engine.services().graphics, engine.services().audio, engine.services().resource);
+        }));
+        area->initCameras(glm::vec3(0.0f), 0.0f);
         player = game->newCreature();
         TestGameModule::setPortraitRow(*player, portraitRows.front());
         TestGameModule::configureModuleSnapshot(
