@@ -766,8 +766,7 @@ void ResourceExplorerViewModel::saveFile(Page &page, const std::filesystem::path
             std::vector<uint32_t> soundSet;
             for (const auto &row : table.rows) {
                 auto strRef = std::stol(row[0]);
-                auto unsignedStrRef = *reinterpret_cast<uint32_t *>(&strRef);
-                soundSet.emplace_back(unsignedStrRef);
+                soundSet.emplace_back(static_cast<uint32_t>(strRef));
             }
             SsfWriter writer {soundSet};
             writer.save(destPath);
