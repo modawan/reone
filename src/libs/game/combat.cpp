@@ -529,19 +529,26 @@ bool Combat::ownsDetachedRound(const Creature &actor) const {
     return owned;
 }
 
+const Combat::ScheduledOwner *Combat::findScheduled(const Object &actor) const {
+    const auto found = _scheduled.find(actor.id());
+    if (found == _scheduled.end() || found->second->actor.resolve().get() != &actor) {
+        return nullptr;
+    }
+    return found->second.get();
+}
+
 bool Combat::hasScheduled(const Object &actor) const {
-    auto found = _scheduled.find(actor.id());
-    return found != _scheduled.end() && found->second->actor.resolve().get() == &actor &&
-           !found->second->actions.empty();
+    const auto *owner = findScheduled(actor);
+    return owner && !owner->actions.empty();
 }
 
 void Combat::pendingScheduled(const Object &actor, ISmallVector<PendingEntry> &entries) const {
     entries.clear();
-    auto found = _scheduled.find(actor.id());
-    if (found == _scheduled.end() || found->second->actor.resolve().get() != &actor) {
+    const auto *owner = findScheduled(actor);
+    if (!owner) {
         return;
     }
-    for (const auto &entry : found->second->actions) {
+    for (const auto &entry : owner->actions) {
         if (!entry || entry->saved.applied) {
             continue;
         }
