@@ -8088,16 +8088,23 @@ bool Game::isNearestObjectSeen(NearestObject &entry, const Creature &leader, con
     return *entry.seen;
 }
 
+float Game::targetRange(bool hostile) const {
+    if (hostile) {
+        return kNearestHostileRange;
+    }
+    return isTSL() ? kNearestOtherRangeTSL : kNearestOtherRange;
+}
+
 // Rebuilds the objects that can hold the leader's target, sorted by bearing
 // from the leader's facing, and returns the ones in the forward cone sorted by
-// distance. Hostile objects count out to 30 m; others to 10 m in TSL, 30 m in KotOR.
+// distance, each within its target range (targetRange): a hostile creature
+// and a hostile placeable of an enemy faction count as hostile.
 std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Area &area) {
     struct Candidate {
         NearestObject entry;
         float bearing;
         float distance2;
     };
-    const float otherRange = isTSL() ? kNearestOtherRangeTSL : kNearestOtherRange;
     const glm::vec3 facing {-std::sin(leader.getFacing()), std::cos(leader.getFacing()), 0.0f};
     const float facingYaw = std::atan2(-facing.x, facing.y) * kDegreesPerRadian;
     auto &reputes = _services.game.reputes;
@@ -8145,7 +8152,7 @@ std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Ar
         }
         const glm::vec3 offset {object->position() - leader.position()};
         const float distance2 = glm::dot(offset, offset);
-        const float range = rangeHostile ? kNearestHostileRange : otherRange;
+        const float range = targetRange(rangeHostile);
         if (distance2 >= range * range) {
             continue;
         }
