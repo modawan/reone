@@ -416,8 +416,12 @@ const CombatRound &Combat::addAction(const std::shared_ptr<Action> &action, Obje
     return newRound;
 }
 
-// The dispatcher holds the head of the queue until the owner's round ends.
-// A round whose action still waits behind it in the queue does not hold it,
+static void moveDispatcherBehind(Creature &actor);
+
+// The dispatcher stays in the queue until the owner's round ends, so the
+// round's next entry, the leader's next attack included, has it to hand that
+// entry on. It holds the head while the round runs; a round whose action
+// still waits behind it in the queue goes first, the dispatcher behind it,
 // or neither could advance.
 void CombatDispatchAction::execute(std::shared_ptr<Action>, Object &actor, float) {
     // While the world is held, the round waits, and the queue behind it.
@@ -428,9 +432,14 @@ void CombatDispatchAction::execute(std::shared_ptr<Action>, Object &actor, float
     if (creature) {
         _game.combat().releaseHandedOn(*creature);
     }
-    if (!_game.combat().hasScheduled(actor) && !(creature && _game.combat().ownsDetachedRound(*creature))) {
-        complete();
+    if (_game.combat().hasScheduled(actor) || (creature && _game.combat().ownsDetachedRound(*creature))) {
+        return;
     }
+    if (creature && _game.combat().ownsRound(*creature)) {
+        moveDispatcherBehind(*creature);
+        return;
+    }
+    complete();
 }
 
 // Clearing the dispatcher leaves the round's pending entries as they are.
