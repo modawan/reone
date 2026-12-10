@@ -111,13 +111,12 @@ std::string utf8FromCodePoints(const std::vector<uint32_t> codePoints) {
 
 std::vector<uint32_t> codePointsFromUTF16(const std::u16string &s) {
     std::vector<uint32_t> result;
-    auto units = reinterpret_cast<const uint16_t *>(&s[0]);
     for (size_t i = 0; i < s.length();) {
-        auto &unit1 = units[i];
+        uint16_t unit1 = s[i];
         if ((unit1 & 0xfc00) == 0xd800) {
             // surrogate pair
             checkGreater("length", s.length(), i + 1);
-            auto &unit2 = units[i + 1];
+            uint16_t unit2 = s[i + 1];
             checkThat((unit2 & 0xfc00) == 0xdc00, "second code unit must begin with bits 110111");
             auto codePoint = (unit1 & 0x3ff) << 10;
             codePoint |= unit2 & 0x3ff;
