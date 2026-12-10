@@ -17,6 +17,8 @@
 
 #include "reone/graphics/format/mdlmdxreader.h"
 
+#include <boost/core/bit.hpp>
+
 #include "reone/graphics/animation.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/model.h"
@@ -839,7 +841,7 @@ void MdlMdxReader::readQuaternionController(const ControllerKey &key,
             int rowTimeIdx = key.timeIndex + i;
             int rowDataIdx = key.dataIndex + i;
 
-            uint32_t temp = *reinterpret_cast<const uint32_t *>(&data[rowDataIdx]);
+            uint32_t temp = boost::core::bit_cast<uint32_t>(data[rowDataIdx]);
             float x = 1.0f - static_cast<float>(temp & 0x7ff) / 1023.0f;
             float y = 1.0f - static_cast<float>((temp >> 11) & 0x7ff) / 1023.0f;
             float z = 1.0f - static_cast<float>(temp >> 22) / 511.0f;
