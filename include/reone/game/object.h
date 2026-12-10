@@ -503,7 +503,8 @@ public:
     /** Posts action as a module timed event that runs as this object when due. */
     void delayAction(std::shared_ptr<Action> action, float seconds);
 
-    bool hasUserActionsPending(const Action *excluded = nullptr) const;
+    /** An attack, power or item use the player ordered waits on the object's round or is under way. */
+    bool hasUserActionsPending() const;
 
     std::shared_ptr<Action> getCurrentAction() const;
 
