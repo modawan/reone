@@ -7,8 +7,9 @@ Requirements:
 * OpenGL 4.0-capable graphics driver
 
 Dependencies:
-* [Boost](https://www.boost.org/) ≥ 1.75 (Boost.JSON was [added in 1.75](https://www.boost.org/library/1.75.0/json/))
+* [Boost](https://www.boost.org/) ≥ 1.76 (Boost.Core's `bit_cast` was [added in 1.76](https://www.boost.org/doc/libs/1_76_0/libs/core/doc/html/core/bit.html))
   * Boost.Algorithm
+  * Boost.Core
   * Boost.Endian
   * Boost.Format
   * Boost.Functional

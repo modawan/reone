@@ -16,6 +16,9 @@
  */
 
 #include "reone/system/binaryreader.h"
+
+#include <boost/core/bit.hpp>
+
 #include "reone/system/exception/endofstream.h"
 
 namespace reone {
@@ -92,7 +95,7 @@ float BinaryReader::readFloat() {
         throw EndOfStreamException();
     }
     boost::endian::conditional_reverse_inplace(val, _endianess, boost::endian::order::native);
-    return *reinterpret_cast<float *>(&val);
+    return boost::core::bit_cast<float>(val);
 }
 
 double BinaryReader::readDouble() {
@@ -101,7 +104,7 @@ double BinaryReader::readDouble() {
         throw EndOfStreamException();
     }
     boost::endian::conditional_reverse_inplace(val, _endianess, boost::endian::order::native);
-    return *reinterpret_cast<double *>(&val);
+    return boost::core::bit_cast<double>(val);
 }
 
 std::string BinaryReader::readString(int len) {
