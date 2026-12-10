@@ -153,7 +153,7 @@ void WavReader::loadIMAADPCM(uint32_t chunkSize) {
     while (off < chunkSize) {
         if (off % _blockAlign == 0) {
             for (int i = 0; i < _channelCount; ++i) {
-                _ima[i].lastSample = *reinterpret_cast<int16_t *>(&chunk[off + 0]);
+                _ima[i].lastSample = boost::endian::load_little_s16(reinterpret_cast<const uint8_t *>(&chunk[off + 0]));
                 // The step index is one byte; the byte after it is reserved.
                 _ima[i].stepIndex = std::min<int>(static_cast<uint8_t>(chunk[off + 2]), 88);
                 off += 4;
