@@ -1455,12 +1455,10 @@ void Game::update(float frameTime) {
 void Game::updateFrame(float frameTime) {
     updateMouseLookPointer();
     // What the pointer is over is picked once a frame, after the frame's
-    // mouse moves, and also while paused; a frame without play on the screen,
-    // or with a message box over it, leaves the next pick to be made afresh.
+    // mouse moves, and also while paused; not while play is off the screen
+    // or under a message box.
     if (_module && _screen == Screen::InGame && !_movie && !topShownPopup()) {
         _module->updateHover();
-    } else if (_module) {
-        _module->markHoverStale();
     }
     // The death sequence sets how fast the world, its presentation and the
     // fade run this frame. A pending end keeps the death GUI up while its
@@ -1927,11 +1925,6 @@ bool Game::handleDeveloperKeyDown(const input::KeyEvent &event) {
 
 bool Game::handleMouseMotion(const input::MouseMotionEvent &event) {
     _pointer->setPosition({event.x, event.y});
-    // The world's hover is picked again wherever the pointer moves, a HUD
-    // control or the target menu taking the move included.
-    if (_module) {
-        _module->notePointerMove({event.x, event.y});
-    }
     return false;
 }
 

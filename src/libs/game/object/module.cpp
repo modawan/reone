@@ -565,32 +565,16 @@ std::shared_ptr<Object> Module::pickedObject(glm::ivec2 point) const {
     return _game.getObjectById(object->get().id());
 }
 
-// Game::handleMouseMotion notes every move for the next hover
-// (notePointerMove).
+// The frame's hover picks where the pointer stands (updateHover).
 bool Module::handleMouseMotion(const input::MouseMotionEvent &event) {
     return true;
 }
 
-void Module::markHoverStale() {
-    _hoverStale = true;
-}
-
 void Module::updateHover() {
-    if (_hoverStale || _game.isDialogUnderWay() != _hoverDialogUnderWay) {
-        _hoverStale = false;
-        _hoverDialogUnderWay = _game.isDialogUnderWay();
-        if (!_hoverPoint) {
-            _hoverPoint = _game.pointerPosition();
-        }
-    }
-    if (!_hoverPoint) {
-        return;
-    }
-    const glm::ivec2 point = *_hoverPoint;
-    _hoverPoint.reset();
     if (!_area) {
         return;
     }
+    const glm::ivec2 point = _game.pointerPosition();
     CursorType cursor = CursorType::Default;
 
     // While the mouse turns the camera, the pointer is on a HUD control or
