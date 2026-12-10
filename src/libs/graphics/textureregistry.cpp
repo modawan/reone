@@ -64,8 +64,8 @@ void TextureRegistry::init() {
     auto noisePixels = std::make_shared<ByteBuffer>();
     noisePixels->resize(4 * 4 * 2 * sizeof(float));
     for (int i = 0; i < 4 * 4 * 2; ++i) {
-        float *pixel = reinterpret_cast<float *>(&(*noisePixels)[4 * i]);
-        *pixel = randomFloat(-1.0f, 1.0f);
+        float value = randomFloat(-1.0f, 1.0f);
+        std::memcpy(&(*noisePixels)[4 * i], &value, sizeof(value));
     }
     auto noiseLayer = Texture::Layer {std::move(noisePixels)};
     auto noiseRG = std::make_shared<Texture>(
