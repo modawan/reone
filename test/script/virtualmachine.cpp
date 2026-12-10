@@ -15,6 +15,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <limits>
+
 #include <gtest/gtest.h>
 
 #include "reone/script/executioncontext.h"
@@ -210,6 +212,47 @@ TEST(VirtualMachine, should_compare_strings_without_the_case_of_a_to_z) {
 
     // then
     EXPECT_EQ(2, result);
+}
+
+TEST(VirtualMachine, should_compare_floats_exactly_and_divide_by_the_divisor_given) {
+    // given
+    constexpr int kLeast = std::numeric_limits<int>::min();
+    auto program = std::make_shared<ScriptProgram>("some_program");
+    program->add(Instruction::newCONSTF(1.0f));
+    program->add(Instruction::newCONSTF(1.000001f));
+    program->add(Instruction(InstructionType::EQUALFF)); // 0
+    program->add(Instruction::newCONSTF(1.0f));
+    program->add(Instruction::newCONSTF(1.000001f));
+    program->add(Instruction(InstructionType::NEQUALFF)); // 0, 1
+    program->add(Instruction::newCONSTF(4.0f));
+    program->add(Instruction::newCONSTF(-2.0f));
+    program->add(Instruction(InstructionType::DIVFF));
+    program->add(Instruction::newCONSTF(-2.0f));
+    program->add(Instruction(InstructionType::EQUALFF)); // 0, 1, 1
+    program->add(Instruction::newCONSTI(kLeast));
+    program->add(Instruction::newCONSTI(-1));
+    program->add(Instruction(InstructionType::DIVII));
+    program->add(Instruction::newCONSTI(kLeast));
+    program->add(Instruction(InstructionType::EQUALII)); // 0, 1, 1, 1
+    program->add(Instruction(InstructionType::ADDII));
+    program->add(Instruction(InstructionType::ADDII));
+    program->add(Instruction(InstructionType::ADDII)); // 3
+
+    auto byZero = std::make_shared<ScriptProgram>("some_program");
+    byZero->add(Instruction::newCONSTI(1));
+    byZero->add(Instruction::newCONSTI(0));
+    byZero->add(Instruction(InstructionType::DIVII));
+    byZero->add(Instruction::newCONSTI(2));
+    auto byZeroMachine = VirtualMachine(byZero, std::make_unique<ExecutionContext>());
+
+    // when
+    auto result = VirtualMachine(program, std::make_unique<ExecutionContext>()).run();
+    byZeroMachine.run();
+
+    // then
+    EXPECT_EQ(3, result);
+    // The division halts the script: nothing is pushed after it.
+    EXPECT_EQ(0, byZeroMachine.getStackSize());
 }
 
 TEST(VirtualMachine, should_run_script_program__loop) {
@@ -581,11 +624,11 @@ TEST(VirtualMachine, should_run_script_program__vector_math) {
     program->add(Instruction::newCONSTF(1.0f));        // 4095.0, 1.0
     program->add(Instruction::newCONSTF(2.0f));        // 4095.0, 1.0, 2.0
     program->add(Instruction::newCONSTF(3.0f));        // 4095.0, 1.0, 2.0, 3.0
-    program->add(Instruction(InstructionType::DIVFV)); // [4095.0, 2047.5, 1365.0]
-    program->add(Instruction::newCONSTF(0.5f));        // [4095.0, 2047.5, 1365.0], 0.5
-    program->add(Instruction(InstructionType::DIVVF)); // [8190.0, 4095.0, 2730.0]
-    program->add(Instruction(InstructionType::ADDFF)); // 8190.0, 6825.0
-    program->add(Instruction(InstructionType::ADDFF)); // 15015.0
+    program->add(Instruction(InstructionType::DIVFV)); // [1.0, 2.0, 3.0] / 4095.0
+    program->add(Instruction::newCONSTF(0.5f));        // [1.0, 2.0, 3.0] / 4095.0, 0.5
+    program->add(Instruction(InstructionType::DIVVF)); // [2.0, 4.0, 6.0] / 4095.0
+    program->add(Instruction(InstructionType::ADDFF)); // 2.0 / 4095.0, 10.0 / 4095.0
+    program->add(Instruction(InstructionType::ADDFF)); // 12.0 / 4095.0
 
     auto context = std::make_unique<ExecutionContext>();
     auto machine = VirtualMachine(program, std::move(context));
@@ -596,7 +639,7 @@ TEST(VirtualMachine, should_run_script_program__vector_math) {
     // then
     EXPECT_EQ(0, result);
     EXPECT_EQ(1, machine.getStackSize());
-    EXPECT_NEAR(15015.0f, machine.getStackVariable(0).floatValue, 1e-5);
+    EXPECT_NEAR(12.0f / 4095.0f, machine.getStackVariable(0).floatValue, 1e-7);
 }
 
 TEST(VirtualMachine, should_run_script_program__structs) {

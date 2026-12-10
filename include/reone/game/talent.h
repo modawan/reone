@@ -18,6 +18,7 @@
 #pragma once
 
 #include "reone/script/enginetype.h"
+#include "reone/script/types.h"
 
 #include "types.h"
 
@@ -40,7 +41,7 @@ public:
         TalentType type,
         int value,
         int castingClass = 0,
-        uint32_t item = 0x7f000000,
+        uint32_t item = script::kObjectInvalid,
         int itemPropertyIndex = -1,
         int casterLevel = kUnspecifiedCasterLevel,
         int metaType = kNoMetaType) :
@@ -62,6 +63,21 @@ public:
     int itemPropertyIndex() const { return _itemPropertyIndex; }
     int casterLevel() const { return _casterLevel; }
     int metaType() const { return _metaType; }
+
+    /**
+     * Two talents are equal when all of the above are. Talents of no type are
+     * all equal, and equal to a talent variable that was never set.
+     */
+    bool equalForScript(const script::EngineType &other) const override {
+        const auto &talent = static_cast<const Talent &>(other);
+        if (_type == kNoType || talent._type == kNoType) {
+            return _type == talent._type;
+        }
+        return _type == talent._type && _value == talent._value && _castingClass == talent._castingClass &&
+               _item == talent._item && _itemPropertyIndex == talent._itemPropertyIndex &&
+               _casterLevel == talent._casterLevel && _metaType == talent._metaType;
+    }
+    bool equalsUnsetForScript() const override { return _type == kNoType; }
 
 private:
     TalentType _type;

@@ -249,6 +249,7 @@ TEST_F(SavedSituationTest, translates_every_supported_stack_value_without_losing
     ASSERT_TRUE(location);
     EXPECT_EQ(location->position(), glm::vec3(1.0f, 2.0f, 3.0f));
     EXPECT_FLOAT_EQ(location->facing(), glm::half_pi<float>());
+    EXPECT_EQ(location->saveOrientation(), glm::vec3(0.0f, 1.0f, 0.0f));
     auto runtimeTalent = std::dynamic_pointer_cast<Talent>(state.locals[3].engineType);
     ASSERT_TRUE(runtimeTalent);
     EXPECT_EQ(runtimeTalent->type(), TalentType::Feat);
@@ -259,6 +260,31 @@ TEST_F(SavedSituationTest, translates_every_supported_stack_value_without_losing
     EXPECT_EQ(runtimeTalent->casterLevel(), 12);
     EXPECT_EQ(runtimeTalent->metaType(), 3);
     EXPECT_EQ(state.locals[4].objectId, runtimeObject->id());
+}
+
+// Talent, event and location variables that were never set are saved, and
+// come back as values that still equal an unset variable.
+TEST_F(SavedSituationTest, unset_talent_event_and_location_values_are_saved_and_still_unset) {
+    auto fixture = continuationProgram();
+    auto state = std::make_shared<ExecutionState>();
+    state->program = fixture.program;
+    state->insOffset = fixture.resumeOffset;
+    state->locals = {Variable::ofTalent(nullptr), Variable::ofEvent(nullptr), Variable::ofLocation(nullptr)};
+    auto continuation = SavedScriptContinuation::fromRuntime(state, "runtime_continuation", game);
+    ASSERT_TRUE(continuation);
+
+    std::string error;
+    auto situation = exportScriptSituation(*continuation, error);
+    ASSERT_TRUE(situation) << error;
+    auto imported = bindAndImport(*situation);
+
+    ASSERT_TRUE(imported) << imported.message;
+    const auto &locals = imported.continuation->executionState().locals;
+    ASSERT_EQ(locals.size(), 3);
+    for (const auto &local : locals) {
+        ASSERT_TRUE(local.engineType);
+        EXPECT_TRUE(local.engineType->equalsUnsetForScript());
+    }
 }
 
 TEST_F(SavedSituationTest, saved_effect_vm_value_reuses_effect_instance_when_applied) {

@@ -27,6 +27,15 @@ namespace script {
 class EngineType : boost::noncopyable {
 public:
     virtual ~EngineType() = default;
+
+    /**
+     * Whether a script's == finds this equal to \p other, a value of the same
+     * type. A value that isn't compared by its contents equals only itself.
+     */
+    virtual bool equalForScript(const EngineType &other) const { return this == &other; }
+
+    /** Whether a script's == finds this equal to a variable of its type that was never set. */
+    virtual bool equalsUnsetForScript() const { return false; }
 };
 
 /**

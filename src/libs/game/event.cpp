@@ -45,10 +45,14 @@ Event::Event(
     _floats(std::move(floats)),
     _strings(std::move(strings)) {
     _objects.reserve(objects.size());
-    _absentObjectIds.reserve(objects.size());
+    _objectIds.reserve(objects.size());
     for (size_t index = 0; index < objects.size(); ++index) {
         _objects.emplace_back(objects[index]);
-        _absentObjectIds.push_back(!objects[index] && index < objectIds.size() ? objectIds[index] : script::kObjectInvalid);
+        if (objects[index]) {
+            _objectIds.push_back(objects[index]->id());
+        } else {
+            _objectIds.push_back(index < objectIds.size() ? objectIds[index] : script::kObjectInvalid);
+        }
     }
 }
 
@@ -57,13 +61,23 @@ std::vector<uint32_t> Event::objects() const {
     result.reserve(_objects.size());
     for (size_t index = 0; index < _objects.size(); ++index) {
         if (_objects[index].empty()) {
-            result.push_back(_absentObjectIds[index]);
+            result.push_back(_objectIds[index]);
             continue;
         }
         auto object = _objects[index].resolve();
         result.push_back(object ? object->id() : script::kObjectInvalid);
     }
     return result;
+}
+
+bool Event::equalForScript(const script::EngineType &other) const {
+    const auto &event = static_cast<const Event &>(other);
+    return _integers == event._integers && _floats == event._floats && _strings == event._strings &&
+           _objectIds == event._objectIds;
+}
+
+bool Event::equalsUnsetForScript() const {
+    return _integers.empty() && _floats.empty() && _strings.empty() && _objectIds.empty();
 }
 
 } // namespace game

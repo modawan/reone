@@ -762,6 +762,12 @@ std::optional<SerializedScriptSituation> exportScriptSituation(
         }
         case script::VariableType::Event: {
             auto event = std::dynamic_pointer_cast<Event>(value.engineType);
+            if (!value.engineType) {
+                // An event variable that was never set is saved as an event without values.
+                saved.type = static_cast<int8_t>(SavedVmStackType::Event);
+                saved.payload = SavedScriptEvent {};
+                break;
+            }
             if (!event) { error = "live VM event has an unsupported engine value"; return std::nullopt; }
             SavedScriptEvent payload;
             payload.type = static_cast<uint16_t>(event->number());
@@ -791,6 +797,12 @@ std::optional<SerializedScriptSituation> exportScriptSituation(
         }
         case script::VariableType::Talent: {
             auto talent = std::dynamic_pointer_cast<Talent>(value.engineType);
+            if (!value.engineType) {
+                // A talent variable that was never set is saved as a talent of no type.
+                saved.type = static_cast<int8_t>(SavedVmStackType::Talent);
+                saved.payload = SavedTalentValue {};
+                break;
+            }
             if (!talent) { error = "live VM talent has an unsupported engine value"; return std::nullopt; }
             saved.type = static_cast<int8_t>(SavedVmStackType::Talent);
             saved.payload = SavedTalentValue {

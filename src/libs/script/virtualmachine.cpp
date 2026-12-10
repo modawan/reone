@@ -17,8 +17,11 @@
 
 #include "reone/script/virtualmachine.h"
 
+#include <cstring>
+
 #include <boost/algorithm/string.hpp>
 
+#include "reone/script/enginetype.h"
 #include "reone/script/executioncontext.h"
 #include "reone/script/instrutil.h"
 #include "reone/script/program.h"
@@ -37,19 +40,66 @@ static constexpr int kStartInstructionOffset = 13;
 // A run stops before its next instruction once it has run this many,
 // counting those of the runs it started.
 static constexpr int kMaxInstructionsPerRun = 131071;
-static constexpr float kFloatTolerance = 1e-5;
 
 // Scripts compare strings without the case of A to Z. Other letters must match.
 static bool equalStrings(const std::string &left, const std::string &right) {
     return boost::iequals(left, right, std::locale::classic());
 }
 
-// The fields of two structures are compared one by one, strings as above.
-static bool equalFields(const Variable &left, const Variable &right) {
-    if (left.type == VariableType::String && right.type == VariableType::String) {
-        return equalStrings(left.strValue, right.strValue);
+// Scripts compare floats by their bits, so 0.0 and -0.0 differ.
+static bool equalFloats(float left, float right) {
+    uint32_t leftBits;
+    uint32_t rightBits;
+    std::memcpy(&leftBits, &left, sizeof(leftBits));
+    std::memcpy(&rightBits, &right, sizeof(rightBits));
+    return leftBits == rightBits;
+}
+
+// Locations, events and talents are compared by their contents. A variable
+// that was never set holds none, and the value it is compared with decides.
+static bool equalEngineValues(const std::shared_ptr<EngineType> &left, const std::shared_ptr<EngineType> &right) {
+    if (left && right) {
+        return left->equalForScript(*right);
     }
-    return left == right;
+    if (left || right) {
+        return (left ? left : right)->equalsUnsetForScript();
+    }
+    return true;
+}
+
+// The fields of two structures are compared one by one, as above.
+static bool equalFields(const Variable &left, const Variable &right) {
+    if (left.type != right.type) {
+        return false;
+    }
+    switch (left.type) {
+    case VariableType::Float:
+        return equalFloats(left.floatValue, right.floatValue);
+    case VariableType::String:
+        return equalStrings(left.strValue, right.strValue);
+    case VariableType::Event:
+    case VariableType::Location:
+    case VariableType::Talent:
+        return equalEngineValues(left.engineType, right.engineType);
+    default:
+        return left == right;
+    }
+}
+
+// Division by zero stops the script. The least int divided by -1 is itself.
+static void checkDivisor(int32_t divisor) {
+    if (divisor == 0) {
+        throw std::runtime_error("Division by zero");
+    }
+}
+static void checkDivisor(float divisor) {
+    if (divisor == 0.0f) {
+        throw std::runtime_error("Division by zero");
+    }
+}
+static int32_t divideInts(int32_t left, int32_t right) {
+    checkDivisor(right);
+    return static_cast<int32_t>(static_cast<int64_t>(left) / right);
 }
 
 VirtualMachine::VirtualMachine(std::shared_ptr<ScriptProgram> program, std::unique_ptr<ExecutionContext> context) :
@@ -552,7 +602,7 @@ void VirtualMachine::executeEQUALII(const Instruction &ins) {
 void VirtualMachine::executeEQUALFF(const Instruction &ins) {
     logOperands(2);
     withFloatsFromStack([this](float left, float right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(fabs(left - right) < kFloatTolerance)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalFloats(left, right))));
     });
     logResults(1);
 }
@@ -602,7 +652,7 @@ void VirtualMachine::executeEQUALEFFEFF(const Instruction &ins) {
 void VirtualMachine::executeEQUALEVTEVT(const Instruction &ins) {
     logOperands(2);
     withEventsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left == right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -610,7 +660,7 @@ void VirtualMachine::executeEQUALEVTEVT(const Instruction &ins) {
 void VirtualMachine::executeEQUALLOCLOC(const Instruction &ins) {
     logOperands(2);
     withLocationsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left == right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -618,7 +668,7 @@ void VirtualMachine::executeEQUALLOCLOC(const Instruction &ins) {
 void VirtualMachine::executeEQUALTALTAL(const Instruction &ins) {
     logOperands(2);
     withTalentsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left == right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -634,7 +684,7 @@ void VirtualMachine::executeNEQUALII(const Instruction &ins) {
 void VirtualMachine::executeNEQUALFF(const Instruction &ins) {
     logOperands(2);
     withFloatsFromStack([this](float left, float right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalFloats(left, right))));
     });
     logResults(1);
 }
@@ -684,7 +734,7 @@ void VirtualMachine::executeNEQUALEFFEFF(const Instruction &ins) {
 void VirtualMachine::executeNEQUALEVTEVT(const Instruction &ins) {
     logOperands(2);
     withEventsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -692,7 +742,7 @@ void VirtualMachine::executeNEQUALEVTEVT(const Instruction &ins) {
 void VirtualMachine::executeNEQUALLOCLOC(const Instruction &ins) {
     logOperands(2);
     withLocationsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -700,7 +750,7 @@ void VirtualMachine::executeNEQUALLOCLOC(const Instruction &ins) {
 void VirtualMachine::executeNEQUALTALTAL(const Instruction &ins) {
     logOperands(2);
     withTalentsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -950,7 +1000,7 @@ void VirtualMachine::executeMULFV(const Instruction &ins) {
 void VirtualMachine::executeDIVII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left / right));
+        _stack.push_back(Variable::ofInt(divideInts(left, right)));
     });
     logResults(1);
 }
@@ -958,7 +1008,8 @@ void VirtualMachine::executeDIVII(const Instruction &ins) {
 void VirtualMachine::executeDIVIF(const Instruction &ins) {
     logOperands(2);
     withIntFloatFromStack([this](int left, float right) {
-        _stack.push_back(Variable::ofFloat(left / std::max(kFloatTolerance, right)));
+        checkDivisor(right);
+        _stack.push_back(Variable::ofFloat(left / right));
     });
     logResults(1);
 }
@@ -966,6 +1017,7 @@ void VirtualMachine::executeDIVIF(const Instruction &ins) {
 void VirtualMachine::executeDIVFI(const Instruction &ins) {
     logOperands(2);
     withFloatIntFromStack([this](float left, int right) {
+        checkDivisor(right);
         _stack.push_back(Variable::ofFloat(left / right));
     });
     logResults(1);
@@ -974,7 +1026,8 @@ void VirtualMachine::executeDIVFI(const Instruction &ins) {
 void VirtualMachine::executeDIVFF(const Instruction &ins) {
     logOperands(2);
     withFloatsFromStack([this](float left, float right) {
-        _stack.push_back(Variable::ofFloat(left / std::max(kFloatTolerance, right)));
+        checkDivisor(right);
+        _stack.push_back(Variable::ofFloat(left / right));
     });
     logResults(1);
 }
@@ -982,6 +1035,7 @@ void VirtualMachine::executeDIVFF(const Instruction &ins) {
 void VirtualMachine::executeDIVVF(const Instruction &ins) {
     logOperands(2);
     withVectorFloatFromStack([this](auto &left, float right) {
+        checkDivisor(right);
         auto result = left / right;
         _stack.push_back(Variable::ofFloat(result.x));
         _stack.push_back(Variable::ofFloat(result.y));
@@ -993,7 +1047,9 @@ void VirtualMachine::executeDIVVF(const Instruction &ins) {
 void VirtualMachine::executeDIVFV(const Instruction &ins) {
     logOperands(2);
     withFloatVectorFromStack([this](float left, auto &right) {
-        auto result = left / right;
+        // A float divided by a vector is the vector divided by the float.
+        checkDivisor(left);
+        auto result = right / left;
         _stack.push_back(Variable::ofFloat(result.x));
         _stack.push_back(Variable::ofFloat(result.y));
         _stack.push_back(Variable::ofFloat(result.z));
@@ -1004,7 +1060,8 @@ void VirtualMachine::executeDIVFV(const Instruction &ins) {
 void VirtualMachine::executeMODII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left % right));
+        checkDivisor(right);
+        _stack.push_back(Variable::ofInt(static_cast<int32_t>(static_cast<int64_t>(left) % right)));
     });
     logResults(1);
 }
