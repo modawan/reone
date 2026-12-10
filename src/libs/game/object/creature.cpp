@@ -10077,6 +10077,7 @@ bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float
                           std::optional<std::reference_wrapper<const Object>> pathTarget,
                           bool straight) {
     _navigationFailed = false;
+    _walkEndedShort = false;
     if (isMovementRestricted()) {
         setMovementType(MovementType::None);
         return false;
@@ -10235,6 +10236,7 @@ bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float
         // stands. When the wall is a closed door, the creature runs its
         // blocked script, unless the player controls it.
         if (line == Area::DirectLine::Blocked) {
+            _walkEndedShort = true;
             _previousPosition.reset();
             setMovementType(MovementType::None);
             clearPath();
@@ -10257,6 +10259,7 @@ bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float
                 _previousPosition.reset();
                 if (bump == Bump::WalkEnded) {
                     _avoidance.walkEnded = true;
+                    _walkEndedShort = true;
                     setMovementType(MovementType::None);
                     clearPath();
                     return true;

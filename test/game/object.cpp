@@ -23,6 +23,7 @@
 #include "reone/game/action/attackobject.h"
 #include "reone/game/action/closedoor.h"
 #include "reone/game/action/docommand.h"
+#include "reone/game/action/movetolocation.h"
 #include "reone/game/action/movetoobject.h"
 #include "reone/game/action/movetopoint.h"
 #include "reone/game/action/opencontainer.h"
@@ -4796,6 +4797,65 @@ TEST(CreatureBlockedByCreature, a_forced_move_to_an_occupied_spot_runs_to_its_de
     EXPECT_GT(walker->position().x, 4.0f);
 }
 
+// A forced move to a point a creature stands in front of, as
+// ActionForceMoveToLocation queues, also carries on to its deadline and jumps.
+TEST(CreatureBlockedByCreature, a_forced_move_to_a_point_past_a_creature_runs_to_its_deadline_and_jumps) {
+    BlockedDoorFixtureBase fixture;
+    testSceneGraph(fixture.engine);
+    auto walker = fixture.addCreature("");
+    auto blocker = fixture.addCreature("");
+    blocker->setPosition(glm::vec3(4.0f, 0.0f, 0.0f));
+    const glm::vec3 destination {6.0f, 0.0f, 0.0f};
+    // With no way round the blocker, the walker runs its path-failure script.
+    fixture.countScriptRuns("k_def_pathfail01");
+
+    auto move = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(destination, 0.0f), false, true, 30.0f);
+    auto frame = [&]() {
+        if (!TestGameModule::hasAreaRuntimePath(*walker)) {
+            TestGameModule::setAreaRuntimeStraightPath(*walker, fixture.area->pathfinder(), destination);
+        }
+        move->execute(move, *walker, 0.5f);
+        TestGameModule::advanceWorldTime(fixture.game, 0.5f);
+    };
+    // 20 seconds against the blocker, well inside the 30 second deadline.
+    for (int i = 0; i < 40; ++i) {
+        frame();
+    }
+    EXPECT_FALSE(move->isCompleted());
+    EXPECT_LT(walker->position().x, 4.0f);
+
+    for (int i = 0; i < 30 && !move->isCompleted(); ++i) {
+        frame();
+    }
+    EXPECT_TRUE(move->isCompleted());
+    EXPECT_NEAR(walker->position().x, destination.x, 0.1f);
+}
+
+// A forced move to the point the walker already stands on ends at once, even
+// right after an earlier walk was ended by a creature in the way.
+TEST(CreatureBlockedByCreature, a_forced_move_to_where_the_walker_stands_ends_after_a_walk_a_creature_ended) {
+    BlockedDoorFixtureBase fixture;
+    testSceneGraph(fixture.engine);
+    auto walker = fixture.addCreature("");
+    auto blocker = fixture.addCreature("");
+    blocker->setPosition(glm::vec3(4.0f, 0.0f, 0.0f));
+    fixture.countScriptRuns("k_def_pathfail01");
+    const glm::vec3 spot {4.5f, 0.0f, 0.0f};
+    auto walk = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(spot, 0.0f), false);
+    for (int i = 0; i < 40 && !walk->isCompleted(); ++i) {
+        if (!TestGameModule::hasAreaRuntimePath(*walker)) {
+            TestGameModule::setAreaRuntimeStraightPath(*walker, fixture.area->pathfinder(), spot);
+        }
+        walk->execute(walk, *walker, 0.5f);
+    }
+    ASSERT_TRUE(walker->walkEndedAtCreature());
+
+    auto stay = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(walker->position(), 0.0f), false, true, 30.0f);
+    stay->execute(stay, *walker, 0.5f);
+
+    EXPECT_TRUE(stay->isCompleted());
+}
+
 // A checked move that is merely short of its target, with nothing in the way,
 // still sets out again rather than ending.
 TEST(CreatureBlockedByCreature, a_checked_move_short_of_its_target_without_a_blocker_carries_on) {
@@ -4861,6 +4921,40 @@ TEST(CreatureBlockedByDoor, should_walk_on_once_the_door_no_longer_stops_it) {
     ScopedWalkObstruction obstruction(*fixture.door);
     walkerStep(*fixture.area, *npc, kFarDestination);
     EXPECT_EQ(3, fixture.scriptRuns("k_def_blocked01"));
+}
+
+// A forced move to a point past a closed door, as ActionForceMoveToLocation
+// queues, is held at the door, not ended there. A cutscene can open the door
+// after the walk sets out and rely on the walker carrying on through it.
+TEST(CreatureBlockedByDoor, a_forced_move_past_a_closed_door_walks_through_once_it_opens) {
+    BlockedDoorFixture fixture;
+    auto npc = fixture.addCreature("k_def_blocked01");
+    fixture.countScriptRuns("k_def_blocked01");
+    const glm::vec3 destination {0.0f, 3.0f, 0.0f};
+    auto move = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(destination, 0.0f), false, true, 30.0f);
+    auto frame = [&]() {
+        if (!TestGameModule::hasAreaRuntimePath(*npc)) {
+            TestGameModule::setAreaRuntimeStraightPath(*npc, fixture.area->pathfinder(), destination);
+        }
+        move->execute(move, *npc, 0.1f);
+        TestGameModule::advanceWorldTime(fixture.game, 0.1f);
+    };
+
+    {
+        ScopedWalkObstruction obstruction(*fixture.door);
+        for (int i = 0; i < 10; ++i) {
+            frame();
+        }
+    }
+    EXPECT_FALSE(move->isCompleted()) << "the move ended against the door";
+    EXPECT_EQ(glm::vec3(0.0f), npc->position());
+    EXPECT_EQ(10, fixture.scriptRuns("k_def_blocked01"));
+
+    for (int i = 0; i < 100 && !move->isCompleted(); ++i) {
+        frame();
+    }
+    EXPECT_TRUE(move->isCompleted());
+    EXPECT_NEAR(npc->position().y, destination.y, 0.1f);
 }
 
 // A door keeps filling the doorway for the whole of its opening animation. It

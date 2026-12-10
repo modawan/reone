@@ -393,7 +393,10 @@ void MoveToLocationAction::execute(std::shared_ptr<Action> self, Object &actor, 
     }
 
     bool reached = creatureActor->navigateTo(destination, _run, _closeRange, dt, std::nullopt, _straight);
-    if (reached) {
+    // A forced move whose walk ends short, against a door or a creature in
+    // the way, sets out again until its deadline. The door can open, or the
+    // creature move on, after the walk gets there.
+    if (reached && !(isForced() && creatureActor->walkEndedShort())) {
         complete();
     }
 }

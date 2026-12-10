@@ -2141,6 +2141,12 @@ public:
      * arriving, until the next path is planned.
      */
     bool walkEndedAtCreature() const { return _avoidance.walkEnded; }
+    /**
+     * Whether the last navigateTo call ended the walk short of its destination,
+     * against a wall in the way (a door included) or a creature, rather than by
+     * arriving.
+     */
+    bool walkEndedShort() const { return _walkEndedShort; }
     void resetBlockingCreature() {
         _avoidance.blocker.reset();
         _avoidance.blockerPosition = glm::vec3(0.0f);
@@ -2997,6 +3003,8 @@ private:
     /** The walk \p _path was planned for. The path goes when the walk does. */
     std::weak_ptr<ActionQueueNode> _pathNode;
     bool _navigationFailed {false};
+    /** See walkEndedShort. */
+    bool _walkEndedShort {false};
     /** The path under way walks all the way onto its destination. */
     bool _walksOntoPoint {false};
     /**
