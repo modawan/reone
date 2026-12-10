@@ -628,6 +628,11 @@ public:
      * passed over.
      */
     std::shared_ptr<Object> nearestObjectToPointer(const Creature &leader, int x, int y);
+    /**
+     * How far from the leader an object can be targeted: 30 m when it is
+     * \p hostile; otherwise 10 m in TSL, 30 m in KotOR.
+     */
+    float targetRange(bool hostile) const;
     void setKeepStealthInDialog(bool value) { _keepStealthInDialog = value; }
     /**
      * A conversation showing an entry or its replies quietly ends the stealth

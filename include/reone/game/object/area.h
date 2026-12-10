@@ -1334,6 +1334,8 @@ private:
     /** Mark the creatures the player is aware of. */
     void updatePresence();
     void updateObjectSelection();
+    /** Whether the object under the pointer counts as hostile for its target range. */
+    bool isHostileUnderPointer(const Object &object, const Creature &leader) const;
 
     /**
      * The nth nearest creature to origin that matches the criteria, the

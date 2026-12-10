@@ -58,9 +58,6 @@ constexpr int kEvilMaxGoodEvil = kDarkSideMaxGoodEvil;
 constexpr int kGoodMinGoodEvil = 70;
 constexpr int kVeryGoodMinGoodEvil = 90;
 
-constexpr float kSelectionDistance = 16.0f;
-constexpr float kSelectionDistance2 = kSelectionDistance * kSelectionDistance;
-
 /** The name of the Security skill, which also names its use on a lock in the log and the target menu. */
 constexpr int kSecurityStrRef = 329;
 /** The name of recovering a mine, in the log and the target menu. */

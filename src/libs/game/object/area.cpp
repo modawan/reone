@@ -3979,22 +3979,41 @@ std::shared_ptr<Object> Area::createObject(ObjectType type, const std::string &b
     return object;
 }
 
+bool Area::isHostileUnderPointer(const Object &object, const Creature &leader) const {
+    switch (object.type()) {
+    case ObjectType::Creature:
+        return _game.module()->isHostileToPartyLeader(static_cast<const Creature &>(object));
+    case ObjectType::Placeable:
+        return static_cast<const Placeable &>(object).isHostileAppearance();
+    case ObjectType::Trigger:
+        return static_cast<const Trigger &>(object).isTrapHostileTo(leader);
+    default:
+        return false;
+    }
+}
+
 void Area::updateObjectSelection() {
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     auto camera = _game.getActiveCamera();
     if (!camera) {
         return;
     }
-    auto cameraPos = camera->sceneNode()->origin();
-
     if (_hilightedObject) {
-        // Turning the camera with the mouse drops the object under the pointer.
-        if (camera->isMouseLookMode() || !_hilightedObject->isSelectable()) {
+        // Turning the camera with the mouse drops the object under the
+        // pointer. Otherwise it stays lit while it stands, on the ground
+        // plane, on the leader's side of the camera and within its target
+        // range of the leader (Game::targetRange), hostile meaning a hostile
+        // creature, a placeable of a hostile appearance or a mine hostile to
+        // the leader; past that the pointer still picks it, unlit.
+        const auto leader = _game.party().getLeader();
+        if (camera->isMouseLookMode() || !_hilightedObject->isSelectable() || !leader) {
             _hilightedObject.reset();
         } else {
-            Collision collision;
-            auto objectPos = _hilightedObject->getSelectablePosition();
-            if (glm::distance2(cameraPos, objectPos) > kSelectionDistance2 || (sceneGraph.testLineOfSight(cameraPos, objectPos, collision) && collision.user != _hilightedObject.get())) {
+            const glm::vec3 cameraPos {camera->sceneNode()->origin()};
+            const glm::vec2 toLeader {leader->position() - cameraPos};
+            const glm::vec2 toObject {_hilightedObject->position() - cameraPos};
+            const glm::vec2 fromLeader {_hilightedObject->position() - leader->position()};
+            const float range = _game.targetRange(isHostileUnderPointer(*_hilightedObject, *leader));
+            if (glm::dot(toObject, toLeader) < 0.0f || glm::dot(fromLeader, fromLeader) > range * range) {
                 _hilightedObject.reset();
             }
         }
