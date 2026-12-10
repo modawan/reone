@@ -17,6 +17,8 @@
 
 #include "reone/system/binarywriter.h"
 
+#include <boost/core/bit.hpp>
+
 namespace reone {
 
 void BinaryWriter::writeByte(uint8_t val) {
@@ -48,7 +50,7 @@ void BinaryWriter::writeInt64(int64_t val) {
 }
 
 void BinaryWriter::writeFloat(float val) {
-    write(*reinterpret_cast<uint32_t *>(&val));
+    write(boost::core::bit_cast<uint32_t>(val));
 }
 
 void BinaryWriter::writeString(const std::string &str) {
