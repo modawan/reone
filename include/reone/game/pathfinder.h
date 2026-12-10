@@ -62,6 +62,7 @@ struct Uniwalk {
 /// State of a face for A* algorithm.
 struct AStarFace {
     enum Flag {
+        Unvisited = 0,
         Open = 1,
         Closed = 2,
     };

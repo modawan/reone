@@ -369,8 +369,7 @@ static AStarOpenFace popOpenFace(std::vector<AStarOpenFace> &open) {
 static bool findPathAStar(AStarPath &path, AStarContext &ctx, const Uniwalk &uni,
                           uint32_t fromFace, uint32_t toFace) {
     // Reset the context.
-    ctx.state.resize(uni.faces.size());
-    memset(&ctx.state[0], 0xFF, sizeof(ctx.state[0]) * ctx.state.size());
+    ctx.state.assign(uni.faces.size(), AStarFace {AStarFace::Unvisited, UINT32_MAX});
     ctx.open.resize(0);
 
     // Initialize the algorithm. Find a reverse path - a path from toFace to
