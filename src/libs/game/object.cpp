@@ -1453,14 +1453,8 @@ bool Object::executeActions(float dt) {
     }
 }
 
-bool Object::hasUserActionsPending(const Action *excluded) const {
-    // TODO: must only work during combat
-    for (const auto &action : _actions) {
-        if (action.get() != excluded && action->isUserAction()) {
-            return true;
-        }
-    }
-    return false;
+bool Object::hasUserActionsPending() const {
+    return _game.combat().hasPlayerOrder(*this);
 }
 
 int Object::currentScriptAction() const {

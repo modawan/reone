@@ -542,6 +542,35 @@ bool Combat::hasScheduled(const Object &actor) const {
     return owner && !owner->actions.empty();
 }
 
+bool Combat::hasPlayerOrder(const Object &actor) const {
+    // An order the round has handed on counts until it is done.
+    const auto &nodes = actor.actions().nodes;
+    const bool underWay = std::any_of(nodes.begin(), nodes.end(), [](const auto &node) {
+        const auto &action = node->action;
+        return action && action->isUserAction() && action->isScheduledCommand() && !action->isCompleted() &&
+               !action->isCancelled();
+    });
+    if (underWay) {
+        return true;
+    }
+    const auto *owner = findScheduled(actor);
+    if (!owner) {
+        return false;
+    }
+    return std::any_of(owner->actions.begin(), owner->actions.end(), [](const auto &entry) {
+        if (!entry || entry->saved.applied || !entry->referencesBound || !entry->node || !entry->node->action ||
+            !entry->node->action->isUserAction()) {
+            return false;
+        }
+        // One aimed at a place has no target.
+        if (entry->saved.target.isInvalid()) {
+            return true;
+        }
+        const auto target = entry->saved.target.boundObject();
+        return target && !target->isDead();
+    });
+}
+
 void Combat::pendingScheduled(const Object &actor, ISmallVector<PendingEntry> &entries) const {
     entries.clear();
     const auto *owner = findScheduled(actor);

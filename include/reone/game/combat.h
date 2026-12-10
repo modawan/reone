@@ -445,6 +445,11 @@ public:
     void removeAllScheduled(Creature &actor);
     /** The creature has scheduled round entries. */
     bool hasScheduled(const Object &actor) const;
+    /**
+     * An attack, power or item use the player ordered waits among them with
+     * its target, if any, alive, or one they handed on is still under way.
+     */
+    bool hasPlayerOrder(const Object &actor) const;
     /** Fills \p entries with the creature's round entries not yet taken up, in order. */
     void pendingScheduled(const Object &actor, ISmallVector<PendingEntry> &entries) const;
     /**
