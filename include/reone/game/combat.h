@@ -547,6 +547,12 @@ private:
         std::deque<std::shared_ptr<ScheduledEntry>> actions;
     };
 
+    /** A creature's attempted attack and spell targets. */
+    struct AttemptedTargets {
+        std::shared_ptr<Object> attack;
+        std::shared_ptr<Object> spell;
+    };
+
     /** A creature's round pause while it owns no round. */
     struct OwnerPause {
         RuntimeObjectRef<Creature> actor;
@@ -707,9 +713,11 @@ private:
                     int runEndRound, bool suppressScript);
     /**
      * The controlled creature fights on into the next round with the command
-     * of \p entry, even when that command was cleared.
+     * of \p entry, even when that command was cleared. After a kill it looks
+     * for a new enemy around \p attempted: its attempted attack and spell
+     * targets as the round's end found them, before fallen ones are forgotten.
      */
-    void continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound);
+    void continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound, const AttemptedTargets &attempted);
     /** Schedules the leader's next attack on \p target as an entry on its round, for its dispatcher to hand on. */
     void scheduleContinuation(Creature &actor, const std::shared_ptr<Object> &target);
 
