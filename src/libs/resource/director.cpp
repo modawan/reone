@@ -166,12 +166,6 @@ static constexpr std::array<SavedModuleForm, 2> kSavedModuleForms {{
     {ResType::Sav, ModuleArchiveFamily::SavedArchive, ".sav"},
 }};
 
-// The ids those forms give one module in a saved state, in the same order.
-static std::array<ResourceId, 2> savedModuleForms(const std::string &moduleRoot) {
-    return {ResourceId(moduleRoot, kSavedModuleForms[0].type),
-            ResourceId(moduleRoot, kSavedModuleForms[1].type)};
-}
-
 // The owners a module transition retires. A destination is prepared, and
 // later judged still current, as though they were already gone.
 static const std::set<ResourceOwner> kOutgoingModuleOwners {
@@ -243,8 +237,8 @@ bool ResourceDirector::isPreparationStale(
     static const SaveWorkingState kNoState;
     const auto &before = preparedWith ? *preparedWith : kNoState;
     const auto &now = enteringWith ? *enteringWith : kNoState;
-    for (const auto &id : savedModuleForms(candidate._moduleName)) {
-        if (!before.holdsSameEntry(now, id)) {
+    for (const auto &form : kSavedModuleForms) {
+        if (!before.holdsSameEntry(now, ResourceId(candidate._moduleName, form.type))) {
             debug(LogChannel::Resources,
                   "Module '%s' was prepared with saved state that has since changed",
                   candidate._moduleName);
