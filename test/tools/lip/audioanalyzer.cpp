@@ -76,3 +76,56 @@ TEST(AudioAnalyzer, should_return_waveform_given_mono8_audio_with_sound_and_sile
     EXPECT_NEAR(waveform[10], 0.0f, 0.01f);
     EXPECT_NEAR(waveform[11], 0.0f, 0.01f);
 }
+
+TEST(AudioAnalyzer, should_return_waveform_given_mono16_audio) {
+    // given
+    int16_t samples[] = {
+        0, 8192, 16384, 24576, 32767, 24576, 16384, 8192,        //
+        0, -8192, -16384, -24576, -32768, -24576, -16384, -8192, //
+        0, 0, 0, 0, 0, 0, 0, 0                                   //
+    };
+    ByteBuffer samplesBuffer(sizeof(samples));
+    std::memcpy(&samplesBuffer[0], samples, sizeof(samples));
+    AudioClip clip;
+    clip.add(AudioClip::Frame {AudioFormat::Mono16, 24, samplesBuffer});
+    AudioAnalyzer analyzer;
+
+    // when
+    auto waveform = analyzer.waveform(clip, 6);
+
+    // then
+    EXPECT_EQ(waveform.size(), 6ll);
+    EXPECT_NEAR(waveform[0], 0.0f, 0.01f);
+    EXPECT_NEAR(waveform[1], 1.0f, 0.01f);
+    EXPECT_NEAR(waveform[2], 0.0f, 0.01f);
+    EXPECT_NEAR(waveform[3], -1.0f, 0.01f);
+    EXPECT_NEAR(waveform[4], 0.0f, 0.01f);
+    EXPECT_NEAR(waveform[5], 0.0f, 0.01f);
+}
+
+TEST(AudioAnalyzer, should_return_waveform_of_left_channel_given_stereo16_audio) {
+    // given
+    // The right channel is the left one inverted.
+    int16_t samples[] = {
+        0, 0, 16384, -16384, 32767, -32767, 16384, -16384, //
+        0, 0, -16384, 16384, -32768, 32767, -16384, 16384, //
+        0, 0, 0, 0, 0, 0, 0, 0                             //
+    };
+    ByteBuffer samplesBuffer(sizeof(samples));
+    std::memcpy(&samplesBuffer[0], samples, sizeof(samples));
+    AudioClip clip;
+    clip.add(AudioClip::Frame {AudioFormat::Stereo16, 12, samplesBuffer});
+    AudioAnalyzer analyzer;
+
+    // when
+    auto waveform = analyzer.waveform(clip, 6);
+
+    // then
+    EXPECT_EQ(waveform.size(), 6ll);
+    EXPECT_NEAR(waveform[0], 0.0f, 0.01f);
+    EXPECT_NEAR(waveform[1], 1.0f, 0.01f);
+    EXPECT_NEAR(waveform[2], 0.0f, 0.01f);
+    EXPECT_NEAR(waveform[3], -1.0f, 0.01f);
+    EXPECT_NEAR(waveform[4], 0.0f, 0.01f);
+    EXPECT_NEAR(waveform[5], 0.0f, 0.01f);
+}

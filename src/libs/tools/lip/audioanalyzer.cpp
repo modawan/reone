@@ -94,11 +94,11 @@ float AudioAnalyzer::sampleNormalized(const AudioClip::Frame &frame, float time)
     case AudioFormat::Mono8:
         return reinterpret_cast<const uint8_t *>(&frame.samples[0])[sampleIdx] / 255.0f * 2.0f - 1.0f;
     case AudioFormat::Mono16:
-        return reinterpret_cast<const int16_t *>(&frame.samples[0])[sampleIdx] / 65535.0f * 2.0f;
+        return boost::endian::load_little_s16(reinterpret_cast<const uint8_t *>(&frame.samples[0]) + 2 * sampleIdx) / 65535.0f * 2.0f;
     case AudioFormat::Stereo8:
         return reinterpret_cast<const uint8_t *>(&frame.samples[0])[2 * sampleIdx] / 255.0f * 2.0f - 1.0f;
     case AudioFormat::Stereo16:
-        return reinterpret_cast<const int16_t *>(&frame.samples[0])[2 * sampleIdx] / 65535.0f * 2.0f;
+        return boost::endian::load_little_s16(reinterpret_cast<const uint8_t *>(&frame.samples[0]) + 4 * sampleIdx) / 65535.0f * 2.0f;
     default:
         throw std::logic_error("Unsupported audio format: " + std::to_string(static_cast<int>(frame.format)));
     }
