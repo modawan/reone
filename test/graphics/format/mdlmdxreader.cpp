@@ -122,7 +122,9 @@ static void writeArrayDefinition(BinaryWriter &writer, uint32_t offset, uint32_t
     writer.writeUint32(count);
 }
 
-static void writeNodeHeader(BinaryWriter &writer, uint16_t flags, uint16_t number, uint32_t offChildren, uint32_t numChildren) {
+static void writeNodeHeader(BinaryWriter &writer, uint16_t flags, uint16_t number, uint32_t offChildren, uint32_t numChildren,
+                            uint32_t offControllerKeys = 0, uint32_t numControllerKeys = 0,
+                            uint32_t offControllerValues = 0, uint32_t numControllerValues = 0) {
     writer.writeUint16(flags);
     writer.writeUint16(number);
     writer.writeUint16(number);         // name index
@@ -130,8 +132,8 @@ static void writeNodeHeader(BinaryWriter &writer, uint16_t flags, uint16_t numbe
     writer.writeFloat(1.0f);            // orientation (W)
     writer.write(3 * 4, 0);             // orientation (X, Y, Z)
     writeArrayDefinition(writer, offChildren, numChildren);
-    writeArrayDefinition(writer, 0, 0); // controller keys
-    writeArrayDefinition(writer, 0, 0); // controller values
+    writeArrayDefinition(writer, offControllerKeys, numControllerKeys);
+    writeArrayDefinition(writer, offControllerValues, numControllerValues);
 }
 
 TEST(MdlReader, should_map_only_skin_bone_map_entries_that_are_bones) {
@@ -287,4 +289,74 @@ TEST(MdlReader, should_read_emitter_header_at_its_field_widths) {
     EXPECT_TRUE(emitter.loop);
     EXPECT_TRUE(emitter.p2p);
     EXPECT_FALSE(emitter.p2pBezier);
+}
+
+TEST(MdlReader, should_read_compressed_orientation_keys) {
+    // given
+    // Offsets in the MDL are relative to the end of the 12-byte file header.
+    ByteBuffer mdlBytes;
+    MemoryOutputStream mdlStream(mdlBytes);
+    BinaryWriter writer(mdlStream);
+    // File Header
+    writer.write(12, 0);
+    // Geometry Header (0)
+    writer.write(2 * 4, 0); // model function pointers
+    writer.writeString(std::string("turning_model").append(32 - 13, '\0'));
+    writer.writeUint32(205);        // offset to root node
+    writer.writeUint32(1);          // number of nodes
+    writer.write(6 * 4 + 4 + 4, 0); // unknown, reference counter, model type
+    // Model Header (80)
+    writer.write(4 + 4, 0);             // classification, fog, number of child models
+    writeArrayDefinition(writer, 0, 0); // animations
+    writer.write(4 + 6 * 4 + 4 + 4, 0); // supermodel reference, bounding box, radius, animation scale
+    writer.writeString(std::string("NULL").append(32 - 4, '\0'));
+    writer.write(4 * 4, 0);               // animation root, unknown, MDX size, MDX offset
+    writeArrayDefinition(writer, 196, 1); // names
+    // Name Offsets (196)
+    writer.writeUint32(200);
+    // Names (200)
+    writer.writeCString("root");
+    // Root Node (205)
+    writeNodeHeader(writer, 0x1, 0, 0, 0, 285, 1, 301, 4);
+    // Controller Keys (285)
+    writer.writeUint32(ControllerTypes::orientation);
+    writer.writeUint16(0); // unknown
+    writer.writeUint16(2); // number of rows
+    writer.writeUint16(0); // time index
+    writer.writeUint16(2); // data index
+    writer.writeByte(2);   // number of columns, where 2 marks packed orientations
+    writer.write(3, 0);    // padding
+    // Controller Values (301)
+    writer.writeFloat(0.0f);
+    writer.writeFloat(1.0f);
+    // A packed orientation keeps x and y in 11 bits each and z in the top 10.
+    // Each decodes as 1 - field / 1023, or 1 - field / 511 for z.
+    writer.writeUint32(0 | (1023 << 11) | (511 << 22));   // x = 1, y = 0, z = 0
+    writer.writeUint32(512 | (1534 << 11) | (383 << 22)); // x = 0.5, y = -0.5, z = 0.25
+
+    auto mdl = MemoryInputStream(mdlBytes);
+    auto mdxBytes = ByteBuffer();
+    auto mdx = MemoryInputStream(mdxBytes);
+    Statistic statistic;
+    auto reader = MdlMdxReader(mdl, mdx, statistic);
+
+    // when
+    reader.load();
+
+    // then
+    const auto &keyframes = reader.model()->rootNode()->quaternionTracks().at(ControllerTypes::orientation).keyframes();
+    ASSERT_EQ(2ll, keyframes.size());
+    // The format leaves w out, and the reader takes its negative root. Packing
+    // rounds each field to within one step of its 10 or 11 bits.
+    const float tolerance = 0.002f;
+    EXPECT_EQ(0.0f, keyframes[0].time);
+    EXPECT_NEAR(0.0f, keyframes[0].value.w, tolerance);
+    EXPECT_NEAR(1.0f, keyframes[0].value.x, tolerance);
+    EXPECT_NEAR(0.0f, keyframes[0].value.y, tolerance);
+    EXPECT_NEAR(0.0f, keyframes[0].value.z, tolerance);
+    EXPECT_EQ(1.0f, keyframes[1].time);
+    EXPECT_NEAR(-0.6614f, keyframes[1].value.w, tolerance); // -sqrt(1 - x^2 - y^2 - z^2)
+    EXPECT_NEAR(0.5f, keyframes[1].value.x, tolerance);
+    EXPECT_NEAR(-0.5f, keyframes[1].value.y, tolerance);
+    EXPECT_NEAR(0.25f, keyframes[1].value.z, tolerance);
 }
