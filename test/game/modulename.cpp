@@ -129,9 +129,9 @@ TEST(GetModuleName, returns_the_localized_module_name_not_the_resource_name) {
 }
 
 // 2. The shape shipped scripts use: the result is compared against an uppercase
-// literal with the case-sensitive string comparison, so the exact spelling has
-// to survive all the way into the virtual machine.
-TEST(GetModuleName, satisfies_a_case_sensitive_comparison_in_a_compiled_script) {
+// literal in a compiled script, so the name has to survive all the way into the
+// virtual machine.
+TEST(GetModuleName, satisfies_a_string_comparison_in_a_compiled_script) {
     ModuleNameFixture fixture;
     fixture.expectStrRef(kNihilusShipStrRef, "851NIH");
     fixture.loadModule("851nih", kNihilusShipStrRef, "");
@@ -144,14 +144,16 @@ TEST(GetModuleName, satisfies_a_case_sensitive_comparison_in_a_compiled_script) 
 
     EXPECT_EQ(1, fixture.run(program));
 
-    // The lower-case resource name must not satisfy the same comparison.
-    auto rejecting = std::make_shared<script::ScriptProgram>("compare_module_name_lower");
-    rejecting->add(script::Instruction::newACTION(kGetModuleName, 0));
-    rejecting->add(script::Instruction::newCONSTS("851nih"));
-    rejecting->add(script::Instruction(script::InstructionType::EQUALSS));
-    rejecting->add(script::Instruction(script::InstructionType::RETN));
-
-    EXPECT_EQ(0, fixture.run(rejecting));
+    // Scripts compare strings without the case of A to Z, so the name in lower
+    // case satisfies the same comparison, and another name doesn't.
+    for (const auto &[literal, expected] : {std::pair {"851nih", 1}, std::pair {"851nar", 0}}) {
+        auto other = std::make_shared<script::ScriptProgram>("compare_module_name_other");
+        other->add(script::Instruction::newACTION(kGetModuleName, 0));
+        other->add(script::Instruction::newCONSTS(literal));
+        other->add(script::Instruction(script::InstructionType::EQUALSS));
+        other->add(script::Instruction(script::InstructionType::RETN));
+        EXPECT_EQ(expected, fixture.run(other)) << literal;
+    }
 }
 
 // 3. Shipped scripts also slice the result to recover the three-letter planet

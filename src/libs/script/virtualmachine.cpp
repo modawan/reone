@@ -17,6 +17,8 @@
 
 #include "reone/script/virtualmachine.h"
 
+#include <boost/algorithm/string.hpp>
+
 #include "reone/script/executioncontext.h"
 #include "reone/script/instrutil.h"
 #include "reone/script/program.h"
@@ -35,6 +37,19 @@ static constexpr int kStartInstructionOffset = 13;
 // counting those of the runs it started.
 static constexpr int kMaxInstructionsPerRun = 131071;
 static constexpr float kFloatTolerance = 1e-5;
+
+// Scripts compare strings without the case of A to Z. Other letters must match.
+static bool equalStrings(const std::string &left, const std::string &right) {
+    return boost::iequals(left, right, std::locale::classic());
+}
+
+// The fields of two structures are compared one by one, strings as above.
+static bool equalFields(const Variable &left, const Variable &right) {
+    if (left.type == VariableType::String && right.type == VariableType::String) {
+        return equalStrings(left.strValue, right.strValue);
+    }
+    return left == right;
+}
 
 VirtualMachine::VirtualMachine(std::shared_ptr<ScriptProgram> program, std::unique_ptr<ExecutionContext> context) :
     _context(std::move(context)),
@@ -536,7 +551,7 @@ void VirtualMachine::executeEQUALFF(const Instruction &ins) {
 void VirtualMachine::executeEQUALSS(const Instruction &ins) {
     logOperands(2);
     withStringsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left == right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalStrings(left, right))));
     });
     logResults(1);
 }
@@ -562,7 +577,7 @@ void VirtualMachine::executeEQUALTT(const Instruction &ins) {
         vars2.push_back(std::move(_stack.back()));
         _stack.pop_back();
     }
-    bool equal = std::equal(vars1.begin(), vars1.end(), vars2.begin());
+    bool equal = std::equal(vars1.begin(), vars1.end(), vars2.begin(), equalFields);
     _stack.push_back(Variable::ofInt(static_cast<int>(equal)));
     logResults(1);
 }
@@ -618,7 +633,7 @@ void VirtualMachine::executeNEQUALFF(const Instruction &ins) {
 void VirtualMachine::executeNEQUALSS(const Instruction &ins) {
     logOperands(2);
     withStringsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalStrings(left, right))));
     });
     logResults(1);
 }
@@ -644,7 +659,7 @@ void VirtualMachine::executeNEQUALTT(const Instruction &ins) {
         vars2.push_back(std::move(_stack.back()));
         _stack.pop_back();
     }
-    bool notEqual = !std::equal(vars1.begin(), vars1.end(), vars2.begin());
+    bool notEqual = !std::equal(vars1.begin(), vars1.end(), vars2.begin(), equalFields);
     _stack.push_back(Variable::ofInt(static_cast<int>(notEqual)));
     logResults(1);
 }

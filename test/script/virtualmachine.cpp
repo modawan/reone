@@ -181,6 +181,37 @@ TEST(VirtualMachine, should_run_script_program__comparisons) {
     EXPECT_EQ(8, result);
 }
 
+TEST(VirtualMachine, should_compare_strings_without_the_case_of_a_to_z) {
+    // given
+    auto program = std::make_shared<ScriptProgram>("some_program");
+    program->add(Instruction::newCONSTS("pooldroid"));
+    program->add(Instruction::newCONSTS("PoolDroid"));
+    program->add(Instruction(InstructionType::EQUALSS)); // 1
+    program->add(Instruction::newCONSTS("igear"));
+    program->add(Instruction::newCONSTS("Igear"));
+    program->add(Instruction(InstructionType::NEQUALSS)); // 1, 0
+    program->add(Instruction::newCONSTS("caf\xe9"));
+    program->add(Instruction::newCONSTS("CAF\xc9"));
+    program->add(Instruction(InstructionType::EQUALSS)); // 1, 0, 0
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction::newCONSTS("Tag"));
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction::newCONSTS("TAG"));
+    program->add(Instruction::newEQUALTT(8)); // 1, 0, 0, 1
+    program->add(Instruction(InstructionType::ADDII));
+    program->add(Instruction(InstructionType::ADDII));
+    program->add(Instruction(InstructionType::ADDII)); // 2
+
+    auto context = std::make_unique<ExecutionContext>();
+    auto machine = VirtualMachine(program, std::move(context));
+
+    // when
+    auto result = machine.run();
+
+    // then
+    EXPECT_EQ(2, result);
+}
+
 TEST(VirtualMachine, should_run_script_program__loop) {
     // given
     auto program = std::make_shared<ScriptProgram>("some_program");
