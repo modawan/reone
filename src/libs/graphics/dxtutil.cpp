@@ -39,14 +39,14 @@ static void decompressDXT15Block(uint32_t x,
     if (hasAlpha) {
         alphas[0] = *(blockStorage + 0);
         alphas[1] = *(blockStorage + 1);
-        alphaCodes = *reinterpret_cast<const uint64_t *>(blockStorage + 2);
-        colors[0] = *reinterpret_cast<const uint16_t *>(blockStorage + 8);
-        colors[1] = *reinterpret_cast<const uint16_t *>(blockStorage + 10);
-        colorCodes = *reinterpret_cast<const uint32_t *>(blockStorage + 12);
+        alphaCodes = boost::endian::load_little_u64(blockStorage + 2);
+        colors[0] = boost::endian::load_little_u16(blockStorage + 8);
+        colors[1] = boost::endian::load_little_u16(blockStorage + 10);
+        colorCodes = boost::endian::load_little_u32(blockStorage + 12);
     } else {
-        colors[0] = *reinterpret_cast<const uint16_t *>(blockStorage + 0);
-        colors[1] = *reinterpret_cast<const uint16_t *>(blockStorage + 2);
-        colorCodes = *reinterpret_cast<const uint32_t *>(blockStorage + 4);
+        colors[0] = boost::endian::load_little_u16(blockStorage + 0);
+        colors[1] = boost::endian::load_little_u16(blockStorage + 2);
+        colorCodes = boost::endian::load_little_u32(blockStorage + 4);
     }
 
     uint8_t r[2], g[2], b[2];
