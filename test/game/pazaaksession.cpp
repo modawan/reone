@@ -502,8 +502,9 @@ TEST(PazaakFlowBoard, SignSelectionStaysOpenForInactiveAndStandingPlayer) {
     EXPECT_TRUE(session.selectPlayerCardSign(0, CardSign::Positive));
     EXPECT_EQ(CardSign::Positive, session.boardProjection().playerHand[0].selectedSign);
 
+    // The opponent plays on, so the set is still under way once the player stands.
     ASSERT_EQ(ActionError::None, session.applyOpponentCommand(DrawCommand {Participant::Two}));
-    ASSERT_EQ(ActionError::None, session.applyOpponentCommand(StandCommand {Participant::Two}));
+    ASSERT_EQ(ActionError::None, session.applyOpponentCommand(EndTurnCommand {Participant::Two}));
     ASSERT_EQ(PazaakOpponentEvent::PlayerDraw, session.advanceOpponentEvent());
     ASSERT_EQ(ActionError::None, session.standPlayer());
     EXPECT_TRUE(session.selectPlayerCardSign(0, CardSign::Negative));
