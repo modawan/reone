@@ -2413,7 +2413,7 @@ public:
     void runEndRoundScript();
     /** In TSL restarts the three seconds to the next end-of-round decision. */
     void refreshCombatDecisionTimer();
-    void runAttackedScript(uint32_t attackerId);
+    void runAttackedScript();
 
     bool spawnScriptFired() const { return _spawnScriptFired; }
 

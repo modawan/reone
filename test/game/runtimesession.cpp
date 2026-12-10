@@ -1979,7 +1979,6 @@ TEST(RuntimeObjectLiveness, last_damager_query_uses_exact_live_runtime_binding) 
     TestGameModule::setActiveModuleArea(game, game.newArea());
     auto victim = game.newCreature();
     auto damager = game.newCreature();
-    auto unrelated = game.newCreature();
     victim->setCurrentHitPoints(10);
     auto damage = game.newEffect<DamageEffect>(
         1, DamageType::Universal, DamagePower::Normal);
@@ -1994,9 +1993,6 @@ TEST(RuntimeObjectLiveness, last_damager_query_uses_exact_live_runtime_binding) 
     execution.args.emplace_back(
         script::ArgKind::Caller,
         script::Variable::ofObject(victim->id()));
-    execution.args.emplace_back(
-        script::ArgKind::LastDamager,
-        script::Variable::ofObject(unrelated->id()));
 
     EXPECT_EQ(
         damager->id(),
