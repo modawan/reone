@@ -311,11 +311,16 @@ private:
     bool _moduleTurn {true};
 
     void onCreatureClick(const std::shared_ptr<Creature> &creature, bool sound = true);
-    void onDoorClick(const std::shared_ptr<Door> &door);
-    /** A click plays the accepted sound; the default action key does not. */
+    void onDoorClick(const std::shared_ptr<Door> &door, bool sound = true);
+    /**
+     * A click on an object with a default action plays the accepted sound,
+     * whether or not the order is then taken; the default action key does
+     * not.
+     */
     void onObjectClick(const std::shared_ptr<Object> &object, bool sound = true);
-    void onPlaceableClick(const std::shared_ptr<Placeable> &placeable);
-    void onMineClick(const std::shared_ptr<Trigger> &mine);
+    void onPlaceableClick(const std::shared_ptr<Placeable> &placeable, bool sound = true);
+    void onMineClick(const std::shared_ptr<Trigger> &mine, bool sound = true);
+    void playActionAccepted();
     /**
      * The order a click on a shown mine gives \p leader: disabling it while
      * it is hostile to the leader, otherwise recovering it; none without the
