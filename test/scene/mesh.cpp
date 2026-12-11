@@ -105,6 +105,30 @@ struct MeshFixture {
     }
 };
 
+// Records the transform and bones of the last skinned draw.
+class SkinnedDrawRecorder : public IRenderPass {
+public:
+    glm::mat4 transform {1.0f};
+    std::vector<glm::mat4> bones;
+
+    void drawSkinned(Mesh &, Material &, const glm::mat4 &transform, const glm::mat4 &, const std::vector<glm::mat4> &bones) override {
+        this->transform = transform;
+        this->bones = bones;
+    }
+
+    void draw(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &) override {}
+    void drawDangly(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
+    void drawSaber(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
+    void drawBillboard(Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
+    void drawParticles(Texture &, FaceCullMode, bool, const glm::ivec2 &, const std::vector<ParticleInstance> &) override {}
+    void drawProjectedBeam(Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
+    void drawGrass(float, float, Texture &, std::optional<std::reference_wrapper<Texture>> &, const std::vector<GrassInstance> &) override {}
+    void drawAABB(const std::vector<glm::vec4> &) override {}
+    void drawImage(Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4, ImageAlphaMode, int) override {}
+    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
+    void drawImages(Texture *, const std::vector<ImageQuad> &, glm::vec4, ImageAlphaMode, int) override {}
+};
+
 } // namespace
 
 TEST(MeshSceneNode, should_render_mesh_with_embedded_diffuse_texture) {
@@ -190,4 +214,45 @@ TEST(MeshSceneNode, should_propagate_runtime_texture_to_every_mesh_of_a_model) {
     // then
     EXPECT_TRUE(fixture.meshNode("torso_g").shouldRender());
     EXPECT_TRUE(fixture.meshNode("head_g").shouldRender());
+}
+
+TEST(MeshSceneNode, should_place_skinned_vertices_by_their_bones_when_the_skin_node_is_animated) {
+    // given a skin node turned half a turn about z at rest, like a creature
+    // body, and a bone above it
+    MeshFixture fixture;
+    const glm::quat skinRest = glm::angleAxis(glm::pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
+    auto bone = std::make_shared<ModelNode>(1, "bone", glm::vec3(0.0f, 0.0f, 1.0f),
+                                            glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, fixture.rootNode.get());
+    fixture.rootNode->addChild(bone);
+    auto skinNode = std::make_shared<ModelNode>(2, "skin", glm::vec3(0.0f), skinRest, true, fixture.rootNode.get());
+    auto skinMesh = std::make_shared<ModelNode::TriangleMesh>();
+    skinMesh->diffuseMap = "some_texture";
+    skinMesh->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
+    skinMesh->skin = std::make_shared<ModelNode::Skin>();
+    skinMesh->skin->boneSerial = {0};
+    skinMesh->skin->boneNodeNumber = {1};
+    skinMesh->skin->boneMatrices = {glm::inverse(glm::inverse(skinNode->localTransform()) * bone->localTransform())};
+    skinNode->setMesh(skinMesh);
+    fixture.rootNode->addChild(skinNode);
+    fixture.build();
+    auto &skin = fixture.meshNode("skin");
+    auto &boneNode = *fixture.node->getNodeByNumber(1);
+
+    // when an animation turns the skin node off its rest, by an arbitrary
+    // angle large enough to tell from rounding
+    skin.setLocalTransform(glm::mat4_cast(skinRest * glm::angleAxis(glm::radians(7.0f), glm::vec3(0.0f, 0.0f, 1.0f))));
+    SkinnedDrawRecorder pass;
+    skin.render(pass);
+
+    // then the vertices go where the bone puts them, whatever the skin node's own pose
+    ASSERT_FALSE(pass.bones.empty());
+    // Arbitrary, but off the z axis so that a turn about z moves it.
+    const glm::vec4 vertex(0.5f, 0.25f, 0.0f, 1.0f);
+    // Float rounding over a few matrix products.
+    const float tolerance = 1e-5f;
+    const glm::vec4 drawn = pass.transform * pass.bones[0] * vertex;
+    const glm::vec4 expected = boneNode.absoluteTransform() * skinMesh->skin->boneMatrices[0] * vertex;
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_NEAR(expected[i], drawn[i], tolerance) << "component " << i;
+    }
 }
