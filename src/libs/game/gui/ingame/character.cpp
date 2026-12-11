@@ -19,6 +19,7 @@
 
 #include <array>
 #include <optional>
+#include <utility>
 
 #include "reone/game/combattables.h"
 #include "reone/game/d20/classes.h"
@@ -148,7 +149,7 @@ void CharacterMenu::onGUILoaded() {
         _game.openInGame();
     });
     _controls.BTN_LEVELUP->setOnClick([this]() {
-        _game.openLevelUp();
+        _levelUpOpened = _game.openLevelUp();
     });
     _controls.BTN_AUTO->setOnClick([this]() {
         confirmAutoLevelUp();
@@ -543,7 +544,9 @@ void CharacterMenu::refreshPortraits() {
 }
 
 void CharacterMenu::open() {
-    _shownCreature.reset();
+    if (!std::exchange(_levelUpOpened, false)) {
+        _shownCreature.reset();
+    }
     _heldTurn.reset();
     refreshControls();
 }
