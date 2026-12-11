@@ -660,13 +660,13 @@ void Module::onObjectClick(const std::shared_ptr<Object> &object, bool sound) {
         onCreatureClick(std::static_pointer_cast<Creature>(object), sound);
         break;
     case ObjectType::Door:
-        onDoorClick(std::static_pointer_cast<Door>(object));
+        onDoorClick(std::static_pointer_cast<Door>(object), sound);
         break;
     case ObjectType::Placeable:
-        onPlaceableClick(std::static_pointer_cast<Placeable>(object));
+        onPlaceableClick(std::static_pointer_cast<Placeable>(object), sound);
         break;
     case ObjectType::Trigger:
-        onMineClick(std::static_pointer_cast<Trigger>(object));
+        onMineClick(std::static_pointer_cast<Trigger>(object), sound);
         break;
     default:
         break;
@@ -702,12 +702,12 @@ void Module::onCreatureClick(const std::shared_ptr<Creature> &creature, bool sou
     }
     if (isHostileToPartyLeader(*creature)) {
         // The default action on a hostile creature is the menu attack,
-        // which a restricted area does not offer. A click plays its sound.
+        // which a restricted area does not offer.
         if (_area && _area->playerRestrictMode()) {
             return;
         }
         if (sound) {
-            _services.game.guiSounds.play(_services.game.guiSounds.getActionAccepted());
+            playActionAccepted();
         }
         if (_game.prepareMenuAttack(*partyLeader, creature)) {
             // A click on another foe in combat retargets: the leader's
@@ -720,7 +720,14 @@ void Module::onCreatureClick(const std::shared_ptr<Creature> &creature, bool sou
             }
             _game.sendAttack(*partyLeader, creature);
         }
-    } else if (!creature->conversation().empty() && !creature->isInCombat()) {
+        return;
+    }
+    // The default action on any other creature is to talk, so the click
+    // plays its sound even when no talk follows.
+    if (sound) {
+        playActionAccepted();
+    }
+    if (!creature->conversation().empty() && !creature->isInCombat()) {
         // A creature in combat does not answer a click to talk, and nobody
         // does while clicks are shut off.
         if (!_game.canClick()) {
@@ -741,8 +748,12 @@ void Module::onCreatureClick(const std::shared_ptr<Creature> &creature, bool sou
 
 // Opening or using an object is an order a creature that cannot be commanded
 // does not take. A door's default action first clears the leader's orders, as
-// the player's controls clear them.
-void Module::onDoorClick(const std::shared_ptr<Door> &door) {
+// the player's controls clear them. Only a closed door that is not static has
+// a default action.
+void Module::onDoorClick(const std::shared_ptr<Door> &door, bool sound) {
+    if (sound && !door->isOpen() && !door->isStatic()) {
+        playActionAccepted();
+    }
     _game.combat().clearAllOrders(*_game.party().getLeader());
     if (!_game.party().getLeader()->isCommandable()) {
         return;
@@ -764,14 +775,18 @@ void Module::onDoorClick(const std::shared_ptr<Door> &door) {
 // many choosing between dialogs, as the Taris sewer force field's
 // k_ptar_startconv does between its computer and Mission's tar05_ff_dlg2. A
 // corpse made with nothing to hold offers no use and is bashed instead.
-void Module::onPlaceableClick(const std::shared_ptr<Placeable> &placeable) {
+void Module::onPlaceableClick(const std::shared_ptr<Placeable> &placeable, bool sound) {
     std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
+    const bool bashed = placeable->isCorpse() && !placeable->hasInventory();
+    const bool restricted = _area && _area->playerRestrictMode();
+    if (sound && (!bashed || (!placeable->plotFlag() && !restricted))) {
+        playActionAccepted();
+    }
     if (!partyLeader->isCommandable() || !_game.canClick()) {
         return;
     }
-    if (placeable->isCorpse() && !placeable->hasInventory()) {
+    if (bashed) {
         // A plot or destroyed corpse, or one in a restricted area, takes no bash.
-        const bool restricted = _area && _area->playerRestrictMode();
         if (!placeable->plotFlag() && !placeable->isDead() && !restricted && _game.prepareMenuBash(*partyLeader, placeable)) {
             _game.sendAttack(*partyLeader, placeable);
         }
@@ -792,16 +807,23 @@ std::optional<ContextAction> Module::mineClickAction(const Trigger &mine, const 
 }
 
 // A click on a shown mine gives its default order, as its menu's entry would.
-void Module::onMineClick(const std::shared_ptr<Trigger> &mine) {
+void Module::onMineClick(const std::shared_ptr<Trigger> &mine, bool sound) {
     std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
-    if (!partyLeader->isCommandable() || !_game.canClick()) {
-        return;
-    }
     auto action = mineClickAction(*mine, *partyLeader);
     if (!action) {
         return;
     }
+    if (sound) {
+        playActionAccepted();
+    }
+    if (!partyLeader->isCommandable() || !_game.canClick()) {
+        return;
+    }
     giveContextOrder(_game, _services, partyLeader, mine, *action, mine->isTrapHostileTo(*partyLeader));
+}
+
+void Module::playActionAccepted() {
+    _services.game.guiSounds.play(_services.game.guiSounds.getActionAccepted());
 }
 
 static constexpr uint32_t kBodyBagDelayMilliseconds = 500;
