@@ -92,8 +92,7 @@ static constexpr std::array<std::pair<int, int>, 11> kWristLauncherSpells {{{87,
                                                                             {186, 255},
                                                                             {187, 256}}};
 
-// A wrist launcher worn on either arm.
-static bool wearsWristLauncher(const Creature &user) {
+bool wearsWristLauncher(const Creature &user) {
     for (const int slot : {InventorySlots::rightArm, InventorySlots::leftArm}) {
         const auto it = user.equipment().find(slot);
         if (it != user.equipment().end() && it->second && it->second->itemType() == Item::kWristLauncherItemType) {
