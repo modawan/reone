@@ -436,12 +436,18 @@ void CombatDispatchAction::execute(std::shared_ptr<Action>, Object &actor, float
         _game.combat().releaseHandedOn(*creature);
     }
     if (!_game.combat().hasScheduled(actor) && !(creature && _game.combat().ownsDetachedRound(*creature))) {
+        if (creature && _game.combat().ownsRound(*creature)) {
+            debug(LogChannel::GameCombat, "Dispatcher: %s: finished while its round still runs", actor.tag());
+        }
         complete();
     }
 }
 
 // Clearing the dispatcher leaves the round's pending entries as they are.
-bool CombatDispatchAction::cancel(std::shared_ptr<Action>, Object &) {
+bool CombatDispatchAction::cancel(std::shared_ptr<Action>, Object &actor) {
+    if (_game.combat().hasScheduled(actor)) {
+        debug(LogChannel::GameCombat, "Dispatcher: %s: cleared with entries still waiting", actor.tag());
+    }
     complete();
     return true;
 }
@@ -1562,6 +1568,7 @@ void Combat::beginEquipmentPause(Creature &actor, ScheduledEntry &entry) {
 }
 
 Combat::EntryTake Combat::useUpEntry(Creature &actor, ScheduledOwner &owner, ScheduledEntry &entry) {
+    debug(LogChannel::GameCombat, "Round entry: %s: type %d used up without its command", actor.tag(), entry.saved.type);
     // An equip or unequip is still taken: its creature leaves stealth and
     // holds its round for the entry's pause, but nothing is equipped or taken
     // off. Any other entry still becomes the round's action and takes its
@@ -1641,6 +1648,7 @@ Combat::EntryTake Combat::takeEntry(Creature &actor, ScheduledOwner &owner, cons
 Combat::EntryTake Combat::takeAttack(Creature &actor, ScheduledOwner &owner, const std::shared_ptr<ScheduledEntry> &entry) {
     auto &saved = entry->saved;
     if (commandLost(saved, entry->referencesBound, entry->node) || !entry->node->action->runtimeDependenciesLive()) {
+        debug(LogChannel::GameCombat, "Round entry: %s: attack lost its command or target", actor.tag());
         return useUpEntry(actor, owner, *entry);
     }
     auto action = entry->node->action;
@@ -1650,6 +1658,9 @@ Combat::EntryTake Combat::takeAttack(Creature &actor, ScheduledOwner &owner, con
     const auto target = saved.target.boundObject();
     const bool refused = refusesAttack(actor) || (target && refusesAttackOnFriend(actor, *target));
     if (refused || !actor.permitsAction(*action)) {
+        debug(LogChannel::GameCombat, "Round entry: %s -> %s: attack refused, %s", actor.tag(),
+              target ? target->tag() : std::string("(none)"),
+              refused ? (refusesAttack(actor) ? "cannot be commanded" : "target is a friend") : "cannot attack");
         if (!refused) {
             actor.cancelAllCombatModes();
         }
@@ -2026,6 +2037,8 @@ void Combat::endRound(Creature &actor, int runEndRound) {
 
 void Combat::closeRound(Creature &actor, const std::vector<std::pair<CombatRound::RoundAction, bool>> &ended,
                         int runEndRound, bool suppressScript, bool ranOut) {
+    debug(LogChannel::GameCombat, "Round end: %s: %s%s", actor.tag(), ranOut ? "ran out" : "ended early",
+          runEndRound ? "" : ", without its end-of-round work");
     finishOwner(actor, runEndRound, suppressScript);
     if (runEndRound) {
         for (const auto &[entry, cutscene] : ended) {
@@ -2702,7 +2715,16 @@ void Combat::scheduleContinuation(Creature &actor, const std::shared_ptr<Object>
         actor.setOrderedAttackTarget(script::kObjectInvalid);
     }
     if (!action) {
+        debug(LogChannel::GameCombat, "Next attack: %s -> %s: dropped, not added to the round", actor.tag(), target->tag());
         return;
+    }
+    if (Logger::instance.isEnabled(LogChannel::GameCombat, LogSeverity::Debug)) {
+        const bool dispatcher = std::any_of(actor.actions().nodes.begin(), actor.actions().nodes.end(), [](const auto &node) {
+            return node->type() == SavedActionType::CombatDispatch && node->action && !node->action->isCompleted() &&
+                   !node->action->isCancelled();
+        });
+        debug(LogChannel::GameCombat, "Next attack: %s -> %s: queued, %s", actor.tag(), target->tag(),
+              dispatcher ? "dispatcher waiting" : "no dispatcher to take it");
     }
     if (auto *attack = dyn_cast<AttackObjectAction>(action.get())) {
         attack->markRoundContinuation();
@@ -2713,11 +2735,16 @@ void Combat::scheduleContinuation(Creature &actor, const std::shared_ptr<Object>
 // cleared; a round ended early does so only for a command still standing.
 void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound, bool ranOut) {
     auto actor = entry.attacker.resolve();
-    if (!actor || (entry.action->isCancelled() && !ranOut) ||
-        isUnavailableAttackTarget(*actor) || cutsceneRound)
-        return;
     // Only the controlled creature fights on into the next round.
-    if (actor != _game.party().getLeader()) {
+    if (!actor || actor != _game.party().getLeader()) {
+        return;
+    }
+    if (entry.action->isCancelled() && !ranOut) {
+        debug(LogChannel::GameCombat, "Next attack: %s: none, round ended early with its command cleared", actor->tag());
+        return;
+    }
+    if (isUnavailableAttackTarget(*actor) || cutsceneRound) {
+        debug(LogChannel::GameCombat, "Next attack: %s: none, %s", actor->tag(), cutsceneRound ? "cutscene round" : "down");
         return;
     }
     Action &command = entry.action->combatAction();
@@ -2742,6 +2769,7 @@ void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneR
     // A spell round on a place finds nothing to attack in the next round: the
     // creature does nothing and keeps its modes.
     if (spellRound && kept && kept->type() == ObjectType::Area && !died) {
+        debug(LogChannel::GameCombat, "Next attack: %s: none, spell round on a place", actor->tag());
         return;
     }
     // A creature that is down is not kept, nor, after a round that is not a
@@ -2800,13 +2828,17 @@ void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneR
         // With no enemy left the creature drops its combat modes; its combat
         // state runs out on its own.
         if (!enemy) {
+            debug(LogChannel::GameCombat, "Next attack: %s: none, no enemy found within %.2f", actor->tag(), searchRange);
             actor->cancelAllCombatModes();
             return;
         }
+        debug(LogChannel::GameCombat, "Next attack: %s: new target %s", actor->tag(), enemy->tag());
         takeNewAttackTarget(*actor, enemy);
         _game.setLastTarget(enemy->id(), true);
         target = enemy;
     } else if (!stays) {
+        debug(LogChannel::GameCombat, "Next attack: %s: none, target %s %s", actor->tag(),
+              kept ? kept->tag() : std::string("(none)"), pending ? "and an order still waits" : "is not one to stay on");
         return;
     }
     scheduleContinuation(*actor, target);

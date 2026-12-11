@@ -27,6 +27,7 @@
 #include "reone/game/game.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/party.h"
+#include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
 
 #include "attackanimations.h"
@@ -103,10 +104,14 @@ void AttackObjectAction::execute(std::shared_ptr<Action> self, Object &actor, fl
         return;
     }
     Creature &attacker = cast<Creature>(actor);
+    auto traceEnd = [&](const char *reason) {
+        debug(LogChannel::GameCombat, "Attack: %s: ended before its swing, %s", attacker.tag(), reason);
+    };
     // The attack is taken up as it first runs, and not by a creature that
     // cannot be commanded. An attack restored from a save is not refused
     // again: a save need not record whether it was taken up.
     if (!_continuationDispatched && !originalSavedAction() && Combat::refusesAttack(attacker)) {
+        traceEnd("cannot be commanded");
         finish(attacker);
         return;
     }
@@ -115,12 +120,14 @@ void AttackObjectAction::execute(std::shared_ptr<Action> self, Object &actor, fl
     attacker.refreshCombatDecisionTimer();
     _game.party().setCombatMessage(attacker, _game.party().idleCombatMessage());
     if (!runtimeDependenciesLive()) {
+        traceEnd("its objects are gone");
         cancel(self, actor);
         markCancelled();
         return;
     }
     auto target = _target.resolve();
     if (!target || target->id() == attacker.id()) {
+        traceEnd("no target");
         attacker.cancelAllCombatModes();
         finish(attacker);
         return;
@@ -129,17 +136,20 @@ void AttackObjectAction::execute(std::shared_ptr<Action> self, Object &actor, fl
     // start, as a round entry is when taken.
     if (!isScheduledCommand() && !_schedule.started() && !_approach.reached &&
         Combat::refusesAttackOnFriend(attacker, *target)) {
+        traceEnd("target is a friend");
         finish(attacker);
         return;
     }
     // A target that is dead, or a party member down at zero vitality, ends
     // the attack.
     if (isAttackTargetDown(*target)) {
+        traceEnd("target is down");
         finish(attacker);
         return;
     }
     // A creature outside the party cannot go on attacking one it does not see.
     if (!attacker.hasDetectedTarget(*target)) {
+        traceEnd("target not detected");
         finish(attacker);
         return;
     }
@@ -152,6 +162,7 @@ void AttackObjectAction::execute(std::shared_ptr<Action> self, Object &actor, fl
     // is then its Force Jump.
     switch (approachAttackTarget(attacker, *target, dt, _approach, _game, *self, true)) {
     case AttackApproachStep::Ended:
+        traceEnd("approach gave up");
         finish(attacker);
         return;
     case AttackApproachStep::Approaching:
@@ -206,6 +217,7 @@ void AttackObjectAction::execute(std::shared_ptr<Action> self, Object &actor, fl
     // The attack is over with its swing; one with no swing or hit to show
     // shows nothing.
     if (!swing || swing->animations.empty()) {
+        traceEnd("no swing to show");
         finish(attacker);
         return;
     }

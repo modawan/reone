@@ -5079,6 +5079,7 @@ void Creature::updateCombat(float dt) {
         // The expiry test precedes subtraction. A timer exhausted by this
         // update leaves combat on the next update unless activation refreshes it.
         if (_combatState.expiryTimer.elapsed()) {
+            debug(LogChannel::GameCombat, "Combat state: %s: timed out", _tag);
             setCombatState(false, _combatState.activationType);
         } else if (!_combatState.expiryHeld) {
             _combatState.expiryTimer.update(dt);
