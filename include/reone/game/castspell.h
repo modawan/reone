@@ -127,6 +127,8 @@ private:
  * creator's, for the area's spell.
  */
 int queryCasterLevel(const Object &object);
+/** Whether \p user wears a wrist launcher on either arm. */
+bool wearsWristLauncher(const Creature &user);
 /** The spell an item property casts for \p actor: in TSL, a wrist launcher launches grenades. */
 SpellType itemSpellForActor(const Object &actor, SpellType propertySpell);
 /** Whether a grenade's \p spell is thrown by hand: one before the spells a wrist launcher fires. */

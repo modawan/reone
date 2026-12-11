@@ -1660,6 +1660,18 @@ static const ItemAttributes &partyItemAttributes(Game &game, const std::shared_p
     return (receiver ? *receiver : *leader).itemAttributes();
 }
 
+// The hostile item list offers the party's grenades and, in TSL, its rockets
+// while the leader wears a wrist launcher; nothing while the area restricts
+// the player.
+static bool offersHostileItem(const Game &game, bool restricted, const Creature &leader, const Item &item) {
+    if (restricted) {
+        return false;
+    }
+    const int itemType = item.itemType();
+    return itemType == Item::kGrenadeItemType ||
+           (game.isTSL() && itemType == Item::kRocketItemType && wearsWristLauncher(leader));
+}
+
 // The lightsaber, double-bladed lightsaber and short lightsaber item types.
 static constexpr int kFirstLightsaberItemType = 39;
 static constexpr int kLastLightsaberItemType = 41;
@@ -1685,8 +1697,8 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
         // While the dead-target hold runs, every creature is offered the
         // hostile entries.
         if ((!creature->isDead() && _services.game.reputes.getIsEnemy(*creature, *leader)) || _game.isDeadTargetHoldRunning()) {
-            // In a restricted area neither the attack nor the combat feats are
-            // offered.
+            // In a restricted area neither the attack, the combat feats nor the
+            // hostile items are offered.
             const bool restricted = _area->playerRestrictMode();
             if (!restricted) {
                 actions.push_back(ContextAction(ActionType::AttackObject));
@@ -1723,7 +1735,9 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
 
             // Hostile items come from the party's inventory.
             for (const auto &[item, spell] : partyItemAttributes(_game, leader).attackingSpells()) {
-                actions.emplace_back(item, spell);
+                if (offersHostileItem(_game, restricted, *leader, *item)) {
+                    actions.emplace_back(item, spell);
+                }
             }
         }
         break;
@@ -1794,7 +1808,9 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
             }
             if (_game.isTSL()) {
                 for (const auto &[item, spell] : partyItemAttributes(_game, leader).attackingSpells()) {
-                    actions.emplace_back(item, spell);
+                    if (offersHostileItem(_game, playerRestricted, *leader, *item)) {
+                        actions.emplace_back(item, spell);
+                    }
                 }
             }
         }
