@@ -1686,6 +1686,21 @@ void Creature::updateModel() {
             }
         }
     }
+    // So does the line the creature is speaking, with its lips where they had
+    // got to and its talk clip from the new chain.
+    const std::string talkClip = getHeadTalkAnimation();
+    const auto &channels = model->animationChannels();
+    const auto talk = std::find_if(channels.begin(), channels.end(), [&talkClip](const auto &channel) {
+        return (channel.properties.flags & AnimationFlags::layer) && !channel.finished && channel.anim->name() == talkClip;
+    });
+    std::shared_ptr<LipAnimation> talkLip;
+    std::optional<AnimationProperties> talkProperties;
+    if (talk != channels.end()) {
+        talkLip = talk->lipAnim;
+        talkProperties = talk->properties;
+        talkProperties->startTime = talk->time;
+        talkProperties->scale = 0.0f;
+    }
     // Visual effects and special-attack weapon visuals carry over to the new
     // model without starting over, and the latest shell covers its new head
     // and weapons.
@@ -1708,6 +1723,9 @@ void Creature::updateModel() {
     VisualEffect::showLatestShell(*this);
     // A head look carries over to the new model, if it has the bone.
     restartLookAt();
+    if (talkProperties) {
+        model->playAnimation(talkClip, talkLip, *talkProperties);
+    }
     _oneShot.reset();
     _animDirty = true;
     if (heldLoop) {

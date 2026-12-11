@@ -2302,6 +2302,63 @@ TEST(DialogGUI, should_take_a_held_clip_of_the_creatures_own_chain_from_its_new_
     EXPECT_TRUE(player->isStuntMode());
 }
 
+TEST(Creature, should_keep_lip_sync_going_across_a_model_swap) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto speaker = scene.newCreature(game, engine, 1, "speaker", makeModel("body_a", {makeAnimation("talk")}));
+    auto newTalk = makeAnimation("talk");
+    expectBodySwap(engine, makeModel("body_b", {newTalk}));
+    auto line = std::make_shared<graphics::LipAnimation>(
+        "line", 2.0f, std::vector<graphics::LipAnimation::Keyframe> {{0.0f, 0}, {2.0f, 1}});
+    speaker->startTalking(line);
+    auto node = modelNodeOf(speaker);
+    node->update(0.4f);
+
+    speaker->changeAppearance(1);
+
+    const auto &channels = node->animationChannels();
+    auto talk = std::find_if(channels.begin(), channels.end(), [&newTalk](const auto &channel) {
+        return channel.anim == newTalk.get();
+    });
+    ASSERT_NE(talk, channels.end());
+    EXPECT_EQ(talk->lipAnim, line);
+    EXPECT_FLOAT_EQ(talk->time, 0.4f);
+}
+
+TEST(Creature, should_not_restart_a_stopped_line_across_a_model_swap) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto oldTalk = makeAnimation("talk");
+    auto speaker = scene.newCreature(game, engine, 1, "speaker", makeModel("body_a", {oldTalk}));
+    auto newTalk = makeAnimation("talk");
+    expectBodySwap(engine, makeModel("body_b", {newTalk}));
+    auto line = std::make_shared<graphics::LipAnimation>(
+        "line", 2.0f, std::vector<graphics::LipAnimation::Keyframe> {{0.0f, 0}, {2.0f, 1}});
+    speaker->startTalking(line);
+    auto node = modelNodeOf(speaker);
+    node->update(0.4f);
+    speaker->stopTalking();
+    const auto &channels = node->animationChannels();
+    auto fading = std::find_if(channels.begin(), channels.end(), [&oldTalk](const auto &channel) {
+        return channel.anim == oldTalk.get();
+    });
+    ASSERT_NE(fading, channels.end());
+    ASSERT_TRUE(fading->finished);
+
+    speaker->changeAppearance(1);
+
+    const auto restarted = std::count_if(channels.begin(), channels.end(), [&newTalk](const auto &channel) {
+        return channel.anim == newTalk.get();
+    });
+    EXPECT_EQ(restarted, 0);
+}
+
 // A prop's own model lacks its stunt clips, and here its default loop too.
 TEST(DialogGUI, should_play_a_stunt_placeable_from_its_stunt_model_and_put_it_back_after) {
     TestEngine &engine = testEngine();
