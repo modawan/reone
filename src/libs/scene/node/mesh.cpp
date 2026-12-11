@@ -592,8 +592,8 @@ std::vector<glm::mat4> MeshSceneNode::buildSkinBoneTransforms() const {
         if (!bone) {
             continue;
         }
-        bones[i] = _modelNode.absoluteTransformInverse(); // convert bone transform in model space to bone transform in this model node space
-        bones[i] *= _model.absoluteTransformInverse();    // convert bone transform in world space to bone transform in model space
+        // Skinned vertices follow their bones alone, so an animation of the skin node itself does not move them.
+        bones[i] = _absTransformInv;
         bones[i] *= bone->absoluteTransform();
         bones[i] *= skin.boneMatrices[skin.boneSerial[i]]; // extract changes to the bone transform in this model node space
     }
