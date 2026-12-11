@@ -135,6 +135,8 @@ class SaveLoad;
 class StoreGUI;
 class UpgradeSelectionGUI;
 
+enum class AbilitiesView;
+
 struct CameraStyle;
 struct TrapTypeRow;
 struct UpgradeScreenRequest;
@@ -378,6 +380,9 @@ public:
     MessageLog &messageLog() { return _messageLog; }
     FloatingText &floatingText() { return _floatingText; }
     ScriptRunner &scriptRunner() { return *_scriptRunner; }
+    /** The abilities screen's view, kept from one session to the next. */
+    AbilitiesView abilitiesView() const { return _abilitiesView; }
+    void setAbilitiesView(AbilitiesView view) { _abilitiesView = view; }
     /** The next place in the order in which creatures join their factions. */
     uint32_t nextFactionJoinOrder() { return ++_factionJoinOrder; }
     Map &map() { return *_map; }
@@ -2603,6 +2608,8 @@ private:
     InventoryFilter _inventoryFilter {};
     MessageLog _messageLog;
     FloatingText _floatingText;
+    /** Skills, the first view, until another is chosen. */
+    AbilitiesView _abilitiesView {};
     StatusSummaryAccumulator _statusSummary;
 
     std::unique_ptr<script::IRoutines> _routines;
