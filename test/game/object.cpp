@@ -2359,6 +2359,117 @@ TEST(Creature, should_not_restart_a_stopped_line_across_a_model_swap) {
     EXPECT_EQ(restarted, 0);
 }
 
+// A duelist whose body has a right hand, and a lightsaber for it. Equipping
+// and changing appearance rebuild the body.
+struct SaberDuel {
+    std::shared_ptr<TestCreature> duelist;
+    std::shared_ptr<Item> saber;
+
+    scene::ModelSceneNode *heldSaber() const {
+        return static_cast<scene::ModelSceneNode *>(modelNodeOf(duelist)->getAttachment("rhand"));
+    }
+
+    // An indirect start leaves out the battle cry, which looks for the leader
+    // in an area these tests lack.
+    void enterCombat() const {
+        duelist->setCombatState(true, CombatActivation::Indirect);
+    }
+};
+
+SaberDuel makeSaberDuel(Game &game, TestEngine &engine, DialogAnimScene &scene) {
+    // Base item 8 is a lightsaber for either hand (slot mask 48) that powers
+    // up, with model w_lghtsbr_001.
+    TwoDA::Builder baseItems;
+    baseItems.columns({"equipableslots", "itemclass", "powereditem"});
+    for (int i = 0; i < 8; ++i) {
+        baseItems.row({"", "", ""});
+    }
+    baseItems.row({"48", "w_lghtsbr", "1"});
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(baseItems.build())));
+    auto saberModel = makeModel(
+        "w_lghtsbr_001",
+        {makeAnimation("off"), makeAnimation("powerup"), makeAnimation("powered"), makeAnimation("powerdown")},
+        graphics::MdlClassification::lightsaber);
+    EXPECT_CALL(engine.resourceModule().models(), get("w_lghtsbr_001"))
+        .WillRepeatedly(Return(saberModel));
+    auto makeBody = [](std::string name) {
+        auto root = std::make_shared<graphics::ModelNode>(
+            0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        root->addChild(std::make_shared<graphics::ModelNode>(
+            1, "rhand", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get()));
+        return std::make_shared<graphics::Model>(
+            std::move(name),
+            graphics::MdlClassification::character,
+            root,
+            std::vector<std::shared_ptr<graphics::Animation>> {},
+            "",
+            1.0f);
+    };
+
+    auto body = makeBody("body_a");
+    auto duelist = scene.newCreature(game, engine, 1, "duelist", body);
+    expectBodySwap(engine, makeBody("body_b"));
+    // Equipping rebuilds the body it has.
+    EXPECT_CALL(engine.resourceModule().models(), get("body_a"))
+        .WillRepeatedly(Return(body));
+    return {duelist, makeItem(game, "g_w_lghtsbr01", 8, 1)};
+}
+
+TEST(Creature, should_keep_a_lit_lightsaber_lit_across_a_model_swap) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+    auto duel = makeSaberDuel(game, engine, scene);
+    ASSERT_TRUE(duel.duelist->equip(InventorySlots::rightWeapon, duel.saber));
+    auto *saberNode = duel.heldSaber();
+    ASSERT_NE(saberNode, nullptr);
+    duel.duelist->setLightsabersPowered(true, false);
+    ASSERT_TRUE(duel.saber->isPowered());
+
+    duel.duelist->changeAppearance(1);
+
+    ASSERT_NE(duel.heldSaber(), nullptr);
+    ASSERT_NE(duel.heldSaber(), saberNode);
+    EXPECT_EQ(duel.heldSaber()->activeAnimationName(), "powered");
+}
+
+// A script's override of exactly TRUE holds the sabers out through combat.
+TEST(Creature, should_keep_a_held_lightsaber_out_across_a_model_swap_in_combat) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+    auto duel = makeSaberDuel(game, engine, scene);
+    ASSERT_TRUE(duel.duelist->equip(InventorySlots::rightWeapon, duel.saber));
+    duel.duelist->overrideLightsabers(1, false, false);
+    duel.enterCombat();
+    ASSERT_FALSE(duel.saber->isPowered());
+
+    duel.duelist->changeAppearance(1);
+
+    ASSERT_NE(duel.heldSaber(), nullptr);
+    EXPECT_EQ(duel.heldSaber()->activeAnimationName(), "off");
+}
+
+// The new blade is built out, and the equip powers it up with its clip and hum.
+TEST(Creature, should_power_up_a_lightsaber_equipped_in_combat) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+    auto duel = makeSaberDuel(game, engine, scene);
+    duel.enterCombat();
+
+    ASSERT_TRUE(duel.duelist->equip(InventorySlots::rightWeapon, duel.saber));
+
+    EXPECT_TRUE(duel.saber->isPowered());
+    ASSERT_NE(duel.heldSaber(), nullptr);
+    EXPECT_EQ(duel.heldSaber()->activeAnimationName(), "powerup");
+}
+
 // A prop's own model lacks its stunt clips, and here its default loop too.
 TEST(DialogGUI, should_play_a_stunt_placeable_from_its_stunt_model_and_put_it_back_after) {
     TestEngine &engine = testEngine();
