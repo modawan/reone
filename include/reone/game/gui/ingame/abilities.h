@@ -121,6 +121,8 @@ private:
 
     void onGUILoaded() override;
     void onEntered(const std::string &control) override;
+    /** The skill list's press and double click are silent. */
+    void onClick(const std::string &control) override;
 
     void setView(View view);
     void showSkillsView();
