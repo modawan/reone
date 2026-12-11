@@ -1667,6 +1667,25 @@ void Creature::updateModel() {
     const auto heldLoop = heldScriptLoop();
     const float heldSpeed = _animationSource.speed;
     auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
+    // A world-space clip of an animated cutscene carries over too, from the
+    // time it reached. A stunt model's clip plays on as it was; a clip of the
+    // creature's own chain comes from the new chain, at that chain's scale.
+    Animation *cutsceneClip = nullptr;
+    std::shared_ptr<Animation> replacementClip;
+    AnimationProperties cutsceneProperties;
+    if (holdsCutsceneAnimation()) {
+        if (const auto base = model->baseAnimationChannel()) {
+            const auto &channel = base->get();
+            cutsceneClip = channel.anim;
+            cutsceneProperties = channel.properties;
+            cutsceneProperties.startTime = channel.time;
+            if (model->model().getAnimation(channel.anim->name()).get() == channel.anim) {
+                replacementClip = replacement->getAnimation(channel.anim->name());
+                cutsceneClip = replacementClip.get();
+                cutsceneProperties.scale = 0.0f;
+            }
+        }
+    }
     // Visual effects and special-attack weapon visuals carry over to the new
     // model without starting over, and the latest shell covers its new head
     // and weapons.
@@ -1693,6 +1712,9 @@ void Creature::updateModel() {
     _animDirty = true;
     if (heldLoop) {
         playScriptAnimation(getScriptAnimation(*heldLoop), heldSpeed);
+    }
+    if (cutsceneClip) {
+        model->playAnimation(*cutsceneClip, nullptr, cutsceneProperties);
     }
 }
 

@@ -1781,6 +1781,36 @@ std::shared_ptr<scene::ModelSceneNode> modelNodeOf(const std::shared_ptr<Creatur
     return std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode());
 }
 
+/** Shows a conversation on the game's screen while the guard lives. */
+struct ShownConversation {
+    Game &game;
+
+    ShownConversation(Game &game, Conversation &conversation) :
+        game(game) {
+        TestGameModule::setConversation(game, &conversation);
+        TestGameModule::setCurrentScreen(game, static_cast<int>(Game::Screen::Conversation));
+    }
+
+    ~ShownConversation() {
+        TestGameModule::setCurrentScreen(game, static_cast<int>(Game::Screen::InGame));
+        TestGameModule::setConversation(game, nullptr);
+    }
+};
+
+// Appearance 1 gives a creature model "body_b", the replacement given here.
+void expectBodySwap(TestEngine &engine, const std::shared_ptr<graphics::Model> &replacement) {
+    testSceneGraph(engine);
+    TwoDA::Builder appearances;
+    appearances.columns({"modeltype", "walkdist", "rundist", "footsteptype", "envmap", "race", "racetex"});
+    appearances.row({"S", "1", "1", "-1", "", "body_a", ""});
+    appearances.row({"S", "1", "1", "-1", "", "body_b", ""});
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(appearances.build())));
+    EXPECT_CALL(engine.resourceModule().models(), get("body_b"))
+        .WillRepeatedly(Return(replacement));
+}
+
 // The dialoganimations.2da rows as the animations owner gives them: 227 rows,
 // none a dialog animation.
 std::function<std::optional<std::reference_wrapper<const DialogAnimation>>(int)> makeDialogAnimations() {
@@ -2178,6 +2208,88 @@ TEST(DialogGUI, should_not_resolve_dialoganimations_ordinals_against_a_stunt_mod
     EXPECT_TRUE(node->animationChannels().front().properties.flags & scene::AnimationFlags::layer);
     EXPECT_NE(node->animationChannels().front().anim, stuntClip.get());
     EXPECT_FALSE(owner->isStuntMode());
+}
+
+// An equip, a new head or a new appearance rebuilds the creature's model in
+// the middle of the shot.
+TEST(DialogGUI, should_keep_a_held_stunt_clip_going_across_a_model_swap) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto stuntClip = makeAnimation("cut001w");
+    auto stuntModel = makeModel("player_stunt", {stuntClip});
+    auto player = scene.newCreature(game, engine, 1, "player", makeModel("body_a", {makeAnimation("cpause1")}));
+    game.party().addMember(kNpcPlayer, player);
+    game.party().setPlayer(player);
+    auto replacement = makeModel("body_b", {makeAnimation("cpause1")});
+    expectBodySwap(engine, replacement);
+    EXPECT_CALL(engine.resourceModule().models(), get("player_stunt"))
+        .WillOnce(Return(stuntModel));
+
+    auto dialog = std::make_shared<Dialog>();
+    dialog->animatedCutscene = true;
+    dialog->stunts.push_back({"PLAYER", "player_stunt"});
+    DialogGUI gui(game, engine.services());
+    MixedStuntTestAccess::loadParticipants(gui, dialog);
+    ShownConversation shown(game, gui);
+    ASSERT_TRUE(MixedStuntTestAccess::applyAnimation(gui, "PLAYER", 1200));
+    auto node = modelNodeOf(player);
+    node->update(0.4f);
+
+    player->changeAppearance(1);
+
+    EXPECT_EQ(&node->model(), replacement.get());
+    ASSERT_EQ(node->animationChannels().size(), 1);
+    EXPECT_EQ(node->animationChannels().front().anim, stuntClip.get());
+    EXPECT_FLOAT_EQ(node->animationChannels().front().time, 0.4f);
+    EXPECT_TRUE(player->isStuntMode());
+    EXPECT_NEAR(node->localTransform()[3].x, 0.0f, 1e-5);
+}
+
+TEST(DialogGUI, should_take_a_held_clip_of_the_creatures_own_chain_from_its_new_chain) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto player = scene.newCreature(game, engine, 1, "player", makeModel("body_a", {makeAnimation("cut001w"), makeAnimation("cpause1")}));
+    player->setMaxHitPoints(1);
+    player->setCurrentHitPoints(1);
+    game.party().addMember(kNpcPlayer, player);
+    game.party().setPlayer(player);
+    // The new body's clip is its supermodel's, which the body scales by 2.
+    auto newClip = makeAnimation("cut001w");
+    auto replacement = std::make_shared<graphics::Model>(
+        "body_b",
+        graphics::MdlClassification::other,
+        std::make_shared<graphics::ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr),
+        std::vector<std::shared_ptr<graphics::Animation>> {},
+        "body_b_super",
+        2.0f);
+    replacement->setSuperModel(makeModel("body_b_super", {newClip}));
+    expectBodySwap(engine, replacement);
+
+    auto dialog = std::make_shared<Dialog>();
+    dialog->animatedCutscene = true;
+    DialogGUI gui(game, engine.services());
+    MixedStuntTestAccess::loadParticipants(gui, dialog);
+    ShownConversation shown(game, gui);
+    Dialog::EntryReply entry;
+    entry.animations.push_back({"PLAYER", 1200});
+    MixedStuntTestAccess::updateAnimationsForEntry(gui, entry);
+    auto node = modelNodeOf(player);
+    ASSERT_TRUE(player->isStuntMode());
+    node->update(0.4f);
+
+    player->changeAppearance(1);
+
+    ASSERT_EQ(node->animationChannels().size(), 1);
+    EXPECT_EQ(node->animationChannels().front().anim, newClip.get());
+    EXPECT_FLOAT_EQ(node->animationChannels().front().properties.scale, 2.0f);
+    EXPECT_FLOAT_EQ(node->animationChannels().front().time, 0.4f);
+    EXPECT_TRUE(player->isStuntMode());
 }
 
 TEST(Object, should_convert_credits_to_party_gold_when_looted_by_party_member) {
