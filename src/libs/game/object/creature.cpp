@@ -11570,6 +11570,13 @@ void Creature::finalizeModel(ModelSceneNode &body) {
         }
     }
 
+    // A rebuilt lightsaber shows lit while its item is powered, which keeps the
+    // blade in step with its hum.
+    const auto lit = [this](int slot) {
+        const auto item = getEquippedItem(slot);
+        return item && item->isPowered();
+    };
+
     // Right weapon
 
     std::string rightWeaponModelName(getWeaponModelName(InventorySlots::rightWeapon));
@@ -11579,7 +11586,7 @@ void Creature::finalizeModel(ModelSceneNode &body) {
             std::shared_ptr<ModelSceneNode> weaponSceneNode(sceneGraph.newModel(weaponModel, ModelUsage::Equipment));
             body.attach(g_rightHandNode, *weaponSceneNode);
             if (weaponModel->classification() == MdlClassification::lightsaber) {
-                weaponSceneNode->playAnimation(_combatState.active ? "powered" : "off");
+                weaponSceneNode->playAnimation(lit(InventorySlots::rightWeapon) ? "powered" : "off");
             }
         }
     }
@@ -11593,7 +11600,7 @@ void Creature::finalizeModel(ModelSceneNode &body) {
             std::shared_ptr<ModelSceneNode> weaponSceneNode(sceneGraph.newModel(weaponModel, ModelUsage::Equipment));
             body.attach(g_leftHandNode, *weaponSceneNode);
             if (weaponModel->classification() == MdlClassification::lightsaber) {
-                weaponSceneNode->playAnimation(_combatState.active ? "powered" : "off");
+                weaponSceneNode->playAnimation(lit(InventorySlots::leftWeapon) ? "powered" : "off");
             }
         }
     }
