@@ -116,7 +116,7 @@ Dialog::EntryReply Dialogs::getEntryReply(const resource::generated::DLG_EntryRe
 
     Dialog::EntryReply entry;
     entry.speaker = dlg.Speaker;
-    entry.text = strRef == -1 ? "" : _strings.getText(strRef);
+    entry.text = LocString(dlg.Text.first, dlg.Text.second, _strings).str();
     entry.textStrRef = strRef;
     entry.voResRef = dlg.VO_ResRef;
     entry.script = dlg.Script;
