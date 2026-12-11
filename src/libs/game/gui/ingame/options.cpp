@@ -64,6 +64,16 @@ static constexpr int kSoundDescriptionStrRefTSL = 48688;
 // The talk tables have no such line, so only an English game shows it.
 static const std::string kNextStartNote {"Takes effect the next time the game starts."};
 
+// A check box and its text are KotOR's blue or TSL's plain text colour, and
+// KotOR's yellow or TSL's highlight while lit.
+static glm::vec3 checkBoxColor(bool tsl) {
+    return tsl ? kTSLColorNewText : kK1ColorBlue;
+}
+
+static glm::vec3 checkBoxHilightColor(bool tsl) {
+    return tsl ? kTSLColorNewHighlight : kK1ColorYellow;
+}
+
 void OptionsMenu::showCheckBoxes(IGUI &panel) {
     for (auto &child : panel.rootControl().children()) {
         showCheckBox(child.get());
@@ -72,7 +82,7 @@ void OptionsMenu::showCheckBoxes(IGUI &panel) {
 
 void OptionsMenu::showCheckBox(Control &control) {
     if (auto toggle = dynamic_cast<ToggleButton *>(&control)) {
-        toggle->showAsCheckBox(_baseColor, _hilightColor);
+        toggle->showAsCheckBox(checkBoxColor(_game.isTSL()), checkBoxHilightColor(_game.isTSL()));
     }
 }
 
@@ -279,7 +289,13 @@ void OptionsMenu::loadFeedbackPanel() {
     controls.LBL_TITLE = std::static_pointer_cast<Label>(find("LBL_TITLE"));
     controls.LB_DESC = std::static_pointer_cast<ListBox>(find("LB_DESC"));
     controls.LB_OPTIONS = std::static_pointer_cast<ListBox>(find("LB_OPTIONS"));
-    showCheckBox(controls.LB_OPTIONS->protoItem());
+    // The rows' boxes keep the layout's colours; their text takes the check
+    // boxes' colours.
+    if (auto proto = dynamic_cast<ToggleButton *>(&controls.LB_OPTIONS->protoItem())) {
+        proto->showAsCheckBox(proto->border().color, proto->hilight().color);
+        proto->setTextColor(checkBoxColor(_game.isTSL()));
+        proto->setSelectedTextColor(checkBoxHilightColor(_game.isTSL()));
+    }
 
     const bool tsl = _game.isTSL();
     if (tsl) {
@@ -1304,7 +1320,7 @@ void OptionsMenu::showAdvancedSound() {
     effects.setOn(_environmentalEffects && available);
     effects.setDisabled(!available);
     const glm::vec3 disabledColor = _game.isTSL() ? kTSLColorDisabledText : kK1ColorDisabledText;
-    effects.showAsCheckBox(available ? _baseColor : disabledColor, _hilightColor);
+    effects.showAsCheckBox(available ? checkBoxColor(_game.isTSL()) : disabledColor, checkBoxHilightColor(_game.isTSL()));
 }
 
 // Mouse
