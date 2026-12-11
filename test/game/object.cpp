@@ -190,7 +190,7 @@ public:
     }
 
     static std::shared_ptr<Creature> participantCreature(DialogGUI &gui, const std::string &tag) {
-        return gui._participantByTag.at(tag).creature.resolve();
+        return std::dynamic_pointer_cast<Creature>(gui._participantByTag.at(tag).object.resolve());
     }
 
     static std::shared_ptr<graphics::Model> participantModel(DialogGUI &gui, const std::string &tag) {
@@ -396,6 +396,15 @@ public:
         _hitPoints = hitPoints;
         _maxHitPoints = hitPoints;
         _currentHitPoints = hitPoints;
+    }
+};
+
+class TestPlaceable : public Placeable {
+public:
+    using Placeable::Placeable;
+
+    void setSceneNode(std::shared_ptr<scene::SceneNode> node) {
+        _sceneNode = std::move(node);
     }
 };
 
@@ -2291,6 +2300,49 @@ TEST(DialogGUI, should_take_a_held_clip_of_the_creatures_own_chain_from_its_new_
     EXPECT_FLOAT_EQ(node->animationChannels().front().properties.scale, 2.0f);
     EXPECT_FLOAT_EQ(node->animationChannels().front().time, 0.4f);
     EXPECT_TRUE(player->isStuntMode());
+}
+
+// A prop's own model lacks its stunt clips, and here its default loop too.
+TEST(DialogGUI, should_play_a_stunt_placeable_from_its_stunt_model_and_put_it_back_after) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto stuntClip = makeAnimation("cut001w");
+    auto stuntModel = makeModel("prop_stunt", {stuntClip});
+    auto prop = game.newObject<TestPlaceable>("prop", game, engine.services());
+    auto node = scene.graph.newModel(makeModel("plc_prop", {}), scene::ModelUsage::Placeable);
+    prop->setSceneNode(node);
+    prop->setPosition(glm::vec3(1.0f, 2.0f, 3.0f));
+    EXPECT_CALL(engine.resourceModule().models(), get("prop_stunt"))
+        .WillOnce(Return(stuntModel));
+
+    auto dialog = std::make_shared<Dialog>();
+    dialog->animatedCutscene = true;
+    dialog->stunts.push_back({"OWNER", "prop_stunt"});
+    DialogGUI gui(game, engine.services());
+    MixedStuntTestAccess::setOwner(gui, prop);
+    MixedStuntTestAccess::loadParticipants(gui, dialog);
+    ASSERT_EQ(MixedStuntTestAccess::participantCount(gui), 1);
+    ShownConversation shown(game, gui);
+    Dialog::EntryReply entry;
+    entry.animations.push_back({"OWNER", 1200});
+    MixedStuntTestAccess::updateAnimationsForEntry(gui, entry);
+
+    ASSERT_EQ(node->animationChannels().size(), 1);
+    EXPECT_EQ(node->animationChannels().front().anim, stuntClip.get());
+    EXPECT_TRUE(prop->isStuntMode());
+    EXPECT_NEAR(node->localTransform()[3].x, 0.0f, 1e-5);
+    node->update(0.4f);
+
+    MixedStuntTestAccess::finish(gui);
+
+    EXPECT_TRUE(node->animationChannels().empty());
+    EXPECT_FALSE(prop->isStuntMode());
+    EXPECT_NEAR(node->localTransform()[3].x, 1.0f, 1e-5);
+    EXPECT_NEAR(node->localTransform()[3].y, 2.0f, 1e-5);
+    EXPECT_NEAR(node->localTransform()[3].z, 3.0f, 1e-5);
 }
 
 TEST(Object, should_convert_credits_to_party_gold_when_looted_by_party_member) {

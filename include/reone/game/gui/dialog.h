@@ -62,9 +62,10 @@ public:
     void resetTopPanel();
 
 private:
+    /** A stunt participant: a creature, or a placeable such as a prop. */
     struct Participant {
         std::shared_ptr<graphics::Model> model;
-        RuntimeObjectRef<Creature> creature;
+        RuntimeObjectRef<Object> object;
     };
 
     /**
@@ -287,8 +288,12 @@ private:
      * objects the list animates, names them: injured, each its injured pose.
      */
     void poseSpeakerPair(const std::vector<std::shared_ptr<Object>> &listed);
-    /** Plays dialog animation \p ordinal, a cut clip when \p cut, on a placeable participant. */
-    void applyPlaceableAnimation(Placeable &placeable, int ordinal, const std::optional<CutAnimation> &cut);
+    /**
+     * Plays dialog animation \p ordinal, a cut clip when \p cut, on placeable
+     * participant \p participant. A stunt participant's cut clip comes from
+     * its stunt model.
+     */
+    void applyPlaceableAnimation(const std::string &participant, Placeable &placeable, int ordinal, const std::optional<CutAnimation> &cut);
     /**
      * Plays a cut clip on a participant.
      *

@@ -1016,7 +1016,33 @@ void Placeable::playDialogAnimation(int id, bool looping) {
     _openStateLoop = getPlaceableClip(_services.game.animations, kDefaultAnimationId);
 }
 
+void Placeable::playStuntAnimation(std::shared_ptr<graphics::Animation> animation, float scale, int id, bool looping) {
+    // A world-space animation of an animated cutscene holds the placeable.
+    if (holdsCutsceneAnimation()) {
+        return;
+    }
+    auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
+    if (_isCorpse || !model) {
+        return;
+    }
+    setPlacedAtOrigin(isWorldSpaceCutClip(id));
+    AnimationProperties properties;
+    properties.flags = AnimationFlags::external | (looping ? AnimationFlags::loop : 0);
+    properties.scale = scale;
+    model->playAnimation(*animation, nullptr, properties);
+    _stuntAnimation = std::move(animation);
+    _shownAnimation = -1;
+    _openStateLoop = looping ? std::string() : getPlaceableClip(_services.game.animations, kDefaultAnimationId);
+}
+
 void Placeable::showStateAnimation() {
+    if (_stuntAnimation) {
+        if (auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode)) {
+            model->removeAnimation(_stuntAnimation->name());
+        }
+        _stuntAnimation.reset();
+        setPlacedAtOrigin(false);
+    }
     showAnimationLoop(_animation);
 }
 
