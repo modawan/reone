@@ -1754,15 +1754,19 @@ void Area::doDestroyObject(uint32_t objectId, bool destroyRuntimeObject) {
         if (resident) {
             releaseDestroyedBody(object);
         }
-        // A destroyed bag no longer takes its corpse's picks.
+        // A destroyed bag no longer takes its body's picks, kept or fading.
         if (auto placeable = dyn_cast<Placeable>(object); placeable && placeable->isBodyBag()) {
-            for (auto &body : _corpses) {
-                if (body.bodyBagId != objectId) {
-                    continue;
+            const auto unlink = [objectId](auto &bodies) {
+                for (auto &body : bodies) {
+                    if (body.bodyBagId != objectId) {
+                        continue;
+                    }
+                    body.bodyBagId = script::kObjectInvalid;
+                    body.model->setPickable(false);
                 }
-                body.bodyBagId = script::kObjectInvalid;
-                body.model->setPickable(false);
-            }
+            };
+            unlink(_corpses);
+            unlink(_fadingBodies);
         }
         _game.destroyRuntimeObjectGraph(object);
     }
@@ -1809,13 +1813,17 @@ void Area::releaseDestroyedBody(const std::shared_ptr<Object> &object) {
             if (auto bag = _game.getObjectById<Placeable>(oldest.bodyBagId)) {
                 bag->setBodyBagVisible(true);
             }
-            oldest.model->setPickable(false);
+            // As it fades it still passes picks to its bag.
+            oldest.model->setPickable(oldest.bodyBagId != script::kObjectInvalid);
             oldest.delay = kEvictedCorpseDelay;
             oldest.hold = kEvictedCorpseHold;
             _fadingBodies.push_back(std::move(oldest));
         }
         return;
     }
+    // A fading body that left a body bag passes picks to it, as a kept
+    // corpse does; one with none stops the pointer.
+    body.model->setPickable(bodyBagId != script::kObjectInvalid);
     body.delay = static_cast<float>(object->fadeOutTime()) / 1000.0f;
     _fadingBodies.push_back(std::move(body));
 }
@@ -4762,15 +4770,23 @@ std::optional<std::reference_wrapper<Object>> Area::getObjectAt(int x, int y) co
         }
         return std::nullopt;
     }
-    // A kept corpse is picked as its body bag.
-    for (const auto &body : _corpses) {
-        if (body.model.get() == model) {
-            auto bodyBag = _game.getObjectById(body.bodyBagId);
-            if (!bodyBag) {
-                return std::nullopt;
-            }
-            return std::ref(*bodyBag);
+    // A body that left a body bag, kept or fading, is picked as its bag.
+    const auto bodyBagOf = [model](const auto &bodies) -> std::optional<uint32_t> {
+        auto body = std::find_if(bodies.begin(), bodies.end(), [model](const ReleasedBody &released) {
+            return released.model.get() == model;
+        });
+        return body != bodies.end() ? std::optional<uint32_t>(body->bodyBagId) : std::nullopt;
+    };
+    auto bodyBagId = bodyBagOf(_corpses);
+    if (!bodyBagId) {
+        bodyBagId = bodyBagOf(_fadingBodies);
+    }
+    if (bodyBagId) {
+        auto bodyBag = _game.getObjectById(*bodyBagId);
+        if (!bodyBag) {
+            return std::nullopt;
         }
+        return std::ref(*bodyBag);
     }
     auto object = dynamic_cast<Object *>(model->user());
     if (!object) {

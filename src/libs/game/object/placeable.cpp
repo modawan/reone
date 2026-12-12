@@ -292,6 +292,9 @@ void Placeable::loadAppearance() {
     sceneNode->setUser(*this);
     // A camera passes through a placeable whose appearance is not hit checked.
     sceneNode->setCameraPassesThrough(placeables->getInt(_appearance, "hitcheck", 0) == 0);
+    // The pointer passes through one that cannot be used, when its appearance
+    // ignores static hit checks.
+    sceneNode->setPointerPassesThrough(placeables->getInt(_appearance, "ignorestatichitcheck", 0) != 0);
     sceneNode->setDrawDistance(_game.options().graphics.drawDistance);
     if (_useTweakColor != 0) {
         sceneNode->setIllumination(resource::Gff::colorFromUint32(_tweakColor));
