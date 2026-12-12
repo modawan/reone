@@ -1572,6 +1572,18 @@ void ModuleSnapshotBuilder::writeCreatureItems(
     }
     put(record, Gff::Field::newList("Equip_ItemList", std::move(equipList)));
     put(record, Gff::Field::newList("ItemList", std::move(inventory)));
+    // A record carrying combat information names the weapons its creature
+    // wields by their identities as this record writes them.
+    if (auto combat = record.findStruct("CombatInfo")) {
+        auto wielded = [&](int slot) {
+            const auto item = creature._equipment.find(slot);
+            return item != creature._equipment.end() && item->second
+                       ? ids.objectId(*item->second)
+                       : kSavedRuntimeInvalidObjectId;
+        };
+        put(*combat, Gff::Field::newDword("RightEquip", wielded(InventorySlots::rightWeapon)));
+        put(*combat, Gff::Field::newDword("LeftEquip", wielded(InventorySlots::leftWeapon)));
+    }
 }
 
 void ModuleSnapshotBuilder::writeCreaturePerception(

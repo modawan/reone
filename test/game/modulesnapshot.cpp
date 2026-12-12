@@ -2768,4 +2768,30 @@ TEST_F(SnapshotFixture, creature_record_out_of_combat_carries_an_empty_round) {
     EXPECT_FALSE(recordById(*saved.snapshot->git, "Door List", door->id())->has("CombatRoundData"));
 }
 
+// The weapons a kept record names are those of the save it came from.
+TEST_F(SnapshotFixture, kept_combat_information_names_the_weapons_now_wielded) {
+    auto combat = Gff::Builder().type(0xcafe)
+        .field(Gff::Field::newDword("RightEquip", 77))
+        .field(Gff::Field::newDword("LeftEquip", 78))
+        .field(Gff::Field::newByte("NumAttacks", 2))
+        .build();
+    auto earlier = Gff::Builder().type(0xbead).field(Gff::Field::newStruct("CombatInfo", combat)).build();
+    player->captureSaveRecord(
+        *earlier,
+        SerializedIdentityContext::moduleGraph("tat_m17ab"),
+        {SaveRecordOriginKind::ModulePlayer, "tat_m17ab"});
+    auto weapon = game.newOwnedItem();
+    TestGameModule::setSnapshotEquipment(*player, InventorySlots::rightWeapon, weapon);
+
+    auto saved = ModuleSnapshotBuilder(game, "tat_m17ab").build();
+
+    ASSERT_TRUE(saved) << saved.message;
+    auto record = saved.snapshot->ifo->getList("Mod_PlayerList").front();
+    auto written = record->findStruct("CombatInfo");
+    ASSERT_TRUE(written);
+    EXPECT_EQ(record->getList("Equip_ItemList").front()->getUint("ObjectId"), written->getUint("RightEquip"));
+    EXPECT_EQ(kSavedRuntimeInvalidObjectId, written->getUint("LeftEquip"));
+    EXPECT_EQ(2u, written->getUint("NumAttacks"));
+}
+
 } // namespace
