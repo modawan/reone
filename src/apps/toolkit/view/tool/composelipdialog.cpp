@@ -19,10 +19,11 @@
 
 #include <wx/dcbuffer.h>
 
-#include "reone/audio/format/mp3reader.h"
+#include "reone/audio/format/mp3decoder.h"
 #include "reone/audio/format/wavreader.h"
 #include "reone/graphics/format/lipwriter.h"
 #include "reone/graphics/lipanimation.h"
+#include "reone/system/binaryreader.h"
 #include "reone/system/logutil.h"
 #include "reone/system/stream/fileinput.h"
 #include "reone/system/stream/fileoutput.h"
@@ -238,15 +239,15 @@ void ComposeLipDialog::OnSoundLoadCommand(wxCommandEvent &evt) {
     auto lowerExt = boost::to_lower_copy(path.extension().string());
     if (lowerExt == ".wav") {
         auto wav = FileInputStream(path);
-        auto mp3ReaderFactory = Mp3ReaderFactory();
-        auto reader = WavReader(wav, mp3ReaderFactory);
-        reader.load();
-        m_sound = reader.stream();
+        auto mp3DecoderFactory = Mp3DecoderFactory();
+        auto reader = WavReader(wav, mp3DecoderFactory);
+        auto decoder = reader.load();
+        m_sound = decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
     } else if (lowerExt == ".mp3") {
         auto mp3 = FileInputStream(path);
-        auto reader = Mp3Reader();
-        reader.load(mp3);
-        m_sound = reader.stream();
+        auto reader = BinaryReader(mp3);
+        auto decoder = Mp3Decoder(reader.readBytes(static_cast<int>(reader.length())));
+        m_sound = AudioClip::decodeWhole(decoder);
     } else {
         m_sound.reset();
         return;

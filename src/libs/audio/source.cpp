@@ -28,18 +28,15 @@ namespace audio {
 
 static constexpr int kMaxBufferCount = 8;
 
-static int getALFormat(AudioFormat format) {
-    switch (format) {
-    case AudioFormat::Mono8:
-        return AL_FORMAT_MONO8;
-    case AudioFormat::Mono16:
-        return AL_FORMAT_MONO16;
-    case AudioFormat::Stereo8:
-        return AL_FORMAT_STEREO8;
-    case AudioFormat::Stereo16:
-        return AL_FORMAT_STEREO16;
+static int getALFormat(const SampleFormat &format) {
+    bool int16 = format.type == SampleType::Int16;
+    switch (format.channels) {
+    case 1:
+        return int16 ? AL_FORMAT_MONO16 : AL_FORMAT_MONO8;
+    case 2:
+        return int16 ? AL_FORMAT_STEREO16 : AL_FORMAT_STEREO8;
     default:
-        throw std::invalid_argument("Invalid audio format: " + std::to_string(static_cast<int>(format)));
+        throw std::invalid_argument("Unsupported number of channels: " + std::to_string(format.channels));
     }
 }
 
@@ -49,7 +46,7 @@ static void fillBuffer(const AudioClip::Frame &frame, uint32_t buffer) {
         getALFormat(frame.format),
         &frame.samples[0],
         static_cast<int>(frame.samples.size()),
-        frame.sampleRate);
+        frame.format.sampleRate);
 }
 
 // A clip whose frames share one format and rate goes into one buffer whole, so
@@ -65,7 +62,7 @@ static bool fillWholeClip(const AudioClip &clip, uint32_t buffer) {
     size_t size = 0;
     for (int i = 0; i < frameCount; ++i) {
         const auto &frame = clip.getFrame(i);
-        if (frame.format != first.format || frame.sampleRate != first.sampleRate) {
+        if (frame.format != first.format) {
             return false;
         }
         size += frame.samples.size();
@@ -84,7 +81,7 @@ static bool fillWholeClip(const AudioClip &clip, uint32_t buffer) {
         getALFormat(first.format),
         samples.data(),
         static_cast<int>(samples.size()),
-        first.sampleRate);
+        first.format.sampleRate);
     return true;
 }
 

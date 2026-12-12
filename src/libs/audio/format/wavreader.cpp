@@ -18,16 +18,34 @@
 #include "reone/audio/format/wavreader.h"
 
 #include "reone/audio/clip.h"
-#include "reone/audio/format/mp3reader.h"
+#include "reone/audio/format/mp3decoder.h"
 #include "reone/system/exception/endofstream.h"
 #include "reone/system/exception/validation.h"
-#include "reone/system/stream/memoryinput.h"
 
 namespace reone {
 
 namespace audio {
 
-void WavReader::load() {
+namespace {
+
+/** Gives one run already decoded, then ends. */
+class OneRunDecoder : public IAudioDecoder, boost::noncopyable {
+public:
+    explicit OneRunDecoder(AudioClip::Frame run) :
+        _run(std::move(run)) {
+    }
+
+    std::optional<AudioClip::Frame> decode() override {
+        return std::exchange(_run, std::nullopt);
+    }
+
+private:
+    std::optional<AudioClip::Frame> _run;
+};
+
+} // namespace
+
+std::unique_ptr<IAudioDecoder> WavReader::load() {
     _wavLength = _wav.length();
 
     std::string sign(_wav.readString(4));
@@ -53,6 +71,7 @@ void WavReader::load() {
             _wav.skipBytes(chunk.size);
         }
     }
+    return std::move(_decoder);
 }
 
 bool WavReader::readChunkHeader(ChunkHeader &chunk) {
@@ -98,10 +117,7 @@ void WavReader::loadData(ChunkHeader chunk) {
     if (chunk.size == 0) {
         size_t pos = _wav.position();
         ByteBuffer data(_wav.readBytes(static_cast<int>(_wavLength - pos)));
-        auto mp3 = MemoryInputStream(data);
-        auto mp3Reader = _mp3ReaderFactory.create();
-        mp3Reader->load(mp3);
-        _stream = mp3Reader->stream();
+        _decoder = _mp3DecoderFactory.create(std::move(data));
         return;
     }
 
@@ -119,13 +135,10 @@ void WavReader::loadPCM(uint32_t chunkSize) {
     ByteBuffer data(_wav.readBytes(chunkSize));
 
     AudioClip::Frame frame;
-    frame.format = getAudioFormat();
-    frame.sampleRate = _sampleRate;
-    frame.samples.resize(chunkSize);
+    frame.format = getSampleFormat();
     frame.samples = std::move(data);
 
-    _stream = std::make_shared<AudioClip>();
-    _stream->add(std::move(frame));
+    _decoder = std::make_unique<OneRunDecoder>(std::move(frame));
 }
 
 static constexpr int kIMAIndexTable[] = {-1, -1, -1, -1, 2, 4, 6, 8};
@@ -153,8 +166,7 @@ void WavReader::loadIMAADPCM(uint32_t chunkSize) {
     ByteBuffer chunk(_wav.readBytes(chunkSize));
 
     AudioClip::Frame frame;
-    frame.format = getAudioFormat();
-    frame.sampleRate = _sampleRate;
+    frame.format = getSampleFormat();
     frame.samples.reserve(2 * (chunkSize - 4 * _channelCount * chunkSize / _blockAlign) + 2 * _channelCount * (chunkSize / _blockAlign + 1));
 
     for (uint32_t blockStart = 0; blockStart < chunkSize; blockStart += _blockAlign) {
@@ -202,18 +214,17 @@ void WavReader::loadIMAADPCM(uint32_t chunkSize) {
         }
     }
 
-    _stream = std::make_shared<AudioClip>();
-    _stream->add(std::move(frame));
+    _decoder = std::make_unique<OneRunDecoder>(std::move(frame));
 }
 
-AudioFormat WavReader::getAudioFormat() const {
+SampleFormat WavReader::getSampleFormat() const {
     switch (_audioFormat) {
     case WavAudioFormat::PCM:
         switch (_bitsPerSample) {
         case 16:
-            return _channelCount == 2 ? AudioFormat::Stereo16 : AudioFormat::Mono16;
+            return SampleFormat {_channelCount, static_cast<int>(_sampleRate), SampleType::Int16};
         case 8:
-            return _channelCount == 2 ? AudioFormat::Stereo8 : AudioFormat::Mono8;
+            return SampleFormat {_channelCount, static_cast<int>(_sampleRate), SampleType::Uint8};
         default:
             throw ValidationException("WAV: PCM: invalid bits per sample: " + std::to_string(_bitsPerSample));
         }
@@ -221,7 +232,7 @@ AudioFormat WavReader::getAudioFormat() const {
         if (_bitsPerSample != 4) {
             throw ValidationException("WAV: IMA ADPCM: invalid bits per sample: " + std::to_string(_bitsPerSample));
         }
-        return _channelCount == 2 ? AudioFormat::Stereo16 : AudioFormat::Mono16;
+        return SampleFormat {_channelCount, static_cast<int>(_sampleRate), SampleType::Int16};
     default:
         throw ValidationException("WAV: invalid audio format: " + std::to_string(static_cast<int>(_audioFormat)));
     }
