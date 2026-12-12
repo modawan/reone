@@ -18,6 +18,7 @@
 #pragma once
 
 #include <array>
+#include <deque>
 #include <functional>
 #include <map>
 
@@ -260,6 +261,8 @@ private:
     bool _entrySkipped {false};
     EntryFade _entryFade;
     std::vector<const resource::Dialog::EntryReply *> _replies;
+    /** The parts of a line cut at "##" that the next entries show in place of their own text, one each. */
+    std::deque<std::string> _subtitleParts;
     bool _autoPickFirstReply {false};
     /** Whether the conversation has listed the replies of the entry it ends on. */
     bool _endReached {false};

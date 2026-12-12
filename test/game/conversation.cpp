@@ -90,9 +90,16 @@ public:
         return _finishCount;
     }
 
+    const std::vector<std::string> &entryMessages() const {
+        return _entryMessages;
+    }
+
 protected:
     void setReplyLines(std::vector<std::string> lines) override {}
-    void setMessage(std::string message) override {}
+
+    void setMessage(std::string message) override {
+        _message = std::move(message);
+    }
 
     void setBarkText(std::string text, float duration, uint32_t speaker, bool ignoresDistance) override {
         _barkText = std::move(text);
@@ -101,6 +108,7 @@ protected:
 
     void onLoadEntry() override {
         ++_entryLoadCount;
+        _entryMessages.push_back(_message);
         if (_pauseOnFirstEntryLoad && _entryLoadCount == 1) {
             pause();
         }
@@ -121,6 +129,8 @@ private:
     std::string _barkText;
     int _barkCount {0};
     int _finishCount {0};
+    std::string _message;
+    std::vector<std::string> _entryMessages;
 };
 
 std::shared_ptr<Dialog> makeDialog(int firstEntryDelay = 1, bool voiced = false) {
@@ -183,6 +193,32 @@ std::shared_ptr<Dialog> makeOneLinerDialog(std::string entryScript, std::string 
     return dialog;
 }
 
+// A run of entries, each leading to the next through a reply taken without a
+// choice, and the last ending the conversation.
+std::shared_ptr<Dialog> makeLineDialog(const std::vector<std::string> &texts) {
+    auto dialog = std::make_shared<Dialog>();
+    dialog->resRef = "line_test";
+    Dialog::EntryReplyLink startLink;
+    startLink.index = 0;
+    dialog->startEntries.push_back(startLink);
+    dialog->entries.resize(texts.size());
+    dialog->replies.resize(texts.size() - 1);
+    for (size_t i = 0; i < texts.size(); ++i) {
+        auto &entry = dialog->entries[i];
+        entry.text = texts[i];
+        entry.delay = 1;
+        if (i + 1 < texts.size()) {
+            Dialog::EntryReplyLink toReply;
+            toReply.index = static_cast<int>(i);
+            entry.replies.push_back(toReply);
+            Dialog::EntryReplyLink toEntry;
+            toEntry.index = static_cast<int>(i + 1);
+            dialog->replies[i].entries.push_back(toEntry);
+        }
+    }
+    return dialog;
+}
+
 std::shared_ptr<AudioClip> makeOneSecondClip() {
     auto clip = std::make_shared<AudioClip>();
     AudioClip::Frame frame;
@@ -220,6 +256,17 @@ protected:
             .WillOnce(Return(source));
 
         _conversation->start(makeDialog(-1, true), nullptr);
+    }
+
+    // Plays a run of entries through and returns what every entry shown so
+    // far has shown.
+    const std::vector<std::string> &playLines(const std::vector<std::string> &texts,
+                                              const std::shared_ptr<Object> &owner = nullptr) {
+        _conversation->start(makeLineDialog(texts), owner);
+        for (size_t i = 0; i < texts.size(); ++i) {
+            _conversation->update(1.0f);
+        }
+        return _conversation->entryMessages();
     }
 
     void attachConversation(Game::Screen screen) {
@@ -846,6 +893,64 @@ TEST_F(ConversationTest, an_entry_whose_speaker_is_present_plays) {
     _conversation->start(makeInterjectionDialog(), translator);
 
     EXPECT_EQ("interjection", _conversation->currentText());
+}
+
+// An entry with text of its own and one without both take the next part.
+// Past the last part an entry shows its own text, here none.
+TEST_F(ConversationTest, each_entry_shows_the_next_part_of_a_line_cut_at_hashes) {
+    const auto &shown = playLines({"A ## B ## C", "", "own text", ""});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {"A", "B", "C", ""}));
+}
+
+TEST_F(ConversationTest, an_entry_past_the_last_part_cuts_its_own_line) {
+    const auto &shown = playLines({"A ## B", "", "C ## D", ""});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {"A", "B", "C", "D"}));
+}
+
+// Further spaces stay, and hashes at the end of a line leave no part after
+// them.
+TEST_F(ConversationTest, hashes_take_one_character_from_either_side_with_them) {
+    const auto &shown = playLines({"X ##   ## Y ##", "", "", "own text"});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {"X", " ", "Y", "own text"}));
+}
+
+TEST_F(ConversationTest, a_line_is_left_whole_when_a_part_would_start_with_hashes) {
+    const auto &shown = playLines({"A ## ## B", "", "## C", ""});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {"A ## ## B", "", "## C", ""}));
+}
+
+TEST_F(ConversationTest, a_line_of_more_than_eight_parts_is_left_whole) {
+    const std::string nine = "1 ## 2 ## 3 ## 4 ## 5 ## 6 ## 7 ## 8 ## 9";
+    const std::string eight = "1 ## 2 ## 3 ## 4 ## 5 ## 6 ## 7 ## 8";
+
+    const auto &shown = playLines({nine, eight, "", "", "", "", "", "", ""});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {nine, "1", "2", "3", "4", "5", "6", "7", "8"}));
+}
+
+TEST_F(ConversationTest, parts_left_waiting_end_with_the_conversation) {
+    playLines({"A ## B ## C", ""});
+
+    const auto &shown = playLines({"next", ""});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {"A", "B", "next", ""}));
+}
+
+TEST_F(ConversationTest, the_dialogue_list_keeps_the_part_each_entry_showed) {
+    EXPECT_CALL(_engine.resourceModule().scripts(), get(_)).WillRepeatedly(Return(nullptr));
+    auto speaker = _game->newCreature();
+
+    playLines({"A ## B", ""}, speaker);
+
+    std::vector<std::string> logged;
+    for (const auto &line : _game->messageLog().dialogEntries()) {
+        logged.push_back(line.text);
+    }
+    EXPECT_EQ(logged, (std::vector<std::string> {"A", "B"}));
 }
 
 } // namespace
