@@ -31,6 +31,7 @@
 #include "reone/game/d20/classes.h"
 #include "reone/game/game.h"
 #include "reone/game/modulesnapshot.h"
+#include "reone/game/savewidesnapshot.h"
 #include "reone/game/object/area.h"
 #include "reone/game/object/camera/static.h"
 #include "reone/game/object/creature.h"
@@ -100,6 +101,7 @@ void reone::game::TestGameModule::configureModuleSnapshot(
 
 void reone::game::TestGameModule::addSnapshotObject(
     Area &area, std::shared_ptr<Object> object) {
+    area.addToSpatialIndex(*object);
     area._objects.push_back(std::move(object));
 }
 
@@ -282,6 +284,12 @@ struct SnapshotFixture : Test {
         TestGameModule::configureModuleSnapshot(
             game, area, player, "tat_m17ab", "tat_m17ab");
         TestGameModule::addSnapshotObject(*area, player);
+        // The player stands in the area, so its updates reach the scene.
+        auto sceneGraph = std::make_shared<NiceMock<scene::MockSceneGraph>>();
+        ON_CALL(engine.sceneModule().graphs(), get(_))
+            .WillByDefault([sceneGraph](const std::string &) -> scene::ISceneGraph & {
+                return *sceneGraph;
+            });
         captureResourceShadows();
     }
 
@@ -2715,6 +2723,37 @@ TEST_F(SnapshotFixture, creature_records_carry_the_creation_script_flag) {
     ASSERT_TRUE(unspawnedRecord);
     EXPECT_EQ(1, spawnedRecord->getInt("CreatnScrptFird"));
     EXPECT_EQ(0, unspawnedRecord->getInt("CreatnScrptFird"));
+}
+
+// A creature made in play has no saved record to give its area back, and a
+// record kept from an earlier save names the area by an identity that save
+// gave it.
+TEST_F(SnapshotFixture, creature_records_name_the_area_the_creature_stands_in) {
+    auto made = game.newCreature();
+    made->setPC(false);
+    TestGameModule::addSnapshotObject(*area, made);
+    auto held = game.newCreature();
+    held->setPC(false);
+    TestGameModule::addSnapshotLimboCreature(*game.module(), held);
+    auto earlier = Gff::Builder().type(0xbead).field(Gff::Field::newDword("AreaId", 77)).build();
+    player->captureSaveRecord(
+        *earlier,
+        SerializedIdentityContext::moduleGraph("tat_m17ab"),
+        {SaveRecordOriginKind::ModulePlayer, "tat_m17ab"});
+
+    auto saved = ModuleSnapshotBuilder(game, "tat_m17ab").build();
+    auto detached = readGff(SaveWideSnapshotBuilder::availableNpcRecord(game, *made));
+
+    ASSERT_TRUE(saved) << saved.message;
+    const uint32_t areaId = saved.snapshot->ifo->getList("Mod_Area_list").front()->getUint("ObjectId");
+    auto madeRecord = recordById(*saved.snapshot->git, "Creature List", made->id());
+    ASSERT_TRUE(madeRecord);
+    EXPECT_EQ(Gff::FieldType::Dword, madeRecord->fieldType("AreaId"));
+    EXPECT_EQ(areaId, madeRecord->getUint("AreaId"));
+    EXPECT_EQ(areaId, saved.snapshot->ifo->getList("Mod_PlayerList").front()->getUint("AreaId"));
+    EXPECT_EQ(kSavedRuntimeInvalidObjectId,
+              saved.snapshot->ifo->getList("Creature List").front()->getUint("AreaId"));
+    EXPECT_EQ(areaId, detached->getUint("AreaId", kSavedRuntimeInvalidObjectId));
 }
 
 } // namespace

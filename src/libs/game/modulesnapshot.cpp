@@ -584,14 +584,37 @@ void ModuleSnapshotBuilder::putPartyIdentity(
     put(record, Gff::Field::newInt("PartyIdSlot", identity ? identity->slot : -1));
 }
 
-ModuleObjectIdContext ModuleSnapshotBuilder::buildObjectIdContext(
-    const Module &module, const Area &area) const {
+// The module and its area take their identities before anything they hold,
+// so the area's does not depend on what else the graph names.
+ModuleObjectIdContext ModuleSnapshotBuilder::structuralObjectIdContext(
+    const Module &module, const Area &area, const std::string &saveGroup) const {
     ModuleObjectIdContext ids(
-        SerializedIdentityContext::moduleGraph(_saveGroup));
+        SerializedIdentityContext::moduleGraph(saveGroup));
     // A load creates the structural Module before the owned IFO/GIT graph.
     // Slot 0 is consequently a contextual reference target, not an
     // ObjectId persisted by an owned Module record.
     ids.assignContextObject(module, kSavedRuntimeModuleObjectId);
+    ids.retainObject(area);
+    ids.allocateObject(area);
+    return ids;
+}
+
+uint32_t ModuleSnapshotBuilder::creatureAreaId(
+    const Creature &creature, const ModuleObjectIdContext &ids) const {
+    // A roster record can be written while no module is loaded.
+    const auto &module = _game._module;
+    const auto area = module ? module->area() : nullptr;
+    if (!area || !area->isObjectResident(creature)) {
+        return kSavedRuntimeInvalidObjectId;
+    }
+    return ids.contains(*area)
+               ? ids.objectId(*area)
+               : structuralObjectIdContext(*module, *area, module->name()).objectId(*area);
+}
+
+ModuleObjectIdContext ModuleSnapshotBuilder::buildObjectIdContext(
+    const Module &module, const Area &area) const {
+    ModuleObjectIdContext ids = structuralObjectIdContext(module, area, _saveGroup);
     std::vector<std::pair<const Object *, bool>> objects;
     std::set<const Object *> seen;
     auto addObject = [&](const Object &object, bool partyIdentity = false) {
@@ -871,8 +894,8 @@ void ModuleSnapshotBuilder::writeObjectState(
         put(record, Gff::Field::newStruct("SpellContext", std::move(spell)));
     }
 
-    static const std::array<std::string, 8> references {
-        "AreaId", "CreatorId", "LastAttacker",
+    static const std::array<std::string, 7> references {
+        "CreatorId", "LastAttacker",
         "LastHostileActor", "LastPerceived", "MasterID", "OwnerId", "TargetId"};
     for (const auto &field : references) {
         if (object._savedReferenceIds.count(field) != 0 ||
@@ -1252,6 +1275,10 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeCreature(
     } else {
         removeSaveField(*result, "ObjectId");
     }
+    // Every creature record names the area the creature stands in, by the
+    // identity the module's saved graph gives that area. A creature that
+    // stands in no area, as one held in limbo, names the invalid object.
+    put(*result, Gff::Field::newDword("AreaId", creatureAreaId(creature, ids)));
     writeCreatureState(*result, creature);
     writeCreatureAttributes(*result, creature);
     writeCreatureScripts(*result, creature);
