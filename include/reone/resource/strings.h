@@ -93,7 +93,7 @@ public:
         _id(-1) {}
 
     LocString(int32_t id, std::string ref, IStrings &strings) :
-        _id(id), _ref(ref), _loc((_id >= 0) ? strings.getText(id) : ref) {}
+        _id(id), _ref(ref), _loc(!ref.empty() ? ref : (_id >= 0 ? strings.getText(id) : "")) {}
 
     operator std::string_view() const {
         return str();

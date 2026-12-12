@@ -144,9 +144,25 @@ bool Gff::readResRef(std::string &val, std::string_view label) const {
     return false;
 }
 
+// The text written for the game's language, in its male form, comes before
+// the talk table. Text written for another language is used only when there
+// is no talk-table entry to fall back on.
+static std::string writtenText(const Gff::Field &field, Language language) {
+    const auto id = static_cast<uint32_t>(language) * 2;
+    for (const auto &substring : field.locSubstrings) {
+        if (substring.id == id) {
+            return substring.text;
+        }
+    }
+    if (field.intValue < 0 && !field.locSubstrings.empty()) {
+        return field.locSubstrings.front().text;
+    }
+    return std::string();
+}
+
 bool Gff::readLocString(LocString &val, std::string_view label, IStrings &strings) const {
     if (const Field *field = get(label)) {
-        val = LocString(field->intValue, field->strValue, strings);
+        val = LocString(field->intValue, writtenText(*field, strings.language()), strings);
         return true;
     }
     return false;
