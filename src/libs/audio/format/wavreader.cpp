@@ -18,16 +18,34 @@
 #include "reone/audio/format/wavreader.h"
 
 #include "reone/audio/clip.h"
-#include "reone/audio/format/mp3reader.h"
+#include "reone/audio/format/mp3decoder.h"
 #include "reone/system/exception/endofstream.h"
 #include "reone/system/exception/validation.h"
-#include "reone/system/stream/memoryinput.h"
 
 namespace reone {
 
 namespace audio {
 
-void WavReader::load() {
+namespace {
+
+/** Gives one run already decoded, then ends. */
+class OneRunDecoder : public IAudioDecoder, boost::noncopyable {
+public:
+    explicit OneRunDecoder(AudioClip::Frame run) :
+        _run(std::move(run)) {
+    }
+
+    std::optional<AudioClip::Frame> decode() override {
+        return std::exchange(_run, std::nullopt);
+    }
+
+private:
+    std::optional<AudioClip::Frame> _run;
+};
+
+} // namespace
+
+std::unique_ptr<IAudioDecoder> WavReader::load() {
     _wavLength = _wav.length();
 
     std::string sign(_wav.readString(4));
@@ -53,6 +71,7 @@ void WavReader::load() {
             _wav.skipBytes(chunk.size);
         }
     }
+    return std::move(_decoder);
 }
 
 bool WavReader::readChunkHeader(ChunkHeader &chunk) {
@@ -98,10 +117,7 @@ void WavReader::loadData(ChunkHeader chunk) {
     if (chunk.size == 0) {
         size_t pos = _wav.position();
         ByteBuffer data(_wav.readBytes(static_cast<int>(_wavLength - pos)));
-        auto mp3 = MemoryInputStream(data);
-        auto mp3Reader = _mp3ReaderFactory.create();
-        mp3Reader->load(mp3);
-        _stream = mp3Reader->stream();
+        _decoder = _mp3DecoderFactory.create(std::move(data));
         return;
     }
 
@@ -119,13 +135,10 @@ void WavReader::loadPCM(uint32_t chunkSize) {
     ByteBuffer data(_wav.readBytes(chunkSize));
 
     AudioClip::Frame frame;
-    frame.format = getAudioFormat();
-    frame.sampleRate = _sampleRate;
-    frame.samples.resize(chunkSize);
+    frame.format = getSampleFormat();
     frame.samples = std::move(data);
 
-    _stream = std::make_shared<AudioClip>();
-    _stream->add(std::move(frame));
+    _decoder = std::make_unique<OneRunDecoder>(std::move(frame));
 }
 
 static constexpr int kIMAIndexTable[] = {-1, -1, -1, -1, 2, 4, 6, 8};
@@ -142,64 +155,76 @@ static constexpr int kIMAStepTable[] = {
     15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
 
 void WavReader::loadIMAADPCM(uint32_t chunkSize) {
+    // A block opens with a four-byte header per channel, then groups of four
+    // bytes per channel.
+    const uint32_t headerSize = 4 * _channelCount;
+    const uint32_t groupSize = 4 * _channelCount;
+    if (_blockAlign < headerSize) {
+        throw ValidationException("WAV: IMA ADPCM: invalid block align: " + std::to_string(_blockAlign));
+    }
+
     ByteBuffer chunk(_wav.readBytes(chunkSize));
 
     AudioClip::Frame frame;
-    frame.format = getAudioFormat();
-    frame.sampleRate = _sampleRate;
+    frame.format = getSampleFormat();
     frame.samples.reserve(2 * (chunkSize - 4 * _channelCount * chunkSize / _blockAlign) + 2 * _channelCount * (chunkSize / _blockAlign + 1));
 
-    uint32_t off = 0;
-    while (off < chunkSize) {
-        if (off % _blockAlign == 0) {
-            for (int i = 0; i < _channelCount; ++i) {
-                _ima[i].lastSample = boost::endian::load_little_s16(reinterpret_cast<const uint8_t *>(&chunk[off + 0]));
-                // The step index is one byte; the byte after it is reserved.
-                _ima[i].stepIndex = std::min<int>(static_cast<uint8_t>(chunk[off + 2]), 88);
-                off += 4;
-            }
-            // The block header's predictor is the block's first sample; the
-            // nibbles that follow are the rest. Leaving it out drops a sample
-            // per block, a click at the block rate.
-            for (int i = 0; i < _channelCount; ++i) {
-                frame.samples.push_back((_ima[i].lastSample >> 0) & 0xff);
-                frame.samples.push_back((_ima[i].lastSample >> 8) & 0xff);
-            }
+    for (uint32_t blockStart = 0; blockStart < chunkSize; blockStart += _blockAlign) {
+        // The last block may stop short of the block size. Bytes too few for a
+        // header or a whole group hold no samples.
+        const uint32_t blockEnd = std::min<uint32_t>(blockStart + _blockAlign, chunkSize);
+        if (blockEnd - blockStart < headerSize) {
+            break;
         }
-        int16_t samples[16];
+        uint32_t off = blockStart;
         for (int i = 0; i < _channelCount; ++i) {
-            for (int j = 0; j < 4; ++j) {
-                int idx = 8 * i + 2 * j;
-                getIMASamples(i, chunk[off++], samples[idx + 0], samples[idx + 1]);
-            }
+            _ima[i].lastSample = boost::endian::load_little_s16(reinterpret_cast<const uint8_t *>(&chunk[off + 0]));
+            // The step index is one byte; the byte after it is reserved.
+            _ima[i].stepIndex = std::min<int>(static_cast<uint8_t>(chunk[off + 2]), 88);
+            off += 4;
         }
-        if (_channelCount == 2) {
-            for (int i = 0; i < 8; ++i) {
-                frame.samples.push_back((samples[i + 0] >> 0) & 0xff);
-                frame.samples.push_back((samples[i + 0] >> 8) & 0xff);
-                frame.samples.push_back((samples[i + 8] >> 0) & 0xff);
-                frame.samples.push_back((samples[i + 8] >> 8) & 0xff);
+        // The block header's predictor is the block's first sample; the
+        // nibbles that follow are the rest. Leaving it out drops a sample
+        // per block, a click at the block rate.
+        for (int i = 0; i < _channelCount; ++i) {
+            frame.samples.push_back((_ima[i].lastSample >> 0) & 0xff);
+            frame.samples.push_back((_ima[i].lastSample >> 8) & 0xff);
+        }
+        while (blockEnd - off >= groupSize) {
+            int16_t samples[16];
+            for (int i = 0; i < _channelCount; ++i) {
+                for (int j = 0; j < 4; ++j) {
+                    int idx = 8 * i + 2 * j;
+                    getIMASamples(i, chunk[off++], samples[idx + 0], samples[idx + 1]);
+                }
             }
-        } else {
-            for (int i = 0; i < 8; ++i) {
-                frame.samples.push_back((samples[i] >> 0) & 0xff);
-                frame.samples.push_back((samples[i] >> 8) & 0xff);
+            if (_channelCount == 2) {
+                for (int i = 0; i < 8; ++i) {
+                    frame.samples.push_back((samples[i + 0] >> 0) & 0xff);
+                    frame.samples.push_back((samples[i + 0] >> 8) & 0xff);
+                    frame.samples.push_back((samples[i + 8] >> 0) & 0xff);
+                    frame.samples.push_back((samples[i + 8] >> 8) & 0xff);
+                }
+            } else {
+                for (int i = 0; i < 8; ++i) {
+                    frame.samples.push_back((samples[i] >> 0) & 0xff);
+                    frame.samples.push_back((samples[i] >> 8) & 0xff);
+                }
             }
         }
     }
 
-    _stream = std::make_shared<AudioClip>();
-    _stream->add(std::move(frame));
+    _decoder = std::make_unique<OneRunDecoder>(std::move(frame));
 }
 
-AudioFormat WavReader::getAudioFormat() const {
+SampleFormat WavReader::getSampleFormat() const {
     switch (_audioFormat) {
     case WavAudioFormat::PCM:
         switch (_bitsPerSample) {
         case 16:
-            return _channelCount == 2 ? AudioFormat::Stereo16 : AudioFormat::Mono16;
+            return SampleFormat {_channelCount, static_cast<int>(_sampleRate), SampleType::Int16};
         case 8:
-            return _channelCount == 2 ? AudioFormat::Stereo8 : AudioFormat::Mono8;
+            return SampleFormat {_channelCount, static_cast<int>(_sampleRate), SampleType::Uint8};
         default:
             throw ValidationException("WAV: PCM: invalid bits per sample: " + std::to_string(_bitsPerSample));
         }
@@ -207,7 +232,7 @@ AudioFormat WavReader::getAudioFormat() const {
         if (_bitsPerSample != 4) {
             throw ValidationException("WAV: IMA ADPCM: invalid bits per sample: " + std::to_string(_bitsPerSample));
         }
-        return _channelCount == 2 ? AudioFormat::Stereo16 : AudioFormat::Mono16;
+        return SampleFormat {_channelCount, static_cast<int>(_sampleRate), SampleType::Int16};
     default:
         throw ValidationException("WAV: invalid audio format: " + std::to_string(static_cast<int>(_audioFormat)));
     }
