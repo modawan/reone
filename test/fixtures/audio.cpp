@@ -23,11 +23,11 @@ namespace reone {
 
 namespace audio {
 
-MockMp3Reader::MockMp3Reader() = default;
-MockMp3Reader::~MockMp3Reader() = default;
+MockAudioDecoder::MockAudioDecoder() = default;
+MockAudioDecoder::~MockAudioDecoder() = default;
 
-MockMp3ReaderFactory::MockMp3ReaderFactory() = default;
-MockMp3ReaderFactory::~MockMp3ReaderFactory() = default;
+MockMp3DecoderFactory::MockMp3DecoderFactory() = default;
+MockMp3DecoderFactory::~MockMp3DecoderFactory() = default;
 
 MockContext::MockContext() = default;
 MockContext::~MockContext() = default;
@@ -50,8 +50,7 @@ bool openTestContext(Context &context) {
 std::shared_ptr<AudioClip> silentClip() {
     auto clip = std::make_shared<AudioClip>();
     AudioClip::Frame frame;
-    frame.format = AudioFormat::Mono8;
-    frame.sampleRate = 22050;
+    frame.format = SampleFormat {1, 22050, SampleType::Uint8};
     frame.samples.assign(64, 0);
     clip->add(std::move(frame));
     return clip;

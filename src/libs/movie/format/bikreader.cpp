@@ -289,8 +289,7 @@ private:
 
                 // Save frame
                 AudioClip::Frame frame;
-                frame.format = _stereo ? AudioFormat::Stereo16 : AudioFormat::Mono16;
-                frame.sampleRate = _audioCodecCtx->sample_rate;
+                frame.format = SampleFormat {channels, _audioCodecCtx->sample_rate, SampleType::Int16};
                 frame.samples = std::move(samples);
                 _audioStream->add(std::move(frame));
             }

@@ -22,27 +22,28 @@
 #include "reone/audio/clip.h"
 #include "reone/audio/context.h"
 #include "reone/audio/di/services.h"
-#include "reone/audio/format/mp3reader.h"
+#include "reone/audio/decoder.h"
+#include "reone/audio/format/mp3decoder.h"
 #include "reone/audio/mixer.h"
 
 namespace reone {
 
 namespace audio {
 
-class MockMp3Reader : public Mp3Reader {
+class MockAudioDecoder : public IAudioDecoder, boost::noncopyable {
 public:
-    MockMp3Reader();
-    ~MockMp3Reader();
+    MockAudioDecoder();
+    ~MockAudioDecoder() override;
 
-    MOCK_METHOD(void, load, (IInputStream & stream), (override));
+    MOCK_METHOD(std::optional<AudioClip::Frame>, decode, (), (override));
 };
 
-class MockMp3ReaderFactory : public IMp3ReaderFactory, boost::noncopyable {
+class MockMp3DecoderFactory : public IMp3DecoderFactory, boost::noncopyable {
 public:
-    MockMp3ReaderFactory();
-    ~MockMp3ReaderFactory();
+    MockMp3DecoderFactory();
+    ~MockMp3DecoderFactory() override;
 
-    MOCK_METHOD(std::shared_ptr<Mp3Reader>, create, (), (override));
+    MOCK_METHOD(std::unique_ptr<IAudioDecoder>, create, (ByteBuffer data), (override));
 };
 
 class MockContext : public IContext, boost::noncopyable {

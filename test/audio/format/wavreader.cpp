@@ -18,7 +18,7 @@
 #include <gtest/gtest.h>
 
 #include "reone/audio/clip.h"
-#include "reone/audio/format/mp3reader.h"
+#include "reone/audio/format/mp3decoder.h"
 #include "reone/audio/format/wavreader.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/stream/memoryinput.h"
@@ -30,6 +30,7 @@ using namespace reone;
 using namespace reone::audio;
 
 using testing::_;
+using testing::ByMove;
 using testing::Return;
 
 TEST(WavReader, should_load_plain_wav) {
@@ -55,19 +56,20 @@ TEST(WavReader, should_load_plain_wav) {
                         .append("\xff\x7f", 2)
                         .string();
     auto wav = MemoryInputStream(wavBytes);
-    auto mp3ReaderFactory = MockMp3ReaderFactory();
-    auto reader = WavReader(wav, mp3ReaderFactory);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto reader = WavReader(wav, mp3DecoderFactory);
 
     // when
-    reader.load();
+    auto decoder = reader.load();
 
     // then
-    auto stream = reader.stream();
-    EXPECT_TRUE(static_cast<bool>(stream));
+    ASSERT_TRUE(static_cast<bool>(decoder));
+    auto stream = AudioClip::decodeWhole(*decoder);
     EXPECT_EQ(1, stream->getFrameCount());
     auto &frame = stream->getFrame(0);
-    EXPECT_EQ(static_cast<int>(AudioFormat::Mono8), static_cast<int>(frame.format));
-    EXPECT_EQ(22050, frame.sampleRate);
+    EXPECT_EQ(1, frame.format.channels);
+    EXPECT_EQ(static_cast<int>(SampleType::Uint8), static_cast<int>(frame.format.type));
+    EXPECT_EQ(22050, frame.format.sampleRate);
     auto samples = reinterpret_cast<const int16_t *>(frame.samples.data());
     EXPECT_EQ(32767, samples[0]);
 }
@@ -97,19 +99,20 @@ TEST(WavReader, should_load_obfuscated_wav) {
                         .append("\x00\x00\x03\x00\x12\x34\x56\x78", 8)
                         .string();
     auto wav = MemoryInputStream(wavBytes);
-    auto mp3ReaderFactory = MockMp3ReaderFactory();
-    auto reader = WavReader(wav, mp3ReaderFactory);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto reader = WavReader(wav, mp3DecoderFactory);
 
     // when
-    reader.load();
+    auto decoder = reader.load();
 
     // then
-    auto stream = reader.stream();
-    EXPECT_TRUE(static_cast<bool>(stream));
+    ASSERT_TRUE(static_cast<bool>(decoder));
+    auto stream = AudioClip::decodeWhole(*decoder);
     EXPECT_EQ(1, stream->getFrameCount());
     auto &frame = stream->getFrame(0);
-    EXPECT_EQ(static_cast<int>(AudioFormat::Mono16), static_cast<int>(frame.format));
-    EXPECT_EQ(22050, frame.sampleRate);
+    EXPECT_EQ(1, frame.format.channels);
+    EXPECT_EQ(static_cast<int>(SampleType::Int16), static_cast<int>(frame.format.type));
+    EXPECT_EQ(22050, frame.format.sampleRate);
     // The block header's predictor leads, then eight decoded samples.
     // Expected values come from an independent reference decoder.
     EXPECT_EQ(18ll, frame.samples.size());
@@ -155,15 +158,15 @@ TEST(WavReader, should_read_ima_step_index_as_one_byte) {
     // given a block with step index 3, then a nonzero reserved byte
     auto wavBytes = imaWav(8, std::string("\x00\x00\x03\xff\x12\x34\x56\x78", 8));
     auto wav = MemoryInputStream(wavBytes);
-    auto mp3ReaderFactory = MockMp3ReaderFactory();
-    auto reader = WavReader(wav, mp3ReaderFactory);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto reader = WavReader(wav, mp3DecoderFactory);
 
     // when
-    reader.load();
+    auto decoder = reader.load();
 
     // then the reserved byte is ignored: the same samples as a zero byte gives
-    auto stream = reader.stream();
-    EXPECT_TRUE(static_cast<bool>(stream));
+    ASSERT_TRUE(static_cast<bool>(decoder));
+    auto stream = AudioClip::decodeWhole(*decoder);
     auto &frame = stream->getFrame(0);
     EXPECT_EQ(18ll, frame.samples.size());
     auto samples = reinterpret_cast<const int16_t *>(frame.samples.data());
@@ -197,17 +200,20 @@ TEST(WavReader, should_load_obfuscated_mp3) {
                         .string();
     auto wav = MemoryInputStream(wavBytes);
 
-    auto mp3Reader = std::make_shared<MockMp3Reader>();
-    EXPECT_CALL(*mp3Reader, load(_)).Times(1);
+    auto mp3Decoder = std::make_unique<MockAudioDecoder>();
+    auto mp3DecoderPtr = mp3Decoder.get();
 
-    auto mp3ReaderFactory = MockMp3ReaderFactory();
-    EXPECT_CALL(mp3ReaderFactory, create())
-        .WillOnce(Return(mp3Reader));
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    EXPECT_CALL(mp3DecoderFactory, create(ByteBuffer {'\x00'}))
+        .WillOnce(Return(ByMove(std::move(mp3Decoder))));
 
-    auto reader = WavReader(wav, mp3ReaderFactory);
+    auto reader = WavReader(wav, mp3DecoderFactory);
 
-    // expect
-    reader.load();
+    // when
+    auto decoder = reader.load();
+
+    // then the bytes after the header are decoded as an MP3
+    EXPECT_EQ(mp3DecoderPtr, decoder.get());
 }
 
 TEST(WavReader, should_decode_only_the_header_of_a_last_block_too_short_for_a_group) {
@@ -216,14 +222,14 @@ TEST(WavReader, should_decode_only_the_header_of_a_last_block_too_short_for_a_gr
                                           "\x34\x12\x00\x00\x9a\xbc",
                                           14));
     auto wav = MemoryInputStream(wavBytes);
-    auto mp3ReaderFactory = MockMp3ReaderFactory();
-    auto reader = WavReader(wav, mp3ReaderFactory);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto reader = WavReader(wav, mp3DecoderFactory);
 
     // when
-    reader.load();
+    auto stream = AudioClip::decodeWhole(*reader.load());
 
     // then the last block gives its predictor and the two bytes give nothing
-    auto &frame = reader.stream()->getFrame(0);
+    auto &frame = stream->getFrame(0);
     EXPECT_EQ(20ll, frame.samples.size());
     auto samples = reinterpret_cast<const int16_t *>(frame.samples.data());
     const int16_t expected[] {0, 6, 9, 18, 26, 40, 62, 60, 98, 0x1234};
@@ -238,14 +244,14 @@ TEST(WavReader, should_ignore_a_last_block_too_short_for_a_header) {
                                           "\x34\x12",
                                           10));
     auto wav = MemoryInputStream(wavBytes);
-    auto mp3ReaderFactory = MockMp3ReaderFactory();
-    auto reader = WavReader(wav, mp3ReaderFactory);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto reader = WavReader(wav, mp3DecoderFactory);
 
     // when
-    reader.load();
+    auto stream = AudioClip::decodeWhole(*reader.load());
 
     // then
-    auto &frame = reader.stream()->getFrame(0);
+    auto &frame = stream->getFrame(0);
     EXPECT_EQ(18ll, frame.samples.size());
 }
 
@@ -253,36 +259,36 @@ TEST(WavReader, should_give_no_frames_for_a_mono_ima_chunk_too_short_for_a_heade
     // given
     auto wavBytes = imaWav(8, std::string("\x00\x00\x03", 3));
     auto wav = MemoryInputStream(wavBytes);
-    auto mp3ReaderFactory = MockMp3ReaderFactory();
-    auto reader = WavReader(wav, mp3ReaderFactory);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto reader = WavReader(wav, mp3DecoderFactory);
 
     // when
-    reader.load();
+    auto stream = AudioClip::decodeWhole(*reader.load());
 
     // then
-    EXPECT_EQ(0, reader.stream()->getFrameCount());
+    EXPECT_EQ(0, stream->getFrameCount());
 }
 
 TEST(WavReader, should_give_no_frames_for_a_stereo_ima_chunk_too_short_for_a_header) {
     // given the left channel's header and three bytes of the right's
     auto wavBytes = imaWav(16, std::string("\x00\x00\x03\x00\x00\x00\x03", 7), 2);
     auto wav = MemoryInputStream(wavBytes);
-    auto mp3ReaderFactory = MockMp3ReaderFactory();
-    auto reader = WavReader(wav, mp3ReaderFactory);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto reader = WavReader(wav, mp3DecoderFactory);
 
     // when
-    reader.load();
+    auto stream = AudioClip::decodeWhole(*reader.load());
 
     // then
-    EXPECT_EQ(0, reader.stream()->getFrameCount());
+    EXPECT_EQ(0, stream->getFrameCount());
 }
 
 TEST(WavReader, should_reject_an_ima_block_align_smaller_than_a_header) {
     // given
     auto wavBytes = imaWav(0, std::string("\x00\x00\x03\x00\x12\x34\x56\x78", 8));
     auto wav = MemoryInputStream(wavBytes);
-    auto mp3ReaderFactory = MockMp3ReaderFactory();
-    auto reader = WavReader(wav, mp3ReaderFactory);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto reader = WavReader(wav, mp3DecoderFactory);
 
     // expect
     EXPECT_THROW(reader.load(), ValidationException);
