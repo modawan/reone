@@ -17,6 +17,8 @@
 
 #include "reone/game/gui/map.h"
 
+#include <cmath>
+
 #include "reone/game/areamapstate.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
@@ -162,6 +164,8 @@ void Map::renderArea(const glm::vec4 &rect) {
     drawImageQuad(_services.graphics, *_areaTexture, transform, glm::vec4(1.0f), ShaderProgramId::mvpTexture);
 }
 
+// The blots are drawn together, in one draw while they fit one, each placed
+// on whole pixels, its edges rounded.
 void Map::renderFog(const glm::vec4 &bounds, const glm::vec4 &rect) {
     auto state = mapState();
     const float cellWidth = rect[2] / state->gridWidth();
@@ -169,6 +173,7 @@ void Map::renderFog(const glm::vec4 &bounds, const glm::vec4 &rect) {
     const float blotWidth = cellWidth * kFogBlotCells;
     const float blotHeight = cellHeight * kFogBlotCells;
 
+    _fogQuads.clear();
     for (int gridY = 0; gridY <= state->gridHeight(); ++gridY) {
         for (int gridX = 0; gridX <= state->gridWidth(); ++gridX) {
             if (state->isCellExplored(gridX, gridY)) {
@@ -182,21 +187,23 @@ void Map::renderFog(const glm::vec4 &bounds, const glm::vec4 &rect) {
                 centerY - 0.5f * blotHeight > bounds[1] + bounds[3]) {
                 continue;
             }
-            // The blot carries its own colour: a dark centre crossed by the
-            // grid lines that neighbouring blots join up into a lattice. It
-            // is drawn untinted, and through the plain textured program, so
-            // that its soft edge survives being magnified to cell size.
-            renderMarker(
-                glm::vec4(
-                    centerX - 0.5f * blotWidth,
-                    centerY - 0.5f * blotHeight,
-                    blotWidth,
-                    blotHeight),
-                *_fogTexture,
-                glm::vec4(1.0f),
-                ShaderProgramId::mvpTexture);
+            const int left = static_cast<int>(std::lround(centerX - 0.5f * blotWidth));
+            const int top = static_cast<int>(std::lround(centerY - 0.5f * blotHeight));
+            const int right = static_cast<int>(std::lround(centerX + 0.5f * blotWidth));
+            const int bottom = static_cast<int>(std::lround(centerY + 0.5f * blotHeight));
+            _fogQuads.push_back(ImageQuad {{left, top}, {right - left, bottom - top}});
         }
     }
+    if (_fogQuads.empty() || !_fogTexture) {
+        return;
+    }
+    // The blot carries its own colour: a dark centre crossed by the grid
+    // lines that neighbouring blots join up into a lattice. It is drawn
+    // untinted, and through the plain textured program, so that its soft
+    // edge survives being magnified to cell size.
+    auto &graphics = _services.graphics;
+    drawImages(graphics.context, graphics.uniforms, graphics.shaderRegistry, graphics.meshRegistry, graphics.statistic,
+               _fogTexture.get(), _fogQuads, glm::vec4(1.0f), false, 0);
 }
 
 // A disabled map shows no notes.
