@@ -26,6 +26,10 @@ runs:
           boost-algorithm boost-endian boost-format boost-functional boost-program-options boost-json boost-stacktrace \
           glm sdl2 sdl3 glew openal-soft libmad ffmpeg wxwidgets gtest
 
+    - name: Install ccache
+      shell: bash
+      run: choco install ccache --no-progress -y
+
     - name: Configure ccache
       shell: bash
       run: echo "CCACHE_SLOPPINESS=pch_defines,time_macros" >> $GITHUB_ENV
