@@ -23,9 +23,13 @@ namespace reone {
 
 namespace audio {
 
-std::shared_ptr<AudioClip> AudioClip::decodeWhole(IAudioDecoder &decoder) {
+std::shared_ptr<AudioClip> AudioClip::decodeWhole(IAudioDecoder &decoder, const std::function<bool()> &stop) {
     auto clip = std::make_shared<AudioClip>();
-    while (auto run = decoder.decode()) {
+    while (!(stop && stop())) {
+        auto run = decoder.decode();
+        if (!run) {
+            break;
+        }
         clip->add(std::move(*run));
     }
     return clip;

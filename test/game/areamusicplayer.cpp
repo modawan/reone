@@ -59,7 +59,7 @@ TEST(AreaMusicPlayer, starts_an_area_s_music_on_arrival_while_the_last_area_s_tr
                                                                    .build())));
     // Each track the mixer is asked for plays until it is stopped.
     std::vector<std::shared_ptr<audio::AudioSource>> tracks;
-    ON_CALL(engine.audioModule().mixer(), play(_, audio::AudioType::Music, _, _, _, _, _, _))
+    ON_CALL(engine.audioModule().mixer(), playPending(_, audio::AudioType::Music, _, _, _, _, _, _))
         .WillByDefault(InvokeWithoutArgs([&tracks]() {
             auto track = std::make_shared<audio::AudioSource>(audio::silentClip());
             track->startPaused();

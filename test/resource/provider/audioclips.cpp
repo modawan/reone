@@ -22,12 +22,16 @@
  * this precedence belongs to the streaming subsystem rather than to a bucket.
  */
 
+#include <chrono>
+#include <thread>
+
 #include <gtest/gtest.h>
 
 #include "reone/audio/clip.h"
 #include "reone/resource/format/erfwriter.h"
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/resources.h"
+#include "reone/system/jobs.h"
 #include "reone/system/stream/memoryoutput.h"
 #include "reone/system/stringbuilder.h"
 
@@ -233,4 +237,70 @@ TEST(AudioClips, does_not_play_the_ordinary_copy_of_a_streamed_mp3_that_does_not
     AudioClips clips(ordinary, streams);
 
     EXPECT_FALSE(static_cast<bool>(clips.get("vo")));
+}
+
+namespace {
+
+/// Polls a requested clip as the playing thread would until its decoding ends.
+std::shared_ptr<audio::AudioClip> pollUntilEnded(audio::IPendingClip &pending) {
+    for (int i = 0; i < 5000; ++i) {
+        if (auto clip = pending.poll()) {
+            return *clip;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ADD_FAILURE() << "decoding did not end";
+    return nullptr;
+}
+
+JobServiceOptions oneWorker() {
+    JobServiceOptions options;
+    options.workers = 1;
+    return options;
+}
+
+} // namespace
+
+TEST(AudioClips, decodes_a_requested_clip_on_a_worker_going_on_to_the_wav_when_the_mp3_does_not_decode) {
+    JobService jobs(oneWorker());
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Mp3, undecodableMp3()), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams);
+
+    auto clip = pollUntilEnded(*clips.request("mus", jobs));
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    ASSERT_EQ(1, clip->getFrameCount());
+    EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate);
+}
+
+TEST(AudioClips, knows_a_requested_clip_is_missing_at_once) {
+    JobService jobs(oneWorker());
+    Resources ordinary;
+    Resources streams;
+    AudioClips clips(ordinary, streams);
+
+    auto clip = clips.request("mus", jobs)->poll();
+
+    ASSERT_TRUE(clip.has_value());
+    EXPECT_FALSE(static_cast<bool>(*clip));
+}
+
+TEST(AudioClips, does_not_keep_a_requested_clip_whose_sources_changed_while_it_was_decoded) {
+    JobService jobs(oneWorker());
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams);
+
+    auto pending = clips.request("mus", jobs);
+    streams.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kStreamRate)), ResourceOwner::Global);
+    auto clip = pollUntilEnded(*pending);
+
+    // What was asked for still plays; the cache holds only what is current.
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate);
+    EXPECT_EQ(kStreamRate, clips.get("mus")->getFrame(0).format.sampleRate);
 }

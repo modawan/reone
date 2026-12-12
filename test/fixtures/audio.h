@@ -105,6 +105,7 @@ public:
     MOCK_METHOD(void, setMusicVolume, (float), (override));
     MOCK_METHOD(void, setDucked, (bool, const std::set<int> &), (override));
     MOCK_METHOD(std::shared_ptr<AudioSource>, play, (std::shared_ptr<AudioClip>, AudioType, std::optional<int>, float, bool, std::optional<glm::vec3>, std::optional<SoundDistances>, std::optional<float>), (override));
+    MOCK_METHOD(std::shared_ptr<AudioSource>, playPending, (std::shared_ptr<IPendingClip>, AudioType, std::optional<int>, float, bool, std::optional<glm::vec3>, std::optional<SoundDistances>, std::optional<float>), (override));
 };
 
 class TestAudioModule : boost::noncopyable {

@@ -552,7 +552,35 @@ std::shared_ptr<AudioSource> AudioMixer::play(std::shared_ptr<AudioClip> clip,
     if (!clip || clip->getFrameCount() == 0) {
         return nullptr;
     }
+    return start(std::move(clip), nullptr, type, group, gain, loop, std::move(position), distances, pitchVariance);
+}
 
+std::shared_ptr<AudioSource> AudioMixer::playPending(std::shared_ptr<IPendingClip> pending,
+                                                     AudioType type,
+                                                     std::optional<int> group,
+                                                     float gain,
+                                                     bool loop,
+                                                     std::optional<glm::vec3> position,
+                                                     std::optional<SoundDistances> distances,
+                                                     std::optional<float> pitchVariance) {
+    if (!pending) {
+        return nullptr;
+    }
+    if (auto clip = pending->poll()) {
+        return play(std::move(*clip), type, group, gain, loop, std::move(position), distances, pitchVariance);
+    }
+    return start(nullptr, std::move(pending), type, group, gain, loop, std::move(position), distances, pitchVariance);
+}
+
+std::shared_ptr<AudioSource> AudioMixer::start(std::shared_ptr<AudioClip> clip,
+                                               std::shared_ptr<IPendingClip> pending,
+                                               AudioType type,
+                                               std::optional<int> group,
+                                               float gain,
+                                               bool loop,
+                                               std::optional<glm::vec3> position,
+                                               std::optional<SoundDistances> distances,
+                                               std::optional<float> pitchVariance) {
     const bool positional = position.has_value();
     float variance = 0.0f;
     if (group) {
@@ -564,11 +592,9 @@ std::shared_ptr<AudioSource> AudioMixer::play(std::shared_ptr<AudioClip> clip,
     }
     const bool inRange = !position || !distances ||
                          AudioSource::isWithinRange(*position, distances->cutoffDistance, _context.listenerPosition());
-    auto source = std::make_shared<AudioSource>(
-        std::move(clip),
-        gainByType(type, gain, positional, group),
-        loop,
-        std::move(position));
+    const float startGain = gainByType(type, gain, positional, group);
+    auto source = clip ? std::make_shared<AudioSource>(std::move(clip), startGain, loop, std::move(position))
+                       : std::make_shared<AudioSource>(std::move(pending), startGain, loop, std::move(position));
 
     ActiveSource active {source, type, group};
     active.gain = gain;

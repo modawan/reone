@@ -92,10 +92,24 @@ void AudioSource::init() {
     checkMainThread();
     // A clip with no frames has nothing to play: the source makes no OpenAL
     // source, so it never plays and its owner lets it go as one that ended.
-    if (_stream->getFrameCount() == 0) {
+    if (_stream && _stream->getFrameCount() == 0) {
         return;
     }
 
+    alGenSources(1, &_source);
+    alSourcef(_source, AL_GAIN, _gain);
+    if (_position) {
+        alSource3f(_source, AL_POSITION, _position->x, _position->y, _position->z);
+    } else {
+        alSourcei(_source, AL_SOURCE_RELATIVE, AL_TRUE);
+    }
+    if (_stream) {
+        attachClip();
+    }
+    _inited = true;
+}
+
+void AudioSource::attachClip() {
     int frameCount = _stream->getFrameCount();
     if (frameCount > 1) {
         uint32_t whole = 0;
@@ -103,16 +117,8 @@ void AudioSource::init() {
         if (fillWholeClip(*_stream, whole)) {
             _buffers.assign(1, whole);
             _streaming = false;
-            alGenSources(1, &_source);
-            alSourcef(_source, AL_GAIN, _gain);
-            if (_position) {
-                alSource3f(_source, AL_POSITION, _position->x, _position->y, _position->z);
-            } else {
-                alSourcei(_source, AL_SOURCE_RELATIVE, AL_TRUE);
-            }
             alSourcei(_source, AL_BUFFER, whole);
             alSourcei(_source, AL_LOOPING, _loop);
-            _inited = true;
             return;
         }
         alDeleteBuffers(1, &whole);
@@ -123,14 +129,6 @@ void AudioSource::init() {
     _streaming = bufferCount > 1;
 
     alGenBuffers(bufferCount, &_buffers[0]);
-    alGenSources(1, &_source);
-    alSourcef(_source, AL_GAIN, _gain);
-
-    if (_position) {
-        alSource3f(_source, AL_POSITION, _position->x, _position->y, _position->z);
-    } else {
-        alSourcei(_source, AL_SOURCE_RELATIVE, AL_TRUE);
-    }
     if (_streaming) {
         for (int i = 0; i < bufferCount; ++i) {
             auto &frame = _stream->getFrame(_nextFrame++);
@@ -143,11 +141,28 @@ void AudioSource::init() {
         alSourcei(_source, AL_BUFFER, _buffers[0]);
         alSourcei(_source, AL_LOOPING, _loop);
     }
+}
 
-    _inited = true;
+bool AudioSource::takePendingClip() {
+    auto clip = _pending->poll();
+    if (!clip) {
+        return false;
+    }
+    _pending.reset();
+    if (!*clip || (*clip)->getFrameCount() == 0) {
+        _playing = false;
+        return false;
+    }
+    _stream = std::move(*clip);
+    attachClip();
+    if (_playing && !_paused) {
+        alSourcePlay(_source);
+    }
+    return true;
 }
 
 void AudioSource::deinit() {
+    _pending.reset();
     if (!_inited) {
         return;
     }
@@ -166,6 +181,9 @@ void AudioSource::deinit() {
 
 void AudioSource::render() {
     if (!_source) {
+        return;
+    }
+    if (_pending && !takePendingClip()) {
         return;
     }
     if (!_streaming) {
@@ -209,20 +227,23 @@ void AudioSource::render() {
     }
 }
 
+// A source whose clip is still being decoded starts when the clip comes.
 void AudioSource::play() {
     if (!_source) {
         return;
     }
-    alSourcePlay(_source);
+    if (!_pending) {
+        alSourcePlay(_source);
+    }
     _playing = true;
     _paused = false;
 }
 
 // A source the mixer did not play has no OpenAL source; what is asked of it
-// is kept, or ignored.
+// is kept, or ignored. So is it while the clip is still being decoded.
 void AudioSource::pause() {
     _paused = true;
-    if (_source) {
+    if (_source && !_pending) {
         alSourcePause(_source);
     }
 }
@@ -236,6 +257,9 @@ void AudioSource::resume() {
         return;
     }
     _paused = false;
+    if (_pending) {
+        return;
+    }
     ALint state = 0;
     alGetSourcei(_source, AL_SOURCE_STATE, &state);
     if (state == AL_PAUSED || state == AL_INITIAL) {
@@ -248,8 +272,10 @@ void AudioSource::startPaused() {
     _paused = true;
 }
 
+// A clip still being decoded is let go, which stops its decoding.
 void AudioSource::stop() {
     _playing = false;
+    _pending.reset();
     if (!_source) {
         return;
     }
@@ -257,7 +283,7 @@ void AudioSource::stop() {
 }
 
 float AudioSource::duration() const {
-    return _stream->duration();
+    return _stream ? _stream->duration() : 0.0f;
 }
 
 void AudioSource::setPosition(glm::vec3 position) {

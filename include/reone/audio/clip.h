@@ -34,8 +34,8 @@ public:
         ByteBuffer samples;
     };
 
-    /** A clip of every run \p decoder gives. */
-    static std::shared_ptr<AudioClip> decodeWhole(IAudioDecoder &decoder);
+    /** A clip of every run \p decoder gives, or of those it gave before \p stop said to stop. */
+    static std::shared_ptr<AudioClip> decodeWhole(IAudioDecoder &decoder, const std::function<bool()> &stop = nullptr);
 
     /** Adds \p frame to the end. A frame with no samples is left out: it has nothing to play. */
     void add(Frame &&frame);
@@ -47,6 +47,22 @@ public:
 private:
     float _duration {0};
     std::vector<Frame> _frames;
+};
+
+/**
+ * A clip still being decoded elsewhere. The thread that plays it asks for it
+ * now and then and never waits for it. Letting go of one that has not ended
+ * stops its decoding.
+ */
+class IPendingClip {
+public:
+    virtual ~IPendingClip() = default;
+
+    /**
+     * The clip once decoding has ended: the clip, or null when there is none
+     * to play. Nothing while it is still being decoded.
+     */
+    virtual std::optional<std::shared_ptr<AudioClip>> poll() = 0;
 };
 
 } // namespace audio
