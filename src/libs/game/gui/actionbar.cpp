@@ -493,27 +493,20 @@ static std::string getDescription(const ContextAction &action, const Creature &c
         const int stackSize = action.item->stackSize();
         if (!game.isTSL()) {
             // KotOR labels every item, then counts a stack.
-            std::string text = str(boost::format("%s (%s)") % name % game.getInterfaceText(kItemEntryLabel));
-            return stackSize > 1 ? str(boost::format("%s (%d)") % text % stackSize) : text;
+            return withItemCount(str(boost::format("%s (%s)") % name % game.getInterfaceText(kItemEntryLabel)), stackSize);
         }
         // TSL labels a worn item, counts a stack, and shows the entry with its
         // actions hidden.
         std::string text;
         if (action.worn) {
-            const std::string label = game.getInterfaceText(kItemEntryLabel);
-            text = stackSize >= 2 ? str(boost::format("%s (%s) (%d)") % name % label % stackSize)
-                                  : str(boost::format("%s (%s)") % name % label);
+            text = withItemCount(str(boost::format("%s (%s)") % name % game.getInterfaceText(kItemEntryLabel)), stackSize);
         } else {
-            text = stackSize >= 2 ? str(boost::format("%s (%d)") % name % stackSize) : name + " ";
+            text = stackSize >= 2 ? withItemCount(name, stackSize) : name + " ";
         }
         return game.substituteLogTokens(std::move(text));
     }
 
-    // A power a feat grants is named for its feat.
-    if (action.feat != FeatType::Invalid) {
-        return services.game.feats.get(action.feat)->name;
-    }
-    return action.spell->name;
+    return contextActionPowerName(action, services);
 }
 
 bool ActionBar::ownsActionControl(const std::string &tag) const {
