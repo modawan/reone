@@ -6426,6 +6426,89 @@ TEST(OverlayAnimation, routine_854_plays_the_overlay_on_its_target) {
     EXPECT_EQ("cdiveroll", fixture.node->activeAnimationName());
 }
 
+namespace {
+
+// A creature with a body model standing in its pause, which can walk and turn
+// in place.
+struct TurnScene {
+    graphics::GraphicsOptions graphicsOptions;
+    scene::SceneGraph graph;
+    std::shared_ptr<scene::ModelSceneNode> node;
+    TestCreature creature;
+
+    TurnScene(TestEngine &engine, Game &game) :
+        graph("test",
+              engine.sceneModule().renderPipelineFactory(),
+              graphicsOptions,
+              engine.services().graphics,
+              engine.services().audio,
+              engine.services().resource),
+        node(graph.newModel(makeModel("body",
+                                      {makeAnimation("pause1"),
+                                       makeAnimation("walk"),
+                                       makeAnimation("turnleft"),
+                                       makeAnimation("turnright")}),
+                            scene::ModelUsage::Creature)),
+        creature(1, "test", game, engine.services()) {
+        makeHumanoid(creature, engine);
+        creature.setSceneNode(node);
+        creature.update(0.0f);
+    }
+};
+
+} // namespace
+
+TEST(Creature, should_turn_in_place_while_standing) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+    ASSERT_EQ("pause1", scene.node->activeAnimationName());
+
+    scene.creature.turnTo(-glm::half_pi<float>());
+    scene.creature.update(0.0f);
+
+    EXPECT_EQ("turnright", scene.node->activeAnimationName());
+}
+
+// A turn ordered while standing is stepped again by the same frame's update,
+// and still plays a single turn in place.
+TEST(Creature, should_turn_in_place_once_for_a_turn_ordered_while_standing) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+
+    scene.creature.turnTo(-glm::half_pi<float>());
+    scene.creature.update(0.0f);
+    ASSERT_EQ("turnright", scene.node->activeAnimationName());
+    // Any time past the cut ends the turn's clip.
+    scene.creature.cutOneShot();
+    scene.creature.update(0.001f);
+
+    EXPECT_EQ("pause1", scene.node->activeAnimationName());
+}
+
+// The turn a creature takes as it sets off is part of its walk, and leaves no
+// turn in place to play once it stops.
+TEST(Creature, should_not_turn_in_place_after_setting_off_on_a_new_heading) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+    ASSERT_EQ("pause1", scene.node->activeAnimationName());
+
+    scene.creature.setMovementType(Creature::MovementType::Walk);
+    scene.creature.turnAlongStep(glm::vec2(1.0f, 0.0f));
+    scene.creature.update(0.0f);
+    ASSERT_EQ("walk", scene.node->activeAnimationName());
+
+    scene.creature.setMovementType(Creature::MovementType::None);
+    scene.creature.update(0.0f);
+
+    EXPECT_EQ("pause1", scene.node->activeAnimationName());
+}
+
 TEST(SavedRuntimeState, restores_explicit_object_identity_and_allocator_cursors) {
     TestEngine engine;
     engine.init();
