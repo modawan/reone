@@ -9570,13 +9570,15 @@ void Game::serializePazaakPartyTable(resource::Gff &ptGff) const {
     // Only the entries the running title actually stores are written back.
     std::vector<std::shared_ptr<resource::Gff>> cardEntries;
     const auto &savedCounts = _party.pazaakCardCounts();
-    for (size_t i = 0; i < _party.pazaakCardCount(); ++i) {
+    // Every count is an integer field but the last entry's, which is a byte.
+    const size_t cardCount = _party.pazaakCardCount();
+    for (size_t i = 0; i < cardCount; ++i) {
         int count = savedCounts[i];
         cardEntries.push_back(
             resource::Gff::Builder()
-                .field(resource::Gff::Field::newByte(
-                    "PT_PAZAAKCOUNT",
-                    static_cast<uint32_t>(count)))
+                .field(i + 1 < cardCount
+                           ? resource::Gff::Field::newInt("PT_PAZAAKCOUNT", count)
+                           : resource::Gff::Field::newByte("PT_PAZAAKCOUNT", static_cast<uint32_t>(count)))
                 .build());
     }
     replaceField(resource::Gff::Field::newList(

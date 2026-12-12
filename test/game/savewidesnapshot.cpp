@@ -427,6 +427,11 @@ TEST(SaveWideSnapshot, restored_pazaak_state_remains_authoritative) {
         3,
         roundTripped->getList("PT_PAZAAKCARDS")[8]->getInt(
             "PT_PAZAAKCOUNT"));
+    // Every count is an integer field but the last entry's, which is a byte.
+    EXPECT_EQ(Gff::FieldType::Int,
+              roundTripped->getList("PT_PAZAAKCARDS").front()->fieldType("PT_PAZAAKCOUNT"));
+    EXPECT_EQ(Gff::FieldType::Byte,
+              roundTripped->getList("PT_PAZAAKCARDS").back()->fieldType("PT_PAZAAKCOUNT"));
 }
 
 TEST(SaveWideSnapshot, rich_k1_round_trips_all_common_state_and_shadows) {

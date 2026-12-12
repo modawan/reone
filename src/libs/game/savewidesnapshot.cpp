@@ -356,8 +356,11 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
         if (count < 0 || count > 255) {
             throw ValidationException("Pazaak ownership count is outside byte range");
         }
+        // Every count is an integer field but the last entry's, which is a byte.
         cards.push_back(Gff::Builder().type(0)
-                            .field(Gff::Field::newByte("PT_PAZAAKCOUNT", count))
+                            .field(card + 1 < cardCount
+                                       ? Gff::Field::newInt("PT_PAZAAKCOUNT", count)
+                                       : Gff::Field::newByte("PT_PAZAAKCOUNT", count))
                             .build());
     }
     put(*result, Gff::Field::newList("PT_PAZAAKCARDS", std::move(cards)));
