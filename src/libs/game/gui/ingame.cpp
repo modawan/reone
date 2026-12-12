@@ -231,6 +231,7 @@ void InGameMenu::openMap() {
 void InGameMenu::openOptions() {
     leaveTab(InGameMenuTab::Options);
     _host->changeTab(InGameMenuTab::Options);
+    _options->focusFrontPage();
 }
 
 void InGameMenu::clearSelection() { if (_host) _host->clearSelection(); }

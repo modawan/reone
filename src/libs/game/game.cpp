@@ -7032,6 +7032,9 @@ void Game::openMainMenuOptions() {
         _mainMenuOptions = std::make_unique<OptionsMenu>(*this, _services, false);
         _mainMenuOptions->init();
     }
+    // The page takes its focus before the screen shows it, as the in-game
+    // menu's does, so the option under the pointer is entered once.
+    _mainMenuOptions->focusFrontPage();
     changeScreen(Screen::Options);
 }
 
