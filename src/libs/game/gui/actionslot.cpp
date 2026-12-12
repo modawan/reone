@@ -30,6 +30,7 @@
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/sounds.h"
+#include "reone/game/object.h"
 #include "reone/game/object/item.h"
 #include "reone/game/types.h"
 #include "reone/graphics/imagequad.h"
@@ -43,6 +44,15 @@ namespace game {
 
 static std::string g_attackIcon("i_attack");
 static constexpr char kDoorSaberIcon[] = "i_doorsaber";
+
+static constexpr int kAttackStrRef = 375;
+static constexpr int kBashStrRef = 368;
+static constexpr int kDisableMineStrRef = 370;
+// TSL's own: only TSL offers these entries, and KotOR's talk table has other
+// text at these strings.
+static constexpr int kDoorSaberStrRef = 48208;
+static constexpr int kMineOnDoorStrRef = 48089;
+static constexpr int kMineOnLockStrRef = 48180;
 
 /** The menu messages of a refused power. */
 static constexpr uint32_t kInsufficientForceMessage = 38613;
@@ -262,6 +272,61 @@ void renderContextActionIconWithOpacity(const ContextAction &action, glm::mat4 t
     graphics::drawImageQuad(services.graphics, *texture, transform,
                             glm::vec4(1.0f, 1.0f, 1.0f, opacity),
                             graphics::ShaderProgramId::mvpIcon);
+}
+
+/** The name of the feat \p type; empty when there is no such feat. */
+static std::string featName(FeatType type, ServicesView &services) {
+    std::shared_ptr<Feat> feat(services.game.feats.get(type));
+    return feat ? feat->name : std::string();
+}
+
+std::string contextActionPowerName(const ContextAction &action, ServicesView &services) {
+    return action.feat != FeatType::Invalid ? featName(action.feat, services) : action.spell->name;
+}
+
+std::string withItemCount(const std::string &name, int count) {
+    return count > 1 ? name + " (" + std::to_string(count) + ")" : name;
+}
+
+std::string targetEntryName(const ContextAction &action, const Object &target, const Game &game, ServicesView &services) {
+    std::string name;
+    int count = 0;
+    switch (action.type) {
+    case ActionType::AttackObject:
+        return game.getInterfaceText(target.type() == ObjectType::Creature ? kAttackStrRef : kBashStrRef);
+    case ActionType::DoorSaber:
+        return game.getInterfaceText(kDoorSaberStrRef);
+    case ActionType::UseFeat:
+        return featName(action.feat, services);
+    case ActionType::UseSkill:
+        if (!action.item) {
+            if (action.skill == SkillType::Security) {
+                return game.getInterfaceText(kSecurityStrRef);
+            }
+            const bool recover = action.subSkill == static_cast<int>(SubSkill::RecoverTrap);
+            return game.getInterfaceText(recover ? kRecoverActionStrRef : kDisableMineStrRef);
+        }
+        name = action.item->localizedName();
+        if (action.skill == SkillType::Demolitions) {
+            // A mine kit says whether it is set on a door or a lock.
+            const bool door = target.type() == ObjectType::Door;
+            name += " (" + game.getInterfaceText(door ? kMineOnDoorStrRef : kMineOnLockStrRef) + ")";
+            count = action.item->stackSize();
+        } else {
+            count = std::max(action.item->stackSize(), action.item->charges());
+        }
+        break;
+    case ActionType::CastSpellAtObject:
+        if (!action.item || action.equipmentPower) {
+            return contextActionPowerName(action, services);
+        }
+        name = action.item->localizedName();
+        count = action.containerUse ? std::max(action.item->stackSize(), action.item->charges()) : action.item->stackSize();
+        break;
+    default:
+        return "";
+    }
+    return withItemCount(name, count);
 }
 
 } // namespace game

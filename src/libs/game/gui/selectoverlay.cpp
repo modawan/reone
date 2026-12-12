@@ -49,6 +49,7 @@
 #include "reone/graphics/meshregistry.h"
 #include "reone/graphics/shaderregistry.h"
 #include "reone/graphics/texture.h"
+#include "reone/graphics/textutil.h"
 #include "reone/graphics/uniforms.h"
 #include "reone/resource/di/services.h"
 #include "reone/resource/provider/fonts.h"
@@ -81,36 +82,46 @@ static constexpr int kActionArrowHeight = (kActionHeight - kActionWidth) / 2;
 /** The tutorial window that the first action-menu scroll brings. */
 static constexpr int kActionMenuTutorial = 5;
 // The hover reticle shows only this many pixels inside the edges of the HUD's
-// arrow margin, and at this opacity.
-static constexpr float kHoverReticleEdge = 32.0f;
+// arrow margin. Nearer the edges a selected target shows an arrow this size
+// instead of its reticle.
+static constexpr float kReticleEdge = 32.0f;
+// The hover reticle is drawn at this opacity.
 static constexpr float kHoverReticleAlpha = 0.5f;
 
-// The hover reticle's sizes in pixels: near, and far for a creature and for
-// anything else.
-static constexpr int kHoverReticleNearSize = 64;
-static constexpr int kHoverReticleFarCreatureSize = 16;
-static constexpr int kHoverReticleFarSize = 32;
-// The distances in metres within which the hover reticle shows its near size,
-// and beyond which its far size: TSL shrinks it sooner for anything but a creature.
-static constexpr double kHoverReticleNearDistance = 5.0;
-static constexpr double kHoverReticleFarDistance = 30.0;
-static constexpr double kHoverReticleFarDistanceTSL = 10.0;
+// A reticle's sizes in pixels, hover or selected: near, and far for a
+// creature and for anything else.
+static constexpr int kReticleNearSize = 64;
+static constexpr int kReticleFarCreatureSize = 16;
+static constexpr int kReticleFarSize = 32;
+// The distances in metres within which a reticle shows its near size, and
+// beyond which its far size: TSL shrinks it sooner for anything but a creature.
+static constexpr double kReticleNearDistance = 5.0;
+static constexpr double kReticleFarDistance = 30.0;
+static constexpr double kReticleFarDistanceTSL = 10.0;
+// The combat reticle swells by this many pixels on a new hostile target, and
+// shrinks back over this many seconds.
+static constexpr int kCombatReticleSwell = 64;
+static constexpr float kCombatReticleSwellSeconds = 0.5f;
+// A menu over a target behind the camera keeps this many pixels from where
+// the target projects.
+static constexpr float kMenuPointSpacing = 32.0f;
 
-// The hover reticle is 64 pixels across within 5 metres of the leader and
-// shrinks steadily to its far size: 16 pixels at 30 metres for a creature,
-// 32 pixels for anything else, reached at 10 metres in TSL and at 30 in KotOR.
-static int hoverReticleSize(bool creature, bool tsl, float distance2) {
-    const double farDistance = !creature && tsl ? kHoverReticleFarDistanceTSL : kHoverReticleFarDistance;
-    const int farSize = creature ? kHoverReticleFarCreatureSize : kHoverReticleFarSize;
+// A reticle, hover or selected, is 64 pixels across within 5 metres of the
+// leader and shrinks steadily to its far size: 16 pixels at 30 metres for a
+// creature, 32 pixels for anything else, reached at 10 metres in TSL and at
+// 30 in KotOR.
+static int reticleSize(bool creature, bool tsl, float distance2) {
+    const double farDistance = !creature && tsl ? kReticleFarDistanceTSL : kReticleFarDistance;
+    const int farSize = creature ? kReticleFarCreatureSize : kReticleFarSize;
     const double distance = std::sqrt(static_cast<double>(distance2));
     if (distance >= farDistance) {
         return farSize;
     }
-    if (distance <= kHoverReticleNearDistance) {
-        return kHoverReticleNearSize;
+    if (distance <= kReticleNearDistance) {
+        return kReticleNearSize;
     }
-    const double span = farDistance - kHoverReticleNearDistance;
-    return kHoverReticleNearSize - static_cast<int>((distance - kHoverReticleNearDistance) / span * (kHoverReticleNearSize - farSize));
+    const double span = farDistance - kReticleNearDistance;
+    return kReticleNearSize - static_cast<int>((distance - kReticleNearDistance) / span * (kReticleNearSize - farSize));
 }
 
 // A trap the leader knows about, flagged or found by it, that is hostile to it.
@@ -173,18 +184,23 @@ SelectionOverlay::SelectionOverlay(
     layOutColumns({});
 }
 
-void SelectionOverlay::init(
-    std::shared_ptr<gui::Control> arrowMargin,
-    std::shared_ptr<gui::Control> healthBackground,
-    const std::array<ColumnControls, kNumActionSlots> &columns) {
+void SelectionOverlay::init(const LayoutControls &controls, const std::array<ColumnControls, kNumActionSlots> &columns) {
     layOutColumns(columns);
-    _arrowMargin = std::move(arrowMargin);
-    _healthBackground = std::move(healthBackground);
+    _arrowMargin = controls.arrowMargin;
+    _healthBackground = controls.healthBackground;
+    _nameControl = controls.name;
+    _nameBackgroundControl = controls.nameBackground;
+    _healthBarControl = controls.healthBar;
+    _menuBackgroundControl = controls.menuBackground;
+    _pauseButtonControl = controls.pauseButton;
     _font = _services.resource.fonts.get("dialogfont16x16");
     _friendlyReticle = _services.resource.textures.get("friendlyreticle", TextureUsage::GUI);
     _friendlyReticle2 = _services.resource.textures.get("friendlyreticle2", TextureUsage::GUI);
     _hostileReticle = _services.resource.textures.get("hostilereticle", TextureUsage::GUI);
     _hostileReticle2 = _services.resource.textures.get("hostilereticle2", TextureUsage::GUI);
+    _combatReticle = _services.resource.textures.get("combatreticle", TextureUsage::GUI);
+    _friendlyArrow = _services.resource.textures.get("friendlyarrow", TextureUsage::GUI);
+    _hostileArrow = _services.resource.textures.get("hostilearrow", TextureUsage::GUI);
     _friendlyScroll = _services.resource.textures.get("lbl_miscroll_f", TextureUsage::GUI);
     _hostileScroll = _services.resource.textures.get("lbl_miscroll_h", TextureUsage::GUI);
     _hilightedScroll = _services.resource.textures.get("lbl_miscroll_hi", TextureUsage::GUI);
@@ -212,6 +228,7 @@ void SelectionOverlay::layOutColumns(const std::array<ColumnControls, kNumAction
                 {left, kActionArrowHeight, kActionWidth, kActionWidth}};
         }
         _columnsSize = {kNumActionSlots * kActionWidth + (kNumActionSlots - 1) * kActionBarMargin, kActionHeight};
+        _columnsTop.reset();
         return;
     }
     const auto authored = [](const gui::Control &control) {
@@ -236,14 +253,15 @@ void SelectionOverlay::layOutColumns(const std::array<ColumnControls, kNumAction
         _columns[i] = ColumnLayout {fromOrigin(*column.frame), fromOrigin(*column.previous), fromOrigin(*column.next), fromOrigin(*column.icon)};
     }
     _columnsSize = end - origin;
+    _columnsTop = origin.y;
 }
 
 // The columns stand centred on the menu's point, a margin above the reticle.
 glm::vec4 SelectionOverlay::getColumnScreenRect(const glm::ivec4 &part) const {
     const GraphicsOptions &opts = _game.options().graphics;
     const float scale = layoutScale();
-    const float left = opts.width * _menuScreenCoords.x - _columnsSize.x * scale / 2.0f;
-    const float top = opts.height * (1.0f - _menuScreenCoords.y) - (_reticleHeight / 2.0f + _columnsSize.y + kOffsetToReticle + kActionBarMargin) * scale;
+    const float left = opts.width * _menuScreenCoords.x - _columnsSize.x * scale / 2.0f + _menuOffset.x;
+    const float top = opts.height * (1.0f - _menuScreenCoords.y) - (_reticleHeight / 2.0f + _columnsSize.y + kOffsetToReticle + kActionBarMargin) * scale + _menuOffset.y;
     return {left + part.x * scale, top + part.y * scale, part.z * scale, part.w * scale};
 }
 
@@ -492,14 +510,14 @@ void SelectionOverlay::update(float dt) {
         const GraphicsOptions &opts = _game.options().graphics;
         const float x = opts.width * _hilightedScreenCoords.x;
         const float y = opts.height * (1.0f - _hilightedScreenCoords.y);
-        const float edge = kHoverReticleEdge * layoutScale();
+        const float edge = kReticleEdge * layoutScale();
         const auto &margin = _arrowMargin->extent();
         const bool inside = x >= margin.left + edge && x <= margin.left + margin.width - edge &&
                             y >= margin.top + edge && y <= margin.top + margin.height - edge;
 
         if (_hilightedScreenCoords.z < 1.0f && inside) {
             _hilightedObject = hilightedObject;
-            _hilightedReticleSize = hoverReticleSize(
+            _hilightedReticleSize = reticleSize(
                 hilightedObject->type() == ObjectType::Creature, _game.isTSL(),
                 glm::distance2(leader->position(), hilightedObject->position()));
             _hilightedHostile = isHoverHostile(*hilightedObject, *leader, *module, _game);
@@ -509,8 +527,11 @@ void SelectionOverlay::update(float dt) {
     auto selectedObject = area->selectedObject();
     if (selectedObject) {
         _selectedScreenCoords = area->getSelectableScreenCoords(selectedObject, projection, view);
+        // A target behind the camera stays selected, its menu at the side of
+        // its bounds; only a point the camera cannot place drops it.
+        _selectedBehind = _selectedScreenCoords.z >= 1.0f;
 
-        if (_selectedScreenCoords.z < 1.0f) {
+        if (std::isfinite(_selectedScreenCoords.x) && std::isfinite(_selectedScreenCoords.y)) {
             _selectedObject = selectedObject;
             updateMenuScreenCoords(*selectedObject, projection, view);
 
@@ -598,11 +619,90 @@ void SelectionOverlay::update(float dt) {
         }
     }
 
+    refreshTitle();
+
+    // The selected reticle is sized as the hover one. The combat reticle
+    // swells on each new hostile creature selected in combat, then shrinks
+    // back.
+    if (_selectedObject) {
+        const auto leader = _game.party().getLeader();
+        const bool creature = _selectedObject->type() == ObjectType::Creature;
+        _selectedReticleSize = leader ? reticleSize(creature, _game.isTSL(), glm::distance2(leader->position(), _selectedObject->position()))
+                                      : kReticleNearSize;
+        if (_selectedObject->id() != _swellTargetId) {
+            _swellTargetId = _selectedObject->id();
+            _combatSwell.reset();
+        }
+        if (creature && _selectedHostile && leader && leader->partyCombatMode()) {
+            _combatSwell = _combatSwell ? std::max(0.0f, *_combatSwell - dt) : kCombatReticleSwellSeconds;
+            _selectedReticleSize += static_cast<int>(*_combatSwell / kCombatReticleSwellSeconds * kCombatReticleSwell);
+        }
+        if (!_menuHeld) {
+            placeMenu();
+        }
+    }
+
     // Columns no longer shown drop the pointer's hover, so that no column
     // shows as hovered.
     if (!columnsShown()) {
         clearHover();
     }
+}
+
+// The menu stands from the arrow margin's left to as far from the right,
+// between the menu strip's bottom and the pause button's top.
+glm::vec4 SelectionOverlay::menuBounds() const {
+    const GraphicsOptions &opts = _game.options().graphics;
+    const float left = _arrowMargin ? static_cast<float>(_arrowMargin->extent().left) : 0.0f;
+    float top = 0.0f;
+    if (_menuBackgroundControl) {
+        const auto &strip = _menuBackgroundControl->extent();
+        top = static_cast<float>(strip.top + strip.height);
+    }
+    const float bottom = _pauseButtonControl ? static_cast<float>(_pauseButtonControl->extent().top) : static_cast<float>(opts.height);
+    return {left, top, opts.width - 2.0f * left, bottom - top};
+}
+
+glm::vec4 SelectionOverlay::menuBlockRect() const {
+    glm::vec4 block = healthBarRect();
+    if (_font && !_title.empty()) {
+        block = rectUnion(block, titleBarRect());
+    }
+    if (columnsShown()) {
+        for (int i = 0; i < kNumActionSlots; ++i) {
+            block = rectUnion(block, getColumnScreenBounds(i));
+        }
+    }
+    return block;
+}
+
+// A target before the camera keeps its menu where it stands, moved inside
+// the bounds. One behind it has its menu at the side of the bounds across
+// from where it projects, above or below that point, and inside the bounds.
+void SelectionOverlay::placeMenu() {
+    _menuOffset = glm::vec2(0.0f);
+    const glm::vec4 bounds = menuBounds();
+    const glm::vec4 block = menuBlockRect();
+    glm::vec2 position {block.x, block.y};
+    if (_selectedBehind) {
+        const GraphicsOptions &opts = _game.options().graphics;
+        const float x = opts.width * _menuScreenCoords.x;
+        const float y = opts.height * (1.0f - _menuScreenCoords.y);
+        const float spacing = kMenuPointSpacing * layoutScale();
+        position.x = x < opts.width / 2.0f ? bounds.x + bounds.z - block.z : bounds.x;
+        if (y < bounds.y + spacing) {
+            position.y = bounds.y + bounds.w - block.w - spacing;
+        } else if (y > bounds.y + bounds.w - spacing) {
+            position.y = bounds.y;
+        } else if (y < opts.height / 2.0f) {
+            position.y = opts.height - (block.w + y + spacing);
+        } else {
+            position.y = y - spacing - block.w;
+        }
+    }
+    position.x = std::max(bounds.x, std::min(bounds.x + bounds.z - block.z, position.x));
+    position.y = std::max(bounds.y, std::min(bounds.y + bounds.w - block.w, position.y));
+    _menuOffset = position - glm::vec2(block.x, block.y);
 }
 
 void SelectionOverlay::render(bool leaderDown) {
@@ -614,13 +714,93 @@ void SelectionOverlay::render(bool leaderDown) {
                           size, size, kHoverReticleAlpha);
         }
         if (_selectedObject) {
-            auto &texture = _selectedHostile ? *_hostileReticle2 : *_friendlyReticle2;
-            renderReticle(texture, _selectedScreenCoords, texture.width() * scale, texture.height() * scale, 1.0f);
+            renderSelectedReticle();
             renderActionBar(leaderDown);
             renderTitleBar();
             renderHealthBar();
         }
     });
+}
+
+// A selected target near the arrow margin's edges, or behind the camera,
+// shows an arrow at the edge turned toward it: from the left or right edge
+// level with it, or from the top or bottom edge above or below it; one behind
+// the camera shows on the side across from where it projects. Elsewhere it
+// shows its reticle: the combat reticle for a hostile creature in combat.
+void SelectionOverlay::renderSelectedReticle() {
+    const GraphicsOptions &opts = _game.options().graphics;
+    const float scale = layoutScale();
+    const float x = opts.width * _selectedScreenCoords.x;
+    const float y = opts.height * (1.0f - _selectedScreenCoords.y);
+    const auto &margin = _arrowMargin->extent();
+    const float left = static_cast<float>(margin.left);
+    const float top = static_cast<float>(margin.top);
+    const float right = left + margin.width;
+    const float bottom = top + margin.height;
+    const float edge = kReticleEdge * scale;
+    // Beside an edge, the arrow stands level with the target, kept inside
+    // the margin.
+    const auto beside = [&]() {
+        if (y < top + edge) {
+            return top;
+        }
+        if (y > bottom - edge) {
+            return bottom - edge;
+        }
+        return y - edge / 2.0f;
+    };
+    std::optional<glm::vec2> arrow;
+    float rotation = 0.0f;
+    if (_selectedBehind) {
+        arrow = glm::vec2(left, 0.0f);
+        if (x < opts.width / 2.0f) {
+            rotation = 180.0f;
+            arrow->x = right - edge;
+        }
+        if (y < top + edge) {
+            arrow->y = bottom - edge;
+        } else if (y > bottom - edge) {
+            arrow->y = top;
+        } else if (y < opts.height / 2.0f) {
+            arrow->y = opts.height - (y + edge / 2.0f);
+        } else {
+            arrow->y = y - edge / 2.0f;
+        }
+    } else if (x < left + edge) {
+        arrow = glm::vec2(left, beside());
+    } else if (x > right - edge) {
+        arrow = glm::vec2(right - edge, beside());
+        rotation = 180.0f;
+    } else if (y < top + edge) {
+        arrow = glm::vec2(x - edge / 2.0f, top);
+        rotation = 270.0f;
+    } else if (y > bottom - edge) {
+        arrow = glm::vec2(x - edge / 2.0f, bottom - edge);
+        rotation = 90.0f;
+    }
+    if (arrow) {
+        const auto &texture = _selectedHostile ? _hostileArrow : _friendlyArrow;
+        if (!texture) {
+            return;
+        }
+        // The art points left; the turn is counted the other way round from
+        // the screen's.
+        glm::mat4 transform(1.0f);
+        transform = glm::translate(transform, glm::vec3(arrow->x + edge / 2.0f, arrow->y + edge / 2.0f, 0.0f));
+        transform = glm::rotate(transform, glm::radians(-rotation), glm::vec3(0.0f, 0.0f, 1.0f));
+        transform = glm::translate(transform, glm::vec3(-edge / 2.0f, -edge / 2.0f, 0.0f));
+        transform = glm::scale(transform, glm::vec3(edge, edge, 1.0f));
+        drawImageQuad(_services.graphics, *texture, transform, glm::vec4(1.0f), ShaderProgramId::mvpIcon);
+        return;
+    }
+    const auto leader = _game.party().getLeader();
+    const bool combat = _selectedObject->type() == ObjectType::Creature && _selectedHostile && leader && leader->partyCombatMode();
+    Texture *texture = _selectedHostile ? _hostileReticle2.get() : _friendlyReticle2.get();
+    if (combat && _combatReticle) {
+        texture = _combatReticle.get();
+    }
+    const float size = _selectedReticleSize * scale;
+    renderReticle(*texture, _selectedScreenCoords, size, size, 1.0f);
 }
 
 void SelectionOverlay::renderReticle(Texture &texture, const glm::vec3 &screenCoords, float width, float height, float alpha) {
@@ -641,7 +821,8 @@ void SelectionOverlay::renderReticle(Texture &texture, const glm::vec3 &screenCo
 // on any part of the menu, its name and health bar as well as its columns,
 // and for half a second after it leaves, the menu stays put.
 void SelectionOverlay::updateMenuScreenCoords(const Object &object, const glm::mat4 &projection, const glm::mat4 &view) {
-    if (object.id() == _menuObjectId && _menuHoldSeconds > 0.0f) {
+    _menuHeld = object.id() == _menuObjectId && _menuHoldSeconds > 0.0f;
+    if (_menuHeld) {
         return;
     }
     _menuObjectId = object.id();
@@ -651,6 +832,13 @@ void SelectionOverlay::updateMenuScreenCoords(const Object &object, const glm::m
     }
     const bool tall = boost::iequals(object.tag(), "zaalbar") || boost::iequals(object.tag(), "hk47");
     const glm::vec3 anchor {object.position() + glm::vec3(0.0f, 0.0f, tall ? kTallMenuHeight : kMenuHeight)};
+    // A point in the camera's plane has no place on the screen; the menu then
+    // stands where the reticle does.
+    if ((projection * view * glm::vec4(anchor, 1.0f)).w == 0.0f) {
+        _menuScreenCoords = _selectedScreenCoords;
+        return;
+    }
+
     static const glm::vec4 viewport(0.0f, 0.0f, 1.0f, 1.0f);
     _menuScreenCoords = glm::project(anchor, view, projection, viewport);
 }
@@ -672,13 +860,27 @@ std::string SelectionOverlay::nameLabel(const Object &object) const {
     return name + (strings.language() == resource::Language::English ? " (Empty)" : " *");
 }
 
+std::string SelectionOverlay::hoveredEntryName() const {
+    if (!columnsShown() || _selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size()) {
+        return "";
+    }
+    const ActionSlot &slot = _actionSlots[_selectedActionSlot];
+    if (slot.indexSelected >= slot.actions.size()) {
+        return "";
+    }
+    return targetEntryName(slot.actions[slot.indexSelected], *_selectedObject, _game, _services);
+}
+
 std::string SelectionOverlay::titleText() const {
     // Object-local feedback has priority over the menu error. The error is
     // UI-owned: changing it must not alter the object's script feedback text.
     auto title = !_selectedObject->feedbackText().empty()
                      ? _selectedObject->feedbackText()
                  : _feedback.active() ? _feedback.text(_game)
-                                      : nameLabel(*_selectedObject);
+                                      : hoveredEntryName();
+    if (title.empty()) {
+        title = nameLabel(*_selectedObject);
+    }
     // TSL shows the title with its actions hidden.
     if (_game.isTSL()) {
         title = _game.substituteLogTokens(std::move(title));
@@ -691,31 +893,59 @@ float SelectionOverlay::titleFontScale() const {
     return layoutScale() * kObjectTitleScale * opts.guiTextScale * (_game.isTSL() ? 1.0f : kK1CombatTextScale);
 }
 
-// The title bar stands above the health bar, with a gap of one unit between
-// them; with actions both stand above the columns.
-glm::vec4 SelectionOverlay::titleBarRect() const {
-    const GraphicsOptions &opts = _game.options().graphics;
+float SelectionOverlay::titleWidth() const {
     const float scale = layoutScale();
-    const float titleScale = scale * kObjectTitleScale;
-    const float barWidth = kTitleBarWidth * titleScale;
-    const float barHeight = _font->height() * titleFontScale() + kTitleBarPadding * titleScale;
-    const glm::vec4 health = healthBarRect();
-    return {opts.width * _menuScreenCoords.x - barWidth / 2.0f, health.y - scale - barHeight, barWidth, barHeight};
+    return _nameControl ? _nameControl->authoredExtent().width * scale : kTitleBarWidth * scale * kObjectTitleScale;
 }
 
-// The health bar stands a margin above the reticle, or with actions above the
-// columns.
+std::vector<std::string> SelectionOverlay::titleLines(const std::string &title) const {
+    return breakText(title, *_font, static_cast<int>(titleWidth()), titleFontScale());
+}
+
+void SelectionOverlay::refreshTitle() {
+    _title = _selectedObject ? titleText() : std::string();
+    _titleLines = _font && !_title.empty() ? titleLines(_title) : std::vector<std::string>();
+}
+
+// The title stands above the health bar, the layout's gap between them, as
+// wide as the layout's name and as tall as its lines; with actions both
+// stand above the columns.
+glm::vec4 SelectionOverlay::titleBarRect() const {
+    const float scale = layoutScale();
+    const float titleScale = scale * kObjectTitleScale;
+    const float width = titleWidth();
+    float gap = scale;
+    if (_nameControl && _healthBarControl) {
+        const auto &name = _nameControl->authoredExtent();
+        gap = (_healthBarControl->authoredExtent().top - (name.top + name.height)) * scale;
+    }
+    const int lines = std::max(1, static_cast<int>(_titleLines.size()));
+    const float fontScale = titleFontScale();
+    const float height = _font->height() * fontScale + (lines - 1) * _font->lineAdvance(fontScale) + kTitleBarPadding * titleScale;
+    const glm::vec4 health = healthBarRect();
+    return {health.x + (health.z - width) / 2.0f, health.y - gap - height, width, height};
+}
+
+// The health bar is as wide and as tall as the layout's. It stands a margin
+// above the reticle, or with actions the layout's gap above the columns.
 glm::vec4 SelectionOverlay::healthBarRect() const {
     const GraphicsOptions &opts = _game.options().graphics;
     const float scale = layoutScale();
-    const float titleScale = scale * kObjectTitleScale;
-    const float barWidth = kTitleBarWidth * titleScale;
-    const float healthBarHeight = kHealthBarHeight * titleScale;
-    float y = opts.height * (1.0f - _menuScreenCoords.y) - _reticleHeight * scale / 2.0f - healthBarHeight - kOffsetToReticle * scale;
-    if (_hasActions) {
-        y -= (_columnsSize.y + 2 * kActionBarMargin) * scale;
+    glm::vec2 size {kTitleBarWidth * kObjectTitleScale, kHealthBarHeight * kObjectTitleScale};
+    float columnsGap = 2.0f * kActionBarMargin;
+    if (_healthBarControl) {
+        const auto &bar = _healthBarControl->authoredExtent();
+        size = {bar.width, bar.height};
+        if (_columnsTop) {
+            columnsGap = static_cast<float>(*_columnsTop - (bar.top + bar.height));
+        }
     }
-    return {opts.width * _menuScreenCoords.x - barWidth / 2.0f, y, barWidth, healthBarHeight};
+    size *= scale;
+    float y = opts.height * (1.0f - _menuScreenCoords.y) - _reticleHeight * scale / 2.0f - size.y - kOffsetToReticle * scale + _menuOffset.y;
+    if (_hasActions) {
+        y = getColumnScreenRect(glm::ivec4(0)).y - columnsGap * scale - size.y;
+    }
+    return {opts.width * _menuScreenCoords.x - size.x / 2.0f + _menuOffset.x, y, size.x, size.y};
 }
 
 TargetMenuPart SelectionOverlay::partAt(float x, float y) const {
@@ -740,7 +970,7 @@ TargetMenuPart SelectionOverlay::partAt(float x, float y) const {
         }
     }
     glm::vec4 target = health;
-    if (_font && !titleText().empty()) {
+    if (_font && !_title.empty()) {
         const glm::vec4 title = titleBarRect();
         target = {title.x, title.y, title.z, target.y + target.w - title.y};
     }
@@ -759,29 +989,36 @@ bool SelectionOverlay::controlAt(float x, float y) const {
 }
 
 void SelectionOverlay::renderTitleBar() {
-    const std::string title = titleText();
-    if (title.empty()) {
+    if (!_font || _title.empty()) {
         return;
     }
 
+    // The name stands on the art of the layout's name background, stretched
+    // over it in its colour, or without that art on a dark band, and is
+    // written in the layout name's colour, one centred line under another.
     const glm::vec4 rect = titleBarRect();
-    {
-        glm::mat4 transform(1.0f);
-        transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
-        transform = glm::scale(transform, glm::vec3(rect.z, rect.w, 1.0f));
-
+    glm::mat4 transform(1.0f);
+    transform = glm::translate(transform, glm::vec3(rect.x, rect.y, 0.0f));
+    transform = glm::scale(transform, glm::vec3(rect.z, rect.w, 1.0f));
+    if (_nameBackgroundControl && _nameBackgroundControl->hasBorder() && _nameBackgroundControl->border().fill) {
+        const auto &background = _nameBackgroundControl->border();
+        drawImageQuad(_services.graphics, *background.fill, transform, glm::vec4(background.color, background.alpha), ShaderProgramId::mvpTexture);
+    } else {
         _services.graphics.uniforms.setLocals([this, transform](auto &locals) {
             locals.reset();
             locals.model = std::move(transform);
-            locals.color = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
-            locals.color.a = 0.5f;
+            locals.color = glm::vec4(0.0f, 0.0f, 0.0f, 0.5f);
         });
         _services.graphics.context.useProgram(_services.graphics.shaderRegistry.get(ShaderProgramId::mvpColor));
         _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
     }
-    {
-        glm::vec3 position(rect.x + rect.z / 2.0f, rect.y + rect.w / 2.0f, 0.0f);
-        _font->render(title, position, getColorFromSelectedObject(), TextGravity::CenterCenter, titleFontScale());
+    const glm::vec3 color = _nameControl ? _nameControl->text().color : getColorFromSelectedObject();
+    const float fontScale = titleFontScale();
+    const float padding = kTitleBarPadding * layoutScale() * kObjectTitleScale;
+    glm::vec3 position(rect.x + rect.z / 2.0f, rect.y + padding / 2.0f + _font->height() * fontScale / 2.0f, 0.0f);
+    for (const auto &line : _titleLines) {
+        _font->render(line, position, color, TextGravity::CenterCenter, fontScale);
+        position.y += _font->lineAdvance(fontScale);
     }
 }
 
@@ -809,7 +1046,7 @@ void SelectionOverlay::renderHealthBar() {
 
     // The share is filled with the art of a poisoned target, or else of a
     // hostile or a friendly one, stretched over it; without the art, in the
-    // title's colour.
+    // target's colour, red for a hostile one.
     const auto creature = std::dynamic_pointer_cast<Creature>(_selectedObject);
     const bool poisoned = creature && creature->isPoisoned();
     const auto &art = poisoned ? _poisonBar : _selectedHostile ? _enemyBar
