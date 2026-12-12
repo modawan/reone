@@ -2794,4 +2794,38 @@ TEST_F(SnapshotFixture, kept_combat_information_names_the_weapons_now_wielded) {
     EXPECT_EQ(2u, written->getUint("NumAttacks"));
 }
 
+// A kept record holds more of a party member's follow state and of each
+// level than is modelled; writing the modelled part keeps the rest.
+TEST_F(SnapshotFixture, kept_follow_state_and_level_history_keep_unmodelled_fields) {
+    auto follow = Gff::Builder().type(0).field(Gff::Field::newFloat("MaxSpeed", 5.4f)).build();
+    auto level = Gff::Builder().type(0)
+        .field(Gff::Field::newByte("LvlStatHitDie", 1))
+        .field(Gff::Field::newByte("LvlStatClass", 2))
+        .build();
+    auto earlier = Gff::Builder().type(0xbead)
+        .field(Gff::Field::newStruct("FollowInfo", follow))
+        .field(Gff::Field::newList("LvlStatList", {level}))
+        .build();
+    player->captureSaveRecord(
+        *earlier,
+        SerializedIdentityContext::moduleGraph("tat_m17ab"),
+        {SaveRecordOriginKind::ModulePlayer, "tat_m17ab"});
+    player->setPC(true);
+    TestGameModule::setLevelHitDice(*player, {8, 6});
+
+    auto saved = ModuleSnapshotBuilder(game, "tat_m17ab").build();
+
+    ASSERT_TRUE(saved) << saved.message;
+    auto record = saved.snapshot->ifo->getList("Mod_PlayerList").front();
+    auto followInfo = record->findStruct("FollowInfo");
+    ASSERT_TRUE(followInfo);
+    EXPECT_TRUE(followInfo->has("InSafetyRange"));
+    EXPECT_FLOAT_EQ(5.4f, followInfo->getFloat("MaxSpeed"));
+    const auto levels = record->getList("LvlStatList");
+    ASSERT_EQ(2, levels.size());
+    EXPECT_EQ(8u, levels[0]->getUint("LvlStatHitDie"));
+    EXPECT_EQ(2u, levels[0]->getUint("LvlStatClass"));
+    EXPECT_FALSE(levels[1]->has("LvlStatClass"));
+}
+
 } // namespace

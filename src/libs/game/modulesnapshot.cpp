@@ -1322,8 +1322,13 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
     removeSaveField(record, "PartyIdKind");
     removeSaveField(record, "PartyIdSlot");
     // A party member's follow state: whether it was within 5 m of the leader.
+    // What else a kept record holds of it stays.
     if (_game.party().isMember(creature)) {
-        auto followInfo = Gff::Builder().field(Gff::Field::newByte("InSafetyRange", creature._withinSafetyRange)).build();
+        auto followInfo = record.findStruct("FollowInfo");
+        if (!followInfo) {
+            followInfo = emptyRecord(0);
+        }
+        put(*followInfo, Gff::Field::newByte("InSafetyRange", creature._withinSafetyRange));
         put(record, Gff::Field::newStruct("FollowInfo", std::move(followInfo)));
     }
     put(record, Gff::Field::newInt("PlayerCreated", creature._playerCreated));
@@ -1366,9 +1371,16 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
     // up.
     if (creature._isPC &&
         (_game.party().controlledNpc() == kNpcPlayer || &creature == _game.party().actualPlayer().get())) {
+        // A level a kept record describes keeps what else the record holds
+        // of it: the class, abilities, skills, feats and powers it gave.
+        const auto kept = record.getList("LvlStatList");
         std::vector<std::shared_ptr<Gff>> levels;
-        for (const auto &level : creature._levelStats) {
-            levels.push_back(Gff::Builder().type(0).field(Gff::Field::newByte("LvlStatHitDie", level.hitDie)).field(Gff::Field::newByte("LvlStatForce", level.forcePoints)).build());
+        for (size_t index = 0; index < creature._levelStats.size(); ++index) {
+            const auto &level = creature._levelStats[index];
+            auto entry = index < kept.size() ? kept[index]->deepCopy() : emptyRecord(0);
+            put(*entry, Gff::Field::newByte("LvlStatHitDie", level.hitDie));
+            put(*entry, Gff::Field::newByte("LvlStatForce", level.forcePoints));
+            levels.push_back(std::move(entry));
         }
         put(record, Gff::Field::newList("LvlStatList", std::move(levels)));
     } else {
