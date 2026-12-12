@@ -86,6 +86,15 @@ private:
 
     void onGUILoaded() override;
     void describeCard(std::optional<size_t> collectionIndex);
+    /** A collection card dropped on a chosen slot takes that slot. */
+    void dropAvailable(size_t collectionIndex);
+    /**
+     * A chosen card dropped on another chosen slot changes places with it,
+     * and one dropped on the collection goes back to it.
+     */
+    void dropChosen(size_t chosenIndex);
+    /** The chosen slot under the pointer, filled or not. */
+    std::optional<size_t> chosenSlotUnderPointer() const;
 };
 
 class PazaakBoardGUI : public GameGUI {
@@ -130,6 +139,13 @@ private:
 
     void onGUILoaded() override;
     void refreshAfterCommand(pazaak::ActionError error);
+    /** Plays the hand card, asking first while the tutorial asks. */
+    void playHandCard(size_t handIndex);
+    /**
+     * Turns the hand card's sign, for a card whose sign can be chosen.
+     * @return whether it turned
+     */
+    bool flipHandCard(size_t handIndex);
     /**
      * Leaves a set both sides ended on nine cards, or asks whether to
      * forfeit.
