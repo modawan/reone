@@ -326,7 +326,23 @@ bool SelectionOverlay::columnsShown() const {
 }
 
 bool SelectionOverlay::handleMouseMotion(const input::MouseMotionEvent &event) {
+    pointMenuAt(glm::ivec2(event.x, event.y));
     return hoverAt(event.x, event.y);
+}
+
+// The pointer reaches the menu where the HUD gives it to the menu, not where
+// a HUD control under the gaps of its columns takes it, in play and in a
+// conversation that leaves the HUD the pointer alike.
+TargetMenuPart SelectionOverlay::pointedPartAt(int x, int y) const {
+    if (_hudHoldsPointer && _hudHoldsPointer(x, y)) {
+        return TargetMenuPart::None;
+    }
+    return partAt(x, y);
+}
+
+void SelectionOverlay::pointMenuAt(const glm::ivec2 &pointer) {
+    _menuPointer = pointer;
+    _pointerOnMenu = pointedPartAt(pointer.x, pointer.y) != TargetMenuPart::None;
 }
 
 bool SelectionOverlay::hoverAt(float x, float y) {
@@ -356,6 +372,7 @@ bool SelectionOverlay::handleMouseButtonDown(const input::MouseButtonEvent &even
     // mouse turns the camera the pointer is hidden and hovers nothing new.
     if (!_game.isMouseLooking()) {
         hoverAt(event.x, event.y);
+        pointMenuAt(glm::ivec2(event.x, event.y));
     }
     if (!columnsShown() || _selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size())
         return false;
@@ -447,8 +464,9 @@ bool SelectionOverlay::handleMouseWheel(const input::MouseWheelEvent &event) {
     // nothing new.
     if (!_game.isMouseLooking()) {
         const glm::ivec2 pointer = _game.pointerPosition();
+        pointMenuAt(pointer);
         if (!hoverAt(pointer.x, pointer.y)) {
-            return _game.targetMenuPartAt(pointer.x, pointer.y) == TargetMenuPart::Actions;
+            return pointedPartAt(pointer.x, pointer.y) == TargetMenuPart::Actions;
         }
     }
     if (!columnsShown() || _selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size())
@@ -480,12 +498,17 @@ bool SelectionOverlay::handleMouseWheel(const input::MouseWheelEvent &event) {
 
 void SelectionOverlay::update(float dt) {
     _feedback.update(dt);
-    // Whether the pointer is on the menu is judged where the menu last stood.
+    // Whether the pointer is on the menu is judged where the menu last stood,
+    // once the pointer has moved; while the mouse turns the camera it is off.
     const glm::ivec2 pointer = _game.pointerPosition();
-    const bool pointerOnMenu = !_game.isMouseLooking() && partAt(pointer.x, pointer.y) != TargetMenuPart::None;
+    if (_game.isMouseLooking()) {
+        _pointerOnMenu = false;
+    } else if (pointer != _menuPointer) {
+        pointMenuAt(pointer);
+    }
     // The menu's hold runs out every frame, whatever is selected, and is
     // full again while the pointer is on the menu.
-    _menuHoldSeconds = pointerOnMenu ? kMenuHoverHoldSeconds : std::max(0.0f, _menuHoldSeconds - dt);
+    _menuHoldSeconds = _pointerOnMenu ? kMenuHoverHoldSeconds : std::max(0.0f, _menuHoldSeconds - dt);
     // TODO: update on selection change only
 
     _hilightedObject.reset();
@@ -646,6 +669,12 @@ void SelectionOverlay::update(float dt) {
     // shows as hovered.
     if (!columnsShown()) {
         clearHover();
+    }
+    // With no menu shown the pointer is on none, and the next menu is placed
+    // over its own target.
+    if (!_selectedObject) {
+        _pointerOnMenu = false;
+        _menuHoldSeconds = 0.0f;
     }
 }
 
@@ -819,13 +848,16 @@ void SelectionOverlay::renderReticle(Texture &texture, const glm::vec3 &screenCo
 // animations do not move: 1.75 m up, or 2 m for the tall Zaalbar and HK-47.
 // Any other object's menu stands where its reticle does. While the pointer is
 // on any part of the menu, its name and health bar as well as its columns,
-// and for half a second after it leaves, the menu stays put.
+// and for half a second after it leaves, the menu stays put. A new target
+// takes the held place only while the pointer is on the menu, as when the
+// game picks another target under it; a target chosen elsewhere, as by a
+// click on it, gets its own place.
 void SelectionOverlay::updateMenuScreenCoords(const Object &object, const glm::mat4 &projection, const glm::mat4 &view) {
-    _menuHeld = object.id() == _menuObjectId && _menuHoldSeconds > 0.0f;
+    _menuHeld = _menuHoldSeconds > 0.0f && (object.id() == _menuObjectId || _pointerOnMenu);
+    _menuObjectId = object.id();
     if (_menuHeld) {
         return;
     }
-    _menuObjectId = object.id();
     if (object.type() != ObjectType::Creature) {
         _menuScreenCoords = _selectedScreenCoords;
         return;

@@ -94,6 +94,8 @@ public:
     void clearHover();
     /** What clears all the leader's actions, which an entry clicked with the alternate actions key held does first. */
     void setOnClearAll(std::function<void()> clearAll) { _clearAll = std::move(clearAll); }
+    /** What tells whether one of the HUD's own controls takes the pointer at a screen point, before the menu. */
+    void setHudHoldsPointer(std::function<bool(int, int)> holds) { _hudHoldsPointer = std::move(holds); }
     /** Take the entry column \p index shows, as a click on its icon does. */
     void useColumn(int index);
     /**
@@ -174,6 +176,14 @@ private:
     glm::vec3 _selectedScreenCoords {0.0f};
     /** Where the action menu of the selected object stands on screen. */
     glm::vec3 _menuScreenCoords {0.0f};
+    /** Where the pointer was when it was last judged on the menu or off it. */
+    glm::ivec2 _menuPointer {-1};
+    /**
+     * Whether the pointer is on the menu, judged when the pointer moves,
+     * presses or turns the wheel; a menu moving under a still pointer is not
+     * taken to be pointed at.
+     */
+    bool _pointerOnMenu {false};
     /** The object the action menu last stood over. */
     uint32_t _menuObjectId {0};
     /**
@@ -202,6 +212,7 @@ private:
     std::map<SelectionGroup, std::array<std::optional<EntryIdentity>, kNumActionSlots>> _selections;
     ActionMenuFeedback _feedback;
     std::function<void()> _clearAll;
+    std::function<bool(int, int)> _hudHoldsPointer;
     /** The wheel's turns over a slot, gathered into whole steps. */
     input::WheelSteps _wheelSteps;
     /** The slot the wheel's turns were gathered over. */
@@ -238,6 +249,10 @@ private:
     std::vector<std::string> _titleLines;
 
     bool handleMouseMotion(const input::MouseMotionEvent &event);
+    /** The part of the menu the pointer reaches at the screen point: none where a HUD control takes it. */
+    TargetMenuPart pointedPartAt(int x, int y) const;
+    /** Judges whether the pointer, at \p pointer, is on the menu. */
+    void pointMenuAt(const glm::ivec2 &pointer);
     /** Hovers the column at the screen point, if any; whether there is one. */
     bool hoverAt(float x, float y);
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);
@@ -247,7 +262,8 @@ private:
     /**
      * Places the selected object's action menu. While the pointer is on the
      * menu, and for half a second after it leaves (_menuHoldSeconds), the
-     * menu stays where it is.
+     * menu stays where it is; for another object only while the pointer is
+     * on it.
      */
     void updateMenuScreenCoords(const Object &object, const glm::mat4 &projection, const glm::mat4 &view);
     void renderTitleBar();
