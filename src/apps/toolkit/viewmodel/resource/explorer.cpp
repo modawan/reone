@@ -19,7 +19,7 @@
 
 #include <wx/stopwatch.h>
 
-#include "reone/audio/format/mp3reader.h"
+#include "reone/audio/format/mp3decoder.h"
 #include "reone/graphics/format/lipreader.h"
 #include "reone/graphics/format/lipwriter.h"
 #include "reone/graphics/format/mdlmdxreader.h"

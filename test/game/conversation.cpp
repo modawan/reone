@@ -222,7 +222,7 @@ std::shared_ptr<Dialog> makeLineDialog(const std::vector<std::string> &texts) {
 std::shared_ptr<AudioClip> makeOneSecondClip() {
     auto clip = std::make_shared<AudioClip>();
     AudioClip::Frame frame;
-    frame.sampleRate = 100;
+    frame.format.sampleRate = 100;
     frame.samples.resize(100);
     clip->add(std::move(frame));
     return clip;

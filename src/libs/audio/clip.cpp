@@ -17,13 +17,23 @@
 
 #include "reone/audio/clip.h"
 
+#include "reone/audio/decoder.h"
+
 namespace reone {
 
 namespace audio {
 
+std::shared_ptr<AudioClip> AudioClip::decodeWhole(IAudioDecoder &decoder) {
+    auto clip = std::make_shared<AudioClip>();
+    while (auto run = decoder.decode()) {
+        clip->add(std::move(*run));
+    }
+    return clip;
+}
+
 void AudioClip::add(Frame &&frame) {
-    _duration += frame.samples.size() / frame.stride() / static_cast<float>(frame.sampleRate);
-    _frames.push_back(frame);
+    _duration += frame.samples.size() / frame.format.frameSize() / static_cast<float>(frame.format.sampleRate);
+    _frames.push_back(std::move(frame));
 }
 
 int AudioClip::getFrameCount() const {

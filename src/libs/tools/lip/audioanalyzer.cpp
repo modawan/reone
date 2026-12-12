@@ -78,7 +78,7 @@ std::vector<TimeSpan> AudioAnalyzer::computeFrameSpans(const AudioClip &clip) {
     float time = 0.0f;
     for (int i = 0; i < clip.getFrameCount(); ++i) {
         const auto &frame = clip.getFrame(i);
-        float duration = frame.samples.size() / frame.stride() / static_cast<float>(frame.sampleRate);
+        float duration = frame.samples.size() / frame.format.frameSize() / static_cast<float>(frame.format.sampleRate);
         spans.push_back(TimeSpan {time, time + duration});
         time += duration;
     }
@@ -86,21 +86,20 @@ std::vector<TimeSpan> AudioAnalyzer::computeFrameSpans(const AudioClip &clip) {
 }
 
 float AudioAnalyzer::sampleNormalized(const AudioClip::Frame &frame, float time) {
-    int sampleIdx = static_cast<int>(time * frame.sampleRate);
-    if (sampleIdx >= frame.samples.size() / frame.stride()) {
-        sampleIdx = frame.samples.size() / frame.stride() - 1;
+    int frameSize = frame.format.frameSize();
+    int sampleIdx = static_cast<int>(time * frame.format.sampleRate);
+    if (sampleIdx >= frame.samples.size() / frameSize) {
+        sampleIdx = frame.samples.size() / frameSize - 1;
     }
-    switch (frame.format) {
-    case AudioFormat::Mono8:
-        return reinterpret_cast<const uint8_t *>(&frame.samples[0])[sampleIdx] / 255.0f * 2.0f - 1.0f;
-    case AudioFormat::Mono16:
-        return boost::endian::load_little_s16(reinterpret_cast<const uint8_t *>(&frame.samples[0]) + 2 * sampleIdx) / 65535.0f * 2.0f;
-    case AudioFormat::Stereo8:
-        return reinterpret_cast<const uint8_t *>(&frame.samples[0])[2 * sampleIdx] / 255.0f * 2.0f - 1.0f;
-    case AudioFormat::Stereo16:
-        return boost::endian::load_little_s16(reinterpret_cast<const uint8_t *>(&frame.samples[0]) + 4 * sampleIdx) / 65535.0f * 2.0f;
+    // The first channel's sample.
+    auto sample = reinterpret_cast<const uint8_t *>(&frame.samples[0]) + frameSize * sampleIdx;
+    switch (frame.format.type) {
+    case SampleType::Uint8:
+        return *sample / 255.0f * 2.0f - 1.0f;
+    case SampleType::Int16:
+        return boost::endian::load_little_s16(sample) / 65535.0f * 2.0f;
     default:
-        throw std::logic_error("Unsupported audio format: " + std::to_string(static_cast<int>(frame.format)));
+        throw std::logic_error("Unsupported sample type: " + std::to_string(static_cast<int>(frame.format.type)));
     }
 }
 

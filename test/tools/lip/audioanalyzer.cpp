@@ -33,7 +33,7 @@ TEST(AudioAnalyzer, should_return_silent_spans_given_mono8_audio_with_sound_and_
     ByteBuffer samplesBuffer(sizeof(samples));
     std::memcpy(&samplesBuffer[0], samples, sizeof(samples));
     AudioClip clip;
-    clip.add(AudioClip::Frame {AudioFormat::Mono8, 24, samplesBuffer});
+    clip.add(AudioClip::Frame {SampleFormat {1, 24, SampleType::Uint8}, samplesBuffer});
     AudioAnalyzer analyzer;
 
     // when
@@ -55,7 +55,7 @@ TEST(AudioAnalyzer, should_return_waveform_given_mono8_audio_with_sound_and_sile
     ByteBuffer samplesBuffer(sizeof(samples));
     std::memcpy(&samplesBuffer[0], samples, sizeof(samples));
     AudioClip clip;
-    clip.add(AudioClip::Frame {AudioFormat::Mono8, 24, samplesBuffer});
+    clip.add(AudioClip::Frame {SampleFormat {1, 24, SampleType::Uint8}, samplesBuffer});
     AudioAnalyzer analyzer;
 
     // when
@@ -87,7 +87,7 @@ TEST(AudioAnalyzer, should_return_waveform_given_mono16_audio) {
     ByteBuffer samplesBuffer(sizeof(samples));
     std::memcpy(&samplesBuffer[0], samples, sizeof(samples));
     AudioClip clip;
-    clip.add(AudioClip::Frame {AudioFormat::Mono16, 24, samplesBuffer});
+    clip.add(AudioClip::Frame {SampleFormat {1, 24, SampleType::Int16}, samplesBuffer});
     AudioAnalyzer analyzer;
 
     // when
@@ -114,7 +114,7 @@ TEST(AudioAnalyzer, should_return_waveform_of_left_channel_given_stereo16_audio)
     ByteBuffer samplesBuffer(sizeof(samples));
     std::memcpy(&samplesBuffer[0], samples, sizeof(samples));
     AudioClip clip;
-    clip.add(AudioClip::Frame {AudioFormat::Stereo16, 12, samplesBuffer});
+    clip.add(AudioClip::Frame {SampleFormat {2, 12, SampleType::Int16}, samplesBuffer});
     AudioAnalyzer analyzer;
 
     // when

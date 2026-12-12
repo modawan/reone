@@ -17,7 +17,7 @@
 
 #include "audio.h"
 
-#include "reone/audio/format/mp3reader.h"
+#include "reone/audio/format/mp3decoder.h"
 #include "reone/audio/format/wavreader.h"
 
 using namespace reone::audio;
@@ -26,10 +26,10 @@ using namespace reone::resource;
 namespace reone {
 
 void AudioResourceViewModel::openAudio(const ResourceId &id, IInputStream &audio) {
-    auto mp3ReaderFactory = Mp3ReaderFactory();
-    auto reader = WavReader(audio, mp3ReaderFactory);
-    reader.load();
-    _audioStream = reader.stream();
+    auto mp3DecoderFactory = Mp3DecoderFactory();
+    auto reader = WavReader(audio, mp3DecoderFactory);
+    auto decoder = reader.load();
+    _audioStream = decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
 }
 
 } // namespace reone

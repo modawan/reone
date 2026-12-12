@@ -25,28 +25,17 @@ namespace reone {
 
 namespace audio {
 
+class IAudioDecoder;
+
 class AudioClip : boost::noncopyable {
 public:
     struct Frame {
-        AudioFormat format {AudioFormat::Mono8};
-        int sampleRate {0};
+        SampleFormat format;
         ByteBuffer samples;
-
-        int stride() const {
-            switch (format) {
-            case AudioFormat::Mono8:
-                return 1;
-            case AudioFormat::Mono16:
-                return 2;
-            case AudioFormat::Stereo8:
-                return 2;
-            case AudioFormat::Stereo16:
-                return 4;
-            default:
-                throw std::logic_error("Unsupported audio format" + std::to_string(static_cast<int>(format)));
-            }
-        }
     };
+
+    /** A clip of every run \p decoder gives. */
+    static std::shared_ptr<AudioClip> decodeWhole(IAudioDecoder &decoder);
 
     void add(Frame &&frame);
 
@@ -57,8 +46,6 @@ public:
 private:
     float _duration {0};
     std::vector<Frame> _frames;
-
-    int getALAudioFormat(AudioFormat format) const;
 };
 
 } // namespace audio
