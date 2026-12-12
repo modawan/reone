@@ -4803,6 +4803,14 @@ void Creature::playTurnAnimation(float sign) {
     if (_movementType != MovementType::None) {
         return;
     }
+    // A queued turn shows in the pose only once it plays, so the pose check
+    // below cannot see it.
+    const bool turnQueued = std::any_of(_fireForgetQueue.begin(), _fireForgetQueue.end(), [](const FireForgetEntry &entry) {
+        return entry.source.id == kTurnLeftAnimationId || entry.source.id == kTurnRightAnimationId;
+    });
+    if (turnQueued) {
+        return;
+    }
     auto standing = [](int id) {
         return id == kPauseAnimationId || id == 10030 || (id >= 10038 && id <= 10042) || id == 10154 || id == 10155;
     };

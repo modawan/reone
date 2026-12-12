@@ -6303,6 +6303,24 @@ TEST(Creature, should_turn_in_place_while_standing) {
     EXPECT_EQ("turnright", scene.node->activeAnimationName());
 }
 
+// A turn ordered while standing is stepped again by the same frame's update,
+// and still plays a single turn in place.
+TEST(Creature, should_turn_in_place_once_for_a_turn_ordered_while_standing) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+
+    scene.creature.turnTo(-glm::half_pi<float>());
+    scene.creature.update(0.0f);
+    ASSERT_EQ("turnright", scene.node->activeAnimationName());
+    // Any time past the cut ends the turn's clip.
+    scene.creature.cutOneShot();
+    scene.creature.update(0.001f);
+
+    EXPECT_EQ("pause1", scene.node->activeAnimationName());
+}
+
 // The turn a creature takes as it sets off is part of its walk, and leaves no
 // turn in place to play once it stops.
 TEST(Creature, should_not_turn_in_place_after_setting_off_on_a_new_heading) {
