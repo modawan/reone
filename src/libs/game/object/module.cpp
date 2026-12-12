@@ -38,6 +38,7 @@
 #include "reone/game/castspell.h"
 #include "reone/game/combatfeedback.h"
 #include "reone/game/combattables.h"
+#include "reone/game/contextorder.h"
 #include "reone/game/d20/spells.h"
 #include "reone/game/di/services.h"
 #include "reone/game/equipmentrules.h"
@@ -597,6 +598,14 @@ void Module::updateHover() {
                            ? isHostileToPartyLeader(static_cast<Creature &>(picked))
                            : false;
         cursor = contextualCursor(picked.type(), picked.isDead(), hostile);
+        // A mine shows the cursor of the order a click on it gives.
+        if (picked.type() == ObjectType::Trigger) {
+            const auto leader = _game.party().getLeader();
+            const auto &mine = static_cast<const Trigger &>(picked);
+            if (const auto action = leader ? mineClickAction(mine, *leader) : std::nullopt) {
+                cursor = mine.isTrapHostileTo(*leader) ? CursorType::DisableMine : CursorType::RecoverMine;
+            }
+        }
     } else {
         _area->hilightObject(nullptr);
     }
@@ -655,6 +664,9 @@ void Module::onObjectClick(const std::shared_ptr<Object> &object, bool sound) {
         break;
     case ObjectType::Placeable:
         onPlaceableClick(std::static_pointer_cast<Placeable>(object));
+        break;
+    case ObjectType::Trigger:
+        onMineClick(std::static_pointer_cast<Trigger>(object));
         break;
     default:
         break;
@@ -767,6 +779,29 @@ void Module::onPlaceableClick(const std::shared_ptr<Placeable> &placeable) {
     }
     partyLeader->clearOrdersUnlessBusy();
     partyLeader->addAction(_game.newAction<OpenContainerAction>(placeable));
+}
+
+std::optional<ContextAction> Module::mineClickAction(const Trigger &mine, const Creature &leader) const {
+    if (!mine.isTrap() || !leader.canUseSkill(SkillType::Demolitions)) {
+        return std::nullopt;
+    }
+    if (mine.isTrapHostileTo(leader)) {
+        return ContextAction(SkillType::Demolitions);
+    }
+    return ContextAction(SkillType::Demolitions, static_cast<int>(SubSkill::RecoverTrap));
+}
+
+// A click on a shown mine gives its default order, as its menu's entry would.
+void Module::onMineClick(const std::shared_ptr<Trigger> &mine) {
+    std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
+    if (!partyLeader->isCommandable() || !_game.canClick()) {
+        return;
+    }
+    auto action = mineClickAction(*mine, *partyLeader);
+    if (!action) {
+        return;
+    }
+    giveContextOrder(_game, _services, partyLeader, mine, *action, mine->isTrapHostileTo(*partyLeader));
 }
 
 static constexpr uint32_t kBodyBagDelayMilliseconds = 500;

@@ -87,6 +87,7 @@ public:
     void setUser(IUser &user) {
         _user = &user;
     }
+    void clearUser() { _user = nullptr; }
 
     // Flags
 

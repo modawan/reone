@@ -154,6 +154,8 @@ public:
     // Traps
 
     bool isTrap() const { return _isTrap; }
+    /** A mine can be picked and targeted while it is shown. */
+    bool isSelectable() const override { return _isTrap && _trapShown; }
     bool isTrapped() const { return _isTrap; }
     /** A trap trigger counts among the area's traps for as long as it stands. */
     bool countsAsAreaTrap() const { return _isTrap; }
