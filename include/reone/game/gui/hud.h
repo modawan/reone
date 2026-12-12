@@ -98,6 +98,8 @@ public:
      */
     void setCombatMessage(int strref);
     void resetStatusSummaryPresentation();
+    /** Whether the status summary shows. */
+    bool isStatusSummaryShown() const;
     /** End the action bar's choice of a party member to use an item on. */
     void cancelPartyItemTarget() { _actionBar.cancelPartyItemTarget(); }
     /**

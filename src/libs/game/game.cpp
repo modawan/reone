@@ -6913,8 +6913,10 @@ bool Game::relativeMouseMode() const {
     return (_relativeMouseMode && !popup) || isMouseLooking();
 }
 
+// The status summary, as a modal panel, ends a mouse look while it shows.
 bool Game::isMouseLooking() const {
-    if (_screen != Screen::InGame || _cameraType != CameraType::ThirdPerson || hasModalPanel()) {
+    if (_screen != Screen::InGame || _cameraType != CameraType::ThirdPerson || hasModalPanel() ||
+        (_hud && _hud->isStatusSummaryShown())) {
         return false;
     }
     // Without a module there is no world camera to turn.
@@ -6945,6 +6947,15 @@ void Game::updateMouseLookPointer() {
 void Game::movePointerTo(glm::ivec2 position) {
     _pointer->setPosition(position);
     _pointerWarp = position;
+}
+
+// A mouse look the opening ends gives its own return spot to the screen or
+// panel, so its return does not take the pointer off where it was put.
+glm::ivec2 Game::movePointerForOpening(glm::ivec2 position) {
+    const glm::ivec2 back = _mouseLookPointer.value_or(pointerPosition());
+    _mouseLookPointer.reset();
+    movePointerTo(position);
+    return back;
 }
 
 void Game::withLoadingScreen(const std::string &moduleName, const std::function<void()> &block) {
@@ -9122,16 +9133,9 @@ void Game::openContainer(const std::shared_ptr<Object> &container) {
     setCursorType(CursorType::Default);
     _container->open(container);
     // The pointer goes to the middle of the OK button as the screen opens,
-    // and back where it was as the screen closes. A mouse look the screen
-    // ends gives its own return spot to the screen, so the pointer stays on
-    // the button.
+    // and back where it was as the screen closes.
     if (_screen != Screen::Container) {
-        _containerPointerReturn.reset();
-        if (auto ok = _container->screenExtentOf("BTN_OK")) {
-            _containerPointerReturn = _mouseLookPointer.value_or(pointerPosition());
-            _mouseLookPointer.reset();
-            movePointerTo({ok->left + ok->width / 2, ok->top + ok->height / 2});
-        }
+        _containerPointerReturn = _container->pointAtControl("BTN_OK");
     }
     changeScreen(Screen::Container);
 }
@@ -10783,6 +10787,20 @@ void Game::submitStatusSummary(
     // A suppressed report leaves no trace; the summary option decides at
     // presentation.
     _statusSummary.submit(category, amount, std::move(items));
+}
+
+void Game::pauseForStatusSummary() {
+    _statusSummaryPausedGame = !isPausedAtFrameEnd() && !_dialogUnderWay;
+    if (_statusSummaryPausedGame) {
+        setPaused(true);
+    }
+}
+
+void Game::endStatusSummaryPause() {
+    if (_statusSummaryPausedGame) {
+        setPaused(false);
+    }
+    _statusSummaryPausedGame = false;
 }
 
 void Game::finishStatusSummaryCycle() {
