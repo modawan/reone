@@ -41,6 +41,7 @@
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/provider/fonts.h"
 #include "reone/resource/strings.h"
+#include "reone/system/di/services.h"
 
 using namespace reone::graphics;
 
@@ -86,7 +87,7 @@ void CreditsGUI::onGUILoaded() {
     // The music plays as a sound effect, at the area-wide ambient priority
     // group's volume.
     if (!_musicResRef.empty()) {
-        _music = _services.audio.mixer.play(_services.resource.audioClips.get(_musicResRef), audio::AudioType::Sound, kAreaWideAmbientSoundGroup);
+        _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(_musicResRef, _services.system.jobs), audio::AudioType::Sound, kAreaWideAmbientSoundGroup);
     }
     showNextText();
 }

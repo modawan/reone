@@ -163,6 +163,28 @@ public:
         return _entries.emplace(key, std::move(entry)).first->second;
     }
 
+    /** The current entry under key, if there is one; nothing is decoded. */
+    const Entry *find(const Key &key) {
+        dropStale();
+        auto it = _entries.find(key);
+        return it != _entries.end() ? &it->second : nullptr;
+    }
+
+    /**
+     * Keeps a value decoded elsewhere under key, with the lookups it was
+     * decoded from, unless an entry is there already. One whose lookups would
+     * no longer be answered the same way is not kept: its sources changed
+     * while it was being decoded.
+     */
+    void insert(const Key &key, Entry entry) {
+        dropStale();
+        if (_entries.count(key) > 0 || !entry.reads.current()) {
+            return;
+        }
+        watch(entry.reads);
+        _entries.emplace(key, std::move(entry));
+    }
+
 private:
     struct Watched {
         const IResources *resources;

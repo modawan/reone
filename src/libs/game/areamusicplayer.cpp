@@ -185,7 +185,7 @@ bool AreaMusicPlayer::playTrack(const std::string &resRef, bool takeLoadMusic) {
             return true;
         }
     }
-    _music = _services.audio.mixer.play(_services.resource.audioClips.get(resRef), AudioType::Music, kMusicSoundGroup);
+    _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(resRef, _services.system.jobs), AudioType::Music, kMusicSoundGroup);
     _fadeEnd.reset();
     _playingResRef = resRef;
     return static_cast<bool>(_music);

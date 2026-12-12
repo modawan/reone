@@ -32,6 +32,7 @@ namespace audio {
 
 class AudioClip;
 class IContext;
+class IPendingClip;
 
 /**
  * A pitch strayed at random by \p variance, taken within 0 to 1: up by up to
@@ -171,6 +172,23 @@ public:
         std::optional<glm::vec3> position = std::nullopt,
         std::optional<SoundDistances> distances = std::nullopt,
         std::optional<float> pitchVariance = std::nullopt) = 0;
+
+    /**
+     * As play, for a clip still being decoded: the source starts at once and
+     * is heard once the clip comes (see AudioSource). A clip whose decoding
+     * has already ended plays as play would play it.
+     *
+     * @return the source, played or not, or none when there is no clip to play
+     */
+    virtual std::shared_ptr<AudioSource> playPending(
+        std::shared_ptr<IPendingClip> pending,
+        AudioType type,
+        std::optional<int> group,
+        float gain = 1.0f,
+        bool loop = false,
+        std::optional<glm::vec3> position = std::nullopt,
+        std::optional<SoundDistances> distances = std::nullopt,
+        std::optional<float> pitchVariance = std::nullopt) = 0;
 };
 
 class AudioMixer : public IAudioMixer, boost::noncopyable {
@@ -210,6 +228,16 @@ public:
 
     std::shared_ptr<AudioSource> play(
         std::shared_ptr<AudioClip> clip,
+        AudioType type,
+        std::optional<int> group,
+        float gain = 1.0f,
+        bool loop = false,
+        std::optional<glm::vec3> position = std::nullopt,
+        std::optional<SoundDistances> distances = std::nullopt,
+        std::optional<float> pitchVariance = std::nullopt) override;
+
+    std::shared_ptr<AudioSource> playPending(
+        std::shared_ptr<IPendingClip> pending,
         AudioType type,
         std::optional<int> group,
         float gain = 1.0f,
@@ -358,6 +386,20 @@ private:
     bool updateRange(ActiveSource &active, const glm::vec3 &listener);
     /** Sets the overall gain from the fade under way. */
     void renderFade();
+    /**
+     * Starts a source of \p clip, or of \p pending when there is no clip, as
+     * play tells.
+     */
+    std::shared_ptr<AudioSource> start(
+        std::shared_ptr<AudioClip> clip,
+        std::shared_ptr<IPendingClip> pending,
+        AudioType type,
+        std::optional<int> group,
+        float gain,
+        bool loop,
+        std::optional<glm::vec3> position,
+        std::optional<SoundDistances> distances,
+        std::optional<float> pitchVariance);
 };
 
 } // namespace audio

@@ -22,6 +22,7 @@ namespace reone {
 namespace audio {
 
 class AudioClip;
+class IPendingClip;
 
 class AudioSource : boost::noncopyable {
 public:
@@ -35,19 +36,37 @@ public:
         _position(std::move(position)) {
     }
 
+    /**
+     * A source of a clip still being decoded. Until the clip comes it counts
+     * as playing, paused or stopped as asked, and nothing is heard; it is
+     * heard from the start once the clip comes, unless it was paused or
+     * stopped meanwhile. One whose decoding gives nothing to play ends.
+     */
+    AudioSource(std::shared_ptr<IPendingClip> pending,
+                float gain = 1.0f,
+                bool loop = false,
+                std::optional<glm::vec3> position = std::nullopt) :
+        _pending(std::move(pending)),
+        _gain(gain),
+        _loop(loop),
+        _position(std::move(position)) {
+    }
+
     ~AudioSource() { deinit(); }
 
     /**
      * Prepares the sound. A clip whose frames share one format and rate goes
      * into one buffer whole and plays on the device's clock; any other clip is
      * streamed a few frames at a time. A clip with no frames is not prepared,
-     * and the source never plays.
+     * and the source never plays. A clip still being decoded is prepared
+     * when it comes.
      */
     void init();
     /**
-     * Refills a stream's queue with the sound that follows. A stream that ran
-     * out of queued sound since the last refill, because the frame came late,
-     * plays on from where it ran out.
+     * Takes a clip still being decoded once it comes, and refills a stream's
+     * queue with the sound that follows. A stream that ran out of queued sound
+     * since the last refill, because the frame came late, plays on from where
+     * it ran out.
      */
     void render();
 
@@ -107,10 +126,14 @@ public:
      */
     static bool isWithinRange(const glm::vec3 &position, float cutoffDistance, const glm::vec3 &listener);
 
+    /** How long the clip lasts; 0 while it is still being decoded. */
     float duration() const;
 
 private:
+    /** The clip; none while it is still being decoded. */
     std::shared_ptr<AudioClip> _stream;
+    /** The clip still being decoded; none once it has come, or the source was stopped. */
+    std::shared_ptr<IPendingClip> _pending;
     float _gain;
     /** The fade applied over the gain. */
     float _gainScale {1.0f};
@@ -135,6 +158,15 @@ private:
     bool _positionDirty {false};
 
     void deinit();
+    /** Gives the clip to the OpenAL source: whole in one buffer, or the first frames queued. */
+    void attachClip();
+    /**
+     * Takes the clip being decoded if it has come, and starts it unless the
+     * source is paused or stopped.
+     *
+     * @return whether the source has its clip now
+     */
+    bool takePendingClip();
     /** Sets the source's gain from its own, its group's and its fade. */
     void applyGain();
 };

@@ -61,6 +61,18 @@ TEST(Mp3Decoder, should_decode_one_run_per_mp3_frame) {
     }
 }
 
+TEST(Mp3Decoder, should_stop_decoding_between_frames_when_told_to) {
+    // given
+    auto decoder = Mp3Decoder(silentFrames(3, false));
+    int asked = 0;
+
+    // when decoding is stopped once the first frame is in
+    auto clip = AudioClip::decodeWhole(decoder, [&asked]() { return ++asked > 1; });
+
+    // then
+    EXPECT_EQ(1, clip->getFrameCount());
+}
+
 TEST(Mp3Decoder, should_interleave_the_channels_of_a_stereo_frame) {
     // given
     auto decoder = Mp3Decoder(silentFrames(2, true));

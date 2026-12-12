@@ -21,6 +21,8 @@
 #include "reone/audio/format/mp3decoder.h"
 #include "reone/audio/format/wavreader.h"
 #include "reone/resource/resources.h"
+#include "reone/system/jobs.h"
+#include "reone/system/logutil.h"
 #include "reone/system/stream/memoryinput.h"
 
 using namespace reone::audio;
@@ -29,7 +31,37 @@ namespace reone {
 
 namespace resource {
 
-std::optional<Resource> AudioClips::findClipData(const std::string &resRef, ResType type, ResourceReads &reads, bool &streamedFailed, bool &fromStreams) {
+namespace {
+
+/** The format a clip's bytes are in. */
+enum class ClipFormat {
+    Mp3,
+    Wav
+};
+
+/** A clip's bytes, read and ready to decode. */
+struct ClipBytes {
+    ClipFormat format {ClipFormat::Wav};
+    ByteBuffer data;
+};
+
+/**
+ * Decodes a clip's bytes. It touches nothing else, so it runs on any thread.
+ * It gives up between frames once \p stop says the clip is no longer wanted.
+ */
+std::shared_ptr<AudioClip> decodeClip(ClipBytes bytes, const std::function<bool()> &stop = nullptr) {
+    if (bytes.format == ClipFormat::Mp3) {
+        auto decoder = Mp3Decoder(std::move(bytes.data));
+        return AudioClip::decodeWhole(decoder, stop);
+    }
+    auto stream = MemoryInputStream(bytes.data);
+    auto mp3DecoderFactory = Mp3DecoderFactory();
+    auto reader = WavReader(stream, mp3DecoderFactory);
+    auto decoder = reader.load();
+    return decoder ? AudioClip::decodeWhole(*decoder, stop) : nullptr;
+}
+
+std::optional<Resource> findClipData(IResources &resources, IResources &streamResources, const std::string &resRef, ResType type, ResourceReads &reads, bool &streamedFailed, bool &fromStreams) {
     auto id = ResourceId(resRef, type);
     // The streaming directories answer for a streamed asset before the ordinary
     // sources do. The traced engine reaches them by path rather than through
@@ -47,48 +79,194 @@ std::optional<Resource> AudioClips::findClipData(const std::string &resRef, ResT
     // location exists to keep from playing. Once the streaming location has
     // failed to give a clip, the ordinary sources are not asked for it in
     // any format.
-    auto streamed = reads.read(_streamResources, id);
+    auto streamed = reads.read(streamResources, id);
     streamedFailed = streamedFailed || streamed.unreadable;
     fromStreams = streamed.resource.has_value();
     if (streamed.resource || streamedFailed) {
         return std::move(streamed.resource);
     }
-    return reads.find(_resources, id);
+    return reads.find(resources, id);
+}
+
+/**
+ * Looks for a clip as an MP3 and then as a WAV: two formats of one clip, not
+ * two sources of one resource. The WAV is tried whenever the MP3 gave no
+ * clip, whether it is missing, unreadable or does not decode. What the
+ * original games do with a damaged audio file has not been observed, so this
+ * claims nothing of them.
+ *
+ * The lookups are made on the thread that owns the resources. The bytes they
+ * read can be decoded anywhere, and the lookup goes on from what they decoded
+ * to.
+ */
+class ClipLookup {
+public:
+    ClipLookup(std::string resRef, IResources &resources, IResources &streamResources) :
+        _resRef(std::move(resRef)),
+        _resources(resources),
+        _streamResources(streamResources) {
+    }
+
+    /** Reads the bytes to decode next; none once the lookup has ended. */
+    std::optional<ClipBytes> next(ResourceReads &reads) {
+        if (_stage == Stage::Mp3) {
+            if (auto mp3 = findClipData(_resources, _streamResources, _resRef, ResType::Mp3, reads, _streamedFailed, _fromStreams)) {
+                return ClipBytes {ClipFormat::Mp3, std::move(mp3->data)};
+            }
+            _stage = Stage::Wav;
+        }
+        if (_stage == Stage::Wav) {
+            if (auto wav = findClipData(_resources, _streamResources, _resRef, ResType::Wav, reads, _streamedFailed, _fromStreams)) {
+                return ClipBytes {ClipFormat::Wav, std::move(wav->data)};
+            }
+            _stage = Stage::Done;
+        }
+        return std::nullopt;
+    }
+
+    /** Goes on from what the bytes next() read decoded to. */
+    void decoded(std::shared_ptr<AudioClip> clip) {
+        if (_stage == Stage::Mp3 && (!clip || clip->getFrameCount() == 0)) {
+            // A streamed MP3 that decodes to nothing has failed to give the
+            // clip, as one that cannot be read has.
+            _streamedFailed = _streamedFailed || _fromStreams;
+            _stage = Stage::Wav;
+            return;
+        }
+        _clip = std::move(clip);
+        _stage = Stage::Done;
+    }
+
+    /** The clip once the lookup has ended; null when there is none. */
+    const std::shared_ptr<AudioClip> &clip() const { return _clip; }
+
+private:
+    enum class Stage {
+        Mp3,
+        Wav,
+        Done
+    };
+
+    std::string _resRef;
+    IResources &_resources;
+    IResources &_streamResources;
+
+    Stage _stage {Stage::Mp3};
+    bool _streamedFailed {false};
+    bool _fromStreams {false};
+    std::shared_ptr<AudioClip> _clip;
+};
+
+/** A clip already decoded, or known to be missing. */
+class DecodedClip : public IPendingClip {
+public:
+    explicit DecodedClip(std::shared_ptr<AudioClip> clip) :
+        _clip(std::move(clip)) {
+    }
+
+    std::optional<std::shared_ptr<AudioClip>> poll() override { return _clip; }
+
+private:
+    std::shared_ptr<AudioClip> _clip;
+};
+
+/**
+ * A clip whose bytes are decoded on workers. Each step's lookups are made as
+ * the playing thread polls; the clip is kept in the cache once the lookup has
+ * ended, while the cache is there.
+ */
+class PendingClip : public IPendingClip, boost::noncopyable {
+public:
+    PendingClip(std::string key, IResources &resources, IResources &streamResources, std::weak_ptr<AudioClipCache> cache, IJobService &jobs) :
+        _key(key),
+        _lookup(std::move(key), resources, streamResources),
+        _cache(std::move(cache)),
+        _jobs(jobs) {
+    }
+
+    ~PendingClip() override {
+        if (_job && !_job->finished()) {
+            _jobs.cancel(_job);
+        }
+    }
+
+    std::optional<std::shared_ptr<AudioClip>> poll() override {
+        if (_ended) {
+            return _lookup.clip();
+        }
+        if (_job) {
+            if (!_job->finished()) {
+                return std::nullopt;
+            }
+            auto job = std::move(_job);
+            switch (job->state()) {
+            case JobState::Done:
+                _lookup.decoded(std::move(job->value()));
+                break;
+            case JobState::Failed:
+                // Bytes that cannot be decoded give no clip, as bytes that
+                // decode to nothing do.
+                error("Audio clip " + _key + " not decoded: " + job->failureMessage(), LogChannel::Audio);
+                _lookup.decoded(nullptr);
+                break;
+            default:
+                // No worker took it, so the clip is not known to be missing:
+                // there is nothing to play, and nothing is kept.
+                warn("Audio clip " + _key + " not decoded: no worker took it", LogChannel::Audio);
+                _ended = true;
+                return std::shared_ptr<AudioClip>();
+            }
+        }
+        if (auto bytes = _lookup.next(_reads)) {
+            decode(std::move(*bytes));
+            return std::nullopt;
+        }
+        _ended = true;
+        if (auto cache = _cache.lock()) {
+            cache->insert(_key, AudioClipCache::Entry {_lookup.clip(), std::move(_reads)});
+        }
+        return _lookup.clip();
+    }
+
+private:
+    std::string _key;
+    ClipLookup _lookup;
+    std::weak_ptr<AudioClipCache> _cache;
+    IJobService &_jobs;
+
+    ResourceReads _reads;
+    std::shared_ptr<JobOf<std::shared_ptr<AudioClip>>> _job;
+    bool _ended {false};
+
+    // Music is asked for as it is to be heard, so the game is waiting for it.
+    void decode(ClipBytes bytes) {
+        JobRequest request;
+        request.name = "Decode audio clip " + _key;
+        request.priority = JobPriority::Demand;
+        _job = submitJob(_jobs, std::move(request), [bytes = std::move(bytes)](const JobContext &context) mutable {
+            // A source stopped while its music decodes gives the worker back.
+            return decodeClip(std::move(bytes), [&context]() { return context.cancelled(); });
+        });
+    }
+};
+
+} // namespace
+
+std::shared_ptr<IPendingClip> AudioClips::request(const std::string &key, IJobService &jobs) {
+    if (auto entry = _objects->find(key)) {
+        return std::make_shared<DecodedClip>(entry->value);
+    }
+    auto pending = std::make_shared<PendingClip>(key, _resources, _streamResources, _objects, jobs);
+    pending->poll();
+    return pending;
 }
 
 std::shared_ptr<AudioClip> AudioClips::doGet(const std::string &resRef, ResourceReads &reads) {
-    std::shared_ptr<AudioClip> clip;
-    bool streamedFailed = false;
-    bool fromStreams = false;
-    auto m3pRes = findClipData(resRef, ResType::Mp3, reads, streamedFailed, fromStreams);
-    if (m3pRes) {
-        auto decoder = Mp3Decoder(std::move(m3pRes->data));
-        auto decoded = AudioClip::decodeWhole(decoder);
-        if (decoded->getFrameCount() > 0) {
-            clip = std::move(decoded);
-        } else {
-            // A streamed MP3 that decodes to nothing has failed to give the
-            // clip, as one that cannot be read has.
-            streamedFailed = streamedFailed || fromStreams;
-        }
+    ClipLookup lookup(resRef, _resources, _streamResources);
+    while (auto bytes = lookup.next(reads)) {
+        lookup.decoded(decodeClip(std::move(*bytes)));
     }
-    // A clip is looked for as an MP3 and then as a WAV: two formats of one
-    // clip, not two sources of one resource. The WAV is tried whenever the
-    // MP3 gave no clip, whether it is missing, unreadable or does not decode.
-    // What the original games do with a damaged audio file has not been
-    // observed, so this claims nothing of them.
-    if (!clip) {
-        auto wavRes = findClipData(resRef, ResType::Wav, reads, streamedFailed, fromStreams);
-        if (wavRes) {
-            auto stream = MemoryInputStream(wavRes->data);
-            auto mp3DecoderFactory = Mp3DecoderFactory();
-            auto reader = WavReader(stream, mp3DecoderFactory);
-            if (auto decoder = reader.load()) {
-                clip = AudioClip::decodeWhole(*decoder);
-            }
-        }
-    }
-    return clip;
+    return lookup.clip();
 }
 
 } // namespace resource

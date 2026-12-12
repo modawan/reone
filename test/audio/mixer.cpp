@@ -389,3 +389,100 @@ TEST(AudioMixer, streamed_positional_sound_falls_off_by_its_own_line_and_facing)
     mixer.render();
     EXPECT_FLOAT_EQ(gainOf(*ahead), full);
 }
+
+namespace {
+
+/// A clip being decoded, whose decoding the test ends when it likes.
+class TestPendingClip : public IPendingClip {
+public:
+    std::optional<std::shared_ptr<AudioClip>> poll() override { return result; }
+
+    std::optional<std::shared_ptr<AudioClip>> result;
+};
+
+ALint stateOf(const AudioSource &source) {
+    ALint state = 0;
+    alGetSourcei(source.alSource(), AL_SOURCE_STATE, &state);
+    return state;
+}
+
+} // namespace
+
+TEST(AudioMixer, source_of_a_clip_being_decoded_counts_as_playing_and_is_heard_once_the_clip_comes) {
+    Context openAL;
+    if (!openTestContext(openAL)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    AudioOptions options;
+    NiceMock<MockContext> context;
+    AudioMixer mixer(options, context);
+    auto pending = std::make_shared<TestPendingClip>();
+
+    auto source = mixer.playPending(pending, AudioType::Music, std::nullopt, 1.0f, true);
+    ASSERT_TRUE(source);
+    mixer.render();
+    EXPECT_TRUE(source->isPlaying());
+    EXPECT_NE(AL_PLAYING, stateOf(*source));
+
+    pending->result = silentClip();
+    mixer.render();
+    EXPECT_TRUE(source->isPlaying());
+    EXPECT_EQ(AL_PLAYING, stateOf(*source));
+}
+
+TEST(AudioMixer, source_paused_while_its_clip_is_decoded_waits_for_resume) {
+    Context openAL;
+    if (!openTestContext(openAL)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    AudioOptions options;
+    NiceMock<MockContext> context;
+    AudioMixer mixer(options, context);
+    auto pending = std::make_shared<TestPendingClip>();
+    auto source = mixer.playPending(pending, AudioType::Music, std::nullopt, 1.0f, true);
+    ASSERT_TRUE(source);
+
+    source->pause();
+    pending->result = silentClip();
+    mixer.render();
+    EXPECT_NE(AL_PLAYING, stateOf(*source));
+
+    source->resume();
+    EXPECT_EQ(AL_PLAYING, stateOf(*source));
+}
+
+TEST(AudioMixer, source_whose_decoding_gives_nothing_to_play_ends) {
+    Context openAL;
+    if (!openTestContext(openAL)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    AudioOptions options;
+    NiceMock<MockContext> context;
+    AudioMixer mixer(options, context);
+    auto pending = std::make_shared<TestPendingClip>();
+    auto source = mixer.playPending(pending, AudioType::Music, std::nullopt);
+    ASSERT_TRUE(source);
+
+    pending->result = std::shared_ptr<AudioClip>();
+    mixer.render();
+
+    EXPECT_FALSE(source->isPlaying());
+}
+
+TEST(AudioMixer, stopping_a_source_lets_go_of_the_clip_being_decoded) {
+    Context openAL;
+    if (!openTestContext(openAL)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    AudioOptions options;
+    NiceMock<MockContext> context;
+    AudioMixer mixer(options, context);
+    auto pending = std::make_shared<TestPendingClip>();
+    std::weak_ptr<TestPendingClip> watched = pending;
+    auto source = mixer.playPending(std::move(pending), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(source);
+
+    source->stop();
+
+    EXPECT_TRUE(watched.expired());
+}
