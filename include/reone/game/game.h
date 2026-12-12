@@ -277,6 +277,23 @@ public:
      * that one is due.
      */
     bool consumeTimingDiscontinuity();
+
+    /**
+     * Shows a frame while a load is under way: services the window, has the
+     * game draw with renderLoadFrame, presents it and keeps sound playing.
+     * Returns false when the application is to quit, which ends the load.
+     */
+    using LoadFramePump = std::function<bool()>;
+    void setLoadFramePump(LoadFramePump pump) { _loadFramePump = std::move(pump); }
+    /** Draws what a loading frame shows: the loading screen or a movie, never the world being built. */
+    void renderLoadFrame();
+    /**
+     * A point in a module load between two pieces of work. When a frame is
+     * due one is shown; otherwise this costs a clock read.
+     */
+    void loadYield();
+    /** A yield where the loading bar moves on to the given progress. */
+    void loadProgress(int progress);
     /**
      * The world waits while the window is out of focus: none of that time
      * passes in it, and its clock takes up again from the next update.
@@ -2583,6 +2600,13 @@ private:
     uint64_t _nextSaveRequestId {1};
     bool _saveInProgress {false};
     bool _transitionInProgress {false};
+
+    LoadFramePump _loadFramePump;
+    std::chrono::steady_clock::time_point _lastLoadFrame;
+    int _loadFrames {0};
+    std::chrono::steady_clock::duration _longestLoadGap {};
+    /** Shows a loading frame now, whether or not one is due. */
+    void presentLoadFrame();
     bool _atStableSavePoint {false};
     SaveOrchestrationSeams _saveSeams;
     graphics::Texture *_lastRenderedSceneOutput {nullptr};

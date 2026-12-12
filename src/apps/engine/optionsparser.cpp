@@ -57,6 +57,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
         ("game", value<std::string>(), "path to game directory")                                                                //
         ("root", value<std::vector<std::string>>(), "further TSL content folder laid out like the game's; repeat, later wins")  //
         ("commands-file", value<std::string>()->default_value(""), "execute console commands from a file at startup")           //
+        ("workers", value<int>()->default_value(options->workers), "background worker threads, 0 picks from the hardware")       //
         ("dev", value<bool>()->default_value(options->game.developer), "enable developer mode")                                 //
         ("width", value<int>()->default_value(options->graphics.width), "render width")                                         //
         ("height", value<int>()->default_value(options->graphics.height), "render height")                                      //
@@ -196,6 +197,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
     }
 
     options->commandsFile = vars["commands-file"].as<std::string>();
+    options->workers = std::max(0, vars["workers"].as<int>());
 
     return options;
 }

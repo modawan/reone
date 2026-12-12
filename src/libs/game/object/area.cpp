@@ -284,8 +284,10 @@ void Area::load(
     loadMap(are);
     loadPartSounds(are);
     loadLYT();
+    _game.loadProgress(70);
     attachPartSounds();
     loadGIT(git, identityContext);
+    _game.loadProgress(90);
     loadVIS();
 }
 
@@ -582,6 +584,7 @@ void Area::loadCreatures(const resource::Gff &gff, const SerializedIdentityConte
         creature->setPosition(placedCreaturePosition(creature->position(), *creature));
         landObject(*creature);
         add(creature);
+        _game.loadYield();
     }
 }
 
@@ -607,6 +610,7 @@ void Area::loadDoors(const resource::Gff &gff, const SerializedIdentityContext &
             door->captureSaveRecord(*doorGff, identityContext, {SaveRecordOriginKind::ActiveGitObject, _name});
         }
         add(door);
+        _game.loadYield();
     }
 }
 
@@ -620,6 +624,7 @@ void Area::loadPlaceables(const resource::Gff &gff, const SerializedIdentityCont
             placeable->captureSaveRecord(*placeableGff, identityContext, {SaveRecordOriginKind::ActiveGitObject, _name});
         }
         add(placeable);
+        _game.loadYield();
     }
 }
 
@@ -932,6 +937,7 @@ void Area::loadLYT() {
         std::string roomName = room->name();
         auto entry = _rooms.emplace(roomName, std::move(room)).first;
         _roomOrder.push_back(entry->second.get());
+        _game.loadYield();
     }
 
     uniwalkFinalize(_pathfinder.uni);

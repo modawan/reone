@@ -45,6 +45,11 @@ struct Options {
      */
     std::string commandsFile;
 
+    /**
+     * Background worker threads. Zero picks a number from the hardware.
+     */
+    int workers {0};
+
     std::unique_ptr<game::OptionsView> toView() {
         return std::make_unique<game::OptionsView>(game, graphics, audio);
     }

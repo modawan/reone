@@ -19,9 +19,12 @@
 
 #include <gmock/gmock.h>
 
+#include <condition_variable>
+#include <mutex>
+
 #include "reone/system/clock.h"
 #include "reone/system/di/services.h"
-#include "reone/system/threadpool.h"
+#include "reone/system/jobs.h"
 
 namespace reone {
 
@@ -39,20 +42,14 @@ public:
     }
 };
 
-class MockThreadPool : public IThreadPool, boost::noncopyable {
-public:
-    std::shared_ptr<Task> enqueue(TaskFunc func) override {
-        return nullptr;
-    }
-};
-
 class TestSystemModule : boost::noncopyable {
 public:
     void init() {
         _clock = std::make_unique<MockClock>();
-        _threadPool = std::make_unique<MockThreadPool>();
+        // The real one: it starts no thread until it is given a job.
+        _jobs = std::make_unique<JobService>();
 
-        _services = std::make_unique<SystemServices>(*_clock, *_threadPool);
+        _services = std::make_unique<SystemServices>(*_clock, *_jobs);
     }
 
     SystemServices &services() {
@@ -61,9 +58,35 @@ public:
 
 private:
     std::unique_ptr<MockClock> _clock;
-    std::unique_ptr<MockThreadPool> _threadPool;
+    std::unique_ptr<JobService> _jobs;
 
     std::unique_ptr<SystemServices> _services;
 };
+
+namespace test {
+
+/// Holds whatever waits on it until it is opened.
+class Gate {
+public:
+    void open() {
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _open = true;
+        }
+        _changed.notify_all();
+    }
+
+    void wait() {
+        std::unique_lock<std::mutex> lock(_mutex);
+        _changed.wait(lock, [this]() { return _open; });
+    }
+
+private:
+    std::mutex _mutex;
+    std::condition_variable _changed;
+    bool _open {false};
+};
+
+} // namespace test
 
 } // namespace reone

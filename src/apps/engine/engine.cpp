@@ -137,7 +137,7 @@ void Engine::init() {
     _clock = std::make_unique<Clock>();
     _clock->init();
 
-    _systemModule = std::make_unique<SystemModule>(*_clock);
+    _systemModule = std::make_unique<SystemModule>(*_clock, _options.workers);
     _graphicsModule = std::make_unique<GraphicsModule>(_options.graphics);
     _audioModule = std::make_unique<AudioModule>(_options.audio);
     _movieModule = std::make_unique<MovieModule>();
@@ -151,7 +151,8 @@ void Engine::init() {
         _options.audio,
         *_graphicsModule,
         *_audioModule,
-        std::move(roots));
+        std::move(roots),
+        _systemModule.get());
     _sceneModule = std::make_unique<SceneModule>(
         _options.graphics,
         *_resourceModule,
@@ -171,6 +172,7 @@ void Engine::init() {
         *_sceneModule,
         *_scriptModule);
     _systemModule->init();
+    debug(LogChannel::Global, "Background workers: %d", _systemModule->services().jobs.stats().workers);
     _graphicsModule->init();
     _audioModule->init();
     _movieModule->init();
@@ -222,10 +224,34 @@ void Engine::init() {
         *_services,
         *_console,
         _pointer);
+    _game->setLoadFramePump([this]() { return showLoadFrame(); });
     _game->init();
 }
 
+// A frame while the game is in the middle of a load. The game's world is not
+// updated and nothing typed or clicked reaches it: what arrives waits in the
+// queue for the frame after the load, as it always has.
+bool Engine::showLoadFrame() {
+    bool quit = false;
+    _inLoadFrame = true;
+    processEvents(quit);
+    _inLoadFrame = false;
+    if (quit) {
+        _quitDuringLoad = true;
+        return false;
+    }
+    _services->graphics.context.clearColorDepth();
+    _game->renderLoadFrame();
+    _window->swapNow();
+    _services->audio.mixer.render();
+    return true;
+}
+
 void Engine::deinit() {
+    // Before anything a background job may be using goes.
+    if (_systemModule) {
+        _systemModule->stopJobs();
+    }
     _console.reset();
     _profiler.reset();
     _game.reset();
@@ -267,8 +293,12 @@ int Engine::run() {
         // means a crash loses at most the ones from the frame it happens in.
         Logger::instance.flush();
         processEvents(quit);
-        if (quit) {
+        if (quit || _quitDuringLoad) {
             break;
+        }
+        if (_exitQueryAfterLoad) {
+            _exitQueryAfterLoad = false;
+            _game->queryExit();
         }
         // Sounds wait while the window has lost focus.
         const bool unfocused = !_options.graphics.headless && !_window->isInFocus();
@@ -490,7 +520,12 @@ void Engine::processEvents(bool &quit) {
             continue;
         }
         if (sdlEvent.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && _window->isAssociatedWith(sdlEvent)) {
-            _game->queryExit();
+            // Asked once the load is done: the question needs a game to pause.
+            if (_inLoadFrame) {
+                _exitQueryAfterLoad = true;
+            } else {
+                _game->queryExit();
+            }
             continue;
         }
         if (imguiHandle(sdlEvent)) {

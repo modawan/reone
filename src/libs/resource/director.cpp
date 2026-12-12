@@ -34,6 +34,7 @@
 #include "reone/resource/provider/2das.h"
 #include "reone/resource/resources.h"
 #include "reone/system/fileutil.h"
+#include "reone/system/jobs.h"
 #include "reone/system/logutil.h"
 #include "reone/system/stream/memoryinput.h"
 
@@ -175,7 +176,43 @@ static const std::set<ResourceOwner> kOutgoingModuleOwners {
 std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareModuleLoad(
     const std::string &name,
     std::shared_ptr<const SaveWorkingState> workingState) {
-    return prepareCapturedModule(captureModulePreparation(name, std::move(workingState)));
+    auto input = captureModulePreparation(name, std::move(workingState));
+    if (!_jobs) {
+        return prepareCapturedModule(std::move(input));
+    }
+
+    // Prepared on a worker, from what was captured and nothing else. The
+    // caller still waits for it here: what this buys is that the reading and
+    // decoding are no longer the game thread's, so the wait can later become
+    // frames, and another world on this process is not held up by it.
+    JobRequest request;
+    request.name = "prepare " + name;
+    request.priority = JobPriority::Transition;
+    request.world = input.view.catalogue;
+    auto captured = std::make_shared<ModulePreparationInput>(std::move(input));
+    const auto start = std::chrono::steady_clock::now();
+    auto job = submitJob(*_jobs, std::move(request), [captured](const JobContext &) {
+        return prepareCapturedModule(std::move(*captured));
+    });
+    if (job->state() == JobState::Refused) {
+        // No room, or the workers have ended. The caller needs the module.
+        debug(LogChannel::Loading,
+              "Module '%s' prepared on the calling thread: the job was refused", name);
+        return prepareCapturedModule(std::move(*captured));
+    }
+    _jobs->wait(job);
+    switch (job->state()) {
+    case JobState::Done:
+        debug(LogChannel::Loading, "Module '%s' prepared on a worker in %d ms", name,
+              std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - start)
+                  .count());
+        return std::move(job->value());
+    case JobState::Failed:
+        std::rethrow_exception(job->failure());
+    default:
+        throw std::runtime_error("Preparing module '" + name + "' was cancelled");
+    }
 }
 
 ModulePlanInput ResourceDirector::captureModulePlan(
@@ -252,6 +289,7 @@ std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareCapturedModule(
     ModulePreparationInput input) {
     auto candidate = planModuleLoad(input.plan);
     auto &view = input.resources;
+    auto firstMount = view->mountToken();
     auto report = mountModuleLoad(*view, *candidate);
     if (report.outcome == ModuleLoadOutcome::Failed) {
         throw ResourceNotFoundException(
@@ -288,6 +326,8 @@ std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareCapturedModule(
     layoutReader.load(layoutStream);
 
     candidate->_structurallyValidated = true;
+    candidate->_mounts = view->mountsSince(firstMount);
+    candidate->_mountReport = std::move(report);
     candidate->_identity = ModulePreparationIdentity {
         std::move(input.view), input.plan.workingState};
     return candidate;
@@ -314,6 +354,19 @@ void ResourceDirector::commitModuleLoad(
     _resources.clearOwner(ResourceOwner::ActiveModuleState);
 
     ResourceMountTransaction transaction(_resources);
+    if (candidate->_mounts) {
+        // Preparation opened these and read the module through them. They go
+        // into the game's list as they are, in the order they were mounted,
+        // so each lands where mounting it afresh would have put it and no
+        // archive is opened a second time.
+        for (auto &mount : *candidate->_mounts) {
+            _resources.adopt(std::move(mount));
+        }
+        candidate->_mounts.reset();
+        transaction.commit();
+        logModuleMount(*candidate, candidate->_mountReport);
+        return;
+    }
     auto report = mountModuleLoad(_resources, *candidate);
     if (report.outcome != ModuleLoadOutcome::Failed) {
         transaction.commit();

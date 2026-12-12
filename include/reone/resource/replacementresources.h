@@ -80,6 +80,12 @@ public:
     std::vector<ResourceSourceRef> explain(const ResourceId &id) const override;
     std::uint64_t generation() const override;
     ResourceViewIdentity viewIdentity(const std::set<ResourceOwner> &excludedOwners) const override;
+    std::vector<ResourceContainerPair> mountsSince(ResourceMountToken token) const override {
+        return _backend->mountsSince(token);
+    }
+    void adopt(ResourceContainerPair mount) override {
+        _backend->adopt(std::move(mount));
+    }
 
 private:
     std::unique_ptr<IResources> _backend;

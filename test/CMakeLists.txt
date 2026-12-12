@@ -206,6 +206,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/system/crashreport.cpp
     ${TESTS_SOURCE_DIR}/system/fileutil.cpp
     ${TESTS_SOURCE_DIR}/system/hexutil.cpp
+    ${TESTS_SOURCE_DIR}/system/jobs.cpp
     ${TESTS_SOURCE_DIR}/system/logger.cpp
     ${TESTS_SOURCE_DIR}/system/lognames.cpp
     ${TESTS_SOURCE_DIR}/system/logspec.cpp
@@ -221,7 +222,6 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/system/textbuffer.cpp
     ${TESTS_SOURCE_DIR}/system/textreader.cpp
     ${TESTS_SOURCE_DIR}/system/textwriter.cpp
-    ${TESTS_SOURCE_DIR}/system/threadpool.cpp
     ${TESTS_SOURCE_DIR}/system/threadutil.cpp
     ${TESTS_SOURCE_DIR}/system/timer.cpp
     ${TESTS_SOURCE_DIR}/system/unicodeutil.cpp
