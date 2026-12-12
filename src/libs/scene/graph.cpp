@@ -56,9 +56,6 @@ static constexpr float kShadowFadeSpeed = 2.0f;
 
 static constexpr float kLightRadiusBias = 64.0f;
 
-static constexpr float kMaxCollisionDistanceLineOfSight = 16.0f;
-static constexpr float kMaxCollisionDistanceLineOfSight2 = kMaxCollisionDistanceLineOfSight * kMaxCollisionDistanceLineOfSight;
-
 static constexpr float kPointLightShadowsFOV = glm::radians(90.0f);
 static constexpr float kPointLightShadowsNearPlane = 0.25f;
 static constexpr float kPointLightShadowsFarPlane = 2500.0f;
@@ -1130,10 +1127,7 @@ bool SceneGraph::testSceneHit(const glm::vec3 &origin, const glm::vec3 &dest, co
         if (std::find(excluded.begin(), excluded.end(), root->user()) != excluded.end()) {
             share = root->intersectAttachments(origin, dest, excludedHook);
         } else {
-            share = root->intersectSegment(origin, dest);
-            if (auto attached = root->intersectAttachments(origin, dest); attached && (!share || *attached < *share)) {
-                share = attached;
-            }
+            share = root->intersectWithAttachments(origin, dest);
         }
         if (!share || *share * maxDistance >= nearest) {
             continue;
@@ -1442,22 +1436,29 @@ ModelSceneNode *SceneGraph::pickModelAt(int x, int y, IUser *except) const {
     glm::vec3 end(glm::unProject(glm::vec3(x, _graphicsOpt.height - y, 1.0f), camera->view(), camera->projection(), viewport));
     glm::vec3 dir(glm::normalize(end - start));
 
-    // Collect the pickable models whose bounding boxes the ray enters,
-    // nearest first. No triangle or walkmesh test runs here, so pointing
-    // at empty space costs none; this runs on every mouse move.
+    const float length = glm::length(end - start);
+
+    // Collect the drawn models of the creatures, placeables and doors of the
+    // area's objects that take the pointer's hits whose meshes, as they are
+    // posed, or whose attached models the line meets between the near and
+    // far planes, nearest first; \p except's is passed through, as are models
+    // of no object, such as a minigame's. A model's bounding box holds its
+    // meshes as they rest, where an animation can carry a body a metre away
+    // from it, so it does not stand for them here. Skinned meshes are not met (see
+    // ModelSceneNode::intersectSegment): a character's body is met by the
+    // meshes of its skeleton, which are not drawn. A triangle is met only
+    // from its front, so a camera inside a model does not pick it wherever
+    // the pointer is.
     std::vector<std::pair<ModelSceneNode *, float>> distances;
     for (auto &model : _modelRoots) {
-        if (!model->isPickable() || (except == model->user())) {
+        const auto usage = model->usage();
+        if ((usage != ModelUsage::Creature && usage != ModelUsage::Placeable && usage != ModelUsage::Door) ||
+            !model->user() || !model->isEnabled() || model->isCulled() || except == model->user() ||
+            !model->takesSceneHits(ModelSceneNode::HitTest::Pointer)) {
             continue;
         }
-        if (model->getSquareDistanceTo(start) > kMaxCollisionDistanceLineOfSight2) {
-            continue;
-        }
-        auto objSpaceStart = model->absoluteTransformInverse() * glm::vec4(start, 1.0f);
-        auto objSpaceInvDir = 1.0f / (model->absoluteTransformInverse() * glm::vec4(dir, 0.0f));
-        float distance;
-        if (model->aabb().raycast(objSpaceStart, objSpaceInvDir, kMaxCollisionDistanceLineOfSight, distance) && distance > 0.0f) {
-            distances.push_back(std::make_pair(model.get(), distance));
+        if (auto share = model->intersectWithAttachments(start, end, ModelSceneNode::HitTest::Pointer)) {
+            distances.push_back(std::make_pair(model.get(), *share * length));
         }
     }
     if (distances.empty()) {
@@ -1492,7 +1493,15 @@ ModelSceneNode *SceneGraph::pickModelAt(int x, int y, IUser *except) const {
         if (testLineOfSight(start, start + distance * dir, LineOfSightScope::ObjectWalkmeshesOnly, collision) && collision.user != model->user()) {
             continue;
         }
-        return model;
+        // The nearest model met is picked when it can be. One that cannot
+        // stops the pointer, which then picks nothing, unless the pointer
+        // passes through it.
+        if (model->isPickable()) {
+            return model;
+        }
+        if (!model->pointerPassesThrough()) {
+            return nullptr;
+        }
     }
     return nullptr;
 }

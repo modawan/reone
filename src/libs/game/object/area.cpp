@@ -1754,15 +1754,19 @@ void Area::doDestroyObject(uint32_t objectId, bool destroyRuntimeObject) {
         if (resident) {
             releaseDestroyedBody(object);
         }
-        // A destroyed bag no longer takes its corpse's picks.
+        // A destroyed bag no longer takes its body's picks, kept or fading.
         if (auto placeable = dyn_cast<Placeable>(object); placeable && placeable->isBodyBag()) {
-            for (auto &body : _corpses) {
-                if (body.bodyBagId != objectId) {
-                    continue;
+            const auto unlink = [objectId](auto &bodies) {
+                for (auto &body : bodies) {
+                    if (body.bodyBagId != objectId) {
+                        continue;
+                    }
+                    body.bodyBagId = script::kObjectInvalid;
+                    body.model->setPickable(false);
                 }
-                body.bodyBagId = script::kObjectInvalid;
-                body.model->setPickable(false);
-            }
+            };
+            unlink(_corpses);
+            unlink(_fadingBodies);
         }
         _game.destroyRuntimeObjectGraph(object);
     }
@@ -1809,13 +1813,17 @@ void Area::releaseDestroyedBody(const std::shared_ptr<Object> &object) {
             if (auto bag = _game.getObjectById<Placeable>(oldest.bodyBagId)) {
                 bag->setBodyBagVisible(true);
             }
-            oldest.model->setPickable(false);
+            // As it fades it still passes picks to its bag.
+            oldest.model->setPickable(oldest.bodyBagId != script::kObjectInvalid);
             oldest.delay = kEvictedCorpseDelay;
             oldest.hold = kEvictedCorpseHold;
             _fadingBodies.push_back(std::move(oldest));
         }
         return;
     }
+    // A fading body that left a body bag passes picks to it, as a kept
+    // corpse does; one with none stops the pointer.
+    body.model->setPickable(bodyBagId != script::kObjectInvalid);
     body.delay = static_cast<float>(object->fadeOutTime()) / 1000.0f;
     _fadingBodies.push_back(std::move(body));
 }
@@ -3971,22 +3979,41 @@ std::shared_ptr<Object> Area::createObject(ObjectType type, const std::string &b
     return object;
 }
 
+bool Area::isHostileUnderPointer(const Object &object, const Creature &leader) const {
+    switch (object.type()) {
+    case ObjectType::Creature:
+        return _game.module()->isHostileToPartyLeader(static_cast<const Creature &>(object));
+    case ObjectType::Placeable:
+        return static_cast<const Placeable &>(object).isHostileAppearance();
+    case ObjectType::Trigger:
+        return static_cast<const Trigger &>(object).isTrapHostileTo(leader);
+    default:
+        return false;
+    }
+}
+
 void Area::updateObjectSelection() {
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     auto camera = _game.getActiveCamera();
     if (!camera) {
         return;
     }
-    auto cameraPos = camera->sceneNode()->origin();
-
     if (_hilightedObject) {
-        // Turning the camera with the mouse drops the object under the pointer.
-        if (camera->isMouseLookMode() || !_hilightedObject->isSelectable()) {
+        // Turning the camera with the mouse drops the object under the
+        // pointer. Otherwise it stays lit while it stands, on the ground
+        // plane, on the leader's side of the camera and within its target
+        // range of the leader (Game::targetRange), hostile meaning a hostile
+        // creature, a placeable of a hostile appearance or a mine hostile to
+        // the leader; past that the pointer still picks it, unlit.
+        const auto leader = _game.party().getLeader();
+        if (camera->isMouseLookMode() || !_hilightedObject->isSelectable() || !leader) {
             _hilightedObject.reset();
         } else {
-            Collision collision;
-            auto objectPos = _hilightedObject->getSelectablePosition();
-            if (glm::distance2(cameraPos, objectPos) > kSelectionDistance2 || (sceneGraph.testLineOfSight(cameraPos, objectPos, collision) && collision.user != _hilightedObject.get())) {
+            const glm::vec3 cameraPos {camera->sceneNode()->origin()};
+            const glm::vec2 toLeader {leader->position() - cameraPos};
+            const glm::vec2 toObject {_hilightedObject->position() - cameraPos};
+            const glm::vec2 fromLeader {_hilightedObject->position() - leader->position()};
+            const float range = _game.targetRange(isHostileUnderPointer(*_hilightedObject, *leader));
+            if (glm::dot(toObject, toLeader) < 0.0f || glm::dot(fromLeader, fromLeader) > range * range) {
                 _hilightedObject.reset();
             }
         }
@@ -4762,15 +4789,23 @@ std::optional<std::reference_wrapper<Object>> Area::getObjectAt(int x, int y) co
         }
         return std::nullopt;
     }
-    // A kept corpse is picked as its body bag.
-    for (const auto &body : _corpses) {
-        if (body.model.get() == model) {
-            auto bodyBag = _game.getObjectById(body.bodyBagId);
-            if (!bodyBag) {
-                return std::nullopt;
-            }
-            return std::ref(*bodyBag);
+    // A body that left a body bag, kept or fading, is picked as its bag.
+    const auto bodyBagOf = [model](const auto &bodies) -> std::optional<uint32_t> {
+        auto body = std::find_if(bodies.begin(), bodies.end(), [model](const ReleasedBody &released) {
+            return released.model.get() == model;
+        });
+        return body != bodies.end() ? std::optional<uint32_t>(body->bodyBagId) : std::nullopt;
+    };
+    auto bodyBagId = bodyBagOf(_corpses);
+    if (!bodyBagId) {
+        bodyBagId = bodyBagOf(_fadingBodies);
+    }
+    if (bodyBagId) {
+        auto bodyBag = _game.getObjectById(*bodyBagId);
+        if (!bodyBag) {
+            return std::nullopt;
         }
+        return std::ref(*bodyBag);
     }
     auto object = dynamic_cast<Object *>(model->user());
     if (!object) {

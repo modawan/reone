@@ -1455,12 +1455,10 @@ void Game::update(float frameTime) {
 void Game::updateFrame(float frameTime) {
     updateMouseLookPointer();
     // What the pointer is over is picked once a frame, after the frame's
-    // mouse moves, and also while paused; a frame without play on the screen,
-    // or with a message box over it, leaves the next pick to be made afresh.
+    // mouse moves, and also while paused; not while play is off the screen
+    // or under a message box.
     if (_module && _screen == Screen::InGame && !_movie && !topShownPopup()) {
         _module->updateHover();
-    } else if (_module) {
-        _module->markHoverStale();
     }
     // The death sequence sets how fast the world, its presentation and the
     // fade run this frame. A pending end keeps the death GUI up while its
@@ -1927,11 +1925,6 @@ bool Game::handleDeveloperKeyDown(const input::KeyEvent &event) {
 
 bool Game::handleMouseMotion(const input::MouseMotionEvent &event) {
     _pointer->setPosition({event.x, event.y});
-    // The world's hover is picked again wherever the pointer moves, a HUD
-    // control or the target menu taking the move included.
-    if (_module) {
-        _module->notePointerMove({event.x, event.y});
-    }
     return false;
 }
 
@@ -8095,16 +8088,23 @@ bool Game::isNearestObjectSeen(NearestObject &entry, const Creature &leader, con
     return *entry.seen;
 }
 
+float Game::targetRange(bool hostile) const {
+    if (hostile) {
+        return kNearestHostileRange;
+    }
+    return isTSL() ? kNearestOtherRangeTSL : kNearestOtherRange;
+}
+
 // Rebuilds the objects that can hold the leader's target, sorted by bearing
 // from the leader's facing, and returns the ones in the forward cone sorted by
-// distance. Hostile objects count out to 30 m; others to 10 m in TSL, 30 m in KotOR.
+// distance, each within its target range (targetRange): a hostile creature
+// and a hostile placeable of an enemy faction count as hostile.
 std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Area &area) {
     struct Candidate {
         NearestObject entry;
         float bearing;
         float distance2;
     };
-    const float otherRange = isTSL() ? kNearestOtherRangeTSL : kNearestOtherRange;
     const glm::vec3 facing {-std::sin(leader.getFacing()), std::cos(leader.getFacing()), 0.0f};
     const float facingYaw = std::atan2(-facing.x, facing.y) * kDegreesPerRadian;
     auto &reputes = _services.game.reputes;
@@ -8152,7 +8152,7 @@ std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Ar
         }
         const glm::vec3 offset {object->position() - leader.position()};
         const float distance2 = glm::dot(offset, offset);
-        const float range = rangeHostile ? kNearestHostileRange : otherRange;
+        const float range = targetRange(rangeHostile);
         if (distance2 >= range * range) {
             continue;
         }
