@@ -1334,6 +1334,33 @@ TEST(ModelSceneNode, hould_transition_between_two_animations) {
     EXPECT_NEAR(3.75f, rootPosition.z, 1e-5);
 }
 
+namespace {
+
+// A square across the plane x = 0 of its model, |y| and |z| up to 0.5,
+// facing -x, kept on the CPU only, for the pointer to meet.
+std::shared_ptr<ModelNode> newPickSquare(uint16_t number, ModelNode &parent) {
+    auto mesh = std::make_shared<ModelNode::TriangleMesh>();
+    Mesh::VertexLayout layout;
+    layout.stride = 3 * sizeof(float);
+    layout.offPosition = 0;
+    std::vector<Mesh::Vertex> vertices(4);
+    vertices[0].position = glm::vec3(0.0f, -0.5f, -0.5f);
+    vertices[1].position = glm::vec3(0.0f, 0.5f, -0.5f);
+    vertices[2].position = glm::vec3(0.0f, 0.5f, 0.5f);
+    vertices[3].position = glm::vec3(0.0f, -0.5f, 0.5f);
+    std::vector<Mesh::Face> faces {Mesh::Face({0, 1, 2}), Mesh::Face({0, 2, 3})};
+    for (auto &face : faces) {
+        face.normal = glm::vec3(-1.0f, 0.0f, 0.0f);
+    }
+    mesh->mesh = std::make_shared<Mesh>(std::move(vertices), layout, std::move(faces));
+    auto node = std::make_shared<ModelNode>(number, "square", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, &parent);
+    node->setMesh(mesh);
+    parent.addChild(node);
+    return node;
+}
+
+} // namespace
+
 TEST(ModelSceneNode, pick_model_at) {
     // given
     auto graphicsOpt = GraphicsOptions();
@@ -1353,6 +1380,7 @@ TEST(ModelSceneNode, pick_model_at) {
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto dummyNode = std::make_shared<ModelNode>(1, "dummy", glm::vec3(0.0f, 1.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
     rootNode->addChild(dummyNode);
+    newPickSquare(2, *rootNode);
 
     std::vector<std::shared_ptr<Animation>> animations;
     auto dummyModel = std::make_shared<Model>("dummy1", 0, rootNode, animations, "", 1.0f);
@@ -1373,6 +1401,8 @@ TEST(ModelSceneNode, pick_model_at) {
         audioModule.services(),
         resourceModule.services());
 
+    dummy1->init();
+    dummy2->init();
     scene->addRoot(dummy1);
     scene->addRoot(dummy2);
 
@@ -1484,10 +1514,12 @@ bool pickModelBehindWall(Wall kind) {
     scene->setLineOfSightSurfaces({7});
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    newPickSquare(1, *rootNode);
     std::vector<std::shared_ptr<Animation>> animations;
     auto model = std::make_shared<Model>("target", 0, rootNode, animations, "", 1.0f);
     auto target = std::make_shared<ModelSceneNode>(
         model, ModelUsage::Placeable, *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    target->init();
     scene->addRoot(target);
     target->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 0.0f, 0.0f)));
     target->setPickable(true);

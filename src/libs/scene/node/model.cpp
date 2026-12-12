@@ -206,7 +206,7 @@ ModelNodeSceneNode *ModelSceneNode::getNodeByName(const std::string &name) {
     return it != _nodeByName.end() ? it->second : nullptr;
 }
 
-std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, const glm::vec3 &to, bool opaqueOnly) const {
+std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, const glm::vec3 &to, bool opaqueOnly, bool frontFacesOnly) const {
     std::optional<float> nearest;
     for (const auto &[number, node] : _nodeByNumber) {
         if (node->type() != SceneNodeType::Mesh) {
@@ -232,6 +232,9 @@ std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, con
         }
         const auto &vertices = mesh->mesh->vertices();
         for (const auto &face : mesh->mesh->faces()) {
+            if (frontFacesOnly && glm::dot(dir, face.normal) >= 0.0f) {
+                continue;
+            }
             glm::vec2 barycentric {0.0f};
             float distance = 0.0f;
             if (glm::intersectRayTriangle(localFrom, dir,
@@ -247,28 +250,35 @@ std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, con
     return nearest;
 }
 
-std::optional<float> ModelSceneNode::intersectAttachments(const glm::vec3 &from, const glm::vec3 &to, const std::string &skipped) const {
+std::optional<float> ModelSceneNode::intersectAttachments(const glm::vec3 &from, const glm::vec3 &to, const std::string &skipped, HitTest test) const {
     std::optional<float> nearest;
     for (const auto &[name, attachment] : _attachments) {
         auto *model = dynamic_cast<const ModelSceneNode *>(attachment);
-        if (!model || !model->isEnabled() || name == skipped || !model->takesSceneHits()) {
+        if (!model || !model->isEnabled() || name == skipped || !model->takesSceneHits(test)) {
             continue;
         }
-        for (auto share : {model->intersectSegment(from, to), model->intersectAttachments(from, to)}) {
-            if (share && (!nearest || *share < *nearest)) {
-                nearest = share;
-            }
+        if (auto share = model->intersectWithAttachments(from, to, test); share && (!nearest || *share < *nearest)) {
+            nearest = share;
         }
     }
     return nearest;
 }
 
-bool ModelSceneNode::takesSceneHits() const {
+std::optional<float> ModelSceneNode::intersectWithAttachments(const glm::vec3 &from, const glm::vec3 &to, HitTest test) const {
+    auto share = intersectSegment(from, to, /*opaqueOnly=*/false, /*frontFacesOnly=*/test == HitTest::Pointer);
+    if (auto attached = intersectAttachments(from, to, "", test); attached && (!share || *attached < *share)) {
+        share = attached;
+    }
+    return share;
+}
+
+bool ModelSceneNode::takesSceneHits(HitTest test) const {
     // A model faded this far or further is passed through.
     static constexpr float kMostFadedHit = 0.25f;
-    static constexpr int kNoSceneHits = graphics::MdlClassification::effect | graphics::MdlClassification::tile |
-                                        graphics::MdlClassification::sceneHitExcluded;
-    return (_model->classification() & kNoSceneHits) == 0 &&
+    static constexpr int kNoPointerHits = graphics::MdlClassification::tile | graphics::MdlClassification::sceneHitExcluded;
+    static constexpr int kNoSceneHits = kNoPointerHits | graphics::MdlClassification::effect;
+    const int excluded = test == HitTest::Pointer ? kNoPointerHits : kNoSceneHits;
+    return (_model->classification() & excluded) == 0 &&
            (_model->subclassification() & graphics::MdlSubclassification::inEveryRoom) == 0 &&
            _fadeAlpha > kMostFadedHit;
 }

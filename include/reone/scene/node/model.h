@@ -63,6 +63,16 @@ public:
         Glow
     };
 
+    /**
+     * Which line a hit test follows: a scene line, a camera's or a
+     * conversation shot's, or the pointer's. The pointer meets a triangle
+     * only from its front, and meets a model classified as an effect.
+     */
+    enum class HitTest {
+        Scene,
+        Pointer
+    };
+
     struct AnimationStateFlags {
         static constexpr int transform = 1;
         static constexpr int alpha = 2;
@@ -153,6 +163,12 @@ public:
      * checked.
      */
     bool cameraPassesThrough() const { return _cameraPassesThrough; }
+    /**
+     * Whether the pointer passes through the model when it cannot be
+     * picked, rather than stopping there: a placeable's whose appearance
+     * ignores static hit checks.
+     */
+    bool pointerPassesThrough() const { return _pointerPassesThrough; }
 
     ModelNodeSceneNode *getNodeByNumber(uint16_t number);
     ModelNodeSceneNode *getNodeByName(const std::string &name);
@@ -165,22 +181,29 @@ public:
      * not drawn or are drawn see-through. Alpha-tested (punch-through)
      * meshes count as opaque here: the triangle test has no per-pixel alpha,
      * so skipping such a mesh would let a segment through its solid parts
-     * as well as its holes.
+     * as well as its holes. With \p frontFacesOnly, a triangle is met only
+     * from the side its face normal points to.
      */
-    std::optional<float> intersectSegment(const glm::vec3 &from, const glm::vec3 &to, bool opaqueOnly = false) const;
+    std::optional<float> intersectSegment(const glm::vec3 &from, const glm::vec3 &to, bool opaqueOnly = false, bool frontFacesOnly = false) const;
     /**
      * Where the segment first meets one of the shown models attached to this
-     * one that take scene hits, and theirs in turn, as intersectSegment gives
-     * it; the model attached at \p skipped, when given, left out.
+     * one that take hits of \p test, and theirs in turn, as intersectSegment
+     * gives it; the model attached at \p skipped, when given, left out.
      */
-    std::optional<float> intersectAttachments(const glm::vec3 &from, const glm::vec3 &to, const std::string &skipped = "") const;
+    std::optional<float> intersectAttachments(const glm::vec3 &from, const glm::vec3 &to, const std::string &skipped = "", HitTest test = HitTest::Scene) const;
     /**
-     * Whether a scene hit test, a camera's or a conversation shot's, can meet
-     * the model: not one classified as an effect or a tile or excluded from
-     * scene hits, nor one that stands in every room, nor one faded to a
-     * quarter or less.
+     * The nearer of where the segment meets the model's own meshes
+     * (intersectSegment) and where it meets its attached models
+     * (intersectAttachments), for \p test.
      */
-    bool takesSceneHits() const;
+    std::optional<float> intersectWithAttachments(const glm::vec3 &from, const glm::vec3 &to, HitTest test = HitTest::Scene) const;
+    /**
+     * Whether a hit test of \p test can meet the model: not one classified as
+     * a tile or excluded from scene hits, nor, but for the pointer's, one
+     * classified as an effect; nor one that stands in every room, nor one
+     * faded to a quarter or less.
+     */
+    bool takesSceneHits(HitTest test = HitTest::Scene) const;
 
     const graphics::Model &model() const { return *_model; }
     ModelUsage usage() const { return _usage; }
@@ -206,6 +229,7 @@ public:
     float bumpedOutShellOffset() const { return _bumpedOutShellOffset; }
     void setPickable(bool pickable) { _pickable = pickable; }
     void setCameraPassesThrough(bool passes) { _cameraPassesThrough = passes; }
+    void setPointerPassesThrough(bool passes) { _pointerPassesThrough = passes; }
     void setAnimationEventListener(IAnimationEventListener &listener) { _animEventListener = &listener; }
     /** Stops sending animation events to the listener. */
     void clearAnimationEventListener() { _animEventListener = nullptr; }
@@ -391,6 +415,7 @@ private:
 
     bool _pickable {false};
     bool _cameraPassesThrough {false};
+    bool _pointerPassesThrough {false};
     std::shared_ptr<graphics::Texture> _bumpedOutShellTexture;
     float _bumpedOutShellOffset {0.0f};
 
