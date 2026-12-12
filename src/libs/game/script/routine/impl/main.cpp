@@ -4167,10 +4167,26 @@ static Variable GetLastDisarmed(const std::vector<Variable> &args, const Routine
     });
 }
 
+// The calling placeable, whose last inventory disturbance the disturbance
+// routines report outside OnInvDisturbed; null for any other caller.
+static const Placeable *disturbedPlaceableCaller(const RoutineContext &ctx) {
+    const Variable *callerArg = ctx.execution.findArg(ArgKind::Caller);
+    auto caller = callerArg ? ctx.game.getObjectById(callerArg->objectId) : nullptr;
+    if (caller && caller->type() == ObjectType::Placeable) {
+        return static_cast<const Placeable *>(caller.get());
+    }
+    return nullptr;
+}
+
 static Variable GetLastDisturbed(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
     if (const Variable *lastDisturbed = ctx.execution.findArg(ArgKind::LastDisturbed)) {
         return *lastDisturbed;
+    }
+    // Outside OnInvDisturbed (OnClosed, after a Give), the placeable's last
+    // disturber.
+    if (const Placeable *placeable = disturbedPlaceableCaller(ctx)) {
+        return Variable::ofObject(placeable->lastDisturbed());
     }
     return Variable::ofObject(kObjectInvalid);
 }
@@ -4194,6 +4210,11 @@ static Variable GetInventoryDisturbType(const std::vector<Variable> &args, const
     if (const Variable *disturbType = ctx.execution.findArg(ArgKind::InventoryDisturbType)) {
         return *disturbType;
     }
+    // Outside OnInvDisturbed (the K1 Community Patch's Therangen obelisk reads
+    // it in OnClosed), the placeable's last disturbance.
+    if (const Placeable *placeable = disturbedPlaceableCaller(ctx)) {
+        return Variable::ofInt(static_cast<int>(placeable->lastDisturbType()));
+    }
     return Variable::ofInt(0);
 }
 
@@ -4201,6 +4222,11 @@ static Variable GetInventoryDisturbItem(const std::vector<Variable> &args, const
     // Execute
     if (const Variable *disturbItem = ctx.execution.findArg(ArgKind::InventoryDisturbItem)) {
         return *disturbItem;
+    }
+    // Outside OnInvDisturbed (the K1 Community Patch's Therangen obelisk reads
+    // it in OnClosed), the placeable's last disturbance.
+    if (const Placeable *placeable = disturbedPlaceableCaller(ctx)) {
+        return Variable::ofObject(placeable->lastDisturbItem());
     }
     return Variable::ofObject(kObjectInvalid);
 }

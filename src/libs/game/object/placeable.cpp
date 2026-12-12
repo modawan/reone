@@ -434,15 +434,15 @@ void Placeable::runOnUsed(std::shared_ptr<Object> usedBy) {
 }
 
 void Placeable::runOnInvDisturbed(uint32_t triggerrer, InventoryDisturbType type, uint32_t item) {
+    // The disturbance is kept whether or not a script answers, so
+    // GetLastDisturbed, GetInventoryDisturbItem and GetInventoryDisturbType
+    // report it outside OnInvDisturbed too (OnClosed, after a Give).
+    _lastDisturbed = triggerrer;
+    _lastDisturbItem = item;
+    _lastDisturbType = type;
     if (_onInvDisturbed.empty()) {
         return;
     }
-
-    std::vector<script::Argument> args;
-    args.emplace_back();
-
-    // FIXME: implement LastDisturbed
-    // triggerrer ? triggerrer->id() : kObjectInvalid
 
     _game.scriptRunner().run(
         _onInvDisturbed,
