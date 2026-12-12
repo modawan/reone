@@ -23,7 +23,7 @@ namespace audio {
 
 void AudioClip::add(Frame &&frame) {
     _duration += frame.samples.size() / frame.stride() / static_cast<float>(frame.sampleRate);
-    _frames.push_back(frame);
+    _frames.push_back(std::move(frame));
 }
 
 int AudioClip::getFrameCount() const {
