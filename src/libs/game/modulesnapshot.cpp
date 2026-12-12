@@ -953,7 +953,12 @@ void ModuleSnapshotBuilder::writeCombatRound(
     // The creature's rounds that no queued command carries are kept here.
     auto rounds = _game.combat().saveRounds(object);
     if (scheduled.empty() && !weaponIneffectiveReported && !roundMaster && !hold && scheduledTime == 0.0f && rounds.empty()) {
-        removeSaveField(record, "CombatRoundData");
+        // A creature's record always carries its round, empty outside one.
+        if (creature) {
+            put(record, Gff::Field::newStruct("CombatRoundData", emptyRecord(kCombatRoundStructType)));
+        } else {
+            removeSaveField(record, "CombatRoundData");
+        }
         return;
     }
     std::vector<std::shared_ptr<Gff>> entries;

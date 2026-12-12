@@ -140,7 +140,8 @@ private:
         const ModuleObjectIdContext &ids) const;
     /**
      * Writes the object's combat round (CombatRoundData): its scheduled entries,
-     * its clock and its pause. An object with no round state has none.
+     * its clock and its pause. A creature with no round state has an empty one;
+     * any other object has none.
      */
     void writeCombatRound(
         resource::Gff &record,

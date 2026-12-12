@@ -2756,4 +2756,16 @@ TEST_F(SnapshotFixture, creature_records_name_the_area_the_creature_stands_in) {
     EXPECT_EQ(areaId, detached->getUint("AreaId", kSavedRuntimeInvalidObjectId));
 }
 
+TEST_F(SnapshotFixture, creature_record_out_of_combat_carries_an_empty_round) {
+    auto door = addDoorWithShadow();
+
+    auto saved = ModuleSnapshotBuilder(game, "tat_m17ab").build();
+
+    ASSERT_TRUE(saved) << saved.message;
+    auto round = saved.snapshot->ifo->getList("Mod_PlayerList").front()->findStruct("CombatRoundData");
+    ASSERT_TRUE(round);
+    EXPECT_TRUE(round->fields().empty());
+    EXPECT_FALSE(recordById(*saved.snapshot->git, "Door List", door->id())->has("CombatRoundData"));
+}
+
 } // namespace
