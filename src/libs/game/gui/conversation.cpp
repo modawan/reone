@@ -183,6 +183,8 @@ void Conversation::start(const std::shared_ptr<Dialog> &dialog, const std::share
 
     _paused = false;
     _endReached = false;
+    // Parts of a line left waiting end with the conversation they came from.
+    _subtitleParts.clear();
     _dialog = dialog;
     _owner = owner;
     _partner = listener;
@@ -651,6 +653,29 @@ static std::string getVariedSound(const Dialog::EntryReply &node, int variation)
     return ResRef(sound + std::to_string(variation)).value();
 }
 
+// A line is cut into parts at each "##", which takes one character from each
+// side with it. The last part runs to the end of the line. A part that would
+// start with "##", or more than eight parts, leave the line whole.
+static std::deque<std::string> cutIntoSubtitleParts(const std::string &text) {
+    static constexpr size_t kMaxSubtitleParts = 8;
+    std::deque<std::string> parts;
+    size_t from = 0;
+    for (size_t cut = text.find("##"); cut != std::string::npos; cut = text.find("##", from)) {
+        if (cut == from) {
+            return {};
+        }
+        parts.push_back(text.substr(from, cut - 1 - from));
+        from = cut + 3;
+    }
+    if (!parts.empty() && from < text.size()) {
+        parts.push_back(text.substr(from));
+    }
+    if (parts.size() > kMaxSubtitleParts) {
+        return {};
+    }
+    return parts;
+}
+
 void Conversation::loadEntry(int index, bool start) {
     auto generation = _generation;
     auto dialog = _dialog; // retain nodes across callbacks, including conditions
@@ -743,6 +768,16 @@ void Conversation::loadEntry(int index, bool start) {
             });
         });
         return;
+    }
+
+    // While parts of a line cut at "##" wait, an entry shows the next one in
+    // place of its own text. Otherwise its own text may be cut in turn.
+    if (_subtitleParts.empty()) {
+        _subtitleParts = cutIntoSubtitleParts(entryText);
+    }
+    if (!_subtitleParts.empty()) {
+        entryText = std::move(_subtitleParts.front());
+        _subtitleParts.pop_front();
     }
 
     // The entry is shown before its scripts run: its message, its line in the
