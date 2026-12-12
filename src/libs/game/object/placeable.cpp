@@ -849,8 +849,9 @@ void Placeable::openInventory(Object &opener) {
     _open = true;
 }
 
-// The tag of the TSL container whose take-all shows each datapad taken.
-static constexpr char kDatapadShowingContainerTag[] = "lockertsfinv";
+// The tag of the TSL container whose take-all marks each datapad taken
+// shown without showing it.
+static constexpr char kDatapadQuietContainerTag[] = "lockertsfinv";
 
 void Placeable::closeInventory(Object &closer, bool takeAll) {
     if (!_open) {
@@ -858,11 +859,10 @@ void Placeable::closeInventory(Object &closer, bool takeAll) {
     }
     if (takeAll && &closer == _game.party().getLeader().get()) {
         for (const auto &moved : moveAllItemsTo(closer)) {
-            // In TSL each datapad taken is marked shown; one taken from the
-            // container that shows them has its text shown, unless it was
-            // shown before.
+            // In TSL a datapad taken has its text shown, unless it was shown
+            // before, and is marked shown; one container only marks them.
             if (_game.isTSL() && moved.item->itemType() == Item::kDatapadItemType) {
-                if (!boost::iequals(_tag, kDatapadShowingContainerTag)) {
+                if (boost::iequals(_tag, kDatapadQuietContainerTag)) {
                     moved.item->setLocalBoolean(Item::kDatapadShownBoolean, true);
                 } else if (!moved.item->getLocalBoolean(Item::kDatapadShownBoolean)) {
                     _game.showDatapad(*moved.item);
