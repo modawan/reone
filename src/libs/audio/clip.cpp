@@ -22,6 +22,9 @@ namespace reone {
 namespace audio {
 
 void AudioClip::add(Frame &&frame) {
+    if (frame.samples.empty()) {
+        return;
+    }
     _duration += frame.samples.size() / frame.stride() / static_cast<float>(frame.sampleRate);
     _frames.push_back(std::move(frame));
 }

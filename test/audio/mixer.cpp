@@ -7,6 +7,7 @@
 #include "reone/audio/clip.h"
 #include "reone/audio/context.h"
 #include "reone/audio/mixer.h"
+#include "reone/system/threadutil.h"
 
 #include "al.h"
 
@@ -27,6 +28,17 @@ TEST(AudioMixer, missing_or_empty_clip_is_not_started) {
         std::make_shared<AudioClip>(),
         AudioType::Sound,
         std::nullopt));
+}
+
+TEST(AudioMixer, source_made_for_a_clip_with_no_frames_never_plays) {
+    markMainThread();
+    AudioSource source(std::make_shared<AudioClip>());
+
+    source.init();
+    source.play();
+
+    EXPECT_EQ(0u, source.alSource());
+    EXPECT_FALSE(source.isPlaying());
 }
 
 namespace {

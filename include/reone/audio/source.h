@@ -40,7 +40,8 @@ public:
     /**
      * Prepares the sound. A clip whose frames share one format and rate goes
      * into one buffer whole and plays on the device's clock; any other clip is
-     * streamed a few frames at a time.
+     * streamed a few frames at a time. A clip with no frames is not prepared,
+     * and the source never plays.
      */
     void init();
     /**

@@ -48,6 +48,7 @@ public:
         }
     };
 
+    /** Adds \p frame to the end. A frame with no samples is left out: it has nothing to play. */
     void add(Frame &&frame);
 
     int getFrameCount() const;

@@ -47,7 +47,7 @@ void AudioResourcePanel::BindEvents() {
 
 void AudioResourcePanel::BindViewModel() {
     m_viewModel.audioStream().addChangedHandler([this](const auto &stream) {
-        if (stream) {
+        if (stream && stream->getFrameCount() > 0) {
             m_audioSource = std::make_unique<AudioSource>(stream);
             m_audioSource->init();
             m_audioSource->play();

@@ -93,6 +93,11 @@ void AudioSource::init() {
         return;
     }
     checkMainThread();
+    // A clip with no frames has nothing to play: the source makes no OpenAL
+    // source, so it never plays and its owner lets it go as one that ended.
+    if (_stream->getFrameCount() == 0) {
+        return;
+    }
 
     int frameCount = _stream->getFrameCount();
     if (frameCount > 1) {

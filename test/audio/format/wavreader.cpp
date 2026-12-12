@@ -120,9 +120,9 @@ TEST(WavReader, should_load_obfuscated_wav) {
     }
 }
 
-// A mono IMA ADPCM WAV with the given block align and data. The data chunk's
-// size is the data's own.
-static std::string imaWav(uint16_t blockAlign, const std::string &data) {
+// An IMA ADPCM WAV with the given block align and data, mono unless told
+// otherwise. The data chunk's size is the data's own.
+static std::string imaWav(uint16_t blockAlign, const std::string &data, char channelCount = 1) {
     auto blockAlignBytes = std::string {static_cast<char>(blockAlign & 0xff), static_cast<char>(blockAlign >> 8)};
     auto dataSize = static_cast<uint32_t>(data.size());
     auto dataSizeBytes = std::string {
@@ -139,10 +139,10 @@ static std::string imaWav(uint16_t blockAlign, const std::string &data) {
         .append("fmt ")                // chunk id
         .append("\x10\x00\x00\x00", 4) // chunk size
         .append("\x11\x00", 2)         // audio format
-        .append("\x01\x00", 2)         // number of channels
-        .append("\x22\x56\x00\x00", 4) // sample rate
-        .append("\x00\x00\x00\x00", 4) // byte rate
-        .append(blockAlignBytes)       // block align
+        .append(std::string {channelCount, '\x00'}) // number of channels
+        .append("\x22\x56\x00\x00", 4)              // sample rate
+        .append("\x00\x00\x00\x00", 4)              // byte rate
+        .append(blockAlignBytes)                    // block align
         .append("\x04\x00", 2)         // bits per sample
         // Data Chunk
         .append("data") // chunk id
@@ -247,6 +247,34 @@ TEST(WavReader, should_ignore_a_last_block_too_short_for_a_header) {
     // then
     auto &frame = reader.stream()->getFrame(0);
     EXPECT_EQ(18ll, frame.samples.size());
+}
+
+TEST(WavReader, should_give_no_frames_for_a_mono_ima_chunk_too_short_for_a_header) {
+    // given
+    auto wavBytes = imaWav(8, std::string("\x00\x00\x03", 3));
+    auto wav = MemoryInputStream(wavBytes);
+    auto mp3ReaderFactory = MockMp3ReaderFactory();
+    auto reader = WavReader(wav, mp3ReaderFactory);
+
+    // when
+    reader.load();
+
+    // then
+    EXPECT_EQ(0, reader.stream()->getFrameCount());
+}
+
+TEST(WavReader, should_give_no_frames_for_a_stereo_ima_chunk_too_short_for_a_header) {
+    // given the left channel's header and three bytes of the right's
+    auto wavBytes = imaWav(16, std::string("\x00\x00\x03\x00\x00\x00\x03", 7), 2);
+    auto wav = MemoryInputStream(wavBytes);
+    auto mp3ReaderFactory = MockMp3ReaderFactory();
+    auto reader = WavReader(wav, mp3ReaderFactory);
+
+    // when
+    reader.load();
+
+    // then
+    EXPECT_EQ(0, reader.stream()->getFrameCount());
 }
 
 TEST(WavReader, should_reject_an_ima_block_align_smaller_than_a_header) {
