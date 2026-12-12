@@ -42,7 +42,7 @@ ScriptRunner::~ScriptRunner() = default;
 int ScriptRunner::run(const std::string &resRef, const std::vector<Argument> &args) {
     auto program = _scripts.get(resRef);
     if (!program)
-        return -1;
+        return 0;
 
     auto ctx = std::make_unique<ExecutionContext>();
     ctx->routines = &_routines;

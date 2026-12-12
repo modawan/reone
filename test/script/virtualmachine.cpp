@@ -41,7 +41,7 @@ TEST(VirtualMachine, should_run_script_program__degenerate) {
     auto result = machine.run();
 
     // then
-    EXPECT_EQ(-1, result);
+    EXPECT_EQ(0, result);
 }
 
 TEST(VirtualMachine, should_run_script_program__boolean_logic) {
@@ -127,7 +127,7 @@ TEST(VirtualMachine, should_run_script_program__math) {
     auto result = machine.run();
 
     // then
-    EXPECT_EQ(-1, result);
+    EXPECT_EQ(0, result);
     EXPECT_EQ(1, machine.getStackSize());
     EXPECT_NEAR(-14.4f, machine.getStackVariable(0).floatValue, 1e-5);
 }
@@ -271,7 +271,7 @@ TEST(VirtualMachine, should_run_script_program__action) {
     auto result = machine.run();
 
     // then
-    EXPECT_EQ(-1, result);
+    EXPECT_EQ(0, result);
     EXPECT_EQ(1ll, routine->invokeInvocations().size());
     auto &invocation = routine->invokeInvocations();
     EXPECT_EQ(std::string("some_tag"), std::get<0>(invocation[0])[0].strValue);
@@ -305,7 +305,7 @@ TEST(VirtualMachine, should_run_script_program__action_with_vectors) {
     auto result = machine.run();
 
     // then
-    EXPECT_EQ(-1, result);
+    EXPECT_EQ(0, result);
     EXPECT_EQ(3, machine.getStackSize());
     // The returned vector lies as the argument did: x deepest, z on top.
     EXPECT_NEAR(5.0f, machine.getStackVariable(0).floatValue, 1e-5);
@@ -352,7 +352,7 @@ TEST(VirtualMachine, should_pass_a_returned_vector_to_the_next_routine_unchanged
     auto result = machine.run();
 
     // then
-    EXPECT_EQ(-1, result);
+    EXPECT_EQ(0, result);
     EXPECT_EQ(0, machine.getStackSize());
     ASSERT_EQ(1ll, setFacingPoint->invokeInvocations().size());
     auto point = std::get<0>(setFacingPoint->invokeInvocations()[0])[0].vecValue;
@@ -395,7 +395,7 @@ TEST(VirtualMachine, should_run_script_program__action_with_store_state) {
     auto result = machine.run();
 
     // then
-    EXPECT_EQ(-1, result);
+    EXPECT_EQ(0, result);
     EXPECT_EQ(0, machine.getStackSize());
     EXPECT_EQ(1ll, routine->invokeInvocations().size());
     auto &routineInvocation = routine->invokeInvocations()[0];
@@ -545,7 +545,7 @@ TEST(VirtualMachine, should_run_script_program__vector_math) {
     auto result = machine.run();
 
     // then
-    EXPECT_EQ(-1, result);
+    EXPECT_EQ(0, result);
     EXPECT_EQ(1, machine.getStackSize());
     EXPECT_NEAR(15015.0f, machine.getStackVariable(0).floatValue, 1e-5);
 }

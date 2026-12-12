@@ -234,7 +234,7 @@ int VirtualMachine::run() {
 
 int VirtualMachine::resume() {
     if (!_waiting) {
-        return -1;
+        return 0;
     }
     _waiting = false;
     debug(LogChannel::Script, "Resume '%s': Offset=%04x", _program->name(), _nextInstruction);
@@ -248,20 +248,20 @@ int VirtualMachine::execute(uint32_t insOff) {
         debug(LogChannel::Script, "Wait '%s': Offset=%04x", _program->name(), insOff);
         _nextInstruction = insOff;
         _waiting = true;
-        return -1;
+        return 0;
     }
     while (insOff < _program->length()) {
         if (++*_context->instructionsRun > kMaxInstructionsPerRun) {
             error(str(boost::format("Script '%s' stopped at %04x: too many instructions") % _program->name() % insOff),
                   LogChannel::Script);
-            return -1;
+            return 0;
         }
         const Instruction &ins = _program->getInstruction(insOff);
         auto handler = _handlers.find(ins.type);
 
         if (handler == _handlers.end()) {
             error(str(boost::format("Instruction not implemented: %04x") % static_cast<int>(ins.type)), LogChannel::Script);
-            return -1;
+            return 0;
         }
         _nextInstruction = ins.nextOffset;
         _tracing = Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Trace);
@@ -283,14 +283,14 @@ int VirtualMachine::execute(uint32_t insOff) {
 
         if (halt) {
             debug(LogChannel::Script, "Halt '%s'", _program->name());
-            return -1;
+            return 0;
         }
         // A routine asked the run to wait: it goes on from the next
         // instruction when resumed.
         if (_context->yield && *_context->yield) {
             debug(LogChannel::Script, "Wait '%s': Offset=%04x", _program->name(), _nextInstruction);
             _waiting = true;
-            return -1;
+            return 0;
         }
 
         insOff = _nextInstruction;
@@ -300,7 +300,7 @@ int VirtualMachine::execute(uint32_t insOff) {
         return _stack.back().intValue;
     }
 
-    return -1;
+    return 0;
 }
 
 void VirtualMachine::executeCPDOWNSP(const Instruction &ins) {
