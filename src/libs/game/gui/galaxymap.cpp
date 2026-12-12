@@ -546,6 +546,8 @@ void GalaxyMap::close() {
     // Leaving the map keeps whatever destination was picked: the selection is
     // party state, not something this panel owns until it is accepted.
     _game.openInGame();
+    // The map goes with the sound of a panel going, however it is left.
+    _services.game.guiSounds.play(_services.game.guiSounds.getPanelRemoved());
 }
 
 uint32_t GalaxyMap::travelScriptCaller() const {
