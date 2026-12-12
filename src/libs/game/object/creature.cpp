@@ -4821,6 +4821,11 @@ void Creature::playTurnAnimation(float sign) {
     if (_movementType != MovementType::None) {
         return;
     }
+    // A turn shows in the pose only once it plays, so the pose check below
+    // cannot see one waiting in the queue.
+    if (isOneShotPlayingOrQueued(kTurnLeftAnimationId) || isOneShotPlayingOrQueued(kTurnRightAnimationId)) {
+        return;
+    }
     auto standing = [](int id) {
         return id == kPauseAnimationId || id == 10030 || (id >= 10038 && id <= 10042) || id == 10154 || id == 10155;
     };
@@ -5454,14 +5459,17 @@ void Creature::playWeaponFlourish() {
     addFireForgetAnimation(clip, kWeaponDrawMilliseconds, 1.0f, false, AnimationSource {kWeaponFlourishAnimationId});
 }
 
-bool Creature::isFlourishing() const {
-    if (_oneShot && _oneShot->id == kWeaponFlourishAnimationId) {
+bool Creature::isOneShotPlayingOrQueued(int id) const {
+    if (_oneShot && _oneShot->id == id) {
         return true;
     }
-    const bool queued = std::any_of(_fireForgetQueue.begin(), _fireForgetQueue.end(), [](const FireForgetEntry &entry) {
-        return entry.source.id == kWeaponFlourishAnimationId;
+    return std::any_of(_fireForgetQueue.begin(), _fireForgetQueue.end(), [id](const FireForgetEntry &entry) {
+        return entry.source.id == id;
     });
-    if (queued) {
+}
+
+bool Creature::isFlourishing() const {
+    if (isOneShotPlayingOrQueued(kWeaponFlourishAnimationId)) {
         return true;
     }
     auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
