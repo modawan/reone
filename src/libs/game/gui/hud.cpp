@@ -492,6 +492,8 @@ void HUD::onGUILoaded() {
     };
     _actionBar.setOnClearAll(clearAllWithClick);
     _select.setOnClearAll(clearAllWithClick);
+    // The HUD's own controls take the pointer before the target menu's gaps.
+    _select.setHudHoldsPointer([this](int x, int y) { return holdsPointer(x, y); });
     // Both clear-one buttons clear one action.
     _controls.BTN_CLEARONE->setOnClick([this]() { _game.clearOneAction(); });
     _controls.BTN_CLEARONE2->setOnClick([this]() { _game.clearOneAction(); });
