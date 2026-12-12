@@ -100,6 +100,7 @@ struct WorldJournalEntry {
 
 class Door;
 class Placeable;
+class Trigger;
 class SavedScriptContinuation;
 class ModuleSnapshotBuilder;
 
@@ -314,6 +315,13 @@ private:
     /** A click plays the accepted sound; the default action key does not. */
     void onObjectClick(const std::shared_ptr<Object> &object, bool sound = true);
     void onPlaceableClick(const std::shared_ptr<Placeable> &placeable);
+    void onMineClick(const std::shared_ptr<Trigger> &mine);
+    /**
+     * The order a click on a shown mine gives \p leader: disabling it while
+     * it is hostile to the leader, otherwise recovering it; none without the
+     * Demolitions skill.
+     */
+    std::optional<ContextAction> mineClickAction(const Trigger &mine, const Creature &leader) const;
 
     void getEntryPoint(const std::string &waypoint, glm::vec3 &position, float &facing) const;
 

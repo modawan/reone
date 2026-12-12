@@ -1442,9 +1442,9 @@ ModelSceneNode *SceneGraph::pickModelAt(int x, int y, IUser *except) const {
     // area's objects that take the pointer's hits whose meshes, as they are
     // posed, or whose attached models the line meets between the near and
     // far planes, nearest first; \p except's is passed through, as are models
-    // of no object, such as a mine's. A model's bounding box holds its meshes
-    // as they rest, where an animation can carry a body a metre away from it,
-    // so it does not stand for them here. Skinned meshes are not met (see
+    // of no object, such as a minigame's. A model's bounding box holds its
+    // meshes as they rest, where an animation can carry a body a metre away
+    // from it, so it does not stand for them here. Skinned meshes are not met (see
     // ModelSceneNode::intersectSegment): a character's body is met by the
     // meshes of its skeleton, which are not drawn. A triangle is met only
     // from its front, so a camera inside a model does not pick it wherever
