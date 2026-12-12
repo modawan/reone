@@ -3593,6 +3593,8 @@ private:
      */
     void setAnimationSource(AnimationSource source);
     void playTopFireForgetAnimation();
+    /** Whether a one-shot of the animation ID plays or waits in the fire-and-forget queue. */
+    bool isOneShotPlayingOrQueued(int id) const;
     /**
      * Whether a flourish plays as the one-shot or waits in the fire-and-forget
      * queue, or the draw layer a flourish plays while moving is still on.
