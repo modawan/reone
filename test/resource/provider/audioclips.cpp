@@ -92,7 +92,7 @@ TEST(AudioClips, resolves_a_streamed_asset_from_the_streaming_location_first) {
 
     ASSERT_TRUE(static_cast<bool>(clip));
     ASSERT_EQ(1, clip->getFrameCount());
-    EXPECT_EQ(kStreamRate, clip->getFrame(0).sampleRate);
+    EXPECT_EQ(kStreamRate, clip->getFrame(0).format.sampleRate);
 }
 
 TEST(AudioClips, falls_back_to_ordinary_resources_for_anything_not_streamed) {
@@ -104,7 +104,7 @@ TEST(AudioClips, falls_back_to_ordinary_resources_for_anything_not_streamed) {
     auto clip = clips.get("sfx");
 
     ASSERT_TRUE(static_cast<bool>(clip));
-    EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).sampleRate);
+    EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate);
 }
 
 TEST(AudioClips, reports_a_clip_that_neither_location_holds) {
@@ -178,7 +178,7 @@ TEST(AudioClips, plays_the_streamed_copy_in_the_other_format_when_one_cannot_be_
     auto clip = clips.get("vo");
 
     ASSERT_TRUE(static_cast<bool>(clip));
-    EXPECT_EQ(kStreamRate, clip->getFrame(0).sampleRate);
+    EXPECT_EQ(kStreamRate, clip->getFrame(0).format.sampleRate);
 }
 
 TEST(AudioClips, still_falls_back_to_ordinary_resources_when_the_ordinary_copy_is_what_cannot_be_read) {
@@ -196,5 +196,5 @@ TEST(AudioClips, still_falls_back_to_ordinary_resources_when_the_ordinary_copy_i
     auto clip = clips.get("sfx");
 
     ASSERT_TRUE(static_cast<bool>(clip));
-    EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).sampleRate);
+    EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate);
 }

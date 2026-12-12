@@ -18,7 +18,7 @@
 #include "reone/resource/provider/audioclips.h"
 
 #include "reone/audio/clip.h"
-#include "reone/audio/format/mp3reader.h"
+#include "reone/audio/format/mp3decoder.h"
 #include "reone/audio/format/wavreader.h"
 #include "reone/resource/resources.h"
 #include "reone/system/stream/memoryinput.h"
@@ -60,10 +60,8 @@ std::shared_ptr<AudioClip> AudioClips::doGet(const std::string &resRef, Resource
     bool streamedUnreadable = false;
     auto m3pRes = findClipData(resRef, ResType::Mp3, reads, streamedUnreadable);
     if (m3pRes) {
-        auto stream = MemoryInputStream(m3pRes->data);
-        auto reader = Mp3Reader();
-        reader.load(stream);
-        clip = reader.stream();
+        auto decoder = Mp3Decoder(std::move(m3pRes->data));
+        clip = AudioClip::decodeWhole(decoder);
     }
     // A clip is looked for as an MP3 and then as a WAV: two formats of one
     // clip, not two sources of one resource. The WAV is tried whenever the
@@ -74,10 +72,11 @@ std::shared_ptr<AudioClip> AudioClips::doGet(const std::string &resRef, Resource
         auto wavRes = findClipData(resRef, ResType::Wav, reads, streamedUnreadable);
         if (wavRes) {
             auto stream = MemoryInputStream(wavRes->data);
-            auto mp3ReaderFactory = Mp3ReaderFactory();
-            auto reader = WavReader(stream, mp3ReaderFactory);
-            reader.load();
-            clip = reader.stream();
+            auto mp3DecoderFactory = Mp3DecoderFactory();
+            auto reader = WavReader(stream, mp3DecoderFactory);
+            if (auto decoder = reader.load()) {
+                clip = AudioClip::decodeWhole(*decoder);
+            }
         }
     }
     return clip;

@@ -17,44 +17,22 @@
 
 #pragma once
 
-#include "mad.h"
-
-#include "reone/system/types.h"
+#include "clip.h"
 
 namespace reone {
 
-class IInputStream;
-
 namespace audio {
 
-class AudioClip;
-
-class Mp3Reader : boost::noncopyable {
+/**
+ * Turns one encoded sound into samples, a run at a time. Each run carries its
+ * own format, so a sound may change format part-way.
+ */
+class IAudioDecoder {
 public:
-    virtual void load(IInputStream &stream);
+    virtual ~IAudioDecoder() = default;
 
-    std::shared_ptr<AudioClip> stream() const { return _stream; }
-
-private:
-    ByteBuffer _input;
-    std::shared_ptr<AudioClip> _stream;
-    bool _done {false};
-
-    static mad_flow inputFunc(void *playbuf, mad_stream *stream);
-    static mad_flow headerFunc(void *playbuf, mad_header const *header);
-    static mad_flow outputFunc(void *playbuf, mad_header const *header, mad_pcm *pcm);
-};
-
-class IMp3ReaderFactory {
-public:
-    virtual std::shared_ptr<Mp3Reader> create() = 0;
-};
-
-class Mp3ReaderFactory : public IMp3ReaderFactory {
-public:
-    std::shared_ptr<Mp3Reader> create() override {
-        return std::make_shared<Mp3Reader>();
-    }
+    /** The next run of samples, or nothing once the sound has ended. */
+    virtual std::optional<AudioClip::Frame> decode() = 0;
 };
 
 } // namespace audio

@@ -20,31 +20,32 @@
 #include "reone/system/binaryreader.h"
 #include "reone/system/stream/input.h"
 
-#include "../types.h"
+#include "../decoder.h"
 
 namespace reone {
 
 namespace audio {
-
-class AudioClip;
 
 enum class WavAudioFormat {
     PCM = 1,
     IMAADPCM = 0x11
 };
 
-class IMp3ReaderFactory;
+class IMp3DecoderFactory;
 
 class WavReader : public boost::noncopyable {
 public:
-    WavReader(IInputStream &wav, IMp3ReaderFactory &mp3ReaderFactory) :
+    WavReader(IInputStream &wav, IMp3DecoderFactory &mp3DecoderFactory) :
         _wav(BinaryReader(wav)),
-        _mp3ReaderFactory(mp3ReaderFactory) {
+        _mp3DecoderFactory(mp3DecoderFactory) {
     }
 
-    void load();
-
-    std::shared_ptr<AudioClip> stream() const { return _stream; }
+    /**
+     * Reads the WAV up to its samples and gives a decoder for them, or nothing
+     * when it has no data chunk. PCM and IMA ADPCM samples are decoded here
+     * and given as one run; an MP3 in a WAV is decoded as an MP3.
+     */
+    std::unique_ptr<IAudioDecoder> load();
 
 private:
     struct ChunkHeader {
@@ -58,7 +59,7 @@ private:
     };
 
     BinaryReader _wav;
-    IMp3ReaderFactory &_mp3ReaderFactory;
+    IMp3DecoderFactory &_mp3DecoderFactory;
 
     size_t _wavLength {0};
 
@@ -69,7 +70,7 @@ private:
     uint16_t _bitsPerSample {0};
     IMA _ima[2];
 
-    std::shared_ptr<AudioClip> _stream;
+    std::unique_ptr<IAudioDecoder> _decoder;
 
     int16_t getIMASample(int channel, uint8_t nibble);
     void getIMASamples(int channel, uint8_t nibbles, int16_t &sample1, int16_t &sample2);
@@ -79,7 +80,7 @@ private:
     void loadPCM(uint32_t chunkSize);
     bool readChunkHeader(ChunkHeader &chunk);
 
-    AudioFormat getAudioFormat() const;
+    SampleFormat getSampleFormat() const;
 };
 
 } // namespace audio

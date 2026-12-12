@@ -21,11 +21,30 @@ namespace reone {
 
 namespace audio {
 
-enum class AudioFormat {
-    Mono8,
-    Mono16,
-    Stereo8,
-    Stereo16
+/** How one channel's sample is stored. */
+enum class SampleType {
+    Uint8,
+    Int16
+};
+
+/** What a run of samples holds: interleaved channels at a rate. */
+struct SampleFormat {
+    int channels {1};
+    int sampleRate {0};
+    SampleType type {SampleType::Uint8};
+
+    /** The size of one sample of every channel. */
+    int frameSize() const {
+        return channels * (type == SampleType::Int16 ? 2 : 1);
+    }
+
+    bool operator==(const SampleFormat &other) const {
+        return channels == other.channels && sampleRate == other.sampleRate && type == other.type;
+    }
+
+    bool operator!=(const SampleFormat &other) const {
+        return !(*this == other);
+    }
 };
 
 enum class AudioType {
