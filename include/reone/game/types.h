@@ -1755,6 +1755,11 @@ struct PartySelectionContext {
     int forceNpc2 {-2};
     /** A script opened the selection: TSL then lets the party change whatever its state. */
     bool openedByScript {false};
+    /**
+     * Back may leave the screen. TSL's ShowPartySelectionGUI passes
+     * nAllowCancel; every other opening keeps Back.
+     */
+    bool allowCancel {true};
 };
 
 /**

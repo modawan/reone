@@ -6802,7 +6802,8 @@ static Variable ShowPartySelectionGUI(const std::vector<Variable> &args, const R
     auto sExitScript = getStringOrElse(args, 0, "");
     auto nForceNPC1 = getIntOrElse(args, 1, -1);
     auto nForceNPC2 = getIntOrElse(args, 2, -1);
-    auto nAllowCancel = getIntOrElse(args, 3, 0);
+    // K1's routine has no fourth argument: its screen can always be left.
+    auto nAllowCancel = getIntOrElse(args, 3, 1);
 
     // Transform
     auto exitScript = boost::to_lower_copy(sExitScript);
@@ -6813,6 +6814,7 @@ static Variable ShowPartySelectionGUI(const std::vector<Variable> &args, const R
     partyCtx.forceNpc1 = nForceNPC1;
     partyCtx.forceNpc2 = nForceNPC2;
     partyCtx.openedByScript = true;
+    partyCtx.allowCancel = nAllowCancel != 0;
     ctx.game.openPartySelection(partyCtx);
     return Variable::ofNull();
 }
