@@ -88,42 +88,52 @@ bool SwoopRace::start(MinigameSession &session,
     stop();
     _session = &session;
     _camera = camera;
-    _actors.assign(session.actors().size(), ActorModels());
+    _actors.clear();
+    _actors.resize(session.actors().size());
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
 
     size_t obstacleIndex = 0;
     for (size_t i = 0; i < session.actors().size(); ++i) {
         const auto &actor = session.actors()[i];
         auto &slot = _actors[i];
-        std::vector<std::string> models;
+        std::vector<MinigameModelSpec> models(actor.models);
         if (actor.kind == MinigameActorKind::Obstacle) {
-            models.push_back(actor.name);
-        } else {
-            for (const auto &model : actor.models) {
-                models.push_back(model.resRef);
-            }
+            models.push_back({actor.name});
         }
-        for (const auto &resRef : models) {
-            auto node = loadModel(resRef);
+        for (const auto &model : models) {
+            auto node = loadModel(model.resRef);
             if (!node) {
                 continue;
             }
-            if (slot.nodes.empty()) {
+            auto &root = actor.kind == MinigameActorKind::Player && !model.rotating ? slot.trackRoot : slot.root;
+            if (!root) {
                 sceneGraph.addRoot(node);
+                root = node.get();
             } else {
-                slot.nodes.front()->addChild(*node);
+                root->addChild(*node);
             }
             if (actor.kind == MinigameActorKind::Player && !_cameraHook) {
                 if (auto hook = node->getNodeByName("camerahook")) {
                     _cameraHook = hook;
                 }
             }
+            if (actor.follower()) {
+                slot.events.push_back(std::make_unique<MinigameModelEvents>(
+                    [this, i, modelName = node->model().name()](const std::string &event) {
+                        _session->queueAnimationEvent(i, modelName, event);
+                    }));
+                node->setAnimationEventListener(*slot.events.back());
+            }
+            if (actor.kind == MinigameActorKind::Enemy) {
+                // Idles, under what the scripts play. The bike's pose follows its lean.
+                _animator.pose(*node, kMinigameLevelAnimation, "");
+            }
             slot.nodes.push_back(std::move(node));
         }
-        if (actor.kind == MinigameActorKind::Obstacle && !slot.nodes.empty()) {
+        if (actor.kind == MinigameActorKind::Obstacle && slot.root) {
             glm::vec3 position = obstacleIndex < obstaclePositions.size() ? obstaclePositions[obstacleIndex] : actor.position;
-            slot.nodes.front()->setLocalTransform(glm::translate(position));
-            slot.nodes.front()->playAnimation("ready", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+            slot.root->setLocalTransform(glm::translate(position));
+            slot.root->playAnimation("ready", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
         }
         if (actor.kind == MinigameActorKind::Obstacle) {
             ++obstacleIndex;
@@ -133,20 +143,9 @@ bool SwoopRace::start(MinigameSession &session,
     _keys.clear();
     _mouseMotion = _mouseTime = _mouseSteering = 0.0f;
     _active = true;
-    if (const auto *player = session.player(); player && !player->sounds.engine.empty()) {
-        if (auto clip = _services.resource.audioClips.get(player->sounds.engine)) {
-            _engineSound = _services.audio.mixer.play(std::move(clip), AudioType::Sound, minigameSoundGroup(true), 1.0f, true, player->position);
-            _engineSoundResRef = player->sounds.engine;
-            // A clip the mixer cannot play gives no source.
-            if (_engineSound) {
-                // Silent until the first update sets the scripts' volume.
-                _engineSound->setGainScale(0.0f);
-            }
-        }
-    }
-    float nearClip = spec.nearClip > 0.0f ? spec.nearClip : kDefaultClipPlaneNear;
-    float farClip = spec.farClip > 0.0f ? spec.farClip : kDefaultClipPlaneFar;
-    setCameraProjection(spec.cameraViewAngle > 0.0f ? spec.cameraViewAngle : kDefaultCameraFovDegrees, nearClip, farClip);
+    startEngines();
+    _cameraViewAngle = spec.cameraViewAngle;
+    setMinigameCameraClip(session.nearClip(), session.farClip());
     placeActors();
     updateCamera();
     return true;
@@ -158,14 +157,21 @@ void SwoopRace::releaseActor(ActorModels &models) {
     }
     models.removed = true;
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
+    // Each model is removed, and not only the one that carries the others: its
+    // lights go with it.
     for (auto &node : models.nodes) {
         _animator.forget(*node);
+        node->clearAnimationEventListener();
+        sceneGraph.removeRoot(*node);
+        node->removeAllChildren();
     }
-    if (!models.nodes.empty()) {
-        models.nodes.front()->removeAllChildren();
-        sceneGraph.removeRoot(*models.nodes.front());
-    }
+    models.root = nullptr;
+    models.trackRoot = nullptr;
     models.nodes.clear();
+    models.events.clear();
+    if (&models == &_actors.front()) {
+        _cameraHook = nullptr;
+    }
 }
 
 void SwoopRace::stop() {
@@ -174,14 +180,12 @@ void SwoopRace::stop() {
     }
     for (auto &actor : _actors) {
         releaseActor(actor);
+        if (actor.engine) {
+            actor.engine->stop();
+        }
     }
     _actors.clear();
     _animator.clear();
-    if (_engineSound) {
-        _engineSound->stop();
-        _engineSound.reset();
-    }
-    _engineSoundResRef.clear();
     _bankAnimation.clear();
     _cameraHook = nullptr;
     _camera = nullptr;
@@ -205,14 +209,19 @@ void SwoopRace::placeActors() {
     for (size_t i = 0; i < actors.size() && i < _actors.size(); ++i) {
         const auto &actor = actors[i];
         auto &slot = _actors[i];
-        if (slot.nodes.empty() || actor.kind == MinigameActorKind::Obstacle) {
+        if (actor.kind == MinigameActorKind::Obstacle) {
             continue;
         }
-        glm::mat4 transform = actor.hook;
-        if (actor.kind == MinigameActorKind::Player) {
-            transform *= glm::translate(_session->motion().offset());
+        if (slot.root) {
+            glm::mat4 transform = actor.hook;
+            if (actor.kind == MinigameActorKind::Player) {
+                transform *= glm::translate(_session->motion().offset());
+            }
+            slot.root->setLocalTransform(transform);
         }
-        slot.nodes.front()->setLocalTransform(transform);
+        if (slot.trackRoot) {
+            slot.trackRoot->setLocalTransform(actor.hook);
+        }
     }
 }
 
@@ -240,23 +249,57 @@ void SwoopRace::update(float dt) {
     _animator.update(dt);
     placeActors();
     updateCamera();
-    // The engine stops with the bike's track, as when the bike is wrecked.
-    if (_engineSound && !_session->motion().isTrackPlaying()) {
-        _engineSound->stop();
-        _engineSound.reset();
-        _engineSoundResRef.clear();
+    updateEngines();
+}
+
+// The player's, a racer's or a pad's engine is heard from where it is.
+void SwoopRace::startEngines() {
+    const auto &actors = _session->actors();
+    for (size_t i = 0; i < actors.size(); ++i) {
+        const auto &actor = actors[i];
+        if (actor.sounds.engine.empty()) {
+            continue;
+        }
+        auto clip = _services.resource.audioClips.get(actor.sounds.engine);
+        if (!clip) {
+            continue;
+        }
+        const bool player = actor.kind == MinigameActorKind::Player;
+        auto &engine = _actors[i].engine;
+        engine = _services.audio.mixer.play(std::move(clip), AudioType::Sound, minigameSoundGroup(player), 1.0f, true, actor.position);
+        // A clip the mixer cannot play gives no source.
+        if (engine) {
+            // Silent until the first update sets the scripts' volume.
+            engine->setGainScale(0.0f);
+        }
     }
-    if (_engineSound) {
-        // Idle to full throttle: a low hum rising with the bike's speed, where the bike is, at
-        // the volume the scripts set for the engine (SWMG_SetSoundVolume, sound 0).
-        const auto &player = *_session->player();
-        const auto &motion = _session->motion();
-        // While the top speed is 0, the K1 top gear's 420.
-        float top = motion.maxSpeed() > 0.0f ? motion.maxSpeed() : 420.0f;
-        float ratio = glm::clamp(motion.speed() / top, 0.0f, 1.0f);
-        _engineSound->setPitch(0.7f + 0.8f * ratio);
-        _engineSound->setGainScale(minigameEngineGainScale(player.soundSettings[0].volume));
-        _engineSound->setPosition(player.position);
+}
+
+void SwoopRace::updateEngines() {
+    const auto &actors = _session->actors();
+    for (size_t i = 0; i < actors.size(); ++i) {
+        const auto &actor = actors[i];
+        auto &engine = _actors[i].engine;
+        if (!engine) {
+            continue;
+        }
+        // An engine stops when its actor goes out of play, as a wrecked bike does.
+        if (!actor.listed) {
+            engine->stop();
+            engine.reset();
+            continue;
+        }
+        // At the volume the scripts set for the engine (SWMG_SetSoundVolume, sound 0).
+        engine->setGainScale(minigameEngineGainScale(actor.soundSettings[0].volume));
+        engine->setPosition(actor.position);
+        if (actor.kind == MinigameActorKind::Player) {
+            // Idle to full throttle: a low hum rising with the bike's speed.
+            // While the top speed is 0, the K1 top gear's 420.
+            const auto &motion = _session->motion();
+            float top = motion.maxSpeed() > 0.0f ? motion.maxSpeed() : 420.0f;
+            float ratio = glm::clamp(motion.speed() / top, 0.0f, 1.0f);
+            engine->setPitch(0.7f + 0.8f * ratio);
+        }
     }
 }
 
@@ -267,7 +310,8 @@ void SwoopRace::update(float dt) {
 // model that has the clip plays it, and a bike without Ready_01 rests level. An
 // animation of the same nodes takes the pose off, and it goes back under it.
 void SwoopRace::updateBank() {
-    if (_actors.empty() || _actors.front().removed) {
+    // A wreck plays its death alone.
+    if (_actors.empty() || _actors.front().removed || _actors.front().removeAfter >= 0.0f) {
         return;
     }
     std::string frame = minigameBankAnimation(_session->lean(), _game.isTSL());
@@ -280,6 +324,7 @@ void SwoopRace::updateBank() {
 }
 
 void SwoopRace::updateCamera() {
+    // Once the bike has left the scene, the camera stays where it was.
     if (!_camera || !_session || _actors.empty() || _actors.front().nodes.empty()) {
         return;
     }
@@ -288,7 +333,8 @@ void SwoopRace::updateCamera() {
         eye = _cameraHook->absoluteTransform();
     } else {
         // Behind and above the bike, looking down the course.
-        const auto &root = _actors.front().nodes.front()->absoluteTransform();
+        const auto &models = _actors.front();
+        const auto &root = (models.root ? models.root : models.trackRoot)->absoluteTransform();
         glm::vec3 bike(root[3]);
         glm::vec3 forward(glm::normalize(glm::vec3(root[1])));
         glm::vec3 position = bike - forward * kFallbackChaseDistance + glm::vec3(0.0f, 0.0f, kFallbackChaseHeight);
@@ -346,7 +392,7 @@ void SwoopRace::playMinigameSound(const MinigameActor &actor, const std::string 
 }
 
 void SwoopRace::onMinigameActorDied(const MinigameActor &actor) {
-    if (!_session || actor.kind == MinigameActorKind::Player) {
+    if (!_session) {
         return;
     }
     size_t index = static_cast<size_t>(&actor - _session->actors().data());
@@ -354,11 +400,15 @@ void SwoopRace::onMinigameActorDied(const MinigameActor &actor) {
         return;
     }
     auto &slot = _actors[index];
-    // Each model plays its "die" and leaves when it ends; one without leaves now.
+    // Each model plays its "die" in place of everything else, and the actor
+    // leaves the scene when the longest ends, or now if it has none. No
+    // animation still queued cuts in.
     float longest = 0.0f;
     for (auto &node : slot.nodes) {
+        _animator.forget(*node);
         if (auto die = node->model().getAnimation("die")) {
-            _animator.play(*node, "die", false, false, false);
+            node->removeLayers();
+            node->playAnimation("die");
             longest = glm::max(longest, die->length());
         }
     }
@@ -366,6 +416,10 @@ void SwoopRace::onMinigameActorDied(const MinigameActor &actor) {
     if (longest <= 0.0f) {
         releaseActor(slot);
     }
+}
+
+void SwoopRace::setMinigameCameraClip(float nearClip, float farClip) {
+    setCameraProjection(_cameraViewAngle, nearClip, farClip);
 }
 
 void SwoopRace::publishSteering(float dt) {

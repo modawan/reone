@@ -24,10 +24,10 @@
 #include <optional>
 
 #include "reone/input/event.h"
-#include "reone/scene/animeventlistener.h"
 #include "reone/script/types.h"
 
 #include "minigame.h"
+#include "minigameview.h"
 
 namespace reone {
 
@@ -240,25 +240,6 @@ public:
         std::shared_ptr<scene::ModelSceneNode> modelNode;
     };
 
-    struct Actor;
-
-    /** Passes one model's animation events to the turret, which runs them in its next update. */
-    class ModelEvents : public scene::IAnimationEventListener {
-    public:
-        ModelEvents(Turret &turret, Actor &actor, std::string modelName) :
-            _turret(turret),
-            _actor(actor),
-            _modelName(std::move(modelName)) {
-        }
-
-        void onEventSignalled(const std::string &name) override;
-
-    private:
-        Turret &_turret;
-        Actor &_actor;
-        std::string _modelName;
-    };
-
     /** What the player, an enemy and an obstacle have alike. */
     struct Actor {
         virtual ~Actor() = default;
@@ -267,7 +248,7 @@ public:
         /** A follower's track model name, an obstacle's model name. */
         std::string name;
         std::vector<std::shared_ptr<scene::ModelSceneNode>> models;
-        std::vector<std::unique_ptr<ModelEvents>> modelEvents;
+        std::vector<std::unique_ptr<MinigameModelEvents>> modelEvents;
 
         /** How fast it moves, in units per second; an obstacle stands still. */
         glm::vec3 velocity {0.0f};
@@ -421,7 +402,7 @@ public:
     /** Takes an obstacle away, its object too. */
     void destroyObstacle(Obstacle &obstacle);
 
-    void playAnimation(Actor &actor, const std::string &name, bool looping, bool overlay);
+    void playAnimation(Actor &actor, const std::string &name, bool looping, bool queue, bool overlay);
     void removeAnimation(Actor &actor, const std::string &name);
 
     void setNumLoops(Follower &follower, int loops);
@@ -506,13 +487,19 @@ private:
     };
     std::vector<PendingAnimationEvent> _pendingAnimationEvents;
 
-    // A model playing an animation once, with its ready loop to go back to.
-    struct ReadyReturn {
+    // A model playing an animation once, with those to play after it in turn.
+    struct AnimationQueue {
+        struct Entry {
+            std::string name;
+            int flags {0};
+        };
         std::weak_ptr<scene::ModelSceneNode> model;
-        std::string animation;
-        std::string ready;
+        std::string playing;
+        std::vector<Entry> next;
+
+        void remove(const std::string &name);
     };
-    std::vector<ReadyReturn> _readyReturns;
+    std::vector<AnimationQueue> _animationQueues;
 
     // Culled bullet models, kept for reuse: the scene graph owns every node it
     // creates until the graph is cleared, so a node per shot would accumulate
@@ -616,7 +603,17 @@ private:
     void playThenReady(const std::shared_ptr<scene::ModelSceneNode> &model,
                        const std::string &animation,
                        const std::string &ready);
-    void updateReadyReturns();
+    /** The queue behind the animation the model plays, if there is one. */
+    AnimationQueue *animationQueue(const scene::ModelSceneNode &model);
+    void dropAnimationQueue(const scene::ModelSceneNode &model);
+    /**
+     * Plays an animation after the one the model plays once. One that plays goes
+     * on, and one that waits already goes to the end. False if there is nothing
+     * to wait for.
+     */
+    bool queueAnimation(const std::shared_ptr<scene::ModelSceneNode> &model, const std::string &name, int flags);
+    void playNext(AnimationQueue &queue, scene::ModelSceneNode &model);
+    void updateAnimationQueues();
     void applyCameraProjection();
 
     // Hide the authored canopy glass shells for this session's cockpit only.

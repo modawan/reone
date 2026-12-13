@@ -145,6 +145,17 @@ void playIdleAnimation(ModelSceneNode &node) {
     }
 }
 
+// An animation played once that has played through plays again, as each hit on
+// the hull bursts anew; one still playing goes on from where it is.
+void playOrRestart(ModelSceneNode &model, const std::string &name, int flags) {
+    auto base = model.baseAnimationChannel();
+    if (flags == 0 && base && base->get().finished && boost::iequals(base->get().anim->name(), name)) {
+        model.restartAnimation(name);
+        return;
+    }
+    model.playAnimation(name, nullptr, AnimationProperties::fromFlags(flags));
+}
+
 /**
  * Suppress free-running projectile emitters during flight.
  *
@@ -376,10 +387,6 @@ uint32_t Turret::Actor::id() const {
     return object ? object->id() : script::kObjectInvalid;
 }
 
-void Turret::ModelEvents::onEventSignalled(const std::string &name) {
-    _turret.queueAnimationEvent(_actor, _modelName, name);
-}
-
 std::shared_ptr<ModelSceneNode> Turret::loadModel(const std::string &resRef) {
     if (resRef.empty()) {
         return nullptr;
@@ -441,7 +448,10 @@ void Turret::registerActor(Actor &actor) {
 }
 
 void Turret::listenTo(Actor &actor, ModelSceneNode &model) {
-    actor.modelEvents.push_back(std::make_unique<ModelEvents>(*this, actor, model.model().name()));
+    actor.modelEvents.push_back(std::make_unique<MinigameModelEvents>(
+        [this, &actor, modelName = model.model().name()](const std::string &event) {
+            queueAnimationEvent(actor, modelName, event);
+        }));
     model.setAnimationEventListener(*actor.modelEvents.back());
 }
 
@@ -697,8 +707,8 @@ bool Turret::start(const MinigameSpec &spec, FirstPersonCamera *camera, const st
     _trackResRef = _spec.player.trackResRef;
     _motion = MinigamePlayerMotion(_spec, _game.isTSL());
     _keys.clear();
-    _nearClip = _spec.nearClip > 0.0f ? _spec.nearClip : kDefaultClipPlaneNear;
-    _farClip = _spec.farClip > 0.0f ? _spec.farClip : kDefaultClipPlaneFar;
+    _nearClip = _spec.nearClip;
+    _farClip = _spec.farClip;
 
     // The layout's obstacles are made first, then the player and the enemies.
     // The player's creation script runs before its speeds and its aim are read
@@ -841,7 +851,7 @@ void Turret::detachAll() {
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
 
     _pendingAnimationEvents.clear();
-    _readyReturns.clear();
+    _animationQueues.clear();
     for (auto &explosion : _explosions) {
         sceneGraph.removeRoot(*explosion.modelNode);
     }
@@ -964,7 +974,7 @@ void Turret::update(float dt) {
     _elapsed += dt;
 
     runAnimationEvents();
-    updateReadyReturns();
+    updateAnimationQueues();
     updateExplosions();
     if (_player) {
         checkTrackLoop(*_player);
@@ -1154,9 +1164,8 @@ void Turret::applyCameraProjection() {
     if (!_camera) {
         return;
     }
-    const float fov = _spec.cameraViewAngle > 0.0f ? _spec.cameraViewAngle : kDefaultCameraFovDegrees;
     _camera->cameraSceneNode()->setPerspectiveProjection(
-        glm::radians(fov),
+        glm::radians(_spec.cameraViewAngle),
         cameraAspect(),
         _nearClip,
         _farClip);
@@ -1721,11 +1730,16 @@ void Turret::destroyObstacle(Obstacle &obstacle) {
 }
 
 // A follower plays an animation on each of its models, an obstacle on its
-// model. No name would stop every animation, which is not supported. An
-// overlay goes over whatever plays and stays over the animations played after
-// it, as the radar's lost contacts stay over the health gauge.
-void Turret::playAnimation(Actor &actor, const std::string &name, bool looping, bool overlay) {
+// model. No name stops everything they play. An overlay goes over whatever
+// plays and stays over the animations played after it, as the radar's lost
+// contacts stay over the health gauge. A queued one waits for the animation the
+// model plays once.
+void Turret::playAnimation(Actor &actor, const std::string &name, bool looping, bool queue, bool overlay) {
     if (name.empty()) {
+        for (auto &model : actor.models) {
+            dropAnimationQueue(*model);
+            stopMinigameAnimations(*model);
+        }
         return;
     }
     int flags = 0;
@@ -1736,21 +1750,29 @@ void Turret::playAnimation(Actor &actor, const std::string &name, bool looping, 
         flags |= AnimationFlags::layer;
     }
     for (auto &model : actor.models) {
-        // An animation played once that has played through plays again, as
-        // each hit on the hull bursts anew; one still playing goes on from
-        // where it is.
-        auto base = model->baseAnimationChannel();
-        if (!looping && !overlay && base && base->get().finished && boost::iequals(base->get().anim->name(), name)) {
-            model->restartAnimation(name);
+        if (!model->model().getAnimation(name) || (queue && queueAnimation(model, name, flags))) {
             continue;
         }
-        model->playAnimation(name, nullptr, AnimationProperties::fromFlags(flags));
+        // Played now, it does not wait as well.
+        if (auto waiting = animationQueue(*model)) {
+            waiting->remove(name);
+        }
+        playOrRestart(*model, name, flags);
     }
 }
 
 void Turret::removeAnimation(Actor &actor, const std::string &name) {
     for (auto &model : actor.models) {
+        auto queue = animationQueue(*model);
         model->removeAnimation(name);
+        if (!queue) {
+            continue;
+        }
+        queue->remove(name);
+        // What waits for it need not wait on, up to the next that is no overlay.
+        while (boost::iequals(queue->playing, name) && !queue->next.empty()) {
+            playNext(*queue, *model);
+        }
     }
 }
 
@@ -1793,9 +1815,8 @@ void Turret::runAnimationEvents() {
 // A custom event keeps its tag and the model that raised it, then runs the
 // animation event script; a loop event on a track runs the track loop script.
 void Turret::onAnimationEvent(Actor &actor, const std::string &modelName, const std::string &event) {
-    static const std::string kCustomPrefix("custom_");
-    if (boost::istarts_with(event, kCustomPrefix)) {
-        actor.lastEvent = event.substr(kCustomPrefix.size());
+    if (auto tag = minigameCustomEvent(event)) {
+        actor.lastEvent = *tag;
         actor.lastEventModel = modelName;
         if (auto follower = dynamic_cast<Follower *>(&actor)) {
             runScript(follower->scripts.onAnimEvent, actor);
@@ -1858,27 +1879,82 @@ void Turret::playThenReady(const std::shared_ptr<ModelSceneNode> &model,
     } else {
         model->playAnimation(animation);
     }
-    _readyReturns.erase(std::remove_if(_readyReturns.begin(), _readyReturns.end(), [&model](const auto &pending) {
-                            return pending.model.lock() == model;
-                        }),
-                        _readyReturns.end());
-    _readyReturns.push_back({model, animation, ready});
+    dropAnimationQueue(*model);
+    queueAnimation(model, ready, AnimationFlags::loop);
 }
 
-void Turret::updateReadyReturns() {
-    for (auto it = _readyReturns.begin(); it != _readyReturns.end();) {
+void Turret::AnimationQueue::remove(const std::string &name) {
+    next.erase(std::remove_if(next.begin(), next.end(), [&name](const auto &entry) {
+                   return boost::iequals(entry.name, name);
+               }),
+               next.end());
+}
+
+Turret::AnimationQueue *Turret::animationQueue(const ModelSceneNode &model) {
+    auto base = model.baseAnimationChannel();
+    for (auto &queue : _animationQueues) {
+        if (base && queue.model.lock().get() == &model && boost::iequals(queue.playing, base->get().anim->name())) {
+            return &queue;
+        }
+    }
+    return nullptr;
+}
+
+void Turret::dropAnimationQueue(const ModelSceneNode &model) {
+    _animationQueues.erase(std::remove_if(_animationQueues.begin(), _animationQueues.end(), [&model](const auto &queue) {
+                               return queue.model.lock().get() == &model;
+                           }),
+                           _animationQueues.end());
+}
+
+bool Turret::queueAnimation(const std::shared_ptr<ModelSceneNode> &model, const std::string &name, int flags) {
+    auto base = model->baseAnimationChannel();
+    if (!base) {
+        return false;
+    }
+    const auto &playing = base->get();
+    const bool playsOnce = !playing.finished && !(playing.properties.flags & AnimationFlags::loop);
+    auto queue = animationQueue(*model);
+    if (!playsOnce && (!queue || queue->next.empty())) {
+        return false;
+    }
+    if (playsOnce && flags == 0 && boost::iequals(playing.anim->name(), name)) {
+        return true;
+    }
+    if (!queue) {
+        _animationQueues.push_back({model, playing.anim->name(), {}});
+        queue = &_animationQueues.back();
+    }
+    queue->remove(name);
+    queue->next.push_back({name, flags});
+    return true;
+}
+
+void Turret::playNext(AnimationQueue &queue, ModelSceneNode &model) {
+    const auto next = queue.next.front();
+    queue.next.erase(queue.next.begin());
+    playOrRestart(model, next.name, next.flags);
+    if (!(next.flags & AnimationFlags::layer)) {
+        queue.playing = next.name;
+    }
+    // A loop does not end, and nothing comes after it.
+    if (next.flags & AnimationFlags::loop) {
+        queue.next.clear();
+    }
+}
+
+void Turret::updateAnimationQueues() {
+    for (auto it = _animationQueues.begin(); it != _animationQueues.end();) {
         auto model = it->model.lock();
         auto base = model ? model->baseAnimationChannel() : std::nullopt;
-        if (!base || !boost::iequals(base->get().anim->name(), it->animation)) {
-            it = _readyReturns.erase(it);
+        if (!base || it->next.empty() || !boost::iequals(base->get().anim->name(), it->playing)) {
+            it = _animationQueues.erase(it);
             continue;
         }
-        if (!base->get().finished) {
-            ++it;
-            continue;
+        if (base->get().finished) {
+            playNext(*it, *model);
         }
-        model->playAnimation(it->ready, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
-        it = _readyReturns.erase(it);
+        ++it;
     }
 }
 

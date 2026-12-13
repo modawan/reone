@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "reone/graphics/animation.h"
 #include "reone/graphics/keyframetrack.h"
 #include "reone/input/event.h"
 #include "reone/system/framerate.h"
@@ -85,9 +86,10 @@ inline const char *minigameTypeName(MinigameType t) {
 struct MinigameModelSpec {
     std::string resRef;
 
-    // Authored "RotatingModel": models flagged here follow the player/enemy
-    // rotation; the rest stay fixed in the track frame. On the K1 turret the
-    // gun and HUD models rotate while the Ebon Hawk hull does not.
+    // Authored "RotatingModel": the player's models flagged here take its
+    // offset, a turret's aim or a swoop bike's steering; the rest stay fixed in
+    // the track frame. On the K1 turret the gun and HUD models rotate while the
+    // Ebon Hawk hull does not.
     bool rotating {false};
 };
 
@@ -303,7 +305,6 @@ struct MinigameSpec {
     float movementPerSec {0.0f};
     bool useInertia {false};
     uint32_t bumpPlane {0};
-    uint32_t depthOfField {0};
     bool doBumping {false};
     std::string music; // resref of the music played during the minigame
     MinigameMouseSpec mouse;
@@ -344,6 +345,8 @@ public:
      * @param positions position keys of the hook in the "track" animation
      * @param orientations orientation keys of the hook in the "track" animation
      * @param length length of the "track" animation in seconds
+     * @param events events of the "track" animation
+     * @param modelName name of the track model, which raises the events
      */
     MinigameTrack(const glm::vec3 &position,
                   const glm::mat4 &parent,
@@ -351,7 +354,9 @@ public:
                   glm::quat restOrientation,
                   graphics::KeyframeTrack<glm::vec3> positions,
                   graphics::KeyframeTrack<glm::quat> orientations,
-                  float length);
+                  float length,
+                  std::vector<graphics::Animation::Event> events = {},
+                  std::string modelName = {});
 
     /** A track of length 0 whose hook stays at a world position. */
     static MinigameTrack fixed(const glm::vec3 &position);
@@ -360,6 +365,8 @@ public:
     glm::mat4 hookAt(float time) const;
 
     float length() const { return _length; }
+    const std::vector<graphics::Animation::Event> &events() const { return _events; }
+    const std::string &modelName() const { return _modelName; }
 
 private:
     /** World transform of the hook's parent. */
@@ -369,7 +376,12 @@ private:
     graphics::KeyframeTrack<glm::vec3> _positions;
     graphics::KeyframeTrack<glm::quat> _orientations;
     float _length {0.0f};
+    std::vector<graphics::Animation::Event> _events;
+    std::string _modelName;
 };
+
+/** The tag of a custom animation event ("custom_<tag>"), which runs OnAnimEvent; none for any other event. */
+std::optional<std::string> minigameCustomEvent(const std::string &event);
 
 /**
  * Build the path of the "modelhook" node of a track model placed at
@@ -802,6 +814,7 @@ public:
     virtual void playMinigameSound(const MinigameActor &actor, const std::string &resRef, float gain) {}
     virtual void onMinigameActorDied(const MinigameActor &actor) {}
     virtual void onMinigameGunFired(const MinigameActor &actor, size_t bankIndex) {}
+    virtual void setMinigameCameraClip(float nearClip, float farClip) {}
 };
 
 /**
@@ -889,6 +902,12 @@ public:
     /** SWMG_SetFollowerPosition: the player stands still at the start of its track. */
     void returnToStart();
 
+    /**
+     * A model of an actor raised an animation event. The actor's OnAnimEvent
+     * runs for a custom one, at the next heartbeat.
+     */
+    void queueAnimationEvent(size_t actorIndex, const std::string &modelName, const std::string &event);
+
     /** A gun bank of \p actor fired. */
     void gunFired(MinigameActor &actor, size_t bankIndex);
 
@@ -933,10 +952,8 @@ public:
         _speedBlur = enabled;
         _speedBlurRatio = ratio;
     }
-    void setCameraClip(float nearClip, float farClip) {
-        _nearClip = nearClip;
-        _farClip = farClip;
-    }
+    /** The nearer of the two is the near clip. */
+    void setCameraClip(float nearClip, float farClip);
 
     /** Slot scripts run so far (diagnostics and tests). */
     size_t scriptsRun() const { return _scriptsRun; }
@@ -949,6 +966,15 @@ private:
     MinigamePlayerSpec _playerSpec;
     MinigameHeartbeat _heartbeat;
     std::vector<MinigameActor> _actors;
+
+    // A custom animation event, waiting for the next heartbeat.
+    struct PendingAnimationEvent {
+        size_t actorIndex {0};
+        std::string modelName;
+        std::string tag;
+    };
+    std::vector<PendingAnimationEvent> _pendingAnimationEvents;
+
     std::vector<size_t> _enemyList;
     std::vector<size_t> _obstacleList;
 
@@ -973,6 +999,9 @@ private:
     bool runScriptSlot(MinigameActor &actor, MinigameSlot slot);
     /** Moves the player and the enemies. */
     void move(float dt, const MinigameInput &input);
+    void runAnimationEvents();
+    /** Queues the events of the actor's track between two times, either way: not at the first, but at the second. */
+    void queueTrackEvents(const MinigameActor &actor, float from, float to);
     void updatePlayerMotion(float dt, const MinigameInput &input);
     void steerPlayer(float dt, const MinigameInput &input, float drift);
     void updateLean(float dt, float steer);
