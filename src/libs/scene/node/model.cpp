@@ -904,6 +904,117 @@ void ModelSceneNode::rearmSingleEmitters(const std::string &animationRoot) {
     }
 }
 
+// The values besides the transform an animation keys on each kind of part,
+// in the order an AnimationState holds them.
+static constexpr ControllerType kMeshFloatKeys[] {ControllerTypes::alpha};
+static constexpr ControllerType kMeshVectorKeys[] {ControllerTypes::selfIllumColor};
+static constexpr ControllerType kLightFloatKeys[] {ControllerTypes::radius, ControllerTypes::multiplier};
+static constexpr ControllerType kLightVectorKeys[] {ControllerTypes::color};
+static constexpr ControllerType kEmitterFloatKeys[] {ControllerTypes::birthrate};
+
+struct AnimatedKeys {
+    const ControllerType *floats {nullptr};
+    size_t floatCount {0};
+    const ControllerType *vectors {nullptr};
+    size_t vectorCount {0};
+};
+
+static AnimatedKeys animatedKeys(SceneNodeType kind) {
+    switch (kind) {
+    case SceneNodeType::Mesh:
+        return {kMeshFloatKeys, std::size(kMeshFloatKeys), kMeshVectorKeys, std::size(kMeshVectorKeys)};
+    case SceneNodeType::Light:
+        return {kLightFloatKeys, std::size(kLightFloatKeys), kLightVectorKeys, std::size(kLightVectorKeys)};
+    case SceneNodeType::Emitter:
+        return {kEmitterFloatKeys, std::size(kEmitterFloatKeys), nullptr, 0};
+    default:
+        return {};
+    }
+}
+
+// A value of a part an animation keys, by its controller (animatedKeys); a
+// controller the part's kind does not take reads 0 and sets nothing.
+static float animatedFloat(const SceneNode &node, ControllerType type) {
+    switch (node.type()) {
+    case SceneNodeType::Mesh:
+        return type == ControllerTypes::alpha ? static_cast<const MeshSceneNode &>(node).alpha() : 0.0f;
+    case SceneNodeType::Light: {
+        auto &light = static_cast<const LightSceneNode &>(node);
+        switch (type) {
+        case ControllerTypes::radius:
+            return light.radius();
+        case ControllerTypes::multiplier:
+            return light.multiplier();
+        default:
+            return 0.0f;
+        }
+    }
+    case SceneNodeType::Emitter:
+        return type == ControllerTypes::birthrate ? static_cast<const EmitterSceneNode &>(node).birthrate() : 0.0f;
+    default:
+        return 0.0f;
+    }
+}
+
+static glm::vec3 animatedVector(const SceneNode &node, ControllerType type) {
+    switch (node.type()) {
+    case SceneNodeType::Mesh:
+        return type == ControllerTypes::selfIllumColor ? static_cast<const MeshSceneNode &>(node).selfIllumColor() : glm::vec3(0.0f);
+    case SceneNodeType::Light:
+        return type == ControllerTypes::color ? static_cast<const LightSceneNode &>(node).color() : glm::vec3(0.0f);
+    default:
+        return glm::vec3(0.0f);
+    }
+}
+
+static void setAnimatedFloat(SceneNode &node, ControllerType type, float value) {
+    switch (node.type()) {
+    case SceneNodeType::Mesh:
+        if (type == ControllerTypes::alpha) {
+            static_cast<MeshSceneNode &>(node).setAlpha(value);
+        }
+        break;
+    case SceneNodeType::Light: {
+        auto &light = static_cast<LightSceneNode &>(node);
+        switch (type) {
+        case ControllerTypes::radius:
+            light.setRadius(value);
+            break;
+        case ControllerTypes::multiplier:
+            light.setMultiplier(value);
+            break;
+        default:
+            break;
+        }
+        break;
+    }
+    case SceneNodeType::Emitter:
+        if (type == ControllerTypes::birthrate) {
+            static_cast<EmitterSceneNode &>(node).setBirthrate(value);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static void setAnimatedVector(SceneNode &node, ControllerType type, const glm::vec3 &value) {
+    switch (node.type()) {
+    case SceneNodeType::Mesh:
+        if (type == ControllerTypes::selfIllumColor) {
+            static_cast<MeshSceneNode &>(node).setSelfIllumColor(value);
+        }
+        break;
+    case SceneNodeType::Light:
+        if (type == ControllerTypes::color) {
+            static_cast<LightSceneNode &>(node).setColor(value);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 // An animation moves the model nodes its node tree pairs with, from the
 // model's animation root down (ModelNode::isAnimated). The root the
 // animation names limited its node tree to that node's branch when it was
@@ -958,17 +1069,19 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float tim
             state.transform *= glm::translate(position);
             state.transform *= glm::mat4_cast(orientation);
         }
-        if (animNode.floatValueAtTime(ControllerTypes::alpha, time, state.alpha)) {
-            state.flags |= AnimationStateFlags::alpha;
+        // A part takes the keys of its kind; the kinds share controller
+        // numbers.
+        auto part = _nodeByNumber.find(modelNode.number());
+        const AnimatedKeys keys = part != _nodeByNumber.end() ? animatedKeys(part->second->type()) : AnimatedKeys();
+        for (size_t i = 0; i < keys.floatCount; ++i) {
+            if (animNode.floatValueAtTime(keys.floats[i], time, state.floats[i])) {
+                state.floatsKeyed |= 1u << i;
+            }
         }
-        if (animNode.vectorValueAtTime(ControllerTypes::selfIllumColor, time, state.selfIllumColor)) {
-            state.flags |= AnimationStateFlags::selfIllumColor;
-        }
-        if (animNode.vectorValueAtTime(ControllerTypes::color, time, state.color)) {
-            state.flags |= AnimationStateFlags::color;
-        }
-        if (animNode.floatValueAtTime(ControllerTypes::birthrate, time, state.birthrate)) {
-            state.flags |= AnimationStateFlags::birthrate;
+        for (size_t i = 0; i < keys.vectorCount; ++i) {
+            if (animNode.vectorValueAtTime(keys.vectors[i], time, state.vectors[i])) {
+                state.vectorsKeyed |= 1u << i;
+            }
         }
         channel.stateByNodeNumber[modelNode.number()] = std::move(state);
     }
@@ -1012,6 +1125,29 @@ static glm::mat4 blendTransforms(const glm::mat4 &from, const glm::mat4 &to, flo
     return transform;
 }
 
+void ModelSceneNode::takeAnimationStates(AnimationState &into, const AnimationState &from, bool onlyMissing) {
+    // Every kind's list fits an AnimationState, and its masks hold a bit for
+    // each place.
+    static_assert(kMaxAnimatedFloats <= 32 && kMaxAnimatedVectors <= 32);
+    static_assert(std::size(kMeshFloatKeys) <= kMaxAnimatedFloats && std::size(kMeshVectorKeys) <= kMaxAnimatedVectors);
+    static_assert(std::size(kLightFloatKeys) <= kMaxAnimatedFloats && std::size(kLightVectorKeys) <= kMaxAnimatedVectors);
+    static_assert(std::size(kEmitterFloatKeys) <= kMaxAnimatedFloats);
+    for (size_t i = 0; i < kMaxAnimatedFloats; ++i) {
+        const uint32_t bit = 1u << i;
+        if ((from.floatsKeyed & bit) && !(onlyMissing && (into.floatsKeyed & bit))) {
+            into.floatsKeyed |= bit;
+            into.floats[i] = from.floats[i];
+        }
+    }
+    for (size_t i = 0; i < kMaxAnimatedVectors; ++i) {
+        const uint32_t bit = 1u << i;
+        if ((from.vectorsKeyed & bit) && !(onlyMissing && (into.vectorsKeyed & bit))) {
+            into.vectorsKeyed |= bit;
+            into.vectors[i] = from.vectors[i];
+        }
+    }
+}
+
 void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t layers) {
     auto maybeSceneNode = _nodeByNumber.find(modelNode.number());
     if (maybeSceneNode != _nodeByNumber.end()) {
@@ -1053,22 +1189,7 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                 combined.flags |= AnimationStateFlags::transform;
                 combined.transform = state1.transform;
             }
-            if (state1.flags & AnimationStateFlags::alpha) {
-                combined.flags |= AnimationStateFlags::alpha;
-                combined.alpha = state1.alpha;
-            }
-            if (state1.flags & AnimationStateFlags::selfIllumColor) {
-                combined.flags |= AnimationStateFlags::selfIllumColor;
-                combined.selfIllumColor = state1.selfIllumColor;
-            }
-            if (state1.flags & AnimationStateFlags::color) {
-                combined.flags |= AnimationStateFlags::color;
-                combined.color = state1.color;
-            }
-            if (state1.flags & AnimationStateFlags::birthrate) {
-                combined.flags |= AnimationStateFlags::birthrate;
-                combined.birthrate = state1.birthrate;
-            }
+            takeAnimationStates(combined, state1, false);
             break;
         }
         case AnimationBlendMode::Overlay:
@@ -1083,22 +1204,7 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                     combined.flags |= AnimationStateFlags::transform;
                     combined.transform = state.transform;
                 }
-                if ((state.flags & AnimationStateFlags::alpha) && !(combined.flags & AnimationStateFlags::alpha)) {
-                    combined.flags |= AnimationStateFlags::alpha;
-                    combined.alpha = state.alpha;
-                }
-                if ((state.flags & AnimationStateFlags::selfIllumColor) && !(combined.flags & AnimationStateFlags::selfIllumColor)) {
-                    combined.flags |= AnimationStateFlags::selfIllumColor;
-                    combined.selfIllumColor = state.selfIllumColor;
-                }
-                if ((state.flags & AnimationStateFlags::color) && !(combined.flags & AnimationStateFlags::color)) {
-                    combined.flags |= AnimationStateFlags::color;
-                    combined.color = state.color;
-                }
-                if ((state.flags & AnimationStateFlags::birthrate) && !(combined.flags & AnimationStateFlags::birthrate)) {
-                    combined.flags |= AnimationStateFlags::birthrate;
-                    combined.birthrate = state.birthrate;
-                }
+                takeAnimationStates(combined, state, true);
             }
             break;
         default:
@@ -1157,22 +1263,7 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                 keptPoseSlot(channel.shownByNodeNumber, modelNode.number()) = combined.transform;
                 layered = true;
             }
-            if (state.flags & AnimationStateFlags::alpha) {
-                combined.flags |= AnimationStateFlags::alpha;
-                combined.alpha = state.alpha;
-            }
-            if (state.flags & AnimationStateFlags::selfIllumColor) {
-                combined.flags |= AnimationStateFlags::selfIllumColor;
-                combined.selfIllumColor = state.selfIllumColor;
-            }
-            if (state.flags & AnimationStateFlags::color) {
-                combined.flags |= AnimationStateFlags::color;
-                combined.color = state.color;
-            }
-            if (state.flags & AnimationStateFlags::birthrate) {
-                combined.flags |= AnimationStateFlags::birthrate;
-                combined.birthrate = state.birthrate;
-            }
+            takeAnimationStates(combined, state, false);
         }
 
         // A node moved only by layers keeps its pose beneath them, first
@@ -1185,17 +1276,16 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
         if (combined.flags & AnimationStateFlags::transform) {
             sceneNode->setLocalTransformDeferred(combined.transform);
         }
-        if (combined.flags & AnimationStateFlags::alpha) {
-            static_cast<MeshSceneNode *>(sceneNode)->setAlpha(combined.alpha);
+        const AnimatedKeys keys = animatedKeys(sceneNode->type());
+        for (size_t i = 0; i < keys.floatCount; ++i) {
+            if (combined.floatsKeyed & (1u << i)) {
+                setAnimatedFloat(*sceneNode, keys.floats[i], combined.floats[i]);
+            }
         }
-        if (combined.flags & AnimationStateFlags::selfIllumColor) {
-            static_cast<MeshSceneNode *>(sceneNode)->setSelfIllumColor(combined.selfIllumColor);
-        }
-        if (combined.flags & AnimationStateFlags::color) {
-            static_cast<LightSceneNode *>(sceneNode)->setColor(combined.color);
-        }
-        if ((combined.flags & AnimationStateFlags::birthrate) && sceneNode->type() == SceneNodeType::Emitter) {
-            static_cast<EmitterSceneNode *>(sceneNode)->setBirthrate(combined.birthrate);
+        for (size_t i = 0; i < keys.vectorCount; ++i) {
+            if (combined.vectorsKeyed & (1u << i)) {
+                setAnimatedVector(*sceneNode, keys.vectors[i], combined.vectors[i]);
+            }
         }
     }
 

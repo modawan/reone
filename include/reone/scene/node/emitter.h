@@ -56,6 +56,7 @@ public:
         _birthrate = birthrate;
         _birthInterval = birthrate != 0.0f ? 1.0f / birthrate : 0.0f;
     }
+    float birthrate() const { return _birthrate; }
 
     void detonate();
     void rearmSingle();
