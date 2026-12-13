@@ -3188,8 +3188,13 @@ private:
 
     void changeScreen(Screen screen);
 
-    /** Runs \p block behind the loading screen, showing the loading picture of the module named \p moduleName. */
-    void withLoadingScreen(const std::string &moduleName, const std::function<void()> &block);
+    /** Brings the loading screen up with the loading picture of the module named \p moduleName, and shows its first frame. */
+    void showLoadingScreen(const std::string &moduleName);
+    /**
+     * Runs \p block behind the loading screen, showing the loading picture of
+     * the module named \p moduleName unless the screen is already \p shown.
+     */
+    void withLoadingScreen(const std::string &moduleName, const std::function<void()> &block, bool shown = false);
 
     template <class T>
     std::unique_ptr<T> tryLoadGUI() {
