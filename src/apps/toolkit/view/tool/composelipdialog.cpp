@@ -249,6 +249,11 @@ void ComposeLipDialog::OnSoundLoadCommand(wxCommandEvent &evt) {
         m_sound = reader.stream();
     } else {
         m_sound.reset();
+    }
+    // A WAV with no data chunk gives no sound. The dialog goes back to having
+    // none rather than keeping the last sound's waveform.
+    if (!m_sound) {
+        OnSoundResetCommand(evt);
         return;
     }
 
