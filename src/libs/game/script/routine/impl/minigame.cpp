@@ -188,7 +188,7 @@ static Variable SWMG_SetLateralAccelerationPerSecond(const std::vector<Variable>
     // TSL scales the acceleration by the player's dexterity.
     if (ctx.game.isTSL()) {
         if (auto leader = ctx.game.party().getLeader()) {
-            int dexterity = leader->attributes().getAbilityModifier(Ability::Dexterity);
+            int dexterity = leader->getEffectiveAbilityModifier(Ability::Dexterity);
             fLAPS += fLAPS * static_cast<float>(dexterity) * 0.3f;
         }
     }

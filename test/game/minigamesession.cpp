@@ -33,6 +33,7 @@ public:
     std::vector<std::pair<std::string, uint32_t>> runs;
     std::vector<std::string> animations;
     std::vector<std::string> died;
+    float deathTime {0.0f};
 
     void runScript(const std::string &resRef, uint32_t callerId) override {
         runs.emplace_back(resRef, callerId);
@@ -44,8 +45,9 @@ public:
     void playMinigameAnimation(const MinigameActor &actor, const std::string &name, bool, bool, bool) override {
         animations.push_back(name);
     }
-    void onMinigameActorDied(const MinigameActor &actor) override {
+    float onMinigameActorDied(const MinigameActor &actor) override {
         died.push_back(actor.name);
+        return deathTime;
     }
 
     size_t count(const std::string &resRef) const {
@@ -572,6 +574,20 @@ TEST(MinigameSession, a_wrecked_bike_levels_out) {
     EXPECT_FLOAT_EQ(session->lean(), 0.0f);
 }
 
+TEST(MinigameSession, a_wrecked_bikes_heartbeat_runs_until_its_death_has_played) {
+    ScriptedHost host;
+    host.deathTime = 0.51f;
+    auto session = makeSwoop(host, 0, {});
+    // It dies once, even if the script asks for it again.
+    host.scripts["heartbeat"] = [&session](uint32_t) { session->defaultDeath(*session->player()); };
+    session->kill(*session->player());
+    for (int i = 0; i < 30; ++i) {
+        session->update(kTick, MinigameInput());
+    }
+    EXPECT_EQ(host.count("heartbeat"), 30u);
+    EXPECT_EQ(host.died.size(), 1u);
+}
+
 TEST(MinigameSession, creation_scripts_run_player_first_then_enemies) {
     ScriptedHost host;
     auto spec = swoopSpec(2);
@@ -883,9 +899,9 @@ TEST(MinigameSession, a_swoop_obstacle_runs_on_hit_obstacle_once_per_crossing) {
     MinigameSession::ObstaclePlacement buoy;
     buoy.name = "m03mg_mgo22";
     buoy.position = glm::vec3(100.0f, 60.0f, 0.0f);
-    buoy.hasHitbump = true;
-    buoy.hitbumpMin = glm::vec3(97.0f, 58.0f, -1.0f);
-    buoy.hitbumpMax = glm::vec3(103.0f, 62.0f, 1.0f);
+    // Its near and its far side.
+    buoy.hitbump = {MinigameFace {glm::vec3(97.0f, 58.0f, -1.0f), glm::vec3(103.0f, 58.0f, -1.0f), glm::vec3(100.0f, 58.0f, 1.0f)},
+                    MinigameFace {glm::vec3(103.0f, 62.0f, -1.0f), glm::vec3(97.0f, 62.0f, -1.0f), glm::vec3(100.0f, 62.0f, 1.0f)}};
     session->load(swoopSpec(0), tarisTrack(), {}, {buoy});
     session->setObjectId(0, 1);
     session->setObjectId(1, 2);
@@ -917,9 +933,7 @@ std::unique_ptr<MinigameSession> swoopWithObstacle(ScriptedHost &host,
     MinigameSession::ObstaclePlacement placement;
     placement.name = "mgo01";
     placement.position = glm::vec3(100.0f, 60.0f, 0.0f);
-    placement.hasHitbump = true;
-    placement.hitbumpMin = glm::vec3(97.0f, 58.0f, -1.0f);
-    placement.hitbumpMax = glm::vec3(103.0f, 62.0f, 1.0f);
+    placement.hitbump = {MinigameFace {glm::vec3(97.0f, 58.0f, -1.0f), glm::vec3(103.0f, 58.0f, -1.0f), glm::vec3(100.0f, 58.0f, 1.0f)}};
     auto session = std::make_unique<MinigameSession>(host);
     session->setTSL(tsl);
     session->load(spec, tarisTrack(), {}, {placement});
@@ -992,6 +1006,27 @@ TEST(MinigameSession, the_default_obstacle_hit_wrecks_a_kotor_bike) {
     }
 }
 
+// A barrier that runs across the course at a slant, from 60 units on at x 96 to
+// 200 at x 120, is hit where it is: 83 units on for a bike at x 100.
+TEST(MinigameSession, a_slanted_obstacle_is_hit_where_it_is) {
+    ScriptedHost host;
+    auto session = std::make_unique<MinigameSession>(host);
+    MinigameSession::ObstaclePlacement barrier;
+    barrier.name = "mgo01";
+    barrier.hitbump = {MinigameFace {glm::vec3(96.0f, 60.0f, -1.0f), glm::vec3(120.0f, 200.0f, -1.0f), glm::vec3(108.0f, 130.0f, 20.0f)}};
+    session->load(swoopSpec(0), tarisTrack(), {}, {barrier});
+    session->motion().setSpeed(100.0f);
+    session->motion().setMaxSpeed(100.0f);
+    while (session->player()->position.y < 78.0f) {
+        session->update(kTick, MinigameInput());
+    }
+    EXPECT_EQ(host.count("obstacle"), 0u);
+    while (session->player()->position.y < 88.0f) {
+        session->update(kTick, MinigameInput());
+    }
+    EXPECT_EQ(host.count("obstacle"), 1u);
+}
+
 // The TSL courses put arches over the track. Their hitbump starts above the
 // bike, which passes under it.
 TEST(MinigameSession, a_hitbump_above_the_bike_is_passed_under) {
@@ -1000,9 +1035,7 @@ TEST(MinigameSession, a_hitbump_above_the_bike_is_passed_under) {
     MinigameSession::ObstaclePlacement arch;
     arch.name = "510ond_mgc12";
     arch.position = glm::vec3(100.0f, 60.0f, 0.0f);
-    arch.hasHitbump = true;
-    arch.hitbumpMin = glm::vec3(90.0f, 58.0f, 7.5f);
-    arch.hitbumpMax = glm::vec3(110.0f, 92.0f, 10.0f);
+    arch.hitbump = {MinigameFace {glm::vec3(90.0f, 58.0f, 7.5f), glm::vec3(110.0f, 58.0f, 7.5f), glm::vec3(100.0f, 58.0f, 10.0f)}};
     session->load(swoopSpec(0), tarisTrack(), {}, {arch});
     session->setObjectId(0, 1);
     session->setObjectId(1, 2);
@@ -1120,9 +1153,7 @@ TEST(MinigameSession, a_jumping_bike_passes_over_a_hitbump) {
         MinigameSession::ObstaclePlacement barrier;
         barrier.name = "510ond_mgc13";
         barrier.position = glm::vec3(100.0f, 60.0f, 0.0f);
-        barrier.hasHitbump = true;
-        barrier.hitbumpMin = glm::vec3(80.0f, 58.0f, -1.0f);
-        barrier.hitbumpMax = glm::vec3(120.0f, 62.0f, 4.0f);
+        barrier.hitbump = {MinigameFace {glm::vec3(80.0f, 58.0f, -1.0f), glm::vec3(120.0f, 58.0f, -1.0f), glm::vec3(100.0f, 58.0f, 4.0f)}};
         session->load(swoopSpec(0), tarisTrack(), {}, {barrier});
         session->setObjectId(0, 1);
         session->setObjectId(1, 2);
@@ -1152,10 +1183,6 @@ TEST(MinigameSession, a_segment_that_passes_a_follower_still_touches_it) {
     EXPECT_NEAR(minigameClosestApproach(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 10.0f, 0.0f),
                                         glm::vec3(0.0f, 8.0f, 0.0f), glm::vec3(0.0f, 18.0f, 0.0f)),
                 8.0f, 1e-5f);
-    EXPECT_TRUE(minigameSegmentHitsBox2D(glm::vec3(0.0f, -10.0f, 5.0f), glm::vec3(0.0f, 10.0f, 5.0f),
-                                         glm::vec3(-1.0f, -1.0f, 0.0f), glm::vec3(1.0f, 1.0f, 0.0f)));
-    EXPECT_FALSE(minigameSegmentHitsBox2D(glm::vec3(3.0f, -10.0f, 0.0f), glm::vec3(3.0f, 10.0f, 0.0f),
-                                          glm::vec3(-1.0f, -1.0f, 0.0f), glm::vec3(1.0f, 1.0f, 0.0f)));
 }
 
 TEST(MinigameSession, an_infinite_tunnel_axis_is_not_held) {
@@ -1168,6 +1195,28 @@ TEST(MinigameSession, an_infinite_tunnel_axis_is_not_held) {
     session->motion().setTunnelInfinite(glm::vec3(1.0f, 0.0f, 0.0f));
     session->motion().setOffset(glm::vec3(30.0f, 0.0f, 0.0f));
     EXPECT_FLOAT_EQ(session->motion().offset().x, 30.0f);
+}
+
+// The layout places the obstacles. The area names the scripts of some, and the
+// first with the name has them.
+TEST(MinigameSession, an_obstacle_has_the_scripts_under_its_name) {
+    ScriptedHost host;
+    MinigameSession session(host);
+    auto spec = swoopSpec(0);
+    MinigameObstacleSpec mine;
+    mine.name = "MGO02";
+    mine.scripts.onHitFollower = "mine";
+    spec.obstacles.push_back(mine);
+    std::vector<MinigameSession::ObstaclePlacement> obstacles(3);
+    obstacles[0].name = "mgo01";
+    obstacles[1].name = "mgo02";
+    obstacles[2].name = "mgo02";
+    session.load(spec, tarisTrack(), {}, obstacles);
+    ASSERT_EQ(session.obstacleCount(), 3);
+    const auto slot = static_cast<size_t>(MinigameSlot::OnHitFollower);
+    EXPECT_EQ(session.obstacle(0)->scripts[slot], "");
+    EXPECT_EQ(session.obstacle(1)->scripts[slot], "mine");
+    EXPECT_EQ(session.obstacle(2)->scripts[slot], "");
 }
 
 TEST(MinigameSession, only_an_obstacle_is_removed_by_a_script) {

@@ -683,14 +683,13 @@ void Turret::loadObstacles() {
 }
 
 void Turret::loadObstacleScripts() {
-    // The area names the scripts of the first obstacle with each name, whose
-    // creation script then runs.
+    // The area names the scripts of the first obstacle with each name. An
+    // obstacle's creation script does not run.
     for (const auto &spec : _spec.obstacles) {
         auto named = actorByName(spec.name);
         auto obstacle = named ? this->obstacle(named->id()) : nullptr;
         if (obstacle) {
             obstacle->scripts = spec.scripts;
-            runScript(obstacle->scripts.onCreate, *obstacle);
         }
     }
 }

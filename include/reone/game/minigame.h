@@ -153,7 +153,7 @@ struct MinigameObstacleScriptSpec {
 
 /**
  * Script slots of a minigame object, in the order of the follower script
- * struct. Obstacles only use the first five.
+ * struct. Obstacles only have the first five, and do not run OnCreate.
  */
 enum class MinigameSlot {
     OnCreate = 0,
@@ -728,6 +728,9 @@ struct MinigameSoundSettings {
     int frequencyIsRandom {0};
 };
 
+/** A triangle. Its corners go counter-clockwise seen from its front. */
+using MinigameFace = std::array<glm::vec3, 3>;
+
 /**
  * One minigame object: the player, an enemy (follower) or an obstacle. The
  * state the scripts read and write lives here; objectId is the registered
@@ -735,8 +738,8 @@ struct MinigameSoundSettings {
  */
 struct MinigameActor {
     MinigameActorKind kind {MinigameActorKind::Enemy};
-    size_t specIndex {0};
     uint32_t objectId {0};
+    /** The name of the model of a follower's track, or of an obstacle's own. */
     std::string name;
     std::vector<MinigameModelSpec> models;
     MinigameScripts scripts;
@@ -755,6 +758,8 @@ struct MinigameActor {
     bool dead {false};
     // In play: an enemy or an obstacle is in its list.
     bool listed {true};
+    /** Seconds its death still plays, out of play. Its models leave the scene after them. */
+    float deathTime {0.0f};
 
     MinigameTrack track;
     float trackTime {0.0f};
@@ -781,10 +786,8 @@ struct MinigameActor {
 
     std::array<MinigameSoundSettings, 2> soundSettings;
 
-    // Obstacle collision geometry (the model's "hitbump"), world space.
-    bool hasHitbump {false};
-    glm::vec3 hitbumpMin {0.0f};
-    glm::vec3 hitbumpMax {0.0f};
+    /** What a bike hits of an obstacle: its model's "hitbump" mesh. */
+    std::vector<MinigameFace> hitbump;
 
     void setNumLoops(int loops) {
         if (minigameTakesLoops(kind == MinigameActorKind::Player, loops)) {
@@ -793,13 +796,15 @@ struct MinigameActor {
     }
 
     bool follower() const { return kind != MinigameActorKind::Obstacle; }
+    /** The bullet target bit a follower answers to: 1 the player, 2 an enemy. */
+    int targetType() const { return kind == MinigameActorKind::Player ? 1 : 2; }
     bool invulnerable() const { return invulnerableTime > 0.0f; }
 };
 
 /**
  * Presentation of a minigame. The session calls it for the animations and
- * sounds the scripts ask for, the default death and gun fire; none of it
- * feeds back into the simulation.
+ * sounds the scripts ask for, the default death and gun fire. Only how long a
+ * death plays feeds back into the simulation.
  */
 class IMinigameView {
 public:
@@ -812,8 +817,8 @@ public:
                                        bool overlay) {}
     virtual void removeMinigameAnimation(const MinigameActor &actor, const std::string &name) {}
     virtual void playMinigameSound(const MinigameActor &actor, const std::string &resRef, float gain) {}
-    virtual void onMinigameActorDied(const MinigameActor &actor) {}
-    virtual void onMinigameGunFired(const MinigameActor &actor, size_t bankIndex) {}
+    /** Plays the death of an actor, and returns for how many seconds. */
+    virtual float onMinigameActorDied(const MinigameActor &actor) { return 0.0f; }
     virtual void setMinigameCameraClip(float nearClip, float farClip) {}
 };
 
@@ -832,12 +837,12 @@ public:
  */
 class MinigameSession {
 public:
+    /** An obstacle of the area's layout. */
     struct ObstaclePlacement {
         std::string name;
+        std::string modelResRef;
         glm::vec3 position {0.0f};
-        bool hasHitbump {false};
-        glm::vec3 hitbumpMin {0.0f}; // world space
-        glm::vec3 hitbumpMax {0.0f};
+        std::vector<MinigameFace> hitbump;
     };
 
     explicit MinigameSession(IMinigameHost &host) :
@@ -846,7 +851,8 @@ public:
 
     /**
      * Build the actors from the area data. The enemy tracks follow the order
-     * of spec.enemies. Object ids are assigned afterwards with setObjectId,
+     * of spec.enemies. The spec gives the scripts of the first obstacle with
+     * each name. Object ids are assigned afterwards with setObjectId,
      * then start() runs the creation scripts.
      */
     void load(const MinigameSpec &spec,
@@ -863,7 +869,7 @@ public:
     void setTSL(bool tsl) { _motion.setTSL(tsl); }
     bool isTSL() const { return _motion.isTSL(); }
 
-    /** Run every OnCreate: the player first, then the enemies, then the obstacles. */
+    /** Run the followers' OnCreate: the player first, then the enemies. */
     void start();
 
     /**
@@ -925,6 +931,7 @@ public:
     const MinigameActor *player() const;
     MinigameActor *enemy(int index);
     MinigameActor *obstacle(int index);
+    /** The first with the name: an obstacle, the player or an enemy, in this order. */
     MinigameActor *findByName(const std::string &name);
     int enemyCount() const { return static_cast<int>(_enemyList.size()); }
     int obstacleCount() const { return static_cast<int>(_obstacleList.size()); }
@@ -1024,6 +1031,7 @@ private:
     void updatePlayerGuns(float dt, bool press);
     void collide();
     void collideObstacles();
+    bool hitsHitbump(const MinigameActor &bike, const MinigameActor &obstacle) const;
     void collideFollowers();
     void unlist(MinigameActor &actor);
 };
@@ -1034,11 +1042,8 @@ private:
  */
 float minigameClosestApproach(const glm::vec3 &p0, const glm::vec3 &p1, const glm::vec3 &q0, const glm::vec3 &q1);
 
-/**
- * Whether a segment crosses a box, tested in the ground plane (the swoop
- * obstacle geometry is authored flat, level with the course).
- */
-bool minigameSegmentHitsBox2D(const glm::vec3 &p0, const glm::vec3 &p1, const glm::vec3 &boxMin, const glm::vec3 &boxMax);
+/** How much of a movement is done when it goes through a face from its front, 0 to 1; none if it does not. */
+std::optional<float> minigameFaceHit(const glm::vec3 &from, const glm::vec3 &to, const MinigameFace &face);
 
 } // namespace game
 

@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include <boost/algorithm/string.hpp>
@@ -372,6 +373,10 @@ constexpr float kBumpClearanceTSL = 1.1f;
 
 constexpr float kBumpCentreTolerance = 0.001f;
 
+// How far outside a face a movement still goes through it, of the face's height
+// over the edge.
+constexpr float kFaceEdgeTolerance = 0.0001f;
+
 } // namespace
 
 // Geometry
@@ -384,30 +389,25 @@ float minigameClosestApproach(const glm::vec3 &p0, const glm::vec3 &p1, const gl
     return glm::length(from + time * movement);
 }
 
-bool minigameSegmentHitsBox2D(const glm::vec3 &p0, const glm::vec3 &p1, const glm::vec3 &boxMin, const glm::vec3 &boxMax) {
-    float tmin = 0.0f;
-    float tmax = 1.0f;
-    for (int axis = 0; axis < 2; ++axis) {
-        float origin = p0[axis];
-        float dir = p1[axis] - p0[axis];
-        if (glm::abs(dir) < 1e-8f) {
-            if (origin < boxMin[axis] || origin > boxMax[axis]) {
-                return false;
-            }
-            continue;
-        }
-        float t1 = (boxMin[axis] - origin) / dir;
-        float t2 = (boxMax[axis] - origin) / dir;
-        if (t1 > t2) {
-            std::swap(t1, t2);
-        }
-        tmin = glm::max(tmin, t1);
-        tmax = glm::min(tmax, t2);
-        if (tmin > tmax) {
-            return false;
+std::optional<float> minigameFaceHit(const glm::vec3 &from, const glm::vec3 &to, const MinigameFace &face) {
+    const glm::vec3 normal = glm::cross(face[1] - face[0], face[2] - face[0]);
+    const float start = glm::dot(normal, from - face[0]);
+    const float end = glm::dot(normal, to - face[0]);
+    if (start <= 0.0f || end > 0.0f) {
+        return std::nullopt;
+    }
+    const float done = start / (start - end);
+    const glm::vec3 point = glm::mix(from, to, done);
+    // A movement through the edge of two faces goes through one of them.
+    const float tolerance = kFaceEdgeTolerance * glm::dot(normal, normal);
+    for (size_t i = 0; i < face.size(); ++i) {
+        const glm::vec3 &corner = face[i];
+        const glm::vec3 edge = face[(i + 1) % face.size()] - corner;
+        if (glm::dot(glm::cross(edge, point - corner), normal) < -tolerance) {
+            return std::nullopt;
         }
     }
-    return true;
+    return done;
 }
 
 float minigameCurveDrift(const glm::mat4 &previousHook, const glm::mat4 &hook, float dt) {
@@ -679,7 +679,6 @@ void MinigameSession::load(const MinigameSpec &spec,
     MinigameActor player;
     player.kind = MinigameActorKind::Player;
     player.models = spec.player.models;
-    player.name = spec.player.models.empty() ? std::string() : spec.player.models.front().resRef;
     player.scripts = minigameScripts(spec.player.scripts);
     player.sounds = spec.player.sounds;
     applyFollower(player, spec.player.hitPoints, spec.player.maxHitPoints, spec.player.sphereRadius,
@@ -688,6 +687,7 @@ void MinigameSession::load(const MinigameSpec &spec,
         player.gunBanks.emplace_back(bank);
     }
     player.track = std::move(playerTrack);
+    player.name = player.track.modelName();
     _actors.push_back(std::move(player));
 
     _targetOffset = spec.player.targetOffset;
@@ -697,9 +697,7 @@ void MinigameSession::load(const MinigameSpec &spec,
         const auto &enemySpec = spec.enemies[i];
         MinigameActor enemy;
         enemy.kind = MinigameActorKind::Enemy;
-        enemy.specIndex = i;
         enemy.models = enemySpec.models;
-        enemy.name = enemySpec.models.empty() ? enemySpec.trackResRef : enemySpec.models.front().resRef;
         enemy.scripts = minigameScripts(enemySpec.scripts);
         enemy.sounds = enemySpec.sounds;
         enemy.trigger = enemySpec.trigger;
@@ -710,27 +708,30 @@ void MinigameSession::load(const MinigameSpec &spec,
         }
         if (i < enemyTracks.size()) {
             enemy.track = std::move(enemyTracks[i]);
+            enemy.name = enemy.track.modelName();
         }
         _enemyList.push_back(_actors.size());
         _actors.push_back(std::move(enemy));
     }
 
     // Obstacles
-    for (size_t i = 0; i < obstacles.size(); ++i) {
-        auto &placement = obstacles[i];
+    for (const auto &placement : obstacles) {
         MinigameActor obstacle;
         obstacle.kind = MinigameActorKind::Obstacle;
-        obstacle.specIndex = i;
         obstacle.name = placement.name;
-        if (i < spec.obstacles.size()) {
-            obstacle.scripts = minigameScripts(spec.obstacles[i].scripts);
-        }
+        obstacle.models.push_back({placement.modelResRef});
         obstacle.track = MinigameTrack::fixed(placement.position);
-        obstacle.hasHitbump = placement.hasHitbump;
-        obstacle.hitbumpMin = placement.hitbumpMin;
-        obstacle.hitbumpMax = placement.hitbumpMax;
+        obstacle.hitbump = placement.hitbump;
         _obstacleList.push_back(_actors.size());
         _actors.push_back(std::move(obstacle));
+    }
+    for (const auto &obstacleSpec : spec.obstacles) {
+        auto named = std::find_if(_obstacleList.begin(), _obstacleList.end(), [&](size_t index) {
+            return boost::iequals(_actors[index].name, obstacleSpec.name);
+        });
+        if (named != _obstacleList.end()) {
+            _actors[*named].scripts = minigameScripts(obstacleSpec.scripts);
+        }
     }
 
     for (auto &actor : _actors) {
@@ -744,12 +745,12 @@ void MinigameSession::start() {
         return;
     }
     _started = true;
-    // Creation order: the player, then the enemies in file order, then the
-    // obstacles. The lists are copied: a creation script may change them.
+    // Creation order: the player, then the enemies in file order. An obstacle's
+    // creation script does not run. The list is copied: a creation script may
+    // change it.
     std::vector<size_t> order;
     order.push_back(0);
     order.insert(order.end(), _enemyList.begin(), _enemyList.end());
-    order.insert(order.end(), _obstacleList.begin(), _obstacleList.end());
     for (size_t index : order) {
         runScriptSlot(_actors[index], MinigameSlot::OnCreate);
         if (index == 0) {
@@ -845,6 +846,9 @@ void MinigameSession::move(float dt, const MinigameInput &input) {
         enemy.invulnerableTime = glm::max(0.0f, enemy.invulnerableTime - dt);
     }
     playerActor.invulnerableTime = glm::max(0.0f, playerActor.invulnerableTime - dt);
+    for (auto &actor : _actors) {
+        actor.deathTime = glm::max(0.0f, actor.deathTime - dt);
+    }
 }
 
 void MinigameSession::collide() {
@@ -900,12 +904,13 @@ void MinigameSession::updateLean(float dt, float steer) {
 
 void MinigameSession::runHeartbeats() {
     // The player first, then the enemies and the obstacles, each last to first.
-    // A script may take an object after it out of play.
+    // A script may take an object after it out of play. The player's goes on
+    // until its death has played.
     std::vector<size_t> order {0};
     order.insert(order.end(), _enemyList.rbegin(), _enemyList.rend());
     order.insert(order.end(), _obstacleList.rbegin(), _obstacleList.rend());
     for (size_t index : order) {
-        if (_actors[index].listed) {
+        if (_actors[index].listed || (index == 0 && _actors[index].deathTime > 0.0f)) {
             runScriptSlot(_actors[index], MinigameSlot::OnHeartbeat);
         }
     }
@@ -1033,7 +1038,9 @@ void MinigameSession::updatePlayerGuns(float dt, bool press) {
         if (!press || !p.listed || !bank.timer.tryFire()) {
             continue;
         }
-        _host.onMinigameGunFired(p, i);
+        if (!bank.spec.fireSound.empty()) {
+            _host.playMinigameSound(p, bank.spec.fireSound, 1.0f);
+        }
         gunFired(p, i);
     }
 }
@@ -1047,26 +1054,36 @@ void MinigameSession::gunFired(MinigameActor &actor, size_t bankIndex) {
     runScriptSlot(actor, MinigameSlot::OnFire);
 }
 
+// A hit is the bike's movement since the last check going into the hitbump. The
+// bike passes under an arch, and one in the air passes over what is below it. On
+// the ground a bike also hits what ends below its origin, within its radius.
+bool MinigameSession::hitsHitbump(const MinigameActor &bike, const MinigameActor &obstacle) const {
+    float lowest = std::numeric_limits<float>::max();
+    float highest = std::numeric_limits<float>::lowest();
+    for (const auto &face : obstacle.hitbump) {
+        for (const auto &corner : face) {
+            lowest = glm::min(lowest, corner.z);
+            highest = glm::max(highest, corner.z);
+        }
+    }
+    glm::vec3 drop(0.0f);
+    const bool grounded = !isTSL() || _motion.isGrounded();
+    const float above = bike.position.z - highest;
+    if (grounded && above > 0.0f && above <= bike.sphereRadius) {
+        drop.z = bike.position.z - 0.5f * (lowest + highest);
+    }
+    return std::any_of(obstacle.hitbump.begin(), obstacle.hitbump.end(), [&](const MinigameFace &face) {
+        return minigameFaceHit(bike.previousPosition - drop, bike.position - drop, face).has_value();
+    });
+}
+
 void MinigameSession::collideObstacles() {
     auto &p = _actors.front();
     std::vector<size_t> obstacles(_obstacleList.rbegin(), _obstacleList.rend());
     for (size_t index : obstacles) {
         auto &o = _actors[index];
         // The script of one hit before it may have taken it out of play.
-        if (!o.listed || !o.hasHitbump) {
-            continue;
-        }
-        // A hitbump that starts above the bike is a roof or an arch over the
-        // track (the TSL courses have them): the bike passes under it. A bike
-        // in the air above a hitbump passes over it.
-        bool airborne = isTSL() && !_motion.isGrounded();
-        if (o.hitbumpMin.z > p.position.z || (airborne && o.hitbumpMax.z < p.position.z)) {
-            continue;
-        }
-        // A hit is the bike's movement since the last check entering the hitbump.
-        bool wasInside = p.previousPosition.x >= o.hitbumpMin.x && p.previousPosition.x <= o.hitbumpMax.x &&
-                         p.previousPosition.y >= o.hitbumpMin.y && p.previousPosition.y <= o.hitbumpMax.y;
-        if (wasInside || !minigameSegmentHitsBox2D(p.previousPosition, p.position, o.hitbumpMin, o.hitbumpMax)) {
+        if (!o.listed || !hitsHitbump(p, o)) {
             continue;
         }
         p.lastObstacleHit = o.objectId;
@@ -1082,9 +1099,7 @@ void MinigameSession::collideObstacles() {
             if (!runScriptSlot(p, MinigameSlot::OnHitObstacle)) {
                 defaultObstacleHit(p);
             }
-            if (!p.dead) {
-                runScriptSlot(o, MinigameSlot::OnHitFollower);
-            }
+            runScriptSlot(o, MinigameSlot::OnHitFollower);
         }
         if (p.dead) {
             return;
@@ -1215,11 +1230,15 @@ void MinigameSession::kill(MinigameActor &actor) {
 }
 
 void MinigameSession::defaultDeath(MinigameActor &actor) {
+    // It dies once: a script of a wrecked bike may ask for it again.
+    if (!actor.listed) {
+        return;
+    }
     actor.dead = true;
     if (!actor.sounds.death.empty()) {
         _host.playMinigameSound(actor, actor.sounds.death, minigameDeathSoundGain(actor.sounds.death));
     }
-    _host.onMinigameActorDied(actor);
+    actor.deathTime = _host.onMinigameActorDied(actor);
     actor.gunBanks.clear();
     unlist(actor);
 }
@@ -1259,7 +1278,7 @@ void MinigameSession::bulletHit(MinigameActor &target, int damage, int targetTyp
 }
 
 void MinigameSession::defaultBulletHit(MinigameActor &target) {
-    if (target.follower()) {
+    if (target.follower() && (target.targetType() & target.lastBulletHitTarget) != 0) {
         changeHitPoints(target, -target.lastBulletHitDamage);
     }
 }
@@ -1310,12 +1329,9 @@ MinigameActor *MinigameSession::obstacle(int index) {
 }
 
 MinigameActor *MinigameSession::findByName(const std::string &name) {
-    for (auto &actor : _actors) {
-        if (boost::iequals(actor.name, name)) {
-            return &actor;
-        }
-        for (const auto &model : actor.models) {
-            if (boost::iequals(model.resRef, name)) {
+    for (bool follower : {false, true}) {
+        for (auto &actor : _actors) {
+            if (actor.follower() == follower && boost::iequals(actor.name, name)) {
                 return &actor;
             }
         }

@@ -497,12 +497,13 @@ public:
     /**
      * Picks the rooms and objects drawn. With the area's visibility loaded,
      * the room shown around is the room found under the leader (see
-     * ISceneGraph::findRoomWalkmesh), or, while a conversation under way uses
-     * a camera of its own, under that camera; where none is found the last
-     * one stays, the first room of the layout at first. That room and those
-     * its visibility lists are shown, and an object is drawn when it is in a
-     * shown room (see isModelInShownRoom). Without the area's visibility, or
-     * before any room, everything is drawn.
+     * ISceneGraph::findRoomWalkmesh), under the player of a minigame while one
+     * runs, or, while a conversation under way uses a camera of its own, under
+     * that camera; where none is found the last one stays, the first room of
+     * the layout at first. That room and those its visibility lists are shown,
+     * and an object is drawn when it is in a shown room (see
+     * isModelInShownRoom). Without the area's visibility, or before any room,
+     * everything is drawn.
      */
     void updateRoomVisibility();
     /** Reveals the map around each party member where it stands. */
@@ -521,9 +522,9 @@ public:
      */
     bool isPointInShownRoom(const glm::vec3 &point) const;
     /**
-     * Where the room shown around is looked for: the leader's position, or
-     * the camera of a conversation under way that uses one of its own; none
-     * without a leader.
+     * Where the room shown around is looked for: the leader's position, that
+     * of a minigame's player while one runs, or the camera of a conversation
+     * under way that uses one of its own; none without a leader.
      */
     std::optional<glm::vec3> roomViewPosition() const;
 
