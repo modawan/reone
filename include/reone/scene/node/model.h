@@ -99,7 +99,8 @@ public:
         bool freeze {false};     /**< channel time is not to be updated */
         bool transition {false}; /**< blending in over the channel beneath */
         bool finished {false};   /**< finished channels will be erased from the queue */
-        float weight {1.0f};     /**< how far a layer, or a channel blending in, pulls the nodes toward its own state */
+        float weight {1.0f};     /**< how far a layer pulls the nodes toward its own state, or how far through its transition a channel blending in is */
+        float pull {0.0f};       /**< share of the rest of their way a channel blending in pulls its nodes this frame */
 
         AnimationChannel(graphics::Animation &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties) :
             anim(&anim),
