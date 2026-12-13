@@ -49,7 +49,6 @@
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
-#include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
 
@@ -65,11 +64,6 @@ namespace {
 
 // Models look down +Y.
 const glm::vec3 kModelForward(0.0f, 1.0f, 0.0f);
-
-// The objects' heartbeats run on a fixed tick of a reference frame, whatever
-// the frame rate; a long frame catches up at most four of them.
-constexpr float kHeartbeatTick = kReferenceFrameTime;
-constexpr int kMaxHeartbeatTicks = 4;
 
 // Mouse aim sensitivity, matching FirstPersonCamera's kMouseMultiplier so the
 // turret aims like the first-person camera.
@@ -227,26 +221,15 @@ glm::quat turretOrientation(const glm::vec3 &degrees) {
            glm::angleAxis(glm::radians(degrees.y), glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
-// The rate follows dv/dt = a * (target - v) / top, the target being the held
-// direction times the top rate, which settles on the target with the time
-// constant top / a. Integrated in closed form over the step.
-float turretTurn(float &rate, int direction, float acceleration, float topRate, float dt) {
-    if (acceleration <= 0.0f) {
-        rate = 0.0f;
-        return 0.0f;
-    }
-    const float target = static_cast<float>(direction) * topRate;
-    const float k = acceleration / topRate;
-    const float decay = glm::exp(-k * dt);
-    const float angle = target * dt + (rate - target) * (1.0f - decay) / k;
-    rate = target + (rate - target) * decay;
-    return angle;
-}
-
 void TurretGunTimer::update(float dt) {
-    if (_cooldown > 0.0f) {
-        _cooldown = glm::max(0.0f, _cooldown - dt);
+    if (_cooldown <= 0.0f) {
+        _overdue = 0.0f;
+        return;
     }
+    // A shot since the last update was due that much earlier.
+    const float remaining = _cooldown - dt - _overdue;
+    _cooldown = glm::max(0.0f, remaining);
+    _overdue = glm::max(0.0f, -remaining);
 }
 
 bool TurretGunTimer::tryFire() {
@@ -254,6 +237,14 @@ bool TurretGunTimer::tryFire() {
         return false;
     }
     _cooldown = _rateOfFire;
+    return true;
+}
+
+bool TurretGunTimer::catchUp() {
+    if (_rateOfFire <= 0.0f || _overdue < _rateOfFire) {
+        return false;
+    }
+    _overdue -= _rateOfFire;
     return true;
 }
 
@@ -265,19 +256,13 @@ void TurretGunTimer::setRateOfFire(float rateOfFire) {
 }
 
 bool TurretBullet::advance(float dt) {
-    // A bolt is created and integrated within the same tick, so its first step
-    // is spent standing at the muzzle: that is the only frame in which it is
-    // drawn where the authored gun bank actually points.
     previousPosition = position;
-    if (atMuzzle) {
-        atMuzzle = false;
-        return true;
-    }
-    life += dt;
-    if (life >= lifespan) {
+    const float left = lifespan - life;
+    if (left <= 0.0f) {
         return false;
     }
-    position += direction * speed * dt;
+    position += direction * speed * glm::min(dt, left);
+    life += dt;
     return true;
 }
 
@@ -771,7 +756,7 @@ bool Turret::start(const MinigameSpec &spec, FirstPersonCamera *camera, const st
     _areaName = areaName;
     _camera = camera;
     _elapsed = 0.0f;
-    _heartbeatTime = 0.0f;
+    _heartbeat.reset();
     _trackResRef = _spec.player.trackResRef;
     _motion = MinigamePlayerMotion(_spec, _game.isTSL());
     _pitchDirection = 0;
@@ -1085,7 +1070,7 @@ void Turret::update(float dt) {
     }
     updateBullets(dt);
     if (_player && _motion.isTrackPlaying()) {
-        checkBulletHits();
+        checkBulletHits(dt);
     }
 
     if (_player) {
@@ -1114,13 +1099,12 @@ void Turret::update(float dt) {
 }
 
 void Turret::updateAim(float dt) {
-    const float acceleration = _motion.lateralAcceleration();
-    const float topRate = _motion.lateralTopSpeed();
-    glm::vec3 velocity = _motion.lateralVelocity();
-    const float pitch = turretTurn(velocity.x, _pitchDirection, acceleration, topRate, dt);
-    const float yaw = turretTurn(velocity.z, _yawDirection, acceleration, topRate, dt);
-    _motion.setLateralVelocity(velocity);
-    _motion.setOffset(_motion.offset() + glm::vec3(pitch, 0.0f, yaw));
+    // Without a lateral acceleration nothing would slow the aim: it stops.
+    if (_motion.lateralAcceleration() == 0.0f) {
+        _motion.setLateralVelocity(glm::vec3(0.0f));
+    }
+    _motion.steer(0, static_cast<float>(_pitchDirection), 0.0f, dt);
+    _motion.steer(2, static_cast<float>(_yawDirection), 0.0f, dt);
 }
 
 void Turret::updateTrackRate() {
@@ -1132,7 +1116,15 @@ void Turret::updateTrackRate() {
 void Turret::updateFollower(Follower &follower, float dt) {
     if (!follower.models.empty()) {
         const glm::mat4 &transform = follower.models.front()->absoluteTransform();
-        follower.position = transformOrigin(transform);
+        const glm::vec3 position = transformOrigin(transform);
+        follower.velocity = follower.positionAge > 0.0f && !follower.returned
+                                ? (position - follower.position) / follower.positionAge
+                                : glm::vec3(0.0f);
+        follower.position = position;
+        // The scene moves it on from here by this update's time, or takes it
+        // back to its start.
+        follower.positionAge = follower.returned ? 0.0f : dt;
+        follower.returned = false;
         follower.orientation = transformOrientation(transform);
         follower.forward = turretFireDirection(follower.orientation);
     }
@@ -1142,11 +1134,10 @@ void Turret::updateFollower(Follower &follower, float dt) {
     follower.invincibilityTimer = glm::max(0.0f, follower.invincibilityTimer - dt);
 }
 
-// A heartbeat that ends the minigame stops the ticks still due.
+// A heartbeat that ends the minigame stops those still due.
 void Turret::runHeartbeats(float dt) {
-    _heartbeatTime = glm::min(_heartbeatTime + dt, kMaxHeartbeatTicks * kHeartbeatTick);
-    while (_active && _heartbeatTime >= kHeartbeatTick) {
-        _heartbeatTime -= kHeartbeatTick;
+    dt = _heartbeat.limit(dt);
+    while (_active && _heartbeat.pass(dt)) {
         if (_player) {
             runScript(_player->scripts.onHeartbeat, *_player);
         }
@@ -1182,6 +1173,8 @@ void Turret::checkTrackLoop(Follower &follower) {
                             (speed < 0.0f && track.time > *follower.lastTrackTime));
     follower.lastTrackTime = track.time;
     if (wentRound) {
+        // It did not fly from the end of the track to its start.
+        follower.positionAge = 0.0f;
         onAnimationEvent(follower, follower.trackNode->model().name(), "loop" + follower.trackAnimation);
     }
 }
@@ -1241,6 +1234,7 @@ void Turret::setCameraClip(float nearClip, float farClip) {
 void Turret::returnToStart() {
     _motion.stopAtStart();
     if (_player && _player->trackNode) {
+        _player->returned = true;
         _player->trackNode->restartAnimation(_player->trackAnimation);
         // Going back to the start is not going round.
         _player->lastTrackTime.reset();
@@ -1354,25 +1348,33 @@ void Turret::updateEnemyFire(Follower &enemy, float dt) {
             }
             playThenReady(bank.modelNode, "fire", "ready");
         }
-        glm::vec3 shotPoint = aimPoint;
         const float scatter = bank.spec.inaccuracy * _player->sphereRadius;
-        if (scatter > 0.0f) {
-            glm::vec3 spread(randomFloat(-1.0f, 1.0f), randomFloat(-1.0f, 1.0f), randomFloat(-1.0f, 1.0f));
-            if (glm::length2(spread) > 0.0f) {
-                spread = glm::normalize(spread) * scatter;
-                const glm::vec3 line = aimPoint - muzzle;
-                if (glm::length2(line) > 0.0f) {
-                    const glm::vec3 direction = glm::normalize(line);
-                    spread -= direction * glm::dot(direction, spread);
+        // More than one shot may have been due since the last update. The scene
+        // moves the enemy and the player on only after this, so each shot goes
+        // from where the gun was when it was due to where the player was.
+        do {
+            const float overdue = bank.timer.overdue();
+            const glm::vec3 origin = muzzle + enemy.velocity * (dt - overdue);
+            const glm::vec3 target = aimPoint + _player->velocity * (dt - overdue);
+            glm::vec3 shotPoint = target;
+            if (scatter > 0.0f) {
+                glm::vec3 spread(randomFloat(-1.0f, 1.0f), randomFloat(-1.0f, 1.0f), randomFloat(-1.0f, 1.0f));
+                if (glm::length2(spread) > 0.0f) {
+                    spread = glm::normalize(spread) * scatter;
+                    const glm::vec3 line = target - origin;
+                    if (glm::length2(line) > 0.0f) {
+                        const glm::vec3 direction = glm::normalize(line);
+                        spread -= direction * glm::dot(direction, spread);
+                    }
+                    shotPoint += spread;
                 }
-                shotPoint += spread;
             }
-        }
-        const glm::vec3 toShot = shotPoint - muzzle;
-        const glm::quat heading = glm::length2(toShot) > 0.0f
-                                      ? turretOrientationTo(toShot)
-                                      : mountOrientation;
-        spawnBullet(bank, muzzle, heading, enemy);
+            const glm::vec3 toShot = shotPoint - origin;
+            const glm::quat heading = glm::length2(toShot) > 0.0f
+                                          ? turretOrientationTo(toShot)
+                                          : mountOrientation;
+            spawnBullet(bank, origin, heading, enemy, overdue);
+        } while (bank.timer.catchUp());
     }
 }
 
@@ -1382,7 +1384,8 @@ void Turret::updateEnemyFire(Follower &enemy, float dt) {
 void Turret::spawnBullet(const GunBank &bank,
                          const glm::vec3 &origin,
                          const glm::quat &orientation,
-                         Follower &shooter) {
+                         Follower &shooter,
+                         std::optional<float> firstStep) {
     const auto &spec = bank.spec;
     Bullet bullet;
     bullet.sim.position = origin;
@@ -1398,6 +1401,7 @@ void Turret::spawnBullet(const GunBank &bank,
     bullet.modelResRef = spec.bullet.modelResRef;
     bullet.info = {static_cast<int>(spec.bullet.damage), spec.bullet.targetType, spec.bullet.collisionSound};
     bullet.shooter = shooter.id();
+    bullet.firstStep = firstStep;
 
     bullet.modelNode = acquireBulletNode(bullet.modelResRef);
     if (bullet.modelNode) {
@@ -1444,14 +1448,18 @@ void Turret::releaseBulletNode(Bullet &bullet) {
 void Turret::updateBullets(float dt) {
     for (auto it = _bullets.begin(); it != _bullets.end();) {
         auto &bullet = *it;
-        if (!bullet.sim.advance(dt)) {
+        bullet.step = bullet.firstStep.value_or(dt);
+        bullet.firstStep.reset();
+        if (!bullet.sim.advance(bullet.step)) {
             releaseBulletNode(bullet);
             it = _bullets.erase(it);
             continue;
         }
-        if (bullet.modelNode) {
+        // A bolt is drawn once where the gun points before it is drawn in flight.
+        if (bullet.modelNode && !bullet.atMuzzle) {
             bullet.modelNode->setLocalTransform(turretBulletTransform(bullet.sim));
         }
+        bullet.atMuzzle = false;
         ++it;
     }
 }
@@ -1460,21 +1468,30 @@ void Turret::updateBullets(float dt) {
 // "hitbullet" part, which a model without one does not have, and in TSL the
 // whole model. A follower is hit on any of its models, the nearest hit taken.
 // No follower is hit by its own bullets.
-std::optional<Turret::BulletHit> Turret::bulletHits(const Bullet &bullet, const Actor &target) const {
+//
+// The scene moves the target only after this, so its models are where they were
+// when the step began. The bullet's path is taken as the target sees it, less
+// what the target moves in the step, and the hit is where the target ends up. A
+// bullet fired during the step left its gun when the target had moved already.
+std::optional<Turret::BulletHit> Turret::bulletHits(const Bullet &bullet, const Actor &target, float dt) const {
     if (target.id() == bullet.shooter) {
         return std::nullopt;
     }
+    const glm::vec3 movement = target.velocity * dt;
+    const glm::vec3 from = bullet.sim.previousPosition - target.velocity * (dt - bullet.step);
+    const glm::vec3 to = bullet.sim.position - movement;
     std::optional<std::pair<float, BulletHit>> nearest;
     for (const auto &model : target.models) {
         if (_game.isTSL()) {
-            intersectMeshes(*model, bullet.sim.previousPosition, bullet.sim.position, nearest);
+            intersectMeshes(*model, from, to, nearest);
         } else if (auto part = model->getNodeByName("hitbullet")) {
-            intersectMeshes(*part, bullet.sim.previousPosition, bullet.sim.position, nearest);
+            intersectMeshes(*part, from, to, nearest);
         }
     }
     if (!nearest) {
         return std::nullopt;
     }
+    nearest->second.position += movement;
     return nearest->second;
 }
 
@@ -1482,7 +1499,7 @@ std::optional<Turret::BulletHit> Turret::bulletHits(const Bullet &bullet, const 
 // enemies and obstacles, each last to first; the first it hits takes it. The
 // target keeps the hit, then its bullet hit hook runs, and the bullet explodes
 // where it hit. A bullet that hits an obstacle in TSL takes the obstacle away.
-void Turret::checkBulletHits() {
+void Turret::checkBulletHits(float dt) {
     for (size_t i = _bullets.size(); i-- > 0;) {
         if (i >= _bullets.size()) {
             continue;
@@ -1492,7 +1509,7 @@ void Turret::checkBulletHits() {
         Obstacle *hitObstacle = nullptr;
         std::optional<BulletHit> hit;
         if (_player) {
-            hit = bulletHits(bullet, *_player);
+            hit = bulletHits(bullet, *_player, dt);
             if (hit) {
                 target = _player.get();
             }
@@ -1500,7 +1517,7 @@ void Turret::checkBulletHits() {
         if (!target) {
             auto enemies = listedEnemies();
             for (auto it = enemies.rbegin(); it != enemies.rend(); ++it) {
-                if ((hit = bulletHits(bullet, **it))) {
+                if ((hit = bulletHits(bullet, **it, dt))) {
                     target = *it;
                     break;
                 }
@@ -1509,7 +1526,7 @@ void Turret::checkBulletHits() {
         if (!target) {
             auto obstacles = listedObstacles();
             for (auto it = obstacles.rbegin(); it != obstacles.rend(); ++it) {
-                if ((hit = bulletHits(bullet, **it))) {
+                if ((hit = bulletHits(bullet, **it, dt))) {
                     target = hitObstacle = *it;
                     break;
                 }

@@ -59,17 +59,9 @@ struct ServicesView;
 glm::quat turretOrientation(const glm::vec3 &degrees);
 
 /**
- * Turns one axis of the aim for a step and returns the degrees turned. A held
- * key, \p direction -1 or +1, accelerates the axis towards the top rate at
- * the lateral acceleration; let go, at 0, it slows the same way. Without a
- * lateral acceleration it stops at once. \p rate is the axis's, in degrees per
- * second. The rate is integrated exactly, so the angle covered over an interval
- * does not depend on how many frames it is split into.
- */
-float turretTurn(float &rate, int direction, float acceleration, float topRate, float dt);
-
-/**
- * Rate-of-fire gate for a single gun bank: the bank's time between shots.
+ * Rate-of-fire gate for a single gun bank: the bank's time between shots. A
+ * shot fired in the update it came due in counts from when it was due, so a
+ * gun that keeps firing is as fast at any frame rate.
  */
 class TurretGunTimer {
 public:
@@ -87,6 +79,12 @@ public:
      */
     bool tryFire();
 
+    /** After a shot, whether the next was due in the same update too, and is taken. */
+    bool catchUp();
+
+    /** How long before the end of the last update the shot just taken was due. */
+    float overdue() const { return _overdue; }
+
     /**
      * A new time between shots. A shot counting down within the old time is
      * brought forward, or put back, by the difference.
@@ -99,6 +97,8 @@ public:
 private:
     float _rateOfFire {0.0f};
     float _cooldown {0.0f};
+    /** How long ago the cooldown ran out, at the end of the update it did in. */
+    float _overdue {0.0f};
 };
 
 /**
@@ -121,19 +121,9 @@ struct TurretBullet {
     uint32_t damage {0};
     bool fromPlayer {false};
 
-    // Set on creation, cleared by the first advance(). Firing and bullet
-    // integration run in the same tick, so without this a bolt is carried
-    // speed*dt down range before it is ever drawn and never appears at the
-    // barrel it came from. Holding the first step presents the authored muzzle
-    // transform once; flight then proceeds normally.
-    bool atMuzzle {true};
-
     /**
-     * Advance the bullet by one step. Returns false once it has outlived its
-     * lifespan and should be culled.
-     *
-     * The first call after spawning consumes the muzzle frame and does not
-     * integrate; every later call moves the bullet.
+     * Advance the bullet by one step, the last one as far as its lifespan
+     * reaches. Returns false once it has outlived it and should be culled.
      */
     bool advance(float dt);
 
@@ -323,6 +313,9 @@ public:
         std::vector<std::shared_ptr<scene::ModelSceneNode>> models;
         std::vector<std::unique_ptr<ModelEvents>> modelEvents;
 
+        /** How fast it moves, in units per second; an obstacle stands still. */
+        glm::vec3 velocity {0.0f};
+
         // The last bullet to hit it.
         BulletInfo lastBulletHit;
         uint32_t lastBulletShooter {script::kObjectInvalid};
@@ -376,6 +369,10 @@ public:
         bool listed {true};
 
         glm::vec3 position {0.0f};
+        /** How long it has moved from the position; 0 when it did not move from there. */
+        float positionAge {0.0f};
+        /** Whether it was taken back to the start of its track since its last update, which is no movement. */
+        bool returned {false};
         glm::quat orientation {1.0f, 0.0f, 0.0f, 0.0f};
         glm::vec3 forward {0.0f, 1.0f, 0.0f};
 
@@ -418,6 +415,12 @@ public:
         std::string modelResRef;
         BulletInfo info;
         uint32_t shooter {script::kObjectInvalid};
+        /** How long it flies in the update it is fired in; all of it, if unset. */
+        std::optional<float> firstStep;
+        /** How long it flew in the last update. */
+        float step {0.0f};
+        /** In the first update it is drawn at the muzzle, wherever it has got to. */
+        bool atMuzzle {true};
     };
 
     Turret(Game &game, ServicesView &services) :
@@ -589,8 +592,7 @@ private:
     float _nearClip {0.0f};
     float _farClip {0.0f};
     float _elapsed {0.0f};
-    /** Seconds toward the next heartbeat tick. */
-    float _heartbeatTime {0.0f};
+    MinigameHeartbeat _heartbeat;
 
     // Loading
 
@@ -650,14 +652,14 @@ private:
     void updatePlayerTransforms();
     void updateCamera();
     void updateFollower(Follower &follower, float dt);
-    /** Runs the objects' heartbeats for each tick of \p dt due. */
+    /** Runs the objects' heartbeats due after \p dt. */
     void runHeartbeats(float dt);
     void checkTrackLoop(Follower &follower);
     void updateEnemyFire(Follower &enemy, float dt);
     void updateDeath(Follower &follower, float dt);
     void updateBullets(float dt);
-    void checkBulletHits();
-    std::optional<BulletHit> bulletHits(const Bullet &bullet, const Actor &target) const;
+    void checkBulletHits(float dt);
+    std::optional<BulletHit> bulletHits(const Bullet &bullet, const Actor &target, float dt) const;
     /** Whether a bullet that hit nothing of the minigame stops on the area's walls or hits an area object. */
     bool hitAreaObjects(const Bullet &bullet);
     /** Plays the bullet's explosion where it hit, or takes it away when it has none. */
@@ -667,7 +669,8 @@ private:
     void spawnBullet(const GunBank &bank,
                      const glm::vec3 &origin,
                      const glm::quat &orientation,
-                     Follower &shooter);
+                     Follower &shooter,
+                     std::optional<float> firstStep = std::nullopt);
     void die(Follower &follower);
     void queueAnimationEvent(const Actor &actor, const std::string &modelName, const std::string &event);
     void runAnimationEvents();
