@@ -109,6 +109,7 @@ public:
         float weight {1.0f};     /**< how far a layer pulls the nodes toward its own state, or how far through its transition a channel blending in is */
         float pull {0.0f};       /**< share of the rest of their way a channel blending in, or a layer over nodes nothing beneath animates, pulls its nodes this frame */
         std::vector<std::optional<glm::mat4>> shownByNodeNumber; /**< a layer's result last frame at each node it moved, by node number, before newer layers */
+        std::vector<AnimationState> shownValuesByNodeNumber;     /**< a layer's values last frame at each node it keyed them on, by node number, before newer layers */
 
         AnimationChannel(graphics::Animation &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties) :
             anim(&anim),
@@ -422,6 +423,14 @@ private:
      * number.
      */
     std::vector<std::optional<glm::mat4>> _basePoseByNodeNumber;
+
+    /**
+     * Each part's values beneath the layers last frame, as its pose is kept
+     * in _basePoseByNodeNumber: what the base channels gave a value or, where
+     * none keyed it, what the part showed. By node number; the transform is
+     * not used.
+     */
+    std::vector<AnimationState> _baseValuesByNodeNumber;
 
     // END Animation
 
