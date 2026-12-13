@@ -1690,7 +1690,7 @@ bool Party::setPartyLeader(int npc) {
         }
     }
     if (memberIdx == -1) {
-        warn("Party: NPC not found: " + std::to_string(npc));
+        warn("Party: NPC not found: " + std::to_string(npc), LogChannel::ScriptActions);
         return false;
     }
     if (memberIdx > 0) {
