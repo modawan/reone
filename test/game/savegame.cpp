@@ -183,6 +183,9 @@ SaveWideSnapshotResult saveWideSnapshot(
 struct SaveFixture : Test {
     void SetUp() override {
         engine.init();
+        // These tests are about what a save and a load do, not what they
+        // draw: the fixture has no scene to render.
+        engine.options().graphics.sceneRender = false;
         ON_CALL(engine.sceneModule().graphs(), get(_))
             .WillByDefault(ReturnRef(sceneGraph));
         portraitRows.push_back({"po_live_player", 0, -1, -1, true, 0});
@@ -750,6 +753,95 @@ TEST_F(SaveFixture, transition_snapshot_failure_aborts_before_source_teardown) {
     EXPECT_EQ(sourceModule, game->module());
     EXPECT_TRUE(game->hasPlayableRuntimeSession());
     EXPECT_EQ(0, workingAdoptions);
+}
+
+// The loading screen is shown before the work of leaving a module starts, and
+// a load that work gives up puts back the screen it started from.
+TEST_F(SaveFixture, loading_screen_is_up_through_the_leaving_work_and_goes_when_it_fails) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGame));
+    int frames = 0;
+    game->setLoadFramePump([&frames]() {
+        ++frames;
+        return true;
+    });
+    int framesBeforeSnapshot = 0;
+    auto screenAtSnapshot = Game::Screen::None;
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [&](const Game &game, const std::string &) {
+        framesBeforeSnapshot = frames;
+        screenAtSnapshot = game.currentScreen();
+        ModuleSnapshotResult result;
+        result.error = ModuleSnapshotError::EncodingFailure;
+        result.message = "injected snapshot failure";
+        return result;
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, framesBeforeSnapshot);
+    EXPECT_EQ(Game::Screen::Loading, screenAtSnapshot);
+    EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
+}
+
+// Leaving a module brings the loading screen up once: no second first frame
+// is shown before the load commits.
+TEST_F(SaveFixture, loading_screen_comes_up_once_when_a_module_is_left) {
+    int frames = 0;
+    game->setLoadFramePump([&frames]() {
+        ++frames;
+        return true;
+    });
+    int framesBeforeCommit = 0;
+    auto &director = engine.resourceModule().director();
+    EXPECT_CALL(director, commitModuleLoad(_))
+        .WillOnce(Invoke([&](std::unique_ptr<PreparedModuleLoad>) {
+            framesBeforeCommit = frames;
+            throw ResourceNotFoundException("stop at the commit");
+        }));
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, framesBeforeCommit);
+}
+
+// Quitting as the loading screen comes up gives the load up before any of the
+// leaving work has run.
+TEST_F(SaveFixture, quitting_as_the_loading_screen_comes_up_leaves_the_module_untouched) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGame));
+    auto sourceModule = game->module();
+    int frames = 0;
+    game->setLoadFramePump([&frames]() {
+        ++frames;
+        return false;
+    });
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, frames);
+    EXPECT_TRUE(capturedGroups.empty());
+    EXPECT_EQ(sourceModule, game->module());
+    EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
+}
+
+// A loading screen that fails to come up gives the load up as the leaving
+// work does: the game stays in the module it was leaving.
+TEST_F(SaveFixture, loading_screen_that_fails_to_come_up_leaves_the_module_untouched) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGame));
+    auto sourceModule = game->module();
+    int frames = 0;
+    game->setLoadFramePump([&frames]() -> bool {
+        ++frames;
+        throw std::runtime_error("injected frame failure");
+    });
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, frames);
+    EXPECT_TRUE(capturedGroups.empty());
+    EXPECT_EQ(sourceModule, game->module());
+    EXPECT_TRUE(game->hasPlayableRuntimeSession());
+    EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
 }
 
 TEST_F(SaveFixture, invalid_destination_is_rejected_before_source_exit_or_snapshot) {

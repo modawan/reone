@@ -2407,10 +2407,35 @@ bool Game::loadPreparedModule(
     std::vector<PartyTransitionState> partyTransitionState;
     std::vector<TravellingCompanion> travellingCompanions;
 
+    // A load given up before it commits puts back what the loading screen
+    // replaced: the game is still in the module it was leaving.
+    const auto sourceScreen = _screen;
+    const auto leaveLoadingScreen = [this, sourceScreen]() {
+        _screen = sourceScreen;
+        stopLoadMusic();
+        applySoundMode();
+    };
+
     // Exit scripts are part of the source module's last observable state. The
     // resulting working state remains a candidate until the resource/runtime
     // commit below; a capture failure leaves the source graph authoritative.
+    // Leaving a module brings the loading screen up itself; any other load
+    // brings it up as the load starts.
+    const bool loadingScreenShown = static_cast<bool>(_module);
     if (_module) {
+        // The loading screen comes up before the leaving work, which would
+        // otherwise hold the last frame of the module being left.
+        try {
+            showLoadingScreen(name);
+        } catch (const LoadAbandonedException &) {
+            info(LogChannel::Loading, "Module '%s' was given up before it started: the application is quitting", name);
+            leaveLoadingScreen();
+            return false;
+        } catch (const std::exception &e) {
+            error("Failed showing the loading screen for module '" + name + "': " + e.what());
+            leaveLoadingScreen();
+            return false;
+        }
         // In TSL leaving a module counts no confusion as still at work, so
         // each confusion power is offered again.
         if (isTSL()) {
@@ -2422,11 +2447,13 @@ bool Game::loadPreparedModule(
             _module->area()->runOnExitScript();
         } catch (const std::exception &e) {
             error("Source module exit script failed: " + std::string(e.what()));
+            leaveLoadingScreen();
             return false;
         }
         clearDepartingActions();
         sourceWorkingState = prepareCurrentModuleWorkingState(name);
         if (!sourceWorkingState) {
+            leaveLoadingScreen();
             return false;
         }
 
@@ -2437,6 +2464,7 @@ bool Game::loadPreparedModule(
             error(
                 "Unable to snapshot Party transition state: " +
                 std::string(e.what()));
+            leaveLoadingScreen();
             return false;
         }
 
@@ -2469,6 +2497,7 @@ bool Game::loadPreparedModule(
             } catch (const std::exception &e) {
                 error("Failed preparing snapshotted module '" + name +
                       "': " + e.what());
+                leaveLoadingScreen();
                 return false;
             }
         }
@@ -2488,7 +2517,6 @@ bool Game::loadPreparedModule(
     // a new game.
     const bool partyCarriedOver = _module && !initialSaveRestore;
 
-    const auto sourceScreen = _screen;
     // A restored save has committed before it gets here: resetGame ended the
     // session it came from, so there is no world to go back to.
     bool commitStarted = resourcesCommitted;
@@ -2687,14 +2715,15 @@ bool Game::loadPreparedModule(
                 // retire the partial destination and land somewhere deliberate.
                 retireToMainMenu();
             }
-        });
+        },
+                          loadingScreenShown);
     } catch (const LoadAbandonedException &) {
         // Only the loading screen's first frame comes before the block. A
         // module load has committed nothing yet and stays where it was; a
         // restored save is retired as after a failed load.
         info(LogChannel::Loading, "Module '%s' was given up before it started: the application is quitting", name);
         if (!commitStarted) {
-            _screen = sourceScreen;
+            leaveLoadingScreen();
         } else {
             retireToMainMenu();
         }
@@ -2706,7 +2735,7 @@ bool Game::loadPreparedModule(
             // Loading-screen preparation precedes runtime/resource commit. Its
             // presentation work is reversible without a parallel scene: the
             // authoritative source world remains the current session.
-            _screen = sourceScreen;
+            leaveLoadingScreen();
         } else {
             // A terminal-path dependency failed while retiring the published
             // destination. Do not expose a blank or resurrected old world.
@@ -7050,7 +7079,7 @@ glm::ivec2 Game::movePointerForOpening(glm::ivec2 position) {
     return back;
 }
 
-void Game::withLoadingScreen(const std::string &moduleName, const std::function<void()> &block) {
+void Game::showLoadingScreen(const std::string &moduleName) {
     if (!_loadScreen) {
         _loadScreen = tryLoadGUI<LoadingScreen>();
     }
@@ -7062,8 +7091,14 @@ void Game::withLoadingScreen(const std::string &moduleName, const std::function<
     applySoundMode();
     render();
     startLoadMusic();
-    // The screen is up before the work starts.
     presentLoadFrame();
+}
+
+void Game::withLoadingScreen(const std::string &moduleName, const std::function<void()> &block, bool shown) {
+    // The screen is up before the work starts.
+    if (!shown) {
+        showLoadingScreen(moduleName);
+    }
     block();
     // KotOR's loading screen takes its music with it; TSL's plays on until
     // the area's sounds start. The transition list is cleared at the load's
