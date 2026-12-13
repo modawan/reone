@@ -36,6 +36,7 @@
 #include "reone/system/stringbuilder.h"
 
 #include "../../fixtures/archive.h"
+#include "../../fixtures/system.h"
 
 using namespace reone;
 using namespace reone::resource;
@@ -323,4 +324,53 @@ TEST(AudioClips, falls_back_for_a_requested_clip_in_the_sources_it_was_asked_of)
     ASSERT_TRUE(static_cast<bool>(clip));
     EXPECT_EQ(kStreamRate, clip->getFrame(0).format.sampleRate);
     EXPECT_EQ(kOrdinaryRate, clips.get("mus")->getFrame(0).format.sampleRate);
+}
+
+TEST(AudioClips, hands_a_requested_clip_over_again_until_the_workers_have_room_for_it) {
+    auto options = oneWorker();
+    options.maxPending = {1, 1, 1};
+    JobService jobs(options);
+    test::Gate started;
+    test::Gate release;
+    auto held = submitJob(jobs, {}, [&](const JobContext &) {
+        started.open();
+        release.wait();
+    });
+    started.wait();
+    // The clip's own priority has room for one job, and this one takes it.
+    JobRequest demand;
+    demand.priority = JobPriority::Demand;
+    auto queued = submitJob(jobs, demand, [](const JobContext &) {});
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams);
+
+    auto pending = clips.request("mus", jobs);
+    EXPECT_FALSE(pending->poll().has_value());
+    EXPECT_FALSE(pending->poll().has_value());
+    EXPECT_EQ(3u, jobs.stats().refused);
+    release.open();
+    auto clip = pollUntilEnded(*pending);
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate);
+}
+
+TEST(AudioClips, gives_up_a_requested_clip_at_once_when_the_workers_have_shut_down_and_does_not_keep_that) {
+    JobService jobs(oneWorker());
+    jobs.shutdown();
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams);
+
+    auto pending = clips.request("mus", jobs);
+    auto clip = pending->poll();
+
+    ASSERT_TRUE(clip.has_value());
+    EXPECT_FALSE(static_cast<bool>(*clip));
+    EXPECT_EQ(1u, jobs.stats().refused);
+    // Whoever asks without workers still gets it.
+    EXPECT_TRUE(static_cast<bool>(clips.get("mus")));
 }

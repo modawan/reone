@@ -224,6 +224,7 @@ JobServiceStats JobService::stats() const {
     std::lock_guard<std::mutex> lock(_mutex);
     auto stats = _stats;
     stats.running = static_cast<int>(_running.size());
+    stats.accepting = _accepting;
     return stats;
 }
 

@@ -179,6 +179,8 @@ struct JobServiceStats {
     std::uint64_t failed {0};
     std::uint64_t cancelled {0};
     std::uint64_t refused {0};
+    /** Jobs are still taken: one refused now may find room later. False once the service is shut down. */
+    bool accepting {true};
 };
 
 /**

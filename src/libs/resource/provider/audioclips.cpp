@@ -219,13 +219,25 @@ public:
                 error("Audio clip " + _key + " not decoded: " + job->failureMessage(), LogChannel::Audio);
                 _lookup.decoded(nullptr);
                 break;
+            case JobState::Refused:
+                // The workers had no room for it. The clip is still wanted
+                // while it is polled, so it is handed over again, once a
+                // poll, until there is room or it has been tried long enough.
+                // Workers that have shut down will never have room.
+                if (++_refusals < kMostRefusals && _jobs.stats().accepting) {
+                    submit();
+                    return std::nullopt;
+                }
+                [[fallthrough]];
             default:
                 // No worker took it, so the clip is not known to be missing:
                 // there is nothing to play, and nothing is kept.
                 warn("Audio clip " + _key + " not decoded: no worker took it", LogChannel::Audio);
                 _ended = true;
+                _bytes.reset();
                 return std::shared_ptr<AudioClip>();
             }
+            _bytes.reset();
         }
         if (auto bytes = _lookup.next(_lookups)) {
             decode(std::move(*bytes));
@@ -252,16 +264,29 @@ private:
     /** The lookups made in the sources as they stood, which go no further. */
     ResourceReads _lookups;
     std::shared_ptr<JobOf<std::shared_ptr<AudioClip>>> _job;
+    /** The bytes the job decodes, kept while it may have to be handed over again. */
+    std::shared_ptr<ClipBytes> _bytes;
+    int _refusals {0};
     bool _ended {false};
+
+    // Polled once a frame, this is some seconds of workers with no room:
+    // longer than that and the music would start too late to be wanted.
+    static constexpr int kMostRefusals = 300;
 
     // Music is asked for as it is to be heard, so the game is waiting for it.
     void decode(ClipBytes bytes) {
+        _bytes = std::make_shared<ClipBytes>(std::move(bytes));
+        _refusals = 0;
+        submit();
+    }
+
+    void submit() {
         JobRequest request;
         request.name = "Decode audio clip " + _key;
         request.priority = JobPriority::Demand;
-        _job = submitJob(_jobs, std::move(request), [bytes = std::move(bytes)](const JobContext &context) mutable {
+        _job = submitJob(_jobs, std::move(request), [bytes = _bytes](const JobContext &context) {
             // A source stopped while its music decodes gives the worker back.
-            return decodeClip(std::move(bytes), [&context]() { return context.cancelled(); });
+            return decodeClip(std::move(*bytes), [&context]() { return context.cancelled(); });
         });
     }
 };
