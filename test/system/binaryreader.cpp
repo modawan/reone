@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include "reone/system/binaryreader.h"
+#include "reone/system/exception/endofstream.h"
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/stringbuilder.h"
 
@@ -149,4 +150,25 @@ TEST(BinaryReader, should_read_from_big_endian_stream) {
     EXPECT_EQ(expectedInt64, actualInt64);
     EXPECT_EQ(expectedFloat, actualFloat);
     EXPECT_EQ(expectedDouble, actualDouble);
+}
+
+TEST(BinaryReader, should_read_no_bytes_without_moving_and_fail_on_a_short_read) {
+    // given
+    auto input = ByteBuffer {'a', 'b', 'c'};
+    auto stream = MemoryInputStream(input);
+    auto reader = BinaryReader(stream, boost::endian::order::little);
+
+    // when
+    reader.seek(1);
+    auto none = reader.readBytes(0);
+    auto posAfterNone = reader.position();
+    reader.seek(3);
+    auto noneAtEnd = reader.readBytes(0);
+    reader.seek(1);
+
+    // then
+    EXPECT_TRUE(none.empty());
+    EXPECT_EQ(1u, posAfterNone);
+    EXPECT_TRUE(noneAtEnd.empty());
+    EXPECT_THROW(reader.readBytes(3), EndOfStreamException);
 }

@@ -135,6 +135,9 @@ std::string BinaryReader::readCString(int maxlen) {
 
 ByteBuffer BinaryReader::readBytes(int count) {
     ByteBuffer buf;
+    if (count == 0) {
+        return buf;
+    }
     buf.resize(count);
     if (_stream.read(reinterpret_cast<char *>(&buf[0]), count) != count) {
         throw EndOfStreamException();
