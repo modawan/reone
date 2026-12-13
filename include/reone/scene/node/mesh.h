@@ -80,6 +80,8 @@ public:
 
     void setMainTexture(std::shared_ptr<graphics::Texture> texture) override;
     void setEnvironmentMap(std::shared_ptr<graphics::Texture> texture) override;
+    float alpha() const { return _alpha; }
+    const glm::vec3 &selfIllumColor() const { return _selfIllumColor; }
     void setAlpha(float alpha) { _alpha = alpha; }
     void setSelfIllumColor(glm::vec3 color) { _selfIllumColor = std::move(color); }
     /**
