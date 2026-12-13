@@ -3574,9 +3574,11 @@ void Creature::playTopFireForgetAnimation() {
         properties.flags = AnimationFlags::overlay | AnimationFlags::layer | AnimationFlags::fireForget |
                            AnimationFlags::propagate;
     } else {
-        // A one-shot of the body takes the talk or listen loop away.
+        // A one-shot of the body takes the talk or listen loop away. A
+        // world-space cut clip moves the creature to the world origin, and
+        // starts there at full weight.
         stopOverlayLoop();
-        properties.flags = AnimationFlags::blend | AnimationFlags::propagate;
+        properties.flags = (isWorldSpaceCutClip(entry.source.id) ? 0 : AnimationFlags::blend) | AnimationFlags::propagate;
         properties.speed = static_cast<float>(entry.lengthMilliseconds) * entry.rate / static_cast<float>(length);
         if (properties.speed == 0.0f) {
             properties.speed = 1.0f;
