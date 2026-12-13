@@ -3574,9 +3574,10 @@ void Creature::playTopFireForgetAnimation() {
         properties.flags = AnimationFlags::overlay | AnimationFlags::layer | AnimationFlags::fireForget |
                            AnimationFlags::propagate;
     } else {
-        // A one-shot of the body takes the talk or listen loop away.
+        // A one-shot of the body takes the talk or listen loop away, and holds
+        // its last pose until the creature's time for it runs out.
         stopOverlayLoop();
-        properties.flags = AnimationFlags::blend | AnimationFlags::propagate;
+        properties.flags = AnimationFlags::blend | AnimationFlags::hold | AnimationFlags::propagate;
         properties.speed = static_cast<float>(entry.lengthMilliseconds) * entry.rate / static_cast<float>(length);
         if (properties.speed == 0.0f) {
             properties.speed = 1.0f;
@@ -3608,7 +3609,12 @@ void Creature::returnToStoredLoop() {
         showWaitingOverlayLoop();
         return;
     }
-    const bool current = _storedLoop && boost::iequals(getActiveAnimationName(), _storedLoop->clip);
+    auto model = std::dynamic_pointer_cast<ModelSceneNode>(_sceneNode);
+    // A one-shot holds its last pose, and is not the loop even when it shows
+    // the loop's clip.
+    const auto base = model ? model->baseAnimationChannel() : std::nullopt;
+    const bool current = _storedLoop && base && !(base->get().properties.flags & AnimationFlags::hold) &&
+                         boost::iequals(base->get().anim->name(), _storedLoop->clip);
     if (_storedLoop) {
         setAnimationSource(_storedLoop->source);
     }
@@ -3618,7 +3624,6 @@ void Creature::returnToStoredLoop() {
         return;
     }
     if (!current) {
-        auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
         if (_storedLoop->external) {
             model->playAnimation(*_storedLoop->external, nullptr, _storedLoop->properties);
         } else {
