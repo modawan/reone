@@ -19,6 +19,8 @@
 
 #include <wx/stopwatch.h>
 
+#include "reone/audio/format/opener.h"
+#include "reone/audio/format/wavwriter.h"
 #include "reone/graphics/format/lipreader.h"
 #include "reone/graphics/format/lipwriter.h"
 #include "reone/graphics/format/mdlmdxreader.h"
@@ -34,7 +36,10 @@
 #include "reone/resource/format/tlkwriter.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/talktable.h"
+#include "reone/resource/typeutil.h"
 #include "reone/script/format/ncswriter.h"
+#include "reone/system/binaryreader.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/fileutil.h"
 #include "reone/system/stream/fileinput.h"
 #include "reone/system/stream/fileoutput.h"
@@ -306,7 +311,7 @@ void ResourceExplorerViewModel::openResource(const ResourceId &id, IInputStream 
         _modelResViewModel->openModel(id, data);
         _renderEnabled = true;
 
-    } else if (id.type == ResType::Wav) {
+    } else if (isAudioResType(id.type)) {
         _pages.removeIf([](auto &page) { return page->type == PageType::Audio; });
         auto page = std::make_shared<Page>(PageType::Audio, id.string(), id);
         _pages.add(std::move(page));
@@ -342,6 +347,9 @@ PageType ResourceExplorerViewModel::getPageType(ResType type) const {
     case ResType::Mdl:
         return PageType::Model;
     case ResType::Wav:
+    case ResType::Mp3:
+    case ResType::Ogg:
+    case ResType::Flac:
         return PageType::Audio;
     default:
         throw std::invalid_argument("Invalid resource type: " + std::to_string(static_cast<int>(type)));
@@ -688,6 +696,36 @@ void ResourceExplorerViewModel::exportWavMp3(ResourcesItemId itemId, const std::
     });
 }
 
+void ResourceExplorerViewModel::exportPcmWav(ResourcesItemId itemId, const std::filesystem::path &destPath) {
+    auto &item = *_idToResItem.at(itemId);
+    withResourceStream(item, [&destPath, &item](auto &res) {
+        try {
+            auto reader = BinaryReader(res);
+            auto data = reader.readBytes(static_cast<int>(reader.length()));
+            auto assumed = audio::audioContainerForExtension(getExtByResType(item.id.resId->type));
+            auto decoder = audio::openAudio(std::move(data), assumed);
+            if (!decoder) {
+                throw ValidationException("no samples");
+            }
+            auto clip = audio::AudioClip::decodeWhole(*decoder);
+            ByteBuffer wav;
+            MemoryOutputStream wavMemory {wav};
+            audio::writePcmWav(*clip, wavMemory);
+            auto wavPath = destPath;
+            wavPath /= item.id.resId->string();
+            wavPath.replace_extension(".wav");
+            std::error_code ec;
+            if (!item.archived && std::filesystem::equivalent(wavPath, item.id.path, ec)) {
+                throw ValidationException("the export would replace the file it is read from");
+            }
+            FileOutputStream out {wavPath};
+            out.write(&wav[0], static_cast<int>(wav.size()));
+        } catch (const std::exception &e) {
+            error(str(boost::format("Error exporting '%s' as PCM WAV: %s") % item.id.resId->string() % std::string(e.what())));
+        }
+    });
+}
+
 void ResourceExplorerViewModel::createRim(ResourcesItemId itemId, const std::filesystem::path &destPath) {
     RimTool().invoke(Operation::ToRIM, itemId.path, destPath, _resourcesPath);
 }
@@ -802,7 +840,7 @@ void ResourceExplorerViewModel::onNotebookPageClose(int page) {
     if (resId.type == ResType::Mdl) {
         _renderEnabled = false;
     }
-    if (resId.type == ResType::Wav) {
+    if (isAudioResType(resId.type)) {
         _audioResViewModel->audioStream() = nullptr;
     }
 }

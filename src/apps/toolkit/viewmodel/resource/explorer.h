@@ -189,6 +189,8 @@ public:
     void exportResource(ResourcesItemId itemId, const std::filesystem::path &destPath);
     void exportTgaTxi(ResourcesItemId itemId, const std::filesystem::path &destPath);
     void exportWavMp3(ResourcesItemId itemId, const std::filesystem::path &destPath);
+    /** Decodes a sound of any format and writes it as a plain PCM WAV. */
+    void exportPcmWav(ResourcesItemId itemId, const std::filesystem::path &destPath);
 
     void createRim(ResourcesItemId itemId, const std::filesystem::path &destPath);
     void createErf(ResourcesItemId itemId, const std::filesystem::path &destPath);

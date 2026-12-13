@@ -19,8 +19,7 @@
 
 #include <wx/dcbuffer.h>
 
-#include "reone/audio/format/mp3decoder.h"
-#include "reone/audio/format/wavreader.h"
+#include "reone/audio/format/opener.h"
 #include "reone/graphics/format/lipwriter.h"
 #include "reone/graphics/lipanimation.h"
 #include "reone/system/binaryreader.h"
@@ -229,27 +228,26 @@ void ComposeLipDialog::OnSoundLoadCommand(wxCommandEvent &evt) {
         "Choose audio file",
         wxEmptyString,
         wxEmptyString,
-        "*.wav;*.mp3",
+        "*.wav;*.mp3;*.ogg;*.flac",
         wxFD_OPEN | wxFD_FILE_MUST_EXIST);
     if (dialog.ShowModal() != wxID_OK) {
         return;
     }
     auto path = std::filesystem::path(dialog.GetPath().ToStdString());
 
-    auto lowerExt = boost::to_lower_copy(path.extension().string());
-    if (lowerExt == ".wav") {
-        auto wav = FileInputStream(path);
-        auto mp3DecoderFactory = Mp3DecoderFactory();
-        auto reader = WavReader(wav, mp3DecoderFactory);
-        auto decoder = reader.load();
-        m_sound = decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
-    } else if (lowerExt == ".mp3") {
-        auto mp3 = FileInputStream(path);
-        auto reader = BinaryReader(mp3);
-        auto decoder = Mp3Decoder(reader.readBytes(static_cast<int>(reader.length())));
-        m_sound = AudioClip::decodeWhole(decoder);
-    } else {
-        m_sound.reset();
+    auto assumed = audioContainerForExtension(path.extension().string());
+    m_sound.reset();
+    if (assumed != AudioContainer::Unknown) {
+        // An Opus .ogg, or a file no decoder takes, throws; it is reported
+        // and the dialog goes back to having no sound.
+        try {
+            auto file = FileInputStream(path);
+            auto reader = BinaryReader(file);
+            auto decoder = openAudio(reader.readBytes(static_cast<int>(reader.length())), assumed);
+            m_sound = decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
+        } catch (const std::exception &e) {
+            wxMessageBox(str(boost::format("Cannot load '%s': %s") % path.filename().string() % e.what()), "Error", wxICON_ERROR);
+        }
     }
     // A WAV with no data chunk gives no sound. The dialog goes back to having
     // none rather than keeping the last sound's waveform.

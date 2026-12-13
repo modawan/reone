@@ -17,8 +17,9 @@
 
 #include "audio.h"
 
-#include "reone/audio/format/mp3decoder.h"
-#include "reone/audio/format/wavreader.h"
+#include "reone/audio/format/opener.h"
+#include "reone/resource/typeutil.h"
+#include "reone/system/binaryreader.h"
 
 using namespace reone::audio;
 using namespace reone::resource;
@@ -26,9 +27,12 @@ using namespace reone::resource;
 namespace reone {
 
 void AudioResourceViewModel::openAudio(const ResourceId &id, IInputStream &audio) {
-    auto mp3DecoderFactory = Mp3DecoderFactory();
-    auto reader = WavReader(audio, mp3DecoderFactory);
-    auto decoder = reader.load();
+    // The page already names the new resource: one that fails to decode
+    // must not leave the last one playing under that name.
+    _audioStream = nullptr;
+    auto reader = BinaryReader(audio);
+    auto data = reader.readBytes(static_cast<int>(reader.length()));
+    auto decoder = audio::openAudio(std::move(data), audioContainerForExtension(getExtByResType(id.type)));
     _audioStream = decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
 }
 

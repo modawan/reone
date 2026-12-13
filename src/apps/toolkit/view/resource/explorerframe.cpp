@@ -78,6 +78,7 @@ struct CommandID {
     static constexpr int createErf = 7;
     static constexpr int createRim = 8;
     static constexpr int createMod = 9;
+    static constexpr int exportPcmWav = 10;
 };
 
 struct TimerID {
@@ -432,6 +433,9 @@ void ResourceExplorerFrame::OnResourcesListBoxContextMenu(wxContextMenuEvent &ev
     auto menu = wxMenu();
     if (resItem.id.resId) {
         menu.Append(CommandID::exportRes, "Export...");
+        if (isAudioResType(resItem.id.resId->type)) {
+            menu.Append(CommandID::exportPcmWav, "Export as PCM WAV...");
+        }
         if (resItem.id.resId->type == ResType::Tpc) {
             menu.Append(CommandID::exportTgaTxi, "Export as TGA/TXI...");
         } else if (resItem.id.resId->type == ResType::Wav) {
@@ -500,7 +504,8 @@ void ResourceExplorerFrame::OnPopupCommandSelected(wxCommandEvent &event) {
 
     } else if (event.GetId() == CommandID::exportRes ||
                event.GetId() == CommandID::exportTgaTxi ||
-               event.GetId() == CommandID::exportWavMp3) {
+               event.GetId() == CommandID::exportWavMp3 ||
+               event.GetId() == CommandID::exportPcmWav) {
         auto &resItemId = static_cast<ResourcesItemClientData *>(menu->GetClientData())->id();
         auto dialog = new wxDirDialog(nullptr, "Choose destination directory", "", wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
         if (dialog->ShowModal() != wxID_OK) {
@@ -511,6 +516,8 @@ void ResourceExplorerFrame::OnPopupCommandSelected(wxCommandEvent &event) {
             m_viewModel.exportTgaTxi(resItemId, destPath);
         } else if (event.GetId() == CommandID::exportWavMp3) {
             m_viewModel.exportWavMp3(resItemId, destPath);
+        } else if (event.GetId() == CommandID::exportPcmWav) {
+            m_viewModel.exportPcmWav(resItemId, destPath);
         } else {
             m_viewModel.exportResource(resItemId, destPath);
         }
