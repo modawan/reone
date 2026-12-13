@@ -1715,6 +1715,8 @@ public:
     bool isVideoEffectHeldByScript() const { return _scriptVideoEffectHeld; }
     /** A swoop race or turret session is running. */
     bool isMiniGameActive() const;
+    /** Where the bike or the turret of the minigame that runs is; none without one. */
+    std::optional<glm::vec3> miniGamePlayerPosition() const;
     /**
      * Destroy the target after the delay, through a destroy event whose
      * caller is \p callerId, kept whether or not that object still exists. A
@@ -3322,8 +3324,7 @@ private:
      * Hands the sound to the area on arrival: the area's music and ambient
      * loop play as the player last had them, and the loading-screen music
      * ends, unless TSL's background music carries it on.
-     * A swoop race with music of its own keeps it, and the area's sounds
-     * stay off.
+     * A swoop race with music of its own plays it over the area's.
      */
     void handAudioToArea();
     void updateMusic(float frameTime);

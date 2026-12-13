@@ -3719,6 +3719,10 @@ std::optional<glm::vec3> Area::roomViewPosition() const {
             return glm::vec3(camera->sceneNode()->absoluteTransform()[3]);
         }
     }
+    // The leader waits where it was while a minigame runs.
+    if (auto player = _game.miniGamePlayerPosition()) {
+        return player;
+    }
     return leader->position();
 }
 

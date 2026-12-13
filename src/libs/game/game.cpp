@@ -4326,8 +4326,8 @@ void Game::playEndingMusic() {
 
 // The area's music starts, in TSL perhaps taking over the loading-screen
 // music, and any loading-screen music left ends. The loading screen has
-// already ended the menu music. A swoop race with music of its own keeps it,
-// and the area's sounds stay off; one without has the area's music.
+// already ended the menu music. A swoop race with music of its own plays it
+// over the area's.
 void Game::handAudioToArea() {
     if (_musicResRef.empty()) {
         _areaMusic.setNight(isNightTime());
@@ -5808,6 +5808,13 @@ static constexpr float kMotionBlurRatio = 0.75f;
 // While a minigame runs, its script owns the speed blur.
 bool Game::isMiniGameActive() const {
     return _swoopRace.isActive() || _turret.isActive();
+}
+
+std::optional<glm::vec3> Game::miniGamePlayerPosition() const {
+    if (_minigameSession) {
+        return _minigameSession->player()->position;
+    }
+    return _turret.isActive() ? std::make_optional(_turret.position()) : std::nullopt;
 }
 
 void Game::addMotionBlurProgram(bool onPlayer) {
@@ -9433,12 +9440,8 @@ public:
         _view.playMinigameSound(actor, resRef, gain);
     }
 
-    void onMinigameActorDied(const MinigameActor &actor) override {
-        _view.onMinigameActorDied(actor);
-    }
-
-    void onMinigameGunFired(const MinigameActor &actor, size_t bankIndex) override {
-        _view.onMinigameGunFired(actor, bankIndex);
+    float onMinigameActorDied(const MinigameActor &actor) override {
+        return _view.onMinigameActorDied(actor);
     }
 
     void setMinigameCameraClip(float nearClip, float farClip) override {
@@ -9450,27 +9453,24 @@ private:
     IMinigameView &_view;
 };
 
-// World-space box of an obstacle model's "hitbump" node placed at \p position.
-bool obstacleHitbump(const graphics::Model &model, const glm::vec3 &position, glm::vec3 &outMin, glm::vec3 &outMax) {
-    auto node = model.getNodeByNameRecursive("hitbump");
-    if (!node || !node->mesh() || !node->mesh()->mesh) {
-        return false;
+// Adds the faces of the mesh at a model's node and of those under it, with the
+// model placed at \p position.
+void addMinigameFaces(const graphics::ModelNode &node, const glm::vec3 &position, std::vector<MinigameFace> &faces) {
+    auto mesh = node.mesh();
+    if (mesh && mesh->mesh && !mesh->skin && !mesh->saber) {
+        const glm::mat4 transform = glm::translate(position) * node.absoluteTransform();
+        const auto &vertices = mesh->mesh->vertices();
+        for (const auto &face : mesh->mesh->faces()) {
+            MinigameFace corners;
+            std::transform(face.vertices.begin(), face.vertices.end(), corners.begin(), [&](uint16_t vertex) {
+                return glm::vec3(transform * glm::vec4(vertices[vertex].position, 1.0f));
+            });
+            faces.push_back(corners);
+        }
     }
-    const auto &aabb = node->mesh()->mesh->aabb();
-    glm::vec3 lo(std::numeric_limits<float>::max());
-    glm::vec3 hi(-std::numeric_limits<float>::max());
-    glm::mat4 transform = glm::translate(position) * node->absoluteTransform();
-    for (int corner = 0; corner < 8; ++corner) {
-        glm::vec3 local((corner & 1) ? aabb.max().x : aabb.min().x,
-                        (corner & 2) ? aabb.max().y : aabb.min().y,
-                        (corner & 4) ? aabb.max().z : aabb.min().z);
-        glm::vec3 world(transform * glm::vec4(local, 1.0f));
-        lo = glm::min(lo, world);
-        hi = glm::max(hi, world);
+    for (const auto &child : node.children()) {
+        addMinigameFaces(*child, position, faces);
     }
-    outMin = lo;
-    outMax = hi;
-    return true;
 }
 
 } // namespace
@@ -9511,20 +9511,21 @@ bool Game::startSwoopRace() {
         enemyTracks.push_back(trackFor(enemy.trackResRef));
     }
     std::vector<MinigameSession::ObstaclePlacement> obstacles;
-    std::vector<glm::vec3> obstaclePositions;
-    for (const auto &obstacleSpec : spec.obstacles) {
-        MinigameSession::ObstaclePlacement placement;
-        placement.name = obstacleSpec.name;
-        if (layout) {
-            if (auto obstacle = layout->findObstacleByName(obstacleSpec.name)) {
-                placement.position = obstacle->get().position;
+    if (layout) {
+        for (const auto &obstacle : layout->obstacles) {
+            auto model = _services.resource.models.get(obstacle.name);
+            if (!model) {
+                continue;
             }
+            MinigameSession::ObstaclePlacement placement;
+            placement.name = model->name();
+            placement.modelResRef = obstacle.name;
+            placement.position = obstacle.position;
+            if (auto hitbump = model->getNodeByNameRecursive("hitbump")) {
+                addMinigameFaces(*hitbump, placement.position, placement.hitbump);
+            }
+            obstacles.push_back(std::move(placement));
         }
-        if (auto model = _services.resource.models.get(obstacleSpec.name)) {
-            placement.hasHitbump = obstacleHitbump(*model, placement.position, placement.hitbumpMin, placement.hitbumpMax);
-        }
-        obstaclePositions.push_back(placement.position);
-        obstacles.push_back(std::move(placement));
     }
     session->load(spec, std::move(playerTrack), std::move(enemyTracks), std::move(obstacles));
 
@@ -9543,7 +9544,7 @@ bool Game::startSwoopRace() {
         camera->stopMovement();
     }
     _minigameInput = MinigameInput();
-    if (!_swoopRace.start(*session, spec, obstaclePositions, camera)) {
+    if (!_swoopRace.start(*session, spec, camera)) {
         for (auto &object : objects) {
             unregisterRuntimeObject(object);
         }
@@ -9569,9 +9570,6 @@ bool Game::startSwoopRace() {
         }
     }
     setPartyVisible(false);
-    if (!spec.music.empty()) {
-        playMusic(spec.music);
-    }
 
     debug(LogChannel::Game, "swoop: started module=%s actors=%zu enemies=%d obstacles=%d models=%zu",
           _module->name(), _minigameSession->actors().size(),

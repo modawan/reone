@@ -61,14 +61,7 @@ public:
         _services(services) {
     }
 
-    /**
-     * @param obstaclePositions world placement of each session obstacle, in
-     *        session obstacle order
-     */
-    bool start(MinigameSession &session,
-               const MinigameSpec &spec,
-               const std::vector<glm::vec3> &obstaclePositions,
-               FirstPersonCamera *camera);
+    bool start(MinigameSession &session, const MinigameSpec &spec, FirstPersonCamera *camera);
     void stop();
 
     /** Before each session step: the steering the keys and, in TSL, the mouse ask for. */
@@ -90,7 +83,7 @@ public:
                                bool overlay) override;
     void removeMinigameAnimation(const MinigameActor &actor, const std::string &name) override;
     void playMinigameSound(const MinigameActor &actor, const std::string &resRef, float gain) override;
-    void onMinigameActorDied(const MinigameActor &actor) override;
+    float onMinigameActorDied(const MinigameActor &actor) override;
     void setMinigameCameraClip(float nearClip, float farClip) override;
 
     // END IMinigameView
@@ -111,7 +104,6 @@ private:
         scene::ModelSceneNode *trackRoot {nullptr};
         std::vector<std::unique_ptr<MinigameModelEvents>> events;
         std::shared_ptr<audio::AudioSource> engine; // its engine loop (Sounds.Engine)
-        float removeAfter {-1.0f}; // seconds until a dying actor leaves the scene
         bool removed {false};
     };
 
@@ -124,6 +116,7 @@ private:
     float _cameraViewAngle {0.0f}; // degrees
     std::vector<ActorModels> _actors;
     scene::SceneNode *_cameraHook {nullptr};
+    std::shared_ptr<audio::AudioSource> _music;
     MinigameAnimator _animator;
     std::string _bankAnimation; // the lean frame playing on the player's models, "" when level
 

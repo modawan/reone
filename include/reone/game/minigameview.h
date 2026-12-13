@@ -65,13 +65,11 @@ constexpr int kMinigameBankFrames = 10;
 constexpr const char *kMinigameLevelAnimation = "Ready_01";
 
 /**
- * The bike's animation for \p lean (-1 = full left .. 1 = full right): the clip
- * whose roll is nearest to the lean, BankL_01..10 or BankR_01..10, or
- * "Ready_01" when the bike is nearer to level than to the first clip. A lean of
- * 1 is the roll of clip 10. The clips' rolls are not evenly spaced, and differ
- * a little between the KotOR and TSL bikes: \p tsl picks the bike.
+ * The bike's animation for \p lean (-1 = full left .. 1 = full right): the last
+ * clip the lean has reached, BankL_01..10 or BankR_01..10, or "Ready_01" before
+ * the first. Only a full lean reaches clip 10.
  */
-std::string minigameBankAnimation(float lean, bool tsl);
+std::string minigameBankAnimation(float lean);
 
 /**
  * Plays the animations minigame scripts ask for (SWMG_PlayAnimation) on the

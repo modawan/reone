@@ -62,6 +62,9 @@ constexpr float kMouseFullSteering = 6.0f;
 // jumps, and a shorter frame has a whole one or none.
 constexpr float kMouseSampleTime = 0.01f;
 
+// The global that tells a TSL race's scripts that the player gives up.
+constexpr char kForfeitGlobal[] = "GBL_QUIT_SWOOP";
+
 } // namespace
 
 std::shared_ptr<ModelSceneNode> SwoopRace::loadModel(const std::string &resRef) {
@@ -81,10 +84,7 @@ std::shared_ptr<ModelSceneNode> SwoopRace::loadModel(const std::string &resRef) 
     return node;
 }
 
-bool SwoopRace::start(MinigameSession &session,
-                      const MinigameSpec &spec,
-                      const std::vector<glm::vec3> &obstaclePositions,
-                      FirstPersonCamera *camera) {
+bool SwoopRace::start(MinigameSession &session, const MinigameSpec &spec, FirstPersonCamera *camera) {
     stop();
     _session = &session;
     _camera = camera;
@@ -92,15 +92,10 @@ bool SwoopRace::start(MinigameSession &session,
     _actors.resize(session.actors().size());
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
 
-    size_t obstacleIndex = 0;
     for (size_t i = 0; i < session.actors().size(); ++i) {
         const auto &actor = session.actors()[i];
         auto &slot = _actors[i];
-        std::vector<MinigameModelSpec> models(actor.models);
-        if (actor.kind == MinigameActorKind::Obstacle) {
-            models.push_back({actor.name});
-        }
-        for (const auto &model : models) {
+        for (const auto &model : actor.models) {
             auto node = loadModel(model.resRef);
             if (!node) {
                 continue;
@@ -131,18 +126,18 @@ bool SwoopRace::start(MinigameSession &session,
             slot.nodes.push_back(std::move(node));
         }
         if (actor.kind == MinigameActorKind::Obstacle && slot.root) {
-            glm::vec3 position = obstacleIndex < obstaclePositions.size() ? obstaclePositions[obstacleIndex] : actor.position;
-            slot.root->setLocalTransform(glm::translate(position));
+            slot.root->setLocalTransform(glm::translate(actor.position));
             slot.root->playAnimation("ready", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
-        }
-        if (actor.kind == MinigameActorKind::Obstacle) {
-            ++obstacleIndex;
         }
     }
 
     _keys.clear();
     _mouseMotion = _mouseTime = _mouseSteering = 0.0f;
     _active = true;
+    // The minigame's own music loops from the start, over the area's.
+    if (auto clip = spec.music.empty() ? nullptr : _services.resource.audioClips.get(spec.music)) {
+        _music = _services.audio.mixer.play(std::move(clip), AudioType::Music, kMusicSoundGroup, 1.0f, true);
+    }
     startEngines();
     _cameraViewAngle = spec.cameraViewAngle;
     setMinigameCameraClip(session.nearClip(), session.farClip());
@@ -183,6 +178,10 @@ void SwoopRace::stop() {
         if (actor.engine) {
             actor.engine->stop();
         }
+    }
+    if (_music) {
+        _music->stop();
+        _music.reset();
     }
     _actors.clear();
     _animator.clear();
@@ -229,19 +228,10 @@ void SwoopRace::update(float dt) {
     if (!_active || !_session) {
         return;
     }
-    for (auto &actor : _actors) {
-        if (actor.removed || actor.removeAfter < 0.0f) {
-            continue;
-        }
-        actor.removeAfter -= dt;
-        if (actor.removeAfter <= 0.0f) {
-            releaseActor(actor);
-        }
-    }
-    // An obstacle a script took out of play leaves the scene.
+    // What is out of play leaves the scene, once its death has played.
     const auto &actors = _session->actors();
     for (size_t i = 0; i < actors.size() && i < _actors.size(); ++i) {
-        if (actors[i].kind == MinigameActorKind::Obstacle && !actors[i].listed) {
+        if (!actors[i].listed && actors[i].deathTime <= 0.0f) {
             releaseActor(_actors[i]);
         }
     }
@@ -311,10 +301,10 @@ void SwoopRace::updateEngines() {
 // animation of the same nodes takes the pose off, and it goes back under it.
 void SwoopRace::updateBank() {
     // A wreck plays its death alone.
-    if (_actors.empty() || _actors.front().removed || _actors.front().removeAfter >= 0.0f) {
+    if (!_session->player()->listed) {
         return;
     }
-    std::string frame = minigameBankAnimation(_session->lean(), _game.isTSL());
+    std::string frame = minigameBankAnimation(_session->lean());
     for (auto &node : _actors.front().nodes) {
         if (frame != _bankAnimation || !node->isAnimationPlaying(frame)) {
             _animator.pose(*node, frame, _bankAnimation);
@@ -391,20 +381,18 @@ void SwoopRace::playMinigameSound(const MinigameActor &actor, const std::string 
     _services.audio.mixer.play(std::move(clip), AudioType::Sound, minigameSoundGroup(actor.kind == MinigameActorKind::Player), gain);
 }
 
-void SwoopRace::onMinigameActorDied(const MinigameActor &actor) {
+float SwoopRace::onMinigameActorDied(const MinigameActor &actor) {
     if (!_session) {
-        return;
+        return 0.0f;
     }
     size_t index = static_cast<size_t>(&actor - _session->actors().data());
     if (index >= _actors.size()) {
-        return;
+        return 0.0f;
     }
-    auto &slot = _actors[index];
-    // Each model plays its "die" in place of everything else, and the actor
-    // leaves the scene when the longest ends, or now if it has none. No
-    // animation still queued cuts in.
+    // Each model plays its "die" in place of everything else, and the death
+    // lasts as long as the longest. No animation still queued cuts in.
     float longest = 0.0f;
-    for (auto &node : slot.nodes) {
+    for (auto &node : _actors[index].nodes) {
         _animator.forget(*node);
         if (auto die = node->model().getAnimation("die")) {
             node->removeLayers();
@@ -412,10 +400,7 @@ void SwoopRace::onMinigameActorDied(const MinigameActor &actor) {
             longest = glm::max(longest, die->length());
         }
     }
-    slot.removeAfter = longest;
-    if (longest <= 0.0f) {
-        releaseActor(slot);
-    }
+    return longest;
 }
 
 void SwoopRace::setMinigameCameraClip(float nearClip, float farClip) {
@@ -455,6 +440,13 @@ bool SwoopRace::handle(const input::Event &event) {
             _keys.press(event.key.code);
         } else {
             _keys.release(event.key.code);
+        }
+        // The key that cancels combat gives up a paused TSL race.
+        if (down && !event.key.repeat && _game.isTSL() && _game.isPaused() &&
+            _game.options().game.activeKeybinds().cancelCombat.check(event.key.code)) {
+            _game.setGlobalBoolean(kForfeitGlobal, true);
+            _game.setPaused(false, PauseReason::Player);
+            return true;
         }
         switch (event.key.code) {
         case input::KeyCode::Left:

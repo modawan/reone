@@ -423,9 +423,11 @@ public:
     /** Presses the player's trigger once, as the fire button does. */
     void pullTrigger();
 
+    /** Where the turret is. */
+    glm::vec3 position() const { return _anchorPosition; }
+
     // Diagnostics
 
-    glm::vec3 position() const { return _anchorPosition; }
     float elapsed() const { return _elapsed; }
     size_t bulletCount() const { return _bullets.size(); }
     const std::string &trackResRef() const { return _trackResRef; }

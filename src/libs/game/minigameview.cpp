@@ -56,14 +56,9 @@ void collectAnimatedNodes(const ModelNode &node, std::set<std::string> &out) {
 
 namespace {
 
-// The roll of BankL_01..10 and BankR_01..10 on each game's bike, in degrees:
-// the angle of the bike's lean node (dummy04) from level, averaged over the
-// keys of the clip. Read from the clips of the retail bikes (K1 v_superbike,
-// TSL v_supertrike01); the left and right clips agree to 0.02 degrees, and so
-// the left ones are averaged with the right ones. The steps are 0.5 to 1.5
-// degrees and shrink toward the last clips.
-constexpr std::array<float, kMinigameBankFrames> kKotorBankRoll {0.50f, 1.52f, 2.76f, 4.28f, 5.81f, 7.34f, 8.68f, 9.83f, 10.85f, 11.68f};
-constexpr std::array<float, kMinigameBankFrames> kTslBankRoll {0.70f, 1.56f, 2.78f, 4.30f, 5.84f, 7.36f, 8.69f, 9.84f, 10.81f, 11.65f};
+// The part of a full lean from which on each of BankL_01..10 and BankR_01..10 is
+// shown.
+constexpr std::array<float, kMinigameBankFrames> kBankLean {0.084f, 0.168f, 0.284f, 0.4f, 0.54f, 0.68f, 0.8f, 0.92f, 0.96f, 1.0f};
 
 } // namespace
 
@@ -77,20 +72,8 @@ void stopMinigameAnimations(ModelSceneNode &model) {
     }
 }
 
-std::string minigameBankAnimation(float lean, bool tsl) {
-    const auto &rolls = tsl ? kTslBankRoll : kKotorBankRoll;
-    // A full lean is the roll of the last clip.
-    float roll = std::clamp(std::fabs(lean), 0.0f, 1.0f) * rolls.back();
-    // The nearest of level (roll 0) and the ten clips.
-    int frame = 0;
-    float previous = 0.0f;
-    for (int i = 0; i < kMinigameBankFrames; ++i) {
-        if (roll < (previous + rolls[i]) * 0.5f) {
-            break;
-        }
-        frame = i + 1;
-        previous = rolls[i];
-    }
+std::string minigameBankAnimation(float lean) {
+    const auto frame = std::upper_bound(kBankLean.begin(), kBankLean.end(), std::fabs(lean)) - kBankLean.begin();
     if (frame == 0) {
         return kMinigameLevelAnimation;
     }
