@@ -179,7 +179,7 @@ MinigameScripts minigameScripts(const MinigameObstacleScriptSpec &spec);
 /**
  * Player acceleration in speed units per second, from the authored speed
  * range and Accel_Secs (the seconds to go from minimum to maximum speed).
- * Accel_Secs 0 gives the whole range in one second; a negative value gives 1.
+ * Accel_Secs 0 gives the whole range in one second; a negative value gives -1.
  */
 float minigameAccelerationPerSecond(float minimumSpeed, float maximumSpeed, float accelSecs);
 
@@ -422,6 +422,107 @@ struct MinigameInput {
  */
 void setMinigameShiftKey(MinigameInput &input, bool held, bool tsl);
 
+/**
+ * How a minigame's player moves: its speed along its track, and its offset
+ * from the track, kept inside a tunnel. A swoop bike's offset is a position
+ * from the track's hook. A turret's is its aim in degrees: x the pitch, y the
+ * roll and z the yaw.
+ */
+class MinigamePlayerMotion {
+public:
+    MinigamePlayerMotion() = default;
+    /** Takes the area's values for the minigame as a whole; loadPlayer takes the player's. */
+    MinigamePlayerMotion(const MinigameSpec &spec, bool tsl);
+
+    /** Takes the player's speeds, origin and tunnel from the area. */
+    void loadPlayer(const MinigamePlayerSpec &player);
+
+    MinigameType type() const { return _type; }
+    bool isTSL() const { return _tsl; }
+    void setTSL(bool tsl) { _tsl = tsl; }
+
+    // Along the track
+
+    float speed() const { return _speed; }
+    float minSpeed() const { return _minSpeed; }
+    float maxSpeed() const { return _maxSpeed; }
+    /** How fast the speed moves toward the maximum, per second. */
+    float acceleration() const { return _acceleration; }
+    /** How fast the track plays: at 1 as authored, at a speed of 100. */
+    float trackRate() const { return _speed / kMinigameTrackRateDivisor; }
+    bool isTrackPlaying() const { return _trackPlaying; }
+
+    void setSpeed(float speed) { _speed = speed; }
+    /** KotOR ignores a minimum below 0. */
+    void setMinSpeed(float speed);
+    /** A maximum below 0 is ignored. */
+    void setMaxSpeed(float speed);
+    /** An acceleration below 0, which would move the speed away from the maximum, is ignored. */
+    void setAcceleration(float acceleration);
+    void setTrackPlaying(bool playing) { _trackPlaying = playing; }
+    /** The next accelerate leaves the speed as it is. */
+    void holdSpeed() { _speedHeld = true; }
+    /** Moves the speed toward the maximum, which it does not pass. */
+    void accelerate(float dt);
+
+    // END Along the track
+
+    // Off the track
+
+    const glm::vec3 &offset() const { return _offset; }
+    const glm::vec3 &origin() const { return _origin; }
+    const glm::vec3 &tunnelPositive() const { return _tunnelPositive; }
+    const glm::vec3 &tunnelNegative() const { return _tunnelNegative; }
+    const glm::vec3 &tunnelInfinite() const { return _tunnelInfinite; }
+    float lateralAcceleration() const { return _lateralAcceleration; }
+    /** The speed the offset's velocity settles at under full steering. */
+    float lateralTopSpeed() const { return _lateralTopSpeed; }
+    const glm::vec3 &lateralVelocity() const { return _lateralVelocity; }
+    float jumpSpeed() const { return _jumpSpeed; }
+
+    /** Sets the offset, kept in the tunnel. */
+    void setOffset(const glm::vec3 &offset) { _offset = keepInTunnel(offset); }
+    /** Moves the origin, and the offset to it while the track does not play. */
+    void setOrigin(const glm::vec3 &origin);
+    void setTunnelPositive(const glm::vec3 &limits) { _tunnelPositive = limits; }
+    void setTunnelNegative(const glm::vec3 &limits) { _tunnelNegative = limits; }
+    void setTunnelInfinite(const glm::vec3 &axes) { _tunnelInfinite = axes; }
+    /** A lateral acceleration below 0, which would steer the wrong way, is 0. */
+    void setLateralAcceleration(float acceleration) { _lateralAcceleration = glm::max(0.0f, acceleration); }
+    void setLateralVelocity(const glm::vec3 &velocity) { _lateralVelocity = velocity; }
+    /** A swoop bike's vertical speed: a jump (TSL), brought back by gravity. */
+    void setJumpSpeed(float speed) { _jumpSpeed = speed; }
+    /**
+     * Each axis of \p offset between the origin plus the tunnel's negative
+     * and positive limits. An infinite axis has no limits; on a turret it
+     * wraps into [0, 360).
+     */
+    glm::vec3 keepInTunnel(glm::vec3 offset) const;
+
+    // END Off the track
+
+private:
+    MinigameType _type {MinigameType::None};
+    bool _tsl {false};
+
+    float _speed {100.0f};
+    float _minSpeed {100.0f};
+    float _maxSpeed {100.0f};
+    float _acceleration {0.0f};
+    bool _speedHeld {false};
+    bool _trackPlaying {false};
+
+    glm::vec3 _offset {0.0f};
+    glm::vec3 _origin {0.0f};
+    glm::vec3 _tunnelPositive {0.0f};
+    glm::vec3 _tunnelNegative {0.0f};
+    glm::vec3 _tunnelInfinite {0.0f};
+    float _lateralAcceleration {0.0f};
+    float _lateralTopSpeed {0.0f};
+    glm::vec3 _lateralVelocity {0.0f};
+    float _jumpSpeed {0.0f};
+};
+
 enum class MinigameActorKind {
     Player,
     Enemy,
@@ -455,14 +556,12 @@ struct MinigameActor {
     int bumpDamage {0};
     int numLoops {1};
     bool trigger {false};
-    float speed {100.0f};
 
     bool dead {false};
     bool listed {true}; // still in the enemy / obstacle list
 
     MinigameTrack track;
     float trackTime {0.0f};
-    bool trackRunning {true};
     glm::mat4 hook {1.0f};
     glm::vec3 position {0.0f};
     glm::vec3 previousPosition {0.0f};
@@ -555,11 +654,11 @@ public:
     void setObjectId(size_t actorIndex, uint32_t id) { _actors[actorIndex].objectId = id; }
 
     /**
-     * The game's rules where KotOR and TSL differ: the TSL steering pulls back
-     * to centre and brakes a slide. Kept across load().
+     * The game's rules where KotOR and TSL differ, as in the steering. Kept
+     * across load().
      */
-    void setTSL(bool tsl) { _tsl = tsl; }
-    bool isTSL() const { return _tsl; }
+    void setTSL(bool tsl) { _motion.setTSL(tsl); }
+    bool isTSL() const { return _motion.isTSL(); }
 
     /** Run every OnCreate: the player first, then the enemies, then the obstacles. */
     void start();
@@ -599,12 +698,9 @@ public:
     void playAnimation(MinigameActor &actor, const std::string &name, bool looping, bool queue, bool overlay);
     void removeAnimation(MinigameActor &actor, const std::string &name);
 
-    // Player motion
-
-    void setPlayerSpeed(float speed);
-    void setPlayerMaxSpeed(float speed);
-    void setPlayerOffset(const glm::vec3 &offset);
-    void setPlayerOrigin(const glm::vec3 &origin);
+    /** The player's motion, which the scripts read and set. */
+    MinigamePlayerMotion &motion() { return _motion; }
+    const MinigamePlayerMotion &motion() const { return _motion; }
 
     // Lookups
 
@@ -619,21 +715,11 @@ public:
     std::vector<MinigameActor> &actors() { return _actors; }
     const std::vector<MinigameActor> &actors() const { return _actors; }
 
-    MinigameType type() const { return _type; }
+    MinigameType type() const { return _motion.type(); }
     uint64_t tickCount() const { return _ticks; }
     float elapsed() const { return _elapsed; }
 
-    float minSpeed() const { return _minSpeed; }
-    float maxSpeed() const { return _maxSpeed; }
-    float accelPerSecond() const { return _accelPerSecond; }
-    float playerSpeed() const;
-    const glm::vec3 &offset() const { return _offset; }
-    const glm::vec3 &origin() const { return _startOffset; }
     const glm::vec3 &targetOffset() const { return _targetOffset; }
-    const glm::vec3 &tunnelPos() const { return _tunnelPos; }
-    const glm::vec3 &tunnelNeg() const { return _tunnelNeg; }
-    const glm::vec3 &tunnelInfinite() const { return _tunnelInfinite; }
-    float lateralAccel() const { return _lateralAccel; }
 
     /**
      * How far the swoop bike leans into its turn, -1 (full left) .. 1 (full
@@ -641,23 +727,11 @@ public:
      * does not affect the simulation.
      */
     float lean() const { return _lean; }
-    float movementPerSec() const { return _movementPerSec; }
-    const glm::vec3 &lateralVelocity() const { return _lateralVelocity; }
     bool speedBlurEnabled() const { return _speedBlur; }
     float speedBlurRatio() const { return _speedBlurRatio; }
     float nearClip() const { return _nearClip; }
     float farClip() const { return _farClip; }
 
-    void setMinSpeed(float speed) { _minSpeed = speed; }
-    void setAccelPerSecond(float accel) { _accelPerSecond = accel; }
-    void setTunnelPos(const glm::vec3 &v) { _tunnelPos = v; }
-    void setTunnelNeg(const glm::vec3 &v) { _tunnelNeg = v; }
-    void setTunnelInfinite(const glm::vec3 &v) { _tunnelInfinite = v; }
-    void setLateralAccel(float accel) { _lateralAccel = accel; }
-
-    /** The bike's vertical speed: a jump (TSL), brought back by gravity. */
-    void setJumpSpeed(float speed) { _jumpSpeed = speed; }
-    float jumpSpeed() const { return _jumpSpeed; }
     void setSpeedBlur(bool enabled, float ratio) {
         _speedBlur = enabled;
         _speedBlurRatio = ratio;
@@ -673,14 +747,13 @@ public:
 private:
     IMinigameHost &_host;
 
-    MinigameType _type {MinigameType::None};
-    bool _tsl {false};
+    MinigamePlayerMotion _motion;
+    /** The player as the area sets it. */
+    MinigamePlayerSpec _playerSpec;
     std::vector<MinigameActor> _actors;
     std::vector<size_t> _enemyList;
     std::vector<size_t> _obstacleList;
 
-    float _lateralAccel {0.0f};
-    float _movementPerSec {0.0f};
     bool _useInertia {false};
     bool _doBumping {false};
     bool _speedBlur {false};
@@ -688,20 +761,9 @@ private:
     float _nearClip {0.0f};
     float _farClip {0.0f};
 
-    float _minSpeed {0.0f};
-    float _maxSpeed {0.0f};
-    float _accelPerSecond {0.0f};
-    glm::vec3 _offset {0.0f};
-    glm::vec3 _startOffset {0.0f};
     glm::vec3 _targetOffset {0.0f};
-    glm::vec3 _tunnelPos {0.0f};
-    glm::vec3 _tunnelNeg {0.0f};
-    glm::vec3 _tunnelInfinite {0.0f};
-    glm::vec3 _lateralVelocity {0.0f};
     glm::vec3 _previousInput {0.0f};
     float _lean {0.0f};
-    float _jumpSpeed {0.0f};
-    bool _speedHeld {false};
     bool _fireHeld {false};
     bool _accelerateHeld {false};
     bool _brakeHeld {false};
@@ -712,12 +774,12 @@ private:
     bool _started {false};
 
     bool runScriptSlot(MinigameActor &actor, MinigameSlot slot);
-    void clampOffset(glm::vec3 &offset) const;
     void updatePlayerMotion(float dt, const MinigameInput &input);
     void steerPlayer(float dt, const MinigameInput &input, float drift);
     void updateLean(float dt, float steer);
     void updateJump(float dt);
-    void advanceTrack(MinigameActor &actor, float dt);
+    /** Plays \p time seconds of the actor's track, and its loops. */
+    void advanceTrack(MinigameActor &actor, float time);
     void placeActor(MinigameActor &actor);
     void updateFollower(MinigameActor &actor, float dt);
     void updatePlayerGuns(float dt, bool press);

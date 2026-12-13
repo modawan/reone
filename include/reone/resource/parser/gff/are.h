@@ -124,7 +124,7 @@ struct ARE_MiniGame_Enemies_Gun_Banks {
 };
 
 struct ARE_MiniGame_Player {
-    float Accel_Secs {0.0f};
+    float Accel_Secs {-1.0f};
     int Bump_Damage {0};
     std::string Camera;
     uint8_t CameraRotate {0};
@@ -132,8 +132,8 @@ struct ARE_MiniGame_Player {
     uint32_t Hit_Points {0};
     float Invince_Period {0.0f};
     uint32_t Max_HPs {0};
-    float Maximum_Speed {0.0f};
-    float Minimum_Speed {0.0f};
+    float Maximum_Speed {100.0f};
+    float Minimum_Speed {-1.0f};
     std::vector<ARE_MiniGame_Player_Models> Models;
     int Num_Loops {0};
     ARE_MiniGame_Player_Scripts Scripts;
@@ -197,7 +197,7 @@ struct ARE_MiniGame {
     uint8_t DoBumping {0};
     std::vector<ARE_MiniGame_Enemies> Enemies;
     float Far_Clip {0.0f};
-    float LateralAccel {0.0f};
+    float LateralAccel {60.0f};
     ARE_MiniGame_Mouse Mouse;
     float MovementPerSec {0.0f};
     std::string Music;

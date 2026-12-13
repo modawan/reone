@@ -184,7 +184,7 @@ struct SwoopScripts {
     void install(ScriptedHost &host) {
         host.scripts["oncreate"] = [this](uint32_t) {
             gear = -6;
-            session->setPlayerSpeed(0.0f);
+            session->motion().setSpeed(0.0f);
         };
         host.scripts["heartbeat"] = [this](uint32_t) {
             if (gear == -6) {
@@ -199,36 +199,36 @@ struct SwoopScripts {
             auto player = session->player();
             if (gear > -1 && gear < 6 && player->position.y > 3800.0f) {
                 raceTime = clock - raceStart;
-                session->setMinSpeed(0.0f);
-                session->setPlayerMaxSpeed(0.0f);
+                session->motion().setMinSpeed(0.0f);
+                session->motion().setMaxSpeed(0.0f);
                 gear = 6;
             }
-            float speed = session->playerSpeed();
-            session->setLateralAccel(speed < 300.0f ? speed : 300.0f);
+            float speed = session->motion().speed();
+            session->motion().setLateralAcceleration(speed < 300.0f ? speed : 300.0f);
         };
         host.scripts["onfire"] = [this](uint32_t) {
             static const float kMin[] = {35.0f, 60.0f, 100.0f, 150.0f, 210.0f};
             static const float kMax[] = {70.0f, 120.0f, 190.0f, 225.0f, 420.0f};
             static const float kAccel[] = {20.0f, 8.0f, 6.0f, 3.0f, 2.0f};
-            float speed = session->playerSpeed();
+            float speed = session->motion().speed();
             bool shift = gear == 0 || (gear >= 1 && gear <= 4 && speed > kMin[gear - 1]);
             if (!shift) {
                 return;
             }
-            session->setMinSpeed(kMin[gear]);
-            session->setPlayerMaxSpeed(kMax[gear]);
-            session->setAccelPerSecond(kAccel[gear]);
+            session->motion().setMinSpeed(kMin[gear]);
+            session->motion().setMaxSpeed(kMax[gear]);
+            session->motion().setAcceleration(kAccel[gear]);
             if (gear == 0) {
-                session->setTunnelPos(glm::vec3(20.0f, 0.0f, 0.0f));
-                session->setTunnelNeg(glm::vec3(-20.0f, 0.0f, 0.0f));
+                session->motion().setTunnelPositive(glm::vec3(20.0f, 0.0f, 0.0f));
+                session->motion().setTunnelNegative(glm::vec3(-20.0f, 0.0f, 0.0f));
             }
             ++gear;
         };
         host.scripts["accelpad"] = [this](uint32_t caller) {
             auto player = session->player();
             if (!player->invulnerable() && gear != 5) {
-                session->setAccelPerSecond(session->accelPerSecond() * 1.1f);
-                session->setPlayerSpeed(session->playerSpeed() * 1.05f);
+                session->motion().setAcceleration(session->motion().acceleration() * 1.1f);
+                session->motion().setSpeed(session->motion().speed() * 1.05f);
                 ++boosts;
             }
             player->invulnerableTime = player->invincePeriod;
@@ -286,7 +286,7 @@ RaceResult runRace() {
             }
         }
         float error = targetX - player->position.x;
-        input.steer = glm::clamp(error / 4.0f - session->lateralVelocity().x / 100.0f, -1.0f, 1.0f);
+        input.steer = glm::clamp(error / 4.0f - session->motion().lateralVelocity().x / 100.0f, -1.0f, 1.0f);
         scripts.clock += kTick;
         session->update(kTick, input);
         // Toggle the shift key: every second update is a new press.
@@ -304,36 +304,36 @@ RaceResult runRace() {
 TEST(MinigameSession, speed_moves_toward_the_maximum_at_the_acceleration) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
-    session->setPlayerSpeed(0.0f);
-    session->setPlayerMaxSpeed(70.0f);
-    session->setAccelPerSecond(20.0f);
+    session->motion().setSpeed(0.0f);
+    session->motion().setMaxSpeed(70.0f);
+    session->motion().setAcceleration(20.0f);
     MinigameInput input;
     for (int i = 0; i < 30; ++i) {
         session->update(kTick, input);
     }
-    EXPECT_NEAR(session->playerSpeed(), 20.0f, 1e-3f);
+    EXPECT_NEAR(session->motion().speed(), 20.0f, 1e-3f);
     for (int i = 0; i < 300; ++i) {
         session->update(kTick, input);
     }
-    EXPECT_FLOAT_EQ(session->playerSpeed(), 70.0f);
+    EXPECT_FLOAT_EQ(session->motion().speed(), 70.0f);
 
     // From above it comes down to the maximum, and stops there.
-    session->setPlayerMaxSpeed(50.0f);
+    session->motion().setMaxSpeed(50.0f);
     for (int i = 0; i < 300; ++i) {
         session->update(kTick, input);
     }
-    EXPECT_FLOAT_EQ(session->playerSpeed(), 50.0f);
+    EXPECT_FLOAT_EQ(session->motion().speed(), 50.0f);
 }
 
 TEST(MinigameSession, the_minimum_speed_is_only_stored) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
-    session->setPlayerSpeed(10.0f);
-    session->setPlayerMaxSpeed(10.0f);
-    session->setMinSpeed(60.0f);
+    session->motion().setSpeed(10.0f);
+    session->motion().setMaxSpeed(10.0f);
+    session->motion().setMinSpeed(60.0f);
     session->update(kTick, MinigameInput());
-    EXPECT_FLOAT_EQ(session->playerSpeed(), 10.0f);
-    EXPECT_FLOAT_EQ(session->minSpeed(), 60.0f);
+    EXPECT_FLOAT_EQ(session->motion().speed(), 10.0f);
+    EXPECT_FLOAT_EQ(session->motion().minSpeed(), 60.0f);
 }
 
 TEST(MinigameSession, the_player_starts_with_the_area_speeds_and_acceleration) {
@@ -344,16 +344,17 @@ TEST(MinigameSession, the_player_starts_with_the_area_speeds_and_acceleration) {
     spec.player.accelPerSecond = minigameAccelerationPerSecond(10.0f, 60.0f, 25.0f);
     MinigameSession session(host);
     session.load(spec, tarisTrack(), {}, {});
-    EXPECT_FLOAT_EQ(session.minSpeed(), 10.0f);
-    EXPECT_FLOAT_EQ(session.maxSpeed(), 60.0f);
-    EXPECT_FLOAT_EQ(session.accelPerSecond(), 2.0f);
+    session.start();
+    EXPECT_FLOAT_EQ(session.motion().minSpeed(), 10.0f);
+    EXPECT_FLOAT_EQ(session.motion().maxSpeed(), 60.0f);
+    EXPECT_FLOAT_EQ(session.motion().acceleration(), 2.0f);
 }
 
 TEST(MinigameSession, the_track_plays_at_speed_over_one_hundred) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
-    session->setPlayerSpeed(100.0f);
-    session->setPlayerMaxSpeed(100.0f);
+    session->motion().setSpeed(100.0f);
+    session->motion().setMaxSpeed(100.0f);
     for (int i = 0; i < 30; ++i) {
         session->update(kTick, MinigameInput());
     }
@@ -366,36 +367,36 @@ TEST(MinigameSession, the_track_plays_at_speed_over_one_hundred) {
 TEST(MinigameSession, steering_is_held_inside_the_signed_tunnel) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
-    session->setTunnelPos(glm::vec3(20.0f, 0.0f, 0.0f));
-    session->setTunnelNeg(glm::vec3(-20.0f, 0.0f, 0.0f));
+    session->motion().setTunnelPositive(glm::vec3(20.0f, 0.0f, 0.0f));
+    session->motion().setTunnelNegative(glm::vec3(-20.0f, 0.0f, 0.0f));
     MinigameInput input;
     input.steer = 1.0f;
     for (int i = 0; i < 90; ++i) {
         session->update(kTick, input);
     }
-    EXPECT_FLOAT_EQ(session->offset().x, 20.0f);
+    EXPECT_FLOAT_EQ(session->motion().offset().x, 20.0f);
     // Hitting the wall stops the lateral drift.
-    EXPECT_FLOAT_EQ(session->lateralVelocity().x, 0.0f);
+    EXPECT_FLOAT_EQ(session->motion().lateralVelocity().x, 0.0f);
     input.steer = -1.0f;
     for (int i = 0; i < 90; ++i) {
         session->update(kTick, input);
     }
-    EXPECT_FLOAT_EQ(session->offset().x, -20.0f);
+    EXPECT_FLOAT_EQ(session->motion().offset().x, -20.0f);
 }
 
 TEST(MinigameSession, with_inertia_the_lateral_speed_settles_at_movement_per_second) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
-    session->setTunnelPos(glm::vec3(1e6f, 0.0f, 0.0f));
-    session->setTunnelNeg(glm::vec3(-1e6f, 0.0f, 0.0f));
+    session->motion().setTunnelPositive(glm::vec3(1e6f, 0.0f, 0.0f));
+    session->motion().setTunnelNegative(glm::vec3(-1e6f, 0.0f, 0.0f));
     MinigameInput input;
     input.steer = 0.5f;
     session->update(kTick, input);
-    EXPECT_LT(session->lateralVelocity().x, 50.0f); // it has to build up
+    EXPECT_LT(session->motion().lateralVelocity().x, 50.0f); // it has to build up
     for (int i = 0; i < 300; ++i) {
         session->update(kTick, input);
     }
-    EXPECT_NEAR(session->lateralVelocity().x, 50.0f, 0.01f);
+    EXPECT_NEAR(session->motion().lateralVelocity().x, 50.0f, 0.01f);
 }
 
 // The steering lag does not depend on UseInertia.
@@ -405,17 +406,17 @@ TEST(MinigameSession, without_inertia_the_steering_is_still_smoothed) {
     spec.useInertia = false;
     MinigameSession session(host);
     session.load(spec, tarisTrack(), {}, {});
-    session.setTunnelPos(glm::vec3(1e6f, 0.0f, 0.0f));
-    session.setTunnelNeg(glm::vec3(-1e6f, 0.0f, 0.0f));
+    session.motion().setTunnelPositive(glm::vec3(1e6f, 0.0f, 0.0f));
+    session.motion().setTunnelNegative(glm::vec3(-1e6f, 0.0f, 0.0f));
     MinigameInput input;
     input.steer = 0.5f;
     session.update(kTick, input);
-    EXPECT_GT(session.lateralVelocity().x, 0.0f);
-    EXPECT_LT(session.lateralVelocity().x, 50.0f);
+    EXPECT_GT(session.motion().lateralVelocity().x, 0.0f);
+    EXPECT_LT(session.motion().lateralVelocity().x, 50.0f);
     for (int i = 0; i < 300; ++i) {
         session.update(kTick, input);
     }
-    EXPECT_NEAR(session.lateralVelocity().x, 50.0f, 0.01f);
+    EXPECT_NEAR(session.motion().lateralVelocity().x, 50.0f, 0.01f);
 }
 
 TEST(MinigameSession, the_curve_drift_is_the_centripetal_acceleration_toward_the_outside) {
@@ -441,14 +442,14 @@ TEST(MinigameSession, with_inertia_a_curve_pushes_the_bike_outward) {
         spec.useInertia = inertia;
         MinigameSession session(host);
         session.load(spec, leftCurveTrack(), {}, {});
-        session.setTunnelPos(glm::vec3(20.0f, 0.0f, 0.0f));
-        session.setTunnelNeg(glm::vec3(-20.0f, 0.0f, 0.0f));
-        session.setPlayerSpeed(100.0f);
-        session.setPlayerMaxSpeed(100.0f);
+        session.motion().setTunnelPositive(glm::vec3(20.0f, 0.0f, 0.0f));
+        session.motion().setTunnelNegative(glm::vec3(-20.0f, 0.0f, 0.0f));
+        session.motion().setSpeed(100.0f);
+        session.motion().setMaxSpeed(100.0f);
         for (int i = 0; i < 60; ++i) {
             session.update(kTick, MinigameInput());
         }
-        return session.offset().x;
+        return session.motion().offset().x;
     };
     // 200 * 0.25 = 50 units per second at 0.25 radians per second: 12.5 units
     // per second squared outward, against a damping of 300 / 100 per second.
@@ -469,9 +470,9 @@ TEST(MinigameSession, on_tsl_an_unsteered_bike_damps_its_lateral_speed_and_stays
         ScriptedHost host;
         auto session = makeSwoop(host, 0, {});
         session->setTSL(tsl);
-        session->setTunnelPos(glm::vec3(1e6f, 0.0f, 0.0f));
-        session->setTunnelNeg(glm::vec3(-1e6f, 0.0f, 0.0f));
-        session->setPlayerOffset(glm::vec3(10.0f, 0.0f, 0.0f));
+        session->motion().setTunnelPositive(glm::vec3(1e6f, 0.0f, 0.0f));
+        session->motion().setTunnelNegative(glm::vec3(-1e6f, 0.0f, 0.0f));
+        session->motion().setOffset(glm::vec3(10.0f, 0.0f, 0.0f));
         MinigameInput input;
         input.steer = 1.0f;
         for (int i = 0; i < 30; ++i) {
@@ -479,20 +480,20 @@ TEST(MinigameSession, on_tsl_an_unsteered_bike_damps_its_lateral_speed_and_stays
         }
         // One update to let the steering blend settle, then measure.
         session->update(kTick, MinigameInput());
-        float v1 = session->lateralVelocity().x;
+        float v1 = session->motion().lateralVelocity().x;
         for (int i = 0; i < 30; ++i) {
             session->update(kTick, MinigameInput());
         }
         Result r;
-        r.decay = session->lateralVelocity().x / v1;
+        r.decay = session->motion().lateralVelocity().x / v1;
         for (int i = 0; i < 60; ++i) {
             session->update(kTick, MinigameInput());
         }
-        r.offsetAtThreeSecs = session->offset().x;
+        r.offsetAtThreeSecs = session->motion().offset().x;
         for (int i = 0; i < 60; ++i) {
             session->update(kTick, MinigameInput());
         }
-        r.offsetAtFiveSecs = session->offset().x;
+        r.offsetAtFiveSecs = session->motion().offset().x;
         return r;
     };
     Result tsl = run(true);
@@ -513,19 +514,19 @@ TEST(MinigameSession, on_tsl_steering_against_a_fast_slide_brakes_it) {
         ScriptedHost host;
         auto session = makeSwoop(host, 0, {});
         session->setTSL(tsl);
-        session->setTunnelPos(glm::vec3(1e6f, 0.0f, 0.0f));
-        session->setTunnelNeg(glm::vec3(-1e6f, 0.0f, 0.0f));
+        session->motion().setTunnelPositive(glm::vec3(1e6f, 0.0f, 0.0f));
+        session->motion().setTunnelNegative(glm::vec3(-1e6f, 0.0f, 0.0f));
         MinigameInput input;
         input.steer = 1.0f;
         for (int i = 0; i < 60; ++i) {
             session->update(kTick, input);
         }
-        EXPECT_GT(session->lateralVelocity().x, 90.0f);
+        EXPECT_GT(session->motion().lateralVelocity().x, 90.0f);
         input.steer = -1.0f;
         for (int i = 0; i < 3; ++i) {
             session->update(kTick, input);
         }
-        return session->lateralVelocity().x;
+        return session->motion().lateralVelocity().x;
     };
     float tsl = speedAfterCounterSteer(true);
     float kotor = speedAfterCounterSteer(false);
@@ -536,8 +537,8 @@ TEST(MinigameSession, on_tsl_steering_against_a_fast_slide_brakes_it) {
         ScriptedHost host;
         auto session = makeSwoop(host, 0, {});
         session->setTSL(tsl);
-        session->setTunnelPos(glm::vec3(1e6f, 0.0f, 0.0f));
-        session->setTunnelNeg(glm::vec3(-1e6f, 0.0f, 0.0f));
+        session->motion().setTunnelPositive(glm::vec3(1e6f, 0.0f, 0.0f));
+        session->motion().setTunnelNegative(glm::vec3(-1e6f, 0.0f, 0.0f));
         MinigameInput input;
         input.steer = 0.3f;
         for (int i = 0; i < 90; ++i) {
@@ -545,7 +546,7 @@ TEST(MinigameSession, on_tsl_steering_against_a_fast_slide_brakes_it) {
         }
         input.steer = -1.0f;
         session->update(kTick, input);
-        return session->lateralVelocity().x;
+        return session->motion().lateralVelocity().x;
     };
     EXPECT_FLOAT_EQ(slow(true), slow(false));
 }
@@ -699,15 +700,15 @@ TEST(MinigameSession, a_trigger_pad_raises_on_hit_follower_on_both_and_dies_to_t
     scripts.session = session.get();
     scripts.gear = 1;
     scripts.install(host);
-    session->setPlayerSpeed(100.0f);
-    session->setPlayerMaxSpeed(100.0f);
-    session->setAccelPerSecond(10.0f);
+    session->motion().setSpeed(100.0f);
+    session->motion().setMaxSpeed(100.0f);
+    session->motion().setAcceleration(10.0f);
     int before = session->enemyCount();
     for (int i = 0; i < 30; ++i) {
         session->update(kTick, MinigameInput());
     }
     EXPECT_EQ(scripts.boosts, 1);
-    EXPECT_NEAR(session->accelPerSecond(), 11.0f, 1e-4f);
+    EXPECT_NEAR(session->motion().acceleration(), 11.0f, 1e-4f);
     EXPECT_EQ(session->player()->lastFollowerHit, 101u);
     EXPECT_EQ(session->actors()[1].lastFollowerHit, 100u);
     // -100 HP on a 1 HP pad kills it and takes it out of the enemy list.
@@ -815,8 +816,8 @@ TEST(MinigameSession, a_swoop_obstacle_runs_on_hit_obstacle_once_per_crossing) {
     session->load(swoopSpec(0), tarisTrack(), {}, {buoy});
     session->setObjectId(0, 1);
     session->setObjectId(1, 2);
-    session->setPlayerSpeed(100.0f);
-    session->setPlayerMaxSpeed(100.0f);
+    session->motion().setSpeed(100.0f);
+    session->motion().setMaxSpeed(100.0f);
     for (int i = 0; i < 60; ++i) {
         session->update(kTick, MinigameInput());
     }
@@ -851,8 +852,8 @@ std::unique_ptr<MinigameSession> swoopWithObstacle(ScriptedHost &host,
     session->load(spec, tarisTrack(), {}, {placement});
     session->setObjectId(0, 1);
     session->setObjectId(1, 2);
-    session->setPlayerSpeed(100.0f);
-    session->setPlayerMaxSpeed(100.0f);
+    session->motion().setSpeed(100.0f);
+    session->motion().setMaxSpeed(100.0f);
     return session;
 }
 
@@ -919,8 +920,8 @@ TEST(MinigameSession, a_hitbump_above_the_bike_is_passed_under) {
     session->load(swoopSpec(0), tarisTrack(), {}, {arch});
     session->setObjectId(0, 1);
     session->setObjectId(1, 2);
-    session->setPlayerSpeed(100.0f);
-    session->setPlayerMaxSpeed(100.0f);
+    session->motion().setSpeed(100.0f);
+    session->motion().setMaxSpeed(100.0f);
     for (int i = 0; i < 60; ++i) {
         session->update(kTick, MinigameInput());
     }
@@ -933,25 +934,25 @@ TEST(MinigameSession, a_hitbump_above_the_bike_is_passed_under) {
 TEST(MinigameSession, a_jump_rises_to_the_tunnel_ceiling_and_lands) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
-    session->setTunnelPos(glm::vec3(13.0f, 3.0f, 6.0f));
-    session->setTunnelNeg(glm::vec3(-13.0f, -3.0f, 0.0f));
-    float ground = session->offset().z;
+    session->motion().setTunnelPositive(glm::vec3(13.0f, 3.0f, 6.0f));
+    session->motion().setTunnelNegative(glm::vec3(-13.0f, -3.0f, 0.0f));
+    float ground = session->motion().offset().z;
 
-    session->setJumpSpeed(30.0f);
+    session->motion().setJumpSpeed(30.0f);
     session->update(kTick, MinigameInput());
-    EXPECT_NEAR(session->offset().z, ground + 1.0f, 1e-4f);
+    EXPECT_NEAR(session->motion().offset().z, ground + 1.0f, 1e-4f);
     for (int i = 0; i < 9; ++i) {
         session->update(kTick, MinigameInput());
     }
-    EXPECT_GT(session->offset().z, ground + 5.0f);
-    EXPECT_LE(session->offset().z, ground + 6.0f);
-    EXPECT_LE(session->jumpSpeed(), 0.0f);
+    EXPECT_GT(session->motion().offset().z, ground + 5.0f);
+    EXPECT_LE(session->motion().offset().z, ground + 6.0f);
+    EXPECT_LE(session->motion().jumpSpeed(), 0.0f);
 
     for (int i = 0; i < 60; ++i) {
         session->update(kTick, MinigameInput());
     }
-    EXPECT_FLOAT_EQ(session->offset().z, ground);
-    EXPECT_FLOAT_EQ(session->jumpSpeed(), 0.0f);
+    EXPECT_FLOAT_EQ(session->motion().offset().z, ground);
+    EXPECT_FLOAT_EQ(session->motion().jumpSpeed(), 0.0f);
 }
 
 // Without a ceiling, a jump at 30 units per second (the speed the TSL jump
@@ -959,19 +960,19 @@ TEST(MinigameSession, a_jump_rises_to_the_tunnel_ceiling_and_lands) {
 TEST(MinigameSession, a_jump_stays_in_the_air_for_the_time_gravity_gives) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
-    session->setTunnelPos(glm::vec3(13.0f, 3.0f, 100.0f));
-    session->setTunnelNeg(glm::vec3(-13.0f, -3.0f, 0.0f));
-    float ground = session->offset().z;
+    session->motion().setTunnelPositive(glm::vec3(13.0f, 3.0f, 100.0f));
+    session->motion().setTunnelNegative(glm::vec3(-13.0f, -3.0f, 0.0f));
+    float ground = session->motion().offset().z;
 
-    session->setJumpSpeed(30.0f);
+    session->motion().setJumpSpeed(30.0f);
     int airborne = 0;
     float peak = ground;
     for (int i = 0; i < 300; ++i) {
         session->update(kTick, MinigameInput());
-        if (session->offset().z <= ground) {
+        if (session->motion().offset().z <= ground) {
             break;
         }
-        peak = glm::max(peak, session->offset().z);
+        peak = glm::max(peak, session->motion().offset().z);
         ++airborne;
     }
     float expected = 2.0f * 30.0f / kMinigameGravity;
@@ -995,12 +996,12 @@ TEST(MinigameSession, a_jumping_bike_passes_over_a_hitbump) {
         session->load(swoopSpec(0), tarisTrack(), {}, {barrier});
         session->setObjectId(0, 1);
         session->setObjectId(1, 2);
-        session->setTunnelPos(glm::vec3(13.0f, 3.0f, 6.0f));
-        session->setTunnelNeg(glm::vec3(-13.0f, -3.0f, 0.0f));
-        session->setPlayerSpeed(100.0f);
-        session->setPlayerMaxSpeed(100.0f);
+        session->motion().setTunnelPositive(glm::vec3(13.0f, 3.0f, 6.0f));
+        session->motion().setTunnelNegative(glm::vec3(-13.0f, -3.0f, 0.0f));
+        session->motion().setSpeed(100.0f);
+        session->motion().setMaxSpeed(100.0f);
         if (jump) {
-            session->setJumpSpeed(30.0f);
+            session->motion().setJumpSpeed(30.0f);
         }
         for (int i = 0; i < 60; ++i) {
             session->update(kTick, MinigameInput());
@@ -1026,13 +1027,13 @@ TEST(MinigameSession, a_segment_that_passes_a_follower_still_touches_it) {
 TEST(MinigameSession, an_infinite_tunnel_axis_is_not_held) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
-    session->setTunnelPos(glm::vec3(20.0f, 0.0f, 0.0f));
-    session->setTunnelNeg(glm::vec3(-20.0f, 0.0f, 0.0f));
-    session->setPlayerOffset(glm::vec3(30.0f, 0.0f, 0.0f));
-    EXPECT_FLOAT_EQ(session->offset().x, 20.0f);
-    session->setTunnelInfinite(glm::vec3(1.0f, 0.0f, 0.0f));
-    session->setPlayerOffset(glm::vec3(30.0f, 0.0f, 0.0f));
-    EXPECT_FLOAT_EQ(session->offset().x, 30.0f);
+    session->motion().setTunnelPositive(glm::vec3(20.0f, 0.0f, 0.0f));
+    session->motion().setTunnelNegative(glm::vec3(-20.0f, 0.0f, 0.0f));
+    session->motion().setOffset(glm::vec3(30.0f, 0.0f, 0.0f));
+    EXPECT_FLOAT_EQ(session->motion().offset().x, 20.0f);
+    session->motion().setTunnelInfinite(glm::vec3(1.0f, 0.0f, 0.0f));
+    session->motion().setOffset(glm::vec3(30.0f, 0.0f, 0.0f));
+    EXPECT_FLOAT_EQ(session->motion().offset().x, 30.0f);
 }
 
 TEST(MinigameSession, a_destroyed_object_leaves_its_list_without_on_death) {

@@ -52,90 +52,21 @@ class MinigameObject;
 struct ServicesView;
 
 /**
- * The player turret's aim: an offset in degrees, x the pitch, y the roll and z
- * the yaw. Each axis keeps within its origin plus the tunnel's negative and
- * positive deltas, unless the axis is infinite, when it wraps into [0, 360)
- * instead.
+ * The orientation that turns +Y to an aim in degrees, x the pitch, y the roll
+ * and z the yaw: the yaw about Z, then the pitch about X, then the roll about
+ * Y.
  */
-class TurretAim {
-public:
-    /** Takes the authored origin (Start_Offset) and tunnel, and aims at the origin. */
-    void configure(const MinigamePlayerSpec &player);
-
-    glm::vec3 offset() const { return _offset; }
-    /** Aims at \p degrees, held inside the tunnel. */
-    void setOffset(const glm::vec3 &degrees);
-    /** Turns the aim by \p degrees, held inside the tunnel. */
-    void turn(const glm::vec3 &degrees);
-
-    const glm::vec3 &origin() const { return _origin; }
-    /**
-     * Moves the origin; while the turret's track has not started, the aim
-     * moves to it as well.
-     */
-    void setOrigin(const glm::vec3 &degrees, bool trackPlaying);
-    const glm::vec3 &tunnelPositive() const { return _tunnelPositive; }
-    const glm::vec3 &tunnelNegative() const { return _tunnelNegative; }
-    const glm::vec3 &tunnelInfinite() const { return _tunnelInfinite; }
-    void setTunnelPositive(const glm::vec3 &degrees) { _tunnelPositive = degrees; }
-    void setTunnelNegative(const glm::vec3 &degrees) { _tunnelNegative = degrees; }
-    void setTunnelInfinite(const glm::vec3 &axes) { _tunnelInfinite = axes; }
-
-    // Pitch and yaw in radians.
-    float pitch() const { return glm::radians(_offset.x); }
-    float yaw() const { return glm::radians(_offset.z); }
-    void addPitch(float radians) { turn(glm::vec3(glm::degrees(radians), 0.0f, 0.0f)); }
-    void addYaw(float radians) { turn(glm::vec3(0.0f, 0.0f, glm::degrees(radians))); }
-
-    /**
-     * Unit vector the turret is pointing along, in the track frame. Models
-     * look down +Y.
-     */
-    glm::vec3 forward() const;
-
-    /** Yaw about Z, then pitch about X, then roll about Y. */
-    glm::quat orientation() const;
-
-private:
-    glm::vec3 _offset {0.0f};
-    glm::vec3 _origin {0.0f};
-    glm::vec3 _tunnelPositive {0.0f};
-    glm::vec3 _tunnelNegative {0.0f};
-    glm::vec3 _tunnelInfinite {0.0f};
-
-    void keepInTunnel();
-};
+glm::quat turretOrientation(const glm::vec3 &degrees);
 
 /**
- * Turn rate of one aim axis while a key is held, in degrees per second. A held
- * key accelerates the axis towards the top rate, MovementPerSec, at the
- * lateral acceleration, LateralAccel; let go, it slows the same way. The rate
- * is integrated exactly, so the angle covered over an interval does not depend
- * on how many frames it is split into.
+ * Turns one axis of the aim for a step and returns the degrees turned. A held
+ * key, \p direction -1 or +1, accelerates the axis towards the top rate at
+ * the lateral acceleration; let go, at 0, it slows the same way. Without a
+ * lateral acceleration it stops at once. \p rate is the axis's, in degrees per
+ * second. The rate is integrated exactly, so the angle covered over an interval
+ * does not depend on how many frames it is split into.
  */
-class TurretAimRate {
-public:
-    void configure(float lateralAcceleration, float movementPerSecond);
-    void setLateralAcceleration(float lateralAcceleration) { _acceleration = lateralAcceleration; }
-
-    /** -1, 0 or +1. */
-    void setDirection(int direction);
-
-    /** Degrees to turn this step. */
-    float advance(float dt);
-
-    /** Drop any held direction and the rate it built up. */
-    void reset();
-
-    int direction() const { return _direction; }
-    float rate() const { return _rate; }
-
-private:
-    float _acceleration {0.0f};
-    float _topRate {0.0f};
-    int _direction {0};
-    float _rate {0.0f};
-};
+float turretTurn(float &rate, int direction, float acceleration, float topRate, float dt);
 
 /**
  * Rate-of-fire gate for a single gun bank: the bank's time between shots.
@@ -559,17 +490,12 @@ public:
 
     // Player state for scripts
 
-    TurretAim &aim() { return _aim; }
-    const TurretAim &aim() const { return _aim; }
-    float speed() const { return _speed; }
-    /** The player's speed; the track plays at a hundredth of it. */
-    void setSpeed(float speed);
-    float lateralAcceleration() const { return _lateralAcceleration; }
-    void setLateralAcceleration(float acceleration);
+    /** How the player moves: its aim is the motion's offset. */
+    MinigamePlayerMotion &motion() { return _motion; }
+    const MinigamePlayerMotion &motion() const { return _motion; }
     float nearClip() const { return _nearClip; }
     float farClip() const { return _farClip; }
     void setCameraClip(float nearClip, float farClip);
-    bool trackPlaying() const { return _trackPlaying; }
     /** Presses the player's trigger once, as the fire button does. */
     void pullTrigger();
 
@@ -652,16 +578,14 @@ private:
 
     // Runtime state
 
-    TurretAim _aim;
-    TurretAimRate _pitchRate;
-    TurretAimRate _yawRate;
+    MinigamePlayerMotion _motion;
+    /** The way the keys held turn the aim's pitch and yaw: -1, 0 or +1. */
+    int _pitchDirection {0};
+    int _yawDirection {0};
     glm::vec3 _anchorPosition {0.0f};
     glm::mat4 _anchorTransform {1.0f};
-    float _speed {100.0f};
-    float _lateralAcceleration {0.0f};
     float _nearClip {0.0f};
     float _farClip {0.0f};
-    bool _trackPlaying {false};
     float _elapsed {0.0f};
     /** Seconds toward the next heartbeat tick. */
     float _heartbeatTime {0.0f};
@@ -716,6 +640,10 @@ private:
     // Simulation
 
     void runScript(const std::string &resRef, const Actor &actor);
+    /** Turns the aim as the keys held ask. */
+    void updateAim(float dt);
+    /** Plays the player's track as fast as its speed asks. */
+    void updateTrackRate();
     void updateAnchor();
     void updatePlayerTransforms();
     void updateCamera();

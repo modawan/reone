@@ -128,9 +128,9 @@ struct SwoopRaceFixture : testing::Test {
         auto track = buildMinigameTrack(*makeTrackModel(), kPlacement);
         ASSERT_TRUE(track.has_value());
         session.load(makeSwoopSpec(numLoops), std::move(*track), {}, {});
-        session.setPlayerSpeed(100.0f);
-        session.setPlayerMaxSpeed(100.0f);
         session.start();
+        session.motion().setSpeed(100.0f);
+        session.motion().setMaxSpeed(100.0f);
     }
 
     const MinigameActor &bike() const { return *session.player(); }
@@ -196,7 +196,7 @@ TEST_F(SwoopRaceFixture, the_bike_rides_the_track_at_speed_over_one_hundred) {
     startOnTrack(0);
 
     session.update(3.0f, MinigameInput());
-    EXPECT_NEAR(session.playerSpeed(), 100.0f, kEpsilon);
+    EXPECT_NEAR(session.motion().speed(), 100.0f, kEpsilon);
     EXPECT_NEAR(bike().trackTime, 3.0f, kEpsilon);
     expectNear(hookWorld(glm::vec3(25.0f, 90.0f, 0.0f)), bike().position);
     expectNear(yawForward(45.0f), forwardOf(bike().hook));
@@ -248,8 +248,8 @@ TEST_F(SwoopRaceFixture, a_track_with_two_loops_plays_twice_then_stops) {
 
 TEST_F(SwoopRaceFixture, the_bike_strafes_along_the_hook_x_axis) {
     startOnTrack(0);
-    session.setTunnelPos(glm::vec3(50.0f, 0.0f, 0.0f));
-    session.setTunnelNeg(glm::vec3(-50.0f, 0.0f, 0.0f));
+    session.motion().setTunnelPositive(glm::vec3(50.0f, 0.0f, 0.0f));
+    session.motion().setTunnelNegative(glm::vec3(-50.0f, 0.0f, 0.0f));
     session.update(3.0f, MinigameInput());
     session.update(1.5f, MinigameInput()); // at the end, the hook turned 90 degrees
 
@@ -257,17 +257,17 @@ TEST_F(SwoopRaceFixture, the_bike_strafes_along_the_hook_x_axis) {
     right.steer = 1.0f;
     session.update(0.1f, right);
 
-    ASSERT_GT(session.offset().x, 0.0f);
+    ASSERT_GT(session.motion().offset().x, 0.0f);
     // The hook's X axis now points along world +Y.
-    expectNear(translationOf(bike().hook) + glm::vec3(0.0f, session.offset().x, 0.0f), bike().position);
+    expectNear(translationOf(bike().hook) + glm::vec3(0.0f, session.motion().offset().x, 0.0f), bike().position);
 }
 
 TEST_F(SwoopRaceFixture, without_an_animated_track_the_bike_holds_the_hook_at_rest) {
     auto track = buildMinigameTrack(*makeTrackModel(false), kPlacement);
     ASSERT_TRUE(track.has_value());
     session.load(makeSwoopSpec(0), std::move(*track), {}, {});
-    session.setPlayerSpeed(100.0f);
-    session.setPlayerMaxSpeed(100.0f);
+    session.motion().setSpeed(100.0f);
+    session.motion().setMaxSpeed(100.0f);
 
     session.update(3.0f, MinigameInput());
 

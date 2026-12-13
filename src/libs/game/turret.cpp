@@ -19,7 +19,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <stack>
 
 #include "glm/gtx/intersect.hpp"
@@ -66,14 +65,6 @@ namespace {
 
 // Models look down +Y.
 const glm::vec3 kModelForward(0.0f, 1.0f, 0.0f);
-
-// The aim's top turn rate and its acceleration, in degrees per second, where
-// the area gives none.
-constexpr float kDefaultMovementPerSecond = 90.0f;
-constexpr float kDefaultLateralAcceleration = 60.0f;
-
-// The player's default speed; its track plays at a hundredth of it.
-constexpr float kDefaultSpeed = 100.0f;
 
 // The objects' heartbeats run on a fixed tick of a reference frame, whatever
 // the frame rate; a long frame catches up at most four of them.
@@ -136,7 +127,7 @@ glm::quat transformOrientation(const glm::mat4 &transform) {
 }
 
 // The yaw of a direction, in degrees, positive toward -X from +Y, and its
-// pitch, positive upward; and the orientation that turns +Y to them.
+// pitch, positive upward.
 float turretYawDegrees(const glm::vec3 &direction) {
     if (direction.x == 0.0f && direction.y == 0.0f) {
         return 0.0f;
@@ -148,9 +139,9 @@ float turretPitchDegrees(const glm::vec3 &direction) {
     return glm::degrees(glm::atan(direction.z, glm::sqrt(direction.x * direction.x + direction.y * direction.y)));
 }
 
-glm::quat turretAimOrientation(float yawDegrees, float pitchDegrees) {
-    return glm::angleAxis(glm::radians(yawDegrees), glm::vec3(0.0f, 0.0f, 1.0f)) *
-           glm::angleAxis(glm::radians(pitchDegrees), glm::vec3(1.0f, 0.0f, 0.0f));
+// The orientation that turns +Y to a direction.
+glm::quat turretOrientationTo(const glm::vec3 &direction) {
+    return turretOrientation(glm::vec3(turretPitchDegrees(direction), 0.0f, turretYawDegrees(direction)));
 }
 
 // Minigame actors idle on a looping "ready" animation (the fighters bank and
@@ -234,96 +225,27 @@ void intersectMeshes(const SceneNode &node,
     }
 }
 
-
-// An infinite axis wraps into [0, 360); any other keeps between its origin
-// plus the negative and positive tunnel deltas.
-float keepAxisInTunnel(float offset, float origin, float positive, float negative, bool infinite) {
-    if (infinite) {
-        const float wrapped = std::fmod(offset, 360.0f);
-        return wrapped < 0.0f ? wrapped + 360.0f : wrapped;
-    }
-    if (offset > origin + positive) {
-        return origin + positive;
-    }
-    if (offset < origin + negative) {
-        return origin + negative;
-    }
-    return offset;
-}
-
 } // namespace
 
-void TurretAim::configure(const MinigamePlayerSpec &player) {
-    _origin = player.startOffset;
-    _offset = _origin;
-    _tunnelPositive = glm::vec3(player.tunnelXPos, player.tunnelYPos, player.tunnelZPos);
-    _tunnelNegative = glm::vec3(player.tunnelXNeg, player.tunnelYNeg, player.tunnelZNeg);
-    _tunnelInfinite = player.tunnelInfinite;
-}
-
-void TurretAim::setOffset(const glm::vec3 &degrees) {
-    _offset = degrees;
-    keepInTunnel();
-}
-
-void TurretAim::turn(const glm::vec3 &degrees) {
-    setOffset(_offset + degrees);
-}
-
-void TurretAim::setOrigin(const glm::vec3 &degrees, bool trackPlaying) {
-    _origin = degrees;
-    if (!trackPlaying) {
-        _offset = degrees;
-    }
-}
-
-void TurretAim::keepInTunnel() {
-    for (int axis = 0; axis < 3; ++axis) {
-        _offset[axis] = keepAxisInTunnel(_offset[axis],
-                                         _origin[axis],
-                                         _tunnelPositive[axis],
-                                         _tunnelNegative[axis],
-                                         _tunnelInfinite[axis] != 0.0f);
-    }
-}
-
-glm::quat TurretAim::orientation() const {
-    return glm::angleAxis(glm::radians(_offset.z), glm::vec3(0.0f, 0.0f, 1.0f)) *
-           glm::angleAxis(glm::radians(_offset.x), glm::vec3(1.0f, 0.0f, 0.0f)) *
-           glm::angleAxis(glm::radians(_offset.y), glm::vec3(0.0f, 1.0f, 0.0f));
-}
-
-glm::vec3 TurretAim::forward() const {
-    return orientation() * kModelForward;
-}
-
-void TurretAimRate::configure(float lateralAcceleration, float movementPerSecond) {
-    _acceleration = lateralAcceleration;
-    _topRate = movementPerSecond;
-    reset();
-}
-
-void TurretAimRate::setDirection(int direction) {
-    _direction = direction > 0 ? 1 : (direction < 0 ? -1 : 0);
-}
-
-void TurretAimRate::reset() {
-    _direction = 0;
-    _rate = 0.0f;
+glm::quat turretOrientation(const glm::vec3 &degrees) {
+    return glm::angleAxis(glm::radians(degrees.z), glm::vec3(0.0f, 0.0f, 1.0f)) *
+           glm::angleAxis(glm::radians(degrees.x), glm::vec3(1.0f, 0.0f, 0.0f)) *
+           glm::angleAxis(glm::radians(degrees.y), glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
 // The rate follows dv/dt = a * (target - v) / top, the target being the held
 // direction times the top rate, which settles on the target with the time
 // constant top / a. Integrated in closed form over the step.
-float TurretAimRate::advance(float dt) {
-    if (dt <= 0.0f || _topRate <= 0.0f || _acceleration <= 0.0f) {
+float turretTurn(float &rate, int direction, float acceleration, float topRate, float dt) {
+    if (acceleration <= 0.0f) {
+        rate = 0.0f;
         return 0.0f;
     }
-    const float target = static_cast<float>(_direction) * _topRate;
-    const float k = _acceleration / _topRate;
+    const float target = static_cast<float>(direction) * topRate;
+    const float k = acceleration / topRate;
     const float decay = glm::exp(-k * dt);
-    const float angle = target * dt + (_rate - target) * (1.0f - decay) / k;
-    _rate = target + (_rate - target) * decay;
+    const float angle = target * dt + (rate - target) * (1.0f - decay) / k;
+    rate = target + (rate - target) * decay;
     return angle;
 }
 
@@ -639,7 +561,7 @@ void Turret::go(Follower &follower) {
     const int flags = follower.numLoops == 1 ? 0 : AnimationFlags::loop;
     follower.trackNode->playAnimation(follower.trackAnimation, nullptr, AnimationProperties::fromFlags(flags));
     if (follower.player) {
-        follower.trackNode->setAnimationSpeed(follower.trackAnimation, _speed / kDefaultSpeed);
+        updateTrackRate();
     }
     startEngineSound(follower);
 }
@@ -859,16 +781,16 @@ bool Turret::start(const MinigameSpec &spec, FirstPersonCamera *camera, const st
     _camera = camera;
     _elapsed = 0.0f;
     _heartbeatTime = 0.0f;
-    _trackPlaying = false;
-    _speed = kDefaultSpeed;
     _trackResRef = _spec.player.trackResRef;
-    _lateralAcceleration = _spec.lateralAccel > 0.0f ? _spec.lateralAccel : kDefaultLateralAcceleration;
+    _motion = MinigamePlayerMotion(_spec, _game.isTSL());
+    _pitchDirection = 0;
+    _yawDirection = 0;
     _nearClip = _spec.nearClip > 0.0f ? _spec.nearClip : kDefaultClipPlaneNear;
     _farClip = _spec.farClip > 0.0f ? _spec.farClip : kDefaultClipPlaneFar;
-    _aim = TurretAim();
 
     // The layout's obstacles are made first, then the player and the enemies.
-    // The player's creation script runs before its aim is read from the area.
+    // The player's creation script runs before its speeds and its aim are read
+    // from the area.
     loadObstacles();
     if (!loadPlayer()) {
         debug("turret: no visible player models loaded", LogChannel::Game);
@@ -878,10 +800,7 @@ bool Turret::start(const MinigameSpec &spec, FirstPersonCamera *camera, const st
     }
     _active = true;
     runScript(_player->scripts.onCreate, *_player);
-    _aim.configure(_spec.player);
-    const float movementPerSecond = _spec.movementPerSec > 0.0f ? _spec.movementPerSec : kDefaultMovementPerSecond;
-    _pitchRate.configure(_lateralAcceleration, movementPerSecond);
-    _yawRate.configure(_lateralAcceleration, movementPerSecond);
+    _motion.loadPlayer(_spec.player);
     loadEnemies();
     loadObstacleScripts();
 
@@ -904,11 +823,11 @@ bool Turret::start(const MinigameSpec &spec, FirstPersonCamera *camera, const st
     if (!_spec.music.empty()) {
         _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(_spec.music), AudioType::Music, kMusicSoundGroup, 1.0f, true);
     }
+    _motion.setTrackPlaying(true);
     go(*_player);
     for (auto it = _enemies.rbegin(); it != _enemies.rend(); ++it) {
         go(**it);
     }
-    _trackPlaying = true;
     updateAnchor();
     updatePlayerTransforms();
     updateCamera();
@@ -932,10 +851,7 @@ void Turret::stop() {
         _music.reset();
     }
     _active = false;
-    _trackPlaying = false;
     _camera = nullptr;
-    _pitchRate.reset();
-    _yawRate.reset();
     detachAll();
 }
 
@@ -1147,7 +1063,7 @@ void Turret::update(float dt) {
         }
     }
 
-    _aim.turn(glm::vec3(_pitchRate.advance(dt), 0.0f, _yawRate.advance(dt)));
+    updateAim(dt);
 
     updateAnchor();
     updatePlayerTransforms();
@@ -1177,7 +1093,7 @@ void Turret::update(float dt) {
         }
     }
     updateBullets(dt);
-    if (_player && _trackPlaying) {
+    if (_player && _motion.isTrackPlaying()) {
         checkBulletHits();
     }
 
@@ -1201,6 +1117,24 @@ void Turret::update(float dt) {
         } else {
             ++it;
         }
+    }
+    // After the scripts, which may have set the speed.
+    updateTrackRate();
+}
+
+void Turret::updateAim(float dt) {
+    const float acceleration = _motion.lateralAcceleration();
+    const float topRate = _motion.lateralTopSpeed();
+    glm::vec3 velocity = _motion.lateralVelocity();
+    const float pitch = turretTurn(velocity.x, _pitchDirection, acceleration, topRate, dt);
+    const float yaw = turretTurn(velocity.z, _yawDirection, acceleration, topRate, dt);
+    _motion.setLateralVelocity(velocity);
+    _motion.setOffset(_motion.offset() + glm::vec3(pitch, 0.0f, yaw));
+}
+
+void Turret::updateTrackRate() {
+    if (_motion.isTrackPlaying() && _player && _player->trackNode && !_player->trackAnimation.empty()) {
+        _player->trackNode->setAnimationSpeed(_player->trackAnimation, _motion.trackRate());
     }
 }
 
@@ -1280,7 +1214,7 @@ void Turret::updatePlayerTransforms() {
         _bodyRoot->setLocalTransform(glm::mat4(1.0f));
     }
     if (_turretRoot) {
-        _turretRoot->setLocalTransform(glm::mat4_cast(_aim.orientation()));
+        _turretRoot->setLocalTransform(glm::mat4_cast(turretOrientation(_motion.offset())));
     }
 }
 
@@ -1311,19 +1245,6 @@ void Turret::setCameraClip(float nearClip, float farClip) {
     _nearClip = glm::min(nearClip, farClip);
     _farClip = glm::max(nearClip, farClip);
     applyCameraProjection();
-}
-
-void Turret::setSpeed(float speed) {
-    _speed = speed;
-    if (_trackPlaying && _player && _player->trackNode && !_player->trackAnimation.empty()) {
-        _player->trackNode->setAnimationSpeed(_player->trackAnimation, speed / kDefaultSpeed);
-    }
-}
-
-void Turret::setLateralAcceleration(float acceleration) {
-    _lateralAcceleration = acceleration;
-    _pitchRate.setLateralAcceleration(acceleration);
-    _yawRate.setLateralAcceleration(acceleration);
 }
 
 float Turret::cameraAspect() const {
@@ -1420,7 +1341,7 @@ void Turret::updateEnemyFire(Follower &enemy, float dt) {
             inCone = false;
         }
         if (bank.modelNode) {
-            bank.modelNode->setLocalTransform(glm::mat4_cast(turretAimOrientation(yaw, pitch)));
+            bank.modelNode->setLocalTransform(glm::mat4_cast(turretOrientation(glm::vec3(pitch, 0.0f, yaw))));
         }
         if (!inCone || !bank.timer.tryFire()) {
             continue;
@@ -1448,7 +1369,7 @@ void Turret::updateEnemyFire(Follower &enemy, float dt) {
         }
         const glm::vec3 toShot = shotPoint - muzzle;
         const glm::quat heading = glm::length2(toShot) > 0.0f
-                                      ? turretAimOrientation(turretYawDegrees(toShot), turretPitchDegrees(toShot))
+                                      ? turretOrientationTo(toShot)
                                       : mountOrientation;
         spawnBullet(bank, muzzle, heading, enemy);
     }
@@ -1468,7 +1389,7 @@ void Turret::spawnBullet(const GunBank &bank,
     bullet.sim.direction = turretFireDirection(orientation);
     bullet.sim.speed = spec.bullet.speed;
     if (shooter.player && _game.isTSL()) {
-        bullet.sim.speed += _speed;
+        bullet.sim.speed += _motion.speed();
     }
     bullet.sim.lifespan = spec.bullet.lifespan;
     bullet.sim.damage = spec.bullet.damage;
@@ -1681,7 +1602,7 @@ void Turret::explodeBullet(Bullet &bullet, const BulletHit &hit) {
         return;
     }
     auto node = std::move(bullet.modelNode);
-    const glm::quat facing = turretAimOrientation(turretYawDegrees(hit.normal), turretPitchDegrees(hit.normal));
+    const glm::quat facing = turretOrientationTo(hit.normal);
     node->setLocalTransform(glm::translate(hit.position) * glm::mat4_cast(facing));
     silenceEmitters(*node, false);
     node->playAnimation("explode", nullptr, AnimationProperties::fromFlags(0));
@@ -1770,7 +1691,7 @@ void Turret::onDeath(Follower &follower, bool apply) {
     follower.dying = true;
     stopEngineSound(follower);
     if (follower.player) {
-        _trackPlaying = false;
+        _motion.setTrackPlaying(false);
         if (follower.trackNode && !follower.trackAnimation.empty()) {
             follower.trackNode->setAnimationSpeed(follower.trackAnimation, 0.0f);
         }
@@ -2069,19 +1990,19 @@ bool Turret::handleKeyDown(const input::KeyEvent &event) {
     switch (event.code) {
     case input::KeyCode::Up:
     case input::KeyCode::W:
-        _pitchRate.setDirection(pitchSign());
+        _pitchDirection = pitchSign();
         return true;
     case input::KeyCode::Down:
     case input::KeyCode::S:
-        _pitchRate.setDirection(-pitchSign());
+        _pitchDirection = -pitchSign();
         return true;
     case input::KeyCode::Left:
     case input::KeyCode::A:
-        _yawRate.setDirection(1);
+        _yawDirection = 1;
         return true;
     case input::KeyCode::Right:
     case input::KeyCode::D:
-        _yawRate.setDirection(-1);
+        _yawDirection = -1;
         return true;
     case input::KeyCode::Space:
         // A held key does not fire again.
@@ -2105,26 +2026,26 @@ bool Turret::handleKeyUp(const input::KeyEvent &event) {
     switch (event.code) {
     case input::KeyCode::Up:
     case input::KeyCode::W:
-        if (_pitchRate.direction() == pitchSign()) {
-            _pitchRate.setDirection(0);
+        if (_pitchDirection == pitchSign()) {
+            _pitchDirection = 0;
         }
         return true;
     case input::KeyCode::Down:
     case input::KeyCode::S:
-        if (_pitchRate.direction() == -pitchSign()) {
-            _pitchRate.setDirection(0);
+        if (_pitchDirection == -pitchSign()) {
+            _pitchDirection = 0;
         }
         return true;
     case input::KeyCode::Left:
     case input::KeyCode::A:
-        if (_yawRate.direction() == 1) {
-            _yawRate.setDirection(0);
+        if (_yawDirection == 1) {
+            _yawDirection = 0;
         }
         return true;
     case input::KeyCode::Right:
     case input::KeyCode::D:
-        if (_yawRate.direction() == -1) {
-            _yawRate.setDirection(0);
+        if (_yawDirection == -1) {
+            _yawDirection = 0;
         }
         return true;
     case input::KeyCode::Space:
@@ -2154,7 +2075,7 @@ bool Turret::handleMouseMotion(const input::MouseMotionEvent &event) {
     const float degreesPerPixel = glm::degrees(kMouseAimRadiansPerPixel);
     bind(_spec.mouse.axisX, _spec.mouse.flipAxisX, -event.xrel * degreesPerPixel);
     bind(_spec.mouse.axisY, _spec.mouse.flipAxisY, -event.yrel * degreesPerPixel * pitchSign());
-    _aim.turn(turn);
+    _motion.setOffset(_motion.offset() + turn);
     return true;
 }
 

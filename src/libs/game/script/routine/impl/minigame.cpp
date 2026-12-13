@@ -55,6 +55,21 @@ Turret::Follower *activePlayer(const RoutineContext &ctx) {
     return turret ? turret->player() : nullptr;
 }
 
+// The player's motion in the minigame that runs, the swoop race or the turret.
+MinigamePlayerMotion *minigameMotion(const RoutineContext &ctx) {
+    if (auto session = ctx.game.minigameSession()) {
+        return &session->motion();
+    }
+    auto turret = activeTurret(ctx);
+    return turret ? &turret->motion() : nullptr;
+}
+
+// The same, while the player is there: a turret's goes once its death has
+// played out.
+MinigamePlayerMotion *playerMotion(const RoutineContext &ctx) {
+    return ctx.game.minigameSession() || activePlayer(ctx) ? minigameMotion(ctx) : nullptr;
+}
+
 // The minigame object an argument names.
 Turret::Actor *actorArg(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
     auto turret = activeTurret(ctx);
@@ -137,16 +152,16 @@ static Variable SWMG_SetLateralAccelerationPerSecond(const std::vector<Variable>
     }
 
     // Execute
-    if (auto turret = activeTurret(ctx)) {
-        turret->setLateralAcceleration(fLAPS);
+    if (auto motion = minigameMotion(ctx)) {
+        motion->setLateralAcceleration(fLAPS);
     }
     return Variable::ofNull();
 }
 
 static Variable SWMG_GetLateralAccelerationPerSecond(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    auto turret = activeTurret(ctx);
-    return Variable::ofFloat(turret ? turret->lateralAcceleration() : 0.0f);
+    auto motion = minigameMotion(ctx);
+    return Variable::ofFloat(motion ? motion->lateralAcceleration() : 0.0f);
 }
 
 static Variable SWMG_SetSpeedBlurEffect(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -703,8 +718,8 @@ static Variable SWMG_IsGunBankTargetting(const std::vector<Variable> &args, cons
 
 static Variable SWMG_GetPlayerOffset(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    auto player = activePlayer(ctx);
-    return Variable::ofVector(player ? activeTurret(ctx)->aim().offset() : glm::vec3(0.0f));
+    auto motion = playerMotion(ctx);
+    return Variable::ofVector(motion ? motion->offset() : glm::vec3(0.0f));
 }
 
 static Variable SWMG_GetPlayerInvincibility(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -715,24 +730,26 @@ static Variable SWMG_GetPlayerInvincibility(const std::vector<Variable> &args, c
 
 static Variable SWMG_GetPlayerSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    auto player = activePlayer(ctx);
-    return Variable::ofFloat(player ? activeTurret(ctx)->speed() : 0.0f);
+    auto motion = playerMotion(ctx);
+    return Variable::ofFloat(motion ? motion->speed() : 0.0f);
 }
 
 static Variable SWMG_GetPlayerMinSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    throw RoutineNotImplementedException("SWMG_GetPlayerMinSpeed");
+    auto motion = playerMotion(ctx);
+    return Variable::ofFloat(motion ? motion->minSpeed() : 0.0f);
 }
 
 static Variable SWMG_GetPlayerAccelerationPerSecond(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    throw RoutineNotImplementedException("SWMG_GetPlayerAccelerationPerSecond");
+    auto motion = playerMotion(ctx);
+    return Variable::ofFloat(motion ? motion->acceleration() : 0.0f);
 }
 
 static Variable SWMG_GetPlayerTunnelPos(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    auto player = activePlayer(ctx);
-    return Variable::ofVector(player ? activeTurret(ctx)->aim().tunnelPositive() : glm::vec3(0.0f));
+    auto motion = playerMotion(ctx);
+    return Variable::ofVector(motion ? motion->tunnelPositive() : glm::vec3(0.0f));
 }
 
 static Variable SWMG_SetPlayerOffset(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -740,8 +757,8 @@ static Variable SWMG_SetPlayerOffset(const std::vector<Variable> &args, const Ro
     auto vOffset = getVector(args, 0);
 
     // Execute
-    if (activePlayer(ctx)) {
-        activeTurret(ctx)->aim().setOffset(vOffset);
+    if (auto motion = playerMotion(ctx)) {
+        motion->setOffset(vOffset);
     }
     return Variable::ofNull();
 }
@@ -763,8 +780,8 @@ static Variable SWMG_SetPlayerSpeed(const std::vector<Variable> &args, const Rou
     auto fSpeed = getFloat(args, 0);
 
     // Execute
-    if (activePlayer(ctx)) {
-        activeTurret(ctx)->setSpeed(fSpeed);
+    if (auto motion = playerMotion(ctx)) {
+        motion->setSpeed(fSpeed);
     }
     return Variable::ofNull();
 }
@@ -773,20 +790,22 @@ static Variable SWMG_SetPlayerMinSpeed(const std::vector<Variable> &args, const 
     // Load
     auto fMinSpeed = getFloat(args, 0);
 
-    // Transform
-
     // Execute
-    throw RoutineNotImplementedException("SWMG_SetPlayerMinSpeed");
+    if (auto motion = playerMotion(ctx)) {
+        motion->setMinSpeed(fMinSpeed);
+    }
+    return Variable::ofNull();
 }
 
 static Variable SWMG_SetPlayerAccelerationPerSecond(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto fAPS = getFloat(args, 0);
 
-    // Transform
-
     // Execute
-    throw RoutineNotImplementedException("SWMG_SetPlayerAccelerationPerSecond");
+    if (auto motion = playerMotion(ctx)) {
+        motion->setAcceleration(fAPS);
+    }
+    return Variable::ofNull();
 }
 
 static Variable SWMG_SetPlayerTunnelPos(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -794,16 +813,16 @@ static Variable SWMG_SetPlayerTunnelPos(const std::vector<Variable> &args, const
     auto vTunnel = getVector(args, 0);
 
     // Execute
-    if (activePlayer(ctx)) {
-        activeTurret(ctx)->aim().setTunnelPositive(vTunnel);
+    if (auto motion = playerMotion(ctx)) {
+        motion->setTunnelPositive(vTunnel);
     }
     return Variable::ofNull();
 }
 
 static Variable SWMG_GetPlayerTunnelNeg(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    auto player = activePlayer(ctx);
-    return Variable::ofVector(player ? activeTurret(ctx)->aim().tunnelNegative() : glm::vec3(0.0f));
+    auto motion = playerMotion(ctx);
+    return Variable::ofVector(motion ? motion->tunnelNegative() : glm::vec3(0.0f));
 }
 
 static Variable SWMG_SetPlayerTunnelNeg(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -811,16 +830,16 @@ static Variable SWMG_SetPlayerTunnelNeg(const std::vector<Variable> &args, const
     auto vTunnel = getVector(args, 0);
 
     // Execute
-    if (activePlayer(ctx)) {
-        activeTurret(ctx)->aim().setTunnelNegative(vTunnel);
+    if (auto motion = playerMotion(ctx)) {
+        motion->setTunnelNegative(vTunnel);
     }
     return Variable::ofNull();
 }
 
 static Variable SWMG_GetPlayerOrigin(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    auto player = activePlayer(ctx);
-    return Variable::ofVector(player ? activeTurret(ctx)->aim().origin() : glm::vec3(0.0f));
+    auto motion = playerMotion(ctx);
+    return Variable::ofVector(motion ? motion->origin() : glm::vec3(0.0f));
 }
 
 static Variable SWMG_SetPlayerOrigin(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -828,9 +847,8 @@ static Variable SWMG_SetPlayerOrigin(const std::vector<Variable> &args, const Ro
     auto vOrigin = getVector(args, 0);
 
     // Execute
-    if (activePlayer(ctx)) {
-        auto turret = activeTurret(ctx);
-        turret->aim().setOrigin(vOrigin, turret->trackPlaying());
+    if (auto motion = playerMotion(ctx)) {
+        motion->setOrigin(vOrigin);
     }
     return Variable::ofNull();
 }
@@ -937,17 +955,19 @@ static Variable SWMG_StartInvulnerability(const std::vector<Variable> &args, con
 
 static Variable SWMG_GetPlayerMaxSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    throw RoutineNotImplementedException("SWMG_GetPlayerMaxSpeed");
+    auto motion = playerMotion(ctx);
+    return Variable::ofFloat(motion ? motion->maxSpeed() : 0.0f);
 }
 
 static Variable SWMG_SetPlayerMaxSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto fMaxSpeed = getFloat(args, 0);
 
-    // Transform
-
     // Execute
-    throw RoutineNotImplementedException("SWMG_SetPlayerMaxSpeed");
+    if (auto motion = playerMotion(ctx)) {
+        motion->setMaxSpeed(fMaxSpeed);
+    }
+    return Variable::ofNull();
 }
 
 static Variable SWMG_GetSoundFrequency(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -1013,8 +1033,8 @@ static Variable SWMG_SetSoundVolume(const std::vector<Variable> &args, const Rou
 
 static Variable SWMG_GetPlayerTunnelInfinite(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    auto player = activePlayer(ctx);
-    return Variable::ofVector(player ? activeTurret(ctx)->aim().tunnelInfinite() : glm::vec3(0.0f));
+    auto motion = playerMotion(ctx);
+    return Variable::ofVector(motion ? motion->tunnelInfinite() : glm::vec3(0.0f));
 }
 
 static Variable SWMG_SetPlayerTunnelInfinite(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -1022,8 +1042,8 @@ static Variable SWMG_SetPlayerTunnelInfinite(const std::vector<Variable> &args, 
     auto vInfinite = getVector(args, 0);
 
     // Execute
-    if (activePlayer(ctx)) {
-        activeTurret(ctx)->aim().setTunnelInfinite(vInfinite);
+    if (auto motion = playerMotion(ctx)) {
+        motion->setTunnelInfinite(vInfinite);
     }
     return Variable::ofNull();
 }
@@ -1093,9 +1113,10 @@ static Variable SWMG_PlayerApplyForce(const std::vector<Variable> &args, const R
     throw RoutineNotImplementedException("SWMG_PlayerApplyForce");
 }
 
-// The swoop race runs on MinigameSession, the turret on Turret. Every SWMG_
-// routine but SWMG_SetSpeedBlurEffect has one body for each, and goes to the
-// one that is running (see sessionOrTurret).
+// The swoop race runs on MinigameSession, the turret on Turret. The SWMG_
+// routines for the player's motion, which the two share, and
+// SWMG_SetSpeedBlurEffect have one body. Every other has one for each, and
+// goes to the one that is running (see sessionOrTurret).
 namespace session {
 
 namespace {
@@ -1149,32 +1170,6 @@ int mgSoundSlot(int sound) {
 }
 
 } // namespace
-
-static Variable SWMG_SetLateralAccelerationPerSecond(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto fLAPS = getFloat(args, 0);
-
-    // Transform
-    // TSL scales the acceleration by the player's dexterity.
-    if (ctx.game.isTSL()) {
-        if (auto leader = ctx.game.party().getLeader()) {
-            int dexterity = leader->attributes().getAbilityModifier(Ability::Dexterity);
-            fLAPS += fLAPS * static_cast<float>(dexterity) * 0.3f;
-        }
-    }
-
-    // Execute
-    if (auto session = mgSession(ctx)) {
-        session->setLateralAccel(fLAPS);
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_GetLateralAccelerationPerSecond(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto session = mgSession(ctx);
-    return Variable::ofFloat(session ? session->lateralAccel() : 0.0f);
-}
 
 static Variable SWMG_GetLastEvent(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
@@ -1697,52 +1692,11 @@ static Variable SWMG_IsGunBankTargetting(const std::vector<Variable> &args, cons
     return Variable::ofInt((bank && oFollower->kind == MinigameActorKind::Enemy) ? 1 : 0);
 }
 
-static Variable SWMG_GetPlayerOffset(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto session = mgSession(ctx);
-    return Variable::ofVector(session ? session->offset() : glm::vec3(0.0f));
-}
-
 static Variable SWMG_GetPlayerInvincibility(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
     auto session = mgSession(ctx);
     auto player = session ? session->player() : nullptr;
     return Variable::ofFloat(player ? player->invincePeriod : 0.0f);
-}
-
-static Variable SWMG_GetPlayerSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto session = mgSession(ctx);
-    return Variable::ofFloat(session ? session->playerSpeed() : 0.0f);
-}
-
-static Variable SWMG_GetPlayerMinSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto session = mgSession(ctx);
-    return Variable::ofFloat(session ? session->minSpeed() : 0.0f);
-}
-
-static Variable SWMG_GetPlayerAccelerationPerSecond(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto session = mgSession(ctx);
-    return Variable::ofFloat(session ? session->accelPerSecond() : 0.0f);
-}
-
-static Variable SWMG_GetPlayerTunnelPos(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto session = mgSession(ctx);
-    return Variable::ofVector(session ? session->tunnelPos() : glm::vec3(0.0f));
-}
-
-static Variable SWMG_SetPlayerOffset(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto vOffset = getVector(args, 0);
-
-    // Execute
-    if (auto session = mgSession(ctx)) {
-        session->setPlayerOffset(vOffset);
-    }
-    return Variable::ofNull();
 }
 
 static Variable SWMG_SetPlayerInvincibility(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -1754,84 +1708,6 @@ static Variable SWMG_SetPlayerInvincibility(const std::vector<Variable> &args, c
     auto player = session ? session->player() : nullptr;
     if (player && fInvincibility >= 0.0f) {
         player->invincePeriod = fInvincibility;
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetPlayerSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto fSpeed = getFloat(args, 0);
-
-    // Execute
-    if (auto session = mgSession(ctx)) {
-        session->setPlayerSpeed(fSpeed);
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetPlayerMinSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto fMinSpeed = getFloat(args, 0);
-
-    // Execute
-    if (auto session = mgSession(ctx)) {
-        session->setMinSpeed(fMinSpeed);
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetPlayerAccelerationPerSecond(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto fAPS = getFloat(args, 0);
-
-    // Execute
-    if (auto session = mgSession(ctx)) {
-        session->setAccelPerSecond(fAPS);
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetPlayerTunnelPos(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto vTunnel = getVector(args, 0);
-
-    // Execute
-    if (auto session = mgSession(ctx)) {
-        session->setTunnelPos(vTunnel);
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_GetPlayerTunnelNeg(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto session = mgSession(ctx);
-    return Variable::ofVector(session ? session->tunnelNeg() : glm::vec3(0.0f));
-}
-
-static Variable SWMG_SetPlayerTunnelNeg(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto vTunnel = getVector(args, 0);
-
-    // Execute
-    if (auto session = mgSession(ctx)) {
-        session->setTunnelNeg(vTunnel);
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_GetPlayerOrigin(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto session = mgSession(ctx);
-    return Variable::ofVector(session ? session->origin() : glm::vec3(0.0f));
-}
-
-static Variable SWMG_SetPlayerOrigin(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto vOrigin = getVector(args, 0);
-
-    // Execute
-    if (auto session = mgSession(ctx)) {
-        session->setPlayerOrigin(vOrigin);
     }
     return Variable::ofNull();
 }
@@ -1935,23 +1811,6 @@ static Variable SWMG_StartInvulnerability(const std::vector<Variable> &args, con
     return Variable::ofNull();
 }
 
-static Variable SWMG_GetPlayerMaxSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto session = mgSession(ctx);
-    return Variable::ofFloat(session ? session->maxSpeed() : 0.0f);
-}
-
-static Variable SWMG_SetPlayerMaxSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto fMaxSpeed = getFloat(args, 0);
-
-    // Execute
-    if (auto session = mgSession(ctx)) {
-        session->setPlayerMaxSpeed(fMaxSpeed);
-    }
-    return Variable::ofNull();
-}
-
 static Variable SWMG_GetSoundFrequency(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto oFollower = mgFollower(mgActor(args, 0, ctx));
@@ -2018,23 +1877,6 @@ static Variable SWMG_SetSoundVolume(const std::vector<Variable> &args, const Rou
     return Variable::ofNull();
 }
 
-static Variable SWMG_GetPlayerTunnelInfinite(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto session = mgSession(ctx);
-    return Variable::ofVector(session ? session->tunnelInfinite() : glm::vec3(0.0f));
-}
-
-static Variable SWMG_SetPlayerTunnelInfinite(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto vInfinite = getVector(args, 0);
-
-    // Execute
-    if (auto session = mgSession(ctx)) {
-        session->setTunnelInfinite(vInfinite);
-    }
-    return Variable::ofNull();
-}
-
 static Variable SWMG_GetSwoopUpgrade(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto nSlot = getInt(args, 0);
@@ -2063,8 +1905,8 @@ static Variable SWMG_SetFollowerPosition(const std::vector<Variable> &args, cons
     if (!session) {
         return Variable::ofVector(glm::vec3(0.0f));
     }
-    session->setPlayerOffset(vPos);
-    return Variable::ofVector(session->offset());
+    session->motion().setOffset(vPos);
+    return Variable::ofVector(session->motion().offset());
 }
 
 static Variable SWMG_DestroyMiniGameObject(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -2085,7 +1927,7 @@ static Variable SWMG_SetJumpSpeed(const std::vector<Variable> &args, const Routi
 
     // Execute
     if (auto session = mgSession(ctx)) {
-        session->setJumpSpeed(fSpeed);
+        session->motion().setJumpSpeed(fSpeed);
     }
     return Variable::ofNull();
 }
@@ -2114,8 +1956,8 @@ Variable sessionOrTurret(const std::vector<Variable> &args, const RoutineContext
 } // namespace
 
 void Routines::registerMinigameKotorRoutines() {
-    insert(520, "SWMG_SetLateralAccelerationPerSecond", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetLateralAccelerationPerSecond, &SWMG_SetLateralAccelerationPerSecond>);
-    insert(521, "SWMG_GetLateralAccelerationPerSecond", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetLateralAccelerationPerSecond, &SWMG_GetLateralAccelerationPerSecond>);
+    insert(520, "SWMG_SetLateralAccelerationPerSecond", R_VOID, {R_FLOAT}, &SWMG_SetLateralAccelerationPerSecond);
+    insert(521, "SWMG_GetLateralAccelerationPerSecond", R_FLOAT, {}, &SWMG_GetLateralAccelerationPerSecond);
     insert(563, "SWMG_SetSpeedBlurEffect", R_VOID, {R_INT, R_FLOAT}, &SWMG_SetSpeedBlurEffect);
     insert(583, "SWMG_GetLastEvent", R_STRING, {}, &sessionOrTurret<&session::SWMG_GetLastEvent, &SWMG_GetLastEvent>);
     insert(584, "SWMG_GetLastEventModelName", R_STRING, {}, &sessionOrTurret<&session::SWMG_GetLastEventModelName, &SWMG_GetLastEventModelName>);
@@ -2175,22 +2017,22 @@ void Routines::registerMinigameKotorRoutines() {
     insert(638, "SWMG_SetGunBankTarget", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetGunBankTarget, &SWMG_SetGunBankTarget>);
     insert(639, "SWMG_GetLastBulletHitPart", R_STRING, {}, &sessionOrTurret<&session::SWMG_GetLastBulletHitPart, &SWMG_GetLastBulletHitPart>);
     insert(640, "SWMG_IsGunBankTargetting", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_IsGunBankTargetting, &SWMG_IsGunBankTargetting>);
-    insert(641, "SWMG_GetPlayerOffset", R_VECTOR, {}, &sessionOrTurret<&session::SWMG_GetPlayerOffset, &SWMG_GetPlayerOffset>);
+    insert(641, "SWMG_GetPlayerOffset", R_VECTOR, {}, &SWMG_GetPlayerOffset);
     insert(642, "SWMG_GetPlayerInvincibility", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerInvincibility, &SWMG_GetPlayerInvincibility>);
-    insert(643, "SWMG_GetPlayerSpeed", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerSpeed, &SWMG_GetPlayerSpeed>);
-    insert(644, "SWMG_GetPlayerMinSpeed", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerMinSpeed, &SWMG_GetPlayerMinSpeed>);
-    insert(645, "SWMG_GetPlayerAccelerationPerSecond", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerAccelerationPerSecond, &SWMG_GetPlayerAccelerationPerSecond>);
-    insert(646, "SWMG_GetPlayerTunnelPos", R_VECTOR, {}, &sessionOrTurret<&session::SWMG_GetPlayerTunnelPos, &SWMG_GetPlayerTunnelPos>);
-    insert(647, "SWMG_SetPlayerOffset", R_VOID, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetPlayerOffset, &SWMG_SetPlayerOffset>);
+    insert(643, "SWMG_GetPlayerSpeed", R_FLOAT, {}, &SWMG_GetPlayerSpeed);
+    insert(644, "SWMG_GetPlayerMinSpeed", R_FLOAT, {}, &SWMG_GetPlayerMinSpeed);
+    insert(645, "SWMG_GetPlayerAccelerationPerSecond", R_FLOAT, {}, &SWMG_GetPlayerAccelerationPerSecond);
+    insert(646, "SWMG_GetPlayerTunnelPos", R_VECTOR, {}, &SWMG_GetPlayerTunnelPos);
+    insert(647, "SWMG_SetPlayerOffset", R_VOID, {R_VECTOR}, &SWMG_SetPlayerOffset);
     insert(648, "SWMG_SetPlayerInvincibility", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetPlayerInvincibility, &SWMG_SetPlayerInvincibility>);
-    insert(649, "SWMG_SetPlayerSpeed", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetPlayerSpeed, &SWMG_SetPlayerSpeed>);
-    insert(650, "SWMG_SetPlayerMinSpeed", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetPlayerMinSpeed, &SWMG_SetPlayerMinSpeed>);
-    insert(651, "SWMG_SetPlayerAccelerationPerSecond", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetPlayerAccelerationPerSecond, &SWMG_SetPlayerAccelerationPerSecond>);
-    insert(652, "SWMG_SetPlayerTunnelPos", R_VOID, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetPlayerTunnelPos, &SWMG_SetPlayerTunnelPos>);
-    insert(653, "SWMG_GetPlayerTunnelNeg", R_VECTOR, {}, &sessionOrTurret<&session::SWMG_GetPlayerTunnelNeg, &SWMG_GetPlayerTunnelNeg>);
-    insert(654, "SWMG_SetPlayerTunnelNeg", R_VOID, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetPlayerTunnelNeg, &SWMG_SetPlayerTunnelNeg>);
-    insert(655, "SWMG_GetPlayerOrigin", R_VECTOR, {}, &sessionOrTurret<&session::SWMG_GetPlayerOrigin, &SWMG_GetPlayerOrigin>);
-    insert(656, "SWMG_SetPlayerOrigin", R_VOID, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetPlayerOrigin, &SWMG_SetPlayerOrigin>);
+    insert(649, "SWMG_SetPlayerSpeed", R_VOID, {R_FLOAT}, &SWMG_SetPlayerSpeed);
+    insert(650, "SWMG_SetPlayerMinSpeed", R_VOID, {R_FLOAT}, &SWMG_SetPlayerMinSpeed);
+    insert(651, "SWMG_SetPlayerAccelerationPerSecond", R_VOID, {R_FLOAT}, &SWMG_SetPlayerAccelerationPerSecond);
+    insert(652, "SWMG_SetPlayerTunnelPos", R_VOID, {R_VECTOR}, &SWMG_SetPlayerTunnelPos);
+    insert(653, "SWMG_GetPlayerTunnelNeg", R_VECTOR, {}, &SWMG_GetPlayerTunnelNeg);
+    insert(654, "SWMG_SetPlayerTunnelNeg", R_VOID, {R_VECTOR}, &SWMG_SetPlayerTunnelNeg);
+    insert(655, "SWMG_GetPlayerOrigin", R_VECTOR, {}, &SWMG_GetPlayerOrigin);
+    insert(656, "SWMG_SetPlayerOrigin", R_VOID, {R_VECTOR}, &SWMG_SetPlayerOrigin);
     insert(657, "SWMG_GetGunBankHorizontalSpread", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankHorizontalSpread, &SWMG_GetGunBankHorizontalSpread>);
     insert(658, "SWMG_GetGunBankVerticalSpread", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankVerticalSpread, &SWMG_GetGunBankVerticalSpread>);
     insert(659, "SWMG_GetGunBankSensingRadius", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankSensingRadius, &SWMG_GetGunBankSensingRadius>);
@@ -2201,21 +2043,21 @@ void Routines::registerMinigameKotorRoutines() {
     insert(664, "SWMG_SetGunBankInaccuracy", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankInaccuracy, &SWMG_SetGunBankInaccuracy>);
     insert(665, "SWMG_GetIsInvulnerable", R_INT, {R_OBJECT}, &sessionOrTurret<&session::SWMG_GetIsInvulnerable, &SWMG_GetIsInvulnerable>);
     insert(666, "SWMG_StartInvulnerability", R_VOID, {R_OBJECT}, &sessionOrTurret<&session::SWMG_StartInvulnerability, &SWMG_StartInvulnerability>);
-    insert(667, "SWMG_GetPlayerMaxSpeed", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerMaxSpeed, &SWMG_GetPlayerMaxSpeed>);
-    insert(668, "SWMG_SetPlayerMaxSpeed", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetPlayerMaxSpeed, &SWMG_SetPlayerMaxSpeed>);
+    insert(667, "SWMG_GetPlayerMaxSpeed", R_FLOAT, {}, &SWMG_GetPlayerMaxSpeed);
+    insert(668, "SWMG_SetPlayerMaxSpeed", R_VOID, {R_FLOAT}, &SWMG_SetPlayerMaxSpeed);
     insert(683, "SWMG_GetSoundFrequency", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundFrequency, &SWMG_GetSoundFrequency>);
     insert(684, "SWMG_SetSoundFrequency", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundFrequency, &SWMG_SetSoundFrequency>);
     insert(685, "SWMG_GetSoundFrequencyIsRandom", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundFrequencyIsRandom, &SWMG_GetSoundFrequencyIsRandom>);
     insert(686, "SWMG_SetSoundFrequencyIsRandom", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundFrequencyIsRandom, &SWMG_SetSoundFrequencyIsRandom>);
     insert(687, "SWMG_GetSoundVolume", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundVolume, &SWMG_GetSoundVolume>);
     insert(688, "SWMG_SetSoundVolume", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundVolume, &SWMG_SetSoundVolume>);
-    insert(717, "SWMG_GetPlayerTunnelInfinite", R_VECTOR, {}, &sessionOrTurret<&session::SWMG_GetPlayerTunnelInfinite, &SWMG_GetPlayerTunnelInfinite>);
-    insert(718, "SWMG_SetPlayerTunnelInfinite", R_VOID, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetPlayerTunnelInfinite, &SWMG_SetPlayerTunnelInfinite>);
+    insert(717, "SWMG_GetPlayerTunnelInfinite", R_VECTOR, {}, &SWMG_GetPlayerTunnelInfinite);
+    insert(718, "SWMG_SetPlayerTunnelInfinite", R_VOID, {R_VECTOR}, &SWMG_SetPlayerTunnelInfinite);
 }
 
 void Routines::registerMinigameTslRoutines() {
-    insert(520, "SWMG_SetLateralAccelerationPerSecond", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetLateralAccelerationPerSecond, &SWMG_SetLateralAccelerationPerSecond>);
-    insert(521, "SWMG_GetLateralAccelerationPerSecond", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetLateralAccelerationPerSecond, &SWMG_GetLateralAccelerationPerSecond>);
+    insert(520, "SWMG_SetLateralAccelerationPerSecond", R_VOID, {R_FLOAT}, &SWMG_SetLateralAccelerationPerSecond);
+    insert(521, "SWMG_GetLateralAccelerationPerSecond", R_FLOAT, {}, &SWMG_GetLateralAccelerationPerSecond);
     insert(563, "SWMG_SetSpeedBlurEffect", R_VOID, {R_INT, R_FLOAT}, &SWMG_SetSpeedBlurEffect);
     insert(583, "SWMG_GetLastEvent", R_STRING, {}, &sessionOrTurret<&session::SWMG_GetLastEvent, &SWMG_GetLastEvent>);
     insert(584, "SWMG_GetLastEventModelName", R_STRING, {}, &sessionOrTurret<&session::SWMG_GetLastEventModelName, &SWMG_GetLastEventModelName>);
@@ -2275,22 +2117,22 @@ void Routines::registerMinigameTslRoutines() {
     insert(638, "SWMG_SetGunBankTarget", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetGunBankTarget, &SWMG_SetGunBankTarget>);
     insert(639, "SWMG_GetLastBulletHitPart", R_STRING, {}, &sessionOrTurret<&session::SWMG_GetLastBulletHitPart, &SWMG_GetLastBulletHitPart>);
     insert(640, "SWMG_IsGunBankTargetting", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_IsGunBankTargetting, &SWMG_IsGunBankTargetting>);
-    insert(641, "SWMG_GetPlayerOffset", R_VECTOR, {}, &sessionOrTurret<&session::SWMG_GetPlayerOffset, &SWMG_GetPlayerOffset>);
+    insert(641, "SWMG_GetPlayerOffset", R_VECTOR, {}, &SWMG_GetPlayerOffset);
     insert(642, "SWMG_GetPlayerInvincibility", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerInvincibility, &SWMG_GetPlayerInvincibility>);
-    insert(643, "SWMG_GetPlayerSpeed", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerSpeed, &SWMG_GetPlayerSpeed>);
-    insert(644, "SWMG_GetPlayerMinSpeed", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerMinSpeed, &SWMG_GetPlayerMinSpeed>);
-    insert(645, "SWMG_GetPlayerAccelerationPerSecond", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerAccelerationPerSecond, &SWMG_GetPlayerAccelerationPerSecond>);
-    insert(646, "SWMG_GetPlayerTunnelPos", R_VECTOR, {}, &sessionOrTurret<&session::SWMG_GetPlayerTunnelPos, &SWMG_GetPlayerTunnelPos>);
-    insert(647, "SWMG_SetPlayerOffset", R_VOID, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetPlayerOffset, &SWMG_SetPlayerOffset>);
+    insert(643, "SWMG_GetPlayerSpeed", R_FLOAT, {}, &SWMG_GetPlayerSpeed);
+    insert(644, "SWMG_GetPlayerMinSpeed", R_FLOAT, {}, &SWMG_GetPlayerMinSpeed);
+    insert(645, "SWMG_GetPlayerAccelerationPerSecond", R_FLOAT, {}, &SWMG_GetPlayerAccelerationPerSecond);
+    insert(646, "SWMG_GetPlayerTunnelPos", R_VECTOR, {}, &SWMG_GetPlayerTunnelPos);
+    insert(647, "SWMG_SetPlayerOffset", R_VOID, {R_VECTOR}, &SWMG_SetPlayerOffset);
     insert(648, "SWMG_SetPlayerInvincibility", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetPlayerInvincibility, &SWMG_SetPlayerInvincibility>);
-    insert(649, "SWMG_SetPlayerSpeed", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetPlayerSpeed, &SWMG_SetPlayerSpeed>);
-    insert(650, "SWMG_SetPlayerMinSpeed", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetPlayerMinSpeed, &SWMG_SetPlayerMinSpeed>);
-    insert(651, "SWMG_SetPlayerAccelerationPerSecond", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetPlayerAccelerationPerSecond, &SWMG_SetPlayerAccelerationPerSecond>);
-    insert(652, "SWMG_SetPlayerTunnelPos", R_VOID, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetPlayerTunnelPos, &SWMG_SetPlayerTunnelPos>);
-    insert(653, "SWMG_GetPlayerTunnelNeg", R_VECTOR, {}, &sessionOrTurret<&session::SWMG_GetPlayerTunnelNeg, &SWMG_GetPlayerTunnelNeg>);
-    insert(654, "SWMG_SetPlayerTunnelNeg", R_VOID, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetPlayerTunnelNeg, &SWMG_SetPlayerTunnelNeg>);
-    insert(655, "SWMG_GetPlayerOrigin", R_VECTOR, {}, &sessionOrTurret<&session::SWMG_GetPlayerOrigin, &SWMG_GetPlayerOrigin>);
-    insert(656, "SWMG_SetPlayerOrigin", R_VOID, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetPlayerOrigin, &SWMG_SetPlayerOrigin>);
+    insert(649, "SWMG_SetPlayerSpeed", R_VOID, {R_FLOAT}, &SWMG_SetPlayerSpeed);
+    insert(650, "SWMG_SetPlayerMinSpeed", R_VOID, {R_FLOAT}, &SWMG_SetPlayerMinSpeed);
+    insert(651, "SWMG_SetPlayerAccelerationPerSecond", R_VOID, {R_FLOAT}, &SWMG_SetPlayerAccelerationPerSecond);
+    insert(652, "SWMG_SetPlayerTunnelPos", R_VOID, {R_VECTOR}, &SWMG_SetPlayerTunnelPos);
+    insert(653, "SWMG_GetPlayerTunnelNeg", R_VECTOR, {}, &SWMG_GetPlayerTunnelNeg);
+    insert(654, "SWMG_SetPlayerTunnelNeg", R_VOID, {R_VECTOR}, &SWMG_SetPlayerTunnelNeg);
+    insert(655, "SWMG_GetPlayerOrigin", R_VECTOR, {}, &SWMG_GetPlayerOrigin);
+    insert(656, "SWMG_SetPlayerOrigin", R_VOID, {R_VECTOR}, &SWMG_SetPlayerOrigin);
     insert(657, "SWMG_GetGunBankHorizontalSpread", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankHorizontalSpread, &SWMG_GetGunBankHorizontalSpread>);
     insert(658, "SWMG_GetGunBankVerticalSpread", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankVerticalSpread, &SWMG_GetGunBankVerticalSpread>);
     insert(659, "SWMG_GetGunBankSensingRadius", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankSensingRadius, &SWMG_GetGunBankSensingRadius>);
@@ -2301,16 +2143,16 @@ void Routines::registerMinigameTslRoutines() {
     insert(664, "SWMG_SetGunBankInaccuracy", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankInaccuracy, &SWMG_SetGunBankInaccuracy>);
     insert(665, "SWMG_GetIsInvulnerable", R_INT, {R_OBJECT}, &sessionOrTurret<&session::SWMG_GetIsInvulnerable, &SWMG_GetIsInvulnerable>);
     insert(666, "SWMG_StartInvulnerability", R_VOID, {R_OBJECT}, &sessionOrTurret<&session::SWMG_StartInvulnerability, &SWMG_StartInvulnerability>);
-    insert(667, "SWMG_GetPlayerMaxSpeed", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerMaxSpeed, &SWMG_GetPlayerMaxSpeed>);
-    insert(668, "SWMG_SetPlayerMaxSpeed", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetPlayerMaxSpeed, &SWMG_SetPlayerMaxSpeed>);
+    insert(667, "SWMG_GetPlayerMaxSpeed", R_FLOAT, {}, &SWMG_GetPlayerMaxSpeed);
+    insert(668, "SWMG_SetPlayerMaxSpeed", R_VOID, {R_FLOAT}, &SWMG_SetPlayerMaxSpeed);
     insert(683, "SWMG_GetSoundFrequency", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundFrequency, &SWMG_GetSoundFrequency>);
     insert(684, "SWMG_SetSoundFrequency", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundFrequency, &SWMG_SetSoundFrequency>);
     insert(685, "SWMG_GetSoundFrequencyIsRandom", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundFrequencyIsRandom, &SWMG_GetSoundFrequencyIsRandom>);
     insert(686, "SWMG_SetSoundFrequencyIsRandom", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundFrequencyIsRandom, &SWMG_SetSoundFrequencyIsRandom>);
     insert(687, "SWMG_GetSoundVolume", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundVolume, &SWMG_GetSoundVolume>);
     insert(688, "SWMG_SetSoundVolume", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundVolume, &SWMG_SetSoundVolume>);
-    insert(717, "SWMG_GetPlayerTunnelInfinite", R_VECTOR, {}, &sessionOrTurret<&session::SWMG_GetPlayerTunnelInfinite, &SWMG_GetPlayerTunnelInfinite>);
-    insert(718, "SWMG_SetPlayerTunnelInfinite", R_VOID, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetPlayerTunnelInfinite, &SWMG_SetPlayerTunnelInfinite>);
+    insert(717, "SWMG_GetPlayerTunnelInfinite", R_VECTOR, {}, &SWMG_GetPlayerTunnelInfinite);
+    insert(718, "SWMG_SetPlayerTunnelInfinite", R_VOID, {R_VECTOR}, &SWMG_SetPlayerTunnelInfinite);
     insert(782, "SWMG_GetSwoopUpgrade", R_INT, {R_INT}, &sessionOrTurret<&session::SWMG_GetSwoopUpgrade, &SWMG_GetSwoopUpgrade>);
     insert(789, "SWMG_GetTrackPosition", R_VECTOR, {R_OBJECT}, &sessionOrTurret<&session::SWMG_GetTrackPosition, &SWMG_GetTrackPosition>);
     insert(790, "SWMG_SetFollowerPosition", R_VECTOR, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetFollowerPosition, &SWMG_SetFollowerPosition>);
