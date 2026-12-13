@@ -1387,6 +1387,51 @@ TEST(ModelSceneNode, should_blend_a_clip_in_alike_at_any_frame_rate) {
     }
 }
 
+// A clip replaced in the frame it started never posed, and the clip that
+// replaced it blends in from the pose the model shows.
+TEST(ModelSceneNode, should_blend_in_past_a_clip_replaced_before_it_posed) {
+    GraphicsOptions graphicsOpt;
+    MockRenderPipelineFactory pipelineFactory;
+    TestGraphicsModule graphicsModule;
+    graphicsModule.init();
+    TestAudioModule audioModule;
+    audioModule.init();
+    TestResourceModule resourceModule;
+    resourceModule.init();
+    SceneGraph scene("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    // Each clip moves the root from the origin to its end over a second, and
+    // blends in over half a second.
+    const float transitionTime = 0.5f;
+    auto makeClip = [transitionTime](const std::string &name, const glm::vec3 &end) {
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+        root->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
+        root->vectorTracks()[ControllerTypes::position].add(1.0f, end);
+        return std::make_shared<Animation>(name, 1.0f, transitionTime, "root_node", root, std::vector<Animation::Event>());
+    };
+    auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    auto animations = std::vector<std::shared_ptr<Animation>> {
+        makeClip("first", glm::vec3(1.0f)),
+        makeClip("second", glm::vec3(2.0f)),
+        makeClip("third", glm::vec3(3.0f))};
+    auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
+    auto node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    node->init();
+    node->playAnimation("first", nullptr, AnimationProperties::fromFlags(AnimationFlags::blend));
+    node->update(1.0f);
+
+    node->playAnimation("second", nullptr, AnimationProperties::fromFlags(AnimationFlags::blend));
+    node->playAnimation("third", nullptr, AnimationProperties::fromFlags(AnimationFlags::blend));
+    node->update(kReferenceFrameTime);
+
+    // One reference frame into its transition, "third" has pulled the root
+    // its weight's share of the way from where "first" left it toward its own
+    // pose.
+    const float weight = kReferenceFrameTime / transitionTime;
+    const float target = 3.0f * kReferenceFrameTime;
+    EXPECT_NEAR(1.0f + weight * (target - 1.0f), node->getNodeByName("root_node")->localTransform()[3].x, 1e-5);
+}
+
 namespace {
 
 // A square across the plane x = 0 of its model, |y| and |z| up to 0.5,
