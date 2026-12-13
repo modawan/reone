@@ -59,49 +59,6 @@ struct ServicesView;
 glm::quat turretOrientation(const glm::vec3 &degrees);
 
 /**
- * Rate-of-fire gate for a single gun bank: the bank's time between shots. A
- * shot fired in the update it came due in counts from when it was due, so a
- * gun that keeps firing is as fast at any frame rate.
- */
-class TurretGunTimer {
-public:
-    explicit TurretGunTimer(float rateOfFire = 0.0f) :
-        _rateOfFire(rateOfFire) {
-    }
-
-    void update(float dt);
-
-    bool ready() const { return _cooldown <= 0.0f; }
-
-    /**
-     * Consume the gate: returns false (and changes nothing) when still cooling
-     * down, otherwise arms the cooldown and returns true.
-     */
-    bool tryFire();
-
-    /** After a shot, whether the next was due in the same update too, and is taken. */
-    bool catchUp();
-
-    /** How long before the end of the last update the shot just taken was due. */
-    float overdue() const { return _overdue; }
-
-    /**
-     * A new time between shots. A shot counting down within the old time is
-     * brought forward, or put back, by the difference.
-     */
-    void setRateOfFire(float rateOfFire);
-
-    float cooldown() const { return _cooldown; }
-    float rateOfFire() const { return _rateOfFire; }
-
-private:
-    float _rateOfFire {0.0f};
-    float _cooldown {0.0f};
-    /** How long ago the cooldown ran out, at the end of the update it did in. */
-    float _overdue {0.0f};
-};
-
-/**
  * Scene-free state of a bullet in flight.
  */
 struct TurretBullet {
@@ -277,11 +234,10 @@ public:
         std::string collisionSound;
     };
 
-    struct GunBank {
-        /** The bank as authored, changed by scripts. */
-        MinigameGunBankSpec spec;
+    struct GunBank : MinigameGunBank {
+        using MinigameGunBank::MinigameGunBank;
+
         std::shared_ptr<scene::ModelSceneNode> modelNode;
-        TurretGunTimer timer;
     };
 
     struct Actor;
@@ -330,13 +286,6 @@ public:
         uint32_t id() const;
     };
 
-    /** The volume, frequency and random frequency of an engine or death sound. */
-    struct SoundSettings {
-        int volume {0};
-        int frequency {0};
-        int frequencyIsRandom {0};
-    };
-
     /** The player or an enemy: an actor that rides a track. */
     struct Follower : Actor {
         bool player {false};
@@ -351,7 +300,7 @@ public:
         /** The engine's looping sound, heard where the follower is while its track plays. */
         std::string engineSound;
         std::shared_ptr<audio::AudioSource> engineSource;
-        std::array<SoundSettings, 2> sounds;
+        std::array<MinigameSoundSettings, 2> soundSettings;
 
         int hitPoints {100};
         int maxHitPoints {0};
@@ -387,14 +336,6 @@ public:
 
         /** The bullet target bit it answers to: 1 the player, 2 an enemy. */
         uint32_t targetType() const { return player ? 1 : 2; }
-
-        /**
-         * Scripts number gun banks by bank id. The bank with the id, the last
-         * made when several share it, or none.
-         */
-        GunBank *gunBank(int bankId);
-        /** One more than the highest bank id: the ids below it without a bank count too. */
-        int gunBankCount() const;
     };
 
     struct Obstacle : Actor {
@@ -484,9 +425,6 @@ public:
     void removeAnimation(Actor &actor, const std::string &name);
 
     void setNumLoops(Follower &follower, int loops);
-
-    /** Sets the engine (0) or death (1) sound's volume, out of 127; the engine's takes effect at once. */
-    void setSoundVolume(Follower &follower, int sound, int volume);
 
     /** Puts a new gun model on every gun of the bank. */
     void setGunModel(Follower &follower, GunBank &bank, const std::string &resRef);

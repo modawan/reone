@@ -28,8 +28,8 @@ using namespace reone::graphics;
 using namespace reone::resource;
 using namespace reone::scene;
 
-TEST(TurretGunTimer, first_shot_is_free_then_the_rate_of_fire_gates) {
-    TurretGunTimer timer(0.3f);
+TEST(MinigameGunTimer, first_shot_is_free_then_the_rate_of_fire_gates) {
+    MinigameGunTimer timer(0.3f);
 
     EXPECT_TRUE(timer.ready());
     EXPECT_TRUE(timer.tryFire());
@@ -37,8 +37,8 @@ TEST(TurretGunTimer, first_shot_is_free_then_the_rate_of_fire_gates) {
     EXPECT_FALSE(timer.tryFire());
 }
 
-TEST(TurretGunTimer, cooldown_expires_after_the_rate_of_fire_elapses) {
-    TurretGunTimer timer(0.3f);
+TEST(MinigameGunTimer, cooldown_expires_after_the_rate_of_fire_elapses) {
+    MinigameGunTimer timer(0.3f);
     ASSERT_TRUE(timer.tryFire());
 
     timer.update(0.2f);
@@ -49,10 +49,10 @@ TEST(TurretGunTimer, cooldown_expires_after_the_rate_of_fire_elapses) {
     EXPECT_TRUE(timer.tryFire());
 }
 
-TEST(TurretGunTimer, a_gun_that_keeps_firing_is_as_fast_at_any_frame_rate) {
+TEST(MinigameGunTimer, a_gun_that_keeps_firing_is_as_fast_at_any_frame_rate) {
     for (int framesPerSecond : {10, 60, 144}) {
         // At 10 frames a second, two or three shots are due in each.
-        TurretGunTimer timer(0.04f);
+        MinigameGunTimer timer(0.04f);
         int shots = 0;
         for (int i = 0; i < 10 * framesPerSecond; ++i) {
             timer.update(1.0f / framesPerSecond);
@@ -64,8 +64,8 @@ TEST(TurretGunTimer, a_gun_that_keeps_firing_is_as_fast_at_any_frame_rate) {
     }
 }
 
-TEST(TurretGunTimer, a_zero_rate_of_fire_never_gates) {
-    TurretGunTimer timer(0.0f);
+TEST(MinigameGunTimer, a_zero_rate_of_fire_never_gates) {
+    MinigameGunTimer timer(0.0f);
 
     EXPECT_TRUE(timer.tryFire());
     EXPECT_TRUE(timer.tryFire());
