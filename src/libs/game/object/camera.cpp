@@ -22,6 +22,7 @@
 #include "reone/game/game.h"
 #include "reone/graphics/types.h"
 #include "reone/scene/node/camera.h"
+#include "reone/system/framerate.h"
 
 namespace reone {
 
@@ -42,7 +43,7 @@ static constexpr float kAcceleratedRateMaxStep = 0.2f;
 // Mouse travel in a full-strength frame, and the frame time a speed's
 // strength is measured over.
 static constexpr float kMouseFullTravel = 100.0f;
-static constexpr float kMouseStrengthFrameTime = 1.0f / 60.0f;
+static constexpr float kMouseStrengthFrameTime = kReferenceFrameTime;
 
 static constexpr float kOneSixth = 1.0f / 6.0f;
 static constexpr float kOneThird = 1.0f / 3.0f;

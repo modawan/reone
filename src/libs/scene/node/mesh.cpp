@@ -35,6 +35,7 @@
 #include "reone/scene/node/light.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/render/pipeline.h"
+#include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
 
@@ -48,9 +49,9 @@ static constexpr float kUvAnimationSpeed = 250.0f;
 static constexpr float kSaberTrailLife = 0.012f;
 static constexpr float kSaberMinFrameTime = 0.001f;
 
-// A dangly mesh swings in steps of a sixtieth of a second; a long frame is
-// taken as at most eight of them.
-static constexpr float kDanglyStep = 1.0f / 60.0f;
+// A dangly mesh swings in steps of a reference frame; a long frame is taken
+// as at most eight of them.
+static constexpr float kDanglyStep = kReferenceFrameTime;
 static constexpr int kDanglyMaxSteps = 8;
 
 void MeshSceneNode::init() {

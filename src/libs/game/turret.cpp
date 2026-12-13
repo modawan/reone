@@ -50,6 +50,7 @@
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
+#include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
 
@@ -74,9 +75,9 @@ constexpr float kDefaultLateralAcceleration = 60.0f;
 // The player's default speed; its track plays at a hundredth of it.
 constexpr float kDefaultSpeed = 100.0f;
 
-// The objects' heartbeats run on a fixed tick, sixty a second, whatever the
-// frame rate; a long frame catches up at most four of them.
-constexpr float kHeartbeatTick = 1.0f / 60.0f;
+// The objects' heartbeats run on a fixed tick of a reference frame, whatever
+// the frame rate; a long frame catches up at most four of them.
+constexpr float kHeartbeatTick = kReferenceFrameTime;
 constexpr int kMaxHeartbeatTicks = 4;
 
 // The player's sounds play in the default group, everyone else's in the
