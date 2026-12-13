@@ -325,7 +325,7 @@ TEST(MinigameSession, speed_moves_toward_the_maximum_at_the_acceleration) {
     EXPECT_FLOAT_EQ(session->motion().speed(), 50.0f);
 }
 
-TEST(MinigameSession, the_minimum_speed_is_only_stored) {
+TEST(MinigameSession, the_minimum_speed_does_not_limit_the_speed) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
     session->motion().setSpeed(10.0f);
@@ -717,6 +717,55 @@ TEST(MinigameSession, a_trigger_pad_raises_on_hit_follower_on_both_and_dies_to_t
     ASSERT_EQ(host.died.size(), 1u);
 }
 
+TEST(MinigameSession, a_bump_drops_a_kotor_bike_to_its_minimum_speed) {
+    auto speedAfterBump = [](bool tsl, bool trigger, float minSpeed) {
+        ScriptedHost host;
+        auto spec = swoopSpec(1);
+        spec.doBumping = true;
+        spec.enemies.front().trigger = trigger;
+        MinigameSession session(host);
+        session.setTSL(tsl);
+        session.load(spec, tarisTrack(), {MinigameTrack::fixed(glm::vec3(100.0f, 30.0f, 2.0f))}, {});
+        session.setObjectId(0, 100);
+        session.setObjectId(1, 101);
+        session.motion().setSpeed(100.0f);
+        session.motion().setMaxSpeed(100.0f);
+        session.motion().setMinSpeed(minSpeed);
+        for (int i = 0; i < 30 && session.player()->lastFollowerHit == 0; ++i) {
+            session.update(kTick, MinigameInput());
+        }
+        EXPECT_EQ(session.player()->lastFollowerHit, 101u);
+        return session.motion().speed();
+    };
+    EXPECT_FLOAT_EQ(speedAfterBump(false, false, 35.0f), 35.0f);
+    // A bump does not speed up a bike slower than that.
+    EXPECT_FLOAT_EQ(speedAfterBump(false, false, 150.0f), 100.0f);
+    EXPECT_FLOAT_EQ(speedAfterBump(true, false, 35.0f), 100.0f);
+    // A trigger is crossed, not bumped.
+    EXPECT_FLOAT_EQ(speedAfterBump(false, true, 35.0f), 100.0f);
+}
+
+// The bike catches up with a racer 2 to its right. Pushed in the plane across
+// the track, it ends up clear of it to the side.
+TEST(MinigameSession, a_kotor_bump_pushes_the_bike_in_the_bump_plane) {
+    ScriptedHost host;
+    auto spec = swoopSpec(1);
+    spec.doBumping = true;
+    spec.bumpPlane = 2;
+    spec.enemies.front().trigger = false;
+    MinigameSession session(host);
+    session.load(spec, tarisTrack(), {MinigameTrack::fixed(glm::vec3(102.0f, 30.0f, 2.0f))}, {});
+    session.setObjectId(0, 100);
+    session.setObjectId(1, 101);
+    session.motion().setTunnelPositive(glm::vec3(20.0f, 0.0f, 0.0f));
+    session.motion().setTunnelNegative(glm::vec3(-20.0f, 0.0f, 0.0f));
+    for (int i = 0; i < 30 && session.player()->lastFollowerHit == 0; ++i) {
+        session.update(kTick, MinigameInput());
+    }
+    ASSERT_EQ(session.player()->lastFollowerHit, 101u);
+    EXPECT_NEAR(session.motion().offset().x, 2.0f - 6.1f, 1e-3f);
+}
+
 TEST(MinigameSession, the_invulnerability_window_counts_down_by_frame_time) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
@@ -859,6 +908,18 @@ std::unique_ptr<MinigameSession> swoopWithObstacle(ScriptedHost &host,
 
 } // namespace
 
+// The track goes round from its end, 4980 units on, to its start. The obstacle
+// between them is not in the way.
+TEST(MinigameSession, a_bike_whose_track_goes_round_hits_nothing_on_the_way_back) {
+    ScriptedHost host;
+    auto session = swoopWithObstacle(host, false, true, "");
+    session->player()->setNumLoops(2);
+    session->player()->trackTime = 47.99f;
+    session->update(kTick, MinigameInput());
+    ASSERT_LT(session->player()->trackTime, 1.0f);
+    EXPECT_EQ(host.count("obstacle"), 0u);
+}
+
 // KotOR: a hit runs the bike's OnHitObstacle and the obstacle's OnHitFollower.
 TEST(MinigameSession, a_kotor_obstacle_hit_runs_the_bikes_and_the_obstacles_scripts) {
     ScriptedHost host;
@@ -892,17 +953,18 @@ TEST(MinigameSession, a_tsl_obstacle_hit_runs_the_obstacles_script_first) {
     }
 }
 
-// With no OnHitObstacle on the bike, the default wrecks it.
-TEST(MinigameSession, the_default_obstacle_hit_wrecks_the_bike) {
+// With no script on either side, the default wrecks a KotOR bike. A TSL bike
+// rides on.
+TEST(MinigameSession, the_default_obstacle_hit_wrecks_a_kotor_bike) {
     for (bool tsl : {false, true}) {
         ScriptedHost host;
         auto session = swoopWithObstacle(host, tsl, false, "");
         for (int i = 0; i < 60; ++i) {
             session->update(kTick, MinigameInput());
         }
-        EXPECT_TRUE(session->player()->dead) << (tsl ? "TSL" : "KotOR");
-        ASSERT_EQ(host.died.size(), 1u);
-        EXPECT_EQ(host.died.front(), "v_superbike");
+        EXPECT_NE(session->player()->lastObstacleHit, 0u);
+        EXPECT_EQ(session->player()->dead, !tsl);
+        EXPECT_EQ(host.died.size(), tsl ? 0u : 1u);
     }
 }
 
