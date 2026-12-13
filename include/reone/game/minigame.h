@@ -21,10 +21,12 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "reone/graphics/keyframetrack.h"
+#include "reone/input/event.h"
 #include "reone/system/framerate.h"
 
 namespace reone {
@@ -281,7 +283,8 @@ struct MinigameObstacleSpec {
 /**
  * Minigame mouse-axis bindings: the axis of the aim each mouse axis turns, 1
  * the pitch, 2 the roll and 3 the yaw, or 0 for none, and whether it turns it
- * the other way.
+ * the other way. A TSL swoop race takes the X axis's binding for the axis of
+ * the offset that the steering moves the bike along at once.
  */
 struct MinigameMouseSpec {
     uint32_t axisX {0};
@@ -396,11 +399,11 @@ constexpr float kMinigameGravity = 45.8f;
 constexpr float kMinigameCurveDrift = 1.0f;
 
 /**
- * The swoop bike's lean. It follows the steering (-1 = full left .. +1 = full
- * right) at a constant rate, from level to full in kMinigameLeanTime seconds,
- * and back to level as fast when the steering is let go. Steering the other
- * way starts the lean again from level on the new side. On TSL a race whose
- * lateral acceleration is 0 does not lean.
+ * The swoop bike's lean, -1 = full left .. +1 = full right. Full steering takes
+ * it from level to full in kMinigameLeanTime seconds, and half steering in twice
+ * that. It goes back to level as fast as with full steering when the steering is
+ * let go. Steering the other way starts the lean again from level on the new
+ * side. On TSL a race whose lateral acceleration is 0 does not lean.
  */
 constexpr float kMinigameLeanTime = 0.25f;
 
@@ -420,22 +423,43 @@ struct MinigameInput {
     // Lateral steering (swoop), -1 = full left .. +1 = full right.
     float steer {0.0f};
 
-    // Fire held. On the K1 swoop this is the gear-shift key. Each press runs
-    // the player's OnFire once; holding it does not repeat.
-    bool fire {false};
+    // Presses of fire that wait. An update acts on one. The K1 swoop races shift
+    // gear in the player's OnFire.
+    int fire {0};
 
-    // Accelerate and brake held. The K2 swoop races shift gear on accelerate
-    // and jump on brake; each press runs the player's slot once.
-    bool accelerate {false};
-    bool brake {false};
+    // The same of accelerate and brake. The K2 swoop races shift gear on
+    // accelerate and jump on brake.
+    int accelerate {0};
+    int brake {0};
 };
 
 /**
- * The swoop race's shift key, held or released. KotOR shifts gear in the
- * player's OnFire, so the key is fire there. TSL shifts gear in OnAccelerate,
- * so the key is accelerate there, and does not fire.
+ * The keys held in a minigame. Each direction has an arrow and a letter, either
+ * of which turns that way. Opposite directions held together cancel out, and
+ * one of them let go leaves the other.
  */
-void setMinigameShiftKey(MinigameInput &input, bool held, bool tsl);
+class MinigameKeys {
+public:
+    void press(input::KeyCode key) { _held.insert(key); }
+    void release(input::KeyCode key) { _held.erase(key); }
+    void clear() { _held.clear(); }
+
+    /** -1 to the left, +1 to the right, 0 neither way. */
+    int horizontal() const {
+        return isHeld(input::KeyCode::Right, input::KeyCode::D) - isHeld(input::KeyCode::Left, input::KeyCode::A);
+    }
+    /** -1 down, +1 up, 0 neither way. */
+    int vertical() const {
+        return isHeld(input::KeyCode::Up, input::KeyCode::W) - isHeld(input::KeyCode::Down, input::KeyCode::S);
+    }
+
+private:
+    std::set<input::KeyCode> _held;
+
+    bool isHeld(input::KeyCode first, input::KeyCode second) const {
+        return _held.count(first) > 0 || _held.count(second) > 0;
+    }
+};
 
 /**
  * How a minigame's player moves: its speed along its track, and its offset
@@ -851,6 +875,7 @@ private:
     std::vector<size_t> _enemyList;
     std::vector<size_t> _obstacleList;
 
+    MinigameMouseSpec _mouse;
     bool _useInertia {false};
     bool _doBumping {false};
     /** The axis of the bike a KotOR bump does not push along, 1 X, 2 Y and 3 Z; 0 is none. */
@@ -862,9 +887,6 @@ private:
 
     glm::vec3 _targetOffset {0.0f};
     float _lean {0.0f};
-    bool _fireHeld {false};
-    bool _accelerateHeld {false};
-    bool _brakeHeld {false};
 
     uint64_t _ticks {0};
     float _elapsed {0.0f};

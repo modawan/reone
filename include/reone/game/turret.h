@@ -584,9 +584,8 @@ private:
     // Runtime state
 
     MinigamePlayerMotion _motion;
-    /** The way the keys held turn the aim's pitch and yaw: -1, 0 or +1. */
-    int _pitchDirection {0};
-    int _yawDirection {0};
+    /** The keys held, which turn the aim's pitch and yaw. */
+    MinigameKeys _keys;
     glm::vec3 _anchorPosition {0.0f};
     glm::mat4 _anchorTransform {1.0f};
     float _nearClip {0.0f};

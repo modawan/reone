@@ -759,8 +759,7 @@ bool Turret::start(const MinigameSpec &spec, FirstPersonCamera *camera, const st
     _heartbeat.reset();
     _trackResRef = _spec.player.trackResRef;
     _motion = MinigamePlayerMotion(_spec, _game.isTSL());
-    _pitchDirection = 0;
-    _yawDirection = 0;
+    _keys.clear();
     _nearClip = _spec.nearClip > 0.0f ? _spec.nearClip : kDefaultClipPlaneNear;
     _farClip = _spec.farClip > 0.0f ? _spec.farClip : kDefaultClipPlaneFar;
 
@@ -1103,8 +1102,8 @@ void Turret::updateAim(float dt) {
     if (_motion.lateralAcceleration() == 0.0f) {
         _motion.setLateralVelocity(glm::vec3(0.0f));
     }
-    _motion.steer(0, static_cast<float>(_pitchDirection), 0.0f, dt);
-    _motion.steer(2, static_cast<float>(_yawDirection), 0.0f, dt);
+    _motion.steer(0, static_cast<float>(pitchSign() * _keys.vertical()), 0.0f, dt);
+    _motion.steer(2, static_cast<float>(-_keys.horizontal()), 0.0f, dt);
 }
 
 void Turret::updateTrackRate() {
@@ -2005,22 +2004,16 @@ int Turret::pitchSign() const {
 }
 
 bool Turret::handleKeyDown(const input::KeyEvent &event) {
+    _keys.press(event.code);
     switch (event.code) {
     case input::KeyCode::Up:
     case input::KeyCode::W:
-        _pitchDirection = pitchSign();
-        return true;
     case input::KeyCode::Down:
     case input::KeyCode::S:
-        _pitchDirection = -pitchSign();
-        return true;
     case input::KeyCode::Left:
     case input::KeyCode::A:
-        _yawDirection = 1;
-        return true;
     case input::KeyCode::Right:
     case input::KeyCode::D:
-        _yawDirection = -1;
         return true;
     case input::KeyCode::Space:
         // A held key does not fire again.
@@ -2041,31 +2034,16 @@ bool Turret::handleKeyDown(const input::KeyEvent &event) {
 }
 
 bool Turret::handleKeyUp(const input::KeyEvent &event) {
+    _keys.release(event.code);
     switch (event.code) {
     case input::KeyCode::Up:
     case input::KeyCode::W:
-        if (_pitchDirection == pitchSign()) {
-            _pitchDirection = 0;
-        }
-        return true;
     case input::KeyCode::Down:
     case input::KeyCode::S:
-        if (_pitchDirection == -pitchSign()) {
-            _pitchDirection = 0;
-        }
-        return true;
     case input::KeyCode::Left:
     case input::KeyCode::A:
-        if (_yawDirection == 1) {
-            _yawDirection = 0;
-        }
-        return true;
     case input::KeyCode::Right:
     case input::KeyCode::D:
-        if (_yawDirection == -1) {
-            _yawDirection = 0;
-        }
-        return true;
     case input::KeyCode::Space:
         return true;
     default:

@@ -417,11 +417,6 @@ float minigameCurveDrift(const glm::mat4 &previousHook, const glm::mat4 &hook, f
     return kMinigameCurveDrift * forward * turn / dt;
 }
 
-void setMinigameShiftKey(MinigameInput &input, bool held, bool tsl) {
-    input.fire = held && !tsl;
-    input.accelerate = held && tsl;
-}
-
 // Player motion
 
 MinigamePlayerMotion::MinigamePlayerMotion(const MinigameSpec &spec, bool tsl) :
@@ -572,14 +567,12 @@ void MinigameSession::load(const MinigameSpec &spec,
     _scriptsRun = 0;
     _started = false;
     _heartbeat.reset();
-    _fireHeld = false;
-    _accelerateHeld = false;
-    _brakeHeld = false;
     _lean = 0.0f;
 
     _motion = MinigamePlayerMotion(spec, isTSL());
     _motion.setOrigin(spec.player.startOffset);
     _playerSpec = spec.player;
+    _mouse = spec.mouse;
     _useInertia = spec.useInertia;
     _doBumping = spec.doBumping;
     _bumpPlane = !isTSL() && spec.bumpPlane <= 3 ? spec.bumpPlane : 0;
@@ -722,23 +715,13 @@ void MinigameSession::update(float dt, const MinigameInput &input) {
     _elapsed += dt;
 
     auto &playerActor = _actors.front();
-    // A press of accelerate or brake runs the player's slot once; holding the
-    // key does not run it again.
-    bool accelerate = input.accelerate && !_accelerateHeld;
-    bool brake = input.brake && !_brakeHeld;
-    _accelerateHeld = input.accelerate;
-    _brakeHeld = input.brake;
-    if (playerActor.listed && accelerate) {
+    if (playerActor.listed && input.accelerate > 0) {
         runScriptSlot(playerActor, MinigameSlot::OnAccelerate);
     }
-    if (playerActor.listed && brake) {
+    if (playerActor.listed && input.brake > 0) {
         runScriptSlot(playerActor, MinigameSlot::OnBrake);
     }
-    // The shoot key is not repeatable: a press fires once, and holding the
-    // key does not fire again on every gun cooldown.
-    bool fire = input.fire && !_fireHeld;
-    _fireHeld = input.fire;
-    updatePlayerGuns(dt, fire);
+    updatePlayerGuns(dt, input.fire > 0);
 
     float time = dt;
     while (time > 0.0f) {
@@ -798,13 +781,16 @@ void MinigameSession::collide() {
 }
 
 void MinigameSession::updateLean(float dt, float steer) {
-    float target = glm::clamp(steer, -1.0f, 1.0f);
+    const float step = dt / kMinigameLeanTime;
+    if (steer == 0.0f) {
+        _lean = _lean > 0.0f ? glm::max(_lean - step, 0.0f) : glm::min(_lean + step, 0.0f);
+        return;
+    }
     // Steering the other way starts from level on the new side.
-    if (target * _lean < 0.0f) {
+    if (steer * _lean < 0.0f) {
         _lean = 0.0f;
     }
-    float step = dt / kMinigameLeanTime;
-    _lean = target > _lean ? glm::min(_lean + step, target) : glm::max(_lean - step, target);
+    _lean = glm::clamp(_lean + glm::clamp(steer, -1.0f, 1.0f) * step, -1.0f, 1.0f);
 }
 
 void MinigameSession::runHeartbeats() {
@@ -852,7 +838,16 @@ void MinigameSession::steerPlayer(float dt, const MinigameInput &input, float dr
     // At full steering the lateral speed settles at its top speed
     // (MovementPerSec). The drift is the outward push of a curve in KotOR
     // (UseInertia).
-    _motion.steer(0, glm::clamp(input.steer, -1.0f, 1.0f), drift, dt);
+    const float steer = glm::clamp(input.steer, -1.0f, 1.0f);
+    _motion.steer(0, steer, drift, dt);
+    // In TSL the steering also moves the bike at once, without the lag, along
+    // the axis the area binds the mouse to.
+    if (isTSL() && _mouse.axisX != 0) {
+        const float distance = steer * _motion.lateralTopSpeed() * dt;
+        glm::vec3 moved = _motion.offset();
+        moved[_mouse.axisX - 1] += _mouse.flipAxisX ? distance : -distance;
+        _motion.setOffset(moved);
+    }
 }
 
 void MinigameSession::updateJump(float dt) {

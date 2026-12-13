@@ -22,6 +22,7 @@
 #include "reone/audio/source.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/object/camera.h"
 #include "reone/game/object/camera/firstperson.h"
 #include "reone/game/types.h"
 #include "reone/graphics/animation.h"
@@ -52,6 +53,14 @@ constexpr float kDefaultCameraFovDegrees = 75.0f;
 // Chase placement used only when no player model carries a "camerahook".
 constexpr float kFallbackChaseDistance = 6.5f;
 constexpr float kFallbackChaseHeight = 2.8f;
+
+// The mouse's strength times its sensitivity, in degrees, that steers fully:
+// about 1200 pixels a second at the default sensitivity.
+constexpr float kMouseFullSteering = 6.0f;
+
+// The least time the mouse's speed is taken over, in seconds. The mouse moves in
+// jumps, and a shorter frame has a whole one or none.
+constexpr float kMouseSampleTime = 0.01f;
 
 } // namespace
 
@@ -121,7 +130,8 @@ bool SwoopRace::start(MinigameSession &session,
         }
     }
 
-    _steerLeft = _steerRight = _fireKey = _fireButton = _brakeKey = _brakeButton = false;
+    _keys.clear();
+    _mouseMotion = _mouseTime = _mouseSteering = 0.0f;
     _active = true;
     if (const auto *player = session.player(); player && !player->sounds.engine.empty()) {
         if (auto clip = _services.resource.audioClips.get(player->sounds.engine)) {
@@ -210,7 +220,6 @@ void SwoopRace::update(float dt) {
     if (!_active || !_session) {
         return;
     }
-    publishInput();
     for (auto &actor : _actors) {
         if (actor.removed || actor.removeAfter < 0.0f) {
             continue;
@@ -359,11 +368,26 @@ void SwoopRace::onMinigameActorDied(const MinigameActor &actor) {
     }
 }
 
-void SwoopRace::publishInput() {
-    auto &input = _game.minigameInput();
-    // Steering keys held over the update keep steering.
-    if (_steerLeft || _steerRight) {
-        input.steer = (_steerRight ? 1.0f : 0.0f) - (_steerLeft ? 1.0f : 0.0f);
+void SwoopRace::publishSteering(float dt) {
+    if (dt <= 0.0f) {
+        return;
+    }
+    _mouseTime += dt;
+    if (_mouseTime >= kMouseSampleTime) {
+        // Rightward travel reads negative, and steers right.
+        const float sensitivity = mouseSensitivity(_game.options().game.mouse.sensitivity);
+        _mouseSteering = glm::clamp(-mouseSpeedStrength(_mouseMotion, _mouseTime) * sensitivity / kMouseFullSteering, -1.0f, 1.0f);
+        _mouseMotion = 0.0f;
+        _mouseTime = 0.0f;
+    }
+    // The keys steer while the mouse does not move.
+    _game.minigameInput().steer = _mouseSteering != 0.0f ? _mouseSteering : static_cast<float>(_keys.horizontal());
+}
+
+void SwoopRace::press(int &presses) {
+    // The bike does not take a press made while paused.
+    if (!_game.isPaused()) {
+        ++presses;
     }
 }
 
@@ -373,25 +397,29 @@ bool SwoopRace::handle(const input::Event &event) {
     case input::EventType::KeyDown:
     case input::EventType::KeyUp: {
         bool down = event.type == input::EventType::KeyDown;
+        if (down) {
+            _keys.press(event.key.code);
+        } else {
+            _keys.release(event.key.code);
+        }
         switch (event.key.code) {
         case input::KeyCode::Left:
         case input::KeyCode::A:
-            _steerLeft = down;
-            break;
         case input::KeyCode::Right:
         case input::KeyCode::D:
-            _steerRight = down;
-            break;
+            return true;
         case input::KeyCode::Space:
-            // The shift key: fire on KotOR, accelerate on TSL.
-            _fireKey = down;
-            setMinigameShiftKey(in, _fireKey || _fireButton, _game.isTSL());
+            // The gear shift. A held key does not shift again.
+            if (down && !event.key.repeat) {
+                press(_game.isTSL() ? in.accelerate : in.fire);
+            }
             return true;
         case input::KeyCode::Down:
         case input::KeyCode::S:
             // Brake: the jump of the TSL swoop races.
-            _brakeKey = down;
-            in.brake = _brakeKey || _brakeButton;
+            if (down && !event.key.repeat) {
+                press(in.brake);
+            }
             return true;
         case input::KeyCode::Escape:
         case input::KeyCode::Pause:
@@ -403,21 +431,30 @@ bool SwoopRace::handle(const input::Event &event) {
         default:
             return false;
         }
-        in.steer = (_steerRight ? 1.0f : 0.0f) - (_steerLeft ? 1.0f : 0.0f);
-        return true;
     }
+    case input::EventType::MouseMotion:
+        // The mouse steers in TSL only, and not while paused.
+        if (!_game.isTSL()) {
+            return false;
+        }
+        if (!_game.isPaused()) {
+            _mouseMotion += event.motion.xrel;
+        }
+        return true;
     case input::EventType::MouseButtonDown:
     case input::EventType::MouseButtonUp:
         if (event.button.button == input::MouseButton::Right) {
-            _brakeButton = event.button.pressed;
-            in.brake = _brakeKey || _brakeButton;
+            if (event.button.pressed) {
+                press(in.brake);
+            }
             return true;
         }
         if (event.button.button != input::MouseButton::Left) {
             return false;
         }
-        _fireButton = event.button.pressed;
-        setMinigameShiftKey(in, _fireKey || _fireButton, _game.isTSL());
+        if (event.button.pressed) {
+            press(_game.isTSL() ? in.accelerate : in.fire);
+        }
         return true;
     default:
         return false;
