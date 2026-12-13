@@ -264,12 +264,14 @@ are found:
 ```
 engine.exe --game "<install>" --commands-file <file> --width 640 --height 360 \
            --dev 1 \
-           --logsev warn,global=debug,game.conversation=debug,script=debug
+           --logsev warn,game=debug,game.perception=info,loading=info,script=debug
 ```
 
 A commands file takes the console commands above plus `pause <frames>`,
-`capture <path>.tga` and `quit`. That `logsev` puts the global,
-game.conversation and script channels at debug and keeps the rest to warnings.
+`capture <path>.tga` and `quit`. That `logsev` puts the game and script
+channels at debug and keeps the rest to warnings. Conversations and combat
+follow `game`, while perception stays at info, since it writes a line for every
+perception event. Loading at info names each module the run enters.
 `script.actions` follows `script` and logs every routine a script calls with
 its arguments, which is where the authored globals, experience and module moves
 can be read.

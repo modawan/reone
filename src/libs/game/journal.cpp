@@ -72,7 +72,7 @@ void Journal::ensureLoaded() {
 
     std::shared_ptr<Gff> jrl(_gffs.get(kGlobalJournalResRef, ResType::Jrl));
     if (!jrl) {
-        warn("Journal: global journal resource not found");
+        warn("Journal: global journal resource not found", LogChannel::Resources);
         return;
     }
     _jrl = parseJRL(*jrl);
@@ -117,9 +117,9 @@ bool Journal::addEntry(const std::string &plotId, int state, bool allowOverrideH
     const JRL::Category *category = findCategory(plotId);
     const JRL::Entry *entry = category ? findEntry(plotId, state) : nullptr;
     if (!category) {
-        warn("Journal: plot ID not found in global journal: " + plotId);
+        warn("Journal: plot ID not found in global journal: " + plotId, LogChannel::Game);
     } else if (!entry) {
-        warn(str(boost::format("Journal: entry %d not found in category '%s'") % state % plotId));
+        warn(str(boost::format("Journal: entry %d not found in category '%s'") % state % plotId), LogChannel::Game);
     }
 
     // A quest carries the world time it arrived or last moved on.

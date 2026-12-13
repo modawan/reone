@@ -2243,7 +2243,7 @@ void Game::endSourceSession(const std::string &destination) {
         _turretLifecycle = MinigameLifecycle();
     }
     if (_pendingTurret.active && !boost::iequals(_pendingTurret.targetModule, destination)) {
-        debug(LogChannel::Global, "turret: scheduled session for '%s' dropped, loading '%s' instead", _pendingTurret.targetModule, destination);
+        debug(LogChannel::Game, "turret: scheduled session for '%s' dropped, loading '%s' instead", _pendingTurret.targetModule, destination);
         _pendingTurret = PendingTurretRequest();
     }
     // The loading screen is already up here (withLoadingScreen changes the
@@ -8980,7 +8980,7 @@ bool Game::startSwoopRace() {
         for (auto &object : objects) {
             unregisterRuntimeObject(object);
         }
-        error("swoop: the race view failed to start");
+        error("swoop: the race view failed to start", LogChannel::Game);
         return false;
     }
 
@@ -9006,7 +9006,7 @@ bool Game::startSwoopRace() {
         playMusic(spec.music);
     }
 
-    debug(LogChannel::Global, "swoop: started module=%s actors=%zu enemies=%d obstacles=%d models=%zu",
+    debug(LogChannel::Game, "swoop: started module=%s actors=%zu enemies=%d obstacles=%d models=%zu",
           _module->name(), _minigameSession->actors().size(),
           _minigameSession->enemyCount(), _minigameSession->obstacleCount(), _swoopRace.modelCount());
 
@@ -9019,7 +9019,7 @@ void Game::endSwoopRace() {
     if (!_minigameSession) {
         return;
     }
-    debug(LogChannel::Global, "swoop: ended updates=%llu scripts=%zu",
+    debug(LogChannel::Game, "swoop: ended updates=%llu scripts=%zu",
           static_cast<unsigned long long>(_minigameSession->tickCount()), _minigameSession->scriptsRun());
     _swoopRace.stop();
     for (auto &object : _minigameObjects) {
@@ -9117,7 +9117,7 @@ void Game::openTurret() {
     setPartyVisible(false);
 
     auto player = _turret.player();
-    debug(LogChannel::Global, "turret: started track=%s anchor=%s models=%zu banks=%zu enemies=%zu obstacles=%zu hp=%d camfov=%.0f clip=[%.2f,%.0f]",
+    debug(LogChannel::Game, "turret: started track=%s anchor=%s models=%zu banks=%zu enemies=%zu obstacles=%zu hp=%d camfov=%.0f clip=[%.2f,%.0f]",
           mg.player.trackResRef,
           _turret.anchorSource(),
           mg.player.models.size(),
@@ -9128,7 +9128,7 @@ void Game::openTurret() {
           mg.cameraViewAngle,
           _turret.nearClip(),
           _turret.farClip());
-    debug(LogChannel::Global, "turret: camera mount=%s hook=%s eyeOffset=[%.3f,%.3f,%.3f] rotate=%d",
+    debug(LogChannel::Game, "turret: camera mount=%s hook=%s eyeOffset=[%.3f,%.3f,%.3f] rotate=%d",
           (mg.player.cameraResRef.empty() ? "<none>" : mg.player.cameraResRef),
           (_turret.haveCameraHook() ? "camerahook" : "<missing>"),
           _turret.cameraHookOffset().x,
@@ -9136,7 +9136,7 @@ void Game::openTurret() {
           _turret.cameraHookOffset().z,
           static_cast<int>(mg.player.cameraRotate));
     const auto &aim = _turret.aim();
-    debug(LogChannel::Global, "turret: aim offset=[%.1f,%.1f,%.1f] origin=[%.1f,%.1f,%.1f] tunnel=[%.1f,%.1f,%.1f]..[%.1f,%.1f,%.1f] infinite=[%.0f,%.0f,%.0f]",
+    debug(LogChannel::Game, "turret: aim offset=[%.1f,%.1f,%.1f] origin=[%.1f,%.1f,%.1f] tunnel=[%.1f,%.1f,%.1f]..[%.1f,%.1f,%.1f] infinite=[%.0f,%.0f,%.0f]",
           aim.offset().x, aim.offset().y, aim.offset().z,
           aim.origin().x, aim.origin().y, aim.origin().z,
           aim.tunnelNegative().x, aim.tunnelNegative().y, aim.tunnelNegative().z,
@@ -9159,12 +9159,12 @@ void Game::startScheduledTurret() {
     _turretLifecycle.originModule = request.originModule;
     _turretLifecycle.originPosition = request.originPosition;
     _turretLifecycle.originFacing = request.originFacing;
-    debug(LogChannel::Global, "turret: lifecycle start origin=%s target=%s", request.originModule, request.targetModule);
+    debug(LogChannel::Game, "turret: lifecycle start origin=%s target=%s", request.originModule, request.targetModule);
 }
 
 void Game::closeTurret() {
     if (!_turret.isActive()) {
-        debug("turret: closeTurret called but turret not active");
+        debug("turret: closeTurret called but turret not active", LogChannel::Game);
         return;
     }
     _turret.stop();
@@ -9172,7 +9172,7 @@ void Game::closeTurret() {
     _cameraType = _savedCameraType;
     setRelativeMouseMode(_cameraType == CameraType::FirstPerson);
     openInGame();
-    debug("turret: stopped (party restored, camera reset)");
+    debug("turret: stopped (party restored, camera reset)", LogChannel::Game);
 }
 
 void Game::exitTurret() {
@@ -9244,14 +9244,14 @@ void Game::finishTurretLifecycle() {
 
     // Without a captured origin there is nowhere to go back to.
     if (session.originModule.empty()) {
-        debug("turret: no origin module, staying put");
+        debug("turret: no origin module, staying put", LogChannel::Game);
         return;
     }
     returnToLifecycleOrigin(session.originModule,
                             session.haveOrigin,
                             session.originPosition,
                             session.originFacing);
-    debug(LogChannel::Global, "turret: finished returning=%s", session.originModule);
+    debug(LogChannel::Game, "turret: finished returning=%s", session.originModule);
 }
 
 /**
@@ -9399,7 +9399,7 @@ bool Game::isPartySelectionRealized(
 bool Game::reconcilePartySelection(
     const std::vector<int> &selectedNpcs) {
     if (!_module || !_module->area()) {
-        warn("Party selection: no active Area");
+        warn("Party selection: no active Area", LogChannel::Game);
         return false;
     }
 
@@ -9409,7 +9409,8 @@ bool Game::reconcilePartySelection(
         if (!_party.isRosterIdentityValid(identity) || requested[npc] ||
             !_party.isRosterAvailable(identity)) {
             warn("Party selection: NPC is not available: " +
-                 std::to_string(npc));
+                     std::to_string(npc),
+                 LogChannel::Game);
             return false;
         }
         requested[npc] = true;
@@ -9482,7 +9483,8 @@ bool Game::reconcilePartySelection(
         }
         if (!member || !_party.addMember(npc, member)) {
             warn("Party selection: could not realize NPC: " +
-                 std::to_string(npc));
+                     std::to_string(npc),
+                 LogChannel::Game);
             return false;
         }
         // A companion joining takes up the alignment its influence gives.
@@ -9698,7 +9700,7 @@ bool Game::playPazaak(
     // A match always plays with the cards the player actually owns, read
     // from PARTYTABLE.res. Only the developer command uses temporary cards.
     if (!_party.hasValidPazaakData()) {
-        error("Unable to start Pazaak: PARTYTABLE.res has no valid Pazaak data");
+        error("Unable to start Pazaak: PARTYTABLE.res has no valid Pazaak data", LogChannel::Game);
         return false;
     }
     int cardTypes = static_cast<int>(
@@ -9712,7 +9714,7 @@ bool Game::playPazaak(
         }
         auto definition = getPazaakCardDefinition(cardId, isTSL());
         if (!definition) {
-            error("Unable to start Pazaak: invalid player collection card ID");
+            error("Unable to start Pazaak: invalid player collection card ID", LogChannel::Game);
             return false;
         }
         collectionIndex[cardId] = params.collection.size();
@@ -9721,7 +9723,7 @@ bool Game::playPazaak(
         ownedCards += static_cast<size_t>(counts[cardId]);
     }
     if (ownedCards < pazaak::kSideDeckSize) {
-        error("Unable to start Pazaak: player owns fewer than ten side-deck cards");
+        error("Unable to start Pazaak: player owns fewer than ten side-deck cards", LogChannel::Game);
         return false;
     }
 
@@ -9731,7 +9733,7 @@ bool Game::playPazaak(
         })) {
         for (int cardId : savedSideDeck) {
             if (cardId >= cardTypes || !collectionIndex[cardId]) {
-                error("Unable to start Pazaak: saved side deck is not owned");
+                error("Unable to start Pazaak: saved side deck is not owned", LogChannel::Game);
                 return false;
             }
             params.initialChosenCards.push_back(*collectionIndex[cardId]);
@@ -9744,16 +9746,16 @@ bool Game::playPazaak(
         try {
             auto decks = _services.resource.twoDas.get("pazaakdecks");
             if (!decks) {
-                error("Unable to start Pazaak: pazaakdecks.2da is missing");
+                error("Unable to start Pazaak: pazaakdecks.2da is missing", LogChannel::Resources);
                 return false;
             }
             params.opponentSideDeck = loadPazaakOpponentDeck(*decks, opponentDeck, isTSL());
         } catch (const std::exception &e) {
-            error("Unable to read pazaakdecks.2da: " + std::string(e.what()));
+            error("Unable to read pazaakdecks.2da: " + std::string(e.what()), LogChannel::Resources);
             return false;
         }
         if (!params.opponentSideDeck) {
-            error("Unable to start Pazaak: invalid opponent deck row in pazaakdecks.2da");
+            error("Unable to start Pazaak: invalid opponent deck row in pazaakdecks.2da", LogChannel::Resources);
             return false;
         }
     }
@@ -9841,7 +9843,7 @@ bool Game::startPazaakFlow(
             std::move(mainDeckFactory),
             std::move(firstParticipantSelector));
     } catch (const std::exception &e) {
-        error("Unable to create Pazaak session: " + std::string(e.what()));
+        error("Unable to create Pazaak session: " + std::string(e.what()), LogChannel::Game);
         releasePazaakFlow(true);
         return false;
     }
@@ -9941,13 +9943,13 @@ void Game::showPazaakBoard() {
         const auto &collection = _pazaakSession->collection();
         const auto &chosen = _pazaakSession->chosenCards();
         if (chosen.size() != selected.size()) {
-            error("Unable to persist Pazaak side deck: selection is incomplete");
+            error("Unable to persist Pazaak side deck: selection is incomplete", LogChannel::Game);
             return;
         }
         for (size_t i = 0; i < chosen.size(); ++i) {
             if (chosen[i] >= collection.size() ||
                 collection[chosen[i]].persistentId < 0) {
-                error("Unable to persist Pazaak side deck: invalid collection mapping");
+                error("Unable to persist Pazaak side deck: invalid collection mapping", LogChannel::Game);
                 return;
             }
             selected[i] = collection[chosen[i]].persistentId;

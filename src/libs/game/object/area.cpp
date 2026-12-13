@@ -375,7 +375,7 @@ void Area::loadMap(const resource::Gff &are) {
     if (_services.resource.textures.get(image, TextureUsage::AreaMap)) {
         _mapState.load(_game.gameId(), _name, are);
     } else if (auto map = are.findStruct("Map"); map && map->getInt("MapResX") != 0) {
-        warn(str(boost::format("Area %s carries no map: its map image %s is missing") % _name % image));
+        warn(str(boost::format("Area %s carries no map: its map image %s is missing") % _name % image), LogChannel::Game);
     }
     _game.map().load(_name);
 }
@@ -3720,7 +3720,7 @@ void Area::checkTriggersIntersection(const std::shared_ptr<Object> &triggerrer, 
             // creature placed inside one is not immediately warped out.
             return false;
         }
-        debug(LogChannel::Global, "trigger: onenter tag=%s script=%s entering=%s",
+        debug(LogChannel::Game, "trigger: onenter tag=%s script=%s entering=%s",
               trigger.tag(),
               (trigger.getOnEnter().empty() ? std::string("<none>") : trigger.getOnEnter()),
               triggerrer->tag());
@@ -3963,7 +3963,7 @@ std::shared_ptr<Object> Area::createObject(ObjectType type, const std::string &b
         object = _game.newStoreFromBlueprint(blueprintResRef);
         break;
     default:
-        warn("Unsupported object type: " + std::to_string(static_cast<int>(type)));
+        warn("Unsupported object type: " + std::to_string(static_cast<int>(type)), LogChannel::ScriptActions);
         break;
     }
     if (!object) {
