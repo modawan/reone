@@ -925,12 +925,11 @@ void ModelSceneNode::rearmSingleEmitters(const std::string &animationRoot) {
 }
 
 // The values besides the transform an animation keys on each kind of part,
-// in the order an AnimationState holds them.
+// in the order an AnimationState holds them; an emitter lists its own.
 static constexpr ControllerType kMeshFloatKeys[] {ControllerTypes::alpha};
 static constexpr ControllerType kMeshVectorKeys[] {ControllerTypes::selfIllumColor};
 static constexpr ControllerType kLightFloatKeys[] {ControllerTypes::radius, ControllerTypes::multiplier};
 static constexpr ControllerType kLightVectorKeys[] {ControllerTypes::color};
-static constexpr ControllerType kEmitterFloatKeys[] {ControllerTypes::birthrate};
 
 struct AnimatedKeys {
     const ControllerType *floats {nullptr};
@@ -946,7 +945,8 @@ static AnimatedKeys animatedKeys(SceneNodeType kind) {
     case SceneNodeType::Light:
         return {kLightFloatKeys, std::size(kLightFloatKeys), kLightVectorKeys, std::size(kLightVectorKeys)};
     case SceneNodeType::Emitter:
-        return {kEmitterFloatKeys, std::size(kEmitterFloatKeys), nullptr, 0};
+        return {EmitterSceneNode::kAnimatedFloats, std::size(EmitterSceneNode::kAnimatedFloats),
+                EmitterSceneNode::kAnimatedVectors, std::size(EmitterSceneNode::kAnimatedVectors)};
     default:
         return {};
     }
@@ -970,7 +970,7 @@ static float animatedFloat(const SceneNode &node, ControllerType type) {
         }
     }
     case SceneNodeType::Emitter:
-        return type == ControllerTypes::birthrate ? static_cast<const EmitterSceneNode &>(node).birthrate() : 0.0f;
+        return static_cast<const EmitterSceneNode &>(node).animatedFloat(type);
     default:
         return 0.0f;
     }
@@ -982,6 +982,8 @@ static glm::vec3 animatedVector(const SceneNode &node, ControllerType type) {
         return type == ControllerTypes::selfIllumColor ? static_cast<const MeshSceneNode &>(node).selfIllumColor() : glm::vec3(0.0f);
     case SceneNodeType::Light:
         return type == ControllerTypes::color ? static_cast<const LightSceneNode &>(node).color() : glm::vec3(0.0f);
+    case SceneNodeType::Emitter:
+        return static_cast<const EmitterSceneNode &>(node).animatedVector(type);
     default:
         return glm::vec3(0.0f);
     }
@@ -1009,9 +1011,7 @@ static void setAnimatedFloat(SceneNode &node, ControllerType type, float value) 
         break;
     }
     case SceneNodeType::Emitter:
-        if (type == ControllerTypes::birthrate) {
-            static_cast<EmitterSceneNode &>(node).setBirthrate(value);
-        }
+        static_cast<EmitterSceneNode &>(node).setAnimatedFloat(type, value);
         break;
     default:
         break;
@@ -1029,6 +1029,9 @@ static void setAnimatedVector(SceneNode &node, ControllerType type, const glm::v
         if (type == ControllerTypes::color) {
             static_cast<LightSceneNode &>(node).setColor(value);
         }
+        break;
+    case SceneNodeType::Emitter:
+        static_cast<EmitterSceneNode &>(node).setAnimatedVector(type, value);
         break;
     default:
         break;
@@ -1151,7 +1154,8 @@ void ModelSceneNode::takeAnimationStates(AnimationState &into, const AnimationSt
     static_assert(kMaxAnimatedFloats <= 32 && kMaxAnimatedVectors <= 32);
     static_assert(std::size(kMeshFloatKeys) <= kMaxAnimatedFloats && std::size(kMeshVectorKeys) <= kMaxAnimatedVectors);
     static_assert(std::size(kLightFloatKeys) <= kMaxAnimatedFloats && std::size(kLightVectorKeys) <= kMaxAnimatedVectors);
-    static_assert(std::size(kEmitterFloatKeys) <= kMaxAnimatedFloats);
+    static_assert(std::size(EmitterSceneNode::kAnimatedFloats) <= kMaxAnimatedFloats);
+    static_assert(std::size(EmitterSceneNode::kAnimatedVectors) <= kMaxAnimatedVectors);
     for (size_t i = 0; i < kMaxAnimatedFloats; ++i) {
         const uint32_t bit = 1u << i;
         if ((from.floatsKeyed & bit) && !(onlyMissing && (into.floatsKeyed & bit))) {

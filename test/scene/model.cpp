@@ -30,6 +30,7 @@
 #include "reone/gui/sceneinitializer.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/node/emitter.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
 #include "reone/scene/node/walkmesh.h"
@@ -1387,6 +1388,69 @@ TEST(ModelSceneNode, should_blend_a_clip_in_alike_at_any_frame_rate) {
         EXPECT_TRUE(movesEveryFrame) << rate << " frames a second";
         EXPECT_NEAR(1.0f - left, x, 1e-4) << rate << " frames a second";
     }
+}
+
+// A clip keys an emitter's particle alpha and colour as it keys a position,
+// and blends them in over its transition.
+TEST(ModelSceneNode, should_key_an_emitters_alpha_and_colour_and_blend_them_in) {
+    GraphicsOptions graphicsOpt;
+    MockRenderPipelineFactory pipelineFactory;
+    TestGraphicsModule graphicsModule;
+    graphicsModule.init();
+    TestAudioModule audioModule;
+    audioModule.init();
+    TestResourceModule resourceModule;
+    resourceModule.init();
+    SceneGraph scene("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    // "from" keys the alpha at 0 and the colour black; "to" keys the alpha at
+    // 1 and an arbitrary colour, and blends in over a quarter of a second.
+    const glm::vec3 toColor(1.0f, 0.5f, 0.25f);
+    auto makeClip = [](const std::string &name, float alpha, glm::vec3 color, float transition) {
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+        auto emitter = std::make_shared<ModelNode>(1, "emitter", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, root.get());
+        emitter->floatTracks()[ControllerTypes::alphaStart].add(0.0f, alpha);
+        emitter->vectorTracks()[ControllerTypes::colorStart].add(0.0f, color);
+        root->addChild(emitter);
+        return std::make_shared<Animation>(name, 1.0f, transition, "root_node", root, std::vector<Animation::Event>());
+    };
+    auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    auto emitterData = std::make_shared<ModelNode::Emitter>();
+    emitterData->updateMode = ModelNode::Emitter::UpdateMode::Fountain;
+    emitterData->renderMode = ModelNode::Emitter::RenderMode::Normal;
+    auto emitterNode = std::make_shared<ModelNode>(1, "emitter", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
+    emitterNode->setEmitter(emitterData);
+    rootNode->addChild(emitterNode);
+    auto animations = std::vector<std::shared_ptr<Animation>> {makeClip("from", 0.0f, glm::vec3(0.0f), 0.0f), makeClip("to", 1.0f, toColor, 0.25f)};
+    auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
+    model->init();
+    auto node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    node->init();
+    auto &emitter = static_cast<EmitterSceneNode &>(*node->getNodeByName("emitter"));
+    const float frameTime = 1.0f / kReferenceFrameRate;
+
+    // A clip with no transition sets both at once.
+    node->playAnimation("from", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
+    node->update(frameTime);
+    EXPECT_FLOAT_EQ(0.0f, emitter.animatedFloat(ControllerTypes::alphaStart));
+    EXPECT_EQ(glm::vec3(0.0f), emitter.animatedVector(ControllerTypes::colorStart));
+
+    // One frame into the next clip's transition, both have moved part of the
+    // way, by the same share.
+    node->playAnimation("to", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
+    node->update(frameTime);
+    const float share = emitter.animatedFloat(ControllerTypes::alphaStart);
+    EXPECT_GT(share, 0.0f);
+    EXPECT_LT(share, 1.0f);
+    const glm::vec3 color = emitter.animatedVector(ControllerTypes::colorStart);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_NEAR(share * toColor[i], color[i], 1e-5f) << "component " << i;
+    }
+
+    // Once the transition is over, both are the clip's.
+    node->update(0.5f);
+    EXPECT_FLOAT_EQ(1.0f, emitter.animatedFloat(ControllerTypes::alphaStart));
+    EXPECT_EQ(toColor, emitter.animatedVector(ControllerTypes::colorStart));
 }
 
 // A clip replaced in the frame it started never posed, and the clip that

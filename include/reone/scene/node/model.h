@@ -80,8 +80,8 @@ public:
     };
 
     /** The most values other than the transform an animation keys on one kind of part. */
-    static constexpr size_t kMaxAnimatedFloats = 2;
-    static constexpr size_t kMaxAnimatedVectors = 1;
+    static constexpr size_t kMaxAnimatedFloats = 26;
+    static constexpr size_t kMaxAnimatedVectors = 3;
 
     /**
      * What an animation keys on a part of a model: its transform, and the

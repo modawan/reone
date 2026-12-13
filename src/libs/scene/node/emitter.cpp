@@ -40,52 +40,20 @@ namespace reone {
 namespace scene {
 
 void EmitterSceneNode::init() {
-    _modelNode.floatValueAtTime(ControllerTypes::birthrate, 0.0f, _birthrate);
-    _modelNode.floatValueAtTime(ControllerTypes::randomBirthRate, 0.0f, _randomBirthrate);
-    _modelNode.floatValueAtTime(ControllerTypes::lifeExp, 0.0f, _lifeExpectancy);
-    _modelNode.floatValueAtTime(ControllerTypes::xSize, 0.0f, _size.x);
-    _modelNode.floatValueAtTime(ControllerTypes::ySize, 0.0f, _size.y);
-
-    float frameStart, frameEnd;
-    if (_modelNode.floatValueAtTime(ControllerTypes::frameStart, 0.0f, frameStart)) {
-        _frameStart = static_cast<int>(frameStart);
+    // The model's own values are taken as an animation's keys are.
+    for (ControllerType type : kAnimatedFloats) {
+        float value;
+        if (_modelNode.floatValueAtTime(type, 0.0f, value)) {
+            setAnimatedFloat(type, value);
+        }
     }
-    if (_modelNode.floatValueAtTime(ControllerTypes::frameEnd, 0.0f, frameEnd)) {
-        _frameEnd = static_cast<int>(frameEnd);
+    for (ControllerType type : kAnimatedVectors) {
+        glm::vec3 value;
+        if (_modelNode.vectorValueAtTime(type, 0.0f, value)) {
+            setAnimatedVector(type, value);
+        }
     }
-
-    _modelNode.floatValueAtTime(ControllerTypes::fps, 0.0f, _fps);
-    _modelNode.floatValueAtTime(ControllerTypes::spread, 0.0f, _spread);
-    _modelNode.floatValueAtTime(ControllerTypes::velocity, 0.0f, _velocity);
-    _modelNode.floatValueAtTime(ControllerTypes::randVel, 0.0f, _randomVelocity);
-    _modelNode.floatValueAtTime(ControllerTypes::blurLength, 0.0f, _blurLength);
     _modelNode.floatValueAtTime(ControllerTypes::mass, 0.0f, _mass);
-    _modelNode.floatValueAtTime(ControllerTypes::grav, 0.0f, _grav);
-    _modelNode.floatValueAtTime(ControllerTypes::lightingDelay, 0.0f, _lightningDelay);
-    _modelNode.floatValueAtTime(ControllerTypes::lightingRadius, 0.0f, _lightningRadius);
-    _modelNode.floatValueAtTime(ControllerTypes::lightingScale, 0.0f, _lightningScale);
-
-    float lightingSubDiv;
-    if (_modelNode.floatValueAtTime(ControllerTypes::lightingSubDiv, 0.0f, lightingSubDiv)) {
-        _lightningSubDiv = static_cast<int>(lightingSubDiv);
-    }
-
-    _modelNode.floatValueAtTime(ControllerTypes::sizeStart, 0.0f, _particleSize.start);
-    _modelNode.floatValueAtTime(ControllerTypes::sizeMid, 0.0f, _particleSize.mid);
-    _modelNode.floatValueAtTime(ControllerTypes::sizeEnd, 0.0f, _particleSize.end);
-    _modelNode.vectorValueAtTime(ControllerTypes::colorStart, 0.0f, _color.start);
-    _modelNode.vectorValueAtTime(ControllerTypes::colorMid, 0.0f, _color.mid);
-    _modelNode.vectorValueAtTime(ControllerTypes::colorEnd, 0.0f, _color.end);
-    _modelNode.floatValueAtTime(ControllerTypes::alphaStart, 0.0f, _alpha.start);
-    _modelNode.floatValueAtTime(ControllerTypes::alphaMid, 0.0f, _alpha.mid);
-    _modelNode.floatValueAtTime(ControllerTypes::alphaEnd, 0.0f, _alpha.end);
-    _modelNode.floatValueAtTime(ControllerTypes::percentStart, 0.0f, _percentStart);
-    _modelNode.floatValueAtTime(ControllerTypes::percentMid, 0.0f, _percentMid);
-    _modelNode.floatValueAtTime(ControllerTypes::percentEnd, 0.0f, _percentEnd);
-
-    if (_birthrate != 0.0f) {
-        _birthInterval = 1.0f / _birthrate;
-    }
 
     // Pre-allocate particles
     int numParticles;
@@ -96,6 +64,129 @@ void EmitterSceneNode::init() {
     }
     for (int i = 0; i < numParticles; ++i) {
         _particlePool.push_back(_sceneGraph.newParticle(*this).get());
+    }
+}
+
+float *EmitterSceneNode::animatedFloatMember(ControllerType type) {
+    switch (type) {
+    case ControllerTypes::birthrate:
+        return &_birthrate;
+    case ControllerTypes::randomBirthRate:
+        return &_randomBirthrate;
+    case ControllerTypes::lifeExp:
+        return &_lifeExpectancy;
+    case ControllerTypes::xSize:
+        return &_size.x;
+    case ControllerTypes::ySize:
+        return &_size.y;
+    case ControllerTypes::fps:
+        return &_fps;
+    case ControllerTypes::spread:
+        return &_spread;
+    case ControllerTypes::velocity:
+        return &_velocity;
+    case ControllerTypes::randVel:
+        return &_randomVelocity;
+    case ControllerTypes::grav:
+        return &_grav;
+    case ControllerTypes::sizeStart:
+        return &_particleSize.start;
+    case ControllerTypes::sizeMid:
+        return &_particleSize.mid;
+    case ControllerTypes::sizeEnd:
+        return &_particleSize.end;
+    case ControllerTypes::alphaStart:
+        return &_alpha.start;
+    case ControllerTypes::alphaMid:
+        return &_alpha.mid;
+    case ControllerTypes::alphaEnd:
+        return &_alpha.end;
+    case ControllerTypes::percentStart:
+        return &_percentStart;
+    case ControllerTypes::percentMid:
+        return &_percentMid;
+    case ControllerTypes::percentEnd:
+        return &_percentEnd;
+    case ControllerTypes::blurLength:
+        return &_blurLength;
+    case ControllerTypes::lightingDelay:
+        return &_lightningDelay;
+    case ControllerTypes::lightingRadius:
+        return &_lightningRadius;
+    case ControllerTypes::lightingScale:
+        return &_lightningScale;
+    default:
+        return nullptr;
+    }
+}
+
+const float *EmitterSceneNode::animatedFloatMember(ControllerType type) const {
+    return const_cast<EmitterSceneNode *>(this)->animatedFloatMember(type);
+}
+
+glm::vec3 *EmitterSceneNode::animatedVectorMember(ControllerType type) {
+    switch (type) {
+    case ControllerTypes::colorStart:
+        return &_color.start;
+    case ControllerTypes::colorMid:
+        return &_color.mid;
+    case ControllerTypes::colorEnd:
+        return &_color.end;
+    default:
+        return nullptr;
+    }
+}
+
+const glm::vec3 *EmitterSceneNode::animatedVectorMember(ControllerType type) const {
+    return const_cast<EmitterSceneNode *>(this)->animatedVectorMember(type);
+}
+
+float EmitterSceneNode::animatedFloat(ControllerType type) const {
+    switch (type) {
+    case ControllerTypes::frameStart:
+        return static_cast<float>(_frameStart);
+    case ControllerTypes::frameEnd:
+        return static_cast<float>(_frameEnd);
+    case ControllerTypes::lightingSubDiv:
+        return static_cast<float>(_lightningSubDiv);
+    default: {
+        auto member = animatedFloatMember(type);
+        return member ? *member : 0.0f;
+    }
+    }
+}
+
+void EmitterSceneNode::setAnimatedFloat(ControllerType type, float value) {
+    switch (type) {
+    case ControllerTypes::birthrate:
+        setBirthrate(value);
+        break;
+    case ControllerTypes::frameStart:
+        _frameStart = static_cast<int>(value);
+        break;
+    case ControllerTypes::frameEnd:
+        _frameEnd = static_cast<int>(value);
+        break;
+    case ControllerTypes::lightingSubDiv:
+        // A bolt is never cut into fewer than one segment.
+        _lightningSubDiv = std::max(0, static_cast<int>(value));
+        break;
+    default:
+        if (auto member = animatedFloatMember(type)) {
+            *member = value;
+        }
+        break;
+    }
+}
+
+glm::vec3 EmitterSceneNode::animatedVector(ControllerType type) const {
+    auto member = animatedVectorMember(type);
+    return member ? *member : glm::vec3(0.0f);
+}
+
+void EmitterSceneNode::setAnimatedVector(ControllerType type, glm::vec3 value) {
+    if (auto member = animatedVectorMember(type)) {
+        *member = std::move(value);
     }
 }
 

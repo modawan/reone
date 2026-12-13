@@ -56,7 +56,26 @@ public:
         _birthrate = birthrate;
         _birthInterval = birthrate != 0.0f ? 1.0f / birthrate : 0.0f;
     }
-    float birthrate() const { return _birthrate; }
+
+    /** The values an animation can key on an emitter. */
+    static constexpr graphics::ControllerType kAnimatedFloats[] {
+        graphics::ControllerTypes::birthrate, graphics::ControllerTypes::randomBirthRate, graphics::ControllerTypes::lifeExp,
+        graphics::ControllerTypes::xSize, graphics::ControllerTypes::ySize, graphics::ControllerTypes::fps,
+        graphics::ControllerTypes::frameStart, graphics::ControllerTypes::frameEnd, graphics::ControllerTypes::spread,
+        graphics::ControllerTypes::velocity, graphics::ControllerTypes::randVel, graphics::ControllerTypes::grav,
+        graphics::ControllerTypes::sizeStart, graphics::ControllerTypes::sizeMid, graphics::ControllerTypes::sizeEnd,
+        graphics::ControllerTypes::alphaStart, graphics::ControllerTypes::alphaMid, graphics::ControllerTypes::alphaEnd,
+        graphics::ControllerTypes::percentStart, graphics::ControllerTypes::percentMid, graphics::ControllerTypes::percentEnd,
+        graphics::ControllerTypes::blurLength, graphics::ControllerTypes::lightingDelay, graphics::ControllerTypes::lightingRadius,
+        graphics::ControllerTypes::lightingScale, graphics::ControllerTypes::lightingSubDiv};
+    static constexpr graphics::ControllerType kAnimatedVectors[] {
+        graphics::ControllerTypes::colorStart, graphics::ControllerTypes::colorMid, graphics::ControllerTypes::colorEnd};
+
+    /** A value of kAnimatedFloats or kAnimatedVectors; another controller reads 0 and sets nothing. */
+    float animatedFloat(graphics::ControllerType type) const;
+    void setAnimatedFloat(graphics::ControllerType type, float value);
+    glm::vec3 animatedVector(graphics::ControllerType type) const;
+    void setAnimatedVector(graphics::ControllerType type, glm::vec3 value);
 
     void detonate();
     void rearmSingle();
@@ -81,11 +100,12 @@ public:
     float grav() const { return _grav; }
 
 private:
+    // A value the model does not key starts at zero.
     template <class T>
     struct StartMidEnd {
-        T start;
-        T mid;
-        T end;
+        T start {};
+        T mid {};
+        T end {};
 
         T get(float factor, float percentStart, float percentMid, float percentEnd) const {
             percentStart = glm::clamp(percentStart, 0.0f, 1.0f);
@@ -136,6 +156,12 @@ private:
     bool _spawned {false};
 
     std::deque<ParticleSceneNode *> _particlePool; /**< pre-allocated pool of particles */
+
+    /** The plain member behind a key of kAnimatedFloats or kAnimatedVectors, or null. */
+    float *animatedFloatMember(graphics::ControllerType type);
+    const float *animatedFloatMember(graphics::ControllerType type) const;
+    glm::vec3 *animatedVectorMember(graphics::ControllerType type);
+    const glm::vec3 *animatedVectorMember(graphics::ControllerType type) const;
 
     void spawnParticles(float dt);
     void removeExpiredParticles(float dt);
