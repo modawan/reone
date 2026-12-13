@@ -2560,6 +2560,16 @@ TEST_F(SnapshotFixture, writes_the_normalized_retail_pause_pair) {
                       millisecondsPerDay +
                   ifo->getUint("Mod_PauseTime"),
               game.worldTimeMilliseconds());
+    // The calendar fields read the same clock: day 7 is the eighth of the
+    // first month, two seconds in.
+    EXPECT_EQ(ifo->getUint("Mod_StartYear"), 0u);
+    EXPECT_EQ(ifo->getUint("Mod_StartMonth"), 1u);
+    EXPECT_EQ(ifo->getUint("Mod_StartDay"), 8u);
+    EXPECT_EQ(ifo->getUint("Mod_StartHour"), 0u);
+    EXPECT_EQ(ifo->getUint("Mod_StartMinute"), 0u);
+    EXPECT_EQ(ifo->getUint("Mod_StartSecond"), 2u);
+    EXPECT_EQ(ifo->getUint("Mod_StartMiliSec"), 0u);
+    EXPECT_EQ(Gff::FieldType::Word, ifo->fieldType("Mod_StartMiliSec"));
 }
 
 TEST_F(SnapshotFixture, pending_start_conversation_is_a_supported_transition_snapshot_action) {

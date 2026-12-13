@@ -2157,6 +2157,15 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::buildIfo(
     // therefore always normalized: Mod_PauseTime is below one day length.
     put(*result, Gff::Field::newDword("Mod_PauseDay", _game.worldTimeDay()));
     put(*result, Gff::Field::newDword("Mod_PauseTime", _game.worldTimeOfDay()));
+    // The calendar reads the same clock: the date the day falls on and the
+    // time of day in the module's hours.
+    put(*result, Gff::Field::newDword("Mod_StartYear", _game.worldTimeYear()));
+    put(*result, Gff::Field::newByte("Mod_StartMonth", _game.worldTimeMonth()));
+    put(*result, Gff::Field::newByte("Mod_StartDay", _game.worldTimeDayOfMonth()));
+    put(*result, Gff::Field::newByte("Mod_StartHour", _game.worldTimeHour()));
+    put(*result, Gff::Field::newWord("Mod_StartMinute", _game.worldTimeMinute()));
+    put(*result, Gff::Field::newWord("Mod_StartSecond", _game.worldTimeSecond()));
+    put(*result, Gff::Field::newWord("Mod_StartMiliSec", _game.worldTimeMillisecondOfSecond()));
     put(*result, Gff::Field::newByte("Mod_MinPerHour", _game._minutesPerHour));
     put(*result, Gff::Field::newDword64("Mod_Effect_NxtId", _game._effectIds.nextId()));
     put(*result, Gff::Field::newStruct("SWVarTable", writeLocals(module)));
