@@ -77,7 +77,7 @@ static ARE_MiniGame_Player_Scripts parseARE_MiniGame_Player_Scripts(const Gff &g
 static ARE_MiniGame_Player_Models parseARE_MiniGame_Player_Models(const Gff &gff) {
     ARE_MiniGame_Player_Models strct;
     strct.Model = gff.getString("Model");
-    strct.RotatingModel = gff.getUint("RotatingModel");
+    strct.RotatingModel = gff.getUint("RotatingModel", 1);
     return strct;
 }
 
@@ -131,7 +131,7 @@ static ARE_MiniGame_Enemies_Scripts parseARE_MiniGame_Enemies_Scripts(const Gff 
 static ARE_MiniGame_Enemies_Models parseARE_MiniGame_Enemies_Models(const Gff &gff) {
     ARE_MiniGame_Enemies_Models strct;
     strct.Model = gff.getString("Model");
-    strct.RotatingModel = gff.getUint("RotatingModel");
+    strct.RotatingModel = gff.getUint("RotatingModel", 1);
     return strct;
 }
 
@@ -254,13 +254,13 @@ static ARE_Rooms parseARE_Rooms(const Gff &gff) {
 static ARE_MiniGame parseARE_MiniGame(const Gff &gff) {
     ARE_MiniGame strct;
     strct.Bump_Plane = gff.getUint("Bump_Plane");
-    strct.CameraViewAngle = gff.getFloat("CameraViewAngle");
+    strct.CameraViewAngle = gff.getFloat("CameraViewAngle", 65.0f);
     strct.DOF = gff.getUint("DOF");
     strct.DoBumping = gff.getUint("DoBumping");
     for (auto &item : gff.getList("Enemies")) {
         strct.Enemies.push_back(parseARE_MiniGame_Enemies(*item));
     }
-    strct.Far_Clip = gff.getFloat("Far_Clip");
+    strct.Far_Clip = gff.getFloat("Far_Clip", 100.0f);
     strct.LateralAccel = gff.getFloat("LateralAccel", 60.0f);
     auto Mouse = gff.findStruct("Mouse");
     if (Mouse) {
@@ -268,7 +268,7 @@ static ARE_MiniGame parseARE_MiniGame(const Gff &gff) {
     }
     strct.MovementPerSec = gff.getFloat("MovementPerSec");
     strct.Music = gff.getString("Music");
-    strct.Near_Clip = gff.getFloat("Near_Clip");
+    strct.Near_Clip = gff.getFloat("Near_Clip", 0.1f);
     for (auto &item : gff.getList("Obstacles")) {
         strct.Obstacles.push_back(parseARE_MiniGame_Obstacles(*item));
     }

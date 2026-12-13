@@ -17,7 +17,9 @@
 
 #pragma once
 
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "reone/input/event.h"
 
@@ -89,6 +91,7 @@ public:
     void removeMinigameAnimation(const MinigameActor &actor, const std::string &name) override;
     void playMinigameSound(const MinigameActor &actor, const std::string &resRef, float gain) override;
     void onMinigameActorDied(const MinigameActor &actor) override;
+    void setMinigameCameraClip(float nearClip, float farClip) override;
 
     // END IMinigameView
 
@@ -97,14 +100,17 @@ public:
     size_t modelCount() const;
     bool haveCameraHook() const { return _cameraHook != nullptr; }
 
-    /** The engine loop playing, "" when none. */
-    const std::string &engineSound() const { return _engineSoundResRef; }
-
     // END Diagnostics
 
 private:
     struct ActorModels {
-        std::vector<std::shared_ptr<scene::ModelSceneNode>> nodes; // [0] is the root
+        std::vector<std::shared_ptr<scene::ModelSceneNode>> nodes;
+        // The model that carries those that move with the actor, and the one
+        // that carries the player's that ride the track without its steering.
+        scene::ModelSceneNode *root {nullptr};
+        scene::ModelSceneNode *trackRoot {nullptr};
+        std::vector<std::unique_ptr<MinigameModelEvents>> events;
+        std::shared_ptr<audio::AudioSource> engine; // its engine loop (Sounds.Engine)
         float removeAfter {-1.0f}; // seconds until a dying actor leaves the scene
         bool removed {false};
     };
@@ -115,14 +121,11 @@ private:
     bool _active {false};
     MinigameSession *_session {nullptr};
     FirstPersonCamera *_camera {nullptr};
+    float _cameraViewAngle {0.0f}; // degrees
     std::vector<ActorModels> _actors;
     scene::SceneNode *_cameraHook {nullptr};
     MinigameAnimator _animator;
     std::string _bankAnimation; // the lean frame playing on the player's models, "" when level
-
-    // The bike's engine loop (the player's Sounds.Engine), pitched with its speed.
-    std::shared_ptr<audio::AudioSource> _engineSound;
-    std::string _engineSoundResRef;
 
     MinigameKeys _keys;
     /** How far the mouse has moved to the right since its speed was last taken, in pixels, and the seconds since. */
@@ -134,6 +137,8 @@ private:
     std::shared_ptr<scene::ModelSceneNode> loadModel(const std::string &resRef);
     void releaseActor(ActorModels &models);
     void placeActors();
+    void startEngines();
+    void updateEngines();
     void updateCamera();
     void setCameraProjection(float fovDegrees, float nearClip, float farClip);
     void press(int &presses);

@@ -17,10 +17,14 @@
 
 #pragma once
 
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include "reone/scene/animeventlistener.h"
 
 namespace reone {
 
@@ -37,6 +41,22 @@ class ModelSceneNode;
 }
 
 namespace game {
+
+/** Passes one model's animation events to the minigame it is in. */
+class MinigameModelEvents : public scene::IAnimationEventListener {
+public:
+    explicit MinigameModelEvents(std::function<void(const std::string &event)> queue) :
+        _queue(std::move(queue)) {
+    }
+
+    void onEventSignalled(const std::string &name) override { _queue(name); }
+
+private:
+    std::function<void(const std::string &event)> _queue;
+};
+
+/** Stops everything the model plays; it stays as it is. */
+void stopMinigameAnimations(scene::ModelSceneNode &model);
 
 /** The number of clips of the bike's lean on each side, BankL_01..10 and BankR_01..10. */
 constexpr int kMinigameBankFrames = 10;
@@ -61,13 +81,14 @@ std::string minigameBankAnimation(float lean, bool tsl);
  * replaces any running one that drives the same set of nodes: the K1 dashboard
  * swaps "SecOne3" for "SecOne4" and the radar "HudRot_010" for "HudRot_011"
  * every update, while the six radar contact loops, which drive different
- * nodes, run side by side. A looping animation that is already running is not
- * restarted. A queued request waits for the model's current one-shot
- * animation to end.
+ * nodes, run side by side. An animation asked for again while it runs goes on
+ * from where it is, as a loop if that is asked for. Queued requests wait for the
+ * model's one-shot animation to end, and then play in turn. One asked for again
+ * waits last, and once.
  */
 class MinigameAnimator {
 public:
-    /** Returns false when the model has no such animation. */
+    /** No name stops everything the model plays. Returns false when the model has no such animation. */
     bool play(scene::ModelSceneNode &model, const std::string &name, bool looping, bool queue, bool overlay);
 
     void remove(scene::ModelSceneNode &model, const std::string &name);
@@ -97,13 +118,20 @@ private:
         scene::ModelSceneNode *model {nullptr};
         std::string name;
         bool looping {false};
-        float delay {0.0f};
+    };
+
+    struct OneShot {
+        std::string name;
+        float remaining {0.0f};
     };
 
     std::vector<Pending> _pending;
-    std::map<const scene::ModelSceneNode *, float> _oneShotRemaining;
+    std::map<const scene::ModelSceneNode *, OneShot> _oneShots; // the last each model started
     std::map<const graphics::Animation *, std::set<std::string>> _nodeSets;
 
+    /** The one-shot animation the model plays, if it has not ended. */
+    const OneShot *oneShot(const scene::ModelSceneNode &model) const;
+    void removePending(const scene::ModelSceneNode &model, const std::string &name);
     const std::set<std::string> &nodeSet(const graphics::Animation &anim);
     void start(scene::ModelSceneNode &model, graphics::Animation &anim, bool looping);
 };

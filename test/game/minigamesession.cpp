@@ -687,6 +687,35 @@ TEST(MinigameSession, a_bump_runs_its_scripts_as_often_at_any_frame_rate) {
     EXPECT_NEAR(bumps(144), bumps(60), 1);
 }
 
+TEST(MinigameSession, a_custom_event_runs_on_anim_event) {
+    ScriptedHost host;
+    MinigameSession session(host);
+    auto spec = swoopSpec(1);
+    spec.enemies.front().scripts.onAnimEvent = "onevent";
+    // One event at the start of the track, which counts each time round, one
+    // halfway along it, and one that is not custom.
+    MinigameTrack track(glm::vec3(1000.0f), glm::mat4(1.0f), glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), {}, {}, 4.0f,
+                        {{0.0f, "custom_start"}, {1.5f, "snd_turn"}, {2.0f, "custom_half"}}, "trk_test");
+    session.load(spec, tarisTrack(), {track}, {});
+    session.start();
+    auto run = [&session](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            session.update(0.1f, MinigameInput());
+        }
+    };
+    run(10);
+    const auto &racer = session.actors()[1];
+    EXPECT_EQ(host.count("onevent"), 1u);
+    EXPECT_EQ(racer.lastEvent, "start");
+    EXPECT_EQ(racer.lastEventModelName, "trk_test");
+    run(20);
+    EXPECT_EQ(host.count("onevent"), 2u);
+    EXPECT_EQ(racer.lastEvent, "half");
+    run(15);
+    EXPECT_EQ(host.count("onevent"), 3u);
+    EXPECT_EQ(racer.lastEvent, "start");
+}
+
 TEST(MinigameSession, a_trigger_pad_raises_on_hit_follower_on_both_and_dies_to_the_script) {
     ScriptedHost host;
     std::vector<glm::vec3> pads {{100.0f, 30.0f, 2.0f}};

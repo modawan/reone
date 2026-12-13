@@ -68,7 +68,7 @@ struct ARE_MiniGame_Player_Scripts {
 
 struct ARE_MiniGame_Player_Models {
     std::string Model;
-    uint8_t RotatingModel {0};
+    uint8_t RotatingModel {1};
 };
 
 struct ARE_MiniGame_Player_Gun_Banks {
@@ -109,7 +109,7 @@ struct ARE_MiniGame_Enemies_Scripts {
 
 struct ARE_MiniGame_Enemies_Models {
     std::string Model;
-    uint8_t RotatingModel {0};
+    uint8_t RotatingModel {1};
 };
 
 struct ARE_MiniGame_Enemies_Gun_Banks {
@@ -192,16 +192,16 @@ struct ARE_Rooms {
 
 struct ARE_MiniGame {
     uint32_t Bump_Plane {0};
-    float CameraViewAngle {0.0f};
+    float CameraViewAngle {65.0f};
     uint32_t DOF {0};
     uint8_t DoBumping {0};
     std::vector<ARE_MiniGame_Enemies> Enemies;
-    float Far_Clip {0.0f};
+    float Far_Clip {100.0f};
     float LateralAccel {60.0f};
     ARE_MiniGame_Mouse Mouse;
     float MovementPerSec {0.0f};
     std::string Music;
-    float Near_Clip {0.0f};
+    float Near_Clip {0.1f};
     std::vector<ARE_MiniGame_Obstacles> Obstacles;
     ARE_MiniGame_Player Player;
     uint32_t Type {0};

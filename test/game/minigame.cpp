@@ -31,7 +31,6 @@ ARE makeEbonHawkTurretARE() {
     are.MiniGame.Near_Clip = 0.1f;
     are.MiniGame.Far_Clip = 2000.0f;
     are.MiniGame.Bump_Plane = 3;
-    are.MiniGame.DOF = 5;
     are.MiniGame.MovementPerSec = 100.0f;
     are.MiniGame.LateralAccel = 1200.0f;
     are.MiniGame.Music = "mus_bat_sithbs";
@@ -393,7 +392,6 @@ TEST(MinigameSpec, gff_area_level_fields_and_music_are_parsed) {
     EXPECT_EQ(spec->type, MinigameType::SwoopRace);
     EXPECT_EQ(spec->bumpPlane, 4u);
     EXPECT_FLOAT_EQ(spec->cameraViewAngle, 70.0f);
-    EXPECT_EQ(spec->depthOfField, 6u);
     EXPECT_TRUE(spec->doBumping);
     EXPECT_FLOAT_EQ(spec->farClip, 5000.0f);
     EXPECT_FLOAT_EQ(spec->lateralAccel, 60.0f);

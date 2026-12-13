@@ -187,7 +187,6 @@ std::optional<MinigameSpec> parseMinigameSpec(const resource::generated::ARE &ar
     spec.movementPerSec = are.MiniGame.MovementPerSec;
     spec.useInertia = are.MiniGame.UseInertia != 0;
     spec.bumpPlane = are.MiniGame.Bump_Plane;
-    spec.depthOfField = are.MiniGame.DOF;
     spec.doBumping = are.MiniGame.DoBumping != 0;
     spec.music = are.MiniGame.Music;
     // A binding beyond the three axes binds none.
@@ -291,13 +290,17 @@ MinigameTrack::MinigameTrack(const glm::vec3 &position,
                              glm::quat restOrientation,
                              graphics::KeyframeTrack<glm::vec3> positions,
                              graphics::KeyframeTrack<glm::quat> orientations,
-                             float length) :
+                             float length,
+                             std::vector<graphics::Animation::Event> events,
+                             std::string modelName) :
     _base(glm::translate(position) * parent),
     _restPosition(restPosition),
     _restOrientation(restOrientation),
     _positions(std::move(positions)),
     _orientations(std::move(orientations)),
-    _length(length) {
+    _length(length),
+    _events(std::move(events)),
+    _modelName(std::move(modelName)) {
     _positions.update();
     _orientations.update();
 }
@@ -326,9 +329,11 @@ std::optional<MinigameTrack> buildMinigameTrack(const graphics::Model &model, co
     graphics::KeyframeTrack<glm::vec3> positions;
     graphics::KeyframeTrack<glm::quat> orientations;
     float length = 0.0f;
+    std::vector<graphics::Animation::Event> events;
     if (auto anim = model.getAnimation("track")) {
         if (auto animHook = anim->getNodeByName("modelhook")) {
             length = anim->length();
+            events = anim->events();
             auto &vectors = animHook->vectorTracks();
             if (auto it = vectors.find(graphics::ControllerTypes::position); it != vectors.end()) {
                 positions = it->second;
@@ -340,7 +345,16 @@ std::optional<MinigameTrack> buildMinigameTrack(const graphics::Model &model, co
         }
     }
     return MinigameTrack(placement, parent, hook->restPosition(), hook->restOrientation(),
-                         std::move(positions), std::move(orientations), length);
+                         std::move(positions), std::move(orientations), length,
+                         std::move(events), model.name());
+}
+
+std::optional<std::string> minigameCustomEvent(const std::string &event) {
+    static const std::string kPrefix("custom_");
+    if (!boost::istarts_with(event, kPrefix)) {
+        return std::nullopt;
+    }
+    return event.substr(kPrefix.size());
 }
 
 namespace {
@@ -622,6 +636,7 @@ void MinigameSession::load(const MinigameSpec &spec,
     _scriptsRun = 0;
     _started = false;
     _heartbeat.reset();
+    _pendingAnimationEvents.clear();
     _lean = 0.0f;
 
     _motion = MinigamePlayerMotion(spec, isTSL());
@@ -744,6 +759,14 @@ void MinigameSession::start() {
         }
     }
     _motion.setTrackPlaying(true);
+    // The tracks start now, and the events at their start count. A bike that
+    // stands still has not set off along its own.
+    if (_motion.trackRate() > 0.0f) {
+        queueTrackEvents(_actors.front(), -1.0f, 0.0f);
+    }
+    for (size_t index : _enemyList) {
+        queueTrackEvents(_actors[index], -1.0f, 0.0f);
+    }
 }
 
 bool MinigameSession::runScriptSlot(MinigameActor &actor, MinigameSlot slot) {
@@ -784,6 +807,7 @@ void MinigameSession::update(float dt, const MinigameInput &input) {
         const bool heartbeat = _heartbeat.pass(time);
         move(before - time, input);
         if (heartbeat) {
+            runAnimationEvents();
             runHeartbeats();
             collide();
         }
@@ -832,6 +856,32 @@ void MinigameSession::collide() {
     }
     for (auto &actor : _actors) {
         actor.previousPosition = actor.position;
+    }
+}
+
+void MinigameSession::queueAnimationEvent(size_t actorIndex, const std::string &modelName, const std::string &event) {
+    if (auto tag = minigameCustomEvent(event)) {
+        _pendingAnimationEvents.push_back({actorIndex, modelName, *tag});
+    }
+}
+
+void MinigameSession::runAnimationEvents() {
+    auto events = std::move(_pendingAnimationEvents);
+    _pendingAnimationEvents.clear();
+    for (const auto &event : events) {
+        auto &actor = _actors[event.actorIndex];
+        actor.lastEvent = event.tag;
+        actor.lastEventModelName = event.modelName;
+        runScriptSlot(actor, MinigameSlot::OnAnimEvent);
+    }
+}
+
+void MinigameSession::queueTrackEvents(const MinigameActor &actor, float from, float to) {
+    const size_t index = static_cast<size_t>(&actor - _actors.data());
+    for (const auto &event : actor.track.events()) {
+        if (from < to ? (event.time > from && event.time <= to) : (event.time < from && event.time >= to)) {
+            queueAnimationEvent(index, actor.track.modelName(), event.name);
+        }
     }
 }
 
@@ -931,6 +981,9 @@ void MinigameSession::advanceTrack(MinigameActor &actor, float time) {
     if (length <= 0.0f) {
         return;
     }
+    // Where the track's events are taken from. Going round, that is past the
+    // other end, whose events count.
+    float from = actor.trackTime;
     actor.trackTime += time;
     std::optional<float> end;
     while (actor.trackTime >= length) {
@@ -943,13 +996,18 @@ void MinigameSession::advanceTrack(MinigameActor &actor, float time) {
             actor.trackTime = length;
             break;
         }
+        queueTrackEvents(actor, from, length);
+        from = -1.0f;
         end = 0.0f;
         runScriptSlot(actor, MinigameSlot::OnTrackLoop);
     }
     while (actor.trackTime < 0.0f) {
+        queueTrackEvents(actor, from, 0.0f);
         actor.trackTime += length;
+        from = length + 1.0f;
         end = length;
     }
+    queueTrackEvents(actor, from, actor.trackTime);
     if (end) {
         actor.previousPosition = positionAt(actor, actor.track.hookAt(*end));
     }
@@ -1204,6 +1262,12 @@ void MinigameSession::defaultBulletHit(MinigameActor &target) {
     if (target.follower()) {
         changeHitPoints(target, -target.lastBulletHitDamage);
     }
+}
+
+void MinigameSession::setCameraClip(float nearClip, float farClip) {
+    _nearClip = glm::min(nearClip, farClip);
+    _farClip = glm::max(nearClip, farClip);
+    _host.setMinigameCameraClip(_nearClip, _farClip);
 }
 
 void MinigameSession::playAnimation(MinigameActor &actor, const std::string &name, bool looping, bool queue, bool overlay) {

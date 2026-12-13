@@ -9441,6 +9441,10 @@ public:
         _view.onMinigameGunFired(actor, bankIndex);
     }
 
+    void setMinigameCameraClip(float nearClip, float farClip) override {
+        _view.setMinigameCameraClip(nearClip, farClip);
+    }
+
 private:
     ScriptRunner &_scriptRunner;
     IMinigameView &_view;

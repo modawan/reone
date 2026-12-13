@@ -247,12 +247,12 @@ static Variable SWMG_PlayAnimation(const std::vector<Variable> &args, const Rout
     auto actor = actorArg(args, 0, ctx);
     auto sAnimName = getString(args, 1);
     auto bLooping = getIntOrElse(args, 2, 1);
+    auto bQueue = getIntOrElse(args, 3, 0);
     auto bOverlay = getIntOrElse(args, 4, 0);
 
     // Execute
-    // Queueing is not supported: the animation plays at once.
     if (actor) {
-        activeTurret(ctx)->playAnimation(*actor, sAnimName, bLooping != 0, bOverlay != 0);
+        activeTurret(ctx)->playAnimation(*actor, sAnimName, bLooping != 0, bQueue != 0, bOverlay != 0);
     }
     return Variable::ofNull();
 }
@@ -282,14 +282,13 @@ static Variable SWMG_AdjustFollowerHitPoints(const std::vector<Variable> &args, 
     // Load
     auto follower = followerArg(args, 0, ctx);
     auto nHP = getInt(args, 1);
-    auto nAbsolute = getIntOrElse(args, 2, 0);
 
     // Execute
-    if (follower) {
-        activeTurret(ctx)->adjustHitPoints(*follower, nHP);
+    if (!follower) {
+        return Variable::ofInt(0);
     }
-    // Nothing is returned but what the script passed as nAbsolute.
-    return Variable::ofInt(nAbsolute);
+    activeTurret(ctx)->adjustHitPoints(*follower, nHP);
+    return Variable::ofInt(follower->hitPoints);
 }
 
 static Variable SWMG_OnBulletHit(const std::vector<Variable> &args, const RoutineContext &ctx) {
