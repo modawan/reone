@@ -2068,7 +2068,7 @@ Game::PreparedDestinationModule Game::prepareDestinationModule(
     prepared.context = resolveModuleLoadContext(
         initialSaveRestore, authoritativeSavedWorld);
     validatePreparedDestination(prepared);
-    debug(LogChannel::Global, "Module '%s' prepared in %d ms", prepared.name, toMillis(std::chrono::steady_clock::now() - start));
+    debug(LogChannel::Loading, "Module '%s' prepared in %d ms", prepared.name, toMillis(std::chrono::steady_clock::now() - start));
     return prepared;
 }
 
@@ -2153,7 +2153,7 @@ bool Game::loadModule(
     const std::string &name,
     std::string entry,
     bool initialSaveRestore) {
-    info("Preparing module '" + name + "'");
+    info("Preparing module '" + name + "'", LogChannel::Loading);
     LoadEpochGuard loadEpochGuard {_timingDiscontinuity};
     // Every module the sequel loads but 950COR opens the music list's songs
     // of its planet, the leading digit of its name.
@@ -2168,7 +2168,7 @@ bool Game::loadModule(
             initialSaveRestore,
             _services.resource.director.committedSaveWorkingState());
     } catch (const std::exception &e) {
-        error("Failed preparing module '" + name + "': " + e.what());
+        error("Failed preparing module '" + name + "': " + e.what(), LogChannel::Loading);
         return false;
     }
     return loadPreparedModule(
@@ -2394,12 +2394,12 @@ bool Game::loadPreparedModule(
     bool resourcesCommitted,
     std::shared_ptr<const resource::SaveWorkingState> sourceWorkingState) {
     const std::string name = prepared.name;
-    info("Loading module '" + name + "'");
+    info("Loading module '" + name + "'", LogChannel::Loading);
     const auto loadStart = std::chrono::steady_clock::now();
     auto phaseStart = loadStart;
     const auto endPhase = [&name, &phaseStart](const char *phase) {
         const auto now = std::chrono::steady_clock::now();
-        debug(LogChannel::Global, "Module '%s' %s took %d ms", name, phase, toMillis(now - phaseStart));
+        debug(LogChannel::Loading, "Module '%s' %s took %d ms", name, phase, toMillis(now - phaseStart));
         phaseStart = now;
     };
     _transitionInProgress = true;
@@ -2449,7 +2449,7 @@ bool Game::loadPreparedModule(
             info(LogChannel::Loading, "Module '%s' was given up before it started: the application is quitting", name);
             return false;
         } catch (const std::exception &e) {
-            error("Failed showing the loading picture for module '" + name + "': " + e.what());
+            error("Failed showing the loading picture for module '" + name + "': " + e.what(), LogChannel::Loading);
             return false;
         }
         // In TSL leaving a module counts no confusion as still at work, so
@@ -2462,7 +2462,7 @@ bool Game::loadPreparedModule(
         try {
             _module->area()->runOnExitScript();
         } catch (const std::exception &e) {
-            error("Source module exit script failed: " + std::string(e.what()));
+            error("Source module exit script failed: " + std::string(e.what()), LogChannel::Loading);
             return false;
         }
         clearDepartingActions();
@@ -2477,7 +2477,8 @@ bool Game::loadPreparedModule(
         } catch (const std::exception &e) {
             error(
                 "Unable to snapshot Party transition state: " +
-                std::string(e.what()));
+                    std::string(e.what()),
+                LogChannel::Loading);
             return false;
         }
 
@@ -2509,7 +2510,8 @@ bool Game::loadPreparedModule(
                     name, initialSaveRestore, sourceWorkingState);
             } catch (const std::exception &e) {
                 error("Failed preparing snapshotted module '" + name +
-                      "': " + e.what());
+                          "': " + e.what(),
+                      LogChannel::Loading);
                 return false;
             }
         }
@@ -2695,7 +2697,7 @@ bool Game::loadPreparedModule(
                 signalKeptEquippedOnLoad();
                 endPhase("party and saved state");
 
-                info(LogChannel::Global, "Module '%s' loaded in %d ms", name, toMillis(std::chrono::steady_clock::now() - loadStart));
+                info(LogChannel::Loading, "Module '%s' loaded in %d ms", name, toMillis(std::chrono::steady_clock::now() - loadStart));
 
                 if (_loadScreen) {
                     _loadScreen->setProgress(100);
@@ -2721,7 +2723,7 @@ bool Game::loadPreparedModule(
                 info(LogChannel::Loading, "Module '%s' was given up part-way: the application is quitting", name);
                 retireToMainMenu();
             } catch (const std::exception &e) {
-                error("Failed loading module '" + name + "': " + std::string(e.what()));
+                error("Failed loading module '" + name + "': " + std::string(e.what()), LogChannel::Loading);
                 // Source retirement is the commit boundary for an ordinary
                 // transition, just as resetGame is for a disk load. Authored or
                 // otherwise post-commit failure cannot resurrect the old world;
@@ -2742,7 +2744,8 @@ bool Game::loadPreparedModule(
         return false;
     } catch (const std::exception &e) {
         error("Module load escaped its failure boundary for '" + name +
-              "': " + e.what());
+                  "': " + e.what(),
+              LogChannel::Loading);
         if (!commitStarted) {
             // Loading-screen preparation precedes runtime/resource commit. Its
             // presentation work is reversible without a parallel scene: the
@@ -3089,7 +3092,7 @@ Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor 
 }
 
 bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
-    info(LogChannel::Global, "Loading savegame '%s'", slot.directory.filename().string());
+    info(LogChannel::Loading, "Loading savegame '%s'", slot.directory.filename().string());
     LoadEpochGuard loadEpochGuard {_timingDiscontinuity};
 
     // Resolve and validate the replacement before anything is given up. A
@@ -3116,7 +3119,8 @@ bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
         // deliberate screen rather than the blank one an abandoned session
         // leaves behind.
         error("Failed restoring savegame '" +
-              slot.directory.filename().string() + "': " + std::string(e.what()));
+                  slot.directory.filename().string() + "': " + std::string(e.what()),
+              LogChannel::Loading);
         retireToMainMenu();
         return false;
     }

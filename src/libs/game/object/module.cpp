@@ -355,7 +355,7 @@ void Module::loadArea(
     const Gff &are,
     const Gff &git,
     bool restoreSavedWorld) {
-    reone::info("Load area '" + _info.entryArea + "'");
+    reone::info("Load area '" + _info.entryArea + "'", LogChannel::Loading);
 
     const auto identityContext = restoreSavedWorld
                                      ? SerializedIdentityContext::moduleGraph(_name)
@@ -499,7 +499,7 @@ void Module::getEntryPoint(const std::string &waypoint, glm::vec3 &position, flo
             position = object->position();
             facing = object->getFacing();
         } else {
-            debug(LogChannel::Global, "Module entry '%s' not found; using default entry", waypoint);
+            debug(LogChannel::Loading, "Module entry '%s' not found; using default entry", waypoint);
         }
     }
 }

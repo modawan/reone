@@ -249,7 +249,7 @@ bool ResourceDirector::sourcesChangedSince(const PreparedModuleLoad &candidate) 
         candidate._identity->view == _resources.viewIdentity(kOutgoingModuleOwners)) {
         return false;
     }
-    debug(LogChannel::Resources,
+    debug(LogChannel::Loading,
           "Module '%s' was prepared with sources or replacements that have since changed",
           candidate._moduleName);
     return true;
@@ -276,7 +276,7 @@ bool ResourceDirector::isPreparationStale(
     const auto &now = enteringWith ? *enteringWith : kNoState;
     for (const auto &form : kSavedModuleForms) {
         if (!before.holdsSameEntry(now, ResourceId(candidate._moduleName, form.type))) {
-            debug(LogChannel::Resources,
+            debug(LogChannel::Loading,
                   "Module '%s' was prepared with saved state that has since changed",
                   candidate._moduleName);
             return true;
@@ -980,15 +980,15 @@ void ResourceDirector::logModuleMount(
     const PreparedModuleLoad &candidate,
     const ModuleMountReport &report) const {
     if (!candidate._plan.primary) {
-        warn("No primary source found for module '" + candidate._moduleName + "'");
+        warn("No primary source found for module '" + candidate._moduleName + "'", LogChannel::Loading);
     }
     if (report.requiredFailure) {
-        warn("Module '" + candidate._moduleName + "' had a required source fail to mount");
+        warn("Module '" + candidate._moduleName + "' had a required source fail to mount", LogChannel::Loading);
     }
     // Which source supplied a resource is not recoverable from the payload, so
     // record the sequence that was actually mounted.
     for (const auto &outcome : report.outcomes) {
-        debug(LogChannel::Global, "Module source %s: %s", (outcome.mounted ? "mounted" : "skipped"), outcome.sourceId);
+        debug(LogChannel::Loading, "Module source %s: %s", (outcome.mounted ? "mounted" : "skipped"), outcome.sourceId);
     }
 }
 
