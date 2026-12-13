@@ -320,8 +320,6 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
         put(*result, Gff::Field::newInt("PT_DISABLEMAP", state.mapDisabled));
         put(*result, Gff::Field::newInt(
             "PT_DISABLEREGEN", state.regenerationDisabled));
-        put(*result, Gff::Field::newInt("FORFEITVIOL", state.forfeitViolation));
-        put(*result, Gff::Field::newInt("FORFEITCONDS", state.forfeitConditions));
     }
 
     const size_t tutorialBytes = tsl ? Party::kTutorialShownBytes : Party::kK1TutorialShownBytes;
@@ -386,6 +384,12 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
                 throw ValidationException("Pazaak side deck exceeds owned card counts");
             }
         }
+    }
+    // TSL keeps the party's forfeit conditions, and the one last broken, in
+    // the side deck's last entry.
+    if (tsl && !sideDeck.empty()) {
+        put(*sideDeck.back(), Gff::Field::newInt("FORFEITVIOL", state.forfeitViolation));
+        put(*sideDeck.back(), Gff::Field::newInt("FORFEITCONDS", state.forfeitConditions));
     }
     put(*result, Gff::Field::newList("PT_PAZSIDELIST", std::move(sideDeck)));
 

@@ -689,11 +689,17 @@ TEST(SaveWideSnapshot, rich_k2_writes_title_specific_party_pc_puppet_and_nfo) {
     rich.player->attributes().addClassLevels(soldier.get(), 1);
     rich.player->attributes().setAbilityScore(Ability::Constitution, 10);
     TestGameModule::setLevelHitDice(*rich.player, {40});
+    game.party().setForfeitConditions(5);
+    game.party().setLastForfeitViolation(4);
 
     auto saved = SaveWideSnapshotBuilder(game, metadata(true)).build();
 
     ASSERT_TRUE(saved) << saved.message;
     auto party = readGff(saved.snapshot->looseSlotResources.at({"partytable", ResType::Res}));
+    // The forfeit conditions are in the side deck's last entry, not on the table.
+    EXPECT_FALSE(party->has("FORFEITCONDS"));
+    EXPECT_EQ(5, party->getList("PT_PAZSIDELIST").back()->getInt("FORFEITCONDS"));
+    EXPECT_EQ(4, party->getList("PT_PAZSIDELIST").back()->getInt("FORFEITVIOL"));
     EXPECT_EQ(party->getList("PT_AVAIL_NPCS").size(), 12);
     EXPECT_EQ(party->getList("PT_PAZAAKCARDS").size(), 24);
     EXPECT_EQ(party->getList("PT_AVAIL_PUPS").size(), 3);
@@ -707,6 +713,8 @@ TEST(SaveWideSnapshot, rich_k2_writes_title_specific_party_pc_puppet_and_nfo) {
     EXPECT_EQ(loaded.party().persistedState().influence[0], 73);
     EXPECT_TRUE(loaded.party().persistedState().puppetAvailable[0]);
     EXPECT_EQ(loaded.party().pazaakCardCount(), 24);
+    EXPECT_EQ(5, loaded.party().forfeitConditions());
+    EXPECT_EQ(4, loaded.party().lastForfeitViolation());
 
     ASSERT_TRUE(saved.snapshot->outerWorkingResources.count({"pc", ResType::Utc}));
     ASSERT_TRUE(saved.snapshot->outerWorkingResources.count({"availpup0", ResType::Utc}));

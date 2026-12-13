@@ -3483,8 +3483,12 @@ Game::PartyTable Game::parsePartyTable(const resource::Gff &ptGff) const {
     }
     state.mapDisabled = ptGff.getBool("PT_DISABLEMAP");
     state.regenerationDisabled = ptGff.getBool("PT_DISABLEREGEN");
-    state.forfeitViolation = ptGff.getInt("FORFEITVIOL");
-    state.forfeitConditions = ptGff.getInt("FORFEITCONDS");
+    // TSL keeps the party's forfeit conditions, and the one last broken, in
+    // the side deck's last entry.
+    if (const auto sideDeck = ptGff.getList("PT_PAZSIDELIST"); !sideDeck.empty()) {
+        state.forfeitViolation = sideDeck.back()->getInt("FORFEITVIOL");
+        state.forfeitConditions = sideDeck.back()->getInt("FORFEITCONDS");
+    }
 
     for (const auto &entry : ptGff.getList("PT_DLG_MSG_LIST")) {
         table.dialogMessages.push_back(
