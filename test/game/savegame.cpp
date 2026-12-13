@@ -856,6 +856,42 @@ TEST_F(SaveFixture, loading_screen_that_fails_to_come_up_leaves_the_module_untou
     EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
 }
 
+// A loading screen that will not load leaves the load's frames empty: the
+// screen being left is not drawn in its place, and is drawn again once the
+// load is over.
+TEST_F(SaveFixture, load_frames_stay_empty_without_a_loading_screen_and_the_screen_draws_again_after) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::MainMenu));
+    int screenDraws = 0;
+    EXPECT_CALL(engine.graphicsModule().uniforms(), setGlobals(_))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&screenDraws](const auto &) { ++screenDraws; }));
+    int frames = 0;
+    game->setLoadFramePump([&]() {
+        ++frames;
+        game->renderLoadFrame();
+        return true;
+    });
+    int drawsAtSnapshot = -1;
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [&](const Game &, const std::string &) {
+        drawsAtSnapshot = screenDraws;
+        game->renderLoadFrame();
+        ModuleSnapshotResult result;
+        result.error = ModuleSnapshotError::EncodingFailure;
+        result.message = "injected snapshot failure";
+        return result;
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, frames);
+    EXPECT_EQ(0, drawsAtSnapshot);
+    EXPECT_EQ(0, screenDraws);
+    game->renderLoadFrame();
+    EXPECT_EQ(1, screenDraws);
+}
+
 TEST_F(SaveFixture, invalid_destination_is_rejected_before_source_exit_or_snapshot) {
     auto sourceModule = game->module();
     auto sourcePlayer = game->party().player();

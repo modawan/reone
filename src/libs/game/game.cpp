@@ -1781,13 +1781,15 @@ void Game::render() {
 
 // A load's frames draw its picture and nothing else, so that neither a
 // screen opened while the load runs nor the one it started from shows
-// through.
+// through. A loading screen that would not load leaves them empty.
 void Game::renderLoadFrame() {
     if (_movie) {
         _movie->render();
-    } else if (_loadPictureUp && _loadScreen) {
-        setGUIProjection();
-        _loadScreen->render();
+    } else if (_loadPictureUp) {
+        if (_loadScreen) {
+            setGUIProjection();
+            _loadScreen->render();
+        }
     } else {
         renderGUI();
     }
@@ -10460,7 +10462,9 @@ void Game::startCharacterGeneration() {
     }
     withLoadingScreen(kClassSelectionLoadScreen, [this]() {
         _charGen->startCreation();
-        _loadScreen->setProgress(100);
+        if (_loadScreen) {
+            _loadScreen->setProgress(100);
+        }
         render();
         if (!isTSL()) {
             playMusic(_charGen->musicResRef());
