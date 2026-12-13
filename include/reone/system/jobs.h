@@ -105,6 +105,7 @@ protected:
 
     std::function<void(const JobContext &)> _run;
 
+    /** Lets go of what the work returned. Called by the worker that ran it, off the service's lock. */
     virtual void discardResult() {}
 
 private:
@@ -259,13 +260,13 @@ public:
     JobServiceStats stats() const override;
 
 private:
-    struct Entry {
-        std::shared_ptr<Job> job;
-        std::uint64_t ticket {0};
-    };
-    /** The queued jobs of one priority, by world, and the worlds in the order they are served. */
+    /**
+     * The queued jobs of one priority, by world and then by ticket, and the
+     * worlds in the order they are served. A lane holds the jobs that are
+     * queued in it and nothing else: one cancelled or promoted leaves it then.
+     */
     struct Lane {
-        std::map<std::uint64_t, std::deque<Entry>> byWorld;
+        std::map<std::uint64_t, std::map<std::uint64_t, std::shared_ptr<Job>>> byWorld;
         std::deque<std::uint64_t> turns;
     };
 
@@ -287,8 +288,11 @@ private:
     // Work that will never run. What it captured is destroyed off the lock,
     // by whichever call gave it up, since destroying it can call back in.
     std::vector<Work> _givenUp;
+    // Jobs the service has let go of. The last reference to one may be among
+    // them, and a job is destroyed with its value, so they go the same way.
+    std::vector<std::shared_ptr<Job>> _letGo;
 
-    /** Holds the lock; on the way out takes _givenUp with it and destroys it unlocked. */
+    /** Holds the lock; on the way out takes _givenUp and _letGo with it and destroys them unlocked. */
     class Locked {
     public:
         explicit Locked(JobService &service) :
@@ -297,12 +301,14 @@ private:
         }
         ~Locked() {
             _work.swap(_service._givenUp);
+            _jobs.swap(_service._letGo);
             _lock.unlock();
         }
 
     private:
         JobService &_service;
         std::vector<Work> _work;
+        std::vector<std::shared_ptr<Job>> _jobs;
         std::unique_lock<std::mutex> _lock;
     };
 
@@ -310,8 +316,10 @@ private:
     void workerLoop();
 
     void enqueue(const std::shared_ptr<Job> &job);
+    void unqueue(const std::shared_ptr<Job> &job);
     std::shared_ptr<Job> dequeue();
     void finish(std::shared_ptr<Job> job, JobState outcome);
+    void letGo(std::vector<std::shared_ptr<Job>> &jobs);
     void raise(const std::shared_ptr<Job> &job, JobPriority priority);
 };
 
