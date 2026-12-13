@@ -1366,6 +1366,44 @@ TEST_F(K2ModuleLoadingTest, module_prepared_on_a_worker_is_entered_through_what_
     EXPECT_EQ("next_marker", find("next_marker"));
 }
 
+TEST_F(K2ModuleLoadingTest, prepared_module_sources_rank_as_a_fresh_mount_ranks_them) {
+    TmpDir game("reone_test_prepared_rank");
+    TmpDir cwd("reone_test_prepared_rank_cwd");
+    makeInstallation(game, cwd);
+
+    // The image, the static image and the dialogue archive all hold the same
+    // resource, so the order its holders are looked up in shows where each
+    // source landed.
+    auto modules = game.path / "modules";
+    auto image = structuralModule("fooarea");
+    image.push_back({"shared", ResType::Txt, "rim"});
+    writeRim(modules / "foo.rim", image);
+    writeRim(modules / "foo_s.rim", {{"shared", ResType::Txt, "static"}});
+    writeErf(modules / "foo_dlg.erf", ErfWriter::FileType::ERF, {{"shared", ResType::Txt, "dialogue"}});
+    writeRim(modules / "other.rim", structuralModule("otherarea"));
+
+    auto director = makeDirector(game.path);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    auto holders = [this]() {
+        std::vector<std::filesystem::path> paths;
+        for (const auto &source : _resources->explain(ResourceId("shared", ResType::Txt))) {
+            paths.push_back(source.path);
+        }
+        return paths;
+    };
+
+    director->onModuleLoad("foo");
+    const auto mountedFresh = holders();
+    director->onModuleLoad("other");
+    director->commitModuleLoad(director->prepareModuleLoad("foo", nullptr));
+
+    ASSERT_EQ(3u, mountedFresh.size());
+    EXPECT_EQ(mountedFresh, holders());
+}
+
 TEST_F(K2ModuleLoadingTest, module_is_prepared_on_the_calling_thread_when_the_workers_refuse_it) {
     TmpDir game("reone_test_prepared_refused");
     TmpDir cwd("reone_test_prepared_refused_cwd");
