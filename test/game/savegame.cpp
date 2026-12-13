@@ -865,6 +865,41 @@ TEST_F(SaveFixture, deferred_save_precedes_transition_snapshot_in_the_same_updat
     EXPECT_EQ("module_a", game->module()->name());
 }
 
+// A load given up leaves the world it came from going on, and none of the
+// time the load took is time that world lived through: the frame after it
+// starts a new epoch, whether the load stopped at the snapshot of the module
+// being left or before that, at preparing the destination.
+TEST_F(SaveFixture, load_given_up_starts_the_clocks_afresh_as_a_finished_one_does) {
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [](const Game &, const std::string &) {
+        ModuleSnapshotResult failed;
+        failed.error = ModuleSnapshotError::EncodingFailure;
+        failed.message = "injected snapshot failure";
+        return failed;
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+    // A standing party: a fallen one would start the death sequence.
+    player->setMaxHitPoints(10);
+    player->setCurrentHitPoints(10);
+    game->update(0.016f);
+    ASSERT_FALSE(game->consumeTimingDiscontinuity());
+
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.016f);
+
+    EXPECT_EQ("module_a", game->module()->name());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
+
+    auto &director = engine.resourceModule().director();
+    EXPECT_CALL(director, prepareModuleLoad("module_c", _))
+        .WillOnce(Throw(ResourceNotFoundException("injected preparation failure")));
+    game->scheduleModuleTransition("module_c", "");
+    game->update(0.016f);
+
+    EXPECT_EQ("module_a", game->module()->name());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
+}
+
 TEST(SaveEligibility, rejects_non_playable_and_invalid_semantic_slots) {
     TestEngine engine;
     engine.init();
