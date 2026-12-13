@@ -2834,7 +2834,7 @@ void Game::retireRuntimeSession() {
     // an invariant violation; the local request owner in processPendingSave()
     // still remains responsible for terminalization.
     if (_saveInProgress) {
-        error("Runtime session retirement re-entered synchronous save execution");
+        error("Runtime session retirement re-entered synchronous save execution", LogChannel::Game);
     }
     if (_pendingSave) {
         auto request = std::move(*_pendingSave);
@@ -3147,7 +3147,7 @@ bool Game::restoreSaveLoad(PreparedSaveLoad prepared) {
             reputesState = _services.game.reputes.parse(*reputesGff);
         }
     } catch (const std::exception &e) {
-        warn("Game: invalid repute.fac: " + std::string(e.what()));
+        warn("Game: invalid repute.fac: " + std::string(e.what()), LogChannel::Resources);
     }
     if (!reputesState) {
         reputesState = _services.game.reputes.baseState();
@@ -3343,7 +3343,7 @@ void Game::deserializeParty(
                 pcGff = decodeSaveGff(
                     _services.resource.director.findSaveWorking(ResourceId("pc", ResType::Utc)));
             } catch (const std::exception &e) {
-                warn("Game: invalid pc.utc: " + std::string(e.what()));
+                warn("Game: invalid pc.utc: " + std::string(e.what()), LogChannel::Resources);
             }
         }
     }
@@ -3639,10 +3639,10 @@ void Game::deserializePazaakPartyTable(resource::Gff &ptGff) {
         if (valid) {
             _party.setPazaakData(std::move(counts), std::move(sideDeck), expectedCards);
         } else {
-            warn("Game: invalid Pazaak state in PARTYTABLE.res");
+            warn("Game: invalid Pazaak state in PARTYTABLE.res", LogChannel::Loading);
         }
     } else if (!pazaakCards.empty() || !pazaakSide.empty()) {
-        warn("Game: invalid Pazaak list sizes in PARTYTABLE.res");
+        warn("Game: invalid Pazaak list sizes in PARTYTABLE.res", LogChannel::Loading);
     }
 
 }
@@ -3701,11 +3701,11 @@ std::shared_ptr<Creature> Game::materializeRosterCreature(
             _services.resource.director.findSaveWorking(
                 ResourceId(name, ResType::Utc)));
     } catch (const std::exception &e) {
-        warn("Game: invalid " + name + ".utc: " + std::string(e.what()));
+        warn("Game: invalid " + name + ".utc: " + std::string(e.what()), LogChannel::Resources);
         return nullptr;
     }
     if (!record) {
-        warn("Game: missing " + name + ".utc");
+        warn("Game: missing " + name + ".utc", LogChannel::Resources);
         return nullptr;
     }
 
@@ -3785,7 +3785,7 @@ void Game::deserializePartyMembers(resource::Gff &ptGff) {
     auto addMember = [&](resource::Gff &memberGff) {
         int32_t npc = -1;
         if (!memberGff.readInt(npc, "PT_MEMBER_ID")) {
-            warn("Game: missing PT_MEMBER_ID");
+            warn("Game: missing PT_MEMBER_ID", LogChannel::Loading);
             return;
         }
         if (_party.isMember(npc)) {
@@ -3797,7 +3797,7 @@ void Game::deserializePartyMembers(resource::Gff &ptGff) {
             _party.player() != _party.actualPlayer();
         auto member = controlled ? _party.player() : _party.getAvailableMember(npc, true);
         if (!member) {
-            warn("Game: NPC is not available: " + std::to_string(npc));
+            warn("Game: NPC is not available: " + std::to_string(npc), LogChannel::Loading);
             return;
         }
         if (!controlled) {
@@ -3838,7 +3838,7 @@ void Game::deserializeJournal(const resource::Gff &ptGff) {
     for (const auto &jnlEntry : ptGff.getList("JNL_Entries")) {
         std::string plotId(jnlEntry->getString("JNL_PlotID"));
         if (plotId.empty()) {
-            warn("Game: missing JNL_PlotID");
+            warn("Game: missing JNL_PlotID", LogChannel::Loading);
             continue;
         }
         int state = jnlEntry->getInt("JNL_State");
