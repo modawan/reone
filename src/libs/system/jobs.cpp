@@ -180,7 +180,7 @@ void JobService::promote(const std::shared_ptr<Job> &job, JobPriority priority) 
     if (!job) {
         return;
     }
-    std::lock_guard<std::mutex> lock(_mutex);
+    Locked lock(*this);
     raise(job, priority);
 }
 
@@ -231,7 +231,7 @@ void JobService::enqueue(const std::shared_ptr<Job> &job) {
         lane.turns.push_back(job->_world);
     }
     queue.push_back(Entry {job, job->_ticket});
-    job->_after.clear();
+    letGo(job->_after);
     job->_state.store(JobState::Queued, std::memory_order_release);
     _workAvailable.notify_one();
 }
@@ -269,9 +269,15 @@ std::shared_ptr<Job> JobService::dequeue() {
     return nullptr;
 }
 
+void JobService::letGo(std::vector<std::shared_ptr<Job>> &jobs) {
+    _letGo.insert(_letGo.end(), std::make_move_iterator(jobs.begin()), std::make_move_iterator(jobs.end()));
+    jobs.clear();
+}
+
 // Called with the lock held, for a job that has not started or has just run.
 // The job is taken by value: the caller's pointer may be the one in the set
-// it is erased from here.
+// it is erased from here. A job that ran has let go of a result it is not to
+// keep before this.
 void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
     if (_unstarted.erase(job) > 0) {
         --_stats.pending[laneOf(job->_priority)];
@@ -281,13 +287,7 @@ void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
         _givenUp.push_back(std::move(job->_run));
         job->_run = nullptr;
     }
-    if (outcome != JobState::Done) {
-        job->discardResult();
-    }
-    if (outcome != JobState::Failed) {
-        job->_failure = nullptr;
-    }
-    job->_after.clear();
+    letGo(job->_after);
     auto followers = std::move(job->_followers);
     job->_followers.clear();
     // This store is what hands the value and the failure to whoever reads
@@ -315,6 +315,8 @@ void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
             enqueue(follower);
         }
     }
+    letGo(followers);
+    _letGo.push_back(std::move(job));
     _jobFinished.notify_all();
 }
 
@@ -355,12 +357,25 @@ void JobService::workerLoop() {
         // What the job captured is let go here, off the lock.
         run = nullptr;
 
-        Locked lock(*this);
-        if (job->_cancelRequested) {
-            outcome = JobState::Cancelled;
+        // So is a result that is not kept, and before the job is finished:
+        // destroying it can call back in, and whoever waits for the job is
+        // not told it is over while that goes on. A job cancelled in between
+        // comes round once more.
+        for (bool cancelled = false;;) {
+            if (!cancelled && job->_cancelRequested) {
+                cancelled = true;
+                outcome = JobState::Cancelled;
+                failure = nullptr;
+                job->discardResult();
+            }
+            Locked lock(*this);
+            if (!cancelled && job->_cancelRequested) {
+                continue;
+            }
+            job->_failure = std::move(failure);
+            finish(job, outcome);
+            break;
         }
-        job->_failure = std::move(failure);
-        finish(job, outcome);
     }
 }
 

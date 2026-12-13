@@ -236,6 +236,51 @@ TEST(JobService, tells_a_running_job_it_is_cancelled_and_discards_what_it_return
     EXPECT_THROW(job->value(), std::logic_error);
 }
 
+TEST(JobService, destroys_a_cancelled_result_before_the_job_is_finished_and_lets_it_call_back_in) {
+    JobService jobs;
+    Gate started;
+    Gate cancelled;
+    std::atomic_bool destroyed {false};
+
+    auto job = submitJob(jobs, request("long"), [&](const JobContext &) {
+        started.open();
+        cancelled.wait();
+        return std::shared_ptr<void>(nullptr, [&](void *) {
+            jobs.stats();
+            destroyed = true;
+        });
+    });
+    started.wait();
+    jobs.cancel(job);
+    cancelled.open();
+    jobs.wait(job);
+
+    EXPECT_TRUE(destroyed);
+    EXPECT_EQ(JobState::Cancelled, job->state());
+}
+
+TEST(JobService, destroys_a_job_only_a_later_job_still_held_off_its_lock) {
+    HeldService held;
+    std::atomic_bool destroyed {false};
+
+    auto first = submitJob(held.jobs, request("first"), [&](const JobContext &) {
+        return std::shared_ptr<void>(nullptr, [&](void *) {
+            held.jobs.stats();
+            destroyed = true;
+        });
+    });
+    auto second = submitJob(held.jobs, request("second"), [](const JobContext &) {});
+    auto after = request("after both");
+    after.after = {first, second};
+    auto last = submitJob(held.jobs, std::move(after), [](const JobContext &) {});
+    first.reset();
+    held.release();
+    held.jobs.wait(last);
+
+    EXPECT_TRUE(destroyed);
+    EXPECT_EQ(JobState::Done, last->state());
+}
+
 TEST(JobService, starts_a_job_only_after_the_jobs_it_follows) {
     HeldService held;
     RunOrder order;
