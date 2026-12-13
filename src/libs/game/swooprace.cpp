@@ -125,8 +125,13 @@ bool SwoopRace::start(MinigameSession &session,
     _active = true;
     if (const auto *player = session.player(); player && !player->sounds.engine.empty()) {
         if (auto clip = _services.resource.audioClips.get(player->sounds.engine)) {
-            _engineSound = _services.audio.mixer.play(std::move(clip), AudioType::Sound, kDefaultSoundGroup, 1.0f, true);
+            _engineSound = _services.audio.mixer.play(std::move(clip), AudioType::Sound, minigameSoundGroup(true), 1.0f, true, player->position);
             _engineSoundResRef = player->sounds.engine;
+            // A clip the mixer cannot play gives no source.
+            if (_engineSound) {
+                // Silent until the first update sets the scripts' volume.
+                _engineSound->setGainScale(0.0f);
+            }
         }
     }
     float nearClip = spec.nearClip > 0.0f ? spec.nearClip : kDefaultClipPlaneNear;
@@ -233,15 +238,16 @@ void SwoopRace::update(float dt) {
         _engineSoundResRef.clear();
     }
     if (_engineSound) {
-        // Idle to full throttle: a low hum rising with the bike's speed, at the volume the
-        // scripts set for the engine (SWMG_SetSoundVolume, sound 1).
-        const auto *player = _session->player();
+        // Idle to full throttle: a low hum rising with the bike's speed, where the bike is, at
+        // the volume the scripts set for the engine (SWMG_SetSoundVolume, sound 0).
+        const auto &player = *_session->player();
         const auto &motion = _session->motion();
         // While the top speed is 0, the K1 top gear's 420.
         float top = motion.maxSpeed() > 0.0f ? motion.maxSpeed() : 420.0f;
         float ratio = glm::clamp(motion.speed() / top, 0.0f, 1.0f);
         _engineSound->setPitch(0.7f + 0.8f * ratio);
-        _engineSound->setGain(player ? glm::clamp(player->soundVolume[1] / 127.0f, 0.0f, 1.0f) : 1.0f);
+        _engineSound->setGainScale(minigameEngineGainScale(player.soundVolume[0]));
+        _engineSound->setPosition(player.position);
     }
 }
 
@@ -249,17 +255,17 @@ void SwoopRace::update(float dt) {
 // BankR_01..10 the session's lean asks for, or Ready_01 when it is level. The
 // clip is a pose of the bike's own model, held under the animations the scripts
 // play (MinigameAnimator::pose), so the lean does not cut those off. Only a
-// model that has the clip plays it, and a bike without Ready_01 rests level.
+// model that has the clip plays it, and a bike without Ready_01 rests level. An
+// animation of the same nodes takes the pose off, and it goes back under it.
 void SwoopRace::updateBank() {
     if (_actors.empty() || _actors.front().removed) {
         return;
     }
     std::string frame = minigameBankAnimation(_session->lean(), _game.isTSL());
-    if (frame == _bankAnimation) {
-        return;
-    }
     for (auto &node : _actors.front().nodes) {
-        _animator.pose(*node, frame, _bankAnimation);
+        if (frame != _bankAnimation || !node->isAnimationPlaying(frame)) {
+            _animator.pose(*node, frame, _bankAnimation);
+        }
     }
     _bankAnimation = frame;
 }
@@ -322,12 +328,12 @@ void SwoopRace::removeMinigameAnimation(const MinigameActor &actor, const std::s
     }
 }
 
-void SwoopRace::playMinigameSound(const std::string &resRef, const glm::vec3 &position) {
+void SwoopRace::playMinigameSound(const MinigameActor &actor, const std::string &resRef, float gain) {
     auto clip = _services.resource.audioClips.get(resRef);
     if (!clip) {
         return;
     }
-    _services.audio.mixer.play(std::move(clip), AudioType::Sound, kDefaultSoundGroup);
+    _services.audio.mixer.play(std::move(clip), AudioType::Sound, minigameSoundGroup(actor.kind == MinigameActorKind::Player), gain);
 }
 
 void SwoopRace::onMinigameActorDied(const MinigameActor &actor) {

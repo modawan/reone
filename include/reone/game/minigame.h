@@ -190,6 +190,25 @@ float minigameAccelerationPerSecond(float minimumSpeed, float maximumSpeed, floa
  */
 bool minigameTakesLoops(bool player, int loops);
 
+/**
+ * The sound priority group of a minigame object's sounds: the player's play in
+ * the default group, everyone else's in the minigame enemies' group.
+ */
+int minigameSoundGroup(bool player);
+
+/**
+ * The gain a death sound plays at: a little under full volume, but for the
+ * accelerator pad's, which plays at full volume.
+ */
+float minigameDeathSoundGain(const std::string &resRef);
+
+/**
+ * The scale of an engine sound's gain at the volume a script set, out of
+ * audio::kMaxVolume. It follows the curve of positional sounds
+ * (audio::kPositionalGainExponent), as an engine is one.
+ */
+float minigameEngineGainScale(int volume);
+
 struct MinigamePlayerSpec {
     std::string cameraResRef;
     std::string trackResRef;
@@ -362,8 +381,8 @@ std::optional<MinigameTrack> buildMinigameTrack(const graphics::Model &model, co
  */
 constexpr float kMinigameTrackRateDivisor = 100.0f;
 
-// The pull on a jumping swoop bike, units per second squared. Only the TSL
-// races jump. A jump at the speed the TSL jump script gives (30) is about
+// The pull on a TSL swoop bike, units per second squared: KotOR's bikes do not
+// leave the track. A jump at the speed the TSL jump script gives (30) is about
 // 1.3 s in the air.
 constexpr float kMinigameGravity = 45.8f;
 
@@ -373,21 +392,6 @@ constexpr float kMinigameGravity = 45.8f;
  * area sets UseInertia: 1 is all of it, as if the bike kept its momentum.
  */
 constexpr float kMinigameCurveDrift = 1.0f;
-
-/**
- * TSL steering. With no steering input the bike is not pulled back to the
- * centre of the tunnel: it only damps its lateral speed toward zero, at
- * kMinigameIdleDamping per second (exponentially), and stays where it ends up.
- */
-constexpr float kMinigameIdleDamping = 2.0f;
-
-/**
- * TSL steering. Steering against a lateral slide faster than this share of
- * MovementPerSec brakes the slide hard: the lateral speed falls at
- * kMinigameSlideBrakeRate per second (exponentially), on top of the steering.
- */
-constexpr float kMinigameSlideBrakeShare = 0.5f;
-constexpr float kMinigameSlideBrakeRate = 10.0f;
 
 /**
  * The swoop bike's lean. It follows the steering (-1 = full left .. +1 = full
@@ -491,6 +495,8 @@ public:
     float lateralTopSpeed() const { return _lateralTopSpeed; }
     const glm::vec3 &lateralVelocity() const { return _lateralVelocity; }
     float jumpSpeed() const { return _jumpSpeed; }
+    /** Whether a swoop bike is down on the floor of its tunnel. */
+    bool isGrounded() const { return _tunnelInfinite.z == 0.0f && _offset.z <= _origin.z + _tunnelNegative.z; }
 
     /** Sets the offset, kept in the tunnel. */
     void setOffset(const glm::vec3 &offset) { _offset = keepInTunnel(offset); }
@@ -502,7 +508,7 @@ public:
     /** A lateral acceleration below 0, which would steer the wrong way, is 0. */
     void setLateralAcceleration(float acceleration) { _lateralAcceleration = glm::max(0.0f, acceleration); }
     void setLateralVelocity(const glm::vec3 &velocity) { _lateralVelocity = velocity; }
-    /** A swoop bike's vertical speed: a jump (TSL), brought back by gravity. */
+    /** A swoop bike's vertical speed (TSL): a jump, which gravity brings down to the tunnel's floor. */
     void setJumpSpeed(float speed) { _jumpSpeed = speed; }
     /**
      * Pushes the player (TSL): \p force's Z becomes the jump speed and its X
@@ -606,10 +612,11 @@ struct MinigameActor {
 
     std::vector<MinigameGunBank> gunBanks;
 
-    // Per-sound playback settings (0 = death, 1 = engine).
+    // Per-sound playback settings (0 = engine, 1 = death). The engine is silent
+    // until a script sets its volume.
     std::array<int, 2> soundFrequency {0, 0};
     std::array<int, 2> soundFrequencyRandom {0, 0};
-    std::array<int, 2> soundVolume {127, 127};
+    std::array<int, 2> soundVolume {0, 0};
 
     // Obstacle collision geometry (the model's "hitbump"), world space.
     bool hasHitbump {false};
@@ -641,7 +648,7 @@ public:
                                        bool queue,
                                        bool overlay) {}
     virtual void removeMinigameAnimation(const MinigameActor &actor, const std::string &name) {}
-    virtual void playMinigameSound(const std::string &resRef, const glm::vec3 &position) {}
+    virtual void playMinigameSound(const MinigameActor &actor, const std::string &resRef, float gain) {}
     virtual void onMinigameActorDied(const MinigameActor &actor) {}
     virtual void onMinigameGunFired(const MinigameActor &actor, size_t bankIndex) {}
 };
@@ -686,8 +693,8 @@ public:
     void setObjectId(size_t actorIndex, uint32_t id) { _actors[actorIndex].objectId = id; }
 
     /**
-     * The game's rules where KotOR and TSL differ, as in the steering. Kept
-     * across load().
+     * The game's rules where KotOR and TSL differ, as in the bumps. Kept across
+     * load().
      */
     void setTSL(bool tsl) { _motion.setTSL(tsl); }
     bool isTSL() const { return _motion.isTSL(); }
@@ -814,6 +821,11 @@ private:
     void updatePlayerMotion(float dt, const MinigameInput &input);
     void steerPlayer(float dt, const MinigameInput &input, float drift);
     void updateLean(float dt, float steer);
+    /**
+     * Plays "damage" on an actor, and then an enemy's idle loop again. The
+     * view holds the player's pose, which follows its lean.
+     */
+    void playHit(MinigameActor &actor);
     void updateJump(float dt);
     /**
      * Plays \p time seconds of the actor's track, and its loops. A track that

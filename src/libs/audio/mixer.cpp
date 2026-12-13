@@ -661,9 +661,6 @@ std::shared_ptr<AudioSource> AudioMixer::start(std::shared_ptr<AudioClip> clip,
     return source;
 }
 
-// The volume of a positional sound rises steeply at first.
-static constexpr float kPositionalGainExponent = 0.6f;
-
 float AudioMixer::sourceGain(const ActiveSource &active) const {
     return gainByType(active.type, active.gain, active.positional, active.group) * active.falloff;
 }

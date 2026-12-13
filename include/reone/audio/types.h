@@ -88,6 +88,12 @@ enum class Environment {
 constexpr int kMaxVolume = 127;
 
 /**
+ * The volume of a positional sound rises steeply at first: its gain is its
+ * volume, from 0 to 1, to this power.
+ */
+constexpr float kPositionalGainExponent = 0.6f;
+
+/**
  * A sound priority group's row: its sounds' priority, the volume they play at,
  * the distances its positional sounds fall off over and how far their pitch
  * strays.

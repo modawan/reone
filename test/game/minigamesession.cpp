@@ -459,16 +459,10 @@ TEST(MinigameSession, with_inertia_a_curve_pushes_the_bike_outward) {
     EXPECT_FLOAT_EQ(drift(false), 0.0f);
 }
 
-// TSL: a bike that is not steered damps its lateral speed at
-// kMinigameIdleDamping per second and stays where it ends up, with no pull
-// back to the centre. KotOR keeps the damping of its steering lag (L / M).
-TEST(MinigameSession, on_tsl_an_unsteered_bike_damps_its_lateral_speed_and_stays_put) {
-    struct Result {
-        float decay;
-        float offsetAtThreeSecs;
-        float offsetAtFiveSecs;
-    };
-    auto run = [](bool tsl) {
+// A bike that is not steered damps its lateral speed at L / M = 3 per second,
+// in both games, and stays where it ends up, with no pull back to the centre.
+TEST(MinigameSession, an_unsteered_bike_damps_its_lateral_speed_and_stays_put) {
+    for (bool tsl : {false, true}) {
         ScriptedHost host;
         auto session = makeSwoop(host, 0, {});
         session->setTSL(tsl);
@@ -482,75 +476,21 @@ TEST(MinigameSession, on_tsl_an_unsteered_bike_damps_its_lateral_speed_and_stays
         }
         // One update to let the steering blend settle, then measure.
         session->update(kTick, MinigameInput());
-        float v1 = session->motion().lateralVelocity().x;
+        float released = session->motion().lateralVelocity().x;
         for (int i = 0; i < 30; ++i) {
             session->update(kTick, MinigameInput());
         }
-        Result r;
-        r.decay = session->motion().lateralVelocity().x / v1;
+        EXPECT_NEAR(session->motion().lateralVelocity().x / released, std::exp(-3.0f), 0.005f) << tsl;
         for (int i = 0; i < 60; ++i) {
             session->update(kTick, MinigameInput());
         }
-        r.offsetAtThreeSecs = session->motion().offset().x;
+        float stopped = session->motion().offset().x;
+        EXPECT_GT(stopped, 20.0f) << tsl;
         for (int i = 0; i < 60; ++i) {
             session->update(kTick, MinigameInput());
         }
-        r.offsetAtFiveSecs = session->motion().offset().x;
-        return r;
-    };
-    Result tsl = run(true);
-    EXPECT_NEAR(tsl.decay, std::exp(-kMinigameIdleDamping), 0.005f);
-    // The bike stays where it ended up: off centre, and no longer moving.
-    EXPECT_GT(tsl.offsetAtFiveSecs, 20.0f);
-    EXPECT_NEAR(tsl.offsetAtFiveSecs, tsl.offsetAtThreeSecs, 0.5f);
-
-    // KotOR damps at L / M = 3 per second and does not pull either.
-    Result kotor = run(false);
-    EXPECT_NEAR(kotor.decay, std::exp(-3.0f), 0.005f);
-    EXPECT_GT(kotor.offsetAtFiveSecs, 20.0f);
-}
-
-// TSL: steering against a fast slide brakes it harder than the steering alone.
-TEST(MinigameSession, on_tsl_steering_against_a_fast_slide_brakes_it) {
-    auto speedAfterCounterSteer = [](bool tsl) {
-        ScriptedHost host;
-        auto session = makeSwoop(host, 0, {});
-        session->setTSL(tsl);
-        session->motion().setTunnelPositive(glm::vec3(1e6f, 0.0f, 0.0f));
-        session->motion().setTunnelNegative(glm::vec3(-1e6f, 0.0f, 0.0f));
-        MinigameInput input;
-        input.steer = 1.0f;
-        for (int i = 0; i < 60; ++i) {
-            session->update(kTick, input);
-        }
-        EXPECT_GT(session->motion().lateralVelocity().x, 90.0f);
-        input.steer = -1.0f;
-        for (int i = 0; i < 3; ++i) {
-            session->update(kTick, input);
-        }
-        return session->motion().lateralVelocity().x;
-    };
-    float tsl = speedAfterCounterSteer(true);
-    float kotor = speedAfterCounterSteer(false);
-    EXPECT_LT(tsl, kotor - 10.0f);
-
-    // A slow slide is not braked: below the threshold both games agree.
-    auto slow = [](bool tsl) {
-        ScriptedHost host;
-        auto session = makeSwoop(host, 0, {});
-        session->setTSL(tsl);
-        session->motion().setTunnelPositive(glm::vec3(1e6f, 0.0f, 0.0f));
-        session->motion().setTunnelNegative(glm::vec3(-1e6f, 0.0f, 0.0f));
-        MinigameInput input;
-        input.steer = 0.3f;
-        for (int i = 0; i < 90; ++i) {
-            session->update(kTick, input);
-        }
-        input.steer = -1.0f;
-        session->update(kTick, input);
-        return session->motion().lateralVelocity().x;
-    };
-    EXPECT_FLOAT_EQ(slow(true), slow(false));
+        EXPECT_NEAR(session->motion().offset().x, stopped, 0.5f) << tsl;
+    }
 }
 
 // The lean follows the steering at 1 / kMinigameLeanTime per second, in and out.
@@ -993,13 +933,15 @@ TEST(MinigameSession, a_hitbump_above_the_bike_is_passed_under) {
     EXPECT_EQ(session->player()->lastObstacleHit, 0u);
 }
 
-// The TSL jump: SWMG_SetJumpSpeed lifts the bike, the tunnel's Z limit is
-// the ceiling, and gravity brings it back to its starting height.
-TEST(MinigameSession, a_jump_rises_to_the_tunnel_ceiling_and_lands) {
+// The TSL jump: SWMG_SetJumpSpeed lifts the bike, the tunnel's Z limits are the
+// ceiling and the floor, and gravity brings it down to the floor, below where it
+// started.
+TEST(MinigameSession, a_jump_rises_to_the_tunnel_ceiling_and_lands_on_its_floor) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
+    session->setTSL(true);
     session->motion().setTunnelPositive(glm::vec3(13.0f, 3.0f, 6.0f));
-    session->motion().setTunnelNegative(glm::vec3(-13.0f, -3.0f, 0.0f));
+    session->motion().setTunnelNegative(glm::vec3(-13.0f, -3.0f, -1.0f));
     float ground = session->motion().offset().z;
 
     session->motion().setJumpSpeed(30.0f);
@@ -1015,7 +957,7 @@ TEST(MinigameSession, a_jump_rises_to_the_tunnel_ceiling_and_lands) {
     for (int i = 0; i < 60; ++i) {
         session->update(kTick, MinigameInput());
     }
-    EXPECT_FLOAT_EQ(session->motion().offset().z, ground);
+    EXPECT_FLOAT_EQ(session->motion().offset().z, ground - 1.0f);
     EXPECT_FLOAT_EQ(session->motion().jumpSpeed(), 0.0f);
 }
 
@@ -1024,6 +966,7 @@ TEST(MinigameSession, a_jump_rises_to_the_tunnel_ceiling_and_lands) {
 TEST(MinigameSession, a_jump_stays_in_the_air_for_the_time_gravity_gives) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
+    session->setTSL(true);
     session->motion().setTunnelPositive(glm::vec3(13.0f, 3.0f, 100.0f));
     session->motion().setTunnelNegative(glm::vec3(-13.0f, -3.0f, 0.0f));
     float ground = session->motion().offset().z;
@@ -1091,6 +1034,7 @@ TEST(MinigameSession, a_jumping_bike_passes_over_a_hitbump) {
     auto run = [](bool jump) {
         ScriptedHost host;
         auto session = std::make_unique<MinigameSession>(host);
+        session->setTSL(true);
         MinigameSession::ObstaclePlacement barrier;
         barrier.name = "510ond_mgc13";
         barrier.position = glm::vec3(100.0f, 60.0f, 0.0f);

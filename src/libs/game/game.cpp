@@ -1679,6 +1679,9 @@ void Game::updateFrame(float frameTime) {
         _turret.update(worldDt);
     }
 
+    // A minigame has moved its camera, and the sounds it places, by now.
+    updateListener();
+
     if (_module && _module->area()) {
         _party.updateFollowPath();
     }
@@ -6874,20 +6877,6 @@ void Game::updateCamera(float dt, float worldDt) {
         // An animated camera's shot goes by the world's time, and so stands
         // still while the world is held, the player's pause included.
         camera->update(_cameraType == CameraType::Animated ? worldDt : dt);
-
-        // Behind the leader the listener sits three quarters of the way from
-        // the camera to the point it follows, the leader's camera hook; any
-        // other view, the death orbit included, listens from the camera.
-        glm::vec3 listenerPosition {camera->sceneNode()->origin()};
-        if (_cameraType == CameraType::ThirdPerson && !thirdPerson.isDeathOrbit() && _party.getLeader()) {
-            listenerPosition += kThirdPersonListenerShare * (thirdPerson.targetPosition() - listenerPosition);
-        }
-        _services.audio.context.setListenerPosition(std::move(listenerPosition));
-        // The listener faces where the camera looks: down its local -Z, with
-        // its local +Y up.
-        const glm::mat4 &cameraTransform = camera->sceneNode()->absoluteTransform();
-        _services.audio.context.setListenerOrientation(-glm::normalize(glm::vec3(cameraTransform[2])),
-                                                       glm::normalize(glm::vec3(cameraTransform[1])));
         updateEnvironment(camera->sceneNode()->origin());
         // A walkmesh that came, went or moved may now stand between a sound
         // and the listener, or no longer stand there.
@@ -6900,6 +6889,29 @@ void Game::updateCamera(float dt, float worldDt) {
             }
         }
     }
+}
+
+void Game::updateListener() {
+    Camera *camera = getActiveCamera();
+    if (!camera) {
+        return;
+    }
+    // Behind the leader the listener sits three quarters of the way from
+    // the camera to the point it follows, the leader's camera hook; any
+    // other view, the death orbit included, listens from the camera.
+    glm::vec3 listenerPosition {camera->sceneNode()->origin()};
+    if (_cameraType == CameraType::ThirdPerson && _party.getLeader()) {
+        auto &thirdPerson = *_module->area()->getCamera<ThirdPersonCamera>(CameraType::ThirdPerson);
+        if (!thirdPerson.isDeathOrbit()) {
+            listenerPosition += kThirdPersonListenerShare * (thirdPerson.targetPosition() - listenerPosition);
+        }
+    }
+    _services.audio.context.setListenerPosition(std::move(listenerPosition));
+    // The listener faces where the camera looks: down its local -Z, with
+    // its local +Y up.
+    const glm::mat4 &cameraTransform = camera->sceneNode()->absoluteTransform();
+    _services.audio.context.setListenerOrientation(-glm::normalize(glm::vec3(cameraTransform[2])),
+                                                   glm::normalize(glm::vec3(cameraTransform[1])));
 }
 
 void Game::updateEnvironment(const glm::vec3 &cameraPosition) {
@@ -9408,8 +9420,8 @@ public:
         _view.removeMinigameAnimation(actor, name);
     }
 
-    void playMinigameSound(const std::string &resRef, const glm::vec3 &position) override {
-        _view.playMinigameSound(resRef, position);
+    void playMinigameSound(const MinigameActor &actor, const std::string &resRef, float gain) override {
+        _view.playMinigameSound(actor, resRef, gain);
     }
 
     void onMinigameActorDied(const MinigameActor &actor) override {

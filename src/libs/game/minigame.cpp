@@ -22,6 +22,8 @@
 
 #include <boost/algorithm/string.hpp>
 
+#include "reone/audio/types.h"
+#include "reone/game/types.h"
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
@@ -156,6 +158,19 @@ float minigameAccelerationPerSecond(float minimumSpeed, float maximumSpeed, floa
 
 bool minigameTakesLoops(bool player, int loops) {
     return loops == -1 || loops == 1 || (player && loops > 1);
+}
+
+int minigameSoundGroup(bool player) {
+    return player ? kDefaultSoundGroup : kMinigameEnemySoundGroup;
+}
+
+float minigameDeathSoundGain(const std::string &resRef) {
+    return boost::iequals(resRef, "mgs_accelpad") ? 1.0f : 100.0f / audio::kMaxVolume;
+}
+
+float minigameEngineGainScale(int volume) {
+    const float level = glm::clamp(volume / static_cast<float>(audio::kMaxVolume), 0.0f, 1.0f);
+    return std::pow(level, audio::kPositionalGainExponent);
 }
 
 std::optional<MinigameSpec> parseMinigameSpec(const resource::generated::ARE &are) {
@@ -335,7 +350,11 @@ constexpr float kDefaultSwoopMovementPerSec = 6.0f;
 constexpr float kDefaultTurretMovementPerSec = 90.0f;
 
 constexpr float kTunnelWallTolerance = 0.01f;
+
+// How far beyond touching a bump pushes the bike from the racer it ran into.
 constexpr float kBumpClearance = 0.1f;
+constexpr float kBumpClearanceTSL = 1.1f;
+
 constexpr float kBumpCentreTolerance = 0.001f;
 
 } // namespace
@@ -699,6 +718,10 @@ void MinigameSession::update(float dt, const MinigameInput &input) {
     // A bike that its OnDeath script keeps in play rides on, and hits nothing.
     if (playerActor.listed) {
         updatePlayerMotion(dt, input);
+    } else if (type() == MinigameType::SwoopRace) {
+        // A bike wrecked in the air falls to the floor of its tunnel.
+        updateJump(dt);
+        placeActor(playerActor);
     }
     if (type() == MinigameType::SwoopRace) {
         // A wrecked bike lets go of the steering, and a TSL race without
@@ -797,21 +820,16 @@ void MinigameSession::steerPlayer(float dt, const MinigameInput &input, float dr
     // with L the lateral acceleration, M the top lateral speed (MovementPerSec)
     // and u the steering, blended from the previous update's to this one's.
     // At full steering the speed settles at M, in a time of about M / L. The
-    // drift is the outward push of a curve in KotOR (UseInertia). On TSL, a bike
-    // that is not steered damps its lateral speed at a fixed rate instead and
-    // stays where it is, and steering against a fast slide brakes it. 4th-order Runge-Kutta.
+    // drift is the outward push of a curve in KotOR (UseInertia). 4th-order
+    // Runge-Kutta.
     glm::vec3 in(glm::clamp(input.steer, -1.0f, 1.0f), 0.0f, 0.0f);
     float top = _motion.lateralTopSpeed();
     float L = _motion.lateralAcceleration();
-    bool idle = isTSL() && in.x == 0.0f;
-    float damping = idle ? kMinigameIdleDamping : L / top;
+    float damping = L / top;
     glm::vec3 u0 = _previousInput;
     glm::vec3 um = (_previousInput + in) * 0.5f;
     glm::vec3 u1 = in;
     glm::vec3 v = _motion.lateralVelocity();
-    if (isTSL() && in.x * v.x < 0.0f && glm::abs(v.x) > kMinigameSlideBrakeShare * top) {
-        v.x *= glm::exp(-kMinigameSlideBrakeRate * dt);
-    }
     auto accel = [&](const glm::vec3 &vel, const glm::vec3 &u) {
         glm::vec3 a = L * u - damping * vel;
         a.x += drift;
@@ -838,26 +856,23 @@ void MinigameSession::steerPlayer(float dt, const MinigameInput &input, float dr
 }
 
 void MinigameSession::updateJump(float dt) {
-    // A jump (TSL): the vertical speed lifts the bike off the track and
-    // gravity brings it back. The tunnel's Z limit is the ceiling: the bike
-    // stops rising there. It lands at its starting height.
-    const float ground = _motion.origin().z;
-    float speed = _motion.jumpSpeed();
-    glm::vec3 lifted = _motion.offset();
-    if (speed == 0.0f && lifted.z <= ground) {
+    // TSL: gravity holds the bike down on the floor of its tunnel. The vertical
+    // speed of a jump lifts it off, up to the tunnel's ceiling, where it stops
+    // rising.
+    if (!isTSL()) {
         return;
     }
+    float speed = _motion.jumpSpeed();
+    glm::vec3 lifted = _motion.offset();
     lifted.z += speed * dt;
     speed -= kMinigameGravity * dt;
-    glm::vec3 held = _motion.keepInTunnel(lifted);
-    if (held.z < lifted.z - kTunnelWallTolerance) {
+    _motion.setOffset(lifted);
+    if (_motion.offset().z < lifted.z - kTunnelWallTolerance) {
         speed = glm::min(speed, 0.0f);
     }
-    if (held.z <= ground) {
-        held.z = ground;
+    if (_motion.isGrounded()) {
         speed = 0.0f;
     }
-    _motion.setOffset(held);
     _motion.setJumpSpeed(speed);
 }
 
@@ -939,7 +954,7 @@ void MinigameSession::collideObstacles() {
         // A hitbump that starts above the bike is a roof or an arch over the
         // track (the TSL courses have them): the bike passes under it. A bike
         // in the air above a hitbump passes over it.
-        bool airborne = _motion.offset().z > _motion.origin().z;
+        bool airborne = isTSL() && !_motion.isGrounded();
         if (o.hitbumpMin.z > p.position.z || (airborne && o.hitbumpMax.z < p.position.z)) {
             continue;
         }
@@ -982,6 +997,7 @@ void MinigameSession::defaultObstacleHit(MinigameActor &follower) {
 void MinigameSession::collideFollowers() {
     auto &p = _actors.front();
     std::vector<size_t> enemies(_enemyList);
+    const float clearance = isTSL() ? kBumpClearanceTSL : kBumpClearance;
     glm::vec3 normal(0.0f);
     if (_bumpPlane != 0) {
         normal = glm::normalize(glm::vec3(p.hook[_bumpPlane - 1]));
@@ -1006,10 +1022,9 @@ void MinigameSession::collideFollowers() {
             away -= normal * glm::dot(normal, away);
             float len = glm::length(away);
             glm::vec3 dir = len > kBumpCentreTolerance ? away / len : glm::normalize(glm::vec3(p.hook[0]));
-            push += dir * (reach + kBumpClearance) - away;
+            push += dir * (reach + clearance) - away;
             if (!e.invulnerable()) {
-                playAnimation(e, "damage", false, false, false);
-                playAnimation(e, "Ready_01", true, true, false);
+                playHit(e);
                 changeHitPoints(e, -p.bumpDamage);
                 e.invulnerableTime = e.invincePeriod;
             }
@@ -1043,7 +1058,15 @@ void MinigameSession::collideFollowers() {
             _motion.setSpeed(glm::min(_motion.speed(), _motion.minSpeed()));
             p.invulnerableTime = p.invincePeriod;
         }
+        playHit(p);
         changeHitPoints(p, -bump);
+    }
+}
+
+void MinigameSession::playHit(MinigameActor &actor) {
+    playAnimation(actor, "damage", false, false, false);
+    if (actor.kind != MinigameActorKind::Player) {
+        playAnimation(actor, "Ready_01", true, true, false);
     }
 }
 
@@ -1066,8 +1089,7 @@ void MinigameSession::defaultDamage(MinigameActor &actor) {
         if (actor.hitPoints < 1) {
             kill(actor);
         } else {
-            playAnimation(actor, "damage", false, false, false);
-            playAnimation(actor, "Ready_01", true, true, false);
+            playHit(actor);
         }
     } else {
         actor.hitPoints = glm::min(actor.hitPoints, actor.maxHitPoints);
@@ -1087,7 +1109,7 @@ void MinigameSession::kill(MinigameActor &actor) {
 void MinigameSession::defaultDeath(MinigameActor &actor) {
     actor.dead = true;
     if (!actor.sounds.death.empty()) {
-        _host.playMinigameSound(actor.sounds.death, actor.position);
+        _host.playMinigameSound(actor, actor.sounds.death, minigameDeathSoundGain(actor.sounds.death));
     }
     _host.onMinigameActorDied(actor);
     actor.gunBanks.clear();
