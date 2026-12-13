@@ -121,7 +121,7 @@ std::string BinaryReader::readCString(int maxlen) {
 
     std::vector<char> buf;
     buf.resize(maxlen, '\0');
-    _stream.read(&buf[0], maxlen);
+    _stream.read(buf.data(), maxlen);
 
     auto termIter = std::find(buf.begin(), buf.end(), '\0');
     if (termIter == buf.end()) {
@@ -130,7 +130,7 @@ std::string BinaryReader::readCString(int maxlen) {
     auto len = std::distance(buf.begin(), termIter);
     _stream.seek(pos + len + 1);
 
-    return std::string(&buf[0], len);
+    return std::string(buf.data(), len);
 }
 
 ByteBuffer BinaryReader::readBytes(int count) {
