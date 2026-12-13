@@ -493,6 +493,8 @@ public:
     /** How the player moves: its aim is the motion's offset. */
     MinigamePlayerMotion &motion() { return _motion; }
     const MinigamePlayerMotion &motion() const { return _motion; }
+    /** The player stands still at the start of its track. */
+    void returnToStart();
     float nearClip() const { return _nearClip; }
     float farClip() const { return _farClip; }
     void setCameraClip(float nearClip, float farClip);

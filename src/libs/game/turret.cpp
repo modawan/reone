@@ -1244,6 +1244,16 @@ void Turret::setCameraClip(float nearClip, float farClip) {
     applyCameraProjection();
 }
 
+void Turret::returnToStart() {
+    _motion.stopAtStart();
+    if (_player && _player->trackNode) {
+        _player->trackNode->restartAnimation(_player->trackAnimation);
+        // Going back to the start is not going round.
+        _player->lastTrackTime.reset();
+    }
+    updateTrackRate();
+}
+
 float Turret::cameraAspect() const {
     const auto &graphicsOpts = _game.options().graphics;
     if (graphicsOpts.height <= 0) {

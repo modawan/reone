@@ -313,15 +313,16 @@ public:
     MinigameTrack() = default;
 
     /**
-     * @param base world transform of the hook's parent: the track placement
-     *             times the rest pose of the hook's ancestors
+     * @param position where the track is placed in the world
+     * @param parent rest pose of the hook's parent in the track model
      * @param restPosition rest position of the hook in its parent
      * @param restOrientation rest orientation of the hook in its parent
      * @param positions position keys of the hook in the "track" animation
      * @param orientations orientation keys of the hook in the "track" animation
      * @param length length of the "track" animation in seconds
      */
-    MinigameTrack(glm::mat4 base,
+    MinigameTrack(const glm::vec3 &position,
+                  const glm::mat4 &parent,
                   glm::vec3 restPosition,
                   glm::quat restOrientation,
                   graphics::KeyframeTrack<glm::vec3> positions,
@@ -337,6 +338,7 @@ public:
     float length() const { return _length; }
 
 private:
+    /** World transform of the hook's parent. */
     glm::mat4 _base {1.0f};
     glm::vec3 _restPosition {0.0f};
     glm::quat _restOrientation {1.0f, 0.0f, 0.0f, 0.0f};
@@ -455,18 +457,23 @@ public:
     float maxSpeed() const { return _maxSpeed; }
     /** How fast the speed moves toward the maximum, per second. */
     float acceleration() const { return _acceleration; }
-    /** How fast the track plays: at 1 as authored, at a speed of 100. */
-    float trackRate() const { return _speed / kMinigameTrackRateDivisor; }
+    /** How fast the track plays: at 1 as authored, at a speed of 100; at 0 while it is held. */
+    float trackRate() const { return _trackHeld ? 0.0f : _speed / kMinigameTrackRateDivisor; }
     bool isTrackPlaying() const { return _trackPlaying; }
 
-    void setSpeed(float speed) { _speed = speed; }
+    /** Sets the speed, at which a held track plays on. */
+    void setSpeed(float speed);
     /** KotOR ignores a minimum below 0. */
     void setMinSpeed(float speed);
     /** A maximum below 0 is ignored. */
     void setMaxSpeed(float speed);
     /** An acceleration below 0, which would move the speed away from the maximum, is ignored. */
     void setAcceleration(float acceleration);
-    void setTrackPlaying(bool playing) { _trackPlaying = playing; }
+    /** A track that starts is no longer held. */
+    void setTrackPlaying(bool playing) {
+        _trackPlaying = playing;
+        _trackHeld = false;
+    }
     /** Moves the speed toward the maximum, which it does not pass. */
     void accelerate(float dt);
 
@@ -498,6 +505,18 @@ public:
     /** A swoop bike's vertical speed: a jump (TSL), brought back by gravity. */
     void setJumpSpeed(float speed) { _jumpSpeed = speed; }
     /**
+     * Pushes the player (TSL): \p force's Z becomes the jump speed and its X
+     * the velocity along X. The lateral acceleration becomes as strong as the
+     * force along X, whichever way that pushes.
+     */
+    void applyForce(const glm::vec3 &force);
+    /**
+     * Stops the player (TSL): the track is held until the speed next changes,
+     * and the player sits still in the middle of it, without lateral
+     * acceleration. The minigame takes the track back to its start.
+     */
+    void stopAtStart();
+    /**
      * Each axis of \p offset between the origin plus the tunnel's negative
      * and positive limits. An infinite axis has no limits; on a turret it
      * wraps into [0, 360).
@@ -515,6 +534,7 @@ private:
     float _maxSpeed {100.0f};
     float _acceleration {0.0f};
     bool _trackPlaying {false};
+    bool _trackHeld {false};
 
     glm::vec3 _offset {0.0f};
     glm::vec3 _origin {0.0f};
@@ -701,8 +721,11 @@ public:
     /** SWMG_OnObstacleHit: the default for the follower that hit an obstacle, which wrecks it in KotOR. */
     void defaultObstacleHit(MinigameActor &follower);
 
-    /** SWMG_DestroyMiniGameObject: out of play and out of the lists, without OnDeath. */
-    void destroy(MinigameActor &actor);
+    /** SWMG_DestroyMiniGameObject: takes an obstacle out of play. */
+    void removeObstacle(MinigameActor &obstacle);
+
+    /** SWMG_SetFollowerPosition: the player stands still at the start of its track. */
+    void returnToStart();
 
     /** A gun bank of \p actor fired. */
     void gunFired(MinigameActor &actor, size_t bankIndex);
