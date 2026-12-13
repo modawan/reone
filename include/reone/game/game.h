@@ -2624,6 +2624,8 @@ private:
     uint64_t _nextSaveRequestId {1};
     bool _saveInProgress {false};
     bool _transitionInProgress {false};
+    /** The frames of a load draw the loading picture alone. */
+    bool _loadPictureUp {false};
 
     LoadFramePump _loadFramePump;
     std::chrono::steady_clock::time_point _lastLoadFrame;
@@ -3134,6 +3136,7 @@ private:
     // Rendering
 
     void renderScene();
+    void setGUIProjection();
     void renderGUI();
     /** Apply the brightness's gamma to the finished frame; nothing at an exponent of 1. */
     void renderGamma();
@@ -3188,13 +3191,17 @@ private:
 
     void changeScreen(Screen screen);
 
-    /** Brings the loading screen up with the loading picture of the module named \p moduleName, and shows its first frame. */
-    void showLoadingScreen(const std::string &moduleName);
+    /**
+     * Shows the loading picture of the module named \p moduleName, which the
+     * frames of the load then draw whatever the screen is. The screen and its
+     * sounds are left as they are.
+     */
+    void showLoadingPicture(const std::string &moduleName);
     /**
      * Runs \p block behind the loading screen, showing the loading picture of
-     * the module named \p moduleName unless the screen is already \p shown.
+     * the module named \p moduleName unless it is up already.
      */
-    void withLoadingScreen(const std::string &moduleName, const std::function<void()> &block, bool shown = false);
+    void withLoadingScreen(const std::string &moduleName, const std::function<void()> &block);
 
     template <class T>
     std::unique_ptr<T> tryLoadGUI() {

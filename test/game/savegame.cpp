@@ -755,9 +755,10 @@ TEST_F(SaveFixture, transition_snapshot_failure_aborts_before_source_teardown) {
     EXPECT_EQ(0, workingAdoptions);
 }
 
-// The loading screen is shown before the work of leaving a module starts, and
-// a load that work gives up puts back the screen it started from.
-TEST_F(SaveFixture, loading_screen_is_up_through_the_leaving_work_and_goes_when_it_fails) {
+// The loading picture is shown before the work of leaving a module starts,
+// and that work finds the module's screen as it was: a load it gives up has
+// nothing to put back.
+TEST_F(SaveFixture, loading_picture_is_up_through_the_leaving_work_with_the_screen_as_it_was) {
     TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGame));
     int frames = 0;
     game->setLoadFramePump([&frames]() {
@@ -780,29 +781,40 @@ TEST_F(SaveFixture, loading_screen_is_up_through_the_leaving_work_and_goes_when_
     EXPECT_FALSE(game->loadModule("module_b"));
 
     EXPECT_EQ(1, framesBeforeSnapshot);
-    EXPECT_EQ(Game::Screen::Loading, screenAtSnapshot);
+    EXPECT_EQ(Game::Screen::InGame, screenAtSnapshot);
     EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
 }
 
-// Leaving a module brings the loading screen up once: no second first frame
-// is shown before the load commits.
-TEST_F(SaveFixture, loading_screen_comes_up_once_when_a_module_is_left) {
+// Leaving a module brings the loading picture up once: no second first frame
+// is shown before the load commits, by when the screen is the loading screen
+// whatever the leaving work opened.
+TEST_F(SaveFixture, loading_picture_comes_up_once_and_the_loading_screen_replaces_what_the_leaving_work_opened) {
     int frames = 0;
     game->setLoadFramePump([&frames]() {
         ++frames;
         return true;
     });
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [this](const Game &, const std::string &moduleName) {
+        // As an exit script that opens the party selection does.
+        TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::PartySelection));
+        return moduleSnapshot(moduleName);
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
     int framesBeforeCommit = 0;
+    auto screenAtCommit = Game::Screen::None;
     auto &director = engine.resourceModule().director();
     EXPECT_CALL(director, commitModuleLoad(_))
         .WillOnce(Invoke([&](std::unique_ptr<PreparedModuleLoad>) {
             framesBeforeCommit = frames;
+            screenAtCommit = game->currentScreen();
             throw ResourceNotFoundException("stop at the commit");
         }));
 
     EXPECT_FALSE(game->loadModule("module_b"));
 
     EXPECT_EQ(1, framesBeforeCommit);
+    EXPECT_EQ(Game::Screen::Loading, screenAtCommit);
 }
 
 // Quitting as the loading screen comes up gives the load up before any of the
