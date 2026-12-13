@@ -172,16 +172,26 @@ private:
 
 /**
  * A clip whose bytes are decoded on workers. Each step's lookups are made as
- * the playing thread polls; the clip is kept in the cache once the lookup has
- * ended, while the cache is there.
+ * the playing thread polls, all of them in the sources as they stood when the
+ * clip was asked for: a lookup made after a source has changed would answer
+ * for another clip than the lookups before it. The clip is kept in the cache
+ * once the lookup has ended, while the cache is there and the sources would
+ * still answer as they did.
  */
 class PendingClip : public IPendingClip, boost::noncopyable {
 public:
     PendingClip(std::string key, IResources &resources, IResources &streamResources, std::weak_ptr<AudioClipCache> cache, IJobService &jobs) :
         _key(key),
-        _lookup(std::move(key), resources, streamResources),
+        _resources(resources.detached({})),
+        _streamResources(streamResources.detached({})),
+        _lookup(std::move(key), *_resources, *_streamResources),
         _cache(std::move(cache)),
         _jobs(jobs) {
+        // Every lookup the clip can be made from, as the sources answer now.
+        for (auto type : {ResType::Mp3, ResType::Wav}) {
+            _reads.locate(streamResources, ResourceId(_key, type));
+            _reads.locate(resources, ResourceId(_key, type));
+        }
     }
 
     ~PendingClip() override {
@@ -217,7 +227,7 @@ public:
                 return std::shared_ptr<AudioClip>();
             }
         }
-        if (auto bytes = _lookup.next(_reads)) {
+        if (auto bytes = _lookup.next(_lookups)) {
             decode(std::move(*bytes));
             return std::nullopt;
         }
@@ -230,11 +240,17 @@ public:
 
 private:
     std::string _key;
+    /** The sources as they stood when the clip was asked for. */
+    std::unique_ptr<IResources> _resources;
+    std::unique_ptr<IResources> _streamResources;
     ClipLookup _lookup;
     std::weak_ptr<AudioClipCache> _cache;
     IJobService &_jobs;
 
+    /** What the sources the clip was asked of answered then, for the cache. */
     ResourceReads _reads;
+    /** The lookups made in the sources as they stood, which go no further. */
+    ResourceReads _lookups;
     std::shared_ptr<JobOf<std::shared_ptr<AudioClip>>> _job;
     bool _ended {false};
 

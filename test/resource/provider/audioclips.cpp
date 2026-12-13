@@ -304,3 +304,23 @@ TEST(AudioClips, does_not_keep_a_requested_clip_whose_sources_changed_while_it_w
     EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate);
     EXPECT_EQ(kStreamRate, clips.get("mus")->getFrame(0).format.sampleRate);
 }
+
+TEST(AudioClips, falls_back_for_a_requested_clip_in_the_sources_it_was_asked_of) {
+    JobService jobs(oneWorker());
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    streams.addMemERF(erfWith("mus", ResType::Mp3, undecodableMp3()), ResourceOwner::Global);
+    streams.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kStreamRate)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams);
+
+    auto pending = clips.request("mus", jobs);
+    streams.clear();
+    auto clip = pollUntilEnded(*pending);
+
+    // The streamed WAV it would have fallen back to when asked for, not
+    // silence, and the ordinary one for whoever asks now.
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(kStreamRate, clip->getFrame(0).format.sampleRate);
+    EXPECT_EQ(kOrdinaryRate, clips.get("mus")->getFrame(0).format.sampleRate);
+}
