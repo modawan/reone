@@ -260,13 +260,13 @@ public:
     JobServiceStats stats() const override;
 
 private:
-    struct Entry {
-        std::shared_ptr<Job> job;
-        std::uint64_t ticket {0};
-    };
-    /** The queued jobs of one priority, by world, and the worlds in the order they are served. */
+    /**
+     * The queued jobs of one priority, by world and then by ticket, and the
+     * worlds in the order they are served. A lane holds the jobs that are
+     * queued in it and nothing else: one cancelled or promoted leaves it then.
+     */
     struct Lane {
-        std::map<std::uint64_t, std::deque<Entry>> byWorld;
+        std::map<std::uint64_t, std::map<std::uint64_t, std::shared_ptr<Job>>> byWorld;
         std::deque<std::uint64_t> turns;
     };
 
@@ -316,6 +316,7 @@ private:
     void workerLoop();
 
     void enqueue(const std::shared_ptr<Job> &job);
+    void unqueue(const std::shared_ptr<Job> &job);
     std::shared_ptr<Job> dequeue();
     void finish(std::shared_ptr<Job> job, JobState outcome);
     void letGo(std::vector<std::shared_ptr<Job>> &jobs);

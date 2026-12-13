@@ -188,12 +188,15 @@ void JobService::raise(const std::shared_ptr<Job> &job, JobPriority priority) {
     if (_unstarted.count(job) == 0 || laneOf(priority) >= laneOf(job->_priority)) {
         return;
     }
+    bool queued = job->state() == JobState::Queued;
+    if (queued) {
+        unqueue(job);
+    }
     --_stats.pending[laneOf(job->_priority)];
     job->_priority = priority;
     ++_stats.pending[laneOf(priority)];
-    if (job->state() == JobState::Queued) {
-        // The entry in the old lane is left behind; its ticket no longer
-        // matches, so it is passed over when it comes up.
+    if (queued) {
+        // It goes to the back of its new lane.
         job->_ticket = _nextTicket++;
         enqueue(job);
         return;
@@ -230,7 +233,7 @@ void JobService::enqueue(const std::shared_ptr<Job> &job) {
     if (queue.empty()) {
         lane.turns.push_back(job->_world);
     }
-    queue.push_back(Entry {job, job->_ticket});
+    queue.emplace(job->_ticket, job);
     letGo(job->_after);
     job->_state.store(JobState::Queued, std::memory_order_release);
     _workAvailable.notify_one();
@@ -238,35 +241,35 @@ void JobService::enqueue(const std::shared_ptr<Job> &job) {
 
 std::shared_ptr<Job> JobService::dequeue() {
     for (auto &lane : _lanes) {
-        while (!lane.turns.empty()) {
-            auto world = lane.turns.front();
-            lane.turns.pop_front();
-            auto found = lane.byWorld.find(world);
-            if (found == lane.byWorld.end()) {
-                continue;
-            }
-            auto &queue = found->second;
-            std::shared_ptr<Job> job;
-            while (!queue.empty() && !job) {
-                auto entry = std::move(queue.front());
-                queue.pop_front();
-                // Cancelled since, or promoted into another lane.
-                if (entry.job->state() == JobState::Queued &&
-                    entry.job->_ticket == entry.ticket) {
-                    job = std::move(entry.job);
-                }
-            }
-            if (queue.empty()) {
-                lane.byWorld.erase(found);
-            } else {
-                lane.turns.push_back(world);
-            }
-            if (job) {
-                return job;
-            }
+        if (lane.turns.empty()) {
+            continue;
         }
+        // A world with a turn has a job queued.
+        auto world = lane.turns.front();
+        lane.turns.pop_front();
+        auto found = lane.byWorld.find(world);
+        auto &queue = found->second;
+        auto job = std::move(queue.begin()->second);
+        queue.erase(queue.begin());
+        if (queue.empty()) {
+            lane.byWorld.erase(found);
+        } else {
+            lane.turns.push_back(world);
+        }
+        return job;
     }
     return nullptr;
+}
+
+void JobService::unqueue(const std::shared_ptr<Job> &job) {
+    auto &lane = _lanes[laneOf(job->_priority)];
+    auto found = lane.byWorld.find(job->_world);
+    if (found == lane.byWorld.end() || found->second.erase(job->_ticket) == 0 || !found->second.empty()) {
+        return;
+    }
+    // Its world has nothing queued any more, and no turn.
+    lane.byWorld.erase(found);
+    lane.turns.erase(std::find(lane.turns.begin(), lane.turns.end(), job->_world));
 }
 
 void JobService::letGo(std::vector<std::shared_ptr<Job>> &jobs) {
@@ -279,6 +282,9 @@ void JobService::letGo(std::vector<std::shared_ptr<Job>> &jobs) {
 // it is erased from here. A job that ran has let go of a result it is not to
 // keep before this.
 void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
+    if (job->state() == JobState::Queued) {
+        unqueue(job);
+    }
     if (_unstarted.erase(job) > 0) {
         --_stats.pending[laneOf(job->_priority)];
     }
@@ -286,6 +292,11 @@ void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
     if (job->_run) {
         _givenUp.push_back(std::move(job->_run));
         job->_run = nullptr;
+    }
+    // The jobs it still waited for no longer hold it.
+    for (const auto &before : job->_after) {
+        auto &others = before->_followers;
+        others.erase(std::remove(others.begin(), others.end(), job), others.end());
     }
     letGo(job->_after);
     auto followers = std::move(job->_followers);

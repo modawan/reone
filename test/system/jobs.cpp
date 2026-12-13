@@ -281,6 +281,29 @@ TEST(JobService, destroys_a_job_only_a_later_job_still_held_off_its_lock) {
     EXPECT_EQ(JobState::Done, last->state());
 }
 
+TEST(JobService, keeps_nothing_of_the_jobs_cancelled_while_its_workers_are_busy) {
+    HeldService held;
+    std::vector<std::weak_ptr<Job>> cancelled;
+
+    auto blocked = submitJob(held.jobs, request("blocked"), [](const JobContext &) {});
+    for (int i = 0; i < 100; ++i) {
+        auto queued = submitJob(held.jobs, request("queued", JobPriority::Speculative, i % 3), [](const JobContext &) {});
+        auto following = request("following", JobPriority::Speculative);
+        following.after = {blocked};
+        auto waiting = submitJob(held.jobs, std::move(following), [](const JobContext &) {});
+        held.jobs.cancel(queued);
+        held.jobs.cancel(waiting);
+        cancelled.push_back(queued);
+        cancelled.push_back(waiting);
+    }
+
+    EXPECT_EQ(0, held.jobs.stats().pending[2]);
+    EXPECT_TRUE(std::all_of(cancelled.begin(), cancelled.end(), [](const auto &job) { return job.expired(); }));
+    held.release();
+    held.jobs.wait(blocked);
+    EXPECT_EQ(JobState::Done, blocked->state());
+}
+
 TEST(JobService, starts_a_job_only_after_the_jobs_it_follows) {
     HeldService held;
     RunOrder order;
