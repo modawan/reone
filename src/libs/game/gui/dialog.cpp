@@ -412,7 +412,7 @@ void DialogGUI::loadStuntParticipants() {
         auto object = resolveParticipantObject(stunt.participant, ParticipantSite::Stunt);
         auto creature = std::dynamic_pointer_cast<Creature>(object);
         if (!creature && !std::dynamic_pointer_cast<Placeable>(object)) {
-            warn("Dialog: participant creature or placeable not found by tag: " + stunt.participant);
+            warn("Dialog: participant creature or placeable not found by tag: " + stunt.participant, LogChannel::GameConversation);
             continue;
         }
         Participant participant;
@@ -420,7 +420,7 @@ void DialogGUI::loadStuntParticipants() {
 
         std::shared_ptr<Model> model(_services.resource.models.get(stunt.stuntModel));
         if (!model) {
-            warn("Dialog: stunt model not found: " + stunt.stuntModel);
+            warn("Dialog: stunt model not found: " + stunt.stuntModel, LogChannel::Resources);
             continue;
         }
         participant.model = model;
@@ -915,7 +915,7 @@ void DialogGUI::applyPlaceableAnimation(const std::string &participant, Placeabl
             const auto &model = *stunt->second.model;
             auto animation = model.getAnimation(cut->name);
             if (!animation) {
-                warn("Dialog: stunt model has no animation: " + cut->name);
+                warn("Dialog: stunt model has no animation: " + cut->name, LogChannel::GameConversation);
                 return;
             }
             const float scale = model.animationScaleFor(*animation);
@@ -973,7 +973,7 @@ bool DialogGUI::applyCutAnimation(const std::string &participant, const CutAnima
         const std::string name = getCutClipName(cut.name, *stuntCreature);
         auto animation = stunt.model->getAnimation(name);
         if (!animation) {
-            warn("Dialog: stunt model has no animation: " + name);
+            warn("Dialog: stunt model has no animation: " + name, LogChannel::GameConversation);
             return false;
         }
         // The clip plays where the participant stands, or at the world origin
@@ -987,7 +987,7 @@ bool DialogGUI::applyCutAnimation(const std::string &participant, const CutAnima
 
     auto creature = resolveParticipantCreature(participant);
     if (!creature) {
-        warn("Dialog: participant creature not found by tag: " + participant);
+        warn("Dialog: participant creature not found by tag: " + participant, LogChannel::GameConversation);
         return false;
     }
     auto node = creature->sceneNode();
@@ -1028,7 +1028,7 @@ bool DialogGUI::applyCutAnimation(const std::string &participant, const CutAnima
 void DialogGUI::applyDialogAnimation(const std::string &participant, int ordinal) {
     auto creature = resolveParticipantCreature(participant);
     if (!creature) {
-        warn("Dialog: participant creature not found by tag: " + participant);
+        warn("Dialog: participant creature not found by tag: " + participant, LogChannel::GameConversation);
         return;
     }
     const AnimationSource source {ordinal, true};

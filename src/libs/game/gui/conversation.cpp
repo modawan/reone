@@ -710,7 +710,7 @@ void Conversation::loadEntry(int index, bool start) {
 
     std::string entryText(_game.substituteCustomTokens(_currentEntry->text));
     if (oneLiner) {
-        debug("Dialog: finish (one-liner)");
+        debug("Dialog: finish (one-liner)", LogChannel::GameConversation);
 
         // A one-liner is not shown in the conversation's panel. A line with
         // text is barked, and the conversation's end script runs then, with

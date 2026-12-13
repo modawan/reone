@@ -10442,13 +10442,13 @@ bool Game::startDialog(const std::shared_ptr<Object> &owner, const std::string &
             dialog = _services.resource.dialogs.get(resRef);
         }
     } catch (const std::exception &e) {
-        warn("Game: conversation load failed: " + resRef + ": " + e.what());
+        warn("Game: conversation load failed: " + resRef + ": " + e.what(), LogChannel::Resources);
         _globalFade.finishDialog(admission);
         setDialogUnderWay(false);
         return false;
     }
     if (!dialog) {
-        warn("Game: conversation not found or invalid: " + resRef);
+        warn("Game: conversation not found or invalid: " + resRef, LogChannel::Resources);
         _globalFade.finishDialog(admission);
         setDialogUnderWay(false);
         return false;
