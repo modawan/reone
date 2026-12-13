@@ -66,6 +66,28 @@ MinigameBulletSpec parseBullet(const TBullet &bullet) {
     return spec;
 }
 
+template <class TBank>
+MinigameGunBankSpec parseGunBank(const TBank &bank) {
+    MinigameGunBankSpec spec;
+    spec.bankId = bank.BankID;
+    spec.gunModelResRef = bank.Gun_Model;
+    spec.fireSound = bank.Fire_Sound;
+    spec.bullet = parseBullet(bank.Bullet);
+    return spec;
+}
+
+// A bank without a gun or a bullet is not there, nor one whose number another
+// has already.
+void addGunBank(std::vector<MinigameGunBankSpec> &banks, MinigameGunBankSpec bank) {
+    const bool taken = std::any_of(banks.begin(), banks.end(), [&bank](const auto &other) {
+        return other.bankId == bank.bankId;
+    });
+    if (taken || static_cast<int>(bank.bankId) < 0 || bank.gunModelResRef.empty() || bank.bullet.modelResRef.empty()) {
+        return;
+    }
+    banks.push_back(std::move(bank));
+}
+
 template <class TScripts>
 MinigameFollowerScriptSpec parseFollowerScripts(const TScripts &scripts) {
     MinigameFollowerScriptSpec spec;
@@ -224,12 +246,7 @@ std::optional<MinigameSpec> parseMinigameSpec(const resource::generated::ARE &ar
     spec.player.scripts = parseFollowerScripts(src.Scripts);
     spec.player.models = parseModels(src.Models);
     for (const auto &b : src.Gun_Banks) {
-        MinigameGunBankSpec bank;
-        bank.bankId = b.BankID;
-        bank.gunModelResRef = b.Gun_Model;
-        bank.fireSound = b.Fire_Sound;
-        bank.bullet = parseBullet(b.Bullet);
-        spec.player.gunBanks.push_back(std::move(bank));
+        addGunBank(spec.player.gunBanks, parseGunBank(b));
     }
 
     std::set<std::string> seenTracks;
@@ -242,6 +259,12 @@ std::optional<MinigameSpec> parseMinigameSpec(const resource::generated::ARE &ar
 
     for (const auto &e : are.MiniGame.Enemies) {
         MinigameEnemySpec enemy;
+        enemy.models = parseModels(e.Models);
+        // An enemy without a track is not there. One without models still is,
+        // and still counts among those that scripts ask for by number.
+        if (e.Track.empty()) {
+            continue;
+        }
         enemy.trackResRef = e.Track;
         enemy.hitPoints = e.Hit_Points;
         enemy.maxHitPoints = e.Max_HPs;
@@ -254,18 +277,13 @@ std::optional<MinigameSpec> parseMinigameSpec(const resource::generated::ARE &ar
         enemy.sounds.engine = e.Sounds.Engine;
         enemy.scripts = parseFollowerScripts(e.Scripts);
         enemy.onCreate = e.Scripts.OnCreate;
-        enemy.models = parseModels(e.Models);
         for (const auto &b : e.Gun_Banks) {
-            MinigameGunBankSpec bank;
-            bank.bankId = b.BankID;
-            bank.gunModelResRef = b.Gun_Model;
-            bank.fireSound = b.Fire_Sound;
-            bank.bullet = parseBullet(b.Bullet);
+            auto bank = parseGunBank(b);
             bank.horizSpread = b.Horiz_Spread;
             bank.vertSpread = b.Vert_Spread;
             bank.inaccuracy = b.Inaccuracy;
             bank.sensingRadius = b.Sensing_Radius;
-            enemy.gunBanks.push_back(std::move(bank));
+            addGunBank(enemy.gunBanks, std::move(bank));
         }
         spec.enemies.push_back(std::move(enemy));
         addTrack(e.Track);
@@ -745,19 +763,24 @@ void MinigameSession::start() {
         return;
     }
     _started = true;
-    // Creation order: the player, then the enemies in file order. An obstacle's
-    // creation script does not run. The list is copied: a creation script may
-    // change it.
-    std::vector<size_t> order;
-    order.push_back(0);
-    order.insert(order.end(), _enemyList.begin(), _enemyList.end());
-    for (size_t index : order) {
-        runScriptSlot(_actors[index], MinigameSlot::OnCreate);
-        if (index == 0) {
-            // The area's speeds, origin and tunnel come after the player's
-            // creation script, and replace what it set of them.
-            _motion.loadPlayer(_playerSpec);
-        }
+    // The player is made first, then the enemies in file order. A creation script
+    // finds only those made so far. An obstacle's does not run.
+    const auto enemies = std::exchange(_enemyList, {});
+    for (size_t index : enemies) {
+        _actors[index].listed = false;
+    }
+    runScriptSlot(_actors.front(), MinigameSlot::OnCreate);
+    // The area's speeds, origin and tunnel come after the player's creation
+    // script, and replace what it set of them.
+    _motion.loadPlayer(_playerSpec);
+    for (size_t index : enemies) {
+        auto &enemy = _actors[index];
+        enemy.listed = true;
+        _enemyList.push_back(index);
+        // Its creation script runs before it is known to be a trigger.
+        const bool trigger = std::exchange(enemy.trigger, false);
+        runScriptSlot(enemy, MinigameSlot::OnCreate);
+        enemy.trigger = trigger;
     }
     _motion.setTrackPlaying(true);
     // The tracks start now, and the events at their start count. A bike that
@@ -1331,7 +1354,9 @@ MinigameActor *MinigameSession::obstacle(int index) {
 MinigameActor *MinigameSession::findByName(const std::string &name) {
     for (bool follower : {false, true}) {
         for (auto &actor : _actors) {
-            if (actor.follower() == follower && boost::iequals(actor.name, name)) {
+            // A follower is not there before it is made, nor once its death has played.
+            const bool there = !follower || actor.listed || actor.deathTime > 0.0f;
+            if (actor.follower() == follower && there && boost::iequals(actor.name, name)) {
                 return &actor;
             }
         }

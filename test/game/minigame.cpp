@@ -505,11 +505,16 @@ TEST(MinigameSpec, gff_obstacle_has_all_five_script_slots) {
 }
 
 TEST(MinigameSpec, gff_missing_fields_take_defaults) {
-    // Only the type is set. The enemy and the obstacle are empty structs, and
-    // the Player, Mouse, Scripts and Sounds structs are absent.
+    // Only the type is set. The obstacle is an empty struct, and the Player,
+    // Mouse, Scripts and Sounds structs are absent. An enemy needs a track, and
+    // the empty one is left out.
+    auto racer = Gff::Builder()
+                     .field(Gff::Field::newList("Models", {makeModelGff("en_bike", 1)}))
+                     .field(Gff::Field::newResRef("Track", "en_track"))
+                     .build();
     auto miniGame = Gff::Builder()
                         .field(Gff::Field::newDword("Type", 1))
-                        .field(Gff::Field::newList("Enemies", {Gff::Builder().build()}))
+                        .field(Gff::Field::newList("Enemies", {Gff::Builder().build(), racer}))
                         .field(Gff::Field::newList("Obstacles", {Gff::Builder().build()}))
                         .build();
     auto root = Gff::Builder().field(Gff::Field::newStruct("MiniGame", miniGame)).build();
@@ -522,7 +527,7 @@ TEST(MinigameSpec, gff_missing_fields_take_defaults) {
     EXPECT_FLOAT_EQ(spec->movementPerSec, 0.0f);
     EXPECT_FALSE(spec->useInertia);
     EXPECT_FALSE(spec->mouse.flipAxisX);
-    EXPECT_TRUE(spec->trackResRefs.empty());
+    EXPECT_EQ(spec->trackResRefs, std::vector<std::string> {"en_track"});
 
     const auto &player = spec->player;
     EXPECT_TRUE(player.trackResRef.empty());
@@ -541,7 +546,7 @@ TEST(MinigameSpec, gff_missing_fields_take_defaults) {
 
     ASSERT_EQ(spec->enemies.size(), 1u);
     const auto &enemy = spec->enemies.front();
-    EXPECT_TRUE(enemy.trackResRef.empty());
+    EXPECT_EQ(enemy.trackResRef, "en_track");
     EXPECT_FALSE(enemy.trigger);
     EXPECT_EQ(enemy.numLoops, 0);
     EXPECT_EQ(followerScripts(enemy.scripts), std::vector<std::string>(13));
