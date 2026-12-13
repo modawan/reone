@@ -31,6 +31,7 @@
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
 #include "reone/scene/node/walkmesh.h"
+#include "reone/system/framerate.h"
 #include "reone/system/stream/memoryinput.h"
 
 #include "../fixtures/audio.h"
@@ -1332,6 +1333,58 @@ TEST(ModelSceneNode, hould_transition_between_two_animations) {
     EXPECT_NEAR(2.5f, rootPosition.x, 1e-5);
     EXPECT_NEAR(3.125f, rootPosition.y, 1e-5);
     EXPECT_NEAR(3.75f, rootPosition.z, 1e-5);
+}
+
+TEST(ModelSceneNode, should_blend_a_clip_in_alike_at_any_frame_rate) {
+    GraphicsOptions graphicsOpt;
+    MockRenderPipelineFactory pipelineFactory;
+    TestGraphicsModule graphicsModule;
+    graphicsModule.init();
+    TestAudioModule audioModule;
+    audioModule.init();
+    TestResourceModule resourceModule;
+    resourceModule.init();
+    SceneGraph scene("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    // "from" holds the root at the origin, and "to" holds it at (1, 0, 0)
+    // and blends in over a quarter of a second.
+    const float transitionTime = 0.25f;
+    auto makeClip = [](const std::string &name, float x, float transition) {
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+        root->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(x, 0.0f, 0.0f));
+        root->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(x, 0.0f, 0.0f));
+        return std::make_shared<Animation>(name, 1.0f, transition, "root_node", root, std::vector<Animation::Event>());
+    };
+    auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    auto animations = std::vector<std::shared_ptr<Animation>> {makeClip("from", 0.0f, 0.0f), makeClip("to", 1.0f, transitionTime)};
+    auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
+
+    // The share left a sixth of a second in, frame by frame at kReferenceFrameRate.
+    const float transitionFrames = transitionTime * kReferenceFrameRate;
+    const int framesGone = static_cast<int>(kReferenceFrameRate / 6.0f);
+    float left = 1.0f;
+    for (int frame = 1; frame <= framesGone; ++frame) {
+        left *= 1.0f - static_cast<float>(frame) / transitionFrames;
+    }
+    // A sixth of a second is a whole number of frames at each rate.
+    for (int rate : {30, 60, 120, 144, 240}) {
+        auto node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        node->init();
+        const float frameTime = 1.0f / static_cast<float>(rate);
+        node->playAnimation("from", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
+        node->update(frameTime);
+        node->playAnimation("to", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
+        float x = node->getNodeByName("root_node")->localTransform()[3].x;
+        bool movesEveryFrame = true;
+        for (int frame = 0; frame < rate / 6; ++frame) {
+            node->update(frameTime);
+            const float next = node->getNodeByName("root_node")->localTransform()[3].x;
+            movesEveryFrame = movesEveryFrame && next > x;
+            x = next;
+        }
+        EXPECT_TRUE(movesEveryFrame) << rate << " frames a second";
+        EXPECT_NEAR(1.0f - left, x, 1e-4) << rate << " frames a second";
+    }
 }
 
 namespace {

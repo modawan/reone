@@ -39,6 +39,7 @@
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/render/pass.h"
 #include "reone/scene/types.h"
+#include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
 
 using namespace reone::audio;
@@ -753,6 +754,23 @@ void ModelSceneNode::setHiliteColor(std::optional<glm::vec3> color) {
     }
 }
 
+// The share of its remaining way to a clip's pose that a node blending in
+// covers while the clip's weight rises from weightBefore to weightAfter. At
+// kReferenceFrameRate each frame covers the weight's share, so n frames into
+// an m-frame transition a node chasing a still pose has the product of
+// (1 - j / m) for j = 1..n left, which is Gamma(m) / (Gamma(m - n) * m^n).
+// Taken between whole frames, it gives the same course at any frame rate.
+static float transitionPull(float transitionTime, float weightBefore, float weightAfter) {
+    if (weightAfter >= 1.0f) {
+        return 1.0f;
+    }
+    const double frames = static_cast<double>(transitionTime) * kReferenceFrameRate;
+    const double before = weightBefore * frames;
+    const double after = weightAfter * frames;
+    const double logLeft = std::lgamma(frames - before) - std::lgamma(frames - after) - (after - before) * std::log(frames);
+    return static_cast<float>(1.0 - std::exp(logLeft));
+}
+
 void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt) {
     // Take length from the lip animation, if any
     float length = channelLength(channel);
@@ -773,8 +791,10 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
     // A channel blending in reaches full weight over its transition time.
     if (channel.transition) {
         float transitionTime = channel.anim->transitionTime();
-        channel.weight = transitionTime > 0.0f ? glm::min(1.0f, channel.weight + dt / transitionTime) : 1.0f;
-        channel.transition = channel.weight < 1.0f;
+        const float weight = transitionTime > 0.0f ? glm::min(1.0f, channel.weight + dt / transitionTime) : 1.0f;
+        channel.pull = transitionPull(transitionTime, channel.weight, weight);
+        channel.weight = weight;
+        channel.transition = weight < 1.0f;
     }
 
     // Signal events between previous and current time, round the end of a
@@ -963,11 +983,11 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                     state2 = state2Iter->second;
                 }
                 // A channel blending in pulls each node it animates from where
-                // the node is toward its own pose by its weight, so the node
+                // the node is toward its own pose by its pull, so the node
                 // closes most of the way well before the weight is full.
                 if (state1.flags & AnimationStateFlags::transform && state2.flags & AnimationStateFlags::transform) {
                     combined.flags |= AnimationStateFlags::transform;
-                    combined.transform = blendTransforms(sceneNode->localTransform(), state1.transform, channel1.weight);
+                    combined.transform = blendTransforms(sceneNode->localTransform(), state1.transform, channel1.pull);
                 } else if (state1.flags & AnimationStateFlags::transform) {
                     combined.flags |= AnimationStateFlags::transform;
                     combined.transform = state1.transform;
