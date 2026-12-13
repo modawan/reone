@@ -153,7 +153,7 @@ static ARE_MiniGame_Enemies_Gun_Banks parseARE_MiniGame_Enemies_Gun_Banks(const 
 
 static ARE_MiniGame_Player parseARE_MiniGame_Player(const Gff &gff) {
     ARE_MiniGame_Player strct;
-    strct.Accel_Secs = gff.getFloat("Accel_Secs");
+    strct.Accel_Secs = gff.getFloat("Accel_Secs", -1.0f);
     strct.Bump_Damage = gff.getInt("Bump_Damage");
     strct.Camera = gff.getString("Camera");
     strct.CameraRotate = gff.getUint("CameraRotate");
@@ -163,8 +163,8 @@ static ARE_MiniGame_Player parseARE_MiniGame_Player(const Gff &gff) {
     strct.Hit_Points = gff.getUint("Hit_Points");
     strct.Invince_Period = gff.getFloat("Invince_Period");
     strct.Max_HPs = gff.getUint("Max_HPs");
-    strct.Maximum_Speed = gff.getFloat("Maximum_Speed");
-    strct.Minimum_Speed = gff.getFloat("Minimum_Speed");
+    strct.Maximum_Speed = gff.getFloat("Maximum_Speed", 100.0f);
+    strct.Minimum_Speed = gff.getFloat("Minimum_Speed", -1.0f);
     for (auto &item : gff.getList("Models")) {
         strct.Models.push_back(parseARE_MiniGame_Player_Models(*item));
     }
@@ -261,7 +261,7 @@ static ARE_MiniGame parseARE_MiniGame(const Gff &gff) {
         strct.Enemies.push_back(parseARE_MiniGame_Enemies(*item));
     }
     strct.Far_Clip = gff.getFloat("Far_Clip");
-    strct.LateralAccel = gff.getFloat("LateralAccel");
+    strct.LateralAccel = gff.getFloat("LateralAccel", 60.0f);
     auto Mouse = gff.findStruct("Mouse");
     if (Mouse) {
         strct.Mouse = parseARE_MiniGame_Mouse(*Mouse);

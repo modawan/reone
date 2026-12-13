@@ -245,15 +245,8 @@ TEST(TurretProjectile, a_bolt_fired_level_travels_and_points_down_model_y) {
 }
 
 TEST(TurretProjectile, the_visual_long_axis_follows_the_direction_of_travel) {
-    TurretAim aim;
-    MinigamePlayerSpec player;
-    player.tunnelInfinite = glm::vec3(1.0f, 0.0f, 1.0f);
-    aim.configure(player);
-    aim.addYaw(glm::radians(70.0f));
-    aim.addPitch(glm::radians(25.0f));
-
     TurretBullet bullet;
-    bullet.orientation = aim.orientation();
+    bullet.orientation = turretOrientation(glm::vec3(25.0f, 0.0f, 70.0f));
     bullet.direction = turretFireDirection(bullet.orientation);
 
     // The model's +Y axis, once transformed, must coincide with travel.
@@ -300,13 +293,8 @@ TEST(TurretProjectile, both_gun_banks_of_one_actor_fire_in_the_same_direction) {
 
 TEST(TurretProjectile, aiming_adds_no_rotation_beyond_the_aim_itself) {
     // A bolt fired at neutral aim must not be rotated at all.
-    MinigamePlayerSpec player;
-    player.tunnelInfinite = glm::vec3(1.0f, 0.0f, 1.0f);
-    TurretAim aim;
-    aim.configure(player);
-
     TurretBullet bullet;
-    bullet.orientation = aim.orientation();
+    bullet.orientation = turretOrientation(glm::vec3(0.0f));
 
     glm::mat4 transform = turretBulletTransform(bullet);
     glm::mat3 basis(transform);

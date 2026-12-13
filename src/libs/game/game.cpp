@@ -9677,13 +9677,13 @@ void Game::openTurret() {
           _turret.cameraHookOffset().y,
           _turret.cameraHookOffset().z,
           static_cast<int>(mg.player.cameraRotate));
-    const auto &aim = _turret.aim();
+    const auto &motion = _turret.motion();
     debug(LogChannel::Game, "turret: aim offset=[%.1f,%.1f,%.1f] origin=[%.1f,%.1f,%.1f] tunnel=[%.1f,%.1f,%.1f]..[%.1f,%.1f,%.1f] infinite=[%.0f,%.0f,%.0f]",
-          aim.offset().x, aim.offset().y, aim.offset().z,
-          aim.origin().x, aim.origin().y, aim.origin().z,
-          aim.tunnelNegative().x, aim.tunnelNegative().y, aim.tunnelNegative().z,
-          aim.tunnelPositive().x, aim.tunnelPositive().y, aim.tunnelPositive().z,
-          aim.tunnelInfinite().x, aim.tunnelInfinite().y, aim.tunnelInfinite().z);
+          motion.offset().x, motion.offset().y, motion.offset().z,
+          motion.origin().x, motion.origin().y, motion.origin().z,
+          motion.tunnelNegative().x, motion.tunnelNegative().y, motion.tunnelNegative().z,
+          motion.tunnelPositive().x, motion.tunnelPositive().y, motion.tunnelPositive().z,
+          motion.tunnelInfinite().x, motion.tunnelInfinite().y, motion.tunnelInfinite().z);
 }
 
 void Game::startScheduledTurret() {
@@ -13122,9 +13122,9 @@ void Game::consoleSwoopState(const ConsoleArgs &args) {
     const glm::vec3 &pos = player->position;
     _console.printLine(str(boost::format("swoop: elapsed=%.2f speed=%.1f max=%.1f offset=%.2f trackTime=%.2f/%.2f pos=[%.1f,%.1f,%.1f] hp=%d enemies=%d obstacles=%d scripts=%zu")
                            % session->elapsed()
-                           % session->playerSpeed()
-                           % session->maxSpeed()
-                           % session->offset().x
+                           % session->motion().speed()
+                           % session->motion().maxSpeed()
+                           % session->motion().offset().x
                            % player->trackTime
                            % player->track.length()
                            % pos.x % pos.y % pos.z
@@ -13201,9 +13201,9 @@ void Game::consoleTurretAim(const ConsoleArgs &args) {
         _console.printLine("turret: not active");
         return;
     }
-    auto &aim = _turret.aim();
-    aim.setOffset(glm::vec3(args.get<float>(1).value(), aim.offset().y, args.get<float>(2).value()));
-    _console.printLine(str(boost::format("turret: aim pitch=%.1f yaw=%.1f") % aim.offset().x % aim.offset().z));
+    auto &motion = _turret.motion();
+    motion.setOffset(glm::vec3(args.get<float>(1).value(), motion.offset().y, args.get<float>(2).value()));
+    _console.printLine(str(boost::format("turret: aim pitch=%.1f yaw=%.1f") % motion.offset().x % motion.offset().z));
 }
 
 void Game::consoleTurretFire(const ConsoleArgs &args) {
@@ -13229,9 +13229,9 @@ void Game::consoleTurretState(const ConsoleArgs &args) {
     glm::vec3 pos = _turret.position();
     auto player = _turret.player();
     _console.printLine(str(boost::format("turret: offset=[%.1f,%.1f,%.1f] hp=%d/%d enemies=%zu obstacles=%zu bullets=%zu elapsed=%.1f pos=[%.1f,%.1f,%.1f] speed=%.0f track=%s")
-                           % _turret.aim().offset().x
-                           % _turret.aim().offset().y
-                           % _turret.aim().offset().z
+                           % _turret.motion().offset().x
+                           % _turret.motion().offset().y
+                           % _turret.motion().offset().z
                            % (player ? player->hitPoints : 0)
                            % (player ? player->maxHitPoints : 0)
                            % _turret.listedEnemies().size()
@@ -13239,8 +13239,8 @@ void Game::consoleTurretState(const ConsoleArgs &args) {
                            % _turret.bulletCount()
                            % _turret.elapsed()
                            % pos.x % pos.y % pos.z
-                           % _turret.speed()
-                           % (_turret.trackPlaying() ? "playing" : "stopped")));
+                           % _turret.motion().speed()
+                           % (_turret.motion().isTrackPlaying() ? "playing" : "stopped")));
 }
 
 void Game::consoleShowImGui(const ConsoleArgs &args) {

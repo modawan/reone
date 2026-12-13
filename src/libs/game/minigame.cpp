@@ -149,7 +149,7 @@ float minigameAccelerationPerSecond(float minimumSpeed, float maximumSpeed, floa
         return maximumSpeed - minimumSpeed;
     }
     if (accelSecs < 0.0f) {
-        return 1.0f;
+        return -1.0f;
     }
     return (maximumSpeed - minimumSpeed) / accelSecs;
 }
@@ -324,7 +324,11 @@ std::optional<MinigameTrack> buildMinigameTrack(const graphics::Model &model, co
 
 namespace {
 
+// The top lateral speed where the area gives none: a swoop bike's in units per
+// second, a turret's in degrees per second.
 constexpr float kDefaultSwoopMovementPerSec = 6.0f;
+constexpr float kDefaultTurretMovementPerSec = 90.0f;
+
 constexpr float kTunnelWallTolerance = 0.01f;
 constexpr float kBumpClearance = 0.1f;
 
@@ -420,6 +424,79 @@ void setMinigameShiftKey(MinigameInput &input, bool held, bool tsl) {
     input.accelerate = held && tsl;
 }
 
+// Player motion
+
+MinigamePlayerMotion::MinigamePlayerMotion(const MinigameSpec &spec, bool tsl) :
+    _type(spec.type),
+    _tsl(tsl),
+    _lateralTopSpeed(spec.movementPerSec) {
+    setLateralAcceleration(spec.lateralAccel);
+    if (_lateralTopSpeed <= 0.0f) {
+        _lateralTopSpeed = _type == MinigameType::Turret ? kDefaultTurretMovementPerSec : kDefaultSwoopMovementPerSec;
+    }
+}
+
+void MinigamePlayerMotion::loadPlayer(const MinigamePlayerSpec &player) {
+    setMinSpeed(player.minimumSpeed);
+    setMaxSpeed(player.maximumSpeed);
+    setAcceleration(player.accelPerSecond);
+    _tunnelPositive = glm::vec3(player.tunnelXPos, player.tunnelYPos, player.tunnelZPos);
+    _tunnelNegative = glm::vec3(player.tunnelXNeg, player.tunnelYNeg, player.tunnelZNeg);
+    _tunnelInfinite = player.tunnelInfinite;
+    setOrigin(player.startOffset);
+}
+
+void MinigamePlayerMotion::setMinSpeed(float speed) {
+    if (_tsl || speed >= 0.0f) {
+        _minSpeed = speed;
+    }
+}
+
+void MinigamePlayerMotion::setMaxSpeed(float speed) {
+    if (speed >= 0.0f) {
+        _maxSpeed = speed;
+    }
+}
+
+void MinigamePlayerMotion::setAcceleration(float acceleration) {
+    if (acceleration >= 0.0f) {
+        _acceleration = acceleration;
+    }
+}
+
+void MinigamePlayerMotion::accelerate(float dt) {
+    if (!_speedHeld && _speed != _maxSpeed) {
+        const float step = _acceleration * dt;
+        _speed = _speed < _maxSpeed ? glm::min(_speed + step, _maxSpeed) : glm::max(_speed - step, _maxSpeed);
+    }
+    _speedHeld = false;
+}
+
+void MinigamePlayerMotion::setOrigin(const glm::vec3 &origin) {
+    _origin = origin;
+    if (!_trackPlaying) {
+        _offset = origin;
+    }
+}
+
+glm::vec3 MinigamePlayerMotion::keepInTunnel(glm::vec3 offset) const {
+    for (int axis = 0; axis < 3; ++axis) {
+        if (_tunnelInfinite[axis] == 0.0f) {
+            const float high = _origin[axis] + _tunnelPositive[axis];
+            const float low = _origin[axis] + _tunnelNegative[axis];
+            if (offset[axis] > high) {
+                offset[axis] = high;
+            } else if (offset[axis] < low) {
+                offset[axis] = low;
+            }
+        } else if (_type == MinigameType::Turret) {
+            const float wrapped = std::fmod(offset[axis], 360.0f);
+            offset[axis] = wrapped < 0.0f ? wrapped + 360.0f : wrapped;
+        }
+    }
+    return offset;
+}
+
 // Session
 
 void MinigameSession::load(const MinigameSpec &spec,
@@ -433,21 +510,15 @@ void MinigameSession::load(const MinigameSpec &spec,
     _elapsed = 0.0f;
     _scriptsRun = 0;
     _started = false;
-    _speedHeld = false;
     _fireHeld = false;
     _accelerateHeld = false;
     _brakeHeld = false;
-    _lateralVelocity = glm::vec3(0.0f);
     _previousInput = glm::vec3(0.0f);
     _lean = 0.0f;
-    _jumpSpeed = 0.0f;
 
-    _type = spec.type;
-    _lateralAccel = spec.lateralAccel;
-    _movementPerSec = spec.movementPerSec;
-    if (_movementPerSec <= 0.0f && _type == MinigameType::SwoopRace) {
-        _movementPerSec = kDefaultSwoopMovementPerSec;
-    }
+    _motion = MinigamePlayerMotion(spec, isTSL());
+    _motion.setOrigin(spec.player.startOffset);
+    _playerSpec = spec.player;
     _useInertia = spec.useInertia;
     _doBumping = spec.doBumping;
     _nearClip = spec.nearClip;
@@ -494,17 +565,6 @@ void MinigameSession::load(const MinigameSpec &spec,
     player.track = std::move(playerTrack);
     _actors.push_back(std::move(player));
 
-    _minSpeed = spec.player.minimumSpeed;
-    _maxSpeed = 0.0f;
-    if (spec.player.maximumSpeed >= 0.0f) {
-        _maxSpeed = spec.player.maximumSpeed;
-    }
-    _accelPerSecond = spec.player.accelPerSecond;
-    _tunnelPos = glm::vec3(spec.player.tunnelXPos, spec.player.tunnelYPos, spec.player.tunnelZPos);
-    _tunnelNeg = glm::vec3(spec.player.tunnelXNeg, spec.player.tunnelYNeg, spec.player.tunnelZNeg);
-    _tunnelInfinite = spec.player.tunnelInfinite;
-    _startOffset = spec.player.startOffset;
-    _offset = _startOffset;
     _targetOffset = spec.player.targetOffset;
 
     // Enemies
@@ -567,7 +627,13 @@ void MinigameSession::start() {
     order.insert(order.end(), _obstacleList.begin(), _obstacleList.end());
     for (size_t index : order) {
         runScriptSlot(_actors[index], MinigameSlot::OnCreate);
+        if (index == 0) {
+            // The area's speeds, origin and tunnel come after the player's
+            // creation script, and replace what it set of them.
+            _motion.loadPlayer(_playerSpec);
+        }
     }
+    _motion.setTrackPlaying(true);
 }
 
 bool MinigameSession::runScriptSlot(MinigameActor &actor, MinigameSlot slot) {
@@ -608,10 +674,10 @@ void MinigameSession::update(float dt, const MinigameInput &input) {
     if (!playerActor.dead) {
         updatePlayerMotion(dt, input);
     }
-    if (_type == MinigameType::SwoopRace) {
+    if (type() == MinigameType::SwoopRace) {
         // A wrecked bike lets go of the steering, and a TSL race without
         // lateral acceleration has no lean to follow it.
-        bool leans = !playerActor.dead && !(_tsl && _lateralAccel == 0.0f);
+        bool leans = !playerActor.dead && !(isTSL() && _motion.lateralAcceleration() == 0.0f);
         updateLean(dt, leans ? input.steer : 0.0f);
     }
 
@@ -624,7 +690,12 @@ void MinigameSession::update(float dt, const MinigameInput &input) {
     order.insert(order.end(), _enemyList.begin(), _enemyList.end());
     for (size_t index : order) {
         auto &actor = _actors[index];
+        // A script may have taken it out of play since the update began.
+        if (!actor.listed) {
+            continue;
+        }
         if (index != 0) {
+            // An enemy's track plays as authored.
             actor.previousPosition = actor.position;
             advanceTrack(actor, dt);
             placeActor(actor);
@@ -633,7 +704,9 @@ void MinigameSession::update(float dt, const MinigameInput &input) {
     }
     std::vector<size_t> obstacles(_obstacleList);
     for (size_t index : obstacles) {
-        runScriptSlot(_actors[index], MinigameSlot::OnHeartbeat);
+        if (_actors[index].listed) {
+            runScriptSlot(_actors[index], MinigameSlot::OnHeartbeat);
+        }
     }
 
     // The shoot key is not repeatable: a press fires once, and holding the
@@ -669,25 +742,20 @@ void MinigameSession::updateFollower(MinigameActor &actor, float dt) {
 
 void MinigameSession::updatePlayerMotion(float dt, const MinigameInput &input) {
     auto &p = _actors.front();
+    // A script may have moved the bike since the last update. It did not ride
+    // there, and hits nothing in between.
+    placeActor(p);
     p.previousPosition = p.position;
 
     // Speed moves toward the maximum at the acceleration per second, unless a
-    // bump already set it this update.
-    if (!_speedHeld && p.speed != _maxSpeed) {
-        float step = _accelPerSecond * dt;
-        if (_maxSpeed <= p.speed) {
-            p.speed = (p.speed - step <= _maxSpeed) ? _maxSpeed : p.speed - step;
-        } else {
-            p.speed = (_maxSpeed <= p.speed + step) ? _maxSpeed : p.speed + step;
-        }
-    }
-    _speedHeld = false;
+    // bump in the last update holds it.
+    _motion.accelerate(dt);
 
     // The track moves first: the steering reads how it turned this update.
     glm::mat4 previousHook = p.hook;
     float previousTrackTime = p.trackTime;
-    advanceTrack(p, dt);
-    if (_type == MinigameType::SwoopRace) {
+    advanceTrack(p, dt * _motion.trackRate());
+    if (type() == MinigameType::SwoopRace) {
         float drift = 0.0f;
         // A track that looped this update jumped back to its start: no curve.
         if (_useInertia && p.trackTime >= previousTrackTime) {
@@ -709,93 +777,72 @@ void MinigameSession::steerPlayer(float dt, const MinigameInput &input, float dr
     // that is not steered damps its lateral speed at a fixed rate instead and
     // stays where it is, and steering against a fast slide brakes it. 4th-order Runge-Kutta.
     glm::vec3 in(glm::clamp(input.steer, -1.0f, 1.0f), 0.0f, 0.0f);
-    float top = _movementPerSec;
-    glm::vec3 delta(0.0f);
-    if (top > 0.0f) {
-        float L = _lateralAccel;
-        bool idle = _tsl && in.x == 0.0f;
-        float damping = idle ? kMinigameIdleDamping : L / top;
-        glm::vec3 u0 = _previousInput;
-        glm::vec3 um = (_previousInput + in) * 0.5f;
-        glm::vec3 u1 = in;
-        glm::vec3 v = _lateralVelocity;
-        if (_tsl && in.x * v.x < 0.0f && glm::abs(v.x) > kMinigameSlideBrakeShare * top) {
-            v.x *= glm::exp(-kMinigameSlideBrakeRate * dt);
-        }
-        auto accel = [&](const glm::vec3 &vel, const glm::vec3 &u) {
-            glm::vec3 a = L * u - damping * vel;
-            a.x += drift;
-            return a;
-        };
-        glm::vec3 k1v = accel(v, u0);
-        glm::vec3 k1x = v;
-        glm::vec3 k2v = accel(v + 0.5f * dt * k1v, um);
-        glm::vec3 k2x = v + 0.5f * dt * k1v;
-        glm::vec3 k3v = accel(v + 0.5f * dt * k2v, um);
-        glm::vec3 k3x = v + 0.5f * dt * k2v;
-        glm::vec3 k4v = accel(v + dt * k3v, u1);
-        glm::vec3 k4x = v + dt * k3v;
-        _lateralVelocity = v + (dt / 6.0f) * (k1v + 2.0f * k2v + 2.0f * k3v + k4v);
-        delta = (dt / 6.0f) * (k1x + 2.0f * k2x + 2.0f * k3x + k4x);
-    } else {
-        _lateralVelocity = glm::vec3(0.0f);
+    float top = _motion.lateralTopSpeed();
+    float L = _motion.lateralAcceleration();
+    bool idle = isTSL() && in.x == 0.0f;
+    float damping = idle ? kMinigameIdleDamping : L / top;
+    glm::vec3 u0 = _previousInput;
+    glm::vec3 um = (_previousInput + in) * 0.5f;
+    glm::vec3 u1 = in;
+    glm::vec3 v = _motion.lateralVelocity();
+    if (isTSL() && in.x * v.x < 0.0f && glm::abs(v.x) > kMinigameSlideBrakeShare * top) {
+        v.x *= glm::exp(-kMinigameSlideBrakeRate * dt);
     }
+    auto accel = [&](const glm::vec3 &vel, const glm::vec3 &u) {
+        glm::vec3 a = L * u - damping * vel;
+        a.x += drift;
+        return a;
+    };
+    glm::vec3 k1v = accel(v, u0);
+    glm::vec3 k1x = v;
+    glm::vec3 k2v = accel(v + 0.5f * dt * k1v, um);
+    glm::vec3 k2x = v + 0.5f * dt * k1v;
+    glm::vec3 k3v = accel(v + 0.5f * dt * k2v, um);
+    glm::vec3 k3x = v + 0.5f * dt * k2v;
+    glm::vec3 k4v = accel(v + dt * k3v, u1);
+    glm::vec3 k4x = v + dt * k3v;
+    glm::vec3 velocity = v + (dt / 6.0f) * (k1v + 2.0f * k2v + 2.0f * k3v + k4v);
+    glm::vec3 delta = (dt / 6.0f) * (k1x + 2.0f * k2x + 2.0f * k3x + k4x);
     _previousInput = in;
 
-    glm::vec3 unclamped = _offset + delta;
-    glm::vec3 clamped = unclamped;
-    clampOffset(clamped);
-    if (glm::abs(unclamped.x - clamped.x) > kTunnelWallTolerance) {
-        _lateralVelocity = glm::vec3(0.0f);
+    glm::vec3 unclamped = _motion.offset() + delta;
+    _motion.setOffset(unclamped);
+    if (glm::abs(unclamped.x - _motion.offset().x) > kTunnelWallTolerance) {
+        velocity = glm::vec3(0.0f);
     }
-    _offset = clamped;
+    _motion.setLateralVelocity(velocity);
 }
 
 void MinigameSession::updateJump(float dt) {
     // A jump (TSL): the vertical speed lifts the bike off the track and
     // gravity brings it back. The tunnel's Z limit is the ceiling: the bike
     // stops rising there. It lands at its starting height.
-    if (_jumpSpeed == 0.0f && _offset.z <= _startOffset.z) {
+    const float ground = _motion.origin().z;
+    float speed = _motion.jumpSpeed();
+    glm::vec3 lifted = _motion.offset();
+    if (speed == 0.0f && lifted.z <= ground) {
         return;
     }
-    glm::vec3 lifted = _offset;
-    lifted.z += _jumpSpeed * dt;
-    _jumpSpeed -= kMinigameGravity * dt;
-    glm::vec3 held = lifted;
-    clampOffset(held);
+    lifted.z += speed * dt;
+    speed -= kMinigameGravity * dt;
+    glm::vec3 held = _motion.keepInTunnel(lifted);
     if (held.z < lifted.z - kTunnelWallTolerance) {
-        _jumpSpeed = glm::min(_jumpSpeed, 0.0f);
+        speed = glm::min(speed, 0.0f);
     }
-    if (held.z <= _startOffset.z) {
-        held.z = _startOffset.z;
-        _jumpSpeed = 0.0f;
+    if (held.z <= ground) {
+        held.z = ground;
+        speed = 0.0f;
     }
-    _offset.z = held.z;
+    _motion.setOffset(held);
+    _motion.setJumpSpeed(speed);
 }
 
-void MinigameSession::clampOffset(glm::vec3 &offset) const {
-    for (int axis = 0; axis < 3; ++axis) {
-        if (_tunnelInfinite[axis] == 0.0f) {
-            float hi = _startOffset[axis] + _tunnelPos[axis];
-            float lo = _startOffset[axis] + _tunnelNeg[axis];
-            if (offset[axis] > hi) {
-                offset[axis] = hi;
-            } else if (offset[axis] < lo) {
-                offset[axis] = lo;
-            }
-        }
-    }
-}
-
-void MinigameSession::advanceTrack(MinigameActor &actor, float dt) {
-    if (!actor.trackRunning) {
-        return;
-    }
+void MinigameSession::advanceTrack(MinigameActor &actor, float time) {
     float length = actor.track.length();
     if (length <= 0.0f) {
         return;
     }
-    actor.trackTime += dt * actor.speed / kMinigameTrackRateDivisor;
+    actor.trackTime += time;
     while (actor.trackTime >= length) {
         if (actor.numLoops < 0) {
             actor.trackTime -= length;
@@ -815,8 +862,8 @@ void MinigameSession::advanceTrack(MinigameActor &actor, float dt) {
 
 void MinigameSession::placeActor(MinigameActor &actor) {
     actor.hook = actor.track.hookAt(actor.trackTime);
-    if (actor.kind == MinigameActorKind::Player && _type == MinigameType::SwoopRace) {
-        actor.position = glm::vec3(actor.hook * glm::vec4(_offset, 1.0f));
+    if (actor.kind == MinigameActorKind::Player && type() == MinigameType::SwoopRace) {
+        actor.position = glm::vec3(actor.hook * glm::vec4(_motion.offset(), 1.0f));
     } else {
         actor.position = glm::vec3(actor.hook[3]);
     }
@@ -852,13 +899,14 @@ void MinigameSession::collideObstacles() {
     std::vector<size_t> obstacles(_obstacleList);
     for (size_t index : obstacles) {
         auto &o = _actors[index];
-        if (!o.hasHitbump) {
+        // The script of one hit before it may have taken it out of play.
+        if (!o.listed || !o.hasHitbump) {
             continue;
         }
         // A hitbump that starts above the bike is a roof or an arch over the
         // track (the TSL courses have them): the bike passes under it. A bike
         // in the air above a hitbump passes over it.
-        bool airborne = _offset.z > _startOffset.z;
+        bool airborne = _motion.offset().z > _motion.origin().z;
         if (o.hitbumpMin.z > p.position.z || (airborne && o.hitbumpMax.z < p.position.z)) {
             continue;
         }
@@ -870,7 +918,7 @@ void MinigameSession::collideObstacles() {
         }
         p.lastObstacleHit = o.objectId;
         o.lastFollowerHit = p.objectId;
-        if (_tsl) {
+        if (isTSL()) {
             // TSL: the obstacle's OnHitFollower, else the bike's OnHitObstacle.
             if (!runScriptSlot(o, MinigameSlot::OnHitFollower) && !runScriptSlot(p, MinigameSlot::OnHitObstacle)) {
                 defaultObstacleHit(p);
@@ -937,17 +985,16 @@ void MinigameSession::collideFollowers() {
     if (contacts == 0) {
         return;
     }
-    if (_type == MinigameType::SwoopRace) {
-        glm::vec3 local = glm::vec3(glm::inverse(p.hook) * glm::vec4(p.position + push / static_cast<float>(contacts), 1.0f));
-        glm::vec3 moved = local;
-        clampOffset(moved);
-        _offset = moved;
+    if (type() == MinigameType::SwoopRace) {
+        // From the offset as it is now: a script that ran may have moved the bike.
+        glm::vec3 local(glm::inverse(p.hook) * glm::vec4(push / static_cast<float>(contacts), 0.0f));
+        _motion.setOffset(_motion.offset() + local);
         placeActor(p);
     }
     if (!p.invulnerable()) {
         p.invulnerableTime = p.invincePeriod + p.invincePeriod;
         changeHitPoints(p, -bump);
-        _speedHeld = true;
+        _motion.holdSpeed();
     }
 }
 
@@ -990,7 +1037,6 @@ void MinigameSession::kill(MinigameActor &actor) {
 
 void MinigameSession::defaultDeath(MinigameActor &actor) {
     actor.dead = true;
-    actor.trackRunning = false;
     if (!actor.sounds.death.empty()) {
         _host.playMinigameSound(actor.sounds.death, actor.position);
     }
@@ -1001,7 +1047,6 @@ void MinigameSession::defaultDeath(MinigameActor &actor) {
 
 void MinigameSession::destroy(MinigameActor &actor) {
     actor.dead = true;
-    actor.trackRunning = false;
     unlist(actor);
 }
 
@@ -1013,6 +1058,9 @@ void MinigameSession::unlist(MinigameActor &actor) {
     drop(_enemyList);
     drop(_obstacleList);
     actor.listed = false;
+    if (actor.kind == MinigameActorKind::Player) {
+        _motion.setTrackPlaying(false);
+    }
 }
 
 void MinigameSession::bulletHit(MinigameActor &target, int damage, int targetType, uint32_t shooter, const std::string &part) {
@@ -1037,37 +1085,6 @@ void MinigameSession::playAnimation(MinigameActor &actor, const std::string &nam
 
 void MinigameSession::removeAnimation(MinigameActor &actor, const std::string &name) {
     _host.removeMinigameAnimation(actor, name);
-}
-
-void MinigameSession::setPlayerSpeed(float speed) {
-    if (!_actors.empty()) {
-        _actors.front().speed = speed;
-    }
-}
-
-void MinigameSession::setPlayerMaxSpeed(float speed) {
-    if (speed >= 0.0f) {
-        _maxSpeed = speed;
-    }
-}
-
-void MinigameSession::setPlayerOffset(const glm::vec3 &offset) {
-    _offset = offset;
-    clampOffset(_offset);
-    if (!_actors.empty()) {
-        placeActor(_actors.front());
-    }
-}
-
-void MinigameSession::setPlayerOrigin(const glm::vec3 &origin) {
-    _startOffset = origin;
-    if (!_started) {
-        _offset = origin;
-    }
-}
-
-float MinigameSession::playerSpeed() const {
-    return _actors.empty() ? 0.0f : _actors.front().speed;
 }
 
 MinigameActor *MinigameSession::actorByObjectId(uint32_t id) {

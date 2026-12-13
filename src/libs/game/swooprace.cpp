@@ -195,7 +195,7 @@ void SwoopRace::placeActors() {
         }
         glm::mat4 transform = actor.hook;
         if (actor.kind == MinigameActorKind::Player) {
-            transform *= glm::translate(_session->offset());
+            transform *= glm::translate(_session->motion().offset());
         }
         slot.nodes.front()->setLocalTransform(transform);
     }
@@ -223,9 +223,10 @@ void SwoopRace::update(float dt) {
         // Idle to full throttle: a low hum rising with the bike's speed, at the volume the
         // scripts set for the engine (SWMG_SetSoundVolume, sound 1).
         const auto *player = _session->player();
-        // Before the scripts set a top speed, the K1 top gear's 420.
-        float top = _session->maxSpeed() > 0.0f ? _session->maxSpeed() : 420.0f;
-        float ratio = glm::clamp(_session->playerSpeed() / top, 0.0f, 1.0f);
+        const auto &motion = _session->motion();
+        // While the top speed is 0, the K1 top gear's 420.
+        float top = motion.maxSpeed() > 0.0f ? motion.maxSpeed() : 420.0f;
+        float ratio = glm::clamp(motion.speed() / top, 0.0f, 1.0f);
         _engineSound->setPitch(0.7f + 0.8f * ratio);
         _engineSound->setGain(player ? glm::clamp(player->soundVolume[1] / 127.0f, 0.0f, 1.0f) : 1.0f);
     }

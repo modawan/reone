@@ -531,10 +531,10 @@ TEST(MinigameSpec, gff_missing_fields_take_defaults) {
     EXPECT_TRUE(player.models.empty());
     EXPECT_TRUE(player.gunBanks.empty());
     EXPECT_TRUE(player.sounds.engine.empty());
-    EXPECT_FLOAT_EQ(player.minimumSpeed, 0.0f);
-    EXPECT_FLOAT_EQ(player.maximumSpeed, 0.0f);
-    EXPECT_FLOAT_EQ(player.accelSecs, 0.0f);
-    EXPECT_FLOAT_EQ(player.accelPerSecond, 0.0f);
+    EXPECT_FLOAT_EQ(player.minimumSpeed, -1.0f);
+    EXPECT_FLOAT_EQ(player.maximumSpeed, 100.0f);
+    EXPECT_FLOAT_EQ(player.accelSecs, -1.0f);
+    EXPECT_FLOAT_EQ(player.accelPerSecond, -1.0f);
     EXPECT_EQ(player.hitPoints, 0u);
     EXPECT_EQ(player.numLoops, 0);
     EXPECT_EQ(player.startOffset, glm::vec3(0.0f));
@@ -568,5 +568,5 @@ TEST(MinigameSpec, gff_accel_secs_sets_the_acceleration_per_second) {
     EXPECT_FLOAT_EQ(parseWithAccelSecs(4.0f), 25.0f); // the range over the seconds
     EXPECT_FLOAT_EQ(parseWithAccelSecs(0.5f), 200.0f);
     EXPECT_FLOAT_EQ(parseWithAccelSecs(0.0f), 100.0f); // the whole range in one second
-    EXPECT_FLOAT_EQ(parseWithAccelSecs(-2.0f), 1.0f); // negative leaves it at 1
+    EXPECT_FLOAT_EQ(parseWithAccelSecs(-2.0f), -1.0f); // negative gives -1
 }
