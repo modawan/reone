@@ -49,10 +49,9 @@ TEST(Mp3Decoder, should_decode_one_run_per_mp3_frame) {
     // when
     auto clip = AudioClip::decodeWhole(decoder);
 
-    // then the last frame, without the guard bytes libmad wants after it, is
-    // not decoded
-    ASSERT_EQ(2, clip->getFrameCount());
-    for (int i = 0; i < 2; ++i) {
+    // then every frame is decoded, the last one too
+    ASSERT_EQ(3, clip->getFrameCount());
+    for (int i = 0; i < 3; ++i) {
         auto &run = clip->getFrame(i);
         EXPECT_EQ(1, run.format.channels);
         EXPECT_EQ(44100, run.format.sampleRate);

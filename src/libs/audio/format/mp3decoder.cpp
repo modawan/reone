@@ -38,6 +38,9 @@ static inline int scale(mad_fixed_t sample) {
 
 Mp3Decoder::Mp3Decoder(ByteBuffer data) :
     _data(std::move(data)) {
+    // libmad decodes a frame only when this many bytes follow it, so without
+    // them the last frame of the data is lost.
+    _data.insert(_data.end(), MAD_BUFFER_GUARD, '\0');
     mad_stream_init(&_stream);
     mad_frame_init(&_frame);
     mad_synth_init(&_synth);
@@ -51,8 +54,7 @@ Mp3Decoder::~Mp3Decoder() {
 }
 
 // The steps and error handling of libmad's own synchronous decoder, a frame
-// per call. The data ends without the guard bytes libmad wants after the last
-// frame, so the last frame is not decoded.
+// per call.
 std::optional<AudioClip::Frame> Mp3Decoder::decode() {
     while (true) {
         if (mad_header_decode(&_frame.header, &_stream) == -1) {
