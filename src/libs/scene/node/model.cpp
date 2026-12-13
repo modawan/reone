@@ -469,7 +469,7 @@ void ModelSceneNode::playBase(Animation &anim, std::shared_ptr<LipAnimation> lip
 
     case AnimationBlendMode::Blend: {
         // The new animation plays from its start time and blends in over its
-        // transition time from the last pose of the one it replaces.
+        // transition time from the pose the model shows.
         bool transition = false;
         if (!_animChannels.empty()) {
             _animChannels[0].freeze = true;
@@ -1003,12 +1003,9 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                 // A channel blending in pulls each node it animates from where
                 // the node is toward its own pose by its pull, so the node
                 // closes most of the way well before the weight is full.
-                if (state1.flags & AnimationStateFlags::transform && state2.flags & AnimationStateFlags::transform) {
+                if (state1.flags & AnimationStateFlags::transform) {
                     combined.flags |= AnimationStateFlags::transform;
                     combined.transform = blendTransforms(sceneNode->localTransform(), state1.transform, channel1.pull);
-                } else if (state1.flags & AnimationStateFlags::transform) {
-                    combined.flags |= AnimationStateFlags::transform;
-                    combined.transform = state1.transform;
                 } else if (state2.flags & AnimationStateFlags::transform) {
                     combined.flags |= AnimationStateFlags::transform;
                     combined.transform = state2.transform;
