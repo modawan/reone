@@ -26,6 +26,7 @@
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
 #include "reone/scene/node/camera.h"
+#include "reone/system/framerate.h"
 
 using namespace reone::graphics;
 using namespace reone::scene;
@@ -371,9 +372,9 @@ void ThirdPersonCamera::resetTilt() {
 // the left button up and either moves vertically at a speed strength above
 // kTiltLimitsMouseStrength or the tilt-up limit is above zero. Otherwise the
 // limits come down at kTiltLimitsRate degrees a second. These are TSL's
-// figures at 60 frames a second: a frame's travel and three degrees a frame.
+// figures at kReferenceFrameRate: a frame's travel and three degrees a frame.
 static constexpr float kTiltLimitsMouseStrength = 0.05f;
-static constexpr float kTiltLimitsRate = 180.0f;
+static constexpr float kTiltLimitsRate = 3.0f * kReferenceFrameRate;
 
 void ThirdPersonCamera::updateTiltLimits(bool leftButtonHeld, bool steersBack, float dt) {
     const bool mouseLook = isMouseLookMode();

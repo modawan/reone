@@ -26,6 +26,7 @@
 #include "reone/graphics/window.h"
 #include "reone/resource/exception/notfound.h"
 #include "reone/resource/gameprobe.h"
+#include "reone/system/framerate.h"
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stringutil.h"
 #include "reone/system/unicodeutil.h"
@@ -326,7 +327,7 @@ int Engine::run() {
         auto frameTime = (ticks - _ticks) / 10e5f;
         _ticks = ticks;
         if (_options.graphics.headless) {
-            frameTime = 1.0f / 60.0f;
+            frameTime = kReferenceFrameTime;
         }
         processScriptedCommands(quit);
         if (quit) {

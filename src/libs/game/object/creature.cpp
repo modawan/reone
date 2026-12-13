@@ -139,6 +139,7 @@
 #include "reone/system/clock.h"
 #include "reone/system/di/services.h"
 #include "reone/system/exception/validation.h"
+#include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
 #include "reone/system/timer.h"
@@ -503,8 +504,8 @@ static constexpr float kNoMoveRange = 0.001f;
 // rate played and stay short enough for a blocked creature to react quickly.
 static constexpr float kProgressCheckInterval = 0.1f;
 // A path walk slower than this, in metres a second, is getting nowhere. One
-// centimetre per frame at 60 frames a second.
-static constexpr float kMinimumProgressSpeed = 0.6f;
+// centimetre per frame at kReferenceFrameRate.
+static constexpr float kMinimumProgressSpeed = kReferenceFrameRate / 100.0f;
 // A walk that sets out within a tenth of a metre of its point steps onto it at
 // once, whatever its range.
 static constexpr float kArrivalSnapDistance2 = 0.01f;
