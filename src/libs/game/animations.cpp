@@ -170,7 +170,7 @@ void Animations::parseCombatAnim(TwoDA &combatAnimDa) {
                 continue;
             }
             if (animId >= _anims.size()) {
-                warn("combatanimations.2da: unknown anim " + std::to_string(animId));
+                warn("combatanimations.2da: unknown anim " + std::to_string(animId), LogChannel::Resources);
                 continue;
             }
             AttackResult &result = _attackResults[{attackAnim.name, column.wield}];
