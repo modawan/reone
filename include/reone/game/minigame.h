@@ -694,15 +694,12 @@ struct MinigameGunBank {
     explicit MinigameGunBank(MinigameGunBankSpec authored);
 };
 
-/**
- * Scripts number a follower's gun banks by bank id. The bank with the id, the
- * last one if several share it, or none.
- */
+/** Scripts number a follower's gun banks by bank id. The bank with the id, or none. */
 template <class Bank>
 Bank *findMinigameGunBank(std::vector<Bank> &banks, int bankId) {
-    for (auto it = banks.rbegin(); it != banks.rend(); ++it) {
-        if (static_cast<int>(it->spec.bankId) == bankId) {
-            return &*it;
+    for (auto &bank : banks) {
+        if (static_cast<int>(bank.spec.bankId) == bankId) {
+            return &bank;
         }
     }
     return nullptr;
@@ -869,7 +866,7 @@ public:
     void setTSL(bool tsl) { _motion.setTSL(tsl); }
     bool isTSL() const { return _motion.isTSL(); }
 
-    /** Run the followers' OnCreate: the player first, then the enemies. */
+    /** Run the followers' OnCreate: the player first, then the enemies, each in play from its own on. */
     void start();
 
     /**

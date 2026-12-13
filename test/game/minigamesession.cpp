@@ -598,7 +598,16 @@ TEST(MinigameSession, creation_scripts_run_player_first_then_enemies) {
     for (size_t i = 0; i < session.actors().size(); ++i) {
         session.setObjectId(i, static_cast<uint32_t>(10 + i));
     }
+    // Each finds only the enemies made so far, and a pad is no trigger yet.
+    std::vector<int> counts;
+    host.scripts["oncreate"] = [&](uint32_t) { counts.push_back(session.enemyCount()); };
+    host.scripts["padcreate"] = [&](uint32_t caller) {
+        counts.push_back(session.enemyCount());
+        EXPECT_FALSE(session.actorByObjectId(caller)->trigger);
+    };
     session.start();
+    EXPECT_EQ(counts, std::vector<int>({0, 1, 2}));
+    EXPECT_TRUE(session.enemy(0)->trigger);
     ASSERT_EQ(host.runs.size(), 3u);
     EXPECT_EQ(host.runs[0], std::make_pair(std::string("oncreate"), 10u));
     EXPECT_EQ(host.runs[1], std::make_pair(std::string("padcreate"), 11u));
