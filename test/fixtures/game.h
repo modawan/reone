@@ -470,6 +470,8 @@ public:
         Creature &creature, int slot, std::shared_ptr<Item> item);
     /** Record the hit die each of the creature's levels granted. */
     static void setLevelHitDice(Creature &creature, const std::vector<int> &hitDice);
+    /** Give the creature the size its appearance would name. */
+    static void setSizeCategory(Creature &creature, CreatureSize size);
     // Stand in for a save record that reports the creature as already spawned.
     static void markSpawnScriptFired(Creature &creature);
     /** Stand in for the portrait row the creature's appearance load picks. */

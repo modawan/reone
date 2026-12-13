@@ -161,6 +161,11 @@ void reone::game::TestGameModule::setLevelHitDice(
     }
 }
 
+void reone::game::TestGameModule::setSizeCategory(Creature &creature, CreatureSize size) {
+    creature._size = size;
+    creature._hasSizeCategory = true;
+}
+
 void reone::game::TestGameModule::deserializeSnapshotRuntimeState(
     Object &object, const Gff &gff,
     const SerializedIdentityContext &identityContext) {
@@ -2765,6 +2770,32 @@ TEST_F(SnapshotFixture, creature_records_name_the_area_the_creature_stands_in) {
     EXPECT_EQ(kSavedRuntimeInvalidObjectId,
               saved.snapshot->ifo->getList("Creature List").front()->getUint("AreaId"));
     EXPECT_EQ(areaId, detached->getUint("AreaId", kSavedRuntimeInvalidObjectId));
+}
+
+TEST_F(SnapshotFixture, creature_record_names_its_size_unless_the_kept_one_does) {
+    auto made = game.newCreature();
+    made->setPC(false);
+    TestGameModule::addSnapshotObject(*area, made);
+    TestGameModule::setSizeCategory(*made, CreatureSize::Large);
+    auto kept = game.newCreature();
+    kept->setPC(false);
+    TestGameModule::addSnapshotObject(*area, kept);
+    TestGameModule::setSizeCategory(*kept, CreatureSize::Large);
+    auto earlier = Gff::Builder().type(0xbead).field(Gff::Field::newInt("CreatureSize", 5)).build();
+    kept->captureSaveRecord(
+        *earlier,
+        SerializedIdentityContext::moduleGraph("tat_m17ab"),
+        {SaveRecordOriginKind::ActiveGitObject, "tat_m17ab"});
+
+    auto saved = ModuleSnapshotBuilder(game, "tat_m17ab").build();
+
+    ASSERT_TRUE(saved) << saved.message;
+    auto madeRecord = recordById(*saved.snapshot->git, "Creature List", made->id());
+    ASSERT_TRUE(madeRecord);
+    EXPECT_EQ(4, madeRecord->getInt("CreatureSize"));
+    auto keptRecord = recordById(*saved.snapshot->git, "Creature List", kept->id());
+    ASSERT_TRUE(keptRecord);
+    EXPECT_EQ(5, keptRecord->getInt("CreatureSize"));
 }
 
 TEST_F(SnapshotFixture, creature_record_out_of_combat_carries_an_empty_round) {
