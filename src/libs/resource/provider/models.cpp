@@ -50,7 +50,7 @@ const Models::ModelCache::Entry &Models::entry(const std::string &resRef) {
 }
 
 std::shared_ptr<Model> Models::doGet(const std::string &resRef, ResourceReads &reads) {
-    debug(LogChannel::Graphics, "Load model %s", resRef);
+    debug(LogChannel::Resources, "Load model %s", resRef);
 
     auto mdlRes = reads.find(_resources, ResourceId(resRef, ResType::Mdl));
     auto mdxRes = reads.find(_resources, ResourceId(resRef, ResType::Mdx));
@@ -71,7 +71,7 @@ std::shared_ptr<Model> Models::doGet(const std::string &resRef, ResourceReads &r
             }
             model->init();
         } catch (const ValidationException &e) {
-            error(str(boost::format("Error loading model %s: %s") % resRef % std::string(e.what())), LogChannel::Graphics);
+            error(str(boost::format("Error loading model %s: %s") % resRef % std::string(e.what())), LogChannel::Resources);
         }
     }
 

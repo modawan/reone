@@ -62,7 +62,7 @@ int TwoDA::indexByLabel(const std::string &label) const {
 int TwoDA::indexByCellValue(const std::string &column, const std::string &value) const {
     int columnIdx = getColumnIndex(column);
     if (columnIdx == -1) {
-        warn("2DA: column not found: " + column);
+        warn("2DA: column not found: " + column, LogChannel::Resources);
         return -1;
     }
     for (size_t i = 0; i < _rows.size(); ++i) {
@@ -131,7 +131,7 @@ std::string TwoDA::getString(int row, int column, std::string defValue) const {
 
 std::optional<std::string> TwoDA::getCellOpt(int row, int column) const {
     if (row < 0 || row >= _rows.size()) {
-        warn("2DA: row index out of range: " + std::to_string(row));
+        warn("2DA: row index out of range: " + std::to_string(row), LogChannel::Resources);
         return std::nullopt;
     }
     if (column < 0 || column >= static_cast<int>(_columns.size())) {
@@ -151,7 +151,7 @@ std::optional<std::string> TwoDA::getStringOpt(int row, int column) const {
         return std::nullopt;
     }
     if (value && *value == kCellValueDeleted) {
-        warn(str(boost::format("2DA: cell value was deleted: %d %s") % row % _columns[column]));
+        warn(str(boost::format("2DA: cell value was deleted: %d %s") % row % _columns[column]), LogChannel::Resources);
         return std::nullopt;
     }
     return value;
