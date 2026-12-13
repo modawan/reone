@@ -2759,6 +2759,7 @@ TEST_F(SnapshotFixture, creature_records_name_the_area_the_creature_stands_in) {
     auto madeRecord = recordById(*saved.snapshot->git, "Creature List", made->id());
     ASSERT_TRUE(madeRecord);
     EXPECT_EQ(Gff::FieldType::Dword, madeRecord->fieldType("AreaId"));
+    EXPECT_EQ(1, madeRecord->getInt("DetectMode"));
     EXPECT_EQ(areaId, madeRecord->getUint("AreaId"));
     EXPECT_EQ(areaId, saved.snapshot->ifo->getList("Mod_PlayerList").front()->getUint("AreaId"));
     EXPECT_EQ(kSavedRuntimeInvalidObjectId,

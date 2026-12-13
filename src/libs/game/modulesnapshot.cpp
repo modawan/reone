@@ -1333,6 +1333,8 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
     }
     put(record, Gff::Field::newInt("PlayerCreated", creature._playerCreated));
     put(record, Gff::Field::newByte("StealthMode", creature._stealthMode));
+    // Every creature searches for mines at all times.
+    put(record, Gff::Field::newByte("DetectMode", 1));
     if (_game.isTSL()) {
         put(record, Gff::Field::newInt(
                         "AssignedPup", creature._assignedPuppet));
