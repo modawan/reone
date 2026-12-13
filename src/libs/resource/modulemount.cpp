@@ -115,7 +115,7 @@ bool ModuleMountExecutor::mount(const RuntimeModuleSource &source, const ModuleS
         // above without opening anything.
         throw;
     } catch (const std::exception &e) {
-        warn("Failed mounting module source '" + source.candidate.sourceId + "': " + e.what());
+        warn("Failed mounting module source '" + source.candidate.sourceId + "': " + e.what(), LogChannel::Resources);
         return false;
     }
 }
