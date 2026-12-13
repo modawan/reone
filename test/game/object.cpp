@@ -6463,7 +6463,9 @@ TEST(Creature, should_play_a_world_space_cut_one_shot_at_full_weight) {
 namespace {
 
 // A creature with a body model standing in its pause, which can walk and turn
-// in place.
+// in place. Each clip moves the root from the origin to (1, 1, 1) over a
+// second and blends in over a quarter second. The transition time is
+// arbitrary, but longer than a frame so a blend shows.
 struct TurnScene {
     graphics::GraphicsOptions graphicsOptions;
     scene::SceneGraph graph;
@@ -6478,10 +6480,10 @@ struct TurnScene {
               engine.services().audio,
               engine.services().resource),
         node(graph.newModel(makeModel("body",
-                                      {makeAnimation("pause1"),
-                                       makeAnimation("walk"),
-                                       makeAnimation("turnleft"),
-                                       makeAnimation("turnright")}),
+                                      {makeAnimation("pause1", {}, 0.25f),
+                                       makeAnimation("walk", {}, 0.25f),
+                                       makeAnimation("turnleft", {}, 0.25f),
+                                       makeAnimation("turnright", {}, 0.25f)}),
                             scene::ModelUsage::Creature)),
         creature(1, "test", game, engine.services()) {
         makeHumanoid(creature, engine);
@@ -6528,6 +6530,53 @@ TEST(Creature, should_not_turn_in_place_after_setting_off_on_a_new_heading) {
     scene.creature.update(0.0f);
 
     EXPECT_EQ("pause1", scene.node->activeAnimationName());
+}
+
+// The turn's clip runs out before the creature's time for it does, and the
+// pause comes back blending in from where the turn left the body.
+TEST(Creature, should_blend_into_its_pause_from_the_end_of_a_turn) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+    scene.creature.turnTo(-glm::half_pi<float>());
+    scene.creature.update(0.0f);
+    ASSERT_EQ("turnright", scene.node->activeAnimationName());
+    scene.node->update(1.0f);
+    scene.node->update(kReferenceFrameTime);
+
+    // Any time past the cut ends the turn's clip.
+    scene.creature.cutOneShot();
+    scene.creature.update(0.001f);
+    scene.node->update(kReferenceFrameTime);
+
+    ASSERT_EQ("pause1", scene.node->activeAnimationName());
+    // The turn left the root at (1, 1, 1), and the pause has only just begun
+    // to pull it back toward the origin. Halfway is arbitrary: a snap to the
+    // pause would leave the root by the origin.
+    EXPECT_GT(scene.node->getNodeByName("root_node")->localTransform()[3].x, 0.5f);
+}
+
+// A one-shot of the pause's own clip, as some scripted one-shots are, hands
+// back to the looping pause.
+TEST(Creature, should_loop_its_pause_again_after_a_one_shot_of_the_same_clip) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+    ASSERT_TRUE(scene.creature.addFireForgetAnimation("pause1"));
+    scene.creature.update(0.0f);
+    scene.node->update(1.0f);
+
+    // Any time past the cut ends the one-shot.
+    scene.creature.cutOneShot();
+    scene.creature.update(0.001f);
+    scene.node->update(kReferenceFrameTime);
+
+    auto base = scene.node->baseAnimationChannel();
+    ASSERT_TRUE(base);
+    EXPECT_EQ("pause1", base->get().anim->name());
+    EXPECT_TRUE(base->get().properties.flags & scene::AnimationFlags::loop);
 }
 
 TEST(SavedRuntimeState, restores_explicit_object_identity_and_allocator_cursors) {
