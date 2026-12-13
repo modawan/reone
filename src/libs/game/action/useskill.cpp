@@ -824,7 +824,7 @@ void UseSkillAction::execute(std::shared_ptr<Action> self, Object &actor, float 
         return;
     }
     default:
-        warn("ActionExecutor: unsupported UseSkillAction");
+        warn("ActionExecutor: unsupported UseSkillAction", LogChannel::Game);
         complete();
     }
 }

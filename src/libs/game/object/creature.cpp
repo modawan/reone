@@ -11087,7 +11087,7 @@ std::string Creature::getAnimationName(AnimationType anim) const {
     case AnimationType::FireForgetForceCast:
     case AnimationType::FireForgetScream:
     default:
-        debug(LogChannel::Global, "CreatureAnimationResolver: unsupported animation type: %d", static_cast<int>(anim));
+        debug(LogChannel::Game, "CreatureAnimationResolver: unsupported animation type: %d", static_cast<int>(anim));
         return "";
     }
 }

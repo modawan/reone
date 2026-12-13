@@ -692,7 +692,7 @@ bool Module::isHostileToPartyLeader(const Creature &creature) const {
 }
 
 void Module::onCreatureClick(const std::shared_ptr<Creature> &creature, bool sound) {
-    debug(LogChannel::Global, "Module: click: creature '%s', faction %d", creature->tag(), static_cast<int>(creature->faction()));
+    debug(LogChannel::Game, "Module: click: creature '%s', faction %d", creature->tag(), static_cast<int>(creature->faction()));
 
     std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
 

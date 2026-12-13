@@ -165,7 +165,7 @@ void Door::deserializeAll(
                 _state = DoorState::Opened2;
                 break;
             default:
-                warn(str(boost::format("Door: unsupported OpenState %d, treating as closed") % static_cast<int>(openState)));
+                warn(str(boost::format("Door: unsupported OpenState %d, treating as closed") % static_cast<int>(openState)), LogChannel::Game);
                 _state = DoorState::Closed;
                 break;
             }

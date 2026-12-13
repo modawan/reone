@@ -45,7 +45,7 @@ bool Action::runtimeDependenciesLive() const {
 }
 
 void Action::execute(std::shared_ptr<Action> self, Object &actor, float dt) {
-    warn("Action execution not implemented: " + std::to_string(static_cast<int>(_type)));
+    warn("Action execution not implemented: " + std::to_string(static_cast<int>(_type)), LogChannel::Game);
     complete();
 }
 
