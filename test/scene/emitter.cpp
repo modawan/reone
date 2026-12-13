@@ -191,6 +191,54 @@ TEST(EmitterSceneNode, rearming_single_does_not_affect_fountain_emission) {
     EXPECT_EQ(1, fountain->children().size());
 }
 
+TEST(EmitterSceneNode, a_lightning_bolt_is_cut_into_its_subdivisions_and_one_segment_more_and_never_fewer_than_one) {
+    // Subdivisions below zero, as a key or the model's own, still draw one segment.
+    const std::vector<std::pair<float, size_t>> cases {{-1.0f, 1}, {0.0f, 1}, {2.0f, 3}};
+    for (const auto &[subdivisions, segments] : cases) {
+        SCOPED_TRACE(subdivisions);
+        auto graphicsOpt = GraphicsOptions();
+        auto pipelineFactory = MockRenderPipelineFactory();
+
+        auto graphicsModule = TestGraphicsModule();
+        graphicsModule.init();
+        auto audioModule = TestAudioModule();
+        audioModule.init();
+        auto resourceModule = TestResourceModule();
+        resourceModule.init();
+
+        auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        auto emitter = std::make_shared<ModelNode::Emitter>();
+        emitter->updateMode = ModelNode::Emitter::UpdateMode::Lightning;
+        emitter->renderMode = ModelNode::Emitter::RenderMode::Linked;
+        auto emitterNode = std::make_shared<ModelNode>(1, "lightning", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
+        emitterNode->setEmitter(emitter);
+        emitterNode->floatTracks()[ControllerTypes::lightingSubDiv].add(0.0f, subdivisions);
+        emitterNode->floatTracks()[ControllerTypes::lightingDelay].add(0.0f, 1.0f);
+        rootNode->addChild(emitterNode);
+        // The bolt runs from the emitter to the dummy under it.
+        auto target = std::make_shared<ModelNode>(2, "target", glm::vec3(0.0f, 0.0f, 1.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, emitterNode.get());
+        emitterNode->addChild(target);
+        auto model = std::make_shared<Model>("lightning_bolt", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
+        model->init();
+        auto sceneModel = scene->newModel(model, ModelUsage::GUI);
+        sceneModel->init();
+        scene->addRoot(sceneModel);
+
+        auto bolt = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("lightning"));
+        ASSERT_TRUE(bolt);
+        scene->update(0.1f);
+
+        size_t particles = 0;
+        for (auto &child : bolt->children()) {
+            if (child->type() == SceneNodeType::Particle) {
+                ++particles;
+            }
+        }
+        EXPECT_EQ(segments, particles);
+    }
+}
+
 namespace {
 
 /** The engine modules and scene graph a GUI model scene needs to exist. */
