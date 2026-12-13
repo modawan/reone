@@ -117,7 +117,7 @@ void ScriptRunner::dropStoppedRuns() {
     if (_stopped.empty()) {
         return;
     }
-    warn(str(boost::format("Script runner: %d waiting runs dropped, the run they were started from having halted") % _stopped.size()));
+    warn(str(boost::format("Script runner: %d waiting runs dropped, the run they were started from having halted") % _stopped.size()), LogChannel::Script);
     _stopped.clear();
     *_yield = false;
 }
