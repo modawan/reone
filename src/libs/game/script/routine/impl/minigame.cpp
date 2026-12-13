@@ -21,8 +21,10 @@
 #include "reone/game/script/routine/argutil.h"
 #include "reone/game/script/routine/context.h"
 #include "reone/game/script/routines.h"
+#include "reone/resource/2da.h"
+#include "reone/resource/provider/2das.h"
+#include "reone/scene/node/model.h"
 #include "reone/script/executioncontext.h"
-#include "reone/script/routine/exception/notimplemented.h"
 #include "reone/script/variable.h"
 
 #define R_VOID script::VariableType::Void
@@ -1052,30 +1054,34 @@ static Variable SWMG_GetSwoopUpgrade(const std::vector<Variable> &args, const Ro
     // Load
     auto nSlot = getInt(args, 0);
 
-    // Transform
-
     // Execute
-    throw RoutineNotImplementedException("SWMG_GetSwoopUpgrade");
+    // The party keeps each slot's upgrade as a row of the upgrade table, which
+    // has its level. A slot the bike does not have is at level 0.
+    const auto &upgrades = ctx.game.party().persistedState().swoopUpgrades;
+    auto table = ctx.services.resource.twoDas.get("swoopupgrade");
+    if (!table || nSlot < 0 || nSlot >= static_cast<int>(upgrades.size())) {
+        return Variable::ofInt(0);
+    }
+    return Variable::ofInt(table->getInt(static_cast<int>(upgrades[nSlot]), "level"));
 }
 
 static Variable SWMG_GetTrackPosition(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto oFollower = getObject(args, 0, ctx);
-
-    // Transform
-
     // Execute
-    throw RoutineNotImplementedException("SWMG_GetTrackPosition");
+    // Every follower answers the origin.
+    return Variable::ofVector(glm::vec3(0.0f));
 }
 
 static Variable SWMG_SetFollowerPosition(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto vPos = getVector(args, 0);
-
-    // Transform
-
     // Execute
-    throw RoutineNotImplementedException("SWMG_SetFollowerPosition");
+    // The position is not read: the player goes back to the start of its
+    // track, whatever it is.
+    if (auto session = ctx.game.minigameSession()) {
+        session->returnToStart();
+    } else if (activePlayer(ctx)) {
+        activeTurret(ctx)->returnToStart();
+    }
+    auto motion = playerMotion(ctx);
+    return Variable::ofVector(motion ? motion->offset() : glm::vec3(0.0f));
 }
 
 static Variable SWMG_DestroyMiniGameObject(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -1097,26 +1103,29 @@ static Variable SWMG_SetJumpSpeed(const std::vector<Variable> &args, const Routi
     // Load
     auto fSpeed = getFloat(args, 0);
 
-    // Transform
-
     // Execute
-    throw RoutineNotImplementedException("SWMG_SetJumpSpeed");
+    if (auto motion = minigameMotion(ctx)) {
+        motion->setJumpSpeed(fSpeed);
+    }
+    return Variable::ofNull();
 }
 
 static Variable SWMG_PlayerApplyForce(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto vForce = getVector(args, 0);
 
-    // Transform
-
     // Execute
-    throw RoutineNotImplementedException("SWMG_PlayerApplyForce");
+    if (auto motion = minigameMotion(ctx)) {
+        motion->applyForce(vForce);
+    }
+    return Variable::ofNull();
 }
 
 // The swoop race runs on MinigameSession, the turret on Turret. The SWMG_
-// routines for the player's motion, which the two share, and
-// SWMG_SetSpeedBlurEffect have one body. Every other has one for each, and
-// goes to the one that is running (see sessionOrTurret).
+// routines for the player's motion, which the two share, and those for what
+// belongs to neither, the speed blur and the swoop upgrades, have one body.
+// Every other has one for each, and goes to the one that is running (see
+// sessionOrTurret).
 namespace session {
 
 namespace {
@@ -1877,68 +1886,20 @@ static Variable SWMG_SetSoundVolume(const std::vector<Variable> &args, const Rou
     return Variable::ofNull();
 }
 
-static Variable SWMG_GetSwoopUpgrade(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto nSlot = getInt(args, 0);
-
-    // Execute: the upgrade the party carries in swoop slot 1-3 (0-based here:
-    // PT_SWOOP1-3); 0 for a slot out of range.
-    const auto &upgrades = ctx.game.party().persistedState().swoopUpgrades;
-    return Variable::ofInt(nSlot >= 0 && nSlot < static_cast<int>(upgrades.size()) ? static_cast<int>(upgrades[nSlot]) : 0);
-}
-
 static Variable SWMG_GetTrackPosition(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto oFollower = mgFollower(mgActor(args, 0, ctx));
-
-    // Execute: where the follower's hook sits on its track; the origin without a follower.
-    return Variable::ofVector(oFollower ? glm::vec3(oFollower->hook[3]) : glm::vec3(0.0f));
-}
-
-static Variable SWMG_SetFollowerPosition(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto vPos = getVector(args, 0);
-
-    // Execute: moves the player's follower to the offset (kept inside the tunnel,
-    // like SWMG_SetPlayerOffset) and answers the offset it ended on.
-    auto session = mgSession(ctx);
-    if (!session) {
-        return Variable::ofVector(glm::vec3(0.0f));
-    }
-    session->motion().setOffset(vPos);
-    return Variable::ofVector(session->motion().offset());
+    // Execute: every follower answers the origin.
+    return Variable::ofVector(glm::vec3(0.0f));
 }
 
 static Variable SWMG_DestroyMiniGameObject(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto oObject = mgActor(args, 0, ctx);
 
-    // Execute: takes the object out of play and out of the enemy / obstacle lists without running its OnDeath.
+    // Execute: an obstacle leaves the obstacle list and the scene. Nothing else does.
     auto session = mgSession(ctx);
     if (session && oObject) {
-        session->destroy(*oObject);
+        session->removeObstacle(*oObject);
     }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetJumpSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto fSpeed = getFloat(args, 0);
-
-    // Execute
-    if (auto session = mgSession(ctx)) {
-        session->motion().setJumpSpeed(fSpeed);
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_PlayerApplyForce(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto vForce = getVector(args, 0);
-    (void)vForce;
-
-    // Execute
-    // intentionally stubbed: the player moves along its track by steering only; there is no force model to push it
     return Variable::ofNull();
 }
 
@@ -2153,12 +2114,12 @@ void Routines::registerMinigameTslRoutines() {
     insert(688, "SWMG_SetSoundVolume", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundVolume, &SWMG_SetSoundVolume>);
     insert(717, "SWMG_GetPlayerTunnelInfinite", R_VECTOR, {}, &SWMG_GetPlayerTunnelInfinite);
     insert(718, "SWMG_SetPlayerTunnelInfinite", R_VOID, {R_VECTOR}, &SWMG_SetPlayerTunnelInfinite);
-    insert(782, "SWMG_GetSwoopUpgrade", R_INT, {R_INT}, &sessionOrTurret<&session::SWMG_GetSwoopUpgrade, &SWMG_GetSwoopUpgrade>);
+    insert(782, "SWMG_GetSwoopUpgrade", R_INT, {R_INT}, &SWMG_GetSwoopUpgrade);
     insert(789, "SWMG_GetTrackPosition", R_VECTOR, {R_OBJECT}, &sessionOrTurret<&session::SWMG_GetTrackPosition, &SWMG_GetTrackPosition>);
-    insert(790, "SWMG_SetFollowerPosition", R_VECTOR, {R_VECTOR}, &sessionOrTurret<&session::SWMG_SetFollowerPosition, &SWMG_SetFollowerPosition>);
+    insert(790, "SWMG_SetFollowerPosition", R_VECTOR, {R_VECTOR}, &SWMG_SetFollowerPosition);
     insert(792, "SWMG_DestroyMiniGameObject", R_VOID, {R_OBJECT}, &sessionOrTurret<&session::SWMG_DestroyMiniGameObject, &SWMG_DestroyMiniGameObject>);
-    insert(804, "SWMG_SetJumpSpeed", R_VOID, {R_FLOAT}, &sessionOrTurret<&session::SWMG_SetJumpSpeed, &SWMG_SetJumpSpeed>);
-    insert(825, "SWMG_PlayerApplyForce", R_VOID, {R_VECTOR}, &sessionOrTurret<&session::SWMG_PlayerApplyForce, &SWMG_PlayerApplyForce>);
+    insert(804, "SWMG_SetJumpSpeed", R_VOID, {R_FLOAT}, &SWMG_SetJumpSpeed);
+    insert(825, "SWMG_PlayerApplyForce", R_VOID, {R_VECTOR}, &SWMG_PlayerApplyForce);
 }
 
 } // namespace game

@@ -215,6 +215,13 @@ void SwoopRace::update(float dt) {
             releaseActor(actor);
         }
     }
+    // An obstacle a script took out of play leaves the scene.
+    const auto &actors = _session->actors();
+    for (size_t i = 0; i < actors.size() && i < _actors.size(); ++i) {
+        if (actors[i].kind == MinigameActorKind::Obstacle && !actors[i].listed) {
+            releaseActor(_actors[i]);
+        }
+    }
     updateBank();
     _animator.update(dt);
     placeActors();

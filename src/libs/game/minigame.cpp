@@ -269,13 +269,14 @@ std::optional<MinigameSpec> parseMinigameSpec(const resource::generated::ARE &ar
     return spec;
 }
 
-MinigameTrack::MinigameTrack(glm::mat4 base,
+MinigameTrack::MinigameTrack(const glm::vec3 &position,
+                             const glm::mat4 &parent,
                              glm::vec3 restPosition,
                              glm::quat restOrientation,
                              graphics::KeyframeTrack<glm::vec3> positions,
                              graphics::KeyframeTrack<glm::quat> orientations,
                              float length) :
-    _base(base),
+    _base(glm::translate(position) * parent),
     _restPosition(restPosition),
     _restOrientation(restOrientation),
     _positions(std::move(positions)),
@@ -286,7 +287,7 @@ MinigameTrack::MinigameTrack(glm::mat4 base,
 }
 
 MinigameTrack MinigameTrack::fixed(const glm::vec3 &position) {
-    return MinigameTrack(glm::translate(position), glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), {}, {}, 0.0f);
+    return MinigameTrack(position, glm::mat4(1.0f), glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), {}, {}, 0.0f);
 }
 
 glm::mat4 MinigameTrack::hookAt(float time) const {
@@ -302,9 +303,9 @@ std::optional<MinigameTrack> buildMinigameTrack(const graphics::Model &model, co
     if (!hook) {
         return std::nullopt;
     }
-    glm::mat4 base(glm::translate(placement));
+    glm::mat4 parent(1.0f);
     if (hook->parent()) {
-        base *= hook->parent()->absoluteTransform();
+        parent = hook->parent()->absoluteTransform();
     }
     graphics::KeyframeTrack<glm::vec3> positions;
     graphics::KeyframeTrack<glm::quat> orientations;
@@ -322,7 +323,7 @@ std::optional<MinigameTrack> buildMinigameTrack(const graphics::Model &model, co
             }
         }
     }
-    return MinigameTrack(base, hook->restPosition(), hook->restOrientation(),
+    return MinigameTrack(placement, parent, hook->restPosition(), hook->restOrientation(),
                          std::move(positions), std::move(orientations), length);
 }
 
@@ -451,6 +452,11 @@ void MinigamePlayerMotion::loadPlayer(const MinigamePlayerSpec &player) {
     setOrigin(player.startOffset);
 }
 
+void MinigamePlayerMotion::setSpeed(float speed) {
+    _speed = speed;
+    _trackHeld = false;
+}
+
 void MinigamePlayerMotion::setMinSpeed(float speed) {
     if (_tsl || speed >= 0.0f) {
         _minSpeed = speed;
@@ -472,7 +478,7 @@ void MinigamePlayerMotion::setAcceleration(float acceleration) {
 void MinigamePlayerMotion::accelerate(float dt) {
     if (_speed != _maxSpeed) {
         const float step = _acceleration * dt;
-        _speed = _speed < _maxSpeed ? glm::min(_speed + step, _maxSpeed) : glm::max(_speed - step, _maxSpeed);
+        setSpeed(_speed < _maxSpeed ? glm::min(_speed + step, _maxSpeed) : glm::max(_speed - step, _maxSpeed));
     }
 }
 
@@ -481,6 +487,20 @@ void MinigamePlayerMotion::setOrigin(const glm::vec3 &origin) {
     if (!_trackPlaying) {
         _offset = origin;
     }
+}
+
+void MinigamePlayerMotion::applyForce(const glm::vec3 &force) {
+    _jumpSpeed = force.z;
+    _lateralVelocity.x = force.x;
+    setLateralAcceleration(glm::abs(force.x));
+}
+
+void MinigamePlayerMotion::stopAtStart() {
+    _trackHeld = true;
+    _lateralVelocity = glm::vec3(0.0f);
+    _lateralAcceleration = 0.0f;
+    _jumpSpeed = 0.0f;
+    setOffset(glm::vec3(0.0f));
 }
 
 glm::vec3 MinigamePlayerMotion::keepInTunnel(glm::vec3 offset) const {
@@ -1074,9 +1094,16 @@ void MinigameSession::defaultDeath(MinigameActor &actor) {
     unlist(actor);
 }
 
-void MinigameSession::destroy(MinigameActor &actor) {
-    actor.dead = true;
-    unlist(actor);
+void MinigameSession::removeObstacle(MinigameActor &obstacle) {
+    if (obstacle.kind == MinigameActorKind::Obstacle) {
+        unlist(obstacle);
+    }
+}
+
+void MinigameSession::returnToStart() {
+    _motion.stopAtStart();
+    _previousInput = glm::vec3(0.0f);
+    _actors.front().trackTime = 0.0f;
 }
 
 void MinigameSession::unlist(MinigameActor &actor) {

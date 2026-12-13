@@ -104,7 +104,8 @@ MinigameTrack tarisTrack() {
     graphics::KeyframeTrack<glm::vec3> positions;
     positions.add(0.0f, glm::vec3(0.0f));
     positions.add(48.0f, glm::vec3(0.0f, 4980.0f, 0.0f));
-    return MinigameTrack(glm::translate(glm::vec3(95.0f, 0.0f, 0.0f)),
+    return MinigameTrack(glm::vec3(95.0f, 0.0f, 0.0f),
+                         glm::mat4(1.0f),
                          glm::vec3(5.0f, 0.0f, 2.0f),
                          glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                          std::move(positions),
@@ -126,7 +127,8 @@ MinigameTrack leftCurveTrack() {
         positions.add(time, glm::vec3(kRadius * glm::cos(angle), kRadius * glm::sin(angle), 0.0f));
         orientations.add(time, glm::angleAxis(angle, glm::vec3(0.0f, 0.0f, 1.0f)));
     }
-    return MinigameTrack(glm::mat4(1.0f),
+    return MinigameTrack(glm::vec3(0.0f),
+                         glm::mat4(1.0f),
                          glm::vec3(0.0f),
                          glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                          std::move(positions),
@@ -1043,6 +1045,46 @@ TEST(MinigameSession, a_jump_stays_in_the_air_for_the_time_gravity_gives) {
     EXPECT_NEAR(peak - ground, 30.0f * 30.0f / (2.0f * kMinigameGravity), 30.0f * kTick);
 }
 
+TEST(MinigameSession, a_force_throws_the_bike_sideways_and_up) {
+    ScriptedHost host;
+    auto session = makeSwoop(host, 0, {});
+    session->setTSL(true);
+    session->motion().setTunnelPositive(glm::vec3(13.0f, 3.0f, 6.0f));
+    session->motion().setTunnelNegative(glm::vec3(-13.0f, -3.0f, 0.0f));
+    float ground = session->motion().offset().z;
+
+    session->motion().applyForce(glm::vec3(-40.0f, 0.0f, 30.0f));
+    EXPECT_FLOAT_EQ(session->motion().lateralAcceleration(), 40.0f);
+    session->update(kTick, MinigameInput());
+    EXPECT_LT(session->motion().offset().x, -1.0f);
+    EXPECT_NEAR(session->motion().offset().z, ground + 1.0f, 1e-4f);
+}
+
+TEST(MinigameSession, a_bike_returned_to_the_start_waits_there_until_its_speed_is_set) {
+    ScriptedHost host;
+    auto session = makeSwoop(host, 0, {});
+    auto player = session->player();
+    glm::vec3 start = player->position;
+    session->motion().setTunnelPositive(glm::vec3(13.0f, 0.0f, 0.0f));
+    session->motion().setTunnelNegative(glm::vec3(-13.0f, 0.0f, 0.0f));
+    session->motion().setSpeed(100.0f);
+    session->motion().setMaxSpeed(100.0f);
+    session->motion().setOffset(glm::vec3(5.0f, 0.0f, 0.0f));
+    for (int i = 0; i < 30; ++i) {
+        session->update(kTick, MinigameInput());
+    }
+    ASSERT_GT(player->position.y, start.y + 50.0f);
+
+    session->returnToStart();
+    session->update(kTick, MinigameInput());
+    EXPECT_EQ(player->position, start);
+    EXPECT_FLOAT_EQ(session->motion().speed(), 100.0f);
+
+    session->motion().setSpeed(100.0f);
+    session->update(kTick, MinigameInput());
+    EXPECT_GT(player->position.y, start.y);
+}
+
 // A barrier across the track (the TSL courses have them) stops a bike on the
 // ground. A bike that jumps before it passes over.
 TEST(MinigameSession, a_jumping_bike_passes_over_a_hitbump) {
@@ -1098,15 +1140,19 @@ TEST(MinigameSession, an_infinite_tunnel_axis_is_not_held) {
     EXPECT_FLOAT_EQ(session->motion().offset().x, 30.0f);
 }
 
-TEST(MinigameSession, a_destroyed_object_leaves_its_list_without_on_death) {
+TEST(MinigameSession, only_an_obstacle_is_removed_by_a_script) {
     ScriptedHost host;
-    std::vector<glm::vec3> pads {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
-    auto session = makeSwoop(host, 2, pads);
-    session->destroy(*session->enemy(0));
-    EXPECT_EQ(session->enemyCount(), 1);
-    EXPECT_EQ(session->enemy(0)->objectId, 102u);
-    EXPECT_TRUE(session->actors()[1].dead);
-    EXPECT_TRUE(host.died.empty());
+    MinigameSession session(host);
+    std::vector<MinigameSession::ObstaclePlacement> obstacles(2);
+    session.load(swoopSpec(1), tarisTrack(), {MinigameTrack::fixed(glm::vec3(0.0f))}, obstacles);
+    session.setObjectId(3, 103);
+    session.removeObstacle(*session.obstacle(0));
+    ASSERT_EQ(session.obstacleCount(), 1);
+    EXPECT_EQ(session.obstacle(0)->objectId, 103u);
+    session.removeObstacle(*session.enemy(0));
+    session.removeObstacle(*session.player());
+    EXPECT_EQ(session.enemyCount(), 1);
+    EXPECT_TRUE(session.player()->listed);
 }
 
 TEST(MinigameSession, a_scripted_race_runs_from_the_countdown_to_the_finish) {
