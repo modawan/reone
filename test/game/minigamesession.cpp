@@ -273,7 +273,7 @@ RaceResult runRace() {
     session->start();
 
     MinigameInput input;
-    input.fire = true;
+    input.fire = 1;
     RaceResult result;
     for (int step = 0; step < 200000 && scripts.raceTime < 0.0f; ++step) {
         // Steer for the next pad ahead.
@@ -291,8 +291,8 @@ RaceResult runRace() {
         input.steer = glm::clamp(error / 4.0f - session->motion().lateralVelocity().x / 100.0f, -1.0f, 1.0f);
         scripts.clock += kTick;
         session->update(kTick, input);
-        // Toggle the shift key: every second update is a new press.
-        input.fire = !input.fire;
+        // The shift key is pressed every second update.
+        input.fire = 1 - input.fire;
     }
     result.raceTime = scripts.raceTime;
     result.ticks = session->tickCount();
@@ -610,29 +610,23 @@ TEST(MinigameSession, a_stall_runs_no_more_heartbeats_than_an_update_may) {
     EXPECT_NEAR(static_cast<double>(host.count("heartbeat")), MinigameHeartbeat::kMostPerUpdate, 1.0);
 }
 
-// The shoot key is not repeatable: a press runs OnFire once, however many gun
-// cooldowns pass while it is held.
+// Each press runs OnFire once, however many gun cooldowns pass after it.
 TEST(MinigameSession, fire_runs_the_owners_on_fire_once_per_press) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
     MinigameInput input;
-    input.fire = true;
-    for (int i = 0; i < 30; ++i) {
-        session->update(kTick, input);
-    }
-    EXPECT_EQ(host.count("onfire"), 1u);
-    input.fire = false;
+    input.fire = 1;
     session->update(kTick, input);
-    EXPECT_EQ(host.count("onfire"), 1u);
-    input.fire = true;
     for (int i = 0; i < 30; ++i) {
-        session->update(kTick, input);
+        session->update(kTick, MinigameInput());
     }
+    EXPECT_EQ(host.count("onfire"), 1u);
+    session->update(kTick, input);
     EXPECT_EQ(host.count("onfire"), 2u);
 }
 
 // The TSL races shift gear on accelerate and jump on brake: each press runs
-// the player's slot once, and holding the key does not run it again.
+// the player's slot once.
 TEST(MinigameSession, accelerate_and_brake_run_the_players_slots_once_per_press) {
     ScriptedHost host;
     auto session = std::make_unique<MinigameSession>(host);
@@ -643,35 +637,18 @@ TEST(MinigameSession, accelerate_and_brake_run_the_players_slots_once_per_press)
     session->setObjectId(0, 100);
 
     MinigameInput input;
-    input.accelerate = true;
-    for (int i = 0; i < 3; ++i) {
-        session->update(kTick, input);
-    }
+    input.accelerate = 1;
+    session->update(kTick, input);
+    session->update(kTick, MinigameInput());
     EXPECT_EQ(host.count("onaccelerate"), 1u);
-    input.accelerate = false;
-    session->update(kTick, input);
-    input.accelerate = true;
-    session->update(kTick, input);
-    EXPECT_EQ(host.count("onaccelerate"), 2u);
+    EXPECT_EQ(host.count("onjump"), 0u);
 
-    input.brake = true;
+    input.accelerate = 0;
+    input.brake = 1;
     session->update(kTick, input);
-    session->update(kTick, input);
+    session->update(kTick, MinigameInput());
     EXPECT_EQ(host.count("onjump"), 1u);
-    EXPECT_EQ(host.count("onaccelerate"), 2u);
-}
-
-TEST(MinigameSession, the_shift_key_fires_on_kotor_and_accelerates_on_tsl) {
-    MinigameInput input;
-    setMinigameShiftKey(input, true, false);
-    EXPECT_TRUE(input.fire);
-    EXPECT_FALSE(input.accelerate);
-    setMinigameShiftKey(input, true, true);
-    EXPECT_FALSE(input.fire);
-    EXPECT_TRUE(input.accelerate);
-    setMinigameShiftKey(input, false, true);
-    EXPECT_FALSE(input.fire);
-    EXPECT_FALSE(input.accelerate);
+    EXPECT_EQ(host.count("onaccelerate"), 1u);
 }
 
 TEST(MinigameSession, crossing_a_trigger_runs_its_script_once_at_any_frame_rate) {

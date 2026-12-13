@@ -1342,6 +1342,15 @@ bool Game::handleInput(const input::Event &event) {
         event.button.button == input::MouseButton::Left) {
         _leftButtonHeld = event.type == input::EventType::MouseButtonDown;
     }
+    // A minigame hears of every key let go as well, whatever is open over it:
+    // the key is no longer held once it closes.
+    if (event.type == input::EventType::KeyUp) {
+        if (_turret.isActive()) {
+            _turret.handle(event);
+        } else if (_swoopRace.isActive()) {
+            _swoopRace.handle(event);
+        }
+    }
     // In KotOR the right button's every press and release starts and ends the
     // mouse-look hold, whatever screen takes them.
     if (!isTSL() &&
@@ -7577,12 +7586,12 @@ void Game::setRelativeMouseMode(bool relative) {
 }
 
 // In play the cursor is also held while the mouse turns the camera, unless a
-// popup takes the input. A turret holds it for aiming whenever it is on
-// screen, a conversation over it having freed it or not; a popup over it frees
-// it until the popup closes.
+// popup takes the input. A turret holds it for aiming, and a TSL swoop race for
+// steering, whenever it is on screen, a conversation over it having freed it or
+// not; a popup over it frees it until the popup closes.
 bool Game::relativeMouseMode() const {
-    const bool popup = _confirmPopup && _confirmPopup->isVisible();
-    if (_screen == Screen::Turret) {
+    const bool popup = topShownPopup() != nullptr;
+    if (_screen == Screen::Turret || (_screen == Screen::SwoopRace && isTSL())) {
         return !popup;
     }
     return (_relativeMouseMode && !popup) || isMouseLooking();
@@ -9596,7 +9605,14 @@ void Game::tickSwoopRace(float dt) {
         return;
     }
     auto session = _minigameSession.get();
+    _swoopRace.publishSteering(dt);
     session->update(dt, _minigameInput);
+    // The update has acted on one press of each, unless no time passed in it.
+    if (dt > 0.0f) {
+        for (int *presses : {&_minigameInput.fire, &_minigameInput.accelerate, &_minigameInput.brake}) {
+            *presses = std::max(0, *presses - 1);
+        }
+    }
     // A script may have ended the race.
     if (_minigameSession.get() != session) {
         return;

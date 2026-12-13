@@ -69,6 +69,9 @@ public:
                FirstPersonCamera *camera);
     void stop();
 
+    /** Before each session step: the steering the keys and, in TSL, the mouse ask for. */
+    void publishSteering(float dt);
+
     /** After each session step: place the models, run queued animations, move the camera. */
     void update(float dt);
 
@@ -121,19 +124,19 @@ private:
     std::shared_ptr<audio::AudioSource> _engineSound;
     std::string _engineSoundResRef;
 
-    bool _steerLeft {false};
-    bool _steerRight {false};
-    bool _fireKey {false};
-    bool _fireButton {false};
-    bool _brakeKey {false};
-    bool _brakeButton {false};
+    MinigameKeys _keys;
+    /** How far the mouse has moved to the right since its speed was last taken, in pixels, and the seconds since. */
+    float _mouseMotion {0.0f};
+    float _mouseTime {0.0f};
+    /** The steering its speed then gave. */
+    float _mouseSteering {0.0f};
 
     std::shared_ptr<scene::ModelSceneNode> loadModel(const std::string &resRef);
     void releaseActor(ActorModels &models);
     void placeActors();
     void updateCamera();
     void setCameraProjection(float fovDegrees, float nearClip, float farClip);
-    void publishInput();
+    void press(int &presses);
     void updateBank();
 };
 
