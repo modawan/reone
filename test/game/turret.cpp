@@ -49,6 +49,21 @@ TEST(TurretGunTimer, cooldown_expires_after_the_rate_of_fire_elapses) {
     EXPECT_TRUE(timer.tryFire());
 }
 
+TEST(TurretGunTimer, a_gun_that_keeps_firing_is_as_fast_at_any_frame_rate) {
+    for (int framesPerSecond : {10, 60, 144}) {
+        // At 10 frames a second, two or three shots are due in each.
+        TurretGunTimer timer(0.04f);
+        int shots = 0;
+        for (int i = 0; i < 10 * framesPerSecond; ++i) {
+            timer.update(1.0f / framesPerSecond);
+            for (bool fires = timer.tryFire(); fires; fires = timer.catchUp()) {
+                ++shots;
+            }
+        }
+        EXPECT_NEAR(shots, 250, 3) << framesPerSecond;
+    }
+}
+
 TEST(TurretGunTimer, a_zero_rate_of_fire_never_gates) {
     TurretGunTimer timer(0.0f);
 
@@ -62,21 +77,21 @@ TEST(TurretBullet, advances_along_its_direction_at_the_authored_speed) {
     bullet.speed = 300.0f;
     bullet.lifespan = 3.0f;
 
-    ASSERT_TRUE(bullet.advance(0.0f)); // muzzle frame
     ASSERT_TRUE(bullet.advance(0.5f));
 
     EXPECT_NEAR(bullet.position.y, 150.0f, 1e-3f);
     EXPECT_FLOAT_EQ(bullet.life, 0.5f);
 }
 
-TEST(TurretBullet, is_culled_once_it_outlives_its_lifespan) {
+TEST(TurretBullet, flies_to_the_end_of_its_lifespan_and_is_culled) {
     TurretBullet bullet;
     bullet.direction = glm::vec3(0.0f, 1.0f, 0.0f);
     bullet.speed = 300.0f;
     bullet.lifespan = 1.0f;
 
-    ASSERT_TRUE(bullet.advance(0.0f)); // muzzle frame
     ASSERT_TRUE(bullet.advance(0.9f));
+    ASSERT_TRUE(bullet.advance(0.2f));
+    EXPECT_NEAR(bullet.position.y, 300.0f, 1e-3f);
     EXPECT_FALSE(bullet.advance(0.2f));
 }
 
@@ -86,42 +101,7 @@ TEST(TurretBullet, an_expired_bullet_is_culled_on_the_next_step) {
 
     bullet.expire();
 
-    ASSERT_TRUE(bullet.advance(0.01f)); // the muzzle frame is presented first
     EXPECT_FALSE(bullet.advance(0.01f));
-}
-
-// Firing and bullet integration run in the same tick, so without a held first
-// step every bolt is carried speed*dt down range before it is ever drawn, and
-// never appears at the barrel that fired it.
-
-TEST(TurretBullet, the_first_step_presents_the_muzzle_without_moving) {
-    TurretBullet bullet;
-    bullet.position = glm::vec3(1.285f, 2.067f, 0.736f); // authored bullethook0
-    bullet.direction = glm::vec3(0.0f, 1.0f, 0.0f);
-    bullet.speed = 300.0f;
-    bullet.lifespan = 3.0f;
-
-    ASSERT_TRUE(bullet.advance(1.0f / 60.0f));
-
-    EXPECT_NEAR(bullet.position.x, 1.285f, 1e-4f);
-    EXPECT_NEAR(bullet.position.y, 2.067f, 1e-4f);
-    EXPECT_NEAR(bullet.position.z, 0.736f, 1e-4f);
-    EXPECT_FLOAT_EQ(bullet.life, 0.0f);
-    EXPECT_FALSE(bullet.atMuzzle);
-}
-
-TEST(TurretBullet, flight_resumes_normally_after_the_muzzle_frame) {
-    TurretBullet bullet;
-    bullet.direction = glm::vec3(0.0f, 1.0f, 0.0f);
-    bullet.speed = 300.0f;
-    bullet.lifespan = 3.0f;
-
-    bullet.advance(1.0f / 60.0f);
-    bullet.advance(1.0f / 60.0f);
-    bullet.advance(1.0f / 60.0f);
-
-    // Two integrating steps, not three: the muzzle frame is held.
-    EXPECT_NEAR(bullet.position.y, 2.0f * 300.0f / 60.0f, 1e-3f);
 }
 
 // A bolt model's origin is not its tail. mgb_ebonleft draws from -1.953 to
@@ -167,7 +147,7 @@ TEST(TurretBullet, the_clearance_follows_the_bolt_heading_not_a_world_axis) {
     EXPECT_NEAR(bullet.position.y, 2.067f, 1e-3f);
 }
 
-TEST(TurretBullet, clearance_does_not_consume_the_muzzle_frame_or_alter_speed) {
+TEST(TurretBullet, clearance_does_not_alter_speed) {
     TurretBullet bullet;
     bullet.position = glm::vec3(0.0f, 2.067f, 0.0f);
     bullet.direction = glm::vec3(0.0f, 1.0f, 0.0f);
@@ -176,12 +156,7 @@ TEST(TurretBullet, clearance_does_not_consume_the_muzzle_frame_or_alter_speed) {
     bullet.position += bullet.direction * turretMuzzleClearance(-1.953f);
     float spawnY = bullet.position.y;
 
-    // Still a held first frame: placement is not a movement step.
-    ASSERT_TRUE(bullet.advance(1.0f / 60.0f));
-    EXPECT_NEAR(bullet.position.y, spawnY, 1e-4f);
-    EXPECT_FLOAT_EQ(bullet.life, 0.0f);
-
-    // Flight then runs at the authored speed, unchanged by the displacement.
+    // Flight runs at the authored speed, unchanged by the displacement.
     ASSERT_TRUE(bullet.advance(1.0f / 60.0f));
     EXPECT_NEAR(bullet.position.y, spawnY + 300.0f / 60.0f, 1e-3f);
     EXPECT_NEAR(bullet.life, 1.0f / 60.0f, 1e-5f);
@@ -201,7 +176,7 @@ TEST(TurretBullet, clearance_keeps_the_banks_distinct_and_symmetric) {
     EXPECT_NEAR(left.y, right.y, 1e-4f);
 }
 
-TEST(TurretBullet, both_banks_hold_their_own_muzzle_on_the_first_frame) {
+TEST(TurretBullet, both_banks_fire_from_their_own_muzzle) {
     // The authored gun bank hooks of mgf_turret, carrying mgg_turret's
     // bullethook0: distinct, symmetric, 2.57 units apart.
     TurretBullet left;
@@ -311,7 +286,6 @@ TEST(TurretProjectile, a_bolt_advances_along_its_oriented_direction) {
     bullet.speed = 300.0f;
     bullet.lifespan = 3.0f;
 
-    ASSERT_TRUE(bullet.advance(0.0f)); // muzzle frame
     ASSERT_TRUE(bullet.advance(0.1f));
 
     // Yawed 90 degrees, +Y maps onto -X.
@@ -425,7 +399,6 @@ TEST(TurretProjectile, the_drawn_bolt_and_its_collision_path_share_one_heading) 
     EXPECT_NEAR(drawnAxis.y, bullet.direction.y, 1e-5f);
     EXPECT_NEAR(drawnAxis.z, bullet.direction.z, 1e-5f);
 
-    bullet.advance(1.0f / 60.0f); // muzzle frame
     glm::vec3 before = bullet.position;
     bullet.advance(1.0f / 60.0f);
     glm::vec3 travelled = glm::normalize(bullet.position - before);

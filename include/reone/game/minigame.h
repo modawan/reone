@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -24,6 +25,7 @@
 #include <vector>
 
 #include "reone/graphics/keyframetrack.h"
+#include "reone/system/framerate.h"
 
 namespace reone {
 
@@ -462,7 +464,7 @@ public:
     /** How fast the speed moves toward the maximum, per second. */
     float acceleration() const { return _acceleration; }
     /** How fast the track plays: at 1 as authored, at a speed of 100; at 0 while it is held. */
-    float trackRate() const { return _trackHeld ? 0.0f : _speed / kMinigameTrackRateDivisor; }
+    float trackRate() const { return _trackHeld ? 0.0f : _trackSpeed / kMinigameTrackRateDivisor; }
     bool isTrackPlaying() const { return _trackPlaying; }
 
     /** Sets the speed, at which a held track plays on. */
@@ -478,7 +480,11 @@ public:
         _trackPlaying = playing;
         _trackHeld = false;
     }
-    /** Moves the speed toward the maximum, which it does not pass. */
+    /**
+     * Moves the speed toward the maximum, which it does not pass. The track
+     * plays the step at the mean speed over it, so that how far the player gets
+     * does not depend on the frame rate.
+     */
     void accelerate(float dt);
 
     // END Along the track
@@ -508,6 +514,15 @@ public:
     /** A lateral acceleration below 0, which would steer the wrong way, is 0. */
     void setLateralAcceleration(float acceleration) { _lateralAcceleration = glm::max(0.0f, acceleration); }
     void setLateralVelocity(const glm::vec3 &velocity) { _lateralVelocity = velocity; }
+    /**
+     * Steers the offset along one axis for a step. The velocity v follows
+     *   dv/dt = L * input - (L / M) * v + push
+     * with L the lateral acceleration, M the top lateral speed and \p input from
+     * -1 to +1. It is integrated exactly, so neither the velocity nor the
+     * distance depends on how many steps a time is split into. Where the tunnel
+     * stops the offset, the velocity stops too.
+     */
+    void steer(int axis, float input, float push, float dt);
     /** A swoop bike's vertical speed (TSL): a jump, which gravity brings down to the tunnel's floor. */
     void setJumpSpeed(float speed) { _jumpSpeed = speed; }
     /**
@@ -536,6 +551,8 @@ private:
     bool _tsl {false};
 
     float _speed {100.0f};
+    /** The speed the track plays at: the mean one over the last step. */
+    float _trackSpeed {100.0f};
     float _minSpeed {100.0f};
     float _maxSpeed {100.0f};
     float _acceleration {0.0f};
@@ -551,6 +568,36 @@ private:
     float _lateralTopSpeed {0.0f};
     glm::vec3 _lateralVelocity {0.0f};
     float _jumpSpeed {0.0f};
+};
+
+/**
+ * When a minigame's heartbeat scripts run: once a reference frame, whatever
+ * the frame rate.
+ */
+class MinigameHeartbeat {
+public:
+    /** Seconds from one heartbeat to the next. */
+    static constexpr float kPeriod = kReferenceFrameTime;
+
+    /**
+     * Most heartbeats a single update runs. A longer update, such as one after
+     * a stall, loses the rest of its time rather than running the minigame on
+     * unseen.
+     */
+    static constexpr int kMostPerUpdate = 15;
+
+    void reset() { _remaining = kPeriod; }
+    /** \p time, cut to what reaches at most kMostPerUpdate heartbeats. */
+    float limit(float time) const { return std::min(time, _remaining + (kMostPerUpdate - 1) * kPeriod); }
+    /**
+     * Passes the time to the next heartbeat, and takes it off \p time. False if
+     * \p time runs out before it.
+     */
+    bool pass(float &time);
+
+private:
+    /** Seconds to the next heartbeat. */
+    float _remaining {kPeriod};
 };
 
 enum class MinigameActorKind {
@@ -596,7 +643,10 @@ struct MinigameActor {
     float trackTime {0.0f};
     glm::mat4 hook {1.0f};
     glm::vec3 position {0.0f};
+    /** Where it was when the collisions were last checked. */
     glm::vec3 previousPosition {0.0f};
+    /** The player is crossing this trigger. */
+    bool crossed {false};
 
     uint32_t lastFollowerHit {0};
     uint32_t lastObstacleHit {0};
@@ -702,7 +752,11 @@ public:
     /** Run every OnCreate: the player first, then the enemies, then the obstacles. */
     void start();
 
-    /** One simulation step. */
+    /**
+     * Moves the race on. It does so in steps that end at each heartbeat, when
+     * the heartbeat scripts run and the collisions are checked, so a long update
+     * runs the same race as many short ones.
+     */
     void update(float dt, const MinigameInput &input);
 
     // Events (also used by the SWMG_ routines)
@@ -792,6 +846,7 @@ private:
     MinigamePlayerMotion _motion;
     /** The player as the area sets it. */
     MinigamePlayerSpec _playerSpec;
+    MinigameHeartbeat _heartbeat;
     std::vector<MinigameActor> _actors;
     std::vector<size_t> _enemyList;
     std::vector<size_t> _obstacleList;
@@ -806,7 +861,6 @@ private:
     float _farClip {0.0f};
 
     glm::vec3 _targetOffset {0.0f};
-    glm::vec3 _previousInput {0.0f};
     float _lean {0.0f};
     bool _fireHeld {false};
     bool _accelerateHeld {false};
@@ -818,6 +872,8 @@ private:
     bool _started {false};
 
     bool runScriptSlot(MinigameActor &actor, MinigameSlot slot);
+    /** Moves the player and the enemies. */
+    void move(float dt, const MinigameInput &input);
     void updatePlayerMotion(float dt, const MinigameInput &input);
     void steerPlayer(float dt, const MinigameInput &input, float drift);
     void updateLean(float dt, float steer);
@@ -836,15 +892,19 @@ private:
     void placeActor(MinigameActor &actor);
     /** Where the actor is with its track's hook at \p hook. */
     glm::vec3 positionAt(const MinigameActor &actor, const glm::mat4 &hook) const;
-    void updateFollower(MinigameActor &actor, float dt);
+    void runHeartbeats();
     void updatePlayerGuns(float dt, bool press);
+    void collide();
     void collideObstacles();
     void collideFollowers();
     void unlist(MinigameActor &actor);
 };
 
-/** Distance between two line segments. */
-float minigameSegmentDistance(const glm::vec3 &p0, const glm::vec3 &p1, const glm::vec3 &q0, const glm::vec3 &q1);
+/**
+ * How close two points come that move at once, one from \p p0 to \p p1 and the
+ * other from \p q0 to \p q1.
+ */
+float minigameClosestApproach(const glm::vec3 &p0, const glm::vec3 &p1, const glm::vec3 &q0, const glm::vec3 &q1);
 
 /**
  * Whether a segment crosses a box, tested in the ground plane (the swoop

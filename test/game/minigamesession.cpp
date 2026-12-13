@@ -401,6 +401,38 @@ TEST(MinigameSession, with_inertia_the_lateral_speed_settles_at_movement_per_sec
     EXPECT_NEAR(session->motion().lateralVelocity().x, 50.0f, 0.01f);
 }
 
+TEST(MinigameSession, steering_moves_the_bike_as_far_at_any_frame_rate) {
+    auto offsetAfterOneSecond = [](int framesPerSecond) {
+        ScriptedHost host;
+        auto session = makeSwoop(host, 0, {});
+        session->motion().setTunnelPositive(glm::vec3(1e6f, 0.0f, 0.0f));
+        session->motion().setTunnelNegative(glm::vec3(-1e6f, 0.0f, 0.0f));
+        MinigameInput input;
+        input.steer = 1.0f;
+        for (int i = 0; i < framesPerSecond; ++i) {
+            session->update(1.0f / framesPerSecond, input);
+        }
+        return session->motion().offset().x;
+    };
+    EXPECT_NEAR(offsetAfterOneSecond(10), offsetAfterOneSecond(144), 0.01f);
+}
+
+TEST(MinigamePlayerMotion, a_turret_held_against_its_limit_turns_back_at_once) {
+    MinigameSpec spec;
+    spec.type = MinigameType::Turret;
+    spec.lateralAccel = 60.0f;
+    spec.movementPerSec = 90.0f;
+    MinigamePlayerMotion motion(spec, false);
+    motion.setTunnelPositive(glm::vec3(10.0f, 0.0f, 0.0f));
+    motion.setTunnelNegative(glm::vec3(-10.0f, 0.0f, 0.0f));
+    for (int i = 0; i < 90; ++i) {
+        motion.steer(0, 1.0f, 0.0f, kTick);
+    }
+    ASSERT_FLOAT_EQ(motion.offset().x, 10.0f);
+    motion.steer(0, -1.0f, 0.0f, kTick);
+    EXPECT_LT(motion.offset().x, 10.0f);
+}
+
 // The steering lag does not depend on UseInertia.
 TEST(MinigameSession, without_inertia_the_steering_is_still_smoothed) {
     ScriptedHost host;
@@ -474,8 +506,6 @@ TEST(MinigameSession, an_unsteered_bike_damps_its_lateral_speed_and_stays_put) {
         for (int i = 0; i < 30; ++i) {
             session->update(kTick, input);
         }
-        // One update to let the steering blend settle, then measure.
-        session->update(kTick, MinigameInput());
         float released = session->motion().lateralVelocity().x;
         for (int i = 0; i < 30; ++i) {
             session->update(kTick, MinigameInput());
@@ -561,13 +591,23 @@ TEST(MinigameSession, creation_scripts_run_player_first_then_enemies) {
     EXPECT_EQ(host.runs.size(), 3u);
 }
 
-TEST(MinigameSession, the_heartbeat_runs_every_update) {
+TEST(MinigameSession, the_heartbeat_runs_sixty_times_a_second_at_any_frame_rate) {
+    for (int framesPerSecond : {5, 30, 60, 144}) {
+        ScriptedHost host;
+        auto session = makeSwoop(host, 0, {});
+        for (int i = 0; i < framesPerSecond; ++i) {
+            session->update(1.0f / framesPerSecond, MinigameInput());
+        }
+        EXPECT_NEAR(static_cast<double>(host.count("heartbeat")), 60.0, 1.0) << framesPerSecond;
+    }
+}
+
+// A stall loses its time past the heartbeats an update may run.
+TEST(MinigameSession, a_stall_runs_no_more_heartbeats_than_an_update_may) {
     ScriptedHost host;
     auto session = makeSwoop(host, 0, {});
-    for (int i = 0; i < 7; ++i) {
-        session->update(kTick, MinigameInput());
-    }
-    EXPECT_EQ(host.count("heartbeat"), 7u);
+    session->update(2.0f, MinigameInput());
+    EXPECT_NEAR(static_cast<double>(host.count("heartbeat")), MinigameHeartbeat::kMostPerUpdate, 1.0);
 }
 
 // The shoot key is not repeatable: a press runs OnFire once, however many gun
@@ -632,6 +672,42 @@ TEST(MinigameSession, the_shift_key_fires_on_kotor_and_accelerates_on_tsl) {
     setMinigameShiftKey(input, false, true);
     EXPECT_FALSE(input.fire);
     EXPECT_FALSE(input.accelerate);
+}
+
+TEST(MinigameSession, crossing_a_trigger_runs_its_script_once_at_any_frame_rate) {
+    for (int framesPerSecond : {20, 60, 144}) {
+        ScriptedHost host;
+        auto session = makeSwoop(host, 1, {{100.0f, 30.0f, 2.0f}});
+        session->motion().setSpeed(100.0f);
+        session->motion().setMaxSpeed(100.0f);
+        for (int i = 0; i < framesPerSecond; ++i) {
+            session->update(1.0f / framesPerSecond, MinigameInput());
+        }
+        EXPECT_EQ(host.count("accelpad"), 1u) << framesPerSecond;
+    }
+}
+
+// The bike rides through a racer it cannot be pushed clear of: the scripts of
+// the bump run at each check, as long as the two touch.
+TEST(MinigameSession, a_bump_runs_its_scripts_as_often_at_any_frame_rate) {
+    auto bumps = [](int framesPerSecond) {
+        ScriptedHost host;
+        auto spec = swoopSpec(1);
+        spec.doBumping = true;
+        spec.enemies.front().trigger = false;
+        MinigameSession session(host);
+        session.setTSL(true);
+        session.load(spec, tarisTrack(), {MinigameTrack::fixed(glm::vec3(100.0f, 30.0f, 2.0f))}, {});
+        session.motion().setSpeed(100.0f);
+        session.motion().setMaxSpeed(100.0f);
+        for (int i = 0; i < framesPerSecond; ++i) {
+            session.update(1.0f / framesPerSecond, MinigameInput());
+        }
+        return static_cast<int>(host.count("accelpad"));
+    };
+    EXPECT_GT(bumps(60), 4);
+    EXPECT_NEAR(bumps(5), bumps(60), 1);
+    EXPECT_NEAR(bumps(144), bumps(60), 1);
 }
 
 TEST(MinigameSession, a_trigger_pad_raises_on_hit_follower_on_both_and_dies_to_the_script) {
@@ -946,7 +1022,7 @@ TEST(MinigameSession, a_jump_rises_to_the_tunnel_ceiling_and_lands_on_its_floor)
 
     session->motion().setJumpSpeed(30.0f);
     session->update(kTick, MinigameInput());
-    EXPECT_NEAR(session->motion().offset().z, ground + 1.0f, 1e-4f);
+    EXPECT_NEAR(session->motion().offset().z, ground + 30.0f * kTick - 0.5f * kMinigameGravity * kTick * kTick, 1e-4f);
     for (int i = 0; i < 9; ++i) {
         session->update(kTick, MinigameInput());
     }
@@ -1000,7 +1076,7 @@ TEST(MinigameSession, a_force_throws_the_bike_sideways_and_up) {
     EXPECT_FLOAT_EQ(session->motion().lateralAcceleration(), 40.0f);
     session->update(kTick, MinigameInput());
     EXPECT_LT(session->motion().offset().x, -1.0f);
-    EXPECT_NEAR(session->motion().offset().z, ground + 1.0f, 1e-4f);
+    EXPECT_NEAR(session->motion().offset().z, ground + 30.0f * kTick - 0.5f * kMinigameGravity * kTick * kTick, 1e-4f);
 }
 
 TEST(MinigameSession, a_bike_returned_to_the_start_waits_there_until_its_speed_is_set) {
@@ -1062,10 +1138,14 @@ TEST(MinigameSession, a_jumping_bike_passes_over_a_hitbump) {
 
 TEST(MinigameSession, a_segment_that_passes_a_follower_still_touches_it) {
     // At speed the bike covers more than a pad's diameter in one update; the
-    // test is between movement segments, not end points.
-    EXPECT_NEAR(minigameSegmentDistance(glm::vec3(0.0f, -10.0f, 0.0f), glm::vec3(0.0f, 10.0f, 0.0f),
+    // test is over the movement, not between end points.
+    EXPECT_NEAR(minigameClosestApproach(glm::vec3(0.0f, -10.0f, 0.0f), glm::vec3(0.0f, 10.0f, 0.0f),
                                         glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f)),
                 1.0f, 1e-5f);
+    // A racer 8 ahead at the same speed stays 8 ahead, however far both move.
+    EXPECT_NEAR(minigameClosestApproach(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 10.0f, 0.0f),
+                                        glm::vec3(0.0f, 8.0f, 0.0f), glm::vec3(0.0f, 18.0f, 0.0f)),
+                8.0f, 1e-5f);
     EXPECT_TRUE(minigameSegmentHitsBox2D(glm::vec3(0.0f, -10.0f, 5.0f), glm::vec3(0.0f, 10.0f, 5.0f),
                                          glm::vec3(-1.0f, -1.0f, 0.0f), glm::vec3(1.0f, 1.0f, 0.0f)));
     EXPECT_FALSE(minigameSegmentHitsBox2D(glm::vec3(3.0f, -10.0f, 0.0f), glm::vec3(3.0f, 10.0f, 0.0f),

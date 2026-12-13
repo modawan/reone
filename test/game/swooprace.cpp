@@ -135,6 +135,15 @@ struct SwoopRaceFixture : testing::Test {
 
     const MinigameActor &bike() const { return *session.player(); }
 
+    // Rides on for \p seconds in updates of a tenth of a second. One update
+    // runs at most a quarter of a second of the race.
+    void ride(float seconds) {
+        const int frames = static_cast<int>(seconds * 10.0f + 0.5f);
+        for (int i = 0; i < frames; ++i) {
+            session.update(0.1f, MinigameInput());
+        }
+    }
+
     // Whether a track with no loops left has played to its end.
     bool trackEnded() const { return bike().trackTime >= bike().track.length(); }
 };
@@ -195,13 +204,13 @@ TEST_F(SwoopRaceFixture, the_bike_starts_on_the_first_track_key_not_the_rest_pos
 TEST_F(SwoopRaceFixture, the_bike_rides_the_track_at_speed_over_one_hundred) {
     startOnTrack(0);
 
-    session.update(3.0f, MinigameInput());
+    ride(3.0f);
     EXPECT_NEAR(session.motion().speed(), 100.0f, kEpsilon);
     EXPECT_NEAR(bike().trackTime, 3.0f, kEpsilon);
     expectNear(hookWorld(glm::vec3(25.0f, 90.0f, 0.0f)), bike().position);
     expectNear(yawForward(45.0f), forwardOf(bike().hook));
 
-    session.update(0.5f, MinigameInput());
+    ride(0.5f);
     EXPECT_NEAR(bike().trackTime, 3.5f, kEpsilon);
     expectNear(hookWorld(glm::vec3(37.5f, 90.0f, 0.0f)), bike().position);
     EXPECT_FALSE(trackEnded());
@@ -210,14 +219,14 @@ TEST_F(SwoopRaceFixture, the_bike_rides_the_track_at_speed_over_one_hundred) {
 TEST_F(SwoopRaceFixture, the_bike_stops_at_the_end_of_a_track_without_loops) {
     startOnTrack(0);
 
-    session.update(3.0f, MinigameInput());
-    session.update(1.5f, MinigameInput());
+    ride(3.0f);
+    ride(1.5f);
 
     EXPECT_TRUE(trackEnded());
     EXPECT_FLOAT_EQ(bike().trackTime, kTrackLength);
     expectNear(hookWorld(glm::vec3(50.0f, 90.0f, 0.0f)), bike().position);
 
-    session.update(5.0f, MinigameInput());
+    ride(5.0f);
     EXPECT_FLOAT_EQ(bike().trackTime, kTrackLength);
     expectNear(hookWorld(glm::vec3(50.0f, 90.0f, 0.0f)), bike().position);
 }
@@ -225,8 +234,8 @@ TEST_F(SwoopRaceFixture, the_bike_stops_at_the_end_of_a_track_without_loops) {
 TEST_F(SwoopRaceFixture, a_track_with_negative_loops_wraps_forever) {
     startOnTrack(-1);
 
-    session.update(3.0f, MinigameInput());
-    session.update(2.0f, MinigameInput());
+    ride(3.0f);
+    ride(2.0f);
 
     EXPECT_FALSE(trackEnded());
     EXPECT_NEAR(bike().trackTime, 1.0f, kEpsilon);
@@ -236,12 +245,12 @@ TEST_F(SwoopRaceFixture, a_track_with_negative_loops_wraps_forever) {
 TEST_F(SwoopRaceFixture, a_track_with_two_loops_plays_twice_then_stops) {
     startOnTrack(2);
 
-    session.update(3.0f, MinigameInput());
-    session.update(2.0f, MinigameInput()); // into the second play
+    ride(3.0f);
+    ride(2.0f); // into the second play
     EXPECT_FALSE(trackEnded());
     EXPECT_NEAR(bike().trackTime, 1.0f, kEpsilon);
 
-    session.update(3.5f, MinigameInput()); // past the end of the second play
+    ride(3.5f); // past the end of the second play
     EXPECT_TRUE(trackEnded());
     EXPECT_FLOAT_EQ(bike().trackTime, kTrackLength);
 }
@@ -250,8 +259,8 @@ TEST_F(SwoopRaceFixture, the_bike_strafes_along_the_hook_x_axis) {
     startOnTrack(0);
     session.motion().setTunnelPositive(glm::vec3(50.0f, 0.0f, 0.0f));
     session.motion().setTunnelNegative(glm::vec3(-50.0f, 0.0f, 0.0f));
-    session.update(3.0f, MinigameInput());
-    session.update(1.5f, MinigameInput()); // at the end, the hook turned 90 degrees
+    ride(3.0f);
+    ride(1.5f); // at the end, the hook turned 90 degrees
 
     MinigameInput right;
     right.steer = 1.0f;
