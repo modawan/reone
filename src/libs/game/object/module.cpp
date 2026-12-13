@@ -1017,7 +1017,7 @@ void Module::publishSavedEvent(size_t index) {
         SavedScriptSituationImporter importer(_game, _services.resource.scripts);
         auto imported = importer.import(std::get<SerializedScriptSituation>(savedEvent.payload));
         if (!imported) {
-            warn("Module: keeping a timed event that cannot be resumed: " + imported.message);
+            warn("Module: keeping a timed event that cannot be resumed: " + imported.message, LogChannel::Loading);
             return;
         }
         event.continuation = std::move(imported.continuation);

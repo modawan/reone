@@ -358,7 +358,7 @@ void SaveLoad::activateSelection() {
         showSaveName(static_cast<uint32_t>(selected), save->metadata.savegameName);
         break;
     case detail::SaveBrowserActivation::LoadExisting:
-        debug(LogChannel::Global, "SaveLoad: dispatching selected load slot %d", selected);
+        debug(LogChannel::Loading, "SaveLoad: dispatching selected load slot %d", selected);
         loadGame(static_cast<uint32_t>(selected));
         break;
     case detail::SaveBrowserActivation::None:
@@ -496,7 +496,7 @@ void SaveLoad::refreshSelection() {
             screenshot = reader.texture();
             if (screenshot) screenshot->init();
         } catch (const std::exception &e) {
-            warn("Unable to decode save thumbnail: " + std::string(e.what()));
+            warn("Unable to decode save thumbnail: " + std::string(e.what()), LogChannel::Resources);
         }
     }
     if (_controls.LBL_SCREENSHOT) {
@@ -527,7 +527,7 @@ void SaveLoad::refreshSelection() {
             portrait = _services.resource.textures.get(
                 resRef, TextureUsage::GUI);
         } catch (const std::exception &e) {
-            warn("Unable to load save portrait: " + std::string(e.what()));
+            warn("Unable to load save portrait: " + std::string(e.what()), LogChannel::Resources);
         }
         return portrait;
     };
