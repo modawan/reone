@@ -1512,7 +1512,7 @@ static Variable SWMG_SetNumLoops(const std::vector<Variable> &args, const Routin
 
     // Execute
     if (oFollower) {
-        oFollower->numLoops = nNumLoops;
+        oFollower->setNumLoops(nNumLoops);
     }
     return Variable::ofNull();
 }

@@ -219,6 +219,12 @@ void SwoopRace::update(float dt) {
     _animator.update(dt);
     placeActors();
     updateCamera();
+    // The engine stops with the bike's track, as when the bike is wrecked.
+    if (_engineSound && !_session->motion().isTrackPlaying()) {
+        _engineSound->stop();
+        _engineSound.reset();
+        _engineSoundResRef.clear();
+    }
     if (_engineSound) {
         // Idle to full throttle: a low hum rising with the bike's speed, at the volume the
         // scripts set for the engine (SWMG_SetSoundVolume, sound 1).

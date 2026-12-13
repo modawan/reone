@@ -543,11 +543,8 @@ void Turret::loadFollower(Follower &follower,
     }
 }
 
-// The player loops a number of times or, at -1, for ever; an enemy loops once
-// or for ever. Any other count is ignored.
 void Turret::setNumLoops(Follower &follower, int loops) {
-    const bool valid = follower.player ? (loops == -1 || loops > 0) : (loops == 1 || loops == -1);
-    if (valid) {
+    if (minigameTakesLoops(follower.player, loops)) {
         follower.numLoops = loops;
     }
 }

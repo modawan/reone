@@ -183,6 +183,13 @@ MinigameScripts minigameScripts(const MinigameObstacleScriptSpec &spec);
  */
 float minigameAccelerationPerSecond(float minimumSpeed, float maximumSpeed, float accelSecs);
 
+/**
+ * Whether a follower takes \p loops as the times its track plays. The player
+ * takes any number or, for ever, -1; an enemy only 1 or -1. A follower keeps
+ * the count it has over one it does not take.
+ */
+bool minigameTakesLoops(bool player, int loops);
+
 struct MinigamePlayerSpec {
     std::string cameraResRef;
     std::string trackResRef;
@@ -360,8 +367,8 @@ constexpr float kMinigameGravity = 45.8f;
 
 /**
  * The share of a curve's centripetal acceleration (forward speed times turn
- * rate) that pushes a swoop bike to the outside of the curve when the area
- * sets UseInertia: 1 is all of it, as if the bike kept its momentum.
+ * rate) that pushes a swoop bike to the outside of the curve in KotOR when the
+ * area sets UseInertia: 1 is all of it, as if the bike kept its momentum.
  */
 constexpr float kMinigameCurveDrift = 1.0f;
 
@@ -460,8 +467,6 @@ public:
     /** An acceleration below 0, which would move the speed away from the maximum, is ignored. */
     void setAcceleration(float acceleration);
     void setTrackPlaying(bool playing) { _trackPlaying = playing; }
-    /** The next accelerate leaves the speed as it is. */
-    void holdSpeed() { _speedHeld = true; }
     /** Moves the speed toward the maximum, which it does not pass. */
     void accelerate(float dt);
 
@@ -509,7 +514,6 @@ private:
     float _minSpeed {100.0f};
     float _maxSpeed {100.0f};
     float _acceleration {0.0f};
-    bool _speedHeld {false};
     bool _trackPlaying {false};
 
     glm::vec3 _offset {0.0f};
@@ -557,8 +561,10 @@ struct MinigameActor {
     int numLoops {1};
     bool trigger {false};
 
+    // Out of hit points. An OnDeath script may keep a dead one in play.
     bool dead {false};
-    bool listed {true}; // still in the enemy / obstacle list
+    // In play: an enemy or an obstacle is in its list.
+    bool listed {true};
 
     MinigameTrack track;
     float trackTime {0.0f};
@@ -589,6 +595,12 @@ struct MinigameActor {
     bool hasHitbump {false};
     glm::vec3 hitbumpMin {0.0f};
     glm::vec3 hitbumpMax {0.0f};
+
+    void setNumLoops(int loops) {
+        if (minigameTakesLoops(kind == MinigameActorKind::Player, loops)) {
+            numLoops = loops;
+        }
+    }
 
     bool follower() const { return kind != MinigameActorKind::Obstacle; }
     bool invulnerable() const { return invulnerableTime > 0.0f; }
@@ -686,7 +698,7 @@ public:
     /** SWMG_OnBulletHit. */
     void defaultBulletHit(MinigameActor &target);
 
-    /** SWMG_OnObstacleHit: the default for the follower that hit an obstacle, which wrecks it. */
+    /** SWMG_OnObstacleHit: the default for the follower that hit an obstacle, which wrecks it in KotOR. */
     void defaultObstacleHit(MinigameActor &follower);
 
     /** SWMG_DestroyMiniGameObject: out of play and out of the lists, without OnDeath. */
@@ -756,6 +768,8 @@ private:
 
     bool _useInertia {false};
     bool _doBumping {false};
+    /** The axis of the bike a KotOR bump does not push along, 1 X, 2 Y and 3 Z; 0 is none. */
+    uint32_t _bumpPlane {0};
     bool _speedBlur {false};
     float _speedBlurRatio {0.0f};
     float _nearClip {0.0f};
@@ -778,9 +792,15 @@ private:
     void steerPlayer(float dt, const MinigameInput &input, float drift);
     void updateLean(float dt, float steer);
     void updateJump(float dt);
-    /** Plays \p time seconds of the actor's track, and its loops. */
+    /**
+     * Plays \p time seconds of the actor's track, and its loops. A track that
+     * goes round plays on from its other end, which is the previous position
+     * then: the actor does not move across the course to get there.
+     */
     void advanceTrack(MinigameActor &actor, float time);
     void placeActor(MinigameActor &actor);
+    /** Where the actor is with its track's hook at \p hook. */
+    glm::vec3 positionAt(const MinigameActor &actor, const glm::mat4 &hook) const;
     void updateFollower(MinigameActor &actor, float dt);
     void updatePlayerGuns(float dt, bool press);
     void collideObstacles();
