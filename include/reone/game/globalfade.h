@@ -59,6 +59,8 @@ public:
     float opacity() const { return _opacity; }
     const glm::vec3 &color() const { return _color; }
     bool heldForDialog() const { return _hold; }
+    /** The fade hides the world: its opacity is over 0.001, in both games. */
+    bool obscuring() const { return _opacity > 0.001f; }
     /** A requested fade is still moving toward its end. */
     bool fading() const { return _active && (_elapsed <= _wait || _elapsed - _wait < _length); }
     bool locked() const { return _locked; }

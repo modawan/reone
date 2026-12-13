@@ -10798,6 +10798,10 @@ float Game::baseItemCostMultiplier(int baseItem) const {
 // open message box or tutorial window stays up. Its close returns to the
 // screen the same way (closeStation).
 void Game::changeScreen(Screen screen) {
+    // A pending status summary waits again in full once play is back.
+    if (_screen == Screen::InGame && screen != Screen::InGame && _hud) {
+        _hud->restartStatusSummaryWait();
+    }
     // In TSL a screen opening over play ends a mouse look the right button
     // toggled on; the Mouse Look option holds.
     if (isTSL() && screen != _screen && screen != Screen::InGame) {
@@ -10989,6 +10993,11 @@ void Game::submitStatusSummary(
     // A suppressed report leaves no trace; the summary option decides at
     // presentation.
     _statusSummary.submit(category, amount, std::move(items));
+}
+
+bool Game::statusSummaryMayCome() const {
+    return !_dialogUnderWay && !hasModalPanel() && !_globalFade.fading() && !_globalFade.heldForDialog() &&
+           !_globalFade.obscuring();
 }
 
 void Game::pauseForStatusSummary() {

@@ -1003,6 +1003,12 @@ public:
     void submitStatusSummary(StatusSummaryCategory category, int amount = 0, std::vector<std::string> items = {});
     StatusSummaryAccumulator &statusSummary() { return _statusSummary; }
     /**
+     * Whether play is ready for a pending status summary: no conversation
+     * under way, no message or tutorial box up, and no fade running, darkening
+     * the screen or held for a conversation.
+     */
+    bool statusSummaryMayCome() const;
+    /**
      * A status summary was taken down or passed by unseen. TSL then looks for
      * the story's reaction to the player character's alignment, and, the first
      * time the player's own character can level up, runs the level-up dialog.

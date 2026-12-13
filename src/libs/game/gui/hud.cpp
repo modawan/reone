@@ -847,6 +847,11 @@ void HUD::flashStatus(StatusSummaryCategory category) {
     label->get().setVisible(true);
 }
 
+void HUD::restartStatusSummaryWait() {
+    _statusSummaryWait = 0.0f;
+    _statusSummaryLongFrame = false;
+}
+
 bool HUD::isStatusSummaryShown() const {
     return _statusSummary && _statusSummary->isVisible();
 }
@@ -976,6 +981,44 @@ TargetMenuPart HUD::targetMenuPartAt(int x, int y) const {
     return _select.partAt(x, y);
 }
 
+// Both games wait a quarter second after play is ready for a pending summary,
+// and start the wait again whenever play is not ready, so a summary never
+// comes between two conversations or under a fade. The wait holds while the
+// world is paused, as their world clock stands still. A frame of a quarter
+// second or more does not count, so a hitch such as a load's leaves the wait
+// as it was; unlike in the games, a run of them counts a quarter second each
+// after the first, so the summary still comes when every frame is that slow.
+bool HUD::statusSummaryDue(float dt) {
+    static constexpr float kStatusSummaryWait = 0.25f;
+    const bool longFrame = dt >= kStatusSummaryWait;
+    const bool slowFrames = longFrame && _statusSummaryLongFrame;
+    _statusSummaryLongFrame = longFrame;
+    const auto &pending = _game.statusSummary().pending();
+    const bool waiting = !pending.empty() || pending.levelUpSound || pending.questNewSound || pending.questCompleteSound;
+    const bool summaryShown = _statusSummary && _statusSummary->isVisible();
+    if (!waiting || summaryShown || !_game.statusSummaryMayCome()) {
+        _statusSummaryWait = 0.0f;
+        return false;
+    }
+    if (_statusSummaryWait == 0.0f) {
+        _statusSummaryWait = kStatusSummaryWait;
+        return false;
+    }
+    if (_game.holdsWorld()) {
+        return false;
+    }
+    if (!longFrame) {
+        _statusSummaryWait -= dt;
+    } else if (slowFrames) {
+        _statusSummaryWait -= kStatusSummaryWait;
+    }
+    if (_statusSummaryWait > 0.0f) {
+        return false;
+    }
+    _statusSummaryWait = 0.0f;
+    return true;
+}
+
 void HUD::update(float dt) {
     _gui->update(dt);
     // The toggle shows any pause, not only the player's.
@@ -990,11 +1033,13 @@ void HUD::update(float dt) {
 
     // Module/script work is updated before the HUD. Snapshotting here gives
     // all status events in that batch one deterministic coalescing boundary,
-    // without a user-visible timer or synchronous popup from the mutation.
-    // A pending level-up chime plays when its batch is presented, or at once
-    // when the batch has nothing to show.
+    // without a synchronous popup from the mutation; what comes in during the
+    // wait joins the batch. A pending level-up chime plays when its batch is
+    // presented, or after the wait when the batch has nothing to show.
     auto &summary = _game.statusSummary();
-    if (_statusSummary && !_game.feedbackOptions().statusSummary) {
+    if (!statusSummaryDue(dt)) {
+        // What is pending waits for play to settle.
+    } else if (_statusSummary && !_game.feedbackOptions().statusSummary) {
         // With the summary option off, the pending rows only flash their
         // indicators, the pending sounds play, and the batch is dropped.
         // Credits that came back to where they were do not flash.

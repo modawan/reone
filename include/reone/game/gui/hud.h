@@ -97,6 +97,8 @@ public:
      * its flash.
      */
     void flashStatus(StatusSummaryCategory category);
+    /** Play's screen goes away: a pending status summary's wait starts again once it is back. */
+    void restartStatusSummaryWait();
     /**
      * Present a combat-mode line. Idle and status lines stay until replaced;
      * any other line fades out, after which the idle line returns. A fading
@@ -251,6 +253,10 @@ private:
     std::unique_ptr<AreaTransition> _areaTransition;
     /** The flash of each status row's indicator on the main interface. */
     std::array<StatusSummaryIndicator, kStatusSummaryCategoryCount> _statusFlashes;
+    /** The time left before a pending status summary comes; zero while it is not counting. */
+    float _statusSummaryWait {0.0f};
+    /** The last frame took a quarter second or more. */
+    bool _statusSummaryLongFrame {false};
     /** The time the shown combat-mode line lasts and the time it has left; zero for a line that stays. */
     float _combatMessageDuration {0.0f};
     float _combatMessageRemaining {0.0f};
@@ -274,6 +280,13 @@ private:
     void presentAlignmentShift(const StatusSummaryBatch &batch);
     /** A summary plays the level-up chime and the new and completed quest notices it holds. */
     void playSummarySounds(const StatusSummaryBatch &batch);
+    /**
+     * Whether a pending status summary, or with the summary off its flashes
+     * and sounds, comes this frame: once play has been ready for it a
+     * quarter second (Game::statusSummaryMayCome), the wait starting again
+     * whenever it is not and holding while the world is paused.
+     */
+    bool statusSummaryDue(float dt);
 
     void bindControls() {
         _controls.BTN_ABI = findControl<gui::Button>("BTN_ABI");
