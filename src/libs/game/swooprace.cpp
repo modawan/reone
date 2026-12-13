@@ -255,7 +255,7 @@ void SwoopRace::update(float dt) {
         float top = motion.maxSpeed() > 0.0f ? motion.maxSpeed() : 420.0f;
         float ratio = glm::clamp(motion.speed() / top, 0.0f, 1.0f);
         _engineSound->setPitch(0.7f + 0.8f * ratio);
-        _engineSound->setGainScale(minigameEngineGainScale(player.soundVolume[0]));
+        _engineSound->setGainScale(minigameEngineGainScale(player.soundSettings[0].volume));
         _engineSound->setPosition(player.position);
     }
 }

@@ -85,29 +85,69 @@ Turret::Follower *followerArg(const std::vector<Variable> &args, int index, cons
     return object ? turret->follower(object->id()) : nullptr;
 }
 
-// The gun bank a follower argument and the bank id after it name.
-Turret::GunBank *gunBankArg(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
-    auto follower = followerArg(args, index, ctx);
-    auto bank = getInt(args, index + 1);
-    return follower ? follower->gunBank(bank) : nullptr;
+MinigameSession *mgSession(const RoutineContext &ctx) {
+    return ctx.game.minigameSession();
 }
 
-// The bank of an enemy's gun that aims, which the follower argument and the
-// bank id after it name; the player's guns do not aim.
-Turret::GunBank *aimingGunBankArg(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
-    auto follower = followerArg(args, index, ctx);
-    return follower && !follower->player ? follower->gunBank(getInt(args, index + 1)) : nullptr;
+uint32_t mgCallerId(const RoutineContext &ctx) {
+    if (const Variable *caller = ctx.execution.findArg(ArgKind::Caller)) {
+        return caller->objectId;
+    }
+    return kObjectInvalid;
 }
 
-// The engine (0) or death (1) sound a follower argument and the index after it
-// name.
-Turret::SoundSettings *soundArg(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
-    auto follower = followerArg(args, index, ctx);
-    auto sound = getInt(args, index + 1);
-    if (!follower || sound < 0 || sound >= static_cast<int>(follower->sounds.size())) {
+// The swoop race's actor an object argument names; OBJECT_SELF is the caller.
+MinigameActor *mgActor(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
+    auto session = mgSession(ctx);
+    if (!session || index >= static_cast<int>(args.size()) || args[index].type != VariableType::Object) {
         return nullptr;
     }
-    return &follower->sounds[sound];
+    uint32_t id = args[index].objectId;
+    if (id == kObjectSelf) {
+        id = mgCallerId(ctx);
+    }
+    return session->actorByObjectId(id);
+}
+
+MinigameActor *mgFollower(MinigameActor *actor) {
+    return (actor && actor->follower()) ? actor : nullptr;
+}
+
+// The gun bank a follower argument and the bank id after it name, in the minigame
+// that runs, the swoop race or the turret.
+MinigameGunBank *gunBankArg(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
+    auto bank = getInt(args, index + 1);
+    if (mgSession(ctx)) {
+        auto actor = mgActor(args, index, ctx);
+        return actor ? findMinigameGunBank(actor->gunBanks, bank) : nullptr;
+    }
+    auto follower = followerArg(args, index, ctx);
+    return follower ? findMinigameGunBank(follower->gunBanks, bank) : nullptr;
+}
+
+// The same for a gun that aims, which is an enemy's; the player's do not aim.
+MinigameGunBank *aimingGunBankArg(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
+    auto session = ctx.game.minigameSession();
+    auto turretPlayer = activePlayer(ctx);
+    uint32_t player = session ? session->player()->objectId : (turretPlayer ? turretPlayer->id() : kObjectInvalid);
+    auto object = getObjectOrNull(args, index, ctx);
+    return object && object->id() != player ? gunBankArg(args, index, ctx) : nullptr;
+}
+
+// The settings of the engine (0) or death (1) sound that a follower argument and
+// the index after it name, in the minigame that runs, the swoop race or the
+// turret.
+MinigameSoundSettings *soundArg(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
+    auto sound = getInt(args, index + 1);
+    if (sound < 0 || sound > 1) {
+        return nullptr;
+    }
+    if (mgSession(ctx)) {
+        auto actor = mgFollower(mgActor(args, index, ctx));
+        return actor ? &actor->soundSettings[sound] : nullptr;
+    }
+    auto follower = followerArg(args, index, ctx);
+    return follower ? &follower->soundSettings[sound] : nullptr;
 }
 
 Turret::Actor *selfActor(const RoutineContext &ctx) {
@@ -556,7 +596,7 @@ static Variable SWMG_GetGunBankCount(const std::vector<Variable> &args, const Ro
     auto follower = followerArg(args, 0, ctx);
 
     // Execute
-    return Variable::ofInt(follower ? follower->gunBankCount() : 0);
+    return Variable::ofInt(follower ? countMinigameGunBanks(follower->gunBanks) : 0);
 }
 
 static Variable SWMG_GetGunBankBulletModel(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -630,7 +670,7 @@ static Variable SWMG_SetGunBankBulletModel(const std::vector<Variable> &args, co
 static Variable SWMG_SetGunBankGunModel(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto follower = followerArg(args, 0, ctx);
-    auto bank = gunBankArg(args, 0, ctx);
+    auto bank = follower ? findMinigameGunBank(follower->gunBanks, getInt(args, 1)) : nullptr;
     auto sGunModel = getString(args, 2);
 
     // Execute
@@ -710,12 +750,10 @@ static Variable SWMG_GetLastBulletHitPart(const std::vector<Variable> &args, con
 
 static Variable SWMG_IsGunBankTargetting(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto follower = followerArg(args, 0, ctx);
-    auto bank = gunBankArg(args, 0, ctx);
+    auto bank = aimingGunBankArg(args, 0, ctx);
 
     // Execute
-    // Enemy gun banks aim; the player's do not.
-    return Variable::ofInt(bank && !follower->player ? 1 : 0);
+    return Variable::ofInt(bank ? 1 : 0);
 }
 
 static Variable SWMG_GetPlayerOffset(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -1022,13 +1060,12 @@ static Variable SWMG_GetSoundVolume(const std::vector<Variable> &args, const Rou
 
 static Variable SWMG_SetSoundVolume(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto follower = followerArg(args, 0, ctx);
-    auto nSound = getInt(args, 1);
+    auto sound = soundArg(args, 0, ctx);
     auto nValue = getInt(args, 2);
 
     // Execute
-    if (follower) {
-        activeTurret(ctx)->setSoundVolume(*follower, nSound, nValue);
+    if (sound) {
+        sound->volume = nValue;
     }
     return Variable::ofNull();
 }
@@ -1122,60 +1159,21 @@ static Variable SWMG_PlayerApplyForce(const std::vector<Variable> &args, const R
 }
 
 // The swoop race runs on MinigameSession, the turret on Turret. The SWMG_
-// routines for the player's motion, which the two share, and those for what
-// belongs to neither, the speed blur and the swoop upgrades, have one body.
-// Every other has one for each, and goes to the one that is running (see
-// sessionOrTurret).
+// routines for the player's motion, the gun banks' values and the sounds'
+// settings, which the two share, and those for what belongs to neither, the
+// speed blur and the swoop upgrades, have one body. Every other has one for
+// each, and goes to the one that is running (see sessionOrTurret).
 namespace session {
 
 namespace {
-
-MinigameSession *mgSession(const RoutineContext &ctx) {
-    return ctx.game.minigameSession();
-}
-
-uint32_t mgCallerId(const RoutineContext &ctx) {
-    if (const Variable *caller = ctx.execution.findArg(ArgKind::Caller)) {
-        return caller->objectId;
-    }
-    return kObjectInvalid;
-}
-
-// The minigame actor an object argument names; OBJECT_SELF is the caller.
-MinigameActor *mgActor(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
-    auto session = mgSession(ctx);
-    if (!session || index >= static_cast<int>(args.size()) || args[index].type != VariableType::Object) {
-        return nullptr;
-    }
-    uint32_t id = args[index].objectId;
-    if (id == kObjectSelf) {
-        id = mgCallerId(ctx);
-    }
-    return session->actorByObjectId(id);
-}
 
 MinigameActor *mgCaller(const RoutineContext &ctx) {
     auto session = mgSession(ctx);
     return session ? session->actorByObjectId(mgCallerId(ctx)) : nullptr;
 }
 
-MinigameActor *mgFollower(MinigameActor *actor) {
-    return (actor && actor->follower()) ? actor : nullptr;
-}
-
-MinigameGunBank *mgGunBank(MinigameActor *actor, int bank) {
-    if (!actor || bank < 0 || bank >= static_cast<int>(actor->gunBanks.size())) {
-        return nullptr;
-    }
-    return &actor->gunBanks[bank];
-}
-
 Variable mgObject(const MinigameActor *actor) {
     return Variable::ofObject(actor ? actor->objectId : kObjectInvalid);
-}
-
-int mgSoundSlot(int sound) {
-    return (sound >= 0 && sound < 2) ? sound : -1;
 }
 
 } // namespace
@@ -1543,80 +1541,12 @@ static Variable SWMG_GetGunBankCount(const std::vector<Variable> &args, const Ro
     auto oFollower = mgFollower(mgActor(args, 0, ctx));
 
     // Execute
-    return Variable::ofInt(oFollower ? static_cast<int>(oFollower->gunBanks.size()) : 0);
-}
-
-static Variable SWMG_GetGunBankBulletModel(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-
-    // Execute
-    return Variable::ofString(bank ? bank->spec.bullet.modelResRef : std::string());
-}
-
-static Variable SWMG_GetGunBankGunModel(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-
-    // Execute
-    return Variable::ofString(bank ? bank->spec.gunModelResRef : std::string());
-}
-
-static Variable SWMG_GetGunBankDamage(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-
-    // Execute
-    return Variable::ofInt(bank ? static_cast<int>(bank->spec.bullet.damage) : 0);
-}
-
-static Variable SWMG_GetGunBankTimeBetweenShots(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-
-    // Execute
-    return Variable::ofFloat(bank ? bank->spec.bullet.rateOfFire : 0.0f);
-}
-
-static Variable SWMG_GetGunBankLifespan(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-
-    // Execute
-    return Variable::ofFloat(bank ? bank->spec.bullet.lifespan : 0.0f);
-}
-
-static Variable SWMG_GetGunBankSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-
-    // Execute
-    return Variable::ofFloat(bank ? bank->spec.bullet.speed : 0.0f);
-}
-
-static Variable SWMG_GetGunBankTarget(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-
-    // Execute
-    return Variable::ofInt(bank ? static_cast<int>(bank->spec.bullet.targetType) : 0);
-}
-
-static Variable SWMG_SetGunBankBulletModel(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-    auto sBulletModel = getString(args, 2);
-
-    // Execute
-    if (bank) {
-        bank->spec.bullet.modelResRef = sBulletModel;
-    }
-    return Variable::ofNull();
+    return Variable::ofInt(oFollower ? countMinigameGunBanks(oFollower->gunBanks) : 0);
 }
 
 static Variable SWMG_SetGunBankGunModel(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
+    auto bank = gunBankArg(args, 0, ctx);
     auto sGunModel = getString(args, 2);
 
     // Execute
@@ -1626,79 +1556,10 @@ static Variable SWMG_SetGunBankGunModel(const std::vector<Variable> &args, const
     return Variable::ofNull();
 }
 
-static Variable SWMG_SetGunBankDamage(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-    auto nDamage = getInt(args, 2);
-
-    // Execute
-    if (bank) {
-        bank->spec.bullet.damage = static_cast<uint32_t>(glm::max(0, nDamage));
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetGunBankTimeBetweenShots(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-    auto fTBS = getFloat(args, 2);
-
-    // Execute
-    if (bank) {
-        bank->spec.bullet.rateOfFire = fTBS;
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetGunBankLifespan(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-    auto fLifespan = getFloat(args, 2);
-
-    // Execute
-    if (bank) {
-        bank->spec.bullet.lifespan = fLifespan;
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetGunBankSpeed(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-    auto fSpeed = getFloat(args, 2);
-
-    // Execute
-    if (bank) {
-        bank->spec.bullet.speed = fSpeed;
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetGunBankTarget(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-    auto nTarget = getInt(args, 2);
-
-    // Execute
-    if (bank) {
-        bank->spec.bullet.targetType = static_cast<uint32_t>(glm::max(0, nTarget));
-    }
-    return Variable::ofNull();
-}
-
 static Variable SWMG_GetLastBulletHitPart(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
     auto actor = mgCaller(ctx);
     return Variable::ofString(actor ? actor->lastBulletHitPart : std::string());
-}
-
-static Variable SWMG_IsGunBankTargetting(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto oFollower = mgFollower(mgActor(args, 0, ctx));
-    auto bank = mgGunBank(oFollower, getInt(args, 1));
-
-    // Execute: enemy banks aim at the player; player banks fire where aimed.
-    return Variable::ofInt((bank && oFollower->kind == MinigameActorKind::Enemy) ? 1 : 0);
 }
 
 static Variable SWMG_GetPlayerInvincibility(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -1721,86 +1582,6 @@ static Variable SWMG_SetPlayerInvincibility(const std::vector<Variable> &args, c
     return Variable::ofNull();
 }
 
-static Variable SWMG_GetGunBankHorizontalSpread(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-
-    // Execute
-    return Variable::ofFloat(bank ? bank->spec.horizSpread : 0.0f);
-}
-
-static Variable SWMG_GetGunBankVerticalSpread(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-
-    // Execute
-    return Variable::ofFloat(bank ? bank->spec.vertSpread : 0.0f);
-}
-
-static Variable SWMG_GetGunBankSensingRadius(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-
-    // Execute
-    return Variable::ofFloat(bank ? bank->spec.sensingRadius : 0.0f);
-}
-
-static Variable SWMG_GetGunBankInaccuracy(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-
-    // Execute
-    return Variable::ofFloat(bank ? bank->spec.inaccuracy : 0.0f);
-}
-
-static Variable SWMG_SetGunBankHorizontalSpread(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-    auto fHorizontalSpread = getFloat(args, 2);
-
-    // Execute
-    if (bank) {
-        bank->spec.horizSpread = fHorizontalSpread;
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetGunBankVerticalSpread(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-    auto fVerticalSpread = getFloat(args, 2);
-
-    // Execute
-    if (bank) {
-        bank->spec.vertSpread = fVerticalSpread;
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetGunBankSensingRadius(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-    auto fSensingRadius = getFloat(args, 2);
-
-    // Execute
-    if (bank) {
-        bank->spec.sensingRadius = fSensingRadius;
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_SetGunBankInaccuracy(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto bank = mgGunBank(mgFollower(mgActor(args, 0, ctx)), getInt(args, 1));
-    auto fInaccuracy = getFloat(args, 2);
-
-    // Execute
-    if (bank) {
-        bank->spec.inaccuracy = fInaccuracy;
-    }
-    return Variable::ofNull();
-}
-
 static Variable SWMG_GetIsInvulnerable(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto oFollower = mgFollower(mgActor(args, 0, ctx));
@@ -1816,72 +1597,6 @@ static Variable SWMG_StartInvulnerability(const std::vector<Variable> &args, con
     // Execute
     if (oFollower) {
         oFollower->invulnerableTime = oFollower->invincePeriod;
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_GetSoundFrequency(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto oFollower = mgFollower(mgActor(args, 0, ctx));
-    auto nSound = mgSoundSlot(getInt(args, 1));
-
-    // Execute
-    return Variable::ofInt((oFollower && nSound >= 0) ? oFollower->soundFrequency[nSound] : 0);
-}
-
-static Variable SWMG_SetSoundFrequency(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto oFollower = mgFollower(mgActor(args, 0, ctx));
-    auto nSound = mgSoundSlot(getInt(args, 1));
-    auto nFrequency = getInt(args, 2);
-
-    // Execute
-    if (oFollower && nSound >= 0) {
-        oFollower->soundFrequency[nSound] = nFrequency;
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_GetSoundFrequencyIsRandom(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto oFollower = mgFollower(mgActor(args, 0, ctx));
-    auto nSound = mgSoundSlot(getInt(args, 1));
-
-    // Execute
-    return Variable::ofInt((oFollower && nSound >= 0) ? oFollower->soundFrequencyRandom[nSound] : 0);
-}
-
-static Variable SWMG_SetSoundFrequencyIsRandom(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto oFollower = mgFollower(mgActor(args, 0, ctx));
-    auto nSound = mgSoundSlot(getInt(args, 1));
-    auto bIsRandom = getInt(args, 2);
-
-    // Execute
-    if (oFollower && nSound >= 0) {
-        oFollower->soundFrequencyRandom[nSound] = bIsRandom != 0 ? 1 : 0;
-    }
-    return Variable::ofNull();
-}
-
-static Variable SWMG_GetSoundVolume(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto oFollower = mgFollower(mgActor(args, 0, ctx));
-    auto nSound = mgSoundSlot(getInt(args, 1));
-
-    // Execute
-    return Variable::ofInt((oFollower && nSound >= 0) ? oFollower->soundVolume[nSound] : 0);
-}
-
-static Variable SWMG_SetSoundVolume(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto oFollower = mgFollower(mgActor(args, 0, ctx));
-    auto nSound = mgSoundSlot(getInt(args, 1));
-    auto nVolume = getInt(args, 2);
-
-    // Execute
-    if (oFollower && nSound >= 0) {
-        oFollower->soundVolume[nSound] = glm::clamp(nVolume, 0, 127);
     }
     return Variable::ofNull();
 }
@@ -1962,22 +1677,22 @@ void Routines::registerMinigameKotorRoutines() {
     insert(622, "SWMG_SetNumLoops", R_VOID, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_SetNumLoops, &SWMG_SetNumLoops>);
     insert(623, "SWMG_GetPosition", R_VECTOR, {R_OBJECT}, &sessionOrTurret<&session::SWMG_GetPosition, &SWMG_GetPosition>);
     insert(624, "SWMG_GetGunBankCount", R_INT, {R_OBJECT}, &sessionOrTurret<&session::SWMG_GetGunBankCount, &SWMG_GetGunBankCount>);
-    insert(625, "SWMG_GetGunBankBulletModel", R_STRING, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankBulletModel, &SWMG_GetGunBankBulletModel>);
-    insert(626, "SWMG_GetGunBankGunModel", R_STRING, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankGunModel, &SWMG_GetGunBankGunModel>);
-    insert(627, "SWMG_GetGunBankDamage", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankDamage, &SWMG_GetGunBankDamage>);
-    insert(628, "SWMG_GetGunBankTimeBetweenShots", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankTimeBetweenShots, &SWMG_GetGunBankTimeBetweenShots>);
-    insert(629, "SWMG_GetGunBankLifespan", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankLifespan, &SWMG_GetGunBankLifespan>);
-    insert(630, "SWMG_GetGunBankSpeed", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankSpeed, &SWMG_GetGunBankSpeed>);
-    insert(631, "SWMG_GetGunBankTarget", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankTarget, &SWMG_GetGunBankTarget>);
-    insert(632, "SWMG_SetGunBankBulletModel", R_VOID, {R_OBJECT, R_INT, R_STRING}, &sessionOrTurret<&session::SWMG_SetGunBankBulletModel, &SWMG_SetGunBankBulletModel>);
+    insert(625, "SWMG_GetGunBankBulletModel", R_STRING, {R_OBJECT, R_INT}, &SWMG_GetGunBankBulletModel);
+    insert(626, "SWMG_GetGunBankGunModel", R_STRING, {R_OBJECT, R_INT}, &SWMG_GetGunBankGunModel);
+    insert(627, "SWMG_GetGunBankDamage", R_INT, {R_OBJECT, R_INT}, &SWMG_GetGunBankDamage);
+    insert(628, "SWMG_GetGunBankTimeBetweenShots", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankTimeBetweenShots);
+    insert(629, "SWMG_GetGunBankLifespan", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankLifespan);
+    insert(630, "SWMG_GetGunBankSpeed", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankSpeed);
+    insert(631, "SWMG_GetGunBankTarget", R_INT, {R_OBJECT, R_INT}, &SWMG_GetGunBankTarget);
+    insert(632, "SWMG_SetGunBankBulletModel", R_VOID, {R_OBJECT, R_INT, R_STRING}, &SWMG_SetGunBankBulletModel);
     insert(633, "SWMG_SetGunBankGunModel", R_VOID, {R_OBJECT, R_INT, R_STRING}, &sessionOrTurret<&session::SWMG_SetGunBankGunModel, &SWMG_SetGunBankGunModel>);
-    insert(634, "SWMG_SetGunBankDamage", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetGunBankDamage, &SWMG_SetGunBankDamage>);
-    insert(635, "SWMG_SetGunBankTimeBetweenShots", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankTimeBetweenShots, &SWMG_SetGunBankTimeBetweenShots>);
-    insert(636, "SWMG_SetGunBankLifespan", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankLifespan, &SWMG_SetGunBankLifespan>);
-    insert(637, "SWMG_SetGunBankSpeed", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankSpeed, &SWMG_SetGunBankSpeed>);
-    insert(638, "SWMG_SetGunBankTarget", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetGunBankTarget, &SWMG_SetGunBankTarget>);
+    insert(634, "SWMG_SetGunBankDamage", R_VOID, {R_OBJECT, R_INT, R_INT}, &SWMG_SetGunBankDamage);
+    insert(635, "SWMG_SetGunBankTimeBetweenShots", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankTimeBetweenShots);
+    insert(636, "SWMG_SetGunBankLifespan", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankLifespan);
+    insert(637, "SWMG_SetGunBankSpeed", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankSpeed);
+    insert(638, "SWMG_SetGunBankTarget", R_VOID, {R_OBJECT, R_INT, R_INT}, &SWMG_SetGunBankTarget);
     insert(639, "SWMG_GetLastBulletHitPart", R_STRING, {}, &sessionOrTurret<&session::SWMG_GetLastBulletHitPart, &SWMG_GetLastBulletHitPart>);
-    insert(640, "SWMG_IsGunBankTargetting", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_IsGunBankTargetting, &SWMG_IsGunBankTargetting>);
+    insert(640, "SWMG_IsGunBankTargetting", R_INT, {R_OBJECT, R_INT}, &SWMG_IsGunBankTargetting);
     insert(641, "SWMG_GetPlayerOffset", R_VECTOR, {}, &SWMG_GetPlayerOffset);
     insert(642, "SWMG_GetPlayerInvincibility", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerInvincibility, &SWMG_GetPlayerInvincibility>);
     insert(643, "SWMG_GetPlayerSpeed", R_FLOAT, {}, &SWMG_GetPlayerSpeed);
@@ -1994,24 +1709,24 @@ void Routines::registerMinigameKotorRoutines() {
     insert(654, "SWMG_SetPlayerTunnelNeg", R_VOID, {R_VECTOR}, &SWMG_SetPlayerTunnelNeg);
     insert(655, "SWMG_GetPlayerOrigin", R_VECTOR, {}, &SWMG_GetPlayerOrigin);
     insert(656, "SWMG_SetPlayerOrigin", R_VOID, {R_VECTOR}, &SWMG_SetPlayerOrigin);
-    insert(657, "SWMG_GetGunBankHorizontalSpread", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankHorizontalSpread, &SWMG_GetGunBankHorizontalSpread>);
-    insert(658, "SWMG_GetGunBankVerticalSpread", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankVerticalSpread, &SWMG_GetGunBankVerticalSpread>);
-    insert(659, "SWMG_GetGunBankSensingRadius", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankSensingRadius, &SWMG_GetGunBankSensingRadius>);
-    insert(660, "SWMG_GetGunBankInaccuracy", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankInaccuracy, &SWMG_GetGunBankInaccuracy>);
-    insert(661, "SWMG_SetGunBankHorizontalSpread", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankHorizontalSpread, &SWMG_SetGunBankHorizontalSpread>);
-    insert(662, "SWMG_SetGunBankVerticalSpread", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankVerticalSpread, &SWMG_SetGunBankVerticalSpread>);
-    insert(663, "SWMG_SetGunBankSensingRadius", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankSensingRadius, &SWMG_SetGunBankSensingRadius>);
-    insert(664, "SWMG_SetGunBankInaccuracy", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankInaccuracy, &SWMG_SetGunBankInaccuracy>);
+    insert(657, "SWMG_GetGunBankHorizontalSpread", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankHorizontalSpread);
+    insert(658, "SWMG_GetGunBankVerticalSpread", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankVerticalSpread);
+    insert(659, "SWMG_GetGunBankSensingRadius", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankSensingRadius);
+    insert(660, "SWMG_GetGunBankInaccuracy", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankInaccuracy);
+    insert(661, "SWMG_SetGunBankHorizontalSpread", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankHorizontalSpread);
+    insert(662, "SWMG_SetGunBankVerticalSpread", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankVerticalSpread);
+    insert(663, "SWMG_SetGunBankSensingRadius", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankSensingRadius);
+    insert(664, "SWMG_SetGunBankInaccuracy", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankInaccuracy);
     insert(665, "SWMG_GetIsInvulnerable", R_INT, {R_OBJECT}, &sessionOrTurret<&session::SWMG_GetIsInvulnerable, &SWMG_GetIsInvulnerable>);
     insert(666, "SWMG_StartInvulnerability", R_VOID, {R_OBJECT}, &sessionOrTurret<&session::SWMG_StartInvulnerability, &SWMG_StartInvulnerability>);
     insert(667, "SWMG_GetPlayerMaxSpeed", R_FLOAT, {}, &SWMG_GetPlayerMaxSpeed);
     insert(668, "SWMG_SetPlayerMaxSpeed", R_VOID, {R_FLOAT}, &SWMG_SetPlayerMaxSpeed);
-    insert(683, "SWMG_GetSoundFrequency", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundFrequency, &SWMG_GetSoundFrequency>);
-    insert(684, "SWMG_SetSoundFrequency", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundFrequency, &SWMG_SetSoundFrequency>);
-    insert(685, "SWMG_GetSoundFrequencyIsRandom", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundFrequencyIsRandom, &SWMG_GetSoundFrequencyIsRandom>);
-    insert(686, "SWMG_SetSoundFrequencyIsRandom", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundFrequencyIsRandom, &SWMG_SetSoundFrequencyIsRandom>);
-    insert(687, "SWMG_GetSoundVolume", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundVolume, &SWMG_GetSoundVolume>);
-    insert(688, "SWMG_SetSoundVolume", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundVolume, &SWMG_SetSoundVolume>);
+    insert(683, "SWMG_GetSoundFrequency", R_INT, {R_OBJECT, R_INT}, &SWMG_GetSoundFrequency);
+    insert(684, "SWMG_SetSoundFrequency", R_VOID, {R_OBJECT, R_INT, R_INT}, &SWMG_SetSoundFrequency);
+    insert(685, "SWMG_GetSoundFrequencyIsRandom", R_INT, {R_OBJECT, R_INT}, &SWMG_GetSoundFrequencyIsRandom);
+    insert(686, "SWMG_SetSoundFrequencyIsRandom", R_VOID, {R_OBJECT, R_INT, R_INT}, &SWMG_SetSoundFrequencyIsRandom);
+    insert(687, "SWMG_GetSoundVolume", R_INT, {R_OBJECT, R_INT}, &SWMG_GetSoundVolume);
+    insert(688, "SWMG_SetSoundVolume", R_VOID, {R_OBJECT, R_INT, R_INT}, &SWMG_SetSoundVolume);
     insert(717, "SWMG_GetPlayerTunnelInfinite", R_VECTOR, {}, &SWMG_GetPlayerTunnelInfinite);
     insert(718, "SWMG_SetPlayerTunnelInfinite", R_VOID, {R_VECTOR}, &SWMG_SetPlayerTunnelInfinite);
 }
@@ -2062,22 +1777,22 @@ void Routines::registerMinigameTslRoutines() {
     insert(622, "SWMG_SetNumLoops", R_VOID, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_SetNumLoops, &SWMG_SetNumLoops>);
     insert(623, "SWMG_GetPosition", R_VECTOR, {R_OBJECT}, &sessionOrTurret<&session::SWMG_GetPosition, &SWMG_GetPosition>);
     insert(624, "SWMG_GetGunBankCount", R_INT, {R_OBJECT}, &sessionOrTurret<&session::SWMG_GetGunBankCount, &SWMG_GetGunBankCount>);
-    insert(625, "SWMG_GetGunBankBulletModel", R_STRING, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankBulletModel, &SWMG_GetGunBankBulletModel>);
-    insert(626, "SWMG_GetGunBankGunModel", R_STRING, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankGunModel, &SWMG_GetGunBankGunModel>);
-    insert(627, "SWMG_GetGunBankDamage", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankDamage, &SWMG_GetGunBankDamage>);
-    insert(628, "SWMG_GetGunBankTimeBetweenShots", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankTimeBetweenShots, &SWMG_GetGunBankTimeBetweenShots>);
-    insert(629, "SWMG_GetGunBankLifespan", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankLifespan, &SWMG_GetGunBankLifespan>);
-    insert(630, "SWMG_GetGunBankSpeed", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankSpeed, &SWMG_GetGunBankSpeed>);
-    insert(631, "SWMG_GetGunBankTarget", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankTarget, &SWMG_GetGunBankTarget>);
-    insert(632, "SWMG_SetGunBankBulletModel", R_VOID, {R_OBJECT, R_INT, R_STRING}, &sessionOrTurret<&session::SWMG_SetGunBankBulletModel, &SWMG_SetGunBankBulletModel>);
+    insert(625, "SWMG_GetGunBankBulletModel", R_STRING, {R_OBJECT, R_INT}, &SWMG_GetGunBankBulletModel);
+    insert(626, "SWMG_GetGunBankGunModel", R_STRING, {R_OBJECT, R_INT}, &SWMG_GetGunBankGunModel);
+    insert(627, "SWMG_GetGunBankDamage", R_INT, {R_OBJECT, R_INT}, &SWMG_GetGunBankDamage);
+    insert(628, "SWMG_GetGunBankTimeBetweenShots", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankTimeBetweenShots);
+    insert(629, "SWMG_GetGunBankLifespan", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankLifespan);
+    insert(630, "SWMG_GetGunBankSpeed", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankSpeed);
+    insert(631, "SWMG_GetGunBankTarget", R_INT, {R_OBJECT, R_INT}, &SWMG_GetGunBankTarget);
+    insert(632, "SWMG_SetGunBankBulletModel", R_VOID, {R_OBJECT, R_INT, R_STRING}, &SWMG_SetGunBankBulletModel);
     insert(633, "SWMG_SetGunBankGunModel", R_VOID, {R_OBJECT, R_INT, R_STRING}, &sessionOrTurret<&session::SWMG_SetGunBankGunModel, &SWMG_SetGunBankGunModel>);
-    insert(634, "SWMG_SetGunBankDamage", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetGunBankDamage, &SWMG_SetGunBankDamage>);
-    insert(635, "SWMG_SetGunBankTimeBetweenShots", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankTimeBetweenShots, &SWMG_SetGunBankTimeBetweenShots>);
-    insert(636, "SWMG_SetGunBankLifespan", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankLifespan, &SWMG_SetGunBankLifespan>);
-    insert(637, "SWMG_SetGunBankSpeed", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankSpeed, &SWMG_SetGunBankSpeed>);
-    insert(638, "SWMG_SetGunBankTarget", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetGunBankTarget, &SWMG_SetGunBankTarget>);
+    insert(634, "SWMG_SetGunBankDamage", R_VOID, {R_OBJECT, R_INT, R_INT}, &SWMG_SetGunBankDamage);
+    insert(635, "SWMG_SetGunBankTimeBetweenShots", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankTimeBetweenShots);
+    insert(636, "SWMG_SetGunBankLifespan", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankLifespan);
+    insert(637, "SWMG_SetGunBankSpeed", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankSpeed);
+    insert(638, "SWMG_SetGunBankTarget", R_VOID, {R_OBJECT, R_INT, R_INT}, &SWMG_SetGunBankTarget);
     insert(639, "SWMG_GetLastBulletHitPart", R_STRING, {}, &sessionOrTurret<&session::SWMG_GetLastBulletHitPart, &SWMG_GetLastBulletHitPart>);
-    insert(640, "SWMG_IsGunBankTargetting", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_IsGunBankTargetting, &SWMG_IsGunBankTargetting>);
+    insert(640, "SWMG_IsGunBankTargetting", R_INT, {R_OBJECT, R_INT}, &SWMG_IsGunBankTargetting);
     insert(641, "SWMG_GetPlayerOffset", R_VECTOR, {}, &SWMG_GetPlayerOffset);
     insert(642, "SWMG_GetPlayerInvincibility", R_FLOAT, {}, &sessionOrTurret<&session::SWMG_GetPlayerInvincibility, &SWMG_GetPlayerInvincibility>);
     insert(643, "SWMG_GetPlayerSpeed", R_FLOAT, {}, &SWMG_GetPlayerSpeed);
@@ -2094,24 +1809,24 @@ void Routines::registerMinigameTslRoutines() {
     insert(654, "SWMG_SetPlayerTunnelNeg", R_VOID, {R_VECTOR}, &SWMG_SetPlayerTunnelNeg);
     insert(655, "SWMG_GetPlayerOrigin", R_VECTOR, {}, &SWMG_GetPlayerOrigin);
     insert(656, "SWMG_SetPlayerOrigin", R_VOID, {R_VECTOR}, &SWMG_SetPlayerOrigin);
-    insert(657, "SWMG_GetGunBankHorizontalSpread", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankHorizontalSpread, &SWMG_GetGunBankHorizontalSpread>);
-    insert(658, "SWMG_GetGunBankVerticalSpread", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankVerticalSpread, &SWMG_GetGunBankVerticalSpread>);
-    insert(659, "SWMG_GetGunBankSensingRadius", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankSensingRadius, &SWMG_GetGunBankSensingRadius>);
-    insert(660, "SWMG_GetGunBankInaccuracy", R_FLOAT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetGunBankInaccuracy, &SWMG_GetGunBankInaccuracy>);
-    insert(661, "SWMG_SetGunBankHorizontalSpread", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankHorizontalSpread, &SWMG_SetGunBankHorizontalSpread>);
-    insert(662, "SWMG_SetGunBankVerticalSpread", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankVerticalSpread, &SWMG_SetGunBankVerticalSpread>);
-    insert(663, "SWMG_SetGunBankSensingRadius", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankSensingRadius, &SWMG_SetGunBankSensingRadius>);
-    insert(664, "SWMG_SetGunBankInaccuracy", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &sessionOrTurret<&session::SWMG_SetGunBankInaccuracy, &SWMG_SetGunBankInaccuracy>);
+    insert(657, "SWMG_GetGunBankHorizontalSpread", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankHorizontalSpread);
+    insert(658, "SWMG_GetGunBankVerticalSpread", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankVerticalSpread);
+    insert(659, "SWMG_GetGunBankSensingRadius", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankSensingRadius);
+    insert(660, "SWMG_GetGunBankInaccuracy", R_FLOAT, {R_OBJECT, R_INT}, &SWMG_GetGunBankInaccuracy);
+    insert(661, "SWMG_SetGunBankHorizontalSpread", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankHorizontalSpread);
+    insert(662, "SWMG_SetGunBankVerticalSpread", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankVerticalSpread);
+    insert(663, "SWMG_SetGunBankSensingRadius", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankSensingRadius);
+    insert(664, "SWMG_SetGunBankInaccuracy", R_VOID, {R_OBJECT, R_INT, R_FLOAT}, &SWMG_SetGunBankInaccuracy);
     insert(665, "SWMG_GetIsInvulnerable", R_INT, {R_OBJECT}, &sessionOrTurret<&session::SWMG_GetIsInvulnerable, &SWMG_GetIsInvulnerable>);
     insert(666, "SWMG_StartInvulnerability", R_VOID, {R_OBJECT}, &sessionOrTurret<&session::SWMG_StartInvulnerability, &SWMG_StartInvulnerability>);
     insert(667, "SWMG_GetPlayerMaxSpeed", R_FLOAT, {}, &SWMG_GetPlayerMaxSpeed);
     insert(668, "SWMG_SetPlayerMaxSpeed", R_VOID, {R_FLOAT}, &SWMG_SetPlayerMaxSpeed);
-    insert(683, "SWMG_GetSoundFrequency", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundFrequency, &SWMG_GetSoundFrequency>);
-    insert(684, "SWMG_SetSoundFrequency", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundFrequency, &SWMG_SetSoundFrequency>);
-    insert(685, "SWMG_GetSoundFrequencyIsRandom", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundFrequencyIsRandom, &SWMG_GetSoundFrequencyIsRandom>);
-    insert(686, "SWMG_SetSoundFrequencyIsRandom", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundFrequencyIsRandom, &SWMG_SetSoundFrequencyIsRandom>);
-    insert(687, "SWMG_GetSoundVolume", R_INT, {R_OBJECT, R_INT}, &sessionOrTurret<&session::SWMG_GetSoundVolume, &SWMG_GetSoundVolume>);
-    insert(688, "SWMG_SetSoundVolume", R_VOID, {R_OBJECT, R_INT, R_INT}, &sessionOrTurret<&session::SWMG_SetSoundVolume, &SWMG_SetSoundVolume>);
+    insert(683, "SWMG_GetSoundFrequency", R_INT, {R_OBJECT, R_INT}, &SWMG_GetSoundFrequency);
+    insert(684, "SWMG_SetSoundFrequency", R_VOID, {R_OBJECT, R_INT, R_INT}, &SWMG_SetSoundFrequency);
+    insert(685, "SWMG_GetSoundFrequencyIsRandom", R_INT, {R_OBJECT, R_INT}, &SWMG_GetSoundFrequencyIsRandom);
+    insert(686, "SWMG_SetSoundFrequencyIsRandom", R_VOID, {R_OBJECT, R_INT, R_INT}, &SWMG_SetSoundFrequencyIsRandom);
+    insert(687, "SWMG_GetSoundVolume", R_INT, {R_OBJECT, R_INT}, &SWMG_GetSoundVolume);
+    insert(688, "SWMG_SetSoundVolume", R_VOID, {R_OBJECT, R_INT, R_INT}, &SWMG_SetSoundVolume);
     insert(717, "SWMG_GetPlayerTunnelInfinite", R_VECTOR, {}, &SWMG_GetPlayerTunnelInfinite);
     insert(718, "SWMG_SetPlayerTunnelInfinite", R_VOID, {R_VECTOR}, &SWMG_SetPlayerTunnelInfinite);
     insert(782, "SWMG_GetSwoopUpgrade", R_INT, {R_INT}, &SWMG_GetSwoopUpgrade);

@@ -630,9 +630,90 @@ enum class MinigameActorKind {
     Obstacle
 };
 
+/**
+ * Rate-of-fire gate for a single gun bank: the bank's time between shots. A
+ * shot fired in the update it came due in counts from when it was due, so a
+ * gun that keeps firing is as fast at any frame rate.
+ */
+class MinigameGunTimer {
+public:
+    explicit MinigameGunTimer(float rateOfFire = 0.0f) :
+        _rateOfFire(rateOfFire) {
+    }
+
+    void update(float dt);
+
+    bool ready() const { return _cooldown <= 0.0f; }
+
+    /**
+     * Consume the gate: returns false (and changes nothing) when still cooling
+     * down, otherwise arms the cooldown and returns true.
+     */
+    bool tryFire();
+
+    /** After a shot, whether the next was due in the same update too, and is taken. */
+    bool catchUp();
+
+    /** How long before the end of the last update the shot just taken was due. */
+    float overdue() const { return _overdue; }
+
+    /**
+     * A new time between shots. A shot counting down within the old time is
+     * brought forward, or put back, by the difference.
+     */
+    void setRateOfFire(float rateOfFire);
+
+    float cooldown() const { return _cooldown; }
+    float rateOfFire() const { return _rateOfFire; }
+
+private:
+    float _rateOfFire {0.0f};
+    float _cooldown {0.0f};
+    /** How long ago the cooldown ran out, at the end of the update it did in. */
+    float _overdue {0.0f};
+};
+
 struct MinigameGunBank {
+    /** The bank as authored, changed by scripts. */
     MinigameGunBankSpec spec;
-    float cooldown {0.0f};
+    MinigameGunTimer timer;
+
+    /** An authored value that the routines that set it would refuse is not taken. */
+    explicit MinigameGunBank(MinigameGunBankSpec authored);
+};
+
+/**
+ * Scripts number a follower's gun banks by bank id. The bank with the id, the
+ * last one if several share it, or none.
+ */
+template <class Bank>
+Bank *findMinigameGunBank(std::vector<Bank> &banks, int bankId) {
+    for (auto it = banks.rbegin(); it != banks.rend(); ++it) {
+        if (static_cast<int>(it->spec.bankId) == bankId) {
+            return &*it;
+        }
+    }
+    return nullptr;
+}
+
+/** One more than the highest bank id: the ids below it without a bank count too. */
+template <class Bank>
+int countMinigameGunBanks(const std::vector<Bank> &banks) {
+    int count = 0;
+    for (const auto &bank : banks) {
+        count = glm::max(count, static_cast<int>(bank.spec.bankId) + 1);
+    }
+    return count;
+}
+
+/**
+ * What scripts set of a follower's engine (0) or death (1) sound. The engine is
+ * silent until a script sets its volume.
+ */
+struct MinigameSoundSettings {
+    int volume {0};
+    int frequency {0};
+    int frequencyIsRandom {0};
 };
 
 /**
@@ -686,11 +767,7 @@ struct MinigameActor {
 
     std::vector<MinigameGunBank> gunBanks;
 
-    // Per-sound playback settings (0 = engine, 1 = death). The engine is silent
-    // until a script sets its volume.
-    std::array<int, 2> soundFrequency {0, 0};
-    std::array<int, 2> soundFrequencyRandom {0, 0};
-    std::array<int, 2> soundVolume {0, 0};
+    std::array<MinigameSoundSettings, 2> soundSettings;
 
     // Obstacle collision geometry (the model's "hitbump"), world space.
     bool hasHitbump {false};

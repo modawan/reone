@@ -221,40 +221,6 @@ glm::quat turretOrientation(const glm::vec3 &degrees) {
            glm::angleAxis(glm::radians(degrees.y), glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
-void TurretGunTimer::update(float dt) {
-    if (_cooldown <= 0.0f) {
-        _overdue = 0.0f;
-        return;
-    }
-    // A shot since the last update was due that much earlier.
-    const float remaining = _cooldown - dt - _overdue;
-    _cooldown = glm::max(0.0f, remaining);
-    _overdue = glm::max(0.0f, -remaining);
-}
-
-bool TurretGunTimer::tryFire() {
-    if (_cooldown > 0.0f) {
-        return false;
-    }
-    _cooldown = _rateOfFire;
-    return true;
-}
-
-bool TurretGunTimer::catchUp() {
-    if (_rateOfFire <= 0.0f || _overdue < _rateOfFire) {
-        return false;
-    }
-    _overdue -= _rateOfFire;
-    return true;
-}
-
-void TurretGunTimer::setRateOfFire(float rateOfFire) {
-    if (_cooldown > 0.0f && _cooldown < _rateOfFire) {
-        _cooldown -= _rateOfFire - rateOfFire;
-    }
-    _rateOfFire = rateOfFire;
-}
-
 bool TurretBullet::advance(float dt) {
     previousPosition = position;
     const float left = lifespan - life;
@@ -460,24 +426,7 @@ void Turret::loadGunBanks(const std::vector<MinigameGunBankSpec> &specs,
                           const std::vector<std::shared_ptr<ModelSceneNode>> &models,
                           std::vector<GunBank> &out) {
     for (const auto &spec : specs) {
-        GunBank bank;
-        bank.spec = spec;
-        // A value the routines that set it would refuse is not taken.
-        auto &bullet = bank.spec.bullet;
-        bullet.speed = glm::max(0.0f, bullet.speed);
-        bullet.rateOfFire = glm::max(0.0f, bullet.rateOfFire);
-        bullet.lifespan = glm::max(0.0f, bullet.lifespan);
-        if ((bullet.targetType & ~3u) != 0) {
-            bullet.targetType = 0;
-        }
-        for (float *spread : {&bank.spec.horizSpread, &bank.spec.vertSpread}) {
-            if (*spread < 0.0f && *spread != -1.0f) {
-                *spread = 0.0f;
-            }
-        }
-        bank.spec.sensingRadius = glm::max(0.0f, bank.spec.sensingRadius);
-        bank.spec.inaccuracy = glm::max(0.0f, bank.spec.inaccuracy);
-        bank.timer = TurretGunTimer(bullet.rateOfFire);
+        GunBank bank(spec);
         bank.modelNode = loadModel(spec.gunModelResRef);
         auto mount = gunBankMount(models, spec.bankId);
         if (bank.modelNode && mount) {
@@ -560,7 +509,7 @@ void Turret::startEngineSound(Follower &follower) {
     follower.engineSource = _services.audio.mixer.play(std::move(clip), AudioType::Sound, minigameSoundGroup(follower.player), 1.0f, true, position);
     // A clip the mixer cannot play gives no source.
     if (follower.engineSource) {
-        follower.engineSource->setGainScale(minigameEngineGainScale(follower.sounds[0].volume));
+        follower.engineSource->setGainScale(minigameEngineGainScale(follower.soundSettings[0].volume));
     }
 }
 
@@ -568,18 +517,6 @@ void Turret::stopEngineSound(Follower &follower) {
     if (follower.engineSource) {
         follower.engineSource->stop();
         follower.engineSource.reset();
-    }
-}
-
-void Turret::setSoundVolume(Follower &follower, int sound, int volume) {
-    if (sound < 0 || sound >= static_cast<int>(follower.sounds.size())) {
-        return;
-    }
-    follower.sounds[sound].volume = volume;
-    if (sound == 0) {
-        if (follower.engineSource) {
-            follower.engineSource->setGainScale(minigameEngineGainScale(volume));
-        }
     }
 }
 
@@ -1128,6 +1065,7 @@ void Turret::updateFollower(Follower &follower, float dt) {
         follower.forward = turretFireDirection(follower.orientation);
     }
     if (follower.engineSource) {
+        follower.engineSource->setGainScale(minigameEngineGainScale(follower.soundSettings[0].volume));
         follower.engineSource->setPosition(follower.position);
     }
     follower.invincibilityTimer = glm::max(0.0f, follower.invincibilityTimer - dt);
@@ -1814,23 +1752,6 @@ void Turret::removeAnimation(Actor &actor, const std::string &name) {
     for (auto &model : actor.models) {
         model->removeAnimation(name);
     }
-}
-
-Turret::GunBank *Turret::Follower::gunBank(int bankId) {
-    for (auto it = gunBanks.rbegin(); it != gunBanks.rend(); ++it) {
-        if (static_cast<int>(it->spec.bankId) == bankId) {
-            return &*it;
-        }
-    }
-    return nullptr;
-}
-
-int Turret::Follower::gunBankCount() const {
-    int count = 0;
-    for (const auto &bank : gunBanks) {
-        count = glm::max(count, static_cast<int>(bank.spec.bankId) + 1);
-    }
-    return count;
 }
 
 void Turret::setGunModel(Follower &follower, GunBank &gunBank, const std::string &resRef) {

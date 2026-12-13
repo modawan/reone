@@ -553,6 +553,61 @@ bool MinigameHeartbeat::pass(float &time) {
     return true;
 }
 
+// Guns
+
+void MinigameGunTimer::update(float dt) {
+    if (_cooldown <= 0.0f) {
+        _overdue = 0.0f;
+        return;
+    }
+    // A shot since the last update was due that much earlier.
+    const float remaining = _cooldown - dt - _overdue;
+    _cooldown = glm::max(0.0f, remaining);
+    _overdue = glm::max(0.0f, -remaining);
+}
+
+bool MinigameGunTimer::tryFire() {
+    if (_cooldown > 0.0f) {
+        return false;
+    }
+    _cooldown = _rateOfFire;
+    return true;
+}
+
+bool MinigameGunTimer::catchUp() {
+    if (_rateOfFire <= 0.0f || _overdue < _rateOfFire) {
+        return false;
+    }
+    _overdue -= _rateOfFire;
+    return true;
+}
+
+void MinigameGunTimer::setRateOfFire(float rateOfFire) {
+    if (_cooldown > 0.0f && _cooldown < _rateOfFire) {
+        _cooldown -= _rateOfFire - rateOfFire;
+    }
+    _rateOfFire = rateOfFire;
+}
+
+MinigameGunBank::MinigameGunBank(MinigameGunBankSpec authored) :
+    spec(std::move(authored)) {
+    auto &bullet = spec.bullet;
+    bullet.speed = glm::max(0.0f, bullet.speed);
+    bullet.rateOfFire = glm::max(0.0f, bullet.rateOfFire);
+    bullet.lifespan = glm::max(0.0f, bullet.lifespan);
+    if ((bullet.targetType & ~3u) != 0) {
+        bullet.targetType = 0;
+    }
+    for (float *spread : {&spec.horizSpread, &spec.vertSpread}) {
+        if (*spread < 0.0f && *spread != -1.0f) {
+            *spread = 0.0f;
+        }
+    }
+    spec.sensingRadius = glm::max(0.0f, spec.sensingRadius);
+    spec.inaccuracy = glm::max(0.0f, spec.inaccuracy);
+    timer = MinigameGunTimer(bullet.rateOfFire);
+}
+
 // Session
 
 void MinigameSession::load(const MinigameSpec &spec,
@@ -615,7 +670,7 @@ void MinigameSession::load(const MinigameSpec &spec,
     applyFollower(player, spec.player.hitPoints, spec.player.maxHitPoints, spec.player.sphereRadius,
                   spec.player.invincePeriod, spec.player.bumpDamage, spec.player.numLoops);
     for (const auto &bank : spec.player.gunBanks) {
-        player.gunBanks.push_back({bank, 0.0f});
+        player.gunBanks.emplace_back(bank);
     }
     player.track = std::move(playerTrack);
     _actors.push_back(std::move(player));
@@ -636,7 +691,7 @@ void MinigameSession::load(const MinigameSpec &spec,
         applyFollower(enemy, enemySpec.hitPoints, enemySpec.maxHitPoints, enemySpec.sphereRadius,
                       enemySpec.invincePeriod, enemySpec.bumpDamage, enemySpec.numLoops);
         for (const auto &bank : enemySpec.gunBanks) {
-            enemy.gunBanks.push_back({bank, 0.0f});
+            enemy.gunBanks.emplace_back(bank);
         }
         if (i < enemyTracks.size()) {
             enemy.track = std::move(enemyTracks[i]);
@@ -916,13 +971,10 @@ void MinigameSession::updatePlayerGuns(float dt, bool press) {
     auto &p = _actors.front();
     for (size_t i = 0; i < p.gunBanks.size(); ++i) {
         auto &bank = p.gunBanks[i];
-        if (bank.cooldown > 0.0f) {
-            bank.cooldown = glm::max(0.0f, bank.cooldown - dt);
-        }
-        if (!press || !p.listed || bank.cooldown > 0.0f) {
+        bank.timer.update(dt);
+        if (!press || !p.listed || !bank.timer.tryFire()) {
             continue;
         }
-        bank.cooldown = bank.spec.bullet.rateOfFire;
         _host.onMinigameGunFired(p, i);
         gunFired(p, i);
     }
