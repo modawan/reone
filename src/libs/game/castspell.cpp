@@ -1127,7 +1127,7 @@ bool queueSpellImpact(Game &game, const Spell &spell, Object &caster,
                       const SpellCastContext &context, const std::shared_ptr<Object> &item, uint32_t delayMilliseconds) {
     const auto module = game.module();
     if (!caster.isRuntimeLive()) {
-        warn("Spell impact rejected: caster no longer active");
+        warn("Spell impact rejected: caster no longer active", LogChannel::GameCombat);
         return false;
     }
     SavedEventRecord event;
@@ -1147,7 +1147,7 @@ bool queueSpellImpact(Game &game, const Spell &spell, Object &caster,
     event.payload = std::move(impact);
     const bool bound = event.bindObjectReferences(game);
     if (!bound) {
-        warn("Spell impact rejected: object reference could not be resolved");
+        warn("Spell impact rejected: object reference could not be resolved", LogChannel::GameCombat);
         return false;
     }
     debug(LogChannel::GameCombat, "Spell queued: actor=%u spell=%d delay=%u script=%s", caster.id(), context.spellId, delayMilliseconds, spell.impactScript);
@@ -1178,7 +1178,7 @@ void runSpellImpact(Game &game, const Spell &spell, Object &caster,
         ~ClearLevelOverride() { caster.spellScriptContext().levelOverride.reset(); }
     } clearLevelOverride {caster};
     if (spell.impactScript.empty()) {
-        warn("Spell impact has no script: " + std::to_string(static_cast<int>(spell.type)));
+        warn("Spell impact has no script: " + std::to_string(static_cast<int>(spell.type)), LogChannel::GameCombat);
         return;
     }
     std::vector<script::Argument> args {
