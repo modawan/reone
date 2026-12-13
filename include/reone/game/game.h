@@ -3342,6 +3342,8 @@ private:
     bool isDownForSelection(const Creature &creature) const;
     /** An animated camera goes by \p worldDt, the world's time, and any other by the frame's \p dt. */
     void updateCamera(float dt, float worldDt);
+    /** Places the listener of positional sounds by the camera in use. */
+    void updateListener();
     /**
      * Renders the environment and ambient scale of the room the leader stands
      * in, or of the room under the camera while a conversation shot is up.

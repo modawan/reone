@@ -84,7 +84,7 @@ public:
                                bool queue,
                                bool overlay) override;
     void removeMinigameAnimation(const MinigameActor &actor, const std::string &name) override;
-    void playMinigameSound(const std::string &resRef, const glm::vec3 &position) override;
+    void playMinigameSound(const MinigameActor &actor, const std::string &resRef, float gain) override;
     void onMinigameActorDied(const MinigameActor &actor) override;
 
     // END IMinigameView
