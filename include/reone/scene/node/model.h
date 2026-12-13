@@ -100,6 +100,15 @@ public:
         bool transition {false}; /**< blending in over the channel beneath */
         bool finished {false};   /**< finished channels will be erased from the queue */
         float weight {1.0f};     /**< how far a layer, or a channel blending in, pulls the nodes toward its own state */
+        /**
+         * Where each node stood as the channel first pulled it, for a node
+         * nothing beneath the channel animates: the channel pulls it from
+         * there, so its pull runs the same at any frame rate. A channel
+         * blending in drops them once it is blended in, and a layer once it
+         * finishes at full weight, so it fades out from where the nodes
+         * stand then.
+         */
+        std::unordered_map<uint16_t, glm::mat4> startByNodeNumber;
 
         AnimationChannel(graphics::Animation &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties) :
             anim(&anim),
@@ -437,6 +446,14 @@ private:
     void rearmSingleEmitters(const std::string &animationRoot);
     void computeAnimationStates(AnimationChannel &channel, float time, const graphics::ModelNode &modelNode, const graphics::ModelNode &animNode);
     void applyAnimationStates(const graphics::ModelNode &modelNode, size_t layers);
+
+    /** Marks \p channel finished; a layer at full weight then drops where its nodes stood as it first pulled them. */
+    static void finishChannel(AnimationChannel &channel);
+    /**
+     * What \p node shows of \p channel blending in over \p beneath, at the
+     * channel's weight.
+     */
+    static AnimationState blendChannelStates(AnimationChannel &channel, const AnimationChannel &beneath, const ModelNodeSceneNode &node);
 
     static AnimationBlendMode getAnimationBlendMode(int flags);
 

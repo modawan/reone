@@ -471,8 +471,25 @@ void ModelSceneNode::playBase(Animation &anim, std::shared_ptr<LipAnimation> lip
         // transition time from the last pose of the one it replaces.
         bool transition = false;
         if (!_animChannels.empty()) {
-            _animChannels[0].freeze = true;
-            _animChannels[0].transition = false;
+            auto &replaced = _animChannels[0];
+            // One still blending in is held as it is shown, mixed with the
+            // one beneath it, so the new animation blends from that pose.
+            if (replaced.transition && _animChannels.size() > 1) {
+                std::unordered_map<uint16_t, AnimationState> shown;
+                for (const auto *states : {&replaced.stateByNodeNumber, &_animChannels[1].stateByNodeNumber}) {
+                    for (const auto &[number, _] : *states) {
+                        auto node = _nodeByNumber.find(number);
+                        if (node != _nodeByNumber.end() && shown.count(number) == 0) {
+                            shown[number] = blendChannelStates(replaced, _animChannels[1], *node->second);
+                        }
+                    }
+                }
+                replaced.stateByNodeNumber = std::move(shown);
+                replaced.startByNodeNumber.clear();
+                replaced.weight = 1.0f;
+            }
+            replaced.freeze = true;
+            replaced.transition = false;
             transition = true;
         }
         _animChannels.push_front(AnimationChannel(anim, lipAnim, properties));
@@ -547,7 +564,7 @@ bool ModelSceneNode::fadeOutLayer(const std::string &name) {
         if (_animChannels[i].anim->name() != lower) {
             continue;
         }
-        _animChannels[i].finished = true;
+        finishChannel(_animChannels[i]);
         found = true;
     }
     return found;
@@ -627,7 +644,9 @@ void ModelSceneNode::updateAnimations(float dt) {
         if (_animChannels.size() > layers + 1 && !_animChannels[layers].transition) {
             _animChannels.pop_back();
         }
-        if (_animChannels.size() > layers && _animChannels[layers].finished &&
+        // One that finishes while still blending in holds its last pose
+        // until it is fully in, rather than leave the one it replaces shown.
+        if (_animChannels.size() > layers && _animChannels[layers].finished && !_animChannels[layers].transition &&
             !(_animChannels[layers].properties.flags & AnimationFlags::hold)) {
             _animChannels.erase(_animChannels.begin() + static_cast<std::ptrdiff_t>(layers));
         }
@@ -753,6 +772,20 @@ void ModelSceneNode::setHiliteColor(std::optional<glm::vec3> color) {
     }
 }
 
+// A layer finished at full weight fades out from where each node stands as it
+// starts to, so a node nothing beneath it animates stays where the layer
+// leaves it. One finished before it is fully in fades back from where it is,
+// toward where the nodes stood as it first pulled them.
+void ModelSceneNode::finishChannel(AnimationChannel &channel) {
+    if (channel.finished) {
+        return;
+    }
+    channel.finished = true;
+    if ((channel.properties.flags & AnimationFlags::layer) && channel.weight >= 1.0f) {
+        channel.startByNodeNumber.clear();
+    }
+}
+
 void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt) {
     // Take length from the lip animation, if any
     float length = channelLength(channel);
@@ -775,6 +808,10 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
         float transitionTime = channel.anim->transitionTime();
         channel.weight = transitionTime > 0.0f ? glm::min(1.0f, channel.weight + dt / transitionTime) : 1.0f;
         channel.transition = channel.weight < 1.0f;
+        // Blended in, the channel no longer pulls from where the nodes stood.
+        if (!channel.transition) {
+            channel.startByNodeNumber.clear();
+        }
     }
 
     // Signal events between previous and current time, round the end of a
@@ -805,7 +842,7 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
     if (wrapped) {
         rearmSingleEmitters(channel.anim->root());
     } else if (!loop && channel.time == (backwards ? 0.0f : length)) {
-        channel.finished = true;
+        finishChannel(channel);
     }
 
     // A layer blends in over its transition time and, once finished, blends
@@ -923,6 +960,10 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float tim
 }
 
 // The transform a factor of the way from one transform to another.
+static glm::mat4 restTransform(const ModelNode &modelNode) {
+    return glm::translate(modelNode.restPosition()) * glm::mat4_cast(modelNode.restOrientation());
+}
+
 static glm::mat4 blendTransforms(const glm::mat4 &from, const glm::mat4 &to, float factor) {
     glm::vec3 scale1, scale2, translation1, translation2, skew;
     glm::quat orientation1, orientation2;
@@ -936,11 +977,72 @@ static glm::mat4 blendTransforms(const glm::mat4 &from, const glm::mat4 &to, flo
     return transform;
 }
 
+ModelSceneNode::AnimationState ModelSceneNode::blendChannelStates(AnimationChannel &channel, const AnimationChannel &beneath,
+                                                                  const ModelNodeSceneNode &node) {
+    const ModelNode &modelNode = node.modelNode();
+    const uint16_t number = modelNode.number();
+    AnimationState state1;
+    auto state1Iter = channel.stateByNodeNumber.find(number);
+    if (state1Iter != channel.stateByNodeNumber.end()) {
+        state1 = state1Iter->second;
+    }
+    AnimationState state2;
+    auto state2Iter = beneath.stateByNodeNumber.find(number);
+    if (state2Iter != beneath.stateByNodeNumber.end()) {
+        state2 = state2Iter->second;
+    }
+    // The model's root stands at rest under a channel that does not move it
+    // (see applyAnimationStates), so the blend mixes it from or toward rest.
+    if (!modelNode.parent()) {
+        for (auto *state : {&state1, &state2}) {
+            if (!(state->flags & AnimationStateFlags::transform)) {
+                state->flags |= AnimationStateFlags::transform;
+                state->transform = restTransform(modelNode);
+            }
+        }
+    }
+    // A channel blending in mixes each node it animates toward its own pose
+    // by its weight: from the pose the channel beneath holds or, where
+    // nothing beneath animates the node, from where the node stood as the
+    // blend began, so the blend runs the same at any frame rate. Its other
+    // states replace those beneath.
+    AnimationState combined;
+    if (state1.flags & AnimationStateFlags::transform && state2.flags & AnimationStateFlags::transform) {
+        combined.flags |= AnimationStateFlags::transform;
+        combined.transform = blendTransforms(state2.transform, state1.transform, channel.weight);
+    } else if (state1.flags & AnimationStateFlags::transform) {
+        auto start = channel.startByNodeNumber.try_emplace(number, node.localTransform()).first;
+        combined.flags |= AnimationStateFlags::transform;
+        combined.transform = blendTransforms(start->second, state1.transform, channel.weight);
+    } else if (state2.flags & AnimationStateFlags::transform) {
+        combined.flags |= AnimationStateFlags::transform;
+        combined.transform = state2.transform;
+    }
+    if (state1.flags & AnimationStateFlags::alpha) {
+        combined.flags |= AnimationStateFlags::alpha;
+        combined.alpha = state1.alpha;
+    }
+    if (state1.flags & AnimationStateFlags::selfIllumColor) {
+        combined.flags |= AnimationStateFlags::selfIllumColor;
+        combined.selfIllumColor = state1.selfIllumColor;
+    }
+    if (state1.flags & AnimationStateFlags::color) {
+        combined.flags |= AnimationStateFlags::color;
+        combined.color = state1.color;
+    }
+    if (state1.flags & AnimationStateFlags::birthrate) {
+        combined.flags |= AnimationStateFlags::birthrate;
+        combined.birthrate = state1.birthrate;
+    }
+    return combined;
+}
+
 void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t layers) {
     auto maybeSceneNode = _nodeByNumber.find(modelNode.number());
     if (maybeSceneNode != _nodeByNumber.end()) {
         auto sceneNode = maybeSceneNode->second;
         AnimationState combined;
+        bool blend = false;
 
         switch (_animBlendMode) {
         case AnimationBlendMode::Single:
@@ -948,52 +1050,15 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
             if (_animChannels.size() <= layers) {
                 break;
             }
-            const AnimationChannel &channel1 = _animChannels[layers];
-            AnimationState state1;
-            auto state1Iter = channel1.stateByNodeNumber.find(modelNode.number());
-            if (state1Iter != channel1.stateByNodeNumber.end()) {
-                state1 = state1Iter->second;
-            }
-            bool blend = _animBlendMode == AnimationBlendMode::Blend && channel1.transition && _animChannels.size() > layers + 1;
+            AnimationChannel &channel1 = _animChannels[layers];
+            blend = _animBlendMode == AnimationBlendMode::Blend && channel1.transition && _animChannels.size() > layers + 1;
             if (blend) {
-                const AnimationChannel &channel2 = _animChannels[layers + 1];
-                AnimationState state2;
-                auto state2Iter = channel2.stateByNodeNumber.find(modelNode.number());
-                if (state2Iter != channel2.stateByNodeNumber.end()) {
-                    state2 = state2Iter->second;
+                combined = blendChannelStates(channel1, _animChannels[layers + 1], *sceneNode);
+            } else {
+                auto state1Iter = channel1.stateByNodeNumber.find(modelNode.number());
+                if (state1Iter != channel1.stateByNodeNumber.end()) {
+                    combined = state1Iter->second;
                 }
-                // A channel blending in pulls each node it animates from where
-                // the node is toward its own pose by its weight, so the node
-                // closes most of the way well before the weight is full.
-                if (state1.flags & AnimationStateFlags::transform && state2.flags & AnimationStateFlags::transform) {
-                    combined.flags |= AnimationStateFlags::transform;
-                    combined.transform = blendTransforms(sceneNode->localTransform(), state1.transform, channel1.weight);
-                } else if (state1.flags & AnimationStateFlags::transform) {
-                    combined.flags |= AnimationStateFlags::transform;
-                    combined.transform = state1.transform;
-                } else if (state2.flags & AnimationStateFlags::transform) {
-                    combined.flags |= AnimationStateFlags::transform;
-                    combined.transform = state2.transform;
-                }
-            } else if (state1.flags & AnimationStateFlags::transform) {
-                combined.flags |= AnimationStateFlags::transform;
-                combined.transform = state1.transform;
-            }
-            if (state1.flags & AnimationStateFlags::alpha) {
-                combined.flags |= AnimationStateFlags::alpha;
-                combined.alpha = state1.alpha;
-            }
-            if (state1.flags & AnimationStateFlags::selfIllumColor) {
-                combined.flags |= AnimationStateFlags::selfIllumColor;
-                combined.selfIllumColor = state1.selfIllumColor;
-            }
-            if (state1.flags & AnimationStateFlags::color) {
-                combined.flags |= AnimationStateFlags::color;
-                combined.color = state1.color;
-            }
-            if (state1.flags & AnimationStateFlags::birthrate) {
-                combined.flags |= AnimationStateFlags::birthrate;
-                combined.birthrate = state1.birthrate;
             }
             break;
         }
@@ -1034,8 +1099,8 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
         // The model's root is placed by the newest base clip, or in an overlay
         // by any base clip, that moves it, as a clip of another model placed
         // on it does (see computeAnimationStates); otherwise it stands at rest,
-        // not where the last such clip left it.
-        if (!modelNode.parent()) {
+        // not where the last such clip left it. A blend places it itself.
+        if (!modelNode.parent() && !blend) {
             bool moved = false;
             for (size_t i = layers; i < _animChannels.size() && !moved; ++i) {
                 if (i > layers && _animBlendMode != AnimationBlendMode::Overlay) {
@@ -1047,25 +1112,36 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
             }
             if (!moved) {
                 combined.flags |= AnimationStateFlags::transform;
-                combined.transform = glm::translate(modelNode.restPosition()) * glm::mat4_cast(modelNode.restOrientation());
+                combined.transform = restTransform(modelNode);
             }
         }
 
         // Layers go over the base from the oldest to the newest. Each pulls
         // the transform of every node it animates toward its own by its
         // weight, from what lies beneath or, where nothing beneath animates
-        // the node, from where the node is; its other states replace those
-        // beneath.
+        // the node, from where the node stood as the layer first pulled it,
+        // or as it began to fade out from full weight; its other states
+        // replace those beneath.
         for (size_t i = layers; i-- > 0;) {
-            const AnimationChannel &channel = _animChannels[i];
+            AnimationChannel &channel = _animChannels[i];
             auto maybeState = channel.stateByNodeNumber.find(modelNode.number());
             if (maybeState == channel.stateByNodeNumber.end()) {
                 continue;
             }
             const AnimationState &state = maybeState->second;
             if (state.flags & AnimationStateFlags::transform) {
-                const glm::mat4 &beneath = (combined.flags & AnimationStateFlags::transform) ? combined.transform : sceneNode->localTransform();
-                combined.transform = channel.weight < 1.0f ? blendTransforms(beneath, state.transform, channel.weight) : state.transform;
+                if (channel.weight < 1.0f) {
+                    glm::mat4 beneath;
+                    if (combined.flags & AnimationStateFlags::transform) {
+                        beneath = combined.transform;
+                    } else {
+                        auto start = channel.startByNodeNumber.try_emplace(modelNode.number(), sceneNode->localTransform()).first;
+                        beneath = start->second;
+                    }
+                    combined.transform = blendTransforms(beneath, state.transform, channel.weight);
+                } else {
+                    combined.transform = state.transform;
+                }
                 combined.flags |= AnimationStateFlags::transform;
             }
             if (state.flags & AnimationStateFlags::alpha) {
