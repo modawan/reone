@@ -20,7 +20,8 @@
 namespace reone {
 
 int MemoryInputStream::read(char *outData, int length) {
-    size_t available = _length - _position;
+    // A seek may leave the position past the end; nothing is there to read.
+    size_t available = _position < _length ? _length - _position : 0;
     size_t numRead = std::min(available, static_cast<size_t>(length));
     // memcpy needs a valid source even for no bytes, and an empty stream has none.
     if (numRead > 0) {

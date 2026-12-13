@@ -8,7 +8,7 @@ runs:
           apt-get update
           apt install --no-install-recommends -y \
             cmake ninja-build build-essential g++ ccache \
-            libboost-all-dev libsdl2-dev libsdl3-dev libglew-dev libopenal-dev libmad0-dev libwxgtk3.2-dev libgmock-dev \
+            libboost-all-dev libsdl2-dev libsdl3-dev libglew-dev libopenal-dev libwxgtk3.2-dev libgmock-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
 
       - name: Configure ccache

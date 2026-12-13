@@ -40,7 +40,6 @@ option(ENABLE_THROW_SITE_TRACES "log where caught and fatal exceptions are throw
 list(PREPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
 find_package(Boost REQUIRED COMPONENTS program_options exception json)
 find_package(OpenGL REQUIRED)
-find_package(MAD REQUIRED)
 find_package(OpenAL REQUIRED)
 if(MSVC)
     find_package(SDL3 CONFIG REQUIRED)
@@ -72,7 +71,7 @@ set(IMGUI_DIR ${CMAKE_SOURCE_DIR}/extern/dearimgui)
 
 set(REONE_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/include)
 set(GLAD_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/extern/glad/include)
-include_directories(${Boost_INCLUDE_DIRS} ${SDL3_INCLUDE_DIRS} ${MAD_INCLUDE_DIR} ${CMAKE_SOURCE_DIR}/extern/glm ${REONE_INCLUDE_DIR} ${GLAD_INCLUDE_DIR} ${IMGUI_DIR})
+include_directories(${Boost_INCLUDE_DIRS} ${SDL3_INCLUDE_DIRS} ${CMAKE_SOURCE_DIR}/extern/glm ${REONE_INCLUDE_DIR} ${GLAD_INCLUDE_DIR} ${IMGUI_DIR})
 
 add_compile_definitions(BOOST_BIND_GLOBAL_PLACEHOLDERS)
 

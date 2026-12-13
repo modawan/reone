@@ -28,7 +28,8 @@ namespace audio {
 
 enum class WavAudioFormat {
     PCM = 1,
-    IMAADPCM = 0x11
+    IMAADPCM = 0x11,
+    MPEGLayer3 = 0x55
 };
 
 class IMp3DecoderFactory;
@@ -42,8 +43,14 @@ public:
 
     /**
      * Reads the WAV up to its samples and gives a decoder for them, or nothing
-     * when it has no data chunk. PCM and IMA ADPCM samples are decoded here
-     * and given as one run; an MP3 in a WAV is decoded as an MP3.
+     * when it has no data chunk. 8 and 16-bit PCM and IMA ADPCM in one or two
+     * channels, the encodings the games ship, are decoded here and given as
+     * one run. An MP3 in a WAV, behind the games' wrapper, an empty data
+     * chunk or the MPEG Layer 3 format tag, is decoded as an MP3. Any other
+     * encoding is decoded by dr_wav: 24 and 32-bit PCM, 32 and 64-bit float,
+     * A-law, mu-law, MS ADPCM, WAVE_FORMAT_EXTENSIBLE and more than two
+     * channels, which are mixed down to stereo. One dr_wav cannot decode
+     * either throws ValidationException.
      */
     std::unique_ptr<IAudioDecoder> load();
 
@@ -62,6 +69,12 @@ private:
     IMp3DecoderFactory &_mp3DecoderFactory;
 
     size_t _wavLength {0};
+    /** Where the RIFF header starts: past the wrapper of a wrapped WAV. */
+    size_t _riffStart {0};
+    /** Whether the samples are in an encoding decoded here rather than by dr_wav. */
+    bool _decodedHere {true};
+    /** Whether a fmt chunk came before the data chunk. */
+    bool _formatSeen {false};
 
     WavAudioFormat _audioFormat {WavAudioFormat::PCM};
     uint16_t _channelCount {0};
@@ -78,7 +91,10 @@ private:
     void loadFormat(ChunkHeader chunk);
     void loadIMAADPCM(uint32_t chunkSize);
     void loadPCM(uint32_t chunkSize);
+    void loadOther();
     bool readChunkHeader(ChunkHeader &chunk);
+    /** Where the chunk after one of \p size whose data starts at \p start begins. */
+    uint64_t nextChunk(uint64_t start, uint32_t size);
 
     SampleFormat getSampleFormat() const;
 };

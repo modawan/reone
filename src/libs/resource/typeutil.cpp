@@ -80,7 +80,9 @@ static std::unordered_map<ResType, std::string> g_extByType {
     {ResType::Tpc, "tpc"},
     {ResType::Mdx, "mdx"},
     {ResType::Mp3, "mp3"},
-    {ResType::Glsl, "glsl"}};
+    {ResType::Glsl, "glsl"},
+    {ResType::Ogg, "ogg"},
+    {ResType::Flac, "flac"}};
 
 static std::unordered_map<std::string, ResType> g_typeByExt;
 static bool g_typeByExtInited = false;
@@ -111,6 +113,18 @@ ResType getResTypeByExt(const std::string &ext, bool logNotFound) {
     }
 
     return it->second;
+}
+
+bool isAudioResType(ResType type) {
+    switch (type) {
+    case ResType::Wav:
+    case ResType::Mp3:
+    case ResType::Ogg:
+    case ResType::Flac:
+        return true;
+    default:
+        return false;
+    }
 }
 
 bool isGFFCompatibleResType(ResType type) {

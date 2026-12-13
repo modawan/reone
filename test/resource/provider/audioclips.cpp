@@ -25,6 +25,7 @@
 #include <gtest/gtest.h>
 
 #include "reone/audio/clip.h"
+#include "reone/audio/format/opener.h"
 #include "reone/resource/format/erfwriter.h"
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/resources.h"
@@ -32,6 +33,7 @@
 #include "reone/system/stringbuilder.h"
 
 #include "../../fixtures/archive.h"
+#include "../../fixtures/audiodata.h"
 
 using namespace reone;
 using namespace reone::resource;
@@ -233,4 +235,95 @@ TEST(AudioClips, does_not_play_the_ordinary_copy_of_a_streamed_mp3_that_does_not
     AudioClips clips(ordinary, streams);
 
     EXPECT_FALSE(static_cast<bool>(clips.get("vo")));
+}
+
+TEST(AudioClips, plays_an_ogg_or_flac_a_mod_added_over_the_stock_clip) {
+    // The games ship no Ogg or FLAC, so one is there only to replace the clip.
+    Resources ordinary;
+    Resources streams;
+    streams.addMemERF(erfWith("mus_theme", ResType::Wav, wavBytes(kStreamRate)), ResourceOwner::Global);
+    streams.addMemERF(erfWith("mus_theme", ResType::Mp3, audio::sineMonoMp3()), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("mus_theme", ResType::Ogg, audio::sineMonoVorbis()), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("mus_area", ResType::Flac, audio::triangleStereoFlac()), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("mus_area", ResType::Mp3, audio::sineMonoMp3()), ResourceOwner::Global);
+
+    AudioClips clips(ordinary, streams);
+    auto theme = clips.get("mus_theme");
+    auto area = clips.get("mus_area");
+
+    // The Ogg and the streamed MP3 are both the sine at 44.1 kHz: only the
+    // samples tell which played.
+    auto vorbis = audio::openAudio(audio::sineMonoVorbis(), audio::AudioContainer::Unknown);
+    auto expected = audio::int16Samples(*audio::AudioClip::decodeWhole(*vorbis));
+    ASSERT_TRUE(static_cast<bool>(theme));
+    EXPECT_EQ(expected, audio::int16Samples(*theme));
+    ASSERT_TRUE(static_cast<bool>(area));
+    EXPECT_EQ(audio::triangleStereoPcm(), audio::int16Samples(*area));
+}
+
+TEST(AudioClips, plays_a_clip_by_what_it_holds_not_by_its_type) {
+    // A mod renamed an Ogg .wav.
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("sfx", ResType::Wav, audio::sineMonoVorbis()), ResourceOwner::Global);
+
+    AudioClips clips(ordinary, streams);
+    auto clip = clips.get("sfx");
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(4410u, audio::int16Samples(*clip).size());
+}
+
+TEST(AudioClips, plays_the_next_format_when_an_ogg_or_flac_cannot_be_decoded) {
+    // A damaged Ogg and an Opus named .flac give no clip; the WAV plays.
+    auto damaged = audio::sineMonoVorbis();
+    damaged.resize(200);
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("vo", ResType::Ogg, damaged), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("vo", ResType::Flac, audio::sineMonoOpusFirstPage()), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("vo", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+
+    AudioClips clips(ordinary, streams);
+    auto clip = clips.get("vo");
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate);
+}
+
+TEST(AudioClips, gives_no_clip_rather_than_throwing_for_a_truncated_wav) {
+    // The WAV stops inside its fmt chunk: no clip, and no exception out of
+    // get(). One that claims more data than it has plays what it has.
+    std::string cut("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00", 22);
+    auto longData = wavBytes(kOrdinaryRate);
+    longData[40] = '\xff';
+    longData[41] = '\xff';
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("cut", ResType::Wav, ByteBuffer(cut.begin(), cut.end())), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("long", ResType::Wav, longData), ResourceOwner::Global);
+
+    AudioClips clips(ordinary, streams);
+
+    EXPECT_FALSE(static_cast<bool>(clips.get("cut")));
+    auto longClip = clips.get("long");
+    ASSERT_TRUE(static_cast<bool>(longClip));
+    EXPECT_EQ(ByteBuffer({'\xff', '\x7f'}), longClip->getFrame(0).samples);
+}
+
+TEST(AudioClips, gives_no_clip_rather_than_throwing_for_a_wav_nothing_decodes) {
+    // A WAV in an encoding nothing decodes (format tag 0x1234) used to
+    // throw out of get(), and so did one that is not a WAV at all.
+    auto unknownTag = wavBytes(kOrdinaryRate);
+    unknownTag[20] = '\x34';
+    unknownTag[21] = '\x12';
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("sfx", ResType::Wav, unknownTag), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("junk", ResType::Wav, ByteBuffer(64, '\x55')), ResourceOwner::Global);
+
+    AudioClips clips(ordinary, streams);
+
+    EXPECT_FALSE(static_cast<bool>(clips.get("sfx")));
+    EXPECT_FALSE(static_cast<bool>(clips.get("junk")));
 }

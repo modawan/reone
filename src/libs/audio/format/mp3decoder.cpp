@@ -17,85 +17,46 @@
 
 #include "reone/audio/format/mp3decoder.h"
 
+#include "dr_mp3.h"
+
+#include "reone/audio/format/pcm.h"
+
 namespace reone {
 
 namespace audio {
 
-static inline int scale(mad_fixed_t sample) {
-    // round
-    sample += (1L << (MAD_F_FRACBITS - 16));
+// One MPEG-1 Layer III frame of samples per run.
+static constexpr drmp3_uint64 kRunFrames = 1152;
 
-    // clip
-    if (sample >= MAD_F_ONE) {
-        sample = MAD_F_ONE - 1;
-    } else if (sample < -MAD_F_ONE) {
-        sample = -MAD_F_ONE;
-    }
-
-    // quantize
-    return sample >> (MAD_F_FRACBITS + 1 - 16);
-}
+struct Mp3Decoder::State {
+    drmp3 mp3;
+    bool open {false};
+};
 
 Mp3Decoder::Mp3Decoder(ByteBuffer data) :
-    _data(std::move(data)) {
-    // libmad decodes a frame only when this many bytes follow it, so without
-    // them the last frame of the data is lost.
-    _data.insert(_data.end(), MAD_BUFFER_GUARD, '\0');
-    mad_stream_init(&_stream);
-    mad_frame_init(&_frame);
-    mad_synth_init(&_synth);
-    mad_stream_buffer(&_stream, reinterpret_cast<const unsigned char *>(_data.data()), static_cast<unsigned long>(_data.size()));
+    _data(std::move(data)),
+    _state(std::make_unique<State>()) {
+    // dr_mp3 reads _data in place, so it must not move while the decoder is open.
+    _state->open = drmp3_init_memory(&_state->mp3, _data.data(), _data.size(), nullptr);
 }
 
 Mp3Decoder::~Mp3Decoder() {
-    mad_synth_finish(&_synth);
-    mad_frame_finish(&_frame);
-    mad_stream_finish(&_stream);
+    if (_state->open) {
+        drmp3_uninit(&_state->mp3);
+    }
 }
 
-// The steps and error handling of libmad's own synchronous decoder, a frame
-// per call.
 std::optional<AudioClip::Frame> Mp3Decoder::decode() {
-    while (true) {
-        if (mad_header_decode(&_frame.header, &_stream) == -1) {
-            if (!MAD_RECOVERABLE(_stream.error)) {
-                return std::nullopt;
-            }
-            continue;
-        }
-        if (mad_frame_decode(&_frame, &_stream) == -1) {
-            if (!MAD_RECOVERABLE(_stream.error)) {
-                return std::nullopt;
-            }
-            if (_stream.error != MAD_ERROR_BADCRC) {
-                continue;
-            }
-            // A frame with a bad checksum still plays, silent if the one
-            // before it was bad too.
-            if (_badLastFrame) {
-                mad_frame_mute(&_frame);
-            } else {
-                _badLastFrame = true;
-            }
-        } else {
-            _badLastFrame = false;
-        }
-        mad_synth_frame(&_synth, &_frame);
-        break;
+    if (!_state->open) {
+        return std::nullopt;
     }
-
-    const mad_pcm &pcm = _synth.pcm;
-    AudioClip::Frame run;
-    run.format = SampleFormat {pcm.channels, static_cast<int>(pcm.samplerate), SampleType::Int16};
-    run.samples.reserve(static_cast<uint64_t>(pcm.channels) * pcm.length * sizeof(int16_t));
-    for (int i = 0; i < pcm.length; ++i) {
-        for (int channel = 0; channel < pcm.channels; ++channel) {
-            int sample = scale(pcm.samples[channel][i]);
-            run.samples.push_back((sample >> 0) & 0xff);
-            run.samples.push_back((sample >> 8) & 0xff);
-        }
+    auto &mp3 = _state->mp3;
+    std::vector<drmp3_int16> samples(kRunFrames * mp3.channels);
+    drmp3_uint64 frames = drmp3_read_pcm_frames_s16(&mp3, kRunFrames, samples.data());
+    if (frames == 0) {
+        return std::nullopt;
     }
-    return run;
+    return makeInt16Run(samples.data(), static_cast<size_t>(frames), static_cast<int>(mp3.channels), static_cast<int>(mp3.sampleRate));
 }
 
 } // namespace audio

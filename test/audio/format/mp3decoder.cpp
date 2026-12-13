@@ -27,8 +27,8 @@ using namespace reone::audio;
 static ByteBuffer silentFrame(bool stereo) {
     ByteBuffer frame(417, '\0');
     frame[0] = '\xff';
-    frame[1] = '\xfb';                    // MPEG-1, Layer III, no CRC
-    frame[2] = '\x90';                    // 128 kbps, 44.1 kHz, no padding
+    frame[1] = '\xfb';                   // MPEG-1, Layer III, no CRC
+    frame[2] = '\x90';                   // 128 kbps, 44.1 kHz, no padding
     frame[3] = stereo ? '\x04' : '\xc4'; // stereo or mono
     return frame;
 }
@@ -77,6 +77,36 @@ TEST(Mp3Decoder, should_interleave_the_channels_of_a_stereo_frame) {
 TEST(Mp3Decoder, should_give_nothing_for_data_that_is_not_an_mp3) {
     // given
     auto decoder = Mp3Decoder(ByteBuffer(1024, '\x55'));
+
+    // expect
+    EXPECT_FALSE(decoder.decode().has_value());
+}
+
+TEST(Mp3Decoder, should_skip_an_id3_tag) {
+    // given an ID3v2.4 tag whose body is a whole MP3 frame (417 bytes,
+    // synchsafe 0x03 0x21), then two frames: only a decoder that skips the
+    // tag gives two frames rather than three
+    auto data = ByteBuffer {'I', 'D', '3', '\x04', '\x00', '\x00', '\x00', '\x00', '\x03', '\x21'};
+    auto tagBody = silentFrame(false);
+    data.insert(data.end(), tagBody.begin(), tagBody.end());
+    auto frames = silentFrames(2, false);
+    data.insert(data.end(), frames.begin(), frames.end());
+    auto decoder = Mp3Decoder(std::move(data));
+
+    // when
+    auto clip = AudioClip::decodeWhole(decoder);
+
+    // then both frames are decoded and nothing of the tag
+    int frameCount = 0;
+    for (int i = 0; i < clip->getFrameCount(); ++i) {
+        frameCount += static_cast<int>(clip->getFrame(i).samples.size()) / 2;
+    }
+    EXPECT_EQ(2 * 1152, frameCount);
+}
+
+TEST(Mp3Decoder, should_give_nothing_for_no_data) {
+    // given
+    auto decoder = Mp3Decoder(ByteBuffer());
 
     // expect
     EXPECT_FALSE(decoder.decode().has_value());

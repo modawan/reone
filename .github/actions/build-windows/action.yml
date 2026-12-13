@@ -24,7 +24,7 @@ runs:
       run: |-
         vcpkg install --triplet x64-windows \
           boost-algorithm boost-endian boost-format boost-functional boost-program-options boost-json boost-stacktrace \
-          glm sdl2 sdl3 glew openal-soft libmad ffmpeg wxwidgets gtest
+          glm sdl2 sdl3 glew openal-soft ffmpeg wxwidgets gtest
 
     - name: Install ccache
       shell: bash

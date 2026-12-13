@@ -48,8 +48,8 @@ public:
  *
  * The streaming directories are not part of the Odyssey raw lookup order, so
  * they are held separately and consulted explicitly rather than being given a
- * bucket they have no evidence for. Format preference is unchanged: MP3 is
- * still preferred over WAV across both, not within each.
+ * bucket they have no evidence for. Formats are preferred across both, not
+ * within each: Ogg, then FLAC, then MP3, then WAV.
  */
 class AudioClips : public IAudioClips {
 public:

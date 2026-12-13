@@ -18,10 +18,10 @@
 #include "reone/resource/provider/audioclips.h"
 
 #include "reone/audio/clip.h"
-#include "reone/audio/format/mp3decoder.h"
-#include "reone/audio/format/wavreader.h"
+#include "reone/audio/format/opener.h"
 #include "reone/resource/resources.h"
-#include "reone/system/stream/memoryinput.h"
+#include "reone/resource/typeutil.h"
+#include "reone/system/logutil.h"
 
 using namespace reone::audio;
 
@@ -56,39 +56,63 @@ std::optional<Resource> AudioClips::findClipData(const std::string &resRef, ResT
     return reads.find(_resources, id);
 }
 
+namespace {
+
+struct ClipFormat {
+    ResType type;
+    AudioContainer assumed;
+};
+
+// A clip is looked for in these formats, in this order: formats of one clip,
+// not sources of one resource. The games ship no Ogg or FLAC, so one of
+// those is there only because a mod added it to replace the clip, and goes
+// first. MP3 is preferred over WAV as before.
+//
+// A resource is decoded by what its bytes hold, not by its type: mods name
+// an MP3 or an Ogg .wav. Its type only decides what to try when the bytes
+// are not recognised.
+constexpr ClipFormat kClipFormats[] {
+    {ResType::Ogg, AudioContainer::Vorbis},
+    {ResType::Flac, AudioContainer::Flac},
+    {ResType::Mp3, AudioContainer::Mp3},
+    {ResType::Wav, AudioContainer::Wav}};
+
+std::shared_ptr<AudioClip> decodeClip(const std::string &resRef, ResType type, Resource &res, AudioContainer assumed) {
+    try {
+        auto decoder = openAudio(std::move(res.data), assumed);
+        return decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
+    } catch (const std::exception &e) {
+        // A damaged or unsupported file can fail anywhere in a decoder: a
+        // validation, the end of its data, a size no buffer can hold. Any of
+        // these gives no clip from this format.
+        warn(str(boost::format("Audio clip %s.%s cannot be decoded: %s") % resRef % getExtByResType(type) % e.what()));
+        return nullptr;
+    }
+}
+
+} // namespace
+
 std::shared_ptr<AudioClip> AudioClips::doGet(const std::string &resRef, ResourceReads &reads) {
-    std::shared_ptr<AudioClip> clip;
     bool streamedFailed = false;
     bool fromStreams = false;
-    auto m3pRes = findClipData(resRef, ResType::Mp3, reads, streamedFailed, fromStreams);
-    if (m3pRes) {
-        auto decoder = Mp3Decoder(std::move(m3pRes->data));
-        auto decoded = AudioClip::decodeWhole(decoder);
-        if (decoded->getFrameCount() > 0) {
-            clip = std::move(decoded);
-        } else {
-            // A streamed MP3 that decodes to nothing has failed to give the
-            // clip, as one that cannot be read has.
-            streamedFailed = streamedFailed || fromStreams;
+    // The next format is tried whenever one gave no clip, whether it is
+    // missing, unreadable, not decodable or decodes to nothing. What the
+    // original games do with a damaged audio file has not been observed, so
+    // this claims nothing of them.
+    for (auto &format : kClipFormats) {
+        auto res = findClipData(resRef, format.type, reads, streamedFailed, fromStreams);
+        if (!res) {
+            continue;
         }
-    }
-    // A clip is looked for as an MP3 and then as a WAV: two formats of one
-    // clip, not two sources of one resource. The WAV is tried whenever the
-    // MP3 gave no clip, whether it is missing, unreadable or does not decode.
-    // What the original games do with a damaged audio file has not been
-    // observed, so this claims nothing of them.
-    if (!clip) {
-        auto wavRes = findClipData(resRef, ResType::Wav, reads, streamedFailed, fromStreams);
-        if (wavRes) {
-            auto stream = MemoryInputStream(wavRes->data);
-            auto mp3DecoderFactory = Mp3DecoderFactory();
-            auto reader = WavReader(stream, mp3DecoderFactory);
-            if (auto decoder = reader.load()) {
-                clip = AudioClip::decodeWhole(*decoder);
-            }
+        auto clip = decodeClip(resRef, format.type, *res, format.assumed);
+        if (clip && clip->getFrameCount() > 0) {
+            return clip;
         }
+        // A streamed copy that gives no clip has failed to give it, as one
+        // that cannot be read has.
+        streamedFailed = streamedFailed || fromStreams;
     }
-    return clip;
+    return nullptr;
 }
 
 } // namespace resource

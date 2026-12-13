@@ -89,6 +89,10 @@ enum class ResType : uint16_t {
     // Mods and engine-specific
     Mp3 = 0x1000,
     Glsl = 0x1001,
+    // Ogg and FLAC are named by their extension in folders; a type id inside
+    // an ERF or RIM written by another tool is not recognised as either.
+    Ogg = 0x1002,
+    Flac = 0x1003,
 
     // Windows executable
     Cursor = 0x2000,

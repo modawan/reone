@@ -17,8 +17,6 @@
 
 #pragma once
 
-#include "mad.h"
-
 #include "reone/system/types.h"
 
 #include "../decoder.h"
@@ -27,7 +25,16 @@ namespace reone {
 
 namespace audio {
 
-/** Decodes an MP3 a frame at a time: each run is one MP3 frame's samples. */
+/**
+ * Decodes an MPEG audio stream (Layer I, II or III) with dr_mp3, a run of
+ * up to one MP3 frame's samples at a time. Junk before the first frame and an
+ * ID3 tag are skipped; the encoder delay and padding a LAME or Xing header
+ * records are not played, so a looped clip loops without a gap.
+ *
+ * The channel count and rate are the first frame's for the whole stream: an
+ * MP3 that changes them part-way, as files joined end to end can, plays
+ * wrong from the change on.
+ */
 class Mp3Decoder : public IAudioDecoder, boost::noncopyable {
 public:
     explicit Mp3Decoder(ByteBuffer data);
@@ -36,11 +43,10 @@ public:
     std::optional<AudioClip::Frame> decode() override;
 
 private:
+    struct State;
+
     ByteBuffer _data;
-    mad_stream _stream;
-    mad_frame _frame;
-    mad_synth _synth;
-    bool _badLastFrame {false};
+    std::unique_ptr<State> _state;
 };
 
 class IMp3DecoderFactory {

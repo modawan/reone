@@ -27,6 +27,9 @@ const std::string &getExtByResType(ResType type);
 ResType getResTypeByExt(const std::string &ext, bool logNotFound = true);
 bool isGFFCompatibleResType(ResType type);
 
+/** Whether \p type is a sound: WAV, MP3, Ogg or FLAC. */
+bool isAudioResType(ResType type);
+
 } // namespace resource
 
 } // namespace reone

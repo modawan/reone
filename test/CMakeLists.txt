@@ -25,6 +25,7 @@ set(TESTS_HEADERS
     ${TESTS_SOURCE_DIR}/checkutil.h
     ${TESTS_SOURCE_DIR}/fixtures/archive.h
     ${TESTS_SOURCE_DIR}/fixtures/audio.h
+    ${TESTS_SOURCE_DIR}/fixtures/audiodata.h
     ${TESTS_SOURCE_DIR}/fixtures/data.h
     ${TESTS_SOURCE_DIR}/fixtures/engine.h
     ${TESTS_SOURCE_DIR}/fixtures/game.h
@@ -42,8 +43,12 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/audio/context.cpp
     ${TESTS_SOURCE_DIR}/audio/mixer.cpp
     ${TESTS_SOURCE_DIR}/audio/format/mp3decoder.cpp
+    ${TESTS_SOURCE_DIR}/audio/format/opener.cpp
+    ${TESTS_SOURCE_DIR}/audio/format/pcm.cpp
     ${TESTS_SOURCE_DIR}/audio/format/wavreader.cpp
+    ${TESTS_SOURCE_DIR}/audio/format/wavwriter.cpp
     ${TESTS_SOURCE_DIR}/fixtures/audio.cpp
+    ${TESTS_SOURCE_DIR}/fixtures/audiodata.cpp
     ${TESTS_SOURCE_DIR}/fixtures/engine.cpp
     ${TESTS_SOURCE_DIR}/fixtures/game.cpp
     ${TESTS_SOURCE_DIR}/fixtures/graphics.cpp
