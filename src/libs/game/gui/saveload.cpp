@@ -617,7 +617,7 @@ void SaveLoad::loadGame(uint32_t number) {
         // entity it found need not be the one the player selected.
         _game.loadGame(save->descriptor);
     } catch (const std::exception &e) {
-        warn("Unable to load selected save: " + std::string(e.what()));
+        warn("Unable to load selected save: " + std::string(e.what()), LogChannel::Loading);
         showStatus("The selected game could not be loaded.");
     }
 }
