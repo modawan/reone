@@ -2110,11 +2110,31 @@ void Game::validatePreparedDestination(
     }
 }
 
+namespace {
+
+// However long a load took and however it ended, none of it was time the game
+// world lived through: a load given up leaves a world that goes on. Whoever
+// drives the frame clock has to start a new epoch before the next update, or
+// the whole load lands on the world as one enormous step. The world clock
+// does not run during a load either.
+struct LoadEpochGuard {
+    bool &timingDiscontinuity;
+    std::optional<uint64_t> &worldClockSample;
+
+    ~LoadEpochGuard() {
+        timingDiscontinuity = true;
+        worldClockSample.reset();
+    }
+};
+
+} // namespace
+
 bool Game::loadModule(
     const std::string &name,
     std::string entry,
     bool initialSaveRestore) {
     info("Preparing module '" + name + "'");
+    LoadEpochGuard loadEpochGuard {_timingDiscontinuity, _worldClockSample};
     // Every module the sequel loads but 950COR opens the music list's songs
     // of its planet, the leading digit of its name.
     if (isTSL() && !name.empty() && std::isdigit(static_cast<unsigned char>(name.front())) &&
@@ -2694,13 +2714,6 @@ bool Game::loadPreparedModule(
         }
         return false;
     }
-
-    // However long that took, none of it was time the game world lived
-    // through. Whoever drives the frame clock has to start a new epoch before
-    // the next update, or the whole load lands on the world as one enormous
-    // step. The world clock does not run during a load either.
-    _timingDiscontinuity = true;
-    _worldClockSample.reset();
     return loaded;
 }
 
@@ -3037,6 +3050,7 @@ Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor 
 
 bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
     info(LogChannel::Global, "Loading savegame '%s'", slot.directory.filename().string());
+    LoadEpochGuard loadEpochGuard {_timingDiscontinuity, _worldClockSample};
 
     // Resolve and validate the replacement before anything is given up. A
     // throw here leaves the current session and its mounts untouched, so the
