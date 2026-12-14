@@ -289,6 +289,13 @@ public:
      */
     void removeLayers();
 
+    /**
+     * Show the base clip blending in, or one played before the next update,
+     * at full weight from that update, here and on the attached models. For a
+     * model moved to new staging, whose last pose was shown somewhere else.
+     */
+    void skipTransitions();
+
     bool isAnimationPlaying(const std::string &name) const;
 
     size_t animationChannelCount() const { return _animChannels.size(); }
@@ -397,6 +404,7 @@ private:
      */
     std::deque<AnimationChannel> _animChannels;
     AnimationBlendMode _animBlendMode {AnimationBlendMode::Single};
+    bool _skipTransitions {false};
 
     // END Animation
 

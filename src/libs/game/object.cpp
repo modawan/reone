@@ -2216,6 +2216,9 @@ void Object::startStuntMode() {
     if (_sceneNode) {
         _sceneNode->setLocalTransform(glm::mat4(1.0f));
         _sceneNode->setCullingEnabled(false);
+        if (_sceneNode->type() == SceneNodeType::Model) {
+            std::static_pointer_cast<ModelSceneNode>(_sceneNode)->skipTransitions();
+        }
     }
     _stunt = true;
 }
@@ -2227,6 +2230,9 @@ void Object::stopStuntMode() {
     if (_sceneNode) {
         _sceneNode->setLocalTransform(_transform);
         _sceneNode->setCullingEnabled(true);
+        if (_sceneNode->type() == SceneNodeType::Model) {
+            std::static_pointer_cast<ModelSceneNode>(_sceneNode)->skipTransitions();
+        }
     }
     _stunt = false;
 }
