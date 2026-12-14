@@ -472,8 +472,19 @@ void ModelSceneNode::playBase(Animation &anim, std::shared_ptr<LipAnimation> lip
         // transition time from the pose the model shows.
         bool transition = false;
         if (!_animChannels.empty()) {
-            _animChannels[0].freeze = true;
-            _animChannels[0].transition = false;
+            AnimationChannel &replaced = _animChannels[0];
+            // A clip replaced while it blends in holds its nodes where they
+            // show, so those the new clip does not key stay there.
+            if (replaced.transition) {
+                for (auto &[number, state] : replaced.stateByNodeNumber) {
+                    auto sceneNode = _nodeByNumber.find(number);
+                    if ((state.flags & AnimationStateFlags::transform) && sceneNode != _nodeByNumber.end()) {
+                        state.transform = sceneNode->second->localTransform();
+                    }
+                }
+            }
+            replaced.freeze = true;
+            replaced.transition = false;
             transition = true;
         }
         _animChannels.push_front(AnimationChannel(anim, lipAnim, properties));
