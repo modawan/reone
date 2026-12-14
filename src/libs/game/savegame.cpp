@@ -310,6 +310,8 @@ void Game::processPendingSave() {
         result.message = "Unknown save execution exception";
     }
     _atStableSavePoint = false;
+    // The time the save took is not the world's.
+    _timingDiscontinuity = true;
     finalizeSaveRequest(request, std::move(result));
 }
 

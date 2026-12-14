@@ -317,18 +317,6 @@ int Engine::run() {
             _ticks = clock.micros();
             continue;
         }
-        uint64_t ticks = clock.micros();
-        if (_game->consumeTimingDiscontinuity()) {
-            // A synchronous load blocked somewhere in the last frame. Rebase
-            // onto now so that interval is not charged to the world as elapsed
-            // gameplay time: this frame opens a new epoch and starts at zero.
-            _ticks = ticks;
-        }
-        auto frameTime = (ticks - _ticks) / 10e5f;
-        _ticks = ticks;
-        if (_options.graphics.headless) {
-            frameTime = kReferenceFrameTime;
-        }
         processScriptedCommands(quit);
         if (quit) {
             break;
@@ -357,6 +345,22 @@ int Engine::run() {
         });
         if (quit || _quitDuringLoad) {
             break;
+        }
+        uint64_t ticks = clock.micros();
+        const bool discontinuity = _game->consumeTimingDiscontinuity();
+        if (discontinuity) {
+            // A synchronous load or save blocked somewhere in the last frame
+            // or in this one's input. Rebase onto now so that interval is not
+            // charged to the world as elapsed gameplay time: this frame opens
+            // a new epoch and starts at zero.
+            _ticks = ticks;
+        }
+        auto frameTime = (ticks - _ticks) / 10e5f;
+        _ticks = ticks;
+        // A headless frame lasts a fixed tick, except the one that opens a new
+        // epoch, which starts at zero there too.
+        if (_options.graphics.headless) {
+            frameTime = discontinuity ? 0.0f : kReferenceFrameTime;
         }
         _profiler->measure(kMainThreadName, kProfilerUpdateTimeIndex, [this, &frameTime]() {
             imguiNewFrame();
@@ -537,19 +541,23 @@ void Engine::processEvents(bool &quit) {
             }
             continue;
         }
-        if (imguiHandle(sdlEvent)) {
+        // The window's own events reach it whatever the developer overlay
+        // holds; any other event the overlay takes goes no further.
+        const bool windowEvent = sdlEvent.type >= SDL_EVENT_WINDOW_FIRST && sdlEvent.type <= SDL_EVENT_WINDOW_LAST;
+        if (imguiHandle(sdlEvent) && !windowEvent) {
             continue;
         }
         if (!_window->isAssociatedWith(sdlEvent)) {
-            imguiHandle(sdlEvent);
             continue;
         }
-        // While the window is out of focus the world waits. None of that time
-        // is charged to it: the frame clock and the world clock start again
-        // from the moment the window is back.
-        if (sdlEvent.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+        // While the window is out of focus the world waits, as it does while
+        // the window is dragged or resized on a system that holds the event
+        // loop until it is let go; such a drag leaves the window moved or
+        // resized. None of that time is charged to the world: the frame clock
+        // starts again from the moment the window is back.
+        if (sdlEvent.type == SDL_EVENT_WINDOW_FOCUS_GAINED || sdlEvent.type == SDL_EVENT_WINDOW_MOVED ||
+            sdlEvent.type == SDL_EVENT_WINDOW_RESIZED) {
             _ticks = _services->system.clock.micros();
-            _game->holdWorldClock();
         }
         // Moving to a display of another density, or in or out of
         // fullscreen, changes the window's pixels.

@@ -185,7 +185,9 @@ public:
         }
         _hostileScanElapsed += elapsedMilliseconds;
         if (_hostileScanElapsed > kHostileScanMilliseconds) {
-            _hostileScanElapsed = 0;
+            // The next scan is timed from when this one was due. However many
+            // came due at once, one is made.
+            _hostileScanElapsed %= kHostileScanMilliseconds;
             if (scan()) {
                 _safeElapsed = 0;
                 return false;
@@ -271,10 +273,10 @@ public:
      * Report, and clear, whether a break in gameplay time has occurred since
      * the last call.
      *
-     * Loading a module blocks for as long as reading it takes, and that wall
-     * time is not time the game world experienced. The caller owns the frame
-     * clock, so it is the caller that has to open a new epoch; this only says
-     * that one is due.
+     * Loading a module blocks for as long as reading it takes, and writing a
+     * save for as long as that takes, and that wall time is not time the game
+     * world experienced. The caller owns the frame clock, so it is the caller
+     * that has to open a new epoch; this only says that one is due.
      */
     bool consumeTimingDiscontinuity();
 
@@ -294,11 +296,6 @@ public:
     void loadYield();
     /** A yield where the loading bar moves on to the given progress. */
     void loadProgress(int progress);
-    /**
-     * The world waits while the window is out of focus: none of that time
-     * passes in it, and its clock takes up again from the next update.
-     */
-    void holdWorldClock() { _worldClockSample.reset(); }
 
     /**
      * @return where the system cursor is to be moved, in screen coordinates,
@@ -2313,6 +2310,10 @@ private:
     std::optional<CameraType> _updatedCameraType;
     CameraType _savedCameraType {CameraType::ThirdPerson};
     bool _paused {false};
+    /** Whether a pause or a menu held the world as the last frame ended. */
+    bool _worldWasHeld {false};
+    /** The seconds that passed before a menu held the world, which it has yet to live through. */
+    float _worldTimeOwed {0.0f};
     /** The sound mode the world's sounds were last paused or resumed for. */
     SoundMode _soundMode {SoundMode::Playing};
     int _motionBlurPrograms {0};
@@ -2598,7 +2599,6 @@ private:
     std::vector<RuntimeObjectRef<Object>> _timeStopExclusions;
     uint64_t _timeStopMilliseconds {0};
     double _timeStopFraction {0.0};
-    std::optional<uint64_t> _worldClockSample;
     double _playedTimeFraction {0.0};
     /** Played time since the last save, load or new game, which decides when an autosave is due. */
     double _secondsSinceSave {0.0};
@@ -2616,7 +2616,7 @@ private:
     void closeDialogGate();
     /** Conversations may speak once the wait has passed from now. */
     void openDialogGate();
-    /** Counts \p dt toward the wait unless the world is held, time is stopped or a movie plays. */
+    /** Counts the world's \p dt toward the wait unless time is stopped or a movie plays. */
     void advanceDialogGate(float dt);
 
     std::optional<SaveRequest> _pendingSave;
@@ -3101,8 +3101,8 @@ private:
     bool playNextMovie();
     void updateMovie(float dt);
     void updateMusic(float frameTime);
-    void updatePassiveSelection(float frameTime);
-    void releaseTargetOnMove(float frameTime);
+    void updatePassiveSelection(float frameTime, float worldDt);
+    void releaseTargetOnMove(float worldDt);
     void selectPassTarget(TargetPass &pass, const Creature &leader, const Area &area, float frameTime);
     bool holdsDeadTarget(const std::shared_ptr<Object> &target, float frameTime);
     void takeSightedTarget(TargetPass &pass, bool hostileCreature, bool hostileTrigger,
@@ -3114,7 +3114,8 @@ private:
     std::vector<size_t> collectNearestObjects(const Creature &leader, const Area &area);
     bool isNearestObjectSeen(NearestObject &entry, const Creature &leader, const Area &area);
     bool isDownForSelection(const Creature &creature) const;
-    void updateCamera(float dt);
+    /** An animated camera goes by \p worldDt, the world's time, and any other by the frame's \p dt. */
+    void updateCamera(float dt, float worldDt);
     /**
      * Renders the environment and ambient scale of the room the leader stands
      * in, or of the room under the camera while a conversation shot is up.

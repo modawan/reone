@@ -274,9 +274,9 @@ game.conversation and script channels at debug and keeps the rest to warnings.
 its arguments, which is where the authored globals, experience and module moves
 can be read.
 
-Run endings that depend on time in a window rather than with `--headless 1`.
-Headless frames are a fixed sixtieth of a second while the world clock follows
-real time, so the module heartbeat, the 114 second limit and every delayed
-command fall behind the fighters. A windowed run takes each frame's real length,
-so the two clocks agree as they do in play; the window must keep focus, since an
-unfocused window holds the world still.
+With `--headless 1` every frame is a sixtieth of a second, for the world clock as
+for the fighters, except the first frame after a load or a save, which lasts no
+time at all. So the module heartbeat, the 114 second limit and every delayed
+command come due after the same number of frames on every run; the limit is
+6840 of them. A windowed run takes each frame's real length; the window must
+keep focus, since an unfocused window holds the world still.

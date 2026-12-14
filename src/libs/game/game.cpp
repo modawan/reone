@@ -1450,6 +1450,7 @@ std::optional<glm::ivec2> Game::consumePointerWarp() {
 void Game::update(float frameTime) {
     updateFrame(frameTime);
     applyPauseRequest();
+    _worldWasHeld = holdsWorld();
 }
 
 void Game::updateFrame(float frameTime) {
@@ -1490,9 +1491,7 @@ void Game::updateFrame(float frameTime) {
     _partyKilledAutoPauseDelay = std::max(0.0f, _partyKilledAutoPauseDelay - frameTime);
     updateDeferredAutoPause(frameTime);
     float dt = frameTime * _gameSpeed * _deathTimeScale;
-    advanceDialogGate(frameTime * _gameSpeed);
     if (_movie) {
-        _worldClockSample.reset();
         _areaMusic.updateMusicFade();
         updateMovie(dt);
         return;
@@ -1562,9 +1561,29 @@ void Game::updateFrame(float frameTime) {
         }
     }
 
+    // The frame's time is the world's unless a pause or a menu held the world
+    // as the last frame ended.
+    float worldTime = _worldWasHeld ? 0.0f : frameTime;
     if (!_nextModule.empty()) {
+        const std::weak_ptr<Module> source = _module;
         loadNextModule();
+        // The frame's time passed before the module it arrives in was there.
+        if (source.lock() != _module) {
+            dt = 0.0f;
+            worldTime = 0.0f;
+        }
     }
+    // A menu opened since then holds the world before it has lived through
+    // that time, which it does once it goes on. The cameras and the GUIs run
+    // on meanwhile, by the frame's own time.
+    if (holdsWorld()) {
+        _worldTimeOwed += worldTime;
+        worldTime = 0.0f;
+    } else {
+        worldTime += std::exchange(_worldTimeOwed, 0.0f);
+    }
+    const float worldDt = worldTime * _gameSpeed * _deathTimeScale;
+    advanceDialogGate(worldTime * _gameSpeed);
     // Sounds wait while a movie runs and resume once the frame's module
     // transition, if any, has been made.
     _services.audio.mixer.setSoundsHeldForMovie(static_cast<bool>(_movie), nullptr);
@@ -1575,7 +1594,7 @@ void Game::updateFrame(float frameTime) {
     syncPartyCombatMode();
     syncEngineCameraMode();
     if (_screen == Screen::InGame && _globalFade.opacity() <= 0.0f) {
-        updatePassiveSelection(frameTime);
+        updatePassiveSelection(frameTime, worldDt);
         // Each member's party combat mode follows its own targets. A door or
         // placeable stored by a member in combat mode also counts for the
         // members after it in this pass. Leaving the mode lets the next enemy
@@ -1602,19 +1621,19 @@ void Game::updateFrame(float frameTime) {
         }
         syncPartyCombatMode();
     }
-    updateCamera(dt);
+    updateCamera(dt, worldDt);
     if (_module) {
         updateLeaderVideoEffect();
     }
 
     // A paused minigame stands still. The race's scripts end a swoop race.
     if (!_paused) {
-        tickSwoopRace(dt);
+        tickSwoopRace(worldDt);
     }
 
     // The module's scripts end a turret fight.
     if (_turret.isActive() && !_paused) {
-        _turret.update(dt);
+        _turret.update(worldDt);
     }
 
     if (_module && _module->area()) {
@@ -1623,23 +1642,18 @@ void Game::updateFrame(float frameTime) {
     updateTemporaryDeath();
 
     bool updModule = !_movie && _module && runsWorld(_screen);
-    const auto clockSample = _services.system.clock.micros();
-    const auto elapsed = _worldClockSample ? clockSample - *_worldClockSample : 0;
-    _worldClockSample = clockSample;
     if (updModule && !_paused) {
-        _floatingText.update(dt);
-        updateHostileHilites(dt);
-        _attackMashTime = std::max(0.0f, _attackMashTime - dt);
-        const double elapsedSeconds =
-            static_cast<double>(elapsed) * static_cast<double>(_gameSpeed * _deathTimeScale) / 1000000.0;
+        _floatingText.update(worldDt);
+        updateHostileHilites(worldDt);
+        _attackMashTime = std::max(0.0f, _attackMashTime - worldDt);
         // While time is stopped the world clock waits and only the excluded
         // objects' clock runs.
         if (_timeStopped) {
-            advanceTimeStopClock(elapsedSeconds);
+            advanceTimeStopClock(worldDt);
         } else {
-            advanceWorldTime(elapsedSeconds);
+            advanceWorldTime(worldDt);
         }
-        advancePlayedTime(dt);
+        advancePlayedTime(worldDt);
         // Inventory and equipped items are not necessarily area objects.
         // Refresh their readiness before scripts can query item talents.
         for (const auto &[id, object] : _objectById) {
@@ -1651,21 +1665,21 @@ void Game::updateFrame(float frameTime) {
         }
         auto updatedModule = _module;
         auto generation = _runtimeSessionGeneration;
-        updatedModule->update(dt);
+        updatedModule->update(worldDt);
         // A movie started in the update holds the rest of the world, and the
         // arrival, until it ends.
         auto current = [&]() {
             return _module == updatedModule && _runtimeSessionGeneration == generation && !_movie;
         };
         if (current()) {
-            _combat.update(dt);
+            _combat.update(worldDt);
         }
         if (current()) {
-            _party.runFollowerScripts(dt);
+            _party.runFollowerScripts(worldDt);
         }
         // Projectiles in flight stand still while time is stopped.
         if (current() && !_timeStopped) {
-            _services.game.projectiles.update(dt, *this, _services);
+            _services.game.projectiles.update(worldDt, *this, _services);
         }
         if (current()) {
             updatedModule->dispatchDueSavedEvents();
@@ -1726,9 +1740,10 @@ void Game::updateFrame(float frameTime) {
     if (_screen == Screen::InGame) {
         _party.levelUpFollowersByThemselves();
     }
+    // A conversation that waited under a menu goes on with the world.
     auto gui = getScreenGUI();
     if (gui) {
-        gui->update(dt);
+        gui->update(_screen == Screen::Conversation && !_paused ? worldDt : dt);
     }
     if ((_screen == Screen::Turret || _screen == Screen::SwoopRace) && _hud) {
         _hud->updateMinigamePause(dt);
@@ -1759,7 +1774,7 @@ void Game::updateFrame(float frameTime) {
         queryExit();
     }
     updateSoloModeQuery();
-    updateSceneGraph(dt);
+    updateSceneGraph(holdsWorld() ? dt : worldDt);
     if (!_paused) {
         updateDrawDebug(dt);
     }
@@ -2123,16 +2138,11 @@ namespace {
 // However long a load took and however it ended, none of it was time the game
 // world lived through: a load given up leaves a world that goes on. Whoever
 // drives the frame clock has to start a new epoch before the next update, or
-// the whole load lands on the world as one enormous step. The world clock
-// does not run during a load either.
+// the whole load lands on the world as one enormous step.
 struct LoadEpochGuard {
     bool &timingDiscontinuity;
-    std::optional<uint64_t> &worldClockSample;
 
-    ~LoadEpochGuard() {
-        timingDiscontinuity = true;
-        worldClockSample.reset();
-    }
+    ~LoadEpochGuard() { timingDiscontinuity = true; }
 };
 
 } // namespace
@@ -2142,7 +2152,7 @@ bool Game::loadModule(
     std::string entry,
     bool initialSaveRestore) {
     info("Preparing module '" + name + "'");
-    LoadEpochGuard loadEpochGuard {_timingDiscontinuity, _worldClockSample};
+    LoadEpochGuard loadEpochGuard {_timingDiscontinuity};
     // Every module the sequel loads but 950COR opens the music list's songs
     // of its planet, the leading digit of its name.
     if (isTSL() && !name.empty() && std::isdigit(static_cast<unsigned char>(name.front())) &&
@@ -2288,6 +2298,7 @@ void Game::publishDestinationModule(const std::string &name, const resource::Gff
         },
         [&]() noexcept {
             _module = std::move(destinationModule);
+            _worldTimeOwed = 0.0f;
             // A module starts with the camera on a stick.
             _cameraMode = kOnAStickCameraMode;
             _engineCameraMode = kOnAStickCameraMode;
@@ -2947,7 +2958,6 @@ void Game::retireRuntimeSession() {
     _worldTimeMilliseconds = 0;
     _minutesPerHour = kDefaultMinutesPerHour;
     _worldTimeFraction = 0.0;
-    _worldClockSample.reset();
 
     _nextModule.clear();
     _nextEntry.clear();
@@ -3078,7 +3088,7 @@ Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor 
 
 bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
     info(LogChannel::Global, "Loading savegame '%s'", slot.directory.filename().string());
-    LoadEpochGuard loadEpochGuard {_timingDiscontinuity, _worldClockSample};
+    LoadEpochGuard loadEpochGuard {_timingDiscontinuity};
 
     // Resolve and validate the replacement before anything is given up. A
     // throw here leaves the current session and its mounts untouched, so the
@@ -5130,7 +5140,6 @@ void Game::restoreWorldTime(
     // later days.
     _worldTimeMilliseconds = toWorldMilliseconds(pauseDay, pauseTime);
     _worldTimeFraction = 0.0;
-    _worldClockSample.reset();
 }
 
 void Game::reserveSavedObjectIds(
@@ -5765,7 +5774,7 @@ void Game::openDialogGate() {
 }
 
 void Game::advanceDialogGate(float dt) {
-    if (_dialogGateOpen && !_dialogGatePassed && !holdsWorld() && !_timeStopped && !_movie) {
+    if (_dialogGateOpen && !_dialogGatePassed && !_timeStopped && !_movie) {
         _dialogGateWait += dt;
     }
 }
@@ -6265,7 +6274,7 @@ void Game::updateMovie(float dt) {
 
 static constexpr float kThirdPersonListenerShare = 0.75f;
 
-void Game::updateCamera(float dt) {
+void Game::updateCamera(float dt, float worldDt) {
     // The world cameras belong to a module's area: the main menu and character
     // generation have none.
     if (!_module) {
@@ -6331,9 +6340,9 @@ void Game::updateCamera(float dt) {
             thirdPerson.placeAtNextUpdate();
         }
         _updatedCameraType = _cameraType;
-        // An animated camera's shot stands still while the world is held, the
-        // player's pause included.
-        camera->update(_cameraType == CameraType::Animated && holdsWorld() ? 0.0f : dt);
+        // An animated camera's shot goes by the world's time, and so stands
+        // still while the world is held, the player's pause included.
+        camera->update(_cameraType == CameraType::Animated ? worldDt : dt);
 
         // Behind the leader the listener sits three quarters of the way from
         // the camera to the point it follows, the leader's camera hook; any
@@ -8360,17 +8369,17 @@ std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Ar
 
 // Driving out of combat mode lets go of the target after half a second of
 // world time.
-void Game::releaseTargetOnMove(float frameTime) {
+void Game::releaseTargetOnMove(float worldDt) {
     // While the leader is down for the moment, the count stands as it is.
     auto leader = _party.getLeader();
     if (leader && leader->isTemporarilyDead()) {
         return;
     }
-    // A deferred autopause holds the target too. World time stands still while
-    // paused and in a time stop.
+    // A deferred autopause holds the target too. World time stands still in a
+    // time stop.
     if (!_partyCombatMode && _deferredAutoPauseDelay <= 0.0f && _lastTarget.resolve() &&
         _module->player().driveSpeed() >= Player::kMovingDriveSpeed) {
-        _targetMoveTime += _paused || _timeStopped ? 0.0f : frameTime * _gameSpeed * _deathTimeScale;
+        _targetMoveTime += _timeStopped ? 0.0f : worldDt;
         if (_targetMoveTime >= kTargetMoveSpeedTime) {
             _targetMoveTime = 0.0f;
             _lastTarget.reset();
@@ -8589,8 +8598,8 @@ void Game::presentPassTarget(const TargetPass &pass) {
 // also while paused. A first enemy or mine sighting takes the target and may
 // pause play. A target that stays listed and in view, or out of view for less
 // than a second, is kept; otherwise one is picked from what lies ahead.
-void Game::updatePassiveSelection(float frameTime) {
-    releaseTargetOnMove(frameTime);
+void Game::updatePassiveSelection(float frameTime, float worldDt) {
+    releaseTargetOnMove(worldDt);
     TargetPass pass;
     pass.target = _lastTarget.resolve();
     if (!pass.target || pass.target != _passTarget.resolve()) {
@@ -11522,7 +11531,9 @@ void Game::consoleShowBark(const ConsoleArgs &args) {
 
 void Game::consoleSkipMovie(const ConsoleArgs &args) {
     consoleCheckUsage(args, 0, 0, "");
-    _movie.reset();
+    if (_movie) {
+        _movie->finish();
+    }
 }
 
 void Game::consoleShowPopup(const ConsoleArgs &args) {
