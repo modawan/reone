@@ -1980,7 +1980,7 @@ void Turret::suppressCanopyGlass() {
             }
         }
         if (!found) {
-            debug(LogChannel::Global, "turret: canopy glass node '%s' not present", name);
+            debug(LogChannel::Scene, "turret: canopy glass node '%s' not present", name);
         }
     }
 }
