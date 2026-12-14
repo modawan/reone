@@ -1307,22 +1307,23 @@ void PazaakBoardGUI::playAudio(const std::string &resRef) {
     try {
         auto clip = _services.resource.audioClips.get(resRef);
         if (!clip) {
-            warn("Pazaak audio cue is unavailable: " + resRef);
+            warn("Pazaak audio cue is unavailable: " + resRef, LogChannel::Resources);
             return;
         }
         auto source = playInterfaceSound(_services.audio.mixer, std::move(clip));
         if (!source) {
-            warn("Pazaak audio cue failed to start: " + resRef);
+            warn("Pazaak audio cue failed to start: " + resRef, LogChannel::Resources);
             return;
         }
         _audioSource = std::move(source);
     } catch (const std::exception &e) {
         warn(
             "Pazaak audio cue failed to load: " +
-            resRef +
-            " (" +
-            e.what() +
-            ")");
+                resRef +
+                " (" +
+                e.what() +
+                ")",
+            LogChannel::Resources);
     }
 }
 
