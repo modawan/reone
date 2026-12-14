@@ -127,7 +127,7 @@ void writeRawFrames() {
         return;
     }
     FixedLine header;
-    header.append("The trace couldn't be symbolised in time. Frames, with the engine loaded at 0x")
+    header.append("The trace couldn't be symbolised in time. Frames, with the executable loaded at 0x")
         .appendHex(g_moduleBase, 2 * sizeof(std::uintptr_t))
         .append(":\n");
     writeToSink(header);

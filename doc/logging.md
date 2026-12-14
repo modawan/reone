@@ -1,6 +1,10 @@
 # Logging
 
-The engine writes its log to `engine.log` in the current working directory. The first two sections are about choosing what it writes. The rest are about writing log lines in the code: which call to use, how severe a line is, and which channel it goes on.
+The engine writes its log to `engine.log` in the current working directory. The other apps write theirs as below, and each app's crash report goes where its log does:
+
+- The command-line tools write warnings and errors to standard error. `ncsrun --verbose` also writes the `script` channel from trace.
+
+The first two sections are about choosing what the engine writes. The rest are about writing log lines in the code: which call to use, how severe a line is, and which channel it goes on.
 
 ## Log Levels
 
@@ -80,7 +84,7 @@ The table says where lines go. Older lines are being moved to their channels an 
 | `game.combat` | Attacks, combat rounds, spells and damage |
 | `script` | Script runs at debug, each instruction at trace, scripts stopped by an error, and what scripts print |
 | `script.actions` | The engine actions scripts call, at debug, with their warnings and errors |
-| `tools` | The toolkit and the command-line tools, whatever they work on, the decompiler included. `logsev` doesn't reach it: the engine never writes it, and the toolkit and `ncsrun` set their own levels |
+| `tools` | The toolkit and the command-line tools, whatever they work on, the decompiler included. `logsev` doesn't reach it: the engine never writes it, and the other apps set their own levels |
 
 To add a channel, add it to `REONE_LOG_CHANNELS` in `reone/system/types.h`, with an identifier that spells its name (`GameCombat` for `game.combat`). A child goes right after its parent and any children before it, and children are one level deep. `logsev`, the console and the launcher read that list, so a channel the engine writes needs nothing more than a line in the table above and in the list `test/system/lognames.cpp` expects.
 
@@ -92,4 +96,4 @@ Start a thread with `startThread` from `reone/system/threadutil.h`. Its lines ca
 1.211 DEBUG [main][resources.lookups] Read racialtypes.2da: RIM <game>/rims/global.rim (resource image, global)
 ```
 
-In the engine, the crash report covers a thread started there, a stack overflow included.
+The crash report covers a thread started this way, a stack overflow included.

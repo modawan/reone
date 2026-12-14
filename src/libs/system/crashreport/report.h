@@ -112,8 +112,8 @@ std::size_t capturedFrames();
 
 void writeSymbolisedFrames(std::size_t frames);
 
-// Writes the captured frames unnamed, with the engine's load address, for when
-// symbolising missed the deadline.
+// Writes the captured frames unnamed, with the executable's load address, for
+// when symbolising missed the deadline.
 void writeRawFrames();
 
 // Writes the exception the calling thread is handling, if any.
