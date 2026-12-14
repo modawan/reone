@@ -18,6 +18,7 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 
 #include "reone/graphics/animation.h"
 #include "reone/graphics/lipanimation.h"
@@ -101,6 +102,7 @@ public:
         bool finished {false};   /**< finished channels will be erased from the queue */
         float weight {1.0f};     /**< how far a layer pulls the nodes toward its own state, or how far through its transition a channel blending in is */
         float pull {0.0f};       /**< share of the rest of their way a channel blending in, or a layer over nodes nothing beneath animates, pulls its nodes this frame */
+        std::vector<std::optional<glm::mat4>> shownByNodeNumber; /**< a layer's result last frame at each node it moved, by node number, before newer layers */
 
         AnimationChannel(graphics::Animation &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties) :
             anim(&anim),
@@ -290,9 +292,10 @@ public:
     void removeLayers();
 
     /**
-     * Show the base clip blending in, or one played before the next update,
-     * at full weight from that update, here and on the attached models. For a
-     * model moved to new staging, whose last pose was shown somewhere else.
+     * Show the base clip blending in at full weight at once, and start one
+     * played before the next update at full weight, here and on the attached
+     * models. For a model moved to new staging, whose last pose was shown
+     * somewhere else.
      */
     void skipTransitions();
 
@@ -406,6 +409,14 @@ private:
     AnimationBlendMode _animBlendMode {AnimationBlendMode::Single};
     bool _skipTransitions {false};
 
+    /**
+     * Each node's pose beneath the layers last frame: what the base channels
+     * gave it or, where nothing animated it, where it stood. Blends pull from
+     * it, so the layers over a node do not feed back into them. By node
+     * number.
+     */
+    std::vector<std::optional<glm::mat4>> _basePoseByNodeNumber;
+
     // END Animation
 
     // Head look-at
@@ -446,6 +457,8 @@ private:
     void rearmSingleEmitters(const std::string &animationRoot);
     void computeAnimationStates(AnimationChannel &channel, float time, const graphics::ModelNode &modelNode, const graphics::ModelNode &animNode);
     void applyAnimationStates(const graphics::ModelNode &modelNode, size_t layers);
+    /** A node's pose beneath the layers last frame (see _basePoseByNodeNumber). */
+    glm::mat4 basePose(uint16_t number, const SceneNode &node) const;
 
     static AnimationBlendMode getAnimationBlendMode(int flags);
 
