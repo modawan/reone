@@ -1521,6 +1521,29 @@ TEST(ModelSceneNode, should_leave_a_node_where_it_shows_when_its_blend_is_replac
     EXPECT_NEAR(shown, fixture.x("arm"), 1e-5);
 }
 
+// A clip that ends before it has blended in keeps blending in from its last
+// pose.
+TEST(ModelSceneNode, should_keep_blending_in_a_clip_that_ends_first) {
+    const float transitionTime = 0.5f;
+    // Arbitrary, but the run outlasts the clip and stops short of the
+    // transition.
+    const int framesLong = 3;
+    const int framesRun = 6;
+    BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"arm", 1.0f}}),
+                          makeHoldClip("short", framesLong * kReferenceFrameTime, transitionTime, {{"arm", 2.0f}})});
+    fixture.play("pause", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    fixture.play("short", AnimationFlags::blend);
+    float left = 1.0f;
+    for (int frame = 1; frame <= framesRun; ++frame) {
+        fixture.node->update(kReferenceFrameTime);
+        left *= 1.0f - frame * kReferenceFrameTime / transitionTime;
+    }
+
+    EXPECT_NEAR(2.0f - left, fixture.x("arm"), 1e-5);
+}
+
 namespace {
 
 // A square across the plane x = 0 of its model, |y| and |z| up to 0.5,
