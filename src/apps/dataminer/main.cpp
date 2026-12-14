@@ -18,6 +18,9 @@
 #include "reone/resource/types.h"
 #include "reone/resource/typeutil.h"
 #include "reone/system/checkutil.h"
+#include "reone/system/crashreport.h"
+#include "reone/system/logger.h"
+#include "reone/system/threadutil.h"
 
 #include "2daparsers.h"
 #include "gffparsers.h"
@@ -30,6 +33,9 @@ using namespace reone::resource;
 
 int main(int argc, char **argv) {
     try {
+        markMainThread();
+        Logger::instance.init(LogSpec {LogSeverity::Warn}, std::nullopt);
+        installCrashReport(Logger::instance);
         boost::program_options::options_description description;
         description.add_options()                                             //
             ("job", boost::program_options::value<std::string>()->required()) //
