@@ -7928,6 +7928,38 @@ struct StopMovementFixture {
 
 } // namespace
 
+// A pause is taken, and let go, as its frame ends; a menu holds the world from
+// the input before its frame, and lets it go there too. Either way the world
+// lives through the time it was not held, and no other.
+TEST(WorldClock, the_world_lives_through_the_time_no_pause_or_menu_held_it) {
+    StopMovementFixture fixture;
+    fixture.bringUpModule();
+    auto &game = fixture.game;
+    game.openInGame();
+    const auto start = game.worldTimeMilliseconds();
+    const auto lived = [&]() { return game.worldTimeMilliseconds() - start; };
+
+    game.setPaused(true);
+    game.update(.125f);
+    EXPECT_EQ(125u, lived());
+    game.update(.5f);
+    game.setPaused(false);
+    game.update(.5f);
+    EXPECT_EQ(125u, lived());
+    game.update(.125f);
+    EXPECT_EQ(250u, lived());
+
+    TestGameModule::setCurrentScreen(game, static_cast<int>(Game::Screen::Container));
+    game.update(.125f);
+    game.update(.5f);
+    EXPECT_EQ(250u, lived());
+    TestGameModule::setCurrentScreen(game, static_cast<int>(Game::Screen::InGame));
+    game.update(.5f);
+    EXPECT_EQ(375u, lived());
+    game.update(.125f);
+    EXPECT_EQ(500u, lived());
+}
+
 TEST(GlobalFadeArrival, module_update_settles_readiness_once_after_initial_occupancy) {
     StopMovementFixture fixture;
     fixture.bringUpModule();
