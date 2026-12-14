@@ -1069,7 +1069,8 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
         // The model's root is placed by the newest base clip, or in an overlay
         // by any base clip, that moves it, as a clip of another model placed
         // on it does (see computeAnimationStates); otherwise it stands at rest,
-        // not where the last such clip left it.
+        // not where the last such clip left it. A clip blending in that does
+        // not move it pulls it back to rest over its transition.
         if (!modelNode.parent()) {
             bool moved = false;
             for (size_t i = layers; i < _animChannels.size() && !moved; ++i) {
@@ -1081,8 +1082,10 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                 moved = state != states.end() && (state->second.flags & AnimationStateFlags::transform);
             }
             if (!moved) {
+                const glm::mat4 rest = glm::translate(modelNode.restPosition()) * glm::mat4_cast(modelNode.restOrientation());
+                const bool blendingIn = _animBlendMode == AnimationBlendMode::Blend && _animChannels.size() > layers + 1 && _animChannels[layers].transition;
                 combined.flags |= AnimationStateFlags::transform;
-                combined.transform = glm::translate(modelNode.restPosition()) * glm::mat4_cast(modelNode.restOrientation());
+                combined.transform = blendingIn ? blendTransforms(sceneNode->localTransform(), rest, _animChannels[layers].pull) : rest;
             }
         }
 

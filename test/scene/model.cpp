@@ -1434,6 +1434,75 @@ TEST(ModelSceneNode, should_blend_in_past_a_clip_replaced_before_it_posed) {
 
 namespace {
 
+// A model with one child node, "arm", under its root.
+struct BlendFixture {
+    GraphicsOptions graphicsOpt;
+    MockRenderPipelineFactory pipelineFactory;
+    TestGraphicsModule graphicsModule;
+    TestAudioModule audioModule;
+    TestResourceModule resourceModule;
+    std::unique_ptr<SceneGraph> scene;
+    std::shared_ptr<ModelSceneNode> node;
+
+    explicit BlendFixture(std::vector<std::shared_ptr<Animation>> clips) {
+        graphicsModule.init();
+        audioModule.init();
+        resourceModule.init();
+        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        root->addChild(std::make_shared<ModelNode>(1, "arm", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get()));
+        auto model = std::make_shared<Model>("some_model", 0, root, std::move(clips), "", 1.0f);
+        node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        node->init();
+    }
+
+    void play(const std::string &clip, int flags) {
+        node->playAnimation(clip, nullptr, AnimationProperties::fromFlags(flags));
+    }
+
+    float x(const std::string &nodeName) const {
+        return node->getNodeByName(nodeName)->localTransform()[3].x;
+    }
+};
+
+// A clip of the model above that holds each node it keys at a point along x
+// for its whole length, and blends in over its transition time. The tests
+// pick transition times that are arbitrary, but many frames long so a blend
+// shows.
+std::shared_ptr<Animation> makeHoldClip(const std::string &name, float length, float transitionTime, const std::vector<std::pair<std::string, float>> &xByNode) {
+    auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto arm = std::make_shared<ModelNode>(1, "arm", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, root.get());
+    root->addChild(arm);
+    for (const auto &[nodeName, x] : xByNode) {
+        auto &track = (nodeName == "arm" ? arm : root)->vectorTracks()[ControllerTypes::position];
+        track.add(0.0f, glm::vec3(x, 0.0f, 0.0f));
+        track.add(length, glm::vec3(x, 0.0f, 0.0f));
+    }
+    return std::make_shared<Animation>(name, length, transitionTime, "root_node", root, std::vector<Animation::Event>());
+}
+
+} // namespace
+
+// A clip that leaves the root at rest, blending in over one that moved it,
+// pulls the root back to rest over its transition.
+TEST(ModelSceneNode, should_pull_the_root_back_to_rest_under_a_clip_that_does_not_move_it) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({makeHoldClip("placed", 1.0f, 0.0f, {{"root_node", 1.0f}}),
+                          makeHoldClip("standing", 1.0f, transitionTime, {{"arm", 0.0f}})});
+    fixture.play("placed", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    ASSERT_NEAR(1.0f, fixture.x("root_node"), 1e-5);
+
+    fixture.play("standing", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    // One reference frame in, the root has come its weight's share of the way
+    // back to rest.
+    EXPECT_NEAR(1.0f - kReferenceFrameTime / transitionTime, fixture.x("root_node"), 1e-5);
+}
+
+namespace {
+
 // A square across the plane x = 0 of its model, |y| and |z| up to 0.5,
 // facing -x, kept on the CPU only, for the pointer to meet.
 std::shared_ptr<ModelNode> newPickSquare(uint16_t number, ModelNode &parent) {
