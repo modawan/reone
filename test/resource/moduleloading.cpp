@@ -1336,6 +1336,13 @@ TEST_F(K2ModuleLoadingTest, a_preparation_is_stale_only_when_the_modules_own_sav
     EXPECT_TRUE(director->isPreparationStale(*prepared, stateWith("next", ResType::Rsv)));
 }
 
+// Opens a gate on the way out of a test, however it leaves: a job held on the
+// gate is let go before the workers that run it are waited for.
+struct OpensOnLeaving {
+    test::Gate &gate;
+    ~OpensOnLeaving() { gate.open(); }
+};
+
 TEST_F(K2ModuleLoadingTest, module_begun_is_not_waited_for_and_one_let_go_is_never_prepared) {
     TmpDir game("reone_test_begun_on_worker");
     TmpDir cwd("reone_test_begun_on_worker_cwd");
@@ -1346,11 +1353,12 @@ TEST_F(K2ModuleLoadingTest, module_begun_is_not_waited_for_and_one_let_go_is_nev
     writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
     writeRim(modules / "third.rim", structuralModule("thirdarea", "third_marker"));
 
+    test::Gate started;
+    test::Gate release;
     JobServiceOptions options;
     options.workers = 1;
     JobService jobs(options);
-    test::Gate started;
-    test::Gate release;
+    OpensOnLeaving releaseOnLeaving {release};
     auto held = submitJob(jobs, {}, [&](const JobContext &) {
         started.open();
         release.wait();
@@ -1440,6 +1448,7 @@ TEST_F(K2ModuleLoadingTest, preparation_let_go_while_it_runs_ends_last_and_publi
     auto source = std::make_unique<HeldRead>(instances);
     source->add(instances, bytes(gffBlob("GIT ", *Gff::Builder().build())));
     auto *read = source.get();
+    OpensOnLeaving releaseOnLeaving {read->release};
     director->onModuleLoad("old");
     static_cast<Resources &>(*_resources).add(std::move(source), ResourceOwner::Global, ResourceSourceBucket::KeyBif);
 
@@ -1456,9 +1465,11 @@ TEST_F(K2ModuleLoadingTest, preparation_let_go_while_it_runs_ends_last_and_publi
     ASSERT_EQ(1, jobs.stats().running);
 
     read->release.open();
-    while (jobs.stats().running > 0) {
+    const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (jobs.stats().running > 0 && std::chrono::steady_clock::now() < giveUp) {
         std::this_thread::yield();
     }
+    ASSERT_EQ(0, jobs.stats().running);
 
     EXPECT_EQ("next_marker", find("next_marker"));
     EXPECT_FALSE(has("old_marker"));
@@ -1480,12 +1491,13 @@ TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_is_offered_again_and_
     writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
     writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
 
+    test::Gate started;
+    test::Gate release;
     JobServiceOptions options;
     options.workers = 1;
     options.maxPending[static_cast<int>(JobPriority::Transition)] = 1;
     JobService jobs(options);
-    test::Gate started;
-    test::Gate release;
+    OpensOnLeaving releaseOnLeaving {release};
     auto held = submitJob(jobs, {}, [&](const JobContext &) {
         started.open();
         release.wait();
@@ -1518,13 +1530,29 @@ TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_is_offered_again_and_
     EXPECT_FALSE(taken->poll());
     jobs.cancel(filler);
     EXPECT_FALSE(taken->poll());
+
+    // One waited for while the workers have no room is prepared where it is
+    // waited for, once: with room made after it, asking again gives nothing
+    // and offers the workers nothing.
+    auto waited = director->beginModulePreparation("next", nullptr);
+    ASSERT_TRUE(waited->wait());
     release.open();
     EXPECT_TRUE(taken->wait());
+    EXPECT_FALSE(taken->poll());
+    EXPECT_FALSE(taken->wait());
+    EXPECT_NO_THROW(EXPECT_FALSE(waited->poll()));
+    ASSERT_EQ(0, jobs.stats().pending[static_cast<int>(JobPriority::Transition)]);
+    EXPECT_NO_THROW(EXPECT_FALSE(waited->wait()));
+    EXPECT_EQ(0u, jobs.stats().failed);
 
     jobs.shutdown();
     auto ended = director->beginModulePreparation("next", nullptr);
     EXPECT_THROW(ended->poll(), std::runtime_error);
     EXPECT_TRUE(director->prepareModuleLoad("next", nullptr));
+    auto again = director->beginModulePreparation("next", nullptr);
+    ASSERT_TRUE(again->wait());
+    EXPECT_NO_THROW(EXPECT_FALSE(again->poll()));
+    EXPECT_NO_THROW(EXPECT_FALSE(again->wait()));
 }
 
 TEST_F(K2ModuleLoadingTest, module_prepared_on_a_worker_is_entered_through_what_preparation_opened) {
