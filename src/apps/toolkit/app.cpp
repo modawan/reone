@@ -36,13 +36,7 @@ bool ToolkitApp::OnInit() {
     SetProcessDPIAware();
 #endif
     markMainThread();
-    Logger::instance.init(
-        LogSpec {LogSeverity::Warn,
-                 {{LogChannel::Global, LogSeverity::Debug},
-                  {LogChannel::Resources, LogSeverity::Debug},
-                  {LogChannel::Graphics, LogSeverity::Debug},
-                  {LogChannel::Audio, LogSeverity::Debug}}},
-        "toolkit.log");
+    Logger::instance.init(LogSpec {LogSeverity::Info}, "toolkit.log");
     installCrashReport(Logger::instance);
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {

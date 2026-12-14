@@ -2,7 +2,7 @@
 
 The engine writes its log to `engine.log` in the current working directory. The other apps write theirs as below, and each app's crash report goes where its log does:
 
-- The toolkit writes its log to `toolkit.log` in the current working directory. An exception that wxWidgets catches is logged there as an error.
+- The toolkit writes info and above to `toolkit.log` in the current working directory. An exception that wxWidgets catches is logged there as an error.
 - The command-line tools write warnings and errors to standard error. `ncsrun --verbose` also writes the `script` channel from trace.
 
 The first two sections are about choosing what the engine writes. The rest are about writing log lines in the code: which call to use, how severe a line is, and which channel it goes on.
