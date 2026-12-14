@@ -173,46 +173,125 @@ static const std::set<ResourceOwner> kOutgoingModuleOwners {
     ResourceOwner::ActiveModule,
     ResourceOwner::ActiveModuleState};
 
+namespace {
+
+// A module prepared where it was asked for: by a director with no workers,
+// or one whose workers had no room for it.
+class FinishedModulePreparation : public IModulePreparation {
+public:
+    template <class Prepare>
+    explicit FinishedModulePreparation(Prepare &&prepare) {
+        try {
+            _candidate = prepare();
+        } catch (...) {
+            _failure = std::current_exception();
+        }
+    }
+
+    std::unique_ptr<PreparedModuleLoad> poll() override {
+        if (_failure) {
+            std::rethrow_exception(std::exchange(_failure, nullptr));
+        }
+        return std::move(_candidate);
+    }
+
+    std::unique_ptr<PreparedModuleLoad> wait() override { return poll(); }
+
+private:
+    std::unique_ptr<PreparedModuleLoad> _candidate;
+    std::exception_ptr _failure;
+};
+
+// A module prepared on a worker, from what was captured and nothing else, so
+// the reading and decoding are not the game thread's and its frames go on.
+class WorkerModulePreparation : public IModulePreparation {
+public:
+    using PreparationJob = JobOf<std::unique_ptr<PreparedModuleLoad>>;
+
+    WorkerModulePreparation(IJobService &jobs, std::shared_ptr<PreparationJob> job, std::string name) :
+        _jobs(jobs), _job(std::move(job)), _name(std::move(name)) {
+    }
+
+    ~WorkerModulePreparation() override {
+        if (!_job->finished()) {
+            _jobs.cancel(_job);
+        }
+    }
+
+    std::unique_ptr<PreparedModuleLoad> poll() override {
+        switch (_job->state()) {
+        case JobState::Done:
+            if (!_taken) {
+                _taken = true;
+                debug(LogChannel::Loading, "Module '%s' prepared on a worker in %d ms", _name,
+                      std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - _start)
+                          .count());
+                return std::move(_job->value());
+            }
+            return nullptr;
+        case JobState::Failed:
+            std::rethrow_exception(_job->failure());
+        case JobState::Cancelled:
+        case JobState::Refused:
+            throw std::runtime_error("Preparing module '" + _name + "' was cancelled");
+        default:
+            return nullptr;
+        }
+    }
+
+    std::unique_ptr<PreparedModuleLoad> wait() override {
+        _jobs.wait(_job);
+        return poll();
+    }
+
+private:
+    IJobService &_jobs;
+    std::shared_ptr<PreparationJob> _job;
+    std::string _name;
+    std::chrono::steady_clock::time_point _start {std::chrono::steady_clock::now()};
+    bool _taken {false};
+};
+
+} // namespace
+
+std::unique_ptr<IModulePreparation> IResourceDirector::beginModulePreparation(
+    const std::string &name,
+    std::shared_ptr<const SaveWorkingState> workingState) {
+    return std::make_unique<FinishedModulePreparation>([&]() {
+        return prepareModuleLoad(name, std::move(workingState));
+    });
+}
+
 std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareModuleLoad(
     const std::string &name,
     std::shared_ptr<const SaveWorkingState> workingState) {
-    auto input = captureModulePreparation(name, std::move(workingState));
-    if (!_jobs) {
-        return prepareCapturedModule(std::move(input));
-    }
+    return beginModulePreparation(name, std::move(workingState))->wait();
+}
 
-    // Prepared on a worker, from what was captured and nothing else. The
-    // caller still waits for it here: what this buys is that the reading and
-    // decoding are no longer the game thread's, so the wait can later become
-    // frames, and another world on this process is not held up by it.
-    JobRequest request;
-    request.name = "prepare " + name;
-    request.priority = JobPriority::Transition;
-    request.world = input.view.catalogue;
-    auto captured = std::make_shared<ModulePreparationInput>(std::move(input));
-    const auto start = std::chrono::steady_clock::now();
-    auto job = submitJob(*_jobs, std::move(request), [captured](const JobContext &) {
-        return prepareCapturedModule(std::move(*captured));
-    });
-    if (job->state() == JobState::Refused) {
+std::unique_ptr<IModulePreparation> ResourceDirector::beginModulePreparation(
+    const std::string &name,
+    std::shared_ptr<const SaveWorkingState> workingState) {
+    auto captured = std::make_shared<ModulePreparationInput>(
+        captureModulePreparation(name, std::move(workingState)));
+    if (_jobs) {
+        JobRequest request;
+        request.name = "prepare " + name;
+        request.priority = JobPriority::Transition;
+        request.world = captured->view.catalogue;
+        auto job = submitJob(*_jobs, std::move(request), [captured](const JobContext &) {
+            return prepareCapturedModule(std::move(*captured));
+        });
+        if (job->state() != JobState::Refused) {
+            return std::make_unique<WorkerModulePreparation>(*_jobs, std::move(job), name);
+        }
         // No room, or the workers have ended. The caller needs the module.
         debug(LogChannel::Loading,
               "Module '%s' prepared on the calling thread: the job was refused", name);
+    }
+    return std::make_unique<FinishedModulePreparation>([&captured]() {
         return prepareCapturedModule(std::move(*captured));
-    }
-    _jobs->wait(job);
-    switch (job->state()) {
-    case JobState::Done:
-        debug(LogChannel::Loading, "Module '%s' prepared on a worker in %d ms", name,
-              std::chrono::duration_cast<std::chrono::milliseconds>(
-                  std::chrono::steady_clock::now() - start)
-                  .count());
-        return std::move(job->value());
-    case JobState::Failed:
-        std::rethrow_exception(job->failure());
-    default:
-        throw std::runtime_error("Preparing module '" + name + "' was cancelled");
-    }
+    });
 }
 
 ModulePlanInput ResourceDirector::captureModulePlan(

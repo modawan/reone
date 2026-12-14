@@ -115,6 +115,22 @@ private:
 };
 
 /**
+ * A module being prepared. Letting go of it gives the preparation up.
+ */
+class IModulePreparation {
+public:
+    virtual ~IModulePreparation() = default;
+
+    /**
+     * The candidate once it is prepared, handed over once; nothing while it
+     * is not. Throws what preparing it threw.
+     */
+    virtual std::unique_ptr<PreparedModuleLoad> poll() = 0;
+    /** The candidate, waited for. Throws what preparing it threw. */
+    virtual std::unique_ptr<PreparedModuleLoad> wait() = 0;
+};
+
+/**
  * Whether a game's Odyssey sources are placed in the raw lookup order.
  *
  * A source list is homogeneous, so anything mounting into the game's resource
@@ -232,6 +248,18 @@ public:
         const std::string &name,
         std::shared_ptr<const SaveWorkingState> workingState) = 0;
 
+    /**
+     * Starts preparing the destination module as prepareModuleLoad does,
+     * from what the game holds now, and returns at once: the caller asks the
+     * preparation for the candidate while it goes on with its frames.
+     *
+     * A director with no workers prepares the module here and hands back a
+     * preparation that is already done.
+     */
+    virtual std::unique_ptr<IModulePreparation> beginModulePreparation(
+        const std::string &name,
+        std::shared_ptr<const SaveWorkingState> workingState);
+
     /** Publish a previously prepared module mount. */
     virtual void commitModuleLoad(
         std::unique_ptr<PreparedModuleLoad> candidate) = 0;
@@ -300,6 +328,9 @@ public:
         const SaveSlotDescriptor &slot) override;
     void commitGameLoad(std::unique_ptr<SaveSessionState> candidate) override;
     std::unique_ptr<PreparedModuleLoad> prepareModuleLoad(
+        const std::string &name,
+        std::shared_ptr<const SaveWorkingState> workingState) override;
+    std::unique_ptr<IModulePreparation> beginModulePreparation(
         const std::string &name,
         std::shared_ptr<const SaveWorkingState> workingState) override;
     void commitModuleLoad(

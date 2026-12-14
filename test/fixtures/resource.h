@@ -290,6 +290,12 @@ public:
                 (const std::string &name,
                  std::shared_ptr<const SaveWorkingState> workingState),
                 (override));
+    // Unless a test says otherwise, a preparation begun is done at once with
+    // what prepareModuleLoad gives, as a director with no workers does it.
+    MOCK_METHOD(std::unique_ptr<IModulePreparation>, beginModulePreparation,
+                (const std::string &name,
+                 std::shared_ptr<const SaveWorkingState> workingState),
+                (override));
     MOCK_METHOD(void, commitModuleLoad,
                 (std::unique_ptr<PreparedModuleLoad> candidate), (override));
     MOCK_METHOD(std::optional<Resource>, findSaveMetadata, (const ResourceId &id), (override));
