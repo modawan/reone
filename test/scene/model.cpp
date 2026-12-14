@@ -1589,6 +1589,128 @@ TEST(ModelSceneNode, should_pull_a_layer_in_and_out_alike_at_any_frame_rate) {
     }
 }
 
+// A clip blending in beneath a layer that fades over the same node keeps the
+// course it takes at kReferenceFrameRate, and the layer mixes over that by
+// its weight: the layer's last frame does not feed back into the clip's pull.
+TEST(ModelSceneNode, should_blend_a_clip_in_alike_at_any_frame_rate_beneath_a_fading_layer) {
+    const float transitionTime = 0.5f;
+    // Arbitrary, but short of the transition time, and a whole number of
+    // frames at each rate below.
+    const float elapsed = 1.0f / 6.0f;
+
+    // At kReferenceFrameRate each frame pulls the arm by the weight the clip
+    // reaches; the layer's weight climbs a frame's share each frame.
+    const int referenceFrames = static_cast<int>(std::lround(elapsed * kReferenceFrameRate));
+    const float frameWeight = kReferenceFrameTime / transitionTime;
+    float left = 1.0f;
+    for (int frame = 1; frame <= referenceFrames; ++frame) {
+        left *= 1.0f - frame * frameWeight;
+    }
+    const float beneath = 1.0f - left;
+    const float layerWeight = elapsed / transitionTime;
+    const float shown = beneath + layerWeight * (2.0f - beneath);
+
+    for (float frameRate : {30.0f, 60.0f, 144.0f, 240.0f}) {
+        BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"arm", 0.0f}}),
+                              makeHoldClip("reach", 1.0f, transitionTime, {{"arm", 1.0f}}),
+                              makeHoldClip("wave", 1.0f, transitionTime, {{"arm", 2.0f}})});
+        fixture.play("pause", AnimationFlags::loopBlend);
+        fixture.node->update(1.0f / frameRate);
+        const int frames = static_cast<int>(std::lround(elapsed * frameRate));
+
+        fixture.play("wave", AnimationFlags::layer | AnimationFlags::loop);
+        fixture.play("reach", AnimationFlags::loopBlend);
+        for (int frame = 0; frame < frames; ++frame) {
+            fixture.node->update(1.0f / frameRate);
+        }
+
+        EXPECT_NEAR(shown, fixture.x("arm"), 1e-4) << frameRate << " fps";
+    }
+}
+
+// A clip replaced while it blends in beneath a layer holds its nodes where
+// they showed beneath the layer, and the layer goes on mixing over them.
+TEST(ModelSceneNode, should_hold_a_replaced_blend_where_it_showed_beneath_a_layer) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({makeHoldClip("first", 1.0f, 0.0f, {{"arm", 1.0f}}),
+                          makeHoldClip("second", 1.0f, transitionTime, {{"arm", 2.0f}}),
+                          makeHoldClip("third", 1.0f, transitionTime, {{"root_node", 0.0f}}),
+                          makeHoldClip("wave", 1.0f, transitionTime, {{"arm", 5.0f}})});
+    fixture.play("first", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    fixture.play("wave", AnimationFlags::layer | AnimationFlags::loop);
+    fixture.play("second", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    // One reference frame in, "second" has pulled the arm its weight's share
+    // of the way, and the layer mixes over that by the same weight.
+    const float frameWeight = kReferenceFrameTime / transitionTime;
+    const float held = 1.0f + frameWeight;
+    ASSERT_NEAR(held + frameWeight * (5.0f - held), fixture.x("arm"), 1e-5);
+
+    fixture.play("third", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    EXPECT_NEAR(held + 2.0f * frameWeight * (5.0f - held), fixture.x("arm"), 1e-5);
+}
+
+// A clip played after a model is moved to new staging, before the next
+// update, starts in full.
+TEST(ModelSceneNode, should_start_a_clip_played_after_a_staging_move_in_full) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"arm", 0.0f}}),
+                          makeHoldClip("reach", 1.0f, transitionTime, {{"arm", 1.0f}})});
+    fixture.play("pause", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    fixture.node->skipTransitions();
+    fixture.play("reach", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    EXPECT_NEAR(1.0f, fixture.x("arm"), 1e-5);
+}
+
+// A staging move made while a model is outside the scene ends with its next
+// update there, so a clip played once it is back blends in as usual.
+TEST(ModelSceneNode, should_not_keep_a_staging_skip_past_an_update_outside_the_scene) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"arm", 0.0f}}),
+                          makeHoldClip("reach", 1.0f, transitionTime, {{"arm", 1.0f}})});
+    fixture.play("pause", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    fixture.node->setEnabled(false);
+    fixture.node->skipTransitions();
+    fixture.node->update(kReferenceFrameTime);
+    fixture.node->setEnabled(true);
+
+    fixture.play("reach", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    EXPECT_NEAR(kReferenceFrameTime / transitionTime, fixture.x("arm"), 1e-5);
+}
+
+// A clip paused partway through blending in holds its nodes where they are.
+TEST(ModelSceneNode, should_hold_a_blend_paused_partway_still) {
+    const float transitionTime = 0.5f;
+    // Arbitrary, but many frames, so a pull left running would show.
+    const int framesPaused = 10;
+    BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"arm", 0.0f}}),
+                          makeHoldClip("reach", 1.0f, transitionTime, {{"arm", 1.0f}})});
+    fixture.play("pause", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    fixture.play("reach", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    const float shown = fixture.x("arm");
+    ASSERT_NEAR(kReferenceFrameTime / transitionTime, shown, 1e-5);
+
+    fixture.node->pauseAnimation();
+    for (int frame = 0; frame < framesPaused; ++frame) {
+        fixture.node->update(kReferenceFrameTime);
+    }
+
+    EXPECT_NEAR(shown, fixture.x("arm"), 1e-6);
+}
+
 namespace {
 
 // A square across the plane x = 0 of its model, |y| and |z| up to 0.5,
