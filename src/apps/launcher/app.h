@@ -28,6 +28,32 @@ namespace reone {
 class LauncherApp : public wxApp {
 public:
     bool OnInit() override;
+
+#if wxUSE_EXCEPTIONS
+    /**
+     * Called inside the catch block when an exception escapes an event
+     * handler. Logs it as an error, once however many event loops it
+     * leaves, then lets wxWidgets decide whether the app goes on, which it
+     * asks the user on Windows.
+     */
+    bool OnExceptionInMainLoop() override;
+
+    /**
+     * wxWidgets ends the app here when an exception escapes OnInit, or an
+     * event handler's exception it rethrew, so the crash report never sees
+     * it. Logs it as an error unless OnExceptionInMainLoop already did.
+     */
+    void OnUnhandledException() override;
+
+private:
+    // Set while an exception that's already logged leaves the event loops.
+    // Catching one wxWidgets rethrows, as from ShowModal, would leave it set
+    // and hide the exceptions after it.
+    bool _exceptionLogged {false};
+    // OnExceptionInMainLoop calls still waiting on wxWidgets. Its prompt on
+    // Windows runs a message loop, where another handler can throw.
+    int _exceptionHookDepth {0};
+#endif
 };
 
 } // namespace reone
