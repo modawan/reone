@@ -15,6 +15,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <cmath>
+
 #include <gtest/gtest.h>
 
 #include "reone/game/types.h"
@@ -1542,6 +1544,49 @@ TEST(ModelSceneNode, should_keep_blending_in_a_clip_that_ends_first) {
     }
 
     EXPECT_NEAR(2.0f - left, fixture.x("arm"), 1e-5);
+}
+
+// A layer over a node nothing beneath it animates pulls the node in, and on
+// while it fades out, on the course it takes at kReferenceFrameRate.
+TEST(ModelSceneNode, should_pull_a_layer_in_and_out_alike_at_any_frame_rate) {
+    const float transitionTime = 0.5f;
+    // Arbitrary, but short of the transition time, and a whole number of
+    // frames at each rate below.
+    const float elapsed = 1.0f / 6.0f;
+
+    // At kReferenceFrameRate each frame pulls the arm by the weight it
+    // reaches, which climbs a frame's share of the transition each frame,
+    // then falls back the same way.
+    const int referenceFrames = static_cast<int>(std::lround(elapsed * kReferenceFrameRate));
+    const float frameWeight = kReferenceFrameTime / transitionTime;
+    float leftIn = 1.0f;
+    for (int frame = 1; frame <= referenceFrames; ++frame) {
+        leftIn *= 1.0f - frame * frameWeight;
+    }
+    float leftOut = leftIn;
+    for (int frame = referenceFrames - 1; frame >= 0; --frame) {
+        leftOut *= 1.0f - frame * frameWeight;
+    }
+
+    for (float frameRate : {30.0f, 60.0f, 144.0f, 240.0f}) {
+        BlendFixture fixture({makeHoldClip("standing", 1.0f, 0.0f, {{"root_node", 0.0f}}),
+                              makeHoldClip("wave", 1.0f, transitionTime, {{"arm", 1.0f}})});
+        fixture.play("standing", AnimationFlags::loopBlend);
+        fixture.node->update(1.0f / frameRate);
+        const int frames = static_cast<int>(std::lround(elapsed * frameRate));
+
+        fixture.play("wave", AnimationFlags::layer | AnimationFlags::loop);
+        for (int frame = 0; frame < frames; ++frame) {
+            fixture.node->update(1.0f / frameRate);
+        }
+        EXPECT_NEAR(1.0f - leftIn, fixture.x("arm"), 1e-5) << frameRate << " fps, fading in";
+
+        fixture.node->fadeOutLayer("wave");
+        for (int frame = 0; frame < frames; ++frame) {
+            fixture.node->update(1.0f / frameRate);
+        }
+        EXPECT_NEAR(1.0f - leftOut, fixture.x("arm"), 1e-5) << frameRate << " fps, fading out";
+    }
 }
 
 namespace {
