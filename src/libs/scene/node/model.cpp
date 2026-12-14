@@ -558,6 +558,15 @@ void ModelSceneNode::removeLayers() {
     _animChannels.erase(_animChannels.begin(), _animChannels.begin() + static_cast<std::ptrdiff_t>(layerCount()));
 }
 
+void ModelSceneNode::skipTransitions() {
+    _skipTransitions = true;
+    for (auto &attachment : _attachments) {
+        if (attachment.second->type() == SceneNodeType::Model) {
+            static_cast<ModelSceneNode *>(attachment.second)->skipTransitions();
+        }
+    }
+}
+
 bool ModelSceneNode::isAnimationPlaying(const std::string &name) const {
     std::string lower(boost::to_lower_copy(name));
     for (const auto &channel : _animChannels) {
@@ -640,6 +649,16 @@ void ModelSceneNode::updateAnimations(float dt) {
     if (_animChannels.empty()) {
         playAnimation("default", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
         return;
+    }
+
+    if (_skipTransitions) {
+        for (size_t i = layers; i < _animChannels.size(); ++i) {
+            if (_animChannels[i].transition) {
+                _animChannels[i].transition = false;
+                _animChannels[i].weight = 1.0f;
+            }
+        }
+        _skipTransitions = false;
     }
 
     for (auto &channel : _animChannels) {
