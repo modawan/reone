@@ -131,7 +131,8 @@ public:
     virtual std::unique_ptr<PreparedModuleLoad> poll() = 0;
     /**
      * The candidate, waited for. Throws what preparing it threw. Workers that
-     * refused it leave it to be prepared where it is waited for.
+     * refused it leave it to be prepared where it is waited for. Once the
+     * candidate has been handed over, by either call, both give nothing.
      */
     virtual std::unique_ptr<PreparedModuleLoad> wait() = 0;
 };

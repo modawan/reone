@@ -202,7 +202,8 @@ private:
 };
 
 // How many times a preparation the jobs had no room for asks again, once each
-// time it is asked for, before it fails: about two seconds of frames.
+// time it is asked for, before it fails. It is a count of askings, not a
+// time: at a frame an asking it is about two seconds at sixty frames a second.
 static constexpr int kAdmissionAttempts = 120;
 
 // A module prepared on a worker, from what was captured and nothing else, so
@@ -226,19 +227,24 @@ public:
 
     // Asking never prepares the module where it is asked: a job refused for
     // want of room is offered again, a bounded number of times, and one the
-    // jobs will never take, because they have ended, fails at once.
+    // jobs will never take, because they have ended, fails at once. The
+    // module is given once, and nothing after it; a failure is given each
+    // time it is asked for.
     std::unique_ptr<PreparedModuleLoad> poll() override {
+        if (_taken) {
+            return nullptr;
+        }
+        if (_failure) {
+            std::rethrow_exception(_failure);
+        }
         switch (_job->state()) {
         case JobState::Done:
-            if (!_taken) {
-                _taken = true;
-                debug(LogChannel::Loading, "Module '%s' prepared on a worker in %d ms", _name,
-                      std::chrono::duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now() - _start)
-                          .count());
-                return std::move(_job->value());
-            }
-            return nullptr;
+            _taken = true;
+            debug(LogChannel::Loading, "Module '%s' prepared on a worker in %d ms", _name,
+                  std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::steady_clock::now() - _start)
+                      .count());
+            return std::move(_job->value());
         case JobState::Failed:
             std::rethrow_exception(_job->failure());
         case JobState::Cancelled:
@@ -258,14 +264,25 @@ public:
     }
 
     // A caller that waits needs the module: one the jobs refused is prepared
-    // where it is waited for.
+    // where it is waited for. That uses up what was captured for it, so it
+    // is the handle's one outcome, module or failure, and the jobs are not
+    // offered it again.
     std::unique_ptr<PreparedModuleLoad> wait() override {
-        if (_job->state() == JobState::Refused) {
+        if (!_taken && !_failure && _job->state() == JobState::Refused) {
             debug(LogChannel::Loading,
                   "Module '%s' prepared on the calling thread: the job was refused", _name);
-            return _prepare();
+            try {
+                auto prepared = _prepare();
+                _taken = true;
+                return prepared;
+            } catch (...) {
+                _failure = std::current_exception();
+                throw;
+            }
         }
-        _jobs.wait(_job);
+        if (!_taken && !_failure) {
+            _jobs.wait(_job);
+        }
         return poll();
     }
 
@@ -279,6 +296,8 @@ private:
     std::chrono::steady_clock::time_point _start {std::chrono::steady_clock::now()};
     int _refusals {0};
     bool _taken {false};
+    /** What preparing it where it was waited for threw. */
+    std::exception_ptr _failure;
 
     void submit() {
         _job = submitJob(_jobs, _request, [prepare = _prepare](const JobContext &) {
