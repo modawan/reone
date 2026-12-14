@@ -1501,6 +1501,26 @@ TEST(ModelSceneNode, should_pull_the_root_back_to_rest_under_a_clip_that_does_no
     EXPECT_NEAR(1.0f - kReferenceFrameTime / transitionTime, fixture.x("root_node"), 1e-5);
 }
 
+// A clip replaced while it blends in leaves the nodes the next clip does not
+// key where they show.
+TEST(ModelSceneNode, should_leave_a_node_where_it_shows_when_its_blend_is_replaced) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({makeHoldClip("first", 1.0f, 0.0f, {{"arm", 1.0f}}),
+                          makeHoldClip("second", 1.0f, transitionTime, {{"arm", 2.0f}}),
+                          makeHoldClip("third", 1.0f, transitionTime, {{"root_node", 0.0f}})});
+    fixture.play("first", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    fixture.play("second", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    const float shown = 1.0f + kReferenceFrameTime / transitionTime;
+    ASSERT_NEAR(shown, fixture.x("arm"), 1e-5);
+
+    fixture.play("third", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    EXPECT_NEAR(shown, fixture.x("arm"), 1e-5);
+}
+
 namespace {
 
 // A square across the plane x = 0 of its model, |y| and |z| up to 0.5,
