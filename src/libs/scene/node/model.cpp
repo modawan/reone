@@ -648,7 +648,9 @@ void ModelSceneNode::updateAnimations(float dt) {
         if (_animChannels.size() > layers + 1 && !_animChannels[layers].transition) {
             _animChannels.pop_back();
         }
-        if (_animChannels.size() > layers && _animChannels[layers].finished &&
+        // A clip that ends while it blends in keeps its last pose until it is
+        // fully in, so the one beneath does not show again.
+        if (_animChannels.size() > layers && _animChannels[layers].finished && !_animChannels[layers].transition &&
             !(_animChannels[layers].properties.flags & AnimationFlags::hold)) {
             _animChannels.erase(_animChannels.begin() + static_cast<std::ptrdiff_t>(layers));
         }
