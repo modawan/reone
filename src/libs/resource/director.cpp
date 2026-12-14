@@ -175,8 +175,7 @@ static const std::set<ResourceOwner> kOutgoingModuleOwners {
 
 namespace {
 
-// A module prepared where it was asked for: by a director with no workers,
-// or one whose workers had no room for it.
+// A module prepared where it was asked for, by a director with no workers.
 class FinishedModulePreparation : public IModulePreparation {
 public:
     template <class Prepare>
@@ -202,14 +201,21 @@ private:
     std::exception_ptr _failure;
 };
 
+// How many times a preparation the jobs had no room for asks again, once each
+// time it is asked for, before it fails: about two seconds of frames.
+static constexpr int kAdmissionAttempts = 120;
+
 // A module prepared on a worker, from what was captured and nothing else, so
 // the reading and decoding are not the game thread's and its frames go on.
 class WorkerModulePreparation : public IModulePreparation {
 public:
     using PreparationJob = JobOf<std::unique_ptr<PreparedModuleLoad>>;
 
-    WorkerModulePreparation(IJobService &jobs, std::shared_ptr<PreparationJob> job, std::string name) :
-        _jobs(jobs), _job(std::move(job)), _name(std::move(name)) {
+    using Prepare = std::function<std::unique_ptr<PreparedModuleLoad>()>;
+
+    WorkerModulePreparation(IJobService &jobs, JobRequest request, std::string name, Prepare prepare) :
+        _jobs(jobs), _request(std::move(request)), _name(std::move(name)), _prepare(std::move(prepare)) {
+        submit();
     }
 
     ~WorkerModulePreparation() override {
@@ -218,6 +224,9 @@ public:
         }
     }
 
+    // Asking never prepares the module where it is asked: a job refused for
+    // want of room is offered again, a bounded number of times, and one the
+    // jobs will never take, because they have ended, fails at once.
     std::unique_ptr<PreparedModuleLoad> poll() override {
         switch (_job->state()) {
         case JobState::Done:
@@ -233,24 +242,49 @@ public:
         case JobState::Failed:
             std::rethrow_exception(_job->failure());
         case JobState::Cancelled:
-        case JobState::Refused:
             throw std::runtime_error("Preparing module '" + _name + "' was cancelled");
+        case JobState::Refused:
+            if (!_jobs.stats().accepting) {
+                throw std::runtime_error("Preparing module '" + _name + "' was refused: the workers have ended");
+            }
+            if (++_refusals > kAdmissionAttempts) {
+                throw std::runtime_error("Preparing module '" + _name + "' was refused: the workers had no room for it");
+            }
+            submit();
+            return nullptr;
         default:
             return nullptr;
         }
     }
 
+    // A caller that waits needs the module: one the jobs refused is prepared
+    // where it is waited for.
     std::unique_ptr<PreparedModuleLoad> wait() override {
+        if (_job->state() == JobState::Refused) {
+            debug(LogChannel::Loading,
+                  "Module '%s' prepared on the calling thread: the job was refused", _name);
+            return _prepare();
+        }
         _jobs.wait(_job);
         return poll();
     }
 
 private:
     IJobService &_jobs;
+    JobRequest _request;
     std::shared_ptr<PreparationJob> _job;
     std::string _name;
+    /** Prepares the module from what was captured, wherever it is run. */
+    Prepare _prepare;
     std::chrono::steady_clock::time_point _start {std::chrono::steady_clock::now()};
+    int _refusals {0};
     bool _taken {false};
+
+    void submit() {
+        _job = submitJob(_jobs, _request, [prepare = _prepare](const JobContext &) {
+            return prepare();
+        });
+    }
 };
 
 } // namespace
@@ -279,15 +313,9 @@ std::unique_ptr<IModulePreparation> ResourceDirector::beginModulePreparation(
         request.name = "prepare " + name;
         request.priority = JobPriority::Transition;
         request.world = captured->view.catalogue;
-        auto job = submitJob(*_jobs, std::move(request), [captured](const JobContext &) {
+        return std::make_unique<WorkerModulePreparation>(*_jobs, std::move(request), name, [captured]() {
             return prepareCapturedModule(std::move(*captured));
         });
-        if (job->state() != JobState::Refused) {
-            return std::make_unique<WorkerModulePreparation>(*_jobs, std::move(job), name);
-        }
-        // No room, or the workers have ended. The caller needs the module.
-        debug(LogChannel::Loading,
-              "Module '%s' prepared on the calling thread: the job was refused", name);
     }
     return std::make_unique<FinishedModulePreparation>([&captured]() {
         return prepareCapturedModule(std::move(*captured));
