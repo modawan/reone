@@ -29,6 +29,10 @@
 #include "reone/audio/options.h"
 #include "reone/graphics/di/module.h"
 #include "reone/script/di/module.h"
+#include <algorithm>
+#include <atomic>
+#include <thread>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -1380,6 +1384,147 @@ TEST_F(K2ModuleLoadingTest, module_begun_is_not_waited_for_and_one_let_go_is_nev
     director->commitModuleLoad(std::move(prepared));
     EXPECT_EQ("next_marker", find("next_marker"));
     EXPECT_FALSE(has("third_marker"));
+}
+
+// A source whose first read of one resource waits until it is let go.
+class HeldRead : public MemoryResourceContainer {
+public:
+    explicit HeldRead(ResourceId held) :
+        _held(std::move(held)) {
+    }
+
+    std::optional<ByteBuffer> findResourceData(const ResourceId &id) const override {
+        if (id == _held && !_reachedOnce.exchange(true)) {
+            reached.open();
+            release.wait();
+        }
+        return MemoryResourceContainer::findResourceData(id);
+    }
+
+    mutable test::Gate reached;
+    mutable test::Gate release;
+
+private:
+    ResourceId _held;
+    mutable std::atomic<bool> _reachedOnce {false};
+};
+
+// A preparation let go while a worker is in the middle of it still runs to
+// its end. Asked for a module, then another, then the first again, the last
+// request is prepared, published and entered while the first is still being
+// read; the first ending after all of it changes nothing.
+TEST_F(K2ModuleLoadingTest, preparation_let_go_while_it_runs_ends_last_and_publishes_nothing) {
+    TmpDir game("reone_test_let_go_running");
+    TmpDir cwd("reone_test_let_go_running_cwd");
+    makeInstallation(game, cwd);
+
+    auto modules = game.path / "modules";
+    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
+    // The module's instances come from a global source, the one read the
+    // first preparation is held in.
+    auto next = structuralModule("nextarea", "next_marker");
+    next.erase(std::remove_if(next.begin(), next.end(), [](const NamedRes &res) { return res.type == ResType::Git; }),
+               next.end());
+    writeRim(modules / "next.rim", next);
+    writeRim(modules / "third.rim", structuralModule("thirdarea", "third_marker"));
+
+    JobServiceOptions options;
+    options.workers = 2;
+    JobService jobs(options);
+    auto director = makeDirector(game.path, {}, GameID::TSL, &jobs);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    const ResourceId instances("nextarea", ResType::Git);
+    auto source = std::make_unique<HeldRead>(instances);
+    source->add(instances, bytes(gffBlob("GIT ", *Gff::Builder().build())));
+    auto *read = source.get();
+    director->onModuleLoad("old");
+    static_cast<Resources &>(*_resources).add(std::move(source), ResourceOwner::Global, ResourceSourceBucket::KeyBif);
+
+    auto first = director->beginModulePreparation("next", nullptr);
+    read->reached.wait();
+    auto other = director->beginModulePreparation("third", nullptr);
+    first.reset();
+    auto last = director->beginModulePreparation("next", nullptr);
+    other.reset();
+    auto prepared = last->wait();
+    ASSERT_TRUE(prepared);
+    director->commitModuleLoad(std::move(prepared));
+    ASSERT_EQ("next_marker", find("next_marker"));
+    ASSERT_EQ(1, jobs.stats().running);
+
+    read->release.open();
+    while (jobs.stats().running > 0) {
+        std::this_thread::yield();
+    }
+
+    EXPECT_EQ("next_marker", find("next_marker"));
+    EXPECT_FALSE(has("old_marker"));
+    EXPECT_FALSE(has("third_marker"));
+    EXPECT_GE(jobs.stats().cancelled, 1u);
+    EXPECT_EQ(0u, jobs.stats().failed);
+}
+
+// Workers with no room for a preparation are offered it again each time it is
+// asked for, and it is never prepared where it is asked for: it is taken once
+// there is room, fails once it has been refused too often, and fails at once
+// when the workers have ended. A caller that waits still gets its module.
+TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_is_offered_again_and_fails_once_they_will_not_take_it) {
+    TmpDir game("reone_test_refused");
+    TmpDir cwd("reone_test_refused_cwd");
+    makeInstallation(game, cwd);
+
+    auto modules = game.path / "modules";
+    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
+    writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
+
+    JobServiceOptions options;
+    options.workers = 1;
+    options.maxPending[static_cast<int>(JobPriority::Transition)] = 1;
+    JobService jobs(options);
+    test::Gate started;
+    test::Gate release;
+    auto held = submitJob(jobs, {}, [&](const JobContext &) {
+        started.open();
+        release.wait();
+    });
+    started.wait();
+    JobRequest transition;
+    transition.priority = JobPriority::Transition;
+    auto filler = submitJob(jobs, transition, [](const JobContext &) {});
+    auto director = makeDirector(game.path, {}, GameID::TSL, &jobs);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    director->onModuleLoad("old");
+
+    auto refused = director->beginModulePreparation("next", nullptr);
+    int asked = 0;
+    EXPECT_THROW(
+        {
+            while (asked < 100000) {
+                EXPECT_FALSE(refused->poll());
+                ++asked;
+            }
+        },
+        std::runtime_error);
+    EXPECT_GT(asked, 1);
+    EXPECT_EQ(0u, jobs.stats().done);
+
+    auto taken = director->beginModulePreparation("next", nullptr);
+    EXPECT_FALSE(taken->poll());
+    jobs.cancel(filler);
+    EXPECT_FALSE(taken->poll());
+    release.open();
+    EXPECT_TRUE(taken->wait());
+
+    jobs.shutdown();
+    auto ended = director->beginModulePreparation("next", nullptr);
+    EXPECT_THROW(ended->poll(), std::runtime_error);
+    EXPECT_TRUE(director->prepareModuleLoad("next", nullptr));
 }
 
 TEST_F(K2ModuleLoadingTest, module_prepared_on_a_worker_is_entered_through_what_preparation_opened) {

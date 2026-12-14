@@ -123,10 +123,16 @@ public:
 
     /**
      * The candidate once it is prepared, handed over once; nothing while it
-     * is not. Throws what preparing it threw.
+     * is not. Throws what preparing it threw. It never prepares the module
+     * where it is asked: workers with no room for it are offered it again a
+     * bounded number of times, and it throws once they are out, or at once
+     * when they have ended.
      */
     virtual std::unique_ptr<PreparedModuleLoad> poll() = 0;
-    /** The candidate, waited for. Throws what preparing it threw. */
+    /**
+     * The candidate, waited for. Throws what preparing it threw. Workers that
+     * refused it leave it to be prepared where it is waited for.
+     */
     virtual std::unique_ptr<PreparedModuleLoad> wait() = 0;
 };
 
