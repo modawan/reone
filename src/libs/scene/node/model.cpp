@@ -787,7 +787,7 @@ void ModelSceneNode::setHiliteColor(std::optional<glm::vec3> color) {
 }
 
 // The share of its remaining way to a clip's pose that a node covers while the
-// clip's weight rises from weightBefore to weightAfter. At kReferenceFrameRate
+// clip's weight goes from weightBefore to weightAfter. At kReferenceFrameRate
 // each frame closes as much of the gap as the weight it reaches, leaving the
 // product of (1 - weight) over those frames. Its closed form in Gamma functions
 // extends that product between frames, so the course is the same at any frame rate.
@@ -798,7 +798,9 @@ static float transitionPull(float transitionTime, float weightBefore, float weig
     const double frames = static_cast<double>(transitionTime) * kReferenceFrameRate;
     const double before = weightBefore * frames;
     const double after = weightAfter * frames;
-    const double logLeft = std::lgamma(frames - before) - std::lgamma(frames - after) - (after - before) * std::log(frames);
+    const double logLeft = after > before
+                               ? std::lgamma(frames - before) - std::lgamma(frames - after) - (after - before) * std::log(frames)
+                               : std::lgamma(frames - after + 1.0) - std::lgamma(frames - before + 1.0) - (before - after) * std::log(frames);
     return static_cast<float>(1.0 - std::exp(logLeft));
 }
 
@@ -865,10 +867,11 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
         float transitionTime = channel.anim->transitionTime();
         if (transitionTime <= 0.0f) {
             channel.weight = 1.0f;
-        } else if (channel.finished) {
-            channel.weight = glm::max(0.0f, channel.weight - dt / transitionTime);
         } else {
-            channel.weight = glm::min(1.0f, channel.weight + dt / transitionTime);
+            const float weight = channel.finished ? glm::max(0.0f, channel.weight - dt / transitionTime)
+                                                  : glm::min(1.0f, channel.weight + dt / transitionTime);
+            channel.pull = transitionPull(transitionTime, channel.weight, weight);
+            channel.weight = weight;
         }
     }
 }
@@ -1102,10 +1105,10 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
             }
         }
 
-        // Layers go over the base from the oldest to the newest. Each pulls
-        // the transform of every node it animates toward its own by its
-        // weight, from what lies beneath or, where nothing beneath animates
-        // the node, from where the node is; its other states replace those
+        // Layers go over the base from the oldest to the newest. Each mixes
+        // the transform of every node it animates with what lies beneath by
+        // its weight or, where nothing beneath animates the node, pulls the
+        // node from where it is by its pull; its other states replace those
         // beneath.
         for (size_t i = layers; i-- > 0;) {
             const AnimationChannel &channel = _animChannels[i];
@@ -1115,8 +1118,13 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
             }
             const AnimationState &state = maybeState->second;
             if (state.flags & AnimationStateFlags::transform) {
-                const glm::mat4 &beneath = (combined.flags & AnimationStateFlags::transform) ? combined.transform : sceneNode->localTransform();
-                combined.transform = channel.weight < 1.0f ? blendTransforms(beneath, state.transform, channel.weight) : state.transform;
+                if (channel.weight >= 1.0f) {
+                    combined.transform = state.transform;
+                } else if (combined.flags & AnimationStateFlags::transform) {
+                    combined.transform = blendTransforms(combined.transform, state.transform, channel.weight);
+                } else {
+                    combined.transform = blendTransforms(sceneNode->localTransform(), state.transform, channel.pull);
+                }
                 combined.flags |= AnimationStateFlags::transform;
             }
             if (state.flags & AnimationStateFlags::alpha) {
