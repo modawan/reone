@@ -48,6 +48,7 @@
 
 #include "../fixtures/archive.h"
 #include "../fixtures/resource.h"
+#include "../fixtures/system.h"
 
 using namespace reone;
 using namespace reone::resource;
@@ -1329,6 +1330,56 @@ TEST_F(K2ModuleLoadingTest, a_preparation_is_stale_only_when_the_modules_own_sav
     // A saved form of the module itself, which preparing it now would mount.
     EXPECT_TRUE(director->isPreparationStale(*prepared, stateWith("next", ResType::Sav)));
     EXPECT_TRUE(director->isPreparationStale(*prepared, stateWith("next", ResType::Rsv)));
+}
+
+TEST_F(K2ModuleLoadingTest, module_begun_is_not_waited_for_and_one_let_go_is_never_prepared) {
+    TmpDir game("reone_test_begun_on_worker");
+    TmpDir cwd("reone_test_begun_on_worker_cwd");
+    makeInstallation(game, cwd);
+
+    auto modules = game.path / "modules";
+    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
+    writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
+    writeRim(modules / "third.rim", structuralModule("thirdarea", "third_marker"));
+
+    JobServiceOptions options;
+    options.workers = 1;
+    JobService jobs(options);
+    test::Gate started;
+    test::Gate release;
+    auto held = submitJob(jobs, {}, [&](const JobContext &) {
+        started.open();
+        release.wait();
+    });
+    started.wait();
+    auto director = makeDirector(game.path, {}, GameID::TSL, &jobs);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    director->onModuleLoad("old");
+
+    // The module is asked for, then another, then the module again: each
+    // request lets go of the one before it.
+    auto first = director->beginModulePreparation("next", nullptr);
+    EXPECT_FALSE(first->poll());
+    auto other = director->beginModulePreparation("third", nullptr);
+    first.reset();
+    auto last = director->beginModulePreparation("next", nullptr);
+    other.reset();
+    EXPECT_FALSE(last->poll());
+    EXPECT_EQ("old_marker", find("old_marker"));
+
+    release.open();
+    auto prepared = last->wait();
+
+    ASSERT_TRUE(prepared);
+    EXPECT_FALSE(last->poll());
+    EXPECT_EQ(2u, jobs.stats().cancelled);
+    EXPECT_EQ(2u, jobs.stats().done);
+    director->commitModuleLoad(std::move(prepared));
+    EXPECT_EQ("next_marker", find("next_marker"));
+    EXPECT_FALSE(has("third_marker"));
 }
 
 TEST_F(K2ModuleLoadingTest, module_prepared_on_a_worker_is_entered_through_what_preparation_opened) {
