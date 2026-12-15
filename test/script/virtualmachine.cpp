@@ -74,8 +74,8 @@ TEST(VirtualMachine, should_run_script_program__boolean_logic) {
     // when
     auto result = machine.run();
 
-    // then
-    EXPECT_EQ(1, result);
+    // then: it leaves six values, so it answers nothing
+    EXPECT_EQ(0, result);
     EXPECT_EQ(6, machine.getStackSize());
     EXPECT_EQ(0, machine.getStackVariable(0).intValue);
     EXPECT_EQ(0, machine.getStackVariable(1).intValue);

@@ -38,10 +38,15 @@ class VirtualMachine : boost::noncopyable {
 public:
     VirtualMachine(std::shared_ptr<ScriptProgram> program, std::unique_ptr<ExecutionContext> context);
 
+    /**
+     * Runs the program and gives its answer: the one integer it leaves beyond
+     * the values it began with. A run that leaves none or more, ends with
+     * something else, halts or stops to wait answers 0.
+     */
     int run();
     /**
      * Goes on from where the run stopped to wait (isWaiting), as the run
-     * would have.
+     * would have, and gives its answer as run does.
      */
     int resume();
     /** Whether the run stopped, its context's yield set, and waits to go on. */
@@ -68,6 +73,8 @@ private:
     uint32_t _nextInstruction {0};
     int _globalCount {0};
     ExecutionState _savedState;
+    // How many values the run began with: a saved run's globals and locals.
+    size_t _startStackSize {0};
     bool _waiting {false};
     std::stringstream _logStream;
     // Whether the running instruction is traced, decided as it starts so its

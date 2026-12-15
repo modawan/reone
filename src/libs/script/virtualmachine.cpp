@@ -277,6 +277,7 @@ int VirtualMachine::run() {
 
         insOff = _context->savedState->insOffset;
     }
+    _startStackSize = _stack.size();
 
     if (Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Debug)) {
         std::stringstream ss;
@@ -366,7 +367,9 @@ int VirtualMachine::execute(uint32_t insOff) {
         insOff = _nextInstruction;
     }
 
-    if (!_stack.empty() && _stack.back().type == VariableType::Int) {
+    // A run answers with the one integer it leaves beyond the values it began
+    // with; one that leaves none or more answers nothing.
+    if (_stack.size() == _startStackSize + 1 && _stack.back().type == VariableType::Int) {
         return _stack.back().intValue;
     }
 
