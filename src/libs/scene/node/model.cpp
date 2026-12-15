@@ -56,6 +56,18 @@ static float channelLength(const ModelSceneNode::AnimationChannel &channel) {
     return channel.lipAnim ? channel.lipAnim->length() : channel.anim->length();
 }
 
+// Lip sync shows in full from its first frame and, once over, fades out over
+// a quarter second; any other layer blends in and out over its transition
+// time.
+static constexpr float kLipSyncFadeOutTime = 0.25f;
+
+static float layerTransitionTime(const ModelSceneNode::AnimationChannel &channel) {
+    if (channel.lipAnim) {
+        return channel.finished ? kLipSyncFadeOutTime : 0.0f;
+    }
+    return channel.anim->transitionTime();
+}
+
 // The place a node number's values are kept, made on first use.
 static ModelSceneNode::AnimationState &keptValuesSlot(std::vector<ModelSceneNode::AnimationState> &kept, uint16_t number) {
     if (number >= kept.size()) {
@@ -696,7 +708,7 @@ void ModelSceneNode::updateAnimations(float dt) {
     // or were faded out: a layer never holds its last pose.
     const auto layersEnd = _animChannels.begin() + static_cast<std::ptrdiff_t>(layerCount());
     auto layersToErase = std::remove_if(_animChannels.begin(), layersEnd, [](auto &channel) {
-        return channel.finished && (channel.weight <= 0.0f || channel.anim->transitionTime() <= 0.0f);
+        return channel.finished && (channel.weight <= 0.0f || layerTransitionTime(channel) <= 0.0f);
     });
     _animChannels.erase(layersToErase, layersEnd);
     const size_t layers = layerCount();
@@ -973,7 +985,7 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
     // A layer blends in over its transition time and, once finished, blends
     // out over it again; without a transition time it is shown in full.
     if (channel.properties.flags & AnimationFlags::layer) {
-        float transitionTime = channel.anim->transitionTime();
+        const float transitionTime = layerTransitionTime(channel);
         if (transitionTime <= 0.0f) {
             channel.weight = 1.0f;
         } else {
