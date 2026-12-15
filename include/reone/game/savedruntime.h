@@ -618,7 +618,6 @@ struct SavedProjectile {
     bool clockwise {false};
     float elapsed {0.0f};
     glm::vec3 position {0.0f};
-    glm::vec3 velocity {0.0f};
     glm::vec3 acceleration {0.0f};
     float activationDelay {0.0f};
     float travelRate {0.0f};
