@@ -716,6 +716,22 @@ TEST(RuntimeSession, full_game_reset_starts_the_autosave_interval_afresh) {
     EXPECT_TRUE(TestGameModule::autosavesOnEntering(game, "next"));
 }
 
+// The played time counts on every second; solo mode stays as it was set. It
+// used to be set back to how the last load left it within a second.
+TEST(RuntimeSession, counting_played_time_keeps_solo_mode) {
+    TestEngine engine;
+    engine.init();
+    NiceMock<scene::MockSceneGraph> sceneGraph;
+    configureRuntimeMocks(engine, sceneGraph);
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+
+    game.party().setSoloMode(true);
+    TestGameModule::advancePlayedTime(game, 2.0f);
+    EXPECT_TRUE(game.party().isSoloMode());
+    EXPECT_EQ(2u, game.party().persistedState().playedSeconds);
+}
+
 TEST(RuntimeSession, saved_session_can_publish_repeated_ordinary_module_transitions_without_accumulation) {
     TestEngine engine;
     engine.init();

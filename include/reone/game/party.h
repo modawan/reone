@@ -211,7 +211,7 @@ public:
     bool selectPreviousStandingMember();
 
     bool isEmpty() const;
-    bool isSoloMode() const { return _solo; }
+    bool isSoloMode() const { return _persistedState.soloMode; }
 
     int getSize() const;
     std::shared_ptr<Creature> getLeader() const;
@@ -882,7 +882,6 @@ private:
     std::shared_ptr<Creature> _actualPlayer;
     std::map<int, std::shared_ptr<Creature>> _npcBindings;
     std::vector<Member> _members;
-    bool _solo {false};
     int _gold {0};
     int _xp {0};
     GalaxyMapState _galaxyMap;
