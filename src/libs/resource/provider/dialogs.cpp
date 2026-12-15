@@ -115,11 +115,11 @@ Dialog::EntryReplyLink Dialogs::getEntryReplyLink(const resource::generated::DLG
 }
 
 Dialog::EntryReply Dialogs::getEntryReply(const resource::generated::DLG_EntryReplyList &dlg, const std::optional<AlienSpeech> &alienSpeech) const {
-    int strRef = dlg.Text.first;
+    int strRef = dlg.Text.strRef;
 
     Dialog::EntryReply entry;
     entry.speaker = dlg.Speaker;
-    entry.text = LocString(dlg.Text.first, dlg.Text.second, _strings).str();
+    entry.text = Gff::toLocString(dlg.Text, _strings).str();
     entry.textStrRef = strRef;
     entry.voResRef = dlg.VO_ResRef;
     entry.script = dlg.Script;

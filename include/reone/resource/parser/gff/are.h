@@ -17,11 +17,11 @@
 
 #pragma once
 
+#include "reone/resource/gff.h"
+
 namespace reone {
 
 namespace resource {
-
-class Gff;
 
 namespace generated {
 
@@ -273,7 +273,7 @@ struct ARE {
     float MoonFogNear {0.0f};
     uint8_t MoonFogOn {0};
     uint8_t MoonShadows {0};
-    std::pair<int, std::string> Name;
+    Gff::LocText Name;
     uint8_t NoHangBack {0};
     uint8_t NoRest {0};
     std::string OnEnter;

@@ -17,27 +17,23 @@
 
 #pragma once
 
+#include "reone/resource/gff.h"
+
 namespace reone {
 
 namespace resource {
 
-class Gff;
-
 struct JRL {
-    /** Localized string as a (strref, embedded text) pair. A strref of -1 means
-        the embedded text is authoritative. */
-    using LocText = std::pair<int32_t, std::string>;
-
     struct Entry {
         uint32_t id {0};
         bool end {false};
-        LocText text {-1, ""};
+        Gff::LocText text;
         float xpPercentage {0.0f};
     };
 
     struct Category {
         std::string tag;
-        LocText name {-1, ""};
+        Gff::LocText name;
         uint32_t priority {0};
         int planetId {-1};
         int plotIndex {-1};

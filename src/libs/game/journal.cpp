@@ -256,11 +256,8 @@ bool Journal::isCompleted(const std::string &plotId) {
     return entry && entry->end;
 }
 
-std::string Journal::resolveLocText(const JRL::LocText &text) {
-    if (text.first != -1) {
-        return _strings.getText(text.first);
-    }
-    return text.second;
+std::string Journal::resolveLocText(const Gff::LocText &text) {
+    return Gff::toLocString(text, _strings).str();
 }
 
 std::string Journal::getQuestName(const std::string &plotId) {

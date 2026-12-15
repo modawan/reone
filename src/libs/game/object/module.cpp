@@ -312,15 +312,9 @@ void Module::activate() {
 }
 
 void Module::loadInfo(const resource::generated::IFO &ifo) {
-    // Mod_Name is a localized string: KotOR II modules carry a talk table
-    // reference, while KotOR modules usually carry the text inline. LocString
-    // resolves whichever form is present, and yields an empty string when
-    // neither is.
-    _localizedName = LocString(
-                         ifo.Mod_Name.first,
-                         ifo.Mod_Name.second,
-                         _services.resource.strings)
-                         .str();
+    // The name is a talk-table number, the module's own text, or both; with
+    // neither it is empty.
+    _localizedName = resource::Gff::toLocString(ifo.Mod_Name, _services.resource.strings).str();
 
     // Entry location
 

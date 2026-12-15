@@ -334,7 +334,7 @@ void Area::activate() {
 
 void Area::loadARE(const resource::generated::ARE &are) {
     // The area's name: its own text or, without one, its talk table entry.
-    _localizedName = LocString(are.Name.first, are.Name.second, _services.resource.strings).str();
+    _localizedName = Gff::toLocString(are.Name, _services.resource.strings).str();
     // Scripts compare the area's tag, as read by GetTag(GetArea(...)).
     _tag = boost::to_lower_copy(are.Tag);
     _defaultEnvironmentMap = boost::to_lower_copy(are.DefaultEnvMap);

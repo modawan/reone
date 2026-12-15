@@ -17,6 +17,7 @@
 
 #include "gffparsers.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 
@@ -107,7 +108,7 @@ static std::string describeFieldType(const SchemaField &field) {
     case Gff::FieldType::ResRef:
         return "std::string";
     case Gff::FieldType::CExoLocString:
-        return "std::pair<int, std::string>";
+        return "Gff::LocText";
     case Gff::FieldType::Void:
         return "std::vector<char>";
     case Gff::FieldType::Struct:
@@ -209,10 +210,22 @@ static void writeSchemaHeaderFile(const std::string &topStructName,
     auto writer = TextWriter(stream);
     writer.write(kCopyrightNotice);
     writer.write("\n\n");
+    // A localized string is kept as a Gff::LocText, which needs the whole Gff.
+    const bool locText = std::any_of(structs.begin(), structs.end(), [](const auto &entry) {
+        const auto &fields = entry.second->fields;
+        return std::any_of(fields.begin(), fields.end(), [](const auto &field) {
+            return field.second.type == Gff::FieldType::CExoLocString;
+        });
+    });
     writer.write("#pragma once\n\n");
+    if (locText) {
+        writer.write("#include \"reone/resource/gff.h\"\n\n");
+    }
     writer.write("namespace reone {\n\n");
     writer.write("namespace resource {\n\n");
-    writer.write("class Gff;\n\n");
+    if (!locText) {
+        writer.write("class Gff;\n\n");
+    }
     writer.write("namespace generated {\n\n");
     for (auto &[_, schemaStruct] : structs) {
         writeStruct(*schemaStruct, writer);
@@ -269,7 +282,7 @@ static void writeParseFunction(const SchemaStruct &schemaStruct, TextWriter &wri
             writer.write(str(boost::format("%1%strct.%2% = gff.getString(\"%3%\"%4%);\n") % kIndent % field.cppName % field.name % orDefault));
             break;
         case Gff::FieldType::CExoLocString:
-            writer.write(str(boost::format("%1%strct.%2% = std::make_pair(gff.getInt(\"%3%\"), gff.getString(\"%3%\"));\n") % kIndent % field.cppName % field.name));
+            writer.write(str(boost::format("%1%strct.%2% = gff.getLocText(\"%3%\");\n") % kIndent % field.cppName % field.name));
             break;
         case Gff::FieldType::Void:
             writer.write(str(boost::format("%1%strct.%2% = gff.getData(\"%3%\");\n") % kIndent % field.cppName % field.name));

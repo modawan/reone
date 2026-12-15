@@ -27,7 +27,7 @@ static JRL::Entry parseEntry(const Gff &gff) {
     JRL::Entry entry;
     entry.id = gff.getUint("ID");
     entry.end = gff.getBool("End");
-    entry.text = std::make_pair(gff.getInt("Text", -1), gff.getString("Text"));
+    entry.text = gff.getLocText("Text");
     entry.xpPercentage = gff.getFloat("XP_Percentage");
     return entry;
 }
@@ -35,7 +35,7 @@ static JRL::Entry parseEntry(const Gff &gff) {
 static JRL::Category parseCategory(const Gff &gff) {
     JRL::Category category;
     category.tag = gff.getString("Tag");
-    category.name = std::make_pair(gff.getInt("Name", -1), gff.getString("Name"));
+    category.name = gff.getLocText("Name");
     category.priority = gff.getUint("Priority");
     category.planetId = gff.getInt("PlanetID", -1);
     category.plotIndex = gff.getInt("PlotIndex", -1);

@@ -194,7 +194,7 @@ private:
     void ensureLoaded();
     void notifyQuestChanged(const resource::JRL::Category *category, bool end, float xpPercentage);
     Quest *findQuest(const std::string &plotId);
-    std::string resolveLocText(const resource::JRL::LocText &text);
+    std::string resolveLocText(const resource::Gff::LocText &text);
 };
 
 } // namespace game
