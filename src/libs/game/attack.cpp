@@ -2368,7 +2368,7 @@ size_t AttackBuffer::signalReadyRanged(
     Creature &attacker,
     Object &target) {
 
-    // One discharge an update once due; the pause's end releases the rest.
+    // Every discharge that is due goes out; the swing's end releases the rest.
     const auto generation = _signalGeneration;
     size_t signaled = 0;
     while (generation == _signalGeneration && hasPendingDischarges()) {
@@ -2380,9 +2380,6 @@ size_t AttackBuffer::signalReadyRanged(
         ++_nextDischarge;
         ++signaled;
         signalDischarge(discharge, game, services, attacker, target);
-        if (!flush) {
-            break;
-        }
     }
     return signaled;
 }
@@ -2423,9 +2420,8 @@ size_t AttackBuffer::signalReadyMelee(
 
     assert(_meleeSequencePrepared &&
            "melee attack sequence is not prepared");
-    // Hits are released in attack order, one hit an update once due: once
-    // the swing has run past its impact time. The pause's end releases the
-    // rest.
+    // Hits are released in attack order, each once the swing has run past its
+    // impact time. The swing's end releases the rest.
     const auto generation = _signalGeneration;
     size_t signaled = 0;
     for (size_t index = 0; index < _attacks.size(); ++index) {
@@ -2443,11 +2439,8 @@ size_t AttackBuffer::signalReadyMelee(
         // round and zero the count.
         --_pendingMeleeAttacks;
         ++signaled;
+        // The release may retire the round, which ends the loop.
         signalAttack(attack, game, services, attacker, target);
-        // The release may have retired the round; touch nothing of it.
-        if (!flush) {
-            break;
-        }
     }
     return signaled;
 }
@@ -3642,7 +3635,7 @@ static int meleeAttackRow(const Creature &attacker, const Object &target, bool e
 }
 
 void releasePhysicalHits(AttackSchedule &schedule, AttackBuffer &attacks, Game &game, ServicesView &services,
-                         Creature &attacker, const std::shared_ptr<Object> &target, int pauseLeftMilliseconds, bool flush) {
+                         Creature &attacker, const std::shared_ptr<Object> &target, int swingLeftMilliseconds, bool flush) {
     if (!schedule.releasing()) {
         return;
     }
@@ -3652,9 +3645,8 @@ void releasePhysicalHits(AttackSchedule &schedule, AttackBuffer &attacks, Game &
     if (!target) {
         return;
     }
-    // A hit comes due by the swing's length less the pause left. A pause
-    // lengthened beyond the swing's leaves every hit due.
-    const auto run = static_cast<uint32_t>(kPhysicalAttackPauseMilliseconds - pauseLeftMilliseconds);
+    // A hit comes due by how far the swing has run.
+    const auto run = static_cast<uint32_t>(std::max(0, kPhysicalAttackPauseMilliseconds - swingLeftMilliseconds));
     if (schedule.isMelee()) {
         attacks.signalReadyMelee(run, flush, game, services, attacker, *target);
     } else {
@@ -3669,7 +3661,13 @@ std::optional<PhysicalAttackSwing> beginPhysicalAttack(
     // The exchange is engaged, and its partner held, before the round is
     // rolled; then the swing holds its own creature's round for its pause.
     auto &combat = attacker.game().combat();
+    const bool inRound = combat.ownsRound(attacker);
     const bool engaged = engages && combat.engagePhysicalTarget(attacker, target, kPhysicalAttackPauseMilliseconds);
+    // Starting the partner's round afresh may have ended the attacker's, and
+    // the attack with it.
+    if (inRound && !combat.ownsRound(attacker)) {
+        return std::nullopt;
+    }
     combat.pauseForSwing(attacker, kPhysicalAttackPauseMilliseconds);
     PhysicalAttackSwing swing;
     swing.engaged = engaged;

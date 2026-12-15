@@ -561,7 +561,7 @@ void GalaxyMap::runTravelScript() {
         // K2 hands the travel script no caller of its own.
         _game.scriptRunner().run(kTravelScript, travelScriptCaller());
     } catch (const std::exception &e) {
-        error(str(boost::format("Galaxy map: %s failed: %s") % kTravelScript % std::string(e.what())));
+        error(str(boost::format("Galaxy map: %s failed: %s") % kTravelScript % std::string(e.what())), LogChannel::Resources);
     }
 }
 

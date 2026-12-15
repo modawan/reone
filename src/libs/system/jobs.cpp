@@ -180,7 +180,7 @@ void JobService::promote(const std::shared_ptr<Job> &job, JobPriority priority) 
     if (!job) {
         return;
     }
-    std::lock_guard<std::mutex> lock(_mutex);
+    Locked lock(*this);
     raise(job, priority);
 }
 
@@ -188,12 +188,15 @@ void JobService::raise(const std::shared_ptr<Job> &job, JobPriority priority) {
     if (_unstarted.count(job) == 0 || laneOf(priority) >= laneOf(job->_priority)) {
         return;
     }
+    bool queued = job->state() == JobState::Queued;
+    if (queued) {
+        unqueue(job);
+    }
     --_stats.pending[laneOf(job->_priority)];
     job->_priority = priority;
     ++_stats.pending[laneOf(priority)];
-    if (job->state() == JobState::Queued) {
-        // The entry in the old lane is left behind; its ticket no longer
-        // matches, so it is passed over when it comes up.
+    if (queued) {
+        // It goes to the back of its new lane.
         job->_ticket = _nextTicket++;
         enqueue(job);
         return;
@@ -231,49 +234,58 @@ void JobService::enqueue(const std::shared_ptr<Job> &job) {
     if (queue.empty()) {
         lane.turns.push_back(job->_world);
     }
-    queue.push_back(Entry {job, job->_ticket});
-    job->_after.clear();
+    queue.emplace(job->_ticket, job);
+    letGo(job->_after);
     job->_state.store(JobState::Queued, std::memory_order_release);
     _workAvailable.notify_one();
 }
 
 std::shared_ptr<Job> JobService::dequeue() {
     for (auto &lane : _lanes) {
-        while (!lane.turns.empty()) {
-            auto world = lane.turns.front();
-            lane.turns.pop_front();
-            auto found = lane.byWorld.find(world);
-            if (found == lane.byWorld.end()) {
-                continue;
-            }
-            auto &queue = found->second;
-            std::shared_ptr<Job> job;
-            while (!queue.empty() && !job) {
-                auto entry = std::move(queue.front());
-                queue.pop_front();
-                // Cancelled since, or promoted into another lane.
-                if (entry.job->state() == JobState::Queued &&
-                    entry.job->_ticket == entry.ticket) {
-                    job = std::move(entry.job);
-                }
-            }
-            if (queue.empty()) {
-                lane.byWorld.erase(found);
-            } else {
-                lane.turns.push_back(world);
-            }
-            if (job) {
-                return job;
-            }
+        if (lane.turns.empty()) {
+            continue;
         }
+        // A world with a turn has a job queued.
+        auto world = lane.turns.front();
+        lane.turns.pop_front();
+        auto found = lane.byWorld.find(world);
+        auto &queue = found->second;
+        auto job = std::move(queue.begin()->second);
+        queue.erase(queue.begin());
+        if (queue.empty()) {
+            lane.byWorld.erase(found);
+        } else {
+            lane.turns.push_back(world);
+        }
+        return job;
     }
     return nullptr;
 }
 
+void JobService::unqueue(const std::shared_ptr<Job> &job) {
+    auto &lane = _lanes[laneOf(job->_priority)];
+    auto found = lane.byWorld.find(job->_world);
+    if (found == lane.byWorld.end() || found->second.erase(job->_ticket) == 0 || !found->second.empty()) {
+        return;
+    }
+    // Its world has nothing queued any more, and no turn.
+    lane.byWorld.erase(found);
+    lane.turns.erase(std::find(lane.turns.begin(), lane.turns.end(), job->_world));
+}
+
+void JobService::letGo(std::vector<std::shared_ptr<Job>> &jobs) {
+    _letGo.insert(_letGo.end(), std::make_move_iterator(jobs.begin()), std::make_move_iterator(jobs.end()));
+    jobs.clear();
+}
+
 // Called with the lock held, for a job that has not started or has just run.
 // The job is taken by value: the caller's pointer may be the one in the set
-// it is erased from here.
+// it is erased from here. A job that ran has let go of a result it is not to
+// keep before this.
 void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
+    if (job->state() == JobState::Queued) {
+        unqueue(job);
+    }
     if (_unstarted.erase(job) > 0) {
         --_stats.pending[laneOf(job->_priority)];
     }
@@ -282,13 +294,12 @@ void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
         _givenUp.push_back(std::move(job->_run));
         job->_run = nullptr;
     }
-    if (outcome != JobState::Done) {
-        job->discardResult();
+    // The jobs it still waited for no longer hold it.
+    for (const auto &before : job->_after) {
+        auto &others = before->_followers;
+        others.erase(std::remove(others.begin(), others.end(), job), others.end());
     }
-    if (outcome != JobState::Failed) {
-        job->_failure = nullptr;
-    }
-    job->_after.clear();
+    letGo(job->_after);
     auto followers = std::move(job->_followers);
     job->_followers.clear();
     // This store is what hands the value and the failure to whoever reads
@@ -316,6 +327,8 @@ void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
             enqueue(follower);
         }
     }
+    letGo(followers);
+    _letGo.push_back(std::move(job));
     _jobFinished.notify_all();
 }
 
@@ -356,12 +369,25 @@ void JobService::workerLoop() {
         // What the job captured is let go here, off the lock.
         run = nullptr;
 
-        Locked lock(*this);
-        if (job->_cancelRequested) {
-            outcome = JobState::Cancelled;
+        // So is a result that is not kept, and before the job is finished:
+        // destroying it can call back in, and whoever waits for the job is
+        // not told it is over while that goes on. A job cancelled in between
+        // comes round once more.
+        for (bool cancelled = false;;) {
+            if (!cancelled && job->_cancelRequested) {
+                cancelled = true;
+                outcome = JobState::Cancelled;
+                failure = nullptr;
+                job->discardResult();
+            }
+            Locked lock(*this);
+            if (!cancelled && job->_cancelRequested) {
+                continue;
+            }
+            job->_failure = std::move(failure);
+            finish(job, outcome);
+            break;
         }
-        job->_failure = std::move(failure);
-        finish(job, outcome);
     }
 }
 

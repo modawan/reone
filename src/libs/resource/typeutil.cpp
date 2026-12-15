@@ -105,7 +105,7 @@ ResType getResTypeByExt(const std::string &ext, bool logNotFound) {
     auto it = g_typeByExt.find(ext);
     if (it == g_typeByExt.end()) {
         if (logNotFound) {
-            warn("Resource type not found by extension: " + ext);
+            warn("Resource type not found by extension: " + ext, LogChannel::Resources);
         }
         return ResType::Invalid;
     }

@@ -78,7 +78,10 @@ public:
      */
     void updateMinigamePause(float dt) { updatePausePanel(dt); }
     void renderMinigamePause();
-    /** Click the pause, solo and stealth toggles like checkboxes; an action slot sounds its own outcome. */
+    /**
+     * Click the pause, solo and stealth toggles and TSL's weapon swap like
+     * checkboxes; an action slot sounds its own outcome.
+     */
     void onClick(const std::string &control) override;
 
     BarkBubble &barkBubble() const { return *_barkBubble; }
@@ -250,6 +253,8 @@ private:
     float _combatMessageRemaining {0.0f};
     /** The line last shown on the combat line. */
     int _combatMessageStrref {0};
+    /** Whether each portrait's vitality bar was last shown poisoned. */
+    std::array<std::optional<bool>, 3> _portraitPoisoned;
     bool _capturePresentation {false};
     bool _captureCombatPresentation {false};
     bool _captureTransitionPresentation {false};

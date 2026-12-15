@@ -183,6 +183,9 @@ SaveWideSnapshotResult saveWideSnapshot(
 struct SaveFixture : Test {
     void SetUp() override {
         engine.init();
+        // These tests are about what a save and a load do, not what they
+        // draw: the fixture has no scene to render.
+        engine.options().graphics.sceneRender = false;
         ON_CALL(engine.sceneModule().graphs(), get(_))
             .WillByDefault(ReturnRef(sceneGraph));
         portraitRows.push_back({"po_live_player", 0, -1, -1, true, 0});
@@ -752,6 +755,143 @@ TEST_F(SaveFixture, transition_snapshot_failure_aborts_before_source_teardown) {
     EXPECT_EQ(0, workingAdoptions);
 }
 
+// The loading picture is shown before the work of leaving a module starts,
+// and that work finds the module's screen as it was: a load it gives up has
+// nothing to put back.
+TEST_F(SaveFixture, loading_picture_is_up_through_the_leaving_work_with_the_screen_as_it_was) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGame));
+    int frames = 0;
+    game->setLoadFramePump([&frames]() {
+        ++frames;
+        return true;
+    });
+    int framesBeforeSnapshot = 0;
+    auto screenAtSnapshot = Game::Screen::None;
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [&](const Game &game, const std::string &) {
+        framesBeforeSnapshot = frames;
+        screenAtSnapshot = game.currentScreen();
+        ModuleSnapshotResult result;
+        result.error = ModuleSnapshotError::EncodingFailure;
+        result.message = "injected snapshot failure";
+        return result;
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, framesBeforeSnapshot);
+    EXPECT_EQ(Game::Screen::InGame, screenAtSnapshot);
+    EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
+}
+
+// Leaving a module brings the loading picture up once: no second first frame
+// is shown before the load commits, by when the screen is the loading screen
+// whatever the leaving work opened.
+TEST_F(SaveFixture, loading_picture_comes_up_once_and_the_loading_screen_replaces_what_the_leaving_work_opened) {
+    int frames = 0;
+    game->setLoadFramePump([&frames]() {
+        ++frames;
+        return true;
+    });
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [this](const Game &, const std::string &moduleName) {
+        // As an exit script that opens the party selection does.
+        TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::PartySelection));
+        return moduleSnapshot(moduleName);
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+    int framesBeforeCommit = 0;
+    auto screenAtCommit = Game::Screen::None;
+    auto &director = engine.resourceModule().director();
+    EXPECT_CALL(director, commitModuleLoad(_))
+        .WillOnce(Invoke([&](std::unique_ptr<PreparedModuleLoad>) {
+            framesBeforeCommit = frames;
+            screenAtCommit = game->currentScreen();
+            throw ResourceNotFoundException("stop at the commit");
+        }));
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, framesBeforeCommit);
+    EXPECT_EQ(Game::Screen::Loading, screenAtCommit);
+}
+
+// Quitting as the loading screen comes up gives the load up before any of the
+// leaving work has run.
+TEST_F(SaveFixture, quitting_as_the_loading_screen_comes_up_leaves_the_module_untouched) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGame));
+    auto sourceModule = game->module();
+    int frames = 0;
+    game->setLoadFramePump([&frames]() {
+        ++frames;
+        return false;
+    });
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, frames);
+    EXPECT_TRUE(capturedGroups.empty());
+    EXPECT_EQ(sourceModule, game->module());
+    EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
+}
+
+// A loading screen that fails to come up gives the load up as the leaving
+// work does: the game stays in the module it was leaving.
+TEST_F(SaveFixture, loading_screen_that_fails_to_come_up_leaves_the_module_untouched) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGame));
+    auto sourceModule = game->module();
+    int frames = 0;
+    game->setLoadFramePump([&frames]() -> bool {
+        ++frames;
+        throw std::runtime_error("injected frame failure");
+    });
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, frames);
+    EXPECT_TRUE(capturedGroups.empty());
+    EXPECT_EQ(sourceModule, game->module());
+    EXPECT_TRUE(game->hasPlayableRuntimeSession());
+    EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
+}
+
+// A loading screen that will not load leaves the load's frames empty: the
+// screen being left is not drawn in its place, and is drawn again once the
+// load is over.
+TEST_F(SaveFixture, load_frames_stay_empty_without_a_loading_screen_and_the_screen_draws_again_after) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::MainMenu));
+    int screenDraws = 0;
+    EXPECT_CALL(engine.graphicsModule().uniforms(), setGlobals(_))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&screenDraws](const auto &) { ++screenDraws; }));
+    int frames = 0;
+    game->setLoadFramePump([&]() {
+        ++frames;
+        game->renderLoadFrame();
+        return true;
+    });
+    int drawsAtSnapshot = -1;
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [&](const Game &, const std::string &) {
+        drawsAtSnapshot = screenDraws;
+        game->renderLoadFrame();
+        ModuleSnapshotResult result;
+        result.error = ModuleSnapshotError::EncodingFailure;
+        result.message = "injected snapshot failure";
+        return result;
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, frames);
+    EXPECT_EQ(0, drawsAtSnapshot);
+    EXPECT_EQ(0, screenDraws);
+    game->renderLoadFrame();
+    EXPECT_EQ(1, screenDraws);
+}
+
 TEST_F(SaveFixture, invalid_destination_is_rejected_before_source_exit_or_snapshot) {
     auto sourceModule = game->module();
     auto sourcePlayer = game->party().player();
@@ -863,6 +1003,41 @@ TEST_F(SaveFixture, deferred_save_precedes_transition_snapshot_in_the_same_updat
     EXPECT_THAT(events, ElementsAre(
         "screenshot", "save-snapshot", "publish", "transition-snapshot"));
     EXPECT_EQ("module_a", game->module()->name());
+}
+
+// A load given up leaves the world it came from going on, and none of the
+// time the load took is time that world lived through: the frame after it
+// starts a new epoch, whether the load stopped at the snapshot of the module
+// being left or before that, at preparing the destination.
+TEST_F(SaveFixture, load_given_up_starts_the_clocks_afresh_as_a_finished_one_does) {
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [](const Game &, const std::string &) {
+        ModuleSnapshotResult failed;
+        failed.error = ModuleSnapshotError::EncodingFailure;
+        failed.message = "injected snapshot failure";
+        return failed;
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+    // A standing party: a fallen one would start the death sequence.
+    player->setMaxHitPoints(10);
+    player->setCurrentHitPoints(10);
+    game->update(0.016f);
+    ASSERT_FALSE(game->consumeTimingDiscontinuity());
+
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.016f);
+
+    EXPECT_EQ("module_a", game->module()->name());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
+
+    auto &director = engine.resourceModule().director();
+    EXPECT_CALL(director, prepareModuleLoad("module_c", _))
+        .WillOnce(Throw(ResourceNotFoundException("injected preparation failure")));
+    game->scheduleModuleTransition("module_c", "");
+    game->update(0.016f);
+
+    EXPECT_EQ("module_a", game->module()->name());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
 }
 
 TEST(SaveEligibility, rejects_non_playable_and_invalid_semantic_slots) {

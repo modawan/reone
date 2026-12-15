@@ -173,7 +173,7 @@ static Variable PrintString(const std::vector<Variable> &args, const RoutineCont
     // Transform
 
     // Execute
-    info(sString);
+    info(sString, LogChannel::Script);
     return Variable::ofNull();
 }
 
@@ -191,7 +191,7 @@ static Variable PrintFloat(const std::vector<Variable> &args, const RoutineConte
     char text[64];
     std::snprintf(text, sizeof(text), "%*.*f", width, decimals, fFloat);
     text[sizeof(text) - 1] = '\0';
-    info(text);
+    info(text, LogChannel::Script);
     return Variable::ofNull();
 }
 
@@ -362,7 +362,7 @@ static Variable SwitchPlayerCharacter(const std::vector<Variable> &args, const R
     std::shared_ptr<Creature> creature =
         nNPC == kNpcPlayer ? party.actualPlayer() : party.getAvailableMember(nNPC, true);
     if (!creature) {
-        warn("Party: NPC not found: " + std::to_string(nNPC));
+        warn("Party: NPC not found: " + std::to_string(nNPC), LogChannel::ScriptActions);
         return Variable::ofInt(0);
     }
 
@@ -4028,7 +4028,7 @@ static void doObjectAction(Creature &caller, const std::shared_ptr<Object> &obje
         break;
     }
     default:
-        debug(LogChannel::Script, "Unsupported object action: %d", static_cast<int>(action));
+        debug(LogChannel::ScriptActions, "Unsupported object action: %d", static_cast<int>(action));
         break;
     }
 }
@@ -6139,7 +6139,7 @@ static Variable WriteTimestampedLogEntry(const std::vector<Variable> &args, cons
     // Transform
 
     // Execute
-    info(sLogEntry);
+    info(sLogEntry, LogChannel::Script);
     return Variable::ofNull();
 }
 
@@ -7643,7 +7643,7 @@ static void applyGlobalNumberDelta(
 
     int64_t result = static_cast<int64_t>(ctx.game.getGlobalNumber(identifier)) + delta;
     if (result < Game::kMinGlobalNumber || result > Game::kMaxGlobalNumber) {
-        debug(LogChannel::Script, "Global number out of range: %s %d", identifier, result);
+        debug(LogChannel::ScriptActions, "Global number out of range: %s %d", identifier, result);
         return;
     }
     ctx.game.setGlobalNumber(identifier, static_cast<int>(result));

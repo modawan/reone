@@ -220,6 +220,32 @@ public:
     /** Whether each row is as high as its text. Off unless set. */
     void setProtoMatchContent(bool match);
     /**
+     * Whether a row matched to its content (setProtoMatchContent) is as high
+     * as its text's ideal height (Control::idealTextHeight) and its
+     * prototype's hilight on both sides. Off unless set.
+     */
+    void setProtoMatchContentFramed(bool framed);
+    /**
+     * Whether a row as high as its text that is scrolled into view from below
+     * the rows shown (scrollToItem), as selecting it does, is laid with its
+     * bottom the padding above the room's bottom, those before it that fit
+     * whole stacked above it. The rows are laid from the room's top again,
+     * from the first whole row, when the list next scrolls or its selection
+     * moves. Off unless set: the rows shown are laid from the room's top.
+     */
+    void setBottomAnchoring(bool anchoring) { _bottomAnchoring = anchoring; }
+    /**
+     * Whether a row the room's top or bottom edge cuts is drawn too, clipped
+     * to the room; a press where it shows selects it, scrolling it into
+     * view. Off unless set: only whole rows are drawn.
+     */
+    void setPartRowsDrawn(bool drawn) { _partRowsDrawn = drawn; }
+    /**
+     * Whether a selected row's text keeps the row's colour rather than
+     * taking the colour a selected control's text takes. Off unless set.
+     */
+    void setSelectedTextKept(bool kept) { _selectedTextKept = kept; }
+    /**
      * Sets the rows' height as authored, in place of the prototype's: the
      * rows are \p height tall at the list's density, now and after every
      * layout.
@@ -243,10 +269,18 @@ public:
      * their size at the rows' density, rather than stretched over them.
      */
     void setIconsCentred(bool centred);
+    /**
+     * Sets whether the rows of an image-button prototype keep a square for
+     * an icon at their left (ImageButton::setIconSquare). Kept unless set
+     * otherwise.
+     */
+    void setIconSquares(bool squares);
     void scrollToBottom();
     /**
      * Scroll the least that brings row \p index into view: up to it when it
-     * is above the visible rows, or down until it is the last visible row.
+     * is above the visible rows, or down until it is the last visible row,
+     * laid from the room's bottom in a list that anchors rows there
+     * (setBottomAnchoring).
      */
     void scrollToItem(int index);
     /**
@@ -371,6 +405,12 @@ private:
     bool _scrollBarDrawn {true};     /**< see setScrollBarDrawn */
     bool _overflowing {false};       /**< the rows need more room than the list has */
     bool _renderItemIconsForButtonProto {false};
+    bool _protoMatchContentFramed {false}; /**< see setProtoMatchContentFramed */
+    bool _bottomAnchoring {false};         /**< see setBottomAnchoring */
+    bool _partRowsDrawn {false};           /**< see setPartRowsDrawn */
+    bool _selectedTextKept {false};        /**< see setSelectedTextKept */
+    /** The row laid from the room's bottom (setBottomAnchoring); -1 while the rows are laid from its top. */
+    int _anchoredItemIndex {-1};
     /** The font of the text beside the rows' icons drawn through a button prototype, as named; none for the prototype's. */
     std::string _iconTextBaseFont;
     /** That font in the variant the GUI's font size picks. */
@@ -410,6 +450,8 @@ private:
     /** Picks the variant of the icon text's named font the GUI's font size picks (setIconTextFont). */
     void resolveIconTextFont();
     int getInnerHeight() const;
+    /** How far below the prototype's place the first row shown is drawn: 0 unless the rows are laid from the room's bottom. */
+    float getFirstRowY() const;
     /** A row's height and the padding, at the rows' density, before the rows share the room left. */
     float getItemPitch(const Item &item) const;
     /** The prototype's authored height and the padding, at the rows' density. */

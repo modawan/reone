@@ -521,8 +521,8 @@ public:
 
     /**
      * Release the pending melee hits whose impact time precedes \p run, the
-     * time the swing has run, in attack order: one hit an update once due;
-     * with \p flush, the pause's end, all remaining ones.
+     * time the swing has run, in attack order; with \p flush, the swing's end,
+     * all remaining ones.
      *
      * @return the number of hits released
      */
@@ -535,8 +535,8 @@ public:
         Object &target);
     /**
      * Release the ranged discharges of this round whose time precedes \p run,
-     * the time the swing has run: one discharge an update once due; with
-     * \p flush, the pause's end, all remaining ones.
+     * the time the swing has run; with \p flush, the swing's end, all
+     * remaining ones.
      *
      * @return the number of discharges released
      */
@@ -1156,9 +1156,10 @@ private:
 
 /**
  * Engage the target (unless \p engages is false), roll a physical attack
- * round and choose the attacker's swing. Returns nothing when an effect
- * applied meanwhile retired the buffer, and no animations when a melee round has no attacks or
- * the attack is taken up without a swing, which rolls nothing.
+ * round and choose the attacker's swing. Returns nothing when engaging the
+ * target ended the attacker's round or an effect applied meanwhile retired the
+ * buffer, and no animations when a melee round has no attacks or the attack is
+ * taken up without a swing, which rolls nothing.
  */
 std::optional<PhysicalAttackSwing> beginPhysicalAttack(
     Creature &attacker, Object &target,
@@ -1167,12 +1168,11 @@ std::optional<PhysicalAttackSwing> beginPhysicalAttack(
 
 /**
  * Release the hits and discharges of a swung attack that have come due with
- * \p pauseLeftMilliseconds of its round's pause left, at most one at a time,
- * and, with \p flush, all that remain as the pause ends. Nothing is released
- * once \p target is gone.
+ * \p swingLeftMilliseconds of the swing left, and, with \p flush, all that
+ * remain as it ends. Nothing is released once \p target is gone.
  */
 void releasePhysicalHits(AttackSchedule &schedule, AttackBuffer &attacks, Game &game, ServicesView &services,
-                         Creature &attacker, const std::shared_ptr<Object> &target, int pauseLeftMilliseconds, bool flush);
+                         Creature &attacker, const std::shared_ptr<Object> &target, int swingLeftMilliseconds, bool flush);
 
 /**
  * Settle the target's reaction to a resolved round, then queue the attacker's

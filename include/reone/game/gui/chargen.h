@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include "reone/gui/control/label.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/node/model.h"
@@ -218,7 +220,9 @@ private:
     struct Controls {
         std::shared_ptr<gui::Label> CHA_AB_LBL;
         std::shared_ptr<gui::Label> CON_AB_LBL;
+        std::shared_ptr<gui::Label> DEF_ARROW_LBL;
         std::shared_ptr<gui::Label> DEX_AB_LBL;
+        std::shared_ptr<gui::Label> FORT_ARROW_LBL;
         std::shared_ptr<gui::Label> INT_AB_LBL;
         std::shared_ptr<gui::Label> LBL_CLASS;
         std::shared_ptr<gui::Label> LBL_DEF;
@@ -228,11 +232,23 @@ private:
         std::shared_ptr<gui::Label> LBL_VIT;
         std::shared_ptr<gui::Label> MAIN_TITLE_LBL;
         std::shared_ptr<gui::Label> MODEL_LBL;
+        std::shared_ptr<gui::Label> NEW_DEF_LBL;
         std::shared_ptr<gui::Label> NEW_FORT_LBL;
+        std::shared_ptr<gui::Label> NEW_LBL;
         std::shared_ptr<gui::Label> NEW_REFL_LBL;
+        std::shared_ptr<gui::Label> NEW_VIT_LBL;
         std::shared_ptr<gui::Label> NEW_WILL_LBL;
+        std::shared_ptr<gui::Label> OLD_DEF_LBL;
+        std::shared_ptr<gui::Label> OLD_FORT_LBL;
+        std::shared_ptr<gui::Label> OLD_LBL;
+        std::shared_ptr<gui::Label> OLD_REFL_LBL;
+        std::shared_ptr<gui::Label> OLD_VIT_LBL;
+        std::shared_ptr<gui::Label> OLD_WILL_LBL;
         std::shared_ptr<gui::Label> PORTRAIT_LBL;
+        std::shared_ptr<gui::Label> REFL_ARROW_LBL;
         std::shared_ptr<gui::Label> STR_AB_LBL;
+        std::shared_ptr<gui::Label> VIT_ARROW_LBL;
+        std::shared_ptr<gui::Label> WILL_ARROW_LBL;
         std::shared_ptr<gui::Label> WIS_AB_LBL;
     };
 
@@ -245,10 +261,17 @@ private:
     Character _character;
     /** How the new character the panel shows idles. */
     IdleCycle _characterIdle {newCharacterIdle()};
+    /**
+     * The creature the panel's view shows, kept while the view shows its
+     * model, which tells it of its animations' events.
+     */
+    std::shared_ptr<Creature> _viewCreature;
     /** Whether the level-up was forced, which returns to play when finished. */
     bool _levelUpForced {false};
     /** The panel's title as the layout gives it, which creation shows. */
     std::string _creationTitle;
+    /** KotOR's labels that set a level-up's statistics beside their values before the level. */
+    std::vector<std::shared_ptr<gui::Label>> _levelUpComparison;
 
     // Sub GUI
 
@@ -267,12 +290,17 @@ private:
 
     // END Sub GUI
 
+    /** When a new character creation showed the class selection, on the system clock. */
+    std::optional<uint32_t> _classSelectionShownMillis;
+
     void onGUILoaded() override;
 
     void bindControls() {
         _controls.CHA_AB_LBL = findControl<gui::Label>("CHA_AB_LBL");
         _controls.CON_AB_LBL = findControl<gui::Label>("CON_AB_LBL");
+        _controls.DEF_ARROW_LBL = findControl<gui::Label>("DEF_ARROW_LBL");
         _controls.DEX_AB_LBL = findControl<gui::Label>("DEX_AB_LBL");
+        _controls.FORT_ARROW_LBL = findControl<gui::Label>("FORT_ARROW_LBL");
         _controls.INT_AB_LBL = findControl<gui::Label>("INT_AB_LBL");
         _controls.LBL_CLASS = findControl<gui::Label>("LBL_CLASS");
         _controls.LBL_DEF = findControl<gui::Label>("LBL_DEF");
@@ -282,11 +310,23 @@ private:
         _controls.LBL_VIT = findControl<gui::Label>("LBL_VIT");
         _controls.MAIN_TITLE_LBL = findControl<gui::Label>("MAIN_TITLE_LBL");
         _controls.MODEL_LBL = findControl<gui::Label>("MODEL_LBL");
+        _controls.NEW_DEF_LBL = findControl<gui::Label>("NEW_DEF_LBL");
         _controls.NEW_FORT_LBL = findControl<gui::Label>("NEW_FORT_LBL");
+        _controls.NEW_LBL = findControl<gui::Label>("NEW_LBL");
         _controls.NEW_REFL_LBL = findControl<gui::Label>("NEW_REFL_LBL");
+        _controls.NEW_VIT_LBL = findControl<gui::Label>("NEW_VIT_LBL");
         _controls.NEW_WILL_LBL = findControl<gui::Label>("NEW_WILL_LBL");
+        _controls.OLD_DEF_LBL = findControl<gui::Label>("OLD_DEF_LBL");
+        _controls.OLD_FORT_LBL = findControl<gui::Label>("OLD_FORT_LBL");
+        _controls.OLD_LBL = findControl<gui::Label>("OLD_LBL");
+        _controls.OLD_REFL_LBL = findControl<gui::Label>("OLD_REFL_LBL");
+        _controls.OLD_VIT_LBL = findControl<gui::Label>("OLD_VIT_LBL");
+        _controls.OLD_WILL_LBL = findControl<gui::Label>("OLD_WILL_LBL");
         _controls.PORTRAIT_LBL = findControl<gui::Label>("PORTRAIT_LBL");
+        _controls.REFL_ARROW_LBL = findControl<gui::Label>("REFL_ARROW_LBL");
         _controls.STR_AB_LBL = findControl<gui::Label>("STR_AB_LBL");
+        _controls.VIT_ARROW_LBL = findControl<gui::Label>("VIT_ARROW_LBL");
+        _controls.WILL_ARROW_LBL = findControl<gui::Label>("WILL_ARROW_LBL");
         _controls.WIS_AB_LBL = findControl<gui::Label>("WIS_AB_LBL");
     }
 
@@ -294,6 +334,16 @@ private:
     void updateAttributes();
     /** Whether the level-up character's coming level gains no normal feats, only bonus feats if any. */
     bool levelGainsNoNormalFeats() const;
+    /**
+     * Drops the class, portrait and panel views' scenes, as character
+     * creation ends; the next new character builds them again.
+     */
+    void releaseCreationViews();
+    /**
+     * Drops the panel's view scene, as character creation or a level-up ends;
+     * the next one builds it again.
+     */
+    void releaseCharacterView();
     /**
      * Takes back the new character's feats and gives it those its class
      * grants at its first level; \p newCharacter adds the player-character
@@ -303,10 +353,11 @@ private:
      */
     std::vector<FeatType> regrantCreationFeats(bool newCharacter);
     /**
-     * Shows the level-up panel's title and level labels, or the creation
+     * Shows the level-up panel's title, its level labels and, in KotOR, the
+     * statistics beside their values before the level; or the creation
      * panel's title without them.
      */
-    void showLevelUpTitle(bool levelUp);
+    void showLevelUpLabels(bool levelUp);
     /**
      * Gives the level-up character the feats its coming level grants.
      *
@@ -341,6 +392,8 @@ private:
     GameGUI *getSubGUI() const;
     /** Whether the main panel is shown behind the panel in front: it is not during the class selection. */
     bool mainPanelShown() const;
+    /** Whether Escape is still ignored as the class selection opens. */
+    bool escapeCoolingDown() const;
 
     void setAttributesVisible(bool visible);
 

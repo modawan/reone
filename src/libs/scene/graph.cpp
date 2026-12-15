@@ -521,8 +521,12 @@ Texture &SceneGraph::render(const glm::ivec2 &dim) {
     // A pipeline's targets have one size, so another size takes a new one.
     if (!_renderPipeline || dim != _renderPipelineSize) {
         auto rendererType = _graphicsOpt.pbr ? RendererType::PBR : RendererType::Retro;
-        _renderPipeline = _renderPipelineFactory.create(rendererType, dim);
-        _renderPipeline->init();
+        if (_renderPipelineSource) {
+            _renderPipeline = _renderPipelineSource(rendererType, dim);
+        } else {
+            _renderPipeline = _renderPipelineFactory.create(rendererType, dim);
+            _renderPipeline->init();
+        }
         _renderPipelineSize = dim;
     }
     auto &pipeline = *_renderPipeline;
@@ -613,6 +617,12 @@ Texture &SceneGraph::render(const glm::ivec2 &dim) {
         pipeline.inRenderPass(RenderPassName::Debug, [this, &camera](auto &pass) {
             renderDrawDebug(pass, _graphicsSvc, _resourceSvc, name());
         });
+    } else {
+        // With nothing to draw, the transparent pass still clears its
+        // targets, which the pipeline blends with the opaque picture
+        // whether or not the pass runs, and which another scene sharing
+        // the pipeline may have drawn into.
+        pipeline.inRenderPass(RenderPassName::TransparentGeometry, [](auto &) {});
     }
 
     return pipeline.render(_frameEffects);
@@ -1223,9 +1233,9 @@ const SceneGraph::FloorStacking &SceneGraph::floorStacking() const {
     }
     if (stacking.area) {
         if (stacking.rooms.empty()) {
-            debug(LogChannel::Global, "Scene '%s' lays floors over floors: rooms lay floors over one another", _name);
+            debug(LogChannel::Scene, "Scene '%s' lays floors over floors: rooms lay floors over one another", _name);
         } else {
-            debug(LogChannel::Global, "Scene '%s' lays floors over floors: %d rooms lay floors over their own", _name, stacking.rooms.size());
+            debug(LogChannel::Scene, "Scene '%s' lays floors over floors: %d rooms lay floors over their own", _name, stacking.rooms.size());
         }
     }
     _floorStacking = std::move(stacking);

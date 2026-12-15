@@ -206,7 +206,7 @@ void Shaders::deinit() {
 }
 
 std::shared_ptr<Shader> Shaders::initShader(ShaderType type, std::string resRef) {
-    debug(LogChannel::Graphics, "Initializing shader: type=%d resRef='%s'", static_cast<int>(type), resRef);
+    debug(LogChannel::Resources, "Initializing shader: type=%d resRef='%s'", static_cast<int>(type), resRef);
 
     std::list<std::string> sources;
 

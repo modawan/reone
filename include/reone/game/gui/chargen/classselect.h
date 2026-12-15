@@ -87,6 +87,12 @@ public:
     void keepCharacter(const Character &character);
 
     /**
+     * Drops the class buttons' view scenes, as character creation ends; the
+     * next new character builds them again.
+     */
+    void releaseViews();
+
+    /**
      * Grows the button the keyboard or pointer is on, and shrinks the
      * others, over a quarter of a second, and lets each button's character
      * idle.
@@ -105,6 +111,11 @@ private:
         /** How far the button and its view are enlarged, from 0 to 1. */
         float enlargement {0.0f};
         Character character;
+        /**
+         * The creature the view shows, kept while the view shows its model,
+         * which tells it of its animations' events.
+         */
+        std::shared_ptr<Creature> creature;
         IdleCycle idle {newCharacterIdle()};
     };
 
@@ -170,6 +181,8 @@ private:
     void placeClassButtons();
     /** Shows the button's character in its 3D view, hung from the class views' light model. */
     void loadClassButtonModel(int index);
+    /** The scene of the 3D view of class button \p index. */
+    static std::string classViewSceneName(int index);
 
     void setButtonColors(gui::Control &control);
     /**

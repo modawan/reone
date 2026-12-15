@@ -712,7 +712,7 @@ bool Turret::loadPlayer() {
     for (const auto &model : spec.models) {
         auto node = loadModel(model.resRef);
         if (!node) {
-            debug(LogChannel::Global, "turret: player model '%s' missing", model.resRef);
+            debug(LogChannel::Resources, "turret: player model '%s' missing", model.resRef);
             continue;
         }
         if (model.rotating) {
@@ -796,7 +796,7 @@ void Turret::loadEnemies() {
         }
         // An enemy with no model or no track is not made.
         if (!root || !enemy->trackNode) {
-            debug(LogChannel::Global, "turret: enemy on track '%s' has no model or no track", spec.trackResRef);
+            debug(LogChannel::Game, "turret: enemy on track '%s' has no model or no track", spec.trackResRef);
             if (enemy->trackNode) {
                 _services.scene.graphs.get(kSceneMain).removeRoot(*enemy->trackNode);
             }
@@ -872,7 +872,7 @@ bool Turret::start(const MinigameSpec &spec, FirstPersonCamera *camera, const st
     // The player's creation script runs before its aim is read from the area.
     loadObstacles();
     if (!loadPlayer()) {
-        debug("turret: no visible player models loaded");
+        debug("turret: no visible player models loaded", LogChannel::Game);
         detachAll();
         _camera = nullptr;
         return false;
@@ -1979,7 +1979,7 @@ void Turret::suppressCanopyGlass() {
             }
         }
         if (!found) {
-            debug(LogChannel::Global, "turret: canopy glass node '%s' not present", name);
+            debug(LogChannel::Scene, "turret: canopy glass node '%s' not present", name);
         }
     }
 }

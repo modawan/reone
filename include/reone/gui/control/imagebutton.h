@@ -40,6 +40,17 @@ struct IconTextBox {
     bool wideRightAligned {false}; /**< whether the wide box's text is at its right rather than centred */
 };
 
+/**
+ * Where in its square a row's icon is drawn: \p offset in from the square's
+ * left and top, \p iconSize across. Lengths are in the units of
+ * \p squareSize, and the icon is drawn at the size the square is drawn at.
+ */
+struct IconInset {
+    float squareSize {0.0f}; /**< the square's side */
+    float offset {0.0f};     /**< the icon's distance from the square's left and top edges */
+    float iconSize {0.0f};   /**< the icon's side */
+};
+
 class ImageButton : public Control {
 public:
     ImageButton(
@@ -77,6 +88,12 @@ public:
         scene::IRenderPass &pass,
         const std::optional<glm::vec3> &iconTextColor = std::nullopt);
 
+    /**
+     * Sets whether the button keeps a square at its left, as wide as it is
+     * high, for its icon, its frame and text beside the square. Kept unless
+     * set otherwise; without it they take the whole width.
+     */
+    void setIconSquare(bool square) { _iconSquare = square; }
     /** Sets whether the selected icon frame is drawn at the GUI's pulsing alpha, keeping its colour. */
     void setIconFrameHilightPulsing(bool pulsing) { _iconFrameHilightPulsing = pulsing; }
     /**
@@ -95,6 +112,8 @@ public:
     void setIconTextBox(IconTextBox box) { _iconTextBox = box; }
     /** Sets whether the icon is drawn centred in its square, at its size, rather than stretched over it (see iconRect). */
     void setIconCentred(bool centred) { _iconCentred = centred; }
+    /** Sets where in its square the icon is drawn; without an inset it is drawn as iconRect places it. */
+    void setIconInset(IconInset inset) { _iconInset = inset; }
 
     /**
      * The screen rect, as position and size, an icon is drawn over in a
@@ -128,6 +147,8 @@ public:
         /** Whether the icon is centred at \p artScale rather than stretched (iconRect). */
         bool centred {false};
         float artScale {1.0f};
+        /** Where in the square the icon is drawn, in place of iconRect's rect. */
+        const IconInset *inset {nullptr};
         /**
          * The count's font, box and scale; without a font no count is drawn,
          * and without a box it sits in the icon's lower right corner,
@@ -159,6 +180,8 @@ private:
     std::optional<glm::vec3> _iconFrameHilightColor;
     /** Whether the selected icon frame is drawn at the GUI's pulsing alpha. */
     bool _iconFrameHilightPulsing {false};
+    /** The button keeps a square for its icon (setIconSquare). */
+    bool _iconSquare {true};
     std::shared_ptr<graphics::Texture> _iconFrame;
     /** The icon text's font as named (setIconFont). */
     std::string _iconBaseFont {"dialogfont10x10"};
@@ -167,6 +190,8 @@ private:
     std::optional<IconTextBox> _iconTextBox;
     /** The icon is drawn centred in its square at its size (setIconCentred). */
     bool _iconCentred {false};
+    /** Where in its square the icon is drawn (setIconInset). */
+    std::optional<IconInset> _iconInset;
 
     /** Draws the icon in its frame and the icon text, in the given colour or the frame's. */
     void renderIcon(

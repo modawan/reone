@@ -39,6 +39,7 @@
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/render/pass.h"
 #include "reone/scene/types.h"
+#include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
 
 using namespace reone::audio;
@@ -107,12 +108,15 @@ void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
 }
 
 void ModelSceneNode::update(float dt) {
-    // A model outside the scene is not animated.
+    // A model outside the scene is not animated. A clip played after this
+    // update blends in as usual.
     if (!_enabled) {
+        _skipTransitions = false;
         return;
     }
     SceneNode::update(dt);
     updateAnimations(dt);
+    _skipTransitions = false;
 }
 
 void ModelSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNode *> &leafs) {
@@ -468,12 +472,25 @@ void ModelSceneNode::playBase(Animation &anim, std::shared_ptr<LipAnimation> lip
 
     case AnimationBlendMode::Blend: {
         // The new animation plays from its start time and blends in over its
-        // transition time from the last pose of the one it replaces.
+        // transition time from the pose the model shows.
         bool transition = false;
         if (!_animChannels.empty()) {
-            _animChannels[0].freeze = true;
-            _animChannels[0].transition = false;
-            transition = true;
+            AnimationChannel &replaced = _animChannels[0];
+            // A clip replaced while it blends in holds its nodes where they
+            // show beneath the layers, so those the new clip does not key
+            // stay there.
+            if (replaced.transition) {
+                for (auto &[number, state] : replaced.stateByNodeNumber) {
+                    auto sceneNode = _nodeByNumber.find(number);
+                    if ((state.flags & AnimationStateFlags::transform) && sceneNode != _nodeByNumber.end()) {
+                        state.transform = basePose(number, *sceneNode->second);
+                    }
+                }
+            }
+            replaced.freeze = true;
+            replaced.transition = false;
+            // A model moved to new staging starts the new clip in full.
+            transition = !_skipTransitions;
         }
         _animChannels.push_front(AnimationChannel(anim, lipAnim, properties));
         if (transition) {
@@ -557,6 +574,21 @@ void ModelSceneNode::removeLayers() {
     _animChannels.erase(_animChannels.begin(), _animChannels.begin() + static_cast<std::ptrdiff_t>(layerCount()));
 }
 
+void ModelSceneNode::skipTransitions() {
+    for (size_t i = layerCount(); i < _animChannels.size(); ++i) {
+        if (_animChannels[i].transition) {
+            _animChannels[i].transition = false;
+            _animChannels[i].weight = 1.0f;
+        }
+    }
+    _skipTransitions = true;
+    for (auto &attachment : _attachments) {
+        if (attachment.second->type() == SceneNodeType::Model) {
+            static_cast<ModelSceneNode *>(attachment.second)->skipTransitions();
+        }
+    }
+}
+
 bool ModelSceneNode::isAnimationPlaying(const std::string &name) const {
     std::string lower(boost::to_lower_copy(name));
     for (const auto &channel : _animChannels) {
@@ -627,7 +659,9 @@ void ModelSceneNode::updateAnimations(float dt) {
         if (_animChannels.size() > layers + 1 && !_animChannels[layers].transition) {
             _animChannels.pop_back();
         }
-        if (_animChannels.size() > layers && _animChannels[layers].finished &&
+        // A clip that ends while it blends in keeps its last pose until it is
+        // fully in, so the one beneath does not show again.
+        if (_animChannels.size() > layers && _animChannels[layers].finished && !_animChannels[layers].transition &&
             !(_animChannels[layers].properties.flags & AnimationFlags::hold)) {
             _animChannels.erase(_animChannels.begin() + static_cast<std::ptrdiff_t>(layers));
         }
@@ -641,11 +675,14 @@ void ModelSceneNode::updateAnimations(float dt) {
         return;
     }
 
+    // A frozen channel pulls nothing: its nodes stay where they are.
     for (auto &channel : _animChannels) {
         if (!channel.anim) {
             continue;
         }
-        if (!channel.freeze) {
+        if (channel.freeze) {
+            channel.pull = 0.0f;
+        } else {
             updateAnimationChannel(channel, dt);
         }
     }
@@ -753,6 +790,24 @@ void ModelSceneNode::setHiliteColor(std::optional<glm::vec3> color) {
     }
 }
 
+// The share of its remaining way to a clip's pose that a node covers while the
+// clip's weight goes from weightBefore to weightAfter. At kReferenceFrameRate
+// each frame closes as much of the gap as the weight it reaches, leaving the
+// product of (1 - weight) over those frames. Its closed form in Gamma functions
+// extends that product between frames, so the course is the same at any frame rate.
+static float transitionPull(float transitionTime, float weightBefore, float weightAfter) {
+    if (weightAfter >= 1.0f) {
+        return 1.0f;
+    }
+    const double frames = static_cast<double>(transitionTime) * kReferenceFrameRate;
+    const double before = weightBefore * frames;
+    const double after = weightAfter * frames;
+    const double logLeft = after > before
+                               ? std::lgamma(frames - before) - std::lgamma(frames - after) - (after - before) * std::log(frames)
+                               : std::lgamma(frames - after + 1.0) - std::lgamma(frames - before + 1.0) - (before - after) * std::log(frames);
+    return static_cast<float>(1.0 - std::exp(logLeft));
+}
+
 void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt) {
     // Take length from the lip animation, if any
     float length = channelLength(channel);
@@ -773,8 +828,10 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
     // A channel blending in reaches full weight over its transition time.
     if (channel.transition) {
         float transitionTime = channel.anim->transitionTime();
-        channel.weight = transitionTime > 0.0f ? glm::min(1.0f, channel.weight + dt / transitionTime) : 1.0f;
-        channel.transition = channel.weight < 1.0f;
+        const float weight = transitionTime > 0.0f ? glm::min(1.0f, channel.weight + dt / transitionTime) : 1.0f;
+        channel.pull = transitionPull(transitionTime, channel.weight, weight);
+        channel.weight = weight;
+        channel.transition = weight < 1.0f;
     }
 
     // Signal events between previous and current time, round the end of a
@@ -814,10 +871,11 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
         float transitionTime = channel.anim->transitionTime();
         if (transitionTime <= 0.0f) {
             channel.weight = 1.0f;
-        } else if (channel.finished) {
-            channel.weight = glm::max(0.0f, channel.weight - dt / transitionTime);
         } else {
-            channel.weight = glm::min(1.0f, channel.weight + dt / transitionTime);
+            const float weight = channel.finished ? glm::max(0.0f, channel.weight - dt / transitionTime)
+                                                  : glm::min(1.0f, channel.weight + dt / transitionTime);
+            channel.pull = transitionPull(transitionTime, channel.weight, weight);
+            channel.weight = weight;
         }
     }
 }
@@ -922,6 +980,24 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float tim
     }
 }
 
+// The pose kept for a node number, or null.
+static const glm::mat4 *keptPose(const std::vector<std::optional<glm::mat4>> &poses, uint16_t number) {
+    return number < poses.size() && poses[number] ? &*poses[number] : nullptr;
+}
+
+// The place a node number's pose is kept, made on first use.
+static std::optional<glm::mat4> &keptPoseSlot(std::vector<std::optional<glm::mat4>> &poses, uint16_t number) {
+    if (number >= poses.size()) {
+        poses.resize(static_cast<size_t>(number) + 1);
+    }
+    return poses[number];
+}
+
+glm::mat4 ModelSceneNode::basePose(uint16_t number, const SceneNode &node) const {
+    const glm::mat4 *pose = keptPose(_basePoseByNodeNumber, number);
+    return pose ? *pose : node.localTransform();
+}
+
 // The transform a factor of the way from one transform to another.
 static glm::mat4 blendTransforms(const glm::mat4 &from, const glm::mat4 &to, float factor) {
     glm::vec3 scale1, scale2, translation1, translation2, skew;
@@ -963,14 +1039,12 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                     state2 = state2Iter->second;
                 }
                 // A channel blending in pulls each node it animates from where
-                // the node is toward its own pose by its weight, so the node
-                // closes most of the way well before the weight is full.
-                if (state1.flags & AnimationStateFlags::transform && state2.flags & AnimationStateFlags::transform) {
+                // the node is beneath the layers toward its own pose by its
+                // pull, so the node closes most of the way well before the
+                // weight is full.
+                if (state1.flags & AnimationStateFlags::transform) {
                     combined.flags |= AnimationStateFlags::transform;
-                    combined.transform = blendTransforms(sceneNode->localTransform(), state1.transform, channel1.weight);
-                } else if (state1.flags & AnimationStateFlags::transform) {
-                    combined.flags |= AnimationStateFlags::transform;
-                    combined.transform = state1.transform;
+                    combined.transform = blendTransforms(basePose(modelNode.number(), *sceneNode), state1.transform, channel1.pull);
                 } else if (state2.flags & AnimationStateFlags::transform) {
                     combined.flags |= AnimationStateFlags::transform;
                     combined.transform = state2.transform;
@@ -1034,7 +1108,8 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
         // The model's root is placed by the newest base clip, or in an overlay
         // by any base clip, that moves it, as a clip of another model placed
         // on it does (see computeAnimationStates); otherwise it stands at rest,
-        // not where the last such clip left it.
+        // not where the last such clip left it. A clip blending in that does
+        // not move it pulls it back to rest over its transition.
         if (!modelNode.parent()) {
             bool moved = false;
             for (size_t i = layers; i < _animChannels.size() && !moved; ++i) {
@@ -1046,27 +1121,41 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                 moved = state != states.end() && (state->second.flags & AnimationStateFlags::transform);
             }
             if (!moved) {
+                const glm::mat4 rest = glm::translate(modelNode.restPosition()) * glm::mat4_cast(modelNode.restOrientation());
+                const bool blendingIn = _animBlendMode == AnimationBlendMode::Blend && _animChannels.size() > layers + 1 && _animChannels[layers].transition;
                 combined.flags |= AnimationStateFlags::transform;
-                combined.transform = glm::translate(modelNode.restPosition()) * glm::mat4_cast(modelNode.restOrientation());
+                combined.transform = blendingIn ? blendTransforms(basePose(modelNode.number(), *sceneNode), rest, _animChannels[layers].pull) : rest;
             }
         }
+        const bool baseMoved = combined.flags & AnimationStateFlags::transform;
+        const glm::mat4 baseTransform = baseMoved ? combined.transform : sceneNode->localTransform();
+        bool layered = false;
 
-        // Layers go over the base from the oldest to the newest. Each pulls
-        // the transform of every node it animates toward its own by its
-        // weight, from what lies beneath or, where nothing beneath animates
-        // the node, from where the node is; its other states replace those
-        // beneath.
+        // Layers go over the base from the oldest to the newest. Each mixes
+        // the transform of every node it animates with what lies beneath by
+        // its weight or, where nothing beneath animates the node, pulls the
+        // node from where the layer left it last frame by its pull; its other
+        // states replace those beneath.
         for (size_t i = layers; i-- > 0;) {
-            const AnimationChannel &channel = _animChannels[i];
+            AnimationChannel &channel = _animChannels[i];
             auto maybeState = channel.stateByNodeNumber.find(modelNode.number());
             if (maybeState == channel.stateByNodeNumber.end()) {
                 continue;
             }
             const AnimationState &state = maybeState->second;
             if (state.flags & AnimationStateFlags::transform) {
-                const glm::mat4 &beneath = (combined.flags & AnimationStateFlags::transform) ? combined.transform : sceneNode->localTransform();
-                combined.transform = channel.weight < 1.0f ? blendTransforms(beneath, state.transform, channel.weight) : state.transform;
+                if (channel.weight >= 1.0f) {
+                    combined.transform = state.transform;
+                } else if (combined.flags & AnimationStateFlags::transform) {
+                    combined.transform = blendTransforms(combined.transform, state.transform, channel.weight);
+                } else {
+                    const glm::mat4 *shown = keptPose(channel.shownByNodeNumber, modelNode.number());
+                    const glm::mat4 from = shown ? *shown : basePose(modelNode.number(), *sceneNode);
+                    combined.transform = blendTransforms(from, state.transform, channel.pull);
+                }
                 combined.flags |= AnimationStateFlags::transform;
+                keptPoseSlot(channel.shownByNodeNumber, modelNode.number()) = combined.transform;
+                layered = true;
             }
             if (state.flags & AnimationStateFlags::alpha) {
                 combined.flags |= AnimationStateFlags::alpha;
@@ -1086,6 +1175,13 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
             }
         }
 
+        // A node moved only by layers keeps its pose beneath them, first
+        // taken from where it stood; any other takes what the base gave it,
+        // or where it stands.
+        std::optional<glm::mat4> &pose = keptPoseSlot(_basePoseByNodeNumber, modelNode.number());
+        if (baseMoved || !layered || !pose) {
+            pose = baseTransform;
+        }
         if (combined.flags & AnimationStateFlags::transform) {
             sceneNode->setLocalTransformDeferred(combined.transform);
         }
@@ -1179,6 +1275,7 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
 
     _animChannels.clear();
     _animBlendMode = AnimationBlendMode::Single;
+    _basePoseByNodeNumber.clear();
 
     buildNodeTree(*_model->rootNode(), *this);
     computeAABB();

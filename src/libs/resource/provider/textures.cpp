@@ -116,7 +116,7 @@ static bool takesTga(const std::optional<ResourceSourceRef> &tga, const std::opt
 // A file that ends before its pixels do, or holds pixels in a form not
 // read, gives no texture, and says why.
 static void warnUnreadable(const std::string &resRef, const std::string &reason) {
-    warn("Texture " + reason + ": " + resRef, LogChannel::Graphics);
+    warn("Texture " + reason + ": " + resRef, LogChannel::Resources);
 }
 
 // Whether a texture's reader read it; when it could not, the log says why.
@@ -253,7 +253,7 @@ std::shared_ptr<Texture> Textures::doGet(const std::string &resRef, TextureUsage
         texture->setAnisotropy(anisotropy);
         texture->init();
     } else if (!tgaSource && !tpcSource) {
-        warn("Texture not found: " + resRef, LogChannel::Graphics);
+        warn("Texture not found: " + resRef, LogChannel::Resources);
     }
 
     return texture;

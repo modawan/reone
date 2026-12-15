@@ -43,7 +43,7 @@ void TxiReader::load(IInputStream &in) {
         try {
             processLine(tokens);
         } catch (const std::logic_error &) {
-            warn("TXI: unreadable line: " + trimmed);
+            warn("TXI: unreadable line: " + trimmed, LogChannel::Resources);
         }
     }
 }
@@ -57,7 +57,7 @@ static Texture::ProcedureType parseProcedureType(const std::string &str) {
     } else if (str == "water") {
         result = Texture::ProcedureType::Water;
     } else {
-        warn("TXI: invalid procedure type: " + str);
+        warn("TXI: invalid procedure type: " + str, LogChannel::Resources);
     }
     return result;
 }
@@ -176,7 +176,7 @@ Texture::Blending TxiReader::parseBlending(const std::string &s) const {
     } else if (s == "default") {
         return Texture::Blending::Default;
     } else {
-        warn("TXI: unsupported blending: " + s);
+        warn("TXI: unsupported blending: " + s, LogChannel::Resources);
         return Texture::Blending::None;
     }
 }

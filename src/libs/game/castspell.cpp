@@ -299,31 +299,27 @@ SpellSchedule::State SpellSchedule::update(bool canStart, float dt) {
         }
         break;
     }
-    case SpellSchedule::Conjure: {
+    case SpellSchedule::Conjure:
         _state = SpellSchedule::WaitCast;
-        break;
-    }
-
+        [[fallthrough]];
     case SpellSchedule::WaitCast: {
         if (_time >= _conjTime) {
             _state = SpellSchedule::Cast;
         }
         break;
     }
-    case SpellSchedule::Cast: {
+    case SpellSchedule::Cast:
         _state = SpellSchedule::WaitEffect;
-        break;
-    }
+        [[fallthrough]];
     case SpellSchedule::WaitEffect: {
         if (_time >= (_castTime + _conjTime)) {
             _state = SpellSchedule::Effect;
         }
         break;
     }
-    case SpellSchedule::Effect: {
+    case SpellSchedule::Effect:
         _state = SpellSchedule::WaitFinish;
-        break;
-    }
+        [[fallthrough]];
     case SpellSchedule::WaitFinish: {
         // The cast ends as its cast time runs out, caught or not; the catch
         // only lengthens the round pause.
@@ -1127,7 +1123,7 @@ bool queueSpellImpact(Game &game, const Spell &spell, Object &caster,
                       const SpellCastContext &context, const std::shared_ptr<Object> &item, uint32_t delayMilliseconds) {
     const auto module = game.module();
     if (!caster.isRuntimeLive()) {
-        warn("Spell impact rejected: caster no longer active");
+        warn("Spell impact rejected: caster no longer active", LogChannel::GameCombat);
         return false;
     }
     SavedEventRecord event;
@@ -1147,7 +1143,7 @@ bool queueSpellImpact(Game &game, const Spell &spell, Object &caster,
     event.payload = std::move(impact);
     const bool bound = event.bindObjectReferences(game);
     if (!bound) {
-        warn("Spell impact rejected: object reference could not be resolved");
+        warn("Spell impact rejected: object reference could not be resolved", LogChannel::GameCombat);
         return false;
     }
     debug(LogChannel::GameCombat, "Spell queued: actor=%u spell=%d delay=%u script=%s", caster.id(), context.spellId, delayMilliseconds, spell.impactScript);
@@ -1178,7 +1174,7 @@ void runSpellImpact(Game &game, const Spell &spell, Object &caster,
         ~ClearLevelOverride() { caster.spellScriptContext().levelOverride.reset(); }
     } clearLevelOverride {caster};
     if (spell.impactScript.empty()) {
-        warn("Spell impact has no script: " + std::to_string(static_cast<int>(spell.type)));
+        warn("Spell impact has no script: " + std::to_string(static_cast<int>(spell.type)), LogChannel::GameCombat);
         return;
     }
     std::vector<script::Argument> args {

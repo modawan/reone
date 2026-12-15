@@ -745,7 +745,7 @@ public:
      * This removes Area indexes, Room/Trigger tenancy and presentation
      * attachment without firing authored exit behavior or ending semantic
      * object lifetime. It is the transfer seam for a world object moving into
-     * another owning graph.
+     * another owning graph. A creature's combat round ends with it.
      */
     bool releaseObject(const std::shared_ptr<Object> &object);
 
@@ -1097,6 +1097,8 @@ private:
     // Objects
 
     ObjectList _objects;
+    /** The place in the list of the object an update comes to next. */
+    size_t _nextObject {0};
     /** Every object in the area, in X order. */
     std::vector<Object *> _objectsByX;
     /** Where the last shape query found its object: every shape query shares this cursor. */

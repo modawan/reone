@@ -155,7 +155,7 @@ std::string savedGameCharacterName(const SavedGame &save) {
         }
         return name;
     } catch (const std::exception &e) {
-        warn("Error reading the character of saved game '" + save.descriptor.directory.string() + "': " + e.what());
+        warn("Error reading the character of saved game '" + save.descriptor.directory.string() + "': " + e.what(), LogChannel::Resources);
         return std::string();
     }
 }
@@ -205,8 +205,9 @@ std::filesystem::path savedGamesDirectory(const std::filesystem::path &gamePath)
             continue;
         }
         warn("Save root '" + root.filename().string() + "' is shadowed by '" +
-             chosen.filename().string() + "': saves stored there are not listed. " +
-             "Merge them into '" + chosen.filename().string() + "' to recover them");
+                 chosen.filename().string() + "': saves stored there are not listed. " +
+                 "Merge them into '" + chosen.filename().string() + "' to recover them",
+             LogChannel::Game);
     }
     return chosen;
 }
@@ -237,7 +238,7 @@ std::vector<SavedGame> discoverSavedGames(const std::filesystem::path &gamePath)
                 bySlot[*slot] = {modified, std::move(saved)};
             }
         } catch (const std::exception &e) {
-            warn("Error indexing saved game '" + entry.path().string() + "': " + e.what());
+            warn("Error indexing saved game '" + entry.path().string() + "': " + e.what(), LogChannel::Game);
         }
     }
     for (auto &[slot, saved] : bySlot) {

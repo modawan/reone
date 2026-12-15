@@ -188,6 +188,11 @@ ISceneGraph &GameGUI::newViewGraph(const std::string &name) const {
     return _services.scene.graphs.get(name);
 }
 
+void GameGUI::releaseView(gui::Control &view, const std::string &sceneName) const {
+    view.setSceneName(std::string());
+    _services.scene.graphs.remove(sceneName);
+}
+
 void GameGUI::fitViewCamera(const gui::Control &view) const {
     const auto &extent = view.extent();
     if (view.sceneName().empty() || extent.height <= 0) {

@@ -410,6 +410,16 @@ void HUD::onGUILoaded() {
     _controls.LBL_ITEMRCVD->setVisible(false);
     _controls.LBL_ITEMLOST->setVisible(false);
     _controls.LBL_LIGHTSHIFT->setVisible(false);
+    // Every status mark and the level-up marks pulse their fill whenever they
+    // show.
+    for (size_t i = 0; i < _statusFlashes.size(); ++i) {
+        if (auto mark = statusFlashLabel(static_cast<StatusSummaryCategory>(i))) {
+            mark->get().setBorderPulsing(false, true);
+        }
+    }
+    for (const auto &mark : {_controls.LBL_LEVELUP1, _controls.LBL_LEVELUP2, _controls.LBL_LEVELUP3}) {
+        mark->setBorderPulsing(false, true);
+    }
     _controls.LBL_MAP->setVisible(false);
     _controls.LBL_NAME->setVisible(false);
     _controls.LBL_NAMEBG->setVisible(false);
@@ -418,12 +428,13 @@ void HUD::onGUILoaded() {
     _controls.LBL_ARROW->setVisible(false);
     _controls.BTN_TARGET0->setVisible(false);
 
-    // KotOR shows its three mouldings; TSL only the second.
+    // Every moulding the layout holds shows: KotOR's three, TSL's first and
+    // third, the third the box behind its action bars.
     if (_game.isTSL()) {
-        _controls.LBL_MOULDING1->setVisible(false);
-        _controls.LBL_MOULDING3->setVisible(false);
         // The weapon swap queues through the leader's combat round.
         _controls.BTN_SWAPWEAPONS->setOnClick([this]() {
+            // Its picture flips with every click, whichever weapons are in hand.
+            _controls.BTN_SWAPWEAPONS->toggle();
             if (auto leader = _game.party().getLeader()) {
                 leader->requestSwitchWeapons(false);
             }
@@ -853,8 +864,9 @@ void HUD::resetStatusSummaryPresentation() {
 }
 
 void HUD::onClick(const std::string &control) {
-    // The pause, solo and stealth toggles click like checkboxes.
-    if (control == "TB_PAUSE" || control == "TB_SOLO" || control == "TB_STEALTH") {
+    // The pause, solo and stealth toggles and TSL's weapon swap click like
+    // checkboxes.
+    if (control == "TB_PAUSE" || control == "TB_SOLO" || control == "TB_STEALTH" || control == "BTN_SWAPWEAPONS") {
         _audioSource = _services.game.guiSounds.play(_services.game.guiSounds.getCheckboxCheck());
         return;
     }
@@ -1067,6 +1079,20 @@ void HUD::update(float dt) {
             vitalityBars[i]->setCurValue(maxHitPoints > 0
                                              ? std::clamp(100 * member->currentHitPoints() / maxHitPoints, 0, 100)
                                              : 0);
+            // A poisoned member's vitality bar is green: KotOR's fill image,
+            // TSL's fill colour.
+            const bool poisoned {member->isPoisoned()};
+            if (_portraitPoisoned[i] != poisoned) {
+                _portraitPoisoned[i] = poisoned;
+                if (_game.isTSL()) {
+                    // The interface's green and red, the same in both titles.
+                    vitalityBars[i]->setProgressColor(poisoned ? kK1ColorGreen : kTSLColorRed);
+                } else {
+                    static constexpr char kPoisonedFill[] = "greenfill";
+                    static constexpr char kVitalityFill[] = "redfill";
+                    vitalityBars[i]->setProgressFill(poisoned ? kPoisonedFill : kVitalityFill);
+                }
+            }
 
             int forcePoints = member->maxForcePoints();
             forceBars[i]->setVisible(forcePoints > 0);
@@ -1211,8 +1237,9 @@ std::optional<TransitionPortal> HUD::currentTransitionCandidate() const {
 }
 
 void HUD::render() {
-    _gui->render();
+    // The minimap lies under its frame.
     renderMinimap();
+    _gui->render();
 
     _barkBubble->render();
     if (_areaTransition && _areaTransition->isVisible()) {
@@ -1443,7 +1470,8 @@ void HUD::refreshActionQueueItems() const {
     // under way, shows the entry last handed on: an attack as that entry, a cast
     // or item use as itself. Without one an attack shows nothing. The
     // dispatcher then shows each entry still pending, or with none pending
-    // and nothing shown yet, the attack its round serves.
+    // and nothing shown yet, the entry last handed on, if it is still held, or
+    // the attack its round serves.
     SmallVector<Combat::PendingEntry, kActionQueueSize> pending;
     _game.combat().pendingScheduled(*leader, pending);
     bool currentShown = false;
@@ -1470,7 +1498,7 @@ void HUD::refreshActionQueueItems() const {
         }
         if (pending.empty()) {
             if (!currentShown) {
-                show(namedIcon(g_attackIcon));
+                show(current ? roundActionIcon(*current, dispatcher) : namedIcon(g_attackIcon));
             }
             continue;
         }

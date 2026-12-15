@@ -272,9 +272,10 @@ SaveResult Game::requestSave(SaveRequest request) {
                      " accepted for the next stable frame boundary";
     _lastSaveResult = result;
     info("Save request #" + std::to_string(result.requestId) +
-         " accepted: kind=" + saveKindName(result.kind) +
-         " slot=" + std::to_string(result.slot) +
-         " name=\"" + result.displayName + "\"");
+             " accepted: kind=" + saveKindName(result.kind) +
+             " slot=" + std::to_string(result.slot) +
+             " name=\"" + result.displayName + "\"",
+         LogChannel::Game);
     return result;
 }
 
@@ -296,8 +297,9 @@ void Game::processPendingSave() {
     _pendingSave.reset();
     _atStableSavePoint = true;
     info("Save request #" + std::to_string(request.requestId) +
-         " executing at stable frame: slot=" + std::to_string(request.slot) +
-         " name=\"" + request.displayName + "\"");
+             " executing at stable frame: slot=" + std::to_string(request.slot) +
+             " name=\"" + request.displayName + "\"",
+         LogChannel::Game);
     SaveResult result;
     try {
         result = executeSave(request);
@@ -310,6 +312,8 @@ void Game::processPendingSave() {
         result.message = "Unknown save execution exception";
     }
     _atStableSavePoint = false;
+    // The time the save took is not the world's.
+    _timingDiscontinuity = true;
     finalizeSaveRequest(request, std::move(result));
 }
 
@@ -326,9 +330,9 @@ void Game::finalizeSaveRequest(const SaveRequest &request, SaveResult result) {
                    " name=\"" + request.displayName + "\" message=" +
                    _lastSaveResult->message;
     if (_lastSaveResult->durable) {
-        info(summary);
+        info(summary, LogChannel::Game);
     } else {
-        warn(summary);
+        warn(summary, LogChannel::Game);
     }
 
     if (request.kind == SaveKind::Developer) {
@@ -353,14 +357,14 @@ void Game::finalizeSaveRequest(const SaveRequest &request, SaveResult result) {
         try {
             _console.printLine(consoleText);
         } catch (const std::exception &e) {
-            warn("Unable to publish developer save result: " + std::string(e.what()));
+            warn("Unable to publish developer save result: " + std::string(e.what()), LogChannel::Game);
         }
     }
     if (_saveSeams.terminalResult) {
         try {
             _saveSeams.terminalResult(request, *_lastSaveResult);
         } catch (const std::exception &e) {
-            warn("Save terminal observer failed: " + std::string(e.what()));
+            warn("Save terminal observer failed: " + std::string(e.what()), LogChannel::Game);
         }
     }
 }
@@ -507,7 +511,7 @@ SaveResult Game::publishSave(
         try {
             screenshot = _saveSeams.captureScreenshot();
         } catch (const std::exception &e) {
-            warn("Save screenshot capture failed: " + std::string(e.what()));
+            warn("Save screenshot capture failed: " + std::string(e.what()), LogChannel::Game);
         }
     }
 
@@ -523,7 +527,8 @@ SaveResult Game::publishSave(
         currentModule = std::move(*moduleResult.snapshot);
     }
     info("Save request #" + std::to_string(request.requestId) +
-         " E3d complete; serializing save-wide state");
+             " E3d complete; serializing save-wide state",
+         LogChannel::Game);
     auto metadata = buildSaveMetadata(request);
     metadata.templateWorld = std::move(templateWorld);
     auto wideResult = _saveSeams.captureSaveWide
@@ -534,7 +539,8 @@ SaveResult Game::publishSave(
                 SaveSlotPublishError::None, wideResult.message};
     }
     info("Save request #" + std::to_string(request.requestId) +
-         " E3e complete; preparing durable publication");
+             " E3e complete; preparing durable publication",
+         LogChannel::Game);
 
     SaveSlotPackageInput package;
     package.committedWorkingState = std::move(workingState);
@@ -563,10 +569,11 @@ SaveResult Game::publishSave(
     // working state the transition goes on to adopt.
     if (adoptPublished) {
         info("Save request #" + std::to_string(request.requestId) +
-             " E3f complete; adopting detached committed state");
+                 " E3f complete; adopting detached committed state",
+             LogChannel::Game);
         _services.resource.director.adoptPublishedSave(
             *published.publishedSlot, published.committedWorkingState);
-        info("Save request #" + std::to_string(request.requestId) + " adopted");
+        info("Save request #" + std::to_string(request.requestId) + " adopted", LogChannel::Game);
     }
     _saveNames = _services.resource.director.saveNames();
     _secondsSinceSave = 0.0;
@@ -600,7 +607,7 @@ std::shared_ptr<const resource::SaveWorkingState>
 Game::prepareCurrentModuleWorkingState(const std::string &destination) {
     auto committed = _services.resource.director.committedSaveWorkingState();
     if (!committed || !_module) {
-        error("Module transition has no committed save working state");
+        error("Module transition has no committed save working state", LogChannel::Loading);
         return nullptr;
     }
     auto &director = _services.resource.director;
@@ -618,7 +625,7 @@ Game::prepareCurrentModuleWorkingState(const std::string &destination) {
                                 ? _saveSeams.captureModule(*this, _module->name())
                                 : ModuleSnapshotBuilder(*this, _module->name()).build();
             if (!captured) {
-                error("Unable to snapshot source module for transition: " + captured.message);
+                error("Unable to snapshot source module for transition: " + captured.message, LogChannel::Loading);
                 return nullptr;
             }
             candidate.replaceModule(
@@ -661,12 +668,13 @@ Game::prepareCurrentModuleWorkingState(const std::string &destination) {
         auto validation = candidate.validate();
         if (!validation) {
             error("Unable to validate transition working state: " +
-                  validation.errors.front());
+                      validation.errors.front(),
+                  LogChannel::Loading);
             return nullptr;
         }
         return candidate.freeze();
     } catch (const std::exception &e) {
-        error("Unable to prepare transition working state: " + std::string(e.what()));
+        error("Unable to prepare transition working state: " + std::string(e.what()), LogChannel::Loading);
         return nullptr;
     }
 }
@@ -721,7 +729,7 @@ void Game::writeEntryAutosave(
     SaveRequest request {SaveKind::Auto, kAutoSaveSlot, "AUTOSAVE", false};
     request.requestId = _nextSaveRequestId++;
     request.displayName = safeDisplayName(std::move(request.displayName), request.slot);
-    info("Autosave on entering '" + destination.name + "'");
+    info("Autosave on entering '" + destination.name + "'", LogChannel::Game);
     SaveResult result;
     try {
         result = publishSave(request, std::move(workingState), std::move(world), /*adoptPublished=*/false);

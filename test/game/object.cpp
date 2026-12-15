@@ -91,6 +91,7 @@
 #include "reone/script/executioncontext.h"
 #include "reone/script/program.h"
 #include "reone/system/exception/validation.h"
+#include "reone/system/framerate.h"
 
 #include "../fixtures/engine.h"
 
@@ -962,7 +963,8 @@ std::shared_ptr<Item> makeItem(Game &game, std::string tag, int baseItem, int st
 
 std::shared_ptr<graphics::Animation> makeAnimation(
     std::string name,
-    std::vector<graphics::Animation::Event> events = {}) {
+    std::vector<graphics::Animation::Event> events = {},
+    float transitionTime = 0.0f) {
     auto root = std::make_shared<graphics::ModelNode>(
         0,
         "root_node",
@@ -975,7 +977,7 @@ std::shared_ptr<graphics::Animation> makeAnimation(
     return std::make_shared<graphics::Animation>(
         std::move(name),
         1.0f,
-        0.0f,
+        transitionTime,
         "root_node",
         std::move(root),
         std::move(events));
@@ -6426,10 +6428,85 @@ TEST(OverlayAnimation, routine_854_plays_the_overlay_on_its_target) {
     EXPECT_EQ("cdiveroll", fixture.node->activeAnimationName());
 }
 
+// A script's one-shot of a world-space cut clip shows the clip's own pose from
+// its first frame, though the clip has a transition time.
+TEST(Creature, should_play_a_world_space_cut_one_shot_at_full_weight) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    graphics::GraphicsOptions graphicsOptions;
+    scene::SceneGraph graph("test",
+                            engine.sceneModule().renderPipelineFactory(),
+                            graphicsOptions,
+                            engine.services().graphics,
+                            engine.services().audio,
+                            engine.services().resource);
+    // Each clip moves the root from the origin to (1, 1, 1) over a second. ID
+    // 1200 is cut001w, the first world-space cut clip, and the quarter second
+    // is arbitrary, but longer than a frame so a blend would show.
+    auto node = graph.newModel(makeModel("body", {makeAnimation("pause1"), makeAnimation("cut001w", {}, 0.25f)}),
+                               scene::ModelUsage::Creature);
+    TestCreature creature(1, "test", game, engine.services());
+    makeHumanoid(creature, engine);
+    creature.setSceneNode(node);
+    creature.update(0.0f);
+    node->update(0.5f);
+
+    creature.playFireForgetAnimation("cut001w", AnimationSource {1200});
+    creature.update(0.0f);
+    node->update(kReferenceFrameTime);
+
+    ASSERT_EQ("cut001w", node->activeAnimationName());
+    EXPECT_NEAR(kReferenceFrameTime, node->getNodeByName("root_node")->localTransform()[3].x, 1e-5);
+}
+
+// A creature back from a world-space cut clip shows its pause's own pose from
+// the pause's first frame, since the pose the clip left was shown at the world
+// origin.
+TEST(Creature, should_show_its_pause_at_full_weight_back_from_a_world_space_cut) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    graphics::GraphicsOptions graphicsOptions;
+    scene::SceneGraph graph("test",
+                            engine.sceneModule().renderPipelineFactory(),
+                            graphicsOptions,
+                            engine.services().graphics,
+                            engine.services().audio,
+                            engine.services().resource);
+    // Each clip moves the root from the origin to (1, 1, 1) over a second and
+    // blends in over a quarter second. ID 1200 is cut001w, the first
+    // world-space cut clip. The transition time is arbitrary, but longer than
+    // a frame so a blend would show.
+    auto node = graph.newModel(makeModel("body", {makeAnimation("pause1", {}, 0.25f), makeAnimation("cut001w", {}, 0.25f)}),
+                               scene::ModelUsage::Creature);
+    TestCreature creature(1, "test", game, engine.services());
+    makeHumanoid(creature, engine);
+    creature.setSceneNode(node);
+    creature.update(0.0f);
+    creature.playFireForgetAnimation("cut001w", AnimationSource {1200});
+    creature.update(0.0f);
+    node->update(1.0f);
+    node->update(kReferenceFrameTime);
+
+    // Any time past the cut ends the one-shot.
+    creature.cutOneShot();
+    creature.update(0.001f);
+    node->update(kReferenceFrameTime);
+
+    ASSERT_EQ("pause1", node->activeAnimationName());
+    // The cut left the root at (1, 1, 1), and the pause's own pose has it by
+    // the origin. Halfway is arbitrary: a blend from the cut's pose would
+    // leave the root near (1, 1, 1).
+    EXPECT_LT(node->getNodeByName("root_node")->localTransform()[3].x, 0.5f);
+}
+
 namespace {
 
 // A creature with a body model standing in its pause, which can walk and turn
-// in place.
+// in place. Each clip moves the root from the origin to (1, 1, 1) over a
+// second and blends in over a quarter second. The transition time is
+// arbitrary, but longer than a frame so a blend shows.
 struct TurnScene {
     graphics::GraphicsOptions graphicsOptions;
     scene::SceneGraph graph;
@@ -6444,10 +6521,10 @@ struct TurnScene {
               engine.services().audio,
               engine.services().resource),
         node(graph.newModel(makeModel("body",
-                                      {makeAnimation("pause1"),
-                                       makeAnimation("walk"),
-                                       makeAnimation("turnleft"),
-                                       makeAnimation("turnright")}),
+                                      {makeAnimation("pause1", {}, 0.25f),
+                                       makeAnimation("walk", {}, 0.25f),
+                                       makeAnimation("turnleft", {}, 0.25f),
+                                       makeAnimation("turnright", {}, 0.25f)}),
                             scene::ModelUsage::Creature)),
         creature(1, "test", game, engine.services()) {
         makeHumanoid(creature, engine);
@@ -6494,6 +6571,53 @@ TEST(Creature, should_not_turn_in_place_after_setting_off_on_a_new_heading) {
     scene.creature.update(0.0f);
 
     EXPECT_EQ("pause1", scene.node->activeAnimationName());
+}
+
+// The turn's clip runs out before the creature's time for it does, and the
+// pause comes back blending in from where the turn left the body.
+TEST(Creature, should_blend_into_its_pause_from_the_end_of_a_turn) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+    scene.creature.turnTo(-glm::half_pi<float>());
+    scene.creature.update(0.0f);
+    ASSERT_EQ("turnright", scene.node->activeAnimationName());
+    scene.node->update(1.0f);
+    scene.node->update(kReferenceFrameTime);
+
+    // Any time past the cut ends the turn's clip.
+    scene.creature.cutOneShot();
+    scene.creature.update(0.001f);
+    scene.node->update(kReferenceFrameTime);
+
+    ASSERT_EQ("pause1", scene.node->activeAnimationName());
+    // The turn left the root at (1, 1, 1), and the pause has only just begun
+    // to pull it back toward the origin. Halfway is arbitrary: a snap to the
+    // pause would leave the root by the origin.
+    EXPECT_GT(scene.node->getNodeByName("root_node")->localTransform()[3].x, 0.5f);
+}
+
+// A one-shot of the pause's own clip, as some scripted one-shots are, hands
+// back to the looping pause.
+TEST(Creature, should_loop_its_pause_again_after_a_one_shot_of_the_same_clip) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+    ASSERT_TRUE(scene.creature.addFireForgetAnimation("pause1"));
+    scene.creature.update(0.0f);
+    scene.node->update(1.0f);
+
+    // Any time past the cut ends the one-shot.
+    scene.creature.cutOneShot();
+    scene.creature.update(0.001f);
+    scene.node->update(kReferenceFrameTime);
+
+    auto base = scene.node->baseAnimationChannel();
+    ASSERT_TRUE(base);
+    EXPECT_EQ("pause1", base->get().anim->name());
+    EXPECT_TRUE(base->get().properties.flags & scene::AnimationFlags::loop);
 }
 
 TEST(SavedRuntimeState, restores_explicit_object_identity_and_allocator_cursors) {
@@ -7927,6 +8051,38 @@ struct StopMovementFixture {
 };
 
 } // namespace
+
+// A pause is taken, and let go, as its frame ends; a menu holds the world from
+// the input before its frame, and lets it go there too. Either way the world
+// lives through the time it was not held, and no other.
+TEST(WorldClock, the_world_lives_through_the_time_no_pause_or_menu_held_it) {
+    StopMovementFixture fixture;
+    fixture.bringUpModule();
+    auto &game = fixture.game;
+    game.openInGame();
+    const auto start = game.worldTimeMilliseconds();
+    const auto lived = [&]() { return game.worldTimeMilliseconds() - start; };
+
+    game.setPaused(true);
+    game.update(.125f);
+    EXPECT_EQ(125u, lived());
+    game.update(.5f);
+    game.setPaused(false);
+    game.update(.5f);
+    EXPECT_EQ(125u, lived());
+    game.update(.125f);
+    EXPECT_EQ(250u, lived());
+
+    TestGameModule::setCurrentScreen(game, static_cast<int>(Game::Screen::Container));
+    game.update(.125f);
+    game.update(.5f);
+    EXPECT_EQ(250u, lived());
+    TestGameModule::setCurrentScreen(game, static_cast<int>(Game::Screen::InGame));
+    game.update(.5f);
+    EXPECT_EQ(375u, lived());
+    game.update(.125f);
+    EXPECT_EQ(500u, lived());
+}
 
 TEST(GlobalFadeArrival, module_update_settles_readiness_once_after_initial_occupancy) {
     StopMovementFixture fixture;

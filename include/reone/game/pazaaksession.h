@@ -65,6 +65,10 @@ enum class PazaakPresentationEventType {
 struct PazaakPresentationEvent {
     PazaakPresentationEventType type;
     std::optional<pazaak::Participant> participant;
+    /** A main-deck draw took the drawer's total past 20. */
+    bool bust {false};
+    /** A main-deck draw made the drawer stand. */
+    bool stood {false};
 };
 
 struct PazaakCollectionCard {
@@ -128,6 +132,11 @@ struct PazaakSessionParams {
     std::optional<pazaak::SideDeck> opponentSideDeck;
     float resultPresentationDuration {1.5f};
     bool paceAutomaticDraws {false};
+    /**
+     * After the player's draw or hand card, the player stands when the
+     * opponent has stood and the player is ahead, both under 20.
+     */
+    bool standWhenAhead {false};
 };
 
 class PazaakSession {
@@ -170,6 +179,13 @@ public:
     size_t remainingCopies(size_t collectionIndex) const;
     bool selectCard(size_t collectionIndex);
     bool removeChosenCard(size_t chosenIndex);
+    /** Puts a copy of the collection card in place of the chosen card. */
+    bool replaceChosenCard(size_t chosenIndex, size_t collectionIndex);
+    /**
+     * Swaps two chosen cards, or, when \p to lies past the chosen cards,
+     * moves the card to the end.
+     */
+    bool moveChosenCard(size_t from, size_t to);
     void clearChosenCards();
     bool canConfirmSetup() const;
     bool confirmSetup();
@@ -235,6 +251,11 @@ private:
     static pazaak::HandSelection defaultHandSelection();
 
     pazaak::SideDeck chosenSideDeck() const;
+    /**
+     * The player's unused hand card at \p handIndex while a set is under way
+     * on the board, whose sign or value can then be chosen; none otherwise.
+     */
+    std::optional<std::reference_wrapper<const pazaak::HandCard>> heldHandCard(size_t handIndex) const;
     pazaak::ActionError applyPlayerCommand(const pazaak::Command &command);
     pazaak::ActionError applyAcceptedCommand(const pazaak::Command &command);
     void beginResultPresentation();

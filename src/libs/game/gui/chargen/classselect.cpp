@@ -252,9 +252,20 @@ void ClassSelection::keepCharacter(const Character &character) {
     }
 }
 
+void ClassSelection::releaseViews() {
+    for (int index = 0; index < kClassButtonCount; ++index) {
+        _classButtons[index].idle.stop();
+        _classButtons[index].creature.reset();
+        releaseView(*_classButtons[index].view, classViewSceneName(index));
+    }
+}
+
+std::string ClassSelection::classViewSceneName(int index) {
+    return std::string(kSceneClassSelect) + "." + std::to_string(index);
+}
+
 void ClassSelection::loadClassButtonModel(int index) {
-    std::string sceneName(kSceneClassSelect);
-    sceneName += "." + std::to_string(index);
+    const std::string sceneName(classViewSceneName(index));
 
     // The class views hang the body from their own light model, the camera
     // from its plain hook. Without the light model the view is not set up.
@@ -262,9 +273,11 @@ void ClassSelection::loadClassButtonModel(int index) {
     if (!light) {
         return;
     }
+    _classButtons[index].creature.reset();
     auto &sceneGraph = newViewGraph(sceneName);
     const Character &shown = _classButtons[index].character;
     auto character = newPreviewCreature(_game, sceneGraph, shown.appearance, shown.attributes.getEffectiveClass());
+    _classButtons[index].creature = character;
     showLightView(
         *_classButtons[index].view, sceneGraph, light,
         [&character](ModelSceneNode &model) { model.attach(kClassLightModel, *character->sceneNode()); },

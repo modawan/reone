@@ -375,7 +375,7 @@ void Area::loadMap(const resource::Gff &are) {
     if (_services.resource.textures.get(image, TextureUsage::AreaMap)) {
         _mapState.load(_game.gameId(), _name, are);
     } else if (auto map = are.findStruct("Map"); map && map->getInt("MapResX") != 0) {
-        warn(str(boost::format("Area %s carries no map: its map image %s is missing") % _name % image));
+        warn(str(boost::format("Area %s carries no map: its map image %s is missing") % _name % image), LogChannel::Game);
     }
     _game.map().load(_name);
 }
@@ -1658,6 +1658,10 @@ void Area::detachObjectRuntime(const std::shared_ptr<Object> &object) {
             return candidate.get() == object.get();
         });
     if (maybeObject != _objects.end()) {
+        // Those after it move up, and the one due to be updated next with them.
+        if (static_cast<size_t>(maybeObject - _objects.begin()) < _nextObject) {
+            --_nextObject;
+        }
         _objects.erase(maybeObject);
     }
     auto maybeTagObjects = _objectsByTag.find(object->tag());
@@ -1708,6 +1712,9 @@ bool Area::releaseObject(const std::shared_ptr<Object> &object) {
         return false;
     }
 
+    if (auto *creature = dyn_cast<Creature>(object.get())) {
+        _game.combat().leaveArea(*creature);
+    }
     detachObjectRuntime(object);
     return true;
 }
@@ -3033,6 +3040,7 @@ void Area::retireCreatureAreaRuntime(const std::shared_ptr<Creature> &creature) 
     // outgoing object are alive. Area-owned structural attachments follow,
     // then the raw Room pointer is invalidated before Room destruction.
     creature->retireAreaRuntime(_pathfinder, retainedObjectIds);
+    _game.combat().leaveArea(*creature);
     doDestroyObject(creature->id(), false);
     creature->setRoom(nullptr);
 }
@@ -3279,13 +3287,14 @@ void Area::update(float dt) {
     }
     // Creatures look around before they act.
     updatePerception(dt);
-    // Update can create new objects, so iterate with indices. Objects held by
-    // a time stop stand still.
-    for (size_t i = 0; i < _objects.size() && !held(); ++i) {
-        if (_game.isFrozenByTimeStop(*_objects[i])) {
-            continue;
+    // Updates can create objects and take them out, so each is found by its
+    // place in the list, and held while it is updated. Objects held by a time
+    // stop stand still.
+    for (_nextObject = 0; _nextObject < _objects.size() && !held();) {
+        const auto object = _objects[_nextObject++];
+        if (!_game.isFrozenByTimeStop(*object)) {
+            object->update(dt);
         }
-        _objects[i]->update(dt);
     }
     if (held()) {
         return;
@@ -3311,13 +3320,13 @@ void Area::runObjectActions() {
     // Perception goes on under a pause: creatures outside the party
     // still check the party, and new ones see what is around them.
     updatePerception(0.0f);
-    // Actions can create new objects, so iterate with indices. Objects held
-    // by a time stop stand still.
-    for (size_t i = 0; i < _objects.size() && !held(); ++i) {
-        if (_game.isFrozenByTimeStop(*_objects[i])) {
-            continue;
+    // As in an update, actions can create objects and take them out. Objects
+    // held by a time stop stand still.
+    for (_nextObject = 0; _nextObject < _objects.size() && !held();) {
+        const auto object = _objects[_nextObject++];
+        if (!_game.isFrozenByTimeStop(*object)) {
+            object->runActions();
         }
-        _objects[i]->runActions();
     }
 }
 
@@ -3711,7 +3720,7 @@ void Area::checkTriggersIntersection(const std::shared_ptr<Object> &triggerrer, 
             // creature placed inside one is not immediately warped out.
             return false;
         }
-        debug(LogChannel::Global, "trigger: onenter tag=%s script=%s entering=%s",
+        debug(LogChannel::Game, "trigger: onenter tag=%s script=%s entering=%s",
               trigger.tag(),
               (trigger.getOnEnter().empty() ? std::string("<none>") : trigger.getOnEnter()),
               triggerrer->tag());
@@ -3954,7 +3963,7 @@ std::shared_ptr<Object> Area::createObject(ObjectType type, const std::string &b
         object = _game.newStoreFromBlueprint(blueprintResRef);
         break;
     default:
-        warn("Unsupported object type: " + std::to_string(static_cast<int>(type)));
+        warn("Unsupported object type: " + std::to_string(static_cast<int>(type)), LogChannel::ScriptActions);
         break;
     }
     if (!object) {

@@ -245,6 +245,20 @@ bool Control::handleClick(int x, int y, int clicks) {
     return true;
 }
 
+bool Control::handleRightClick() {
+    if (!_onRightClick) {
+        return false;
+    }
+    _onRightClick();
+    return true;
+}
+
+void Control::handleDrop() {
+    if (_onDrop) {
+        _onDrop();
+    }
+}
+
 void Control::update(float dt) {
     if (!_visible) {
         return;
@@ -679,13 +693,17 @@ void Control::renderText(const std::vector<std::string> &lines,
     const float lineTop = vertical == kTextAlignMiddle ? -0.5f * fontHeight : (vertical == kTextAlignBottom ? -fontHeight : 0.0f);
     const float areaBottom = static_cast<float>(area.top + area.height + offset.y);
     linePosition.y += static_cast<float>(first) * lineAdvance;
+    // The lines shown are drawn together, in as few draws as their glyphs
+    // allow.
+    _text.font->beginLines(color);
     for (int i = first; i < lineCount; ++i) {
         if (i > first && linePosition.y + lineTop > areaBottom) {
             break;
         }
-        _text.font->render(lines[i], linePosition, color, gravity, _scale);
+        _text.font->queueLine(lines[i], linePosition, gravity, _scale);
         linePosition.y += lineAdvance;
     }
+    _text.font->finishLines();
 }
 
 int Control::textBlockHeight(int lineCount) const {
@@ -758,6 +776,10 @@ Control::Extent Control::innerExtentWithHilight(const Extent &area) const {
 
 int Control::borderDimension() const {
     return _border ? innerMeasure(*_border).corner.y : 0;
+}
+
+int Control::hilightDimension() const {
+    return _hilight ? innerMeasure(*_hilight).corner.y : 0;
 }
 
 Control::FrameMeasure Control::frameMeasure(const Border &border) const {

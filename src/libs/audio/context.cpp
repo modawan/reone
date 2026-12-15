@@ -302,7 +302,7 @@ void Context::initEffects() {
         }
     }
 #endif
-    info(std::string("Audio reverb: ") + describeReverbTier(_reverbTier));
+    info(std::string("Audio reverb: ") + describeReverbTier(_reverbTier), LogChannel::Audio);
 }
 
 void Context::deinitEffects() {

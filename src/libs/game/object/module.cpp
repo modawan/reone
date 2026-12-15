@@ -355,7 +355,7 @@ void Module::loadArea(
     const Gff &are,
     const Gff &git,
     bool restoreSavedWorld) {
-    reone::info("Load area '" + _info.entryArea + "'");
+    reone::info("Load area '" + _info.entryArea + "'", LogChannel::Loading);
 
     const auto identityContext = restoreSavedWorld
                                      ? SerializedIdentityContext::moduleGraph(_name)
@@ -499,7 +499,7 @@ void Module::getEntryPoint(const std::string &waypoint, glm::vec3 &position, flo
             position = object->position();
             facing = object->getFacing();
         } else {
-            debug(LogChannel::Global, "Module entry '%s' not found; using default entry", waypoint);
+            debug(LogChannel::Loading, "Module entry '%s' not found; using default entry", waypoint);
         }
     }
 }
@@ -692,7 +692,7 @@ bool Module::isHostileToPartyLeader(const Creature &creature) const {
 }
 
 void Module::onCreatureClick(const std::shared_ptr<Creature> &creature, bool sound) {
-    debug(LogChannel::Global, "Module: click: creature '%s', faction %d", creature->tag(), static_cast<int>(creature->faction()));
+    debug(LogChannel::Game, "Module: click: creature '%s', faction %d", creature->tag(), static_cast<int>(creature->faction()));
 
     std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
 
@@ -1017,7 +1017,7 @@ void Module::publishSavedEvent(size_t index) {
         SavedScriptSituationImporter importer(_game, _services.resource.scripts);
         auto imported = importer.import(std::get<SerializedScriptSituation>(savedEvent.payload));
         if (!imported) {
-            warn("Module: keeping a timed event that cannot be resumed: " + imported.message);
+            warn("Module: keeping a timed event that cannot be resumed: " + imported.message, LogChannel::Loading);
             return;
         }
         event.continuation = std::move(imported.continuation);
@@ -1561,6 +1561,7 @@ void Module::deliverAppliedEffect(const EffectInstance &savedEffect, Object &tar
 }
 
 void Module::update(float dt) {
+    _game.combat().beginFrame(dt);
     // A script that plays a movie waits for it to end, and the world with it:
     // once a movie starts, the rest of the update waits for the next one
     // after the movie.

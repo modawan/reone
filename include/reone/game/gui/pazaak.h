@@ -67,6 +67,8 @@ public:
 
     bool handle(const input::Event &event) override;
     void refresh();
+    /** Gives the keyboard to the first available card. */
+    void placeKeyboard();
 
 private:
     struct Controls {
@@ -85,7 +87,18 @@ private:
     std::optional<size_t> _selectedAvailable;
 
     void onGUILoaded() override;
+    /** Links the cards' arrow keys as the game does. */
+    void linkCardMoves();
     void describeCard(std::optional<size_t> collectionIndex);
+    /** A collection card dropped on a chosen slot takes that slot. */
+    void dropAvailable(size_t collectionIndex);
+    /**
+     * A chosen card dropped on another chosen slot changes places with it,
+     * and one dropped on the collection goes back to it.
+     */
+    void dropChosen(size_t chosenIndex);
+    /** The chosen slot under the pointer, filled or not. */
+    std::optional<size_t> chosenSlotUnderPointer() const;
 };
 
 class PazaakBoardGUI : public GameGUI {
@@ -93,7 +106,10 @@ public:
     PazaakBoardGUI(Game &game, ServicesView &services);
 
     bool handle(const input::Event &event) override;
+    void update(float dt) override;
     void refresh();
+    /** Flashes and clicks for the opponent's stand or end of turn. */
+    void showOpponentEvent(PazaakOpponentEvent event);
 
 private:
     struct Controls {
@@ -126,10 +142,34 @@ private:
         std::shared_ptr<gui::Label> playerTurn;
     };
 
+    // End Turn or Stand flashing from the dim colour to its own, for the
+    // time left.
+    struct Flash {
+        float remaining {-1.0f};
+        glm::vec3 color {1.0f};
+    };
+
     Controls _controls;
+    Flash _endTurnFlash;
+    Flash _standFlash;
+    // The side whose turn light was lit last: true for the player.
+    std::optional<bool> _playerLit;
+    // The state the board showed last, to give End Turn the keyboard as a
+    // set starts.
+    std::optional<PazaakBoardState> _shownState;
 
     void onGUILoaded() override;
+    void startFlash(Flash &flash, const glm::vec3 &color);
+    /** Colours End Turn or Stand as enabled or not, or by its flash. */
+    void colorActionButton(gui::Button &button, const Flash &flash);
     void refreshAfterCommand(pazaak::ActionError error);
+    /** Plays the hand card, asking first while the tutorial asks. */
+    void playHandCard(size_t handIndex);
+    /**
+     * Turns the hand card's sign, for a card whose sign can be chosen.
+     * @return whether it turned
+     */
+    bool flipHandCard(size_t handIndex);
     /**
      * Leaves a set both sides ended on nine cards, or asks whether to
      * forfeit.

@@ -15,6 +15,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <cmath>
+
 #include <gtest/gtest.h>
 
 #include "reone/game/types.h"
@@ -31,6 +33,7 @@
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
 #include "reone/scene/node/walkmesh.h"
+#include "reone/system/framerate.h"
 #include "reone/system/stream/memoryinput.h"
 
 #include "../fixtures/audio.h"
@@ -1332,6 +1335,380 @@ TEST(ModelSceneNode, hould_transition_between_two_animations) {
     EXPECT_NEAR(2.5f, rootPosition.x, 1e-5);
     EXPECT_NEAR(3.125f, rootPosition.y, 1e-5);
     EXPECT_NEAR(3.75f, rootPosition.z, 1e-5);
+}
+
+TEST(ModelSceneNode, should_blend_a_clip_in_alike_at_any_frame_rate) {
+    GraphicsOptions graphicsOpt;
+    MockRenderPipelineFactory pipelineFactory;
+    TestGraphicsModule graphicsModule;
+    graphicsModule.init();
+    TestAudioModule audioModule;
+    audioModule.init();
+    TestResourceModule resourceModule;
+    resourceModule.init();
+    SceneGraph scene("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    // "from" holds the root at the origin, and "to" holds it at (1, 0, 0)
+    // and blends in over a quarter of a second.
+    const float transitionTime = 0.25f;
+    auto makeClip = [](const std::string &name, float x, float transition) {
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+        root->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(x, 0.0f, 0.0f));
+        root->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(x, 0.0f, 0.0f));
+        return std::make_shared<Animation>(name, 1.0f, transition, "root_node", root, std::vector<Animation::Event>());
+    };
+    auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    auto animations = std::vector<std::shared_ptr<Animation>> {makeClip("from", 0.0f, 0.0f), makeClip("to", 1.0f, transitionTime)};
+    auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
+
+    // The share left a sixth of a second in, frame by frame at kReferenceFrameRate.
+    const float transitionFrames = transitionTime * kReferenceFrameRate;
+    const int framesGone = static_cast<int>(kReferenceFrameRate / 6.0f);
+    float left = 1.0f;
+    for (int frame = 1; frame <= framesGone; ++frame) {
+        left *= 1.0f - static_cast<float>(frame) / transitionFrames;
+    }
+    // A sixth of a second is a whole number of frames at each rate.
+    for (int rate : {30, 60, 120, 144, 240}) {
+        auto node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        node->init();
+        const float frameTime = 1.0f / static_cast<float>(rate);
+        node->playAnimation("from", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
+        node->update(frameTime);
+        node->playAnimation("to", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
+        float x = node->getNodeByName("root_node")->localTransform()[3].x;
+        bool movesEveryFrame = true;
+        for (int frame = 0; frame < rate / 6; ++frame) {
+            node->update(frameTime);
+            const float next = node->getNodeByName("root_node")->localTransform()[3].x;
+            movesEveryFrame = movesEveryFrame && next > x;
+            x = next;
+        }
+        EXPECT_TRUE(movesEveryFrame) << rate << " frames a second";
+        EXPECT_NEAR(1.0f - left, x, 1e-4) << rate << " frames a second";
+    }
+}
+
+// A clip replaced in the frame it started never posed, and the clip that
+// replaced it blends in from the pose the model shows.
+TEST(ModelSceneNode, should_blend_in_past_a_clip_replaced_before_it_posed) {
+    GraphicsOptions graphicsOpt;
+    MockRenderPipelineFactory pipelineFactory;
+    TestGraphicsModule graphicsModule;
+    graphicsModule.init();
+    TestAudioModule audioModule;
+    audioModule.init();
+    TestResourceModule resourceModule;
+    resourceModule.init();
+    SceneGraph scene("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    // Each clip moves the root from the origin to its end over a second, and
+    // blends in over half a second.
+    const float transitionTime = 0.5f;
+    auto makeClip = [transitionTime](const std::string &name, const glm::vec3 &end) {
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+        root->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
+        root->vectorTracks()[ControllerTypes::position].add(1.0f, end);
+        return std::make_shared<Animation>(name, 1.0f, transitionTime, "root_node", root, std::vector<Animation::Event>());
+    };
+    auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    auto animations = std::vector<std::shared_ptr<Animation>> {
+        makeClip("first", glm::vec3(1.0f)),
+        makeClip("second", glm::vec3(2.0f)),
+        makeClip("third", glm::vec3(3.0f))};
+    auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
+    auto node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    node->init();
+    node->playAnimation("first", nullptr, AnimationProperties::fromFlags(AnimationFlags::blend));
+    node->update(1.0f);
+
+    node->playAnimation("second", nullptr, AnimationProperties::fromFlags(AnimationFlags::blend));
+    node->playAnimation("third", nullptr, AnimationProperties::fromFlags(AnimationFlags::blend));
+    node->update(kReferenceFrameTime);
+
+    // One reference frame into its transition, "third" has pulled the root
+    // its weight's share of the way from where "first" left it toward its own
+    // pose.
+    const float weight = kReferenceFrameTime / transitionTime;
+    const float target = 3.0f * kReferenceFrameTime;
+    EXPECT_NEAR(1.0f + weight * (target - 1.0f), node->getNodeByName("root_node")->localTransform()[3].x, 1e-5);
+}
+
+namespace {
+
+// A model with one child node, "arm", under its root.
+struct BlendFixture {
+    GraphicsOptions graphicsOpt;
+    MockRenderPipelineFactory pipelineFactory;
+    TestGraphicsModule graphicsModule;
+    TestAudioModule audioModule;
+    TestResourceModule resourceModule;
+    std::unique_ptr<SceneGraph> scene;
+    std::shared_ptr<ModelSceneNode> node;
+
+    explicit BlendFixture(std::vector<std::shared_ptr<Animation>> clips) {
+        graphicsModule.init();
+        audioModule.init();
+        resourceModule.init();
+        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        root->addChild(std::make_shared<ModelNode>(1, "arm", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get()));
+        auto model = std::make_shared<Model>("some_model", 0, root, std::move(clips), "", 1.0f);
+        node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        node->init();
+    }
+
+    void play(const std::string &clip, int flags) {
+        node->playAnimation(clip, nullptr, AnimationProperties::fromFlags(flags));
+    }
+
+    float x(const std::string &nodeName) const {
+        return node->getNodeByName(nodeName)->localTransform()[3].x;
+    }
+};
+
+// A clip of the model above that holds each node it keys at a point along x
+// for its whole length, and blends in over its transition time. The tests
+// pick transition times that are arbitrary, but many frames long so a blend
+// shows.
+std::shared_ptr<Animation> makeHoldClip(const std::string &name, float length, float transitionTime, const std::vector<std::pair<std::string, float>> &xByNode) {
+    auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto arm = std::make_shared<ModelNode>(1, "arm", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, root.get());
+    root->addChild(arm);
+    for (const auto &[nodeName, x] : xByNode) {
+        auto &track = (nodeName == "arm" ? arm : root)->vectorTracks()[ControllerTypes::position];
+        track.add(0.0f, glm::vec3(x, 0.0f, 0.0f));
+        track.add(length, glm::vec3(x, 0.0f, 0.0f));
+    }
+    return std::make_shared<Animation>(name, length, transitionTime, "root_node", root, std::vector<Animation::Event>());
+}
+
+} // namespace
+
+// A clip that leaves the root at rest, blending in over one that moved it,
+// pulls the root back to rest over its transition.
+TEST(ModelSceneNode, should_pull_the_root_back_to_rest_under_a_clip_that_does_not_move_it) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({makeHoldClip("placed", 1.0f, 0.0f, {{"root_node", 1.0f}}),
+                          makeHoldClip("standing", 1.0f, transitionTime, {{"arm", 0.0f}})});
+    fixture.play("placed", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    ASSERT_NEAR(1.0f, fixture.x("root_node"), 1e-5);
+
+    fixture.play("standing", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    // One reference frame in, the root has come its weight's share of the way
+    // back to rest.
+    EXPECT_NEAR(1.0f - kReferenceFrameTime / transitionTime, fixture.x("root_node"), 1e-5);
+}
+
+// A clip replaced while it blends in leaves the nodes the next clip does not
+// key where they show.
+TEST(ModelSceneNode, should_leave_a_node_where_it_shows_when_its_blend_is_replaced) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({makeHoldClip("first", 1.0f, 0.0f, {{"arm", 1.0f}}),
+                          makeHoldClip("second", 1.0f, transitionTime, {{"arm", 2.0f}}),
+                          makeHoldClip("third", 1.0f, transitionTime, {{"root_node", 0.0f}})});
+    fixture.play("first", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    fixture.play("second", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    const float shown = 1.0f + kReferenceFrameTime / transitionTime;
+    ASSERT_NEAR(shown, fixture.x("arm"), 1e-5);
+
+    fixture.play("third", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    EXPECT_NEAR(shown, fixture.x("arm"), 1e-5);
+}
+
+// A clip that ends before it has blended in keeps blending in from its last
+// pose.
+TEST(ModelSceneNode, should_keep_blending_in_a_clip_that_ends_first) {
+    const float transitionTime = 0.5f;
+    // Arbitrary, but the run outlasts the clip and stops short of the
+    // transition.
+    const int framesLong = 3;
+    const int framesRun = 6;
+    BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"arm", 1.0f}}),
+                          makeHoldClip("short", framesLong * kReferenceFrameTime, transitionTime, {{"arm", 2.0f}})});
+    fixture.play("pause", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    fixture.play("short", AnimationFlags::blend);
+    float left = 1.0f;
+    for (int frame = 1; frame <= framesRun; ++frame) {
+        fixture.node->update(kReferenceFrameTime);
+        left *= 1.0f - frame * kReferenceFrameTime / transitionTime;
+    }
+
+    EXPECT_NEAR(2.0f - left, fixture.x("arm"), 1e-5);
+}
+
+// A layer over a node nothing beneath it animates pulls the node in, and on
+// while it fades out, on the course it takes at kReferenceFrameRate.
+TEST(ModelSceneNode, should_pull_a_layer_in_and_out_alike_at_any_frame_rate) {
+    const float transitionTime = 0.5f;
+    // Arbitrary, but short of the transition time, and a whole number of
+    // frames at each rate below.
+    const float elapsed = 1.0f / 6.0f;
+
+    // At kReferenceFrameRate each frame pulls the arm by the weight it
+    // reaches, which climbs a frame's share of the transition each frame,
+    // then falls back the same way.
+    const int referenceFrames = static_cast<int>(std::lround(elapsed * kReferenceFrameRate));
+    const float frameWeight = kReferenceFrameTime / transitionTime;
+    float leftIn = 1.0f;
+    for (int frame = 1; frame <= referenceFrames; ++frame) {
+        leftIn *= 1.0f - frame * frameWeight;
+    }
+    float leftOut = leftIn;
+    for (int frame = referenceFrames - 1; frame >= 0; --frame) {
+        leftOut *= 1.0f - frame * frameWeight;
+    }
+
+    for (float frameRate : {30.0f, 60.0f, 144.0f, 240.0f}) {
+        BlendFixture fixture({makeHoldClip("standing", 1.0f, 0.0f, {{"root_node", 0.0f}}),
+                              makeHoldClip("wave", 1.0f, transitionTime, {{"arm", 1.0f}})});
+        fixture.play("standing", AnimationFlags::loopBlend);
+        fixture.node->update(1.0f / frameRate);
+        const int frames = static_cast<int>(std::lround(elapsed * frameRate));
+
+        fixture.play("wave", AnimationFlags::layer | AnimationFlags::loop);
+        for (int frame = 0; frame < frames; ++frame) {
+            fixture.node->update(1.0f / frameRate);
+        }
+        EXPECT_NEAR(1.0f - leftIn, fixture.x("arm"), 1e-5) << frameRate << " fps, fading in";
+
+        fixture.node->fadeOutLayer("wave");
+        for (int frame = 0; frame < frames; ++frame) {
+            fixture.node->update(1.0f / frameRate);
+        }
+        EXPECT_NEAR(1.0f - leftOut, fixture.x("arm"), 1e-5) << frameRate << " fps, fading out";
+    }
+}
+
+// A clip blending in beneath a layer that fades over the same node keeps the
+// course it takes at kReferenceFrameRate, and the layer mixes over that by
+// its weight: the layer's last frame does not feed back into the clip's pull.
+TEST(ModelSceneNode, should_blend_a_clip_in_alike_at_any_frame_rate_beneath_a_fading_layer) {
+    const float transitionTime = 0.5f;
+    // Arbitrary, but short of the transition time, and a whole number of
+    // frames at each rate below.
+    const float elapsed = 1.0f / 6.0f;
+
+    // At kReferenceFrameRate each frame pulls the arm by the weight the clip
+    // reaches; the layer's weight climbs a frame's share each frame.
+    const int referenceFrames = static_cast<int>(std::lround(elapsed * kReferenceFrameRate));
+    const float frameWeight = kReferenceFrameTime / transitionTime;
+    float left = 1.0f;
+    for (int frame = 1; frame <= referenceFrames; ++frame) {
+        left *= 1.0f - frame * frameWeight;
+    }
+    const float beneath = 1.0f - left;
+    const float layerWeight = elapsed / transitionTime;
+    const float shown = beneath + layerWeight * (2.0f - beneath);
+
+    for (float frameRate : {30.0f, 60.0f, 144.0f, 240.0f}) {
+        BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"arm", 0.0f}}),
+                              makeHoldClip("reach", 1.0f, transitionTime, {{"arm", 1.0f}}),
+                              makeHoldClip("wave", 1.0f, transitionTime, {{"arm", 2.0f}})});
+        fixture.play("pause", AnimationFlags::loopBlend);
+        fixture.node->update(1.0f / frameRate);
+        const int frames = static_cast<int>(std::lround(elapsed * frameRate));
+
+        fixture.play("wave", AnimationFlags::layer | AnimationFlags::loop);
+        fixture.play("reach", AnimationFlags::loopBlend);
+        for (int frame = 0; frame < frames; ++frame) {
+            fixture.node->update(1.0f / frameRate);
+        }
+
+        EXPECT_NEAR(shown, fixture.x("arm"), 1e-4) << frameRate << " fps";
+    }
+}
+
+// A clip replaced while it blends in beneath a layer holds its nodes where
+// they showed beneath the layer, and the layer goes on mixing over them.
+TEST(ModelSceneNode, should_hold_a_replaced_blend_where_it_showed_beneath_a_layer) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({makeHoldClip("first", 1.0f, 0.0f, {{"arm", 1.0f}}),
+                          makeHoldClip("second", 1.0f, transitionTime, {{"arm", 2.0f}}),
+                          makeHoldClip("third", 1.0f, transitionTime, {{"root_node", 0.0f}}),
+                          makeHoldClip("wave", 1.0f, transitionTime, {{"arm", 5.0f}})});
+    fixture.play("first", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    fixture.play("wave", AnimationFlags::layer | AnimationFlags::loop);
+    fixture.play("second", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    // One reference frame in, "second" has pulled the arm its weight's share
+    // of the way, and the layer mixes over that by the same weight.
+    const float frameWeight = kReferenceFrameTime / transitionTime;
+    const float held = 1.0f + frameWeight;
+    ASSERT_NEAR(held + frameWeight * (5.0f - held), fixture.x("arm"), 1e-5);
+
+    fixture.play("third", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    EXPECT_NEAR(held + 2.0f * frameWeight * (5.0f - held), fixture.x("arm"), 1e-5);
+}
+
+// A clip played after a model is moved to new staging, before the next
+// update, starts in full.
+TEST(ModelSceneNode, should_start_a_clip_played_after_a_staging_move_in_full) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"arm", 0.0f}}),
+                          makeHoldClip("reach", 1.0f, transitionTime, {{"arm", 1.0f}})});
+    fixture.play("pause", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    fixture.node->skipTransitions();
+    fixture.play("reach", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    EXPECT_NEAR(1.0f, fixture.x("arm"), 1e-5);
+}
+
+// A staging move made while a model is outside the scene ends with its next
+// update there, so a clip played once it is back blends in as usual.
+TEST(ModelSceneNode, should_not_keep_a_staging_skip_past_an_update_outside_the_scene) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"arm", 0.0f}}),
+                          makeHoldClip("reach", 1.0f, transitionTime, {{"arm", 1.0f}})});
+    fixture.play("pause", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    fixture.node->setEnabled(false);
+    fixture.node->skipTransitions();
+    fixture.node->update(kReferenceFrameTime);
+    fixture.node->setEnabled(true);
+
+    fixture.play("reach", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    EXPECT_NEAR(kReferenceFrameTime / transitionTime, fixture.x("arm"), 1e-5);
+}
+
+// A clip paused partway through blending in holds its nodes where they are.
+TEST(ModelSceneNode, should_hold_a_blend_paused_partway_still) {
+    const float transitionTime = 0.5f;
+    // Arbitrary, but many frames, so a pull left running would show.
+    const int framesPaused = 10;
+    BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"arm", 0.0f}}),
+                          makeHoldClip("reach", 1.0f, transitionTime, {{"arm", 1.0f}})});
+    fixture.play("pause", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    fixture.play("reach", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    const float shown = fixture.x("arm");
+    ASSERT_NEAR(kReferenceFrameTime / transitionTime, shown, 1e-5);
+
+    fixture.node->pauseAnimation();
+    for (int frame = 0; frame < framesPaused; ++frame) {
+        fixture.node->update(kReferenceFrameTime);
+    }
+
+    EXPECT_NEAR(shown, fixture.x("arm"), 1e-6);
 }
 
 namespace {

@@ -369,7 +369,8 @@ bool Party::addAvailableRosterRecord(
         _game.saveRosterState(identity, *creature);
     } catch (const std::exception &e) {
         warn("Party: could not persist roster record: " +
-             std::string(e.what()));
+                 std::string(e.what()),
+             LogChannel::Game);
         return false;
     }
     retireStaleRosterBinding(identity, creature.get());
@@ -402,7 +403,8 @@ bool Party::addAvailableRosterRecord(
     } catch (const std::exception &e) {
         if (creature) _game.destroyRuntimeObjectGraph(creature);
         warn("Party: could not add roster blueprint '" + blueprint +
-             "': " + e.what());
+                 "': " + e.what(),
+             LogChannel::Game);
         return false;
     }
     _game.destroyRuntimeObjectGraph(creature);
@@ -465,20 +467,20 @@ bool Party::bindRosterCreature(
         (creature == _player &&
          (identity.kind != RosterKind::Npc ||
           _persistedState.controlledNpc != identity.slot))) {
-        warn("Party: canonical player cannot be claimed by a roster slot");
+        warn("Party: canonical player cannot be claimed by a roster slot", LogChannel::Game);
         return false;
     }
 
     auto existingIdentity = rosterIdentity(*creature);
     if (existingIdentity && *existingIdentity != identity) {
-        warn("Party: creature is already bound to another roster slot");
+        warn("Party: creature is already bound to another roster slot", LogChannel::Game);
         return false;
     }
     auto previous = rosterCreature(identity);
     if (identity.kind == RosterKind::Npc &&
         _persistedState.controlledNpc == identity.slot && _player &&
         _player != previous && _player != creature) {
-        warn("Party: controlled roster binding contradicts the current player");
+        warn("Party: controlled roster binding contradicts the current player", LogChannel::Game);
         return false;
     }
 
@@ -664,7 +666,8 @@ bool Party::addMember(int npc, std::shared_ptr<Creature> creature) {
             }
         } catch (const std::exception &e) {
             warn("Party: could not materialize assigned puppet " +
-                 std::to_string(puppet) + ": " + e.what());
+                     std::to_string(puppet) + ": " + e.what(),
+                 LogChannel::Game);
         }
     }
 
@@ -1520,7 +1523,8 @@ bool Party::removePuppet(int puppet) {
             _game.saveRosterState({RosterKind::Puppet, puppet}, *creature);
         } catch (const std::exception &e) {
             warn("Party: could not persist puppet before removal: " +
-                 std::string(e.what()));
+                     std::string(e.what()),
+                 LogChannel::Game);
             return false;
         }
         creature->setPuppet(false);
@@ -1690,7 +1694,7 @@ bool Party::setPartyLeader(int npc) {
         }
     }
     if (memberIdx == -1) {
-        warn("Party: NPC not found: " + std::to_string(npc));
+        warn("Party: NPC not found: " + std::to_string(npc), LogChannel::ScriptActions);
         return false;
     }
     if (memberIdx > 0) {
@@ -1741,7 +1745,8 @@ void Party::setControlledMember(int npc, const std::shared_ptr<Creature> &creatu
         (npc != kNpcPlayer &&
          !bindRosterCreature({RosterKind::Npc, npc}, creature))) {
         warn("Party: controlled creature cannot bind roster slot " +
-             std::to_string(npc));
+                 std::to_string(npc),
+             LogChannel::Game);
         return;
     }
     if (npc != kNpcPlayer && isMember(npc)) {

@@ -31,7 +31,6 @@ constexpr float kDefaultFollowDistance = 5.0f;
 constexpr char kObjectTagPlayer[] = "player";
 /** The tag and blueprint of the clothing a creature without a body item is dressed in. */
 constexpr char kDefaultClothingTag[] = "g_a_clothes01";
-constexpr int kNumClasses = 6;
 /** The good/evil value of pure evil, the dark side's end. */
 constexpr int kMinGoodEvil = 0;
 /** The good/evil value of pure good, the light side's end. */
@@ -121,6 +120,8 @@ constexpr glm::vec3 kTSLColorUpgradeBorder = glm::vec3(0.0f, 0.33f, 0.5f);
 constexpr glm::vec3 kTSLColorDisabledText = glm::vec3(0.4f, 0.4f, 0.3f);
 /** TSL's interface green: frames, and the colour a message box takes when it closes. */
 constexpr glm::vec3 kTSLColorNewGreen = glm::vec3(0.05f, 0.35f, 0.27f);
+/** The text of the filters on TSL's store but the chosen one. */
+constexpr glm::vec3 kTSLColorLightGold = glm::vec3(0.64f, 0.53f, 0.18f);
 /** The frame of TSL's store message boxes. */
 constexpr glm::vec3 kTSLColorDarkGold = glm::vec3(0.31f, 0.25f, 0.09f);
 /** The colour of plain values on TSL's in-game screens. */

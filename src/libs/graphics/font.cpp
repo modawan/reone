@@ -75,17 +75,42 @@ void Font::render(std::string_view text, const glm::vec3 &position, const glm::v
     if (text.empty()) {
         return;
     }
+    beginText(color);
+    glm::vec3 textOffset(getTextOffset(text, gravity, scale), 0.0f);
+    queueGlyphs(text, position, textOffset, scale);
+    drawQueuedGlyphs();
+}
 
+// A block whose lines are all empty takes up no program and draws nothing.
+void Font::beginLines(const glm::vec4 &color) {
+    _linesColor = color;
+}
+
+void Font::queueLine(std::string_view text, const glm::vec3 &position, TextGravity gravity, float scale) {
+    if (text.empty()) {
+        return;
+    }
+    if (_linesColor) {
+        beginText(*_linesColor);
+        _linesColor.reset();
+    }
+    glm::vec3 textOffset(getTextOffset(text, gravity, scale), 0.0f);
+    queueGlyphs(text, position, textOffset, scale);
+}
+
+void Font::finishLines() {
+    drawQueuedGlyphs();
+    _linesColor.reset();
+}
+
+void Font::beginText(const glm::vec4 &color) {
     _context.useProgram(_shaderRegistry.get(ShaderProgramId::text));
     _context.bindTexture(*_texture);
 
-    _uniforms.setLocals([this, &color](auto &locals) {
+    _uniforms.setLocals([&color](auto &locals) {
         locals.reset();
         locals.color = color;
     });
-
-    glm::vec3 textOffset(getTextOffset(text, gravity, scale), 0.0f);
-    renderLine(text, position, textOffset, scale);
 }
 
 glm::vec2 Font::getTextOffset(std::string_view text, TextGravity gravity, float scale) const {
@@ -137,33 +162,44 @@ float Font::measure(std::string_view text, float scale) const {
 }
 
 void Font::renderLine(std::string_view text, const glm::vec3 &position, glm::vec3 &textOffset, float scale) {
-    // The text block holds kMaxTextChars glyphs, so longer text is drawn in
-    // runs of that many.
-    for (size_t first = 0; first < text.size(); first += kMaxTextChars) {
-        const std::string_view line = text.substr(first, kMaxTextChars);
-        renderRun(line, position, textOffset, scale);
+    queueGlyphs(text, position, textOffset, scale);
+    drawQueuedGlyphs();
+}
+
+void Font::queueGlyphs(std::string_view text, const glm::vec3 &position, glm::vec3 &textOffset, float scale) {
+    for (const char &ch : text) {
+        // The text block holds kMaxTextChars glyphs, so a full queue is drawn
+        // before the next glyph joins it.
+        if (_queuedGlyphs.size() == static_cast<size_t>(kMaxTextChars)) {
+            drawQueuedGlyphs();
+        }
+        const Glyph &glyph = _glyphs[static_cast<unsigned char>(ch)];
+
+        QueuedGlyph queued;
+        queued.posScale = glm::vec4(position.x + textOffset.x,
+                                    position.y + textOffset.y,
+                                    glyph.size.x * scale,
+                                    glyph.size.y * scale);
+        queued.uv = glm::vec4(glyph.ul.x, glyph.lr.y, glyph.lr.x - glyph.ul.x, glyph.ul.y - glyph.lr.y);
+        _queuedGlyphs.push_back(queued);
+
+        textOffset.x += glyphAdvance(glyph, scale);
     }
 }
 
-void Font::renderRun(std::string_view line, const glm::vec3 &position, glm::vec3 &textOffset, float scale) {
-    auto fillLine = [this, &line, &position, &textOffset, scale](TextUniforms &uniforms) {
-        for (size_t j = 0; j < line.size(); ++j) {
-            const Glyph &glyph = _glyphs[static_cast<unsigned char>(line[j])];
-
-            glm::vec4 posScale;
-            posScale[0] = position.x + textOffset.x;
-            posScale[1] = position.y + textOffset.y;
-            posScale[2] = glyph.size.x * scale;
-            posScale[3] = glyph.size.y * scale;
-
-            uniforms.chars[j].posScale = std::move(posScale);
-            uniforms.chars[j].uv = glm::vec4(glyph.ul.x, glyph.lr.y, glyph.lr.x - glyph.ul.x, glyph.ul.y - glyph.lr.y);
-
-            textOffset.x += glyphAdvance(glyph, scale);
+void Font::drawQueuedGlyphs() {
+    if (_queuedGlyphs.empty()) {
+        return;
+    }
+    auto fillGlyphs = [this](TextUniforms &uniforms) {
+        for (size_t i = 0; i < _queuedGlyphs.size(); ++i) {
+            uniforms.chars[i].posScale = _queuedGlyphs[i].posScale;
+            uniforms.chars[i].uv = _queuedGlyphs[i].uv;
         }
     };
-    _uniforms.setText(fillLine, static_cast<int>(line.size()));
-    _meshRegistry.get(MeshName::quad).drawInstanced(line.size(), _statistic);
+    _uniforms.setText(fillGlyphs, static_cast<int>(_queuedGlyphs.size()));
+    _meshRegistry.get(MeshName::quad).drawInstanced(_queuedGlyphs.size(), _statistic);
+    _queuedGlyphs.clear();
 }
 
 float Font::glyphAdvance(const Glyph &glyph, float scale) const {
