@@ -166,23 +166,23 @@ void SceneGraph::removeRoot(SoundSceneNode &node) {
 
 static constexpr float kForceSightPulsePeriod = 2.048f;
 
-void SceneGraph::update(float dt) {
+void SceneGraph::update(float dt, std::optional<float> rootsDt) {
     updateWalkmeshRevision();
     _forceSightPhase = std::fmod(_forceSightPhase + dt, kForceSightPulsePeriod);
     _textureTime += dt;
-    if (_updateRoots) {
+    if (rootsDt) {
         for (auto &root : _modelRoots) {
-            root->update(dt);
+            root->update(*rootsDt);
         }
         // Grass is kept round the camera only while the option shows it; it
         // grows back where the camera is once the option is turned on again.
         if (_graphicsOpt.grass) {
             for (auto &root : _grassRoots) {
-                root->update(dt);
+                root->update(*rootsDt);
             }
         }
         for (auto &root : _soundRoots) {
-            root->update(dt);
+            root->update(*rootsDt);
         }
     }
     if (!_activeCamera) {

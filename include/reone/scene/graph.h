@@ -139,7 +139,13 @@ class ISceneGraph {
 public:
     virtual ~ISceneGraph() = default;
 
+    /** Advances the scene and everything in it by \p dt seconds. */
     virtual void update(float dt) = 0;
+    /**
+     * Advances the scene by \p dt seconds, but its models, grass and sounds by
+     * \p rootsDt, or not at all for none.
+     */
+    virtual void update(float dt, std::optional<float> rootsDt) = 0;
     virtual graphics::Texture &render(const glm::ivec2 &dim) = 0;
 
     virtual void clear() = 0;
@@ -293,7 +299,6 @@ public:
     virtual void setRoomTest(std::weak_ptr<const RoomTest> test) = 0;
 
     virtual void setActiveCamera(CameraSceneNode *camera) = 0;
-    virtual void setUpdateRoots(bool update) = 0;
 
     virtual void setRenderAABB(bool render) = 0;
     virtual void setRenderWalkmeshes(bool render) = 0;
@@ -350,7 +355,8 @@ public:
         _resourceSvc(resourceSvc) {
     }
 
-    void update(float dt) override;
+    void update(float dt) override { update(dt, dt); }
+    void update(float dt, std::optional<float> rootsDt) override;
     graphics::Texture &render(const glm::ivec2 &dim) override;
     /**
      * Takes over \p other's render pipeline, and the size it was made for,
@@ -383,7 +389,6 @@ public:
     }
 
     void setActiveCamera(CameraSceneNode *camera) override { _activeCamera = camera; }
-    void setUpdateRoots(bool update) override { _updateRoots = update; }
 
     void setRenderAABB(bool render) override { _renderAABB = render; }
     void setRenderWalkmeshes(bool render) override { _renderWalkmeshes = render; }
@@ -541,8 +546,6 @@ private:
     FrameEffects _frameEffects;
     float _forceSightPhase {0.0f}; /**< seconds into the current Force Sight pulse */
     double _textureTime {0.0};
-
-    bool _updateRoots {true};
 
     bool _renderAABB {false};
     bool _renderWalkmeshes {false};
