@@ -3250,9 +3250,10 @@ AttackApproachStep approachAttackTarget(Creature &attacker, Object &target, floa
     const bool sight = area.isEyeLineClear(eye, targetEye, attacker, target, rightHand && rightHand->isRanged());
     if (sight) {
         attacker.clearBlockedAttackSight();
-    } else if (attacker.noteBlockedAttackSight() && attacker.actsAsPC()) {
+    } else if (dt > 0.0f && attacker.noteBlockedAttackSight() && attacker.actsAsPC()) {
         // The player character gives up a target it cannot see; the line
-        // reaches the player only while controlling it.
+        // reaches the player only while controlling it. Where no time passes,
+        // an attacker backing off has not had the chance to move.
         if (game.party().getLeader().get() == &attacker) {
             game.addFeedbackMessage(kNoAttackSightStrRef);
         }

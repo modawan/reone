@@ -1488,8 +1488,6 @@ void Game::updateFrame(float frameTime) {
     // Presentation advances once, before callbacks can replace its request.
     // The driver rebases frameTime after synchronous loading; movies suspend it.
     _globalFade.update(frameTime * _deathTimeScale);
-    _partyKilledAutoPauseDelay = std::max(0.0f, _partyKilledAutoPauseDelay - frameTime);
-    updateDeferredAutoPause(frameTime);
     float dt = frameTime * _gameSpeed * _deathTimeScale;
     if (_movie) {
         _areaMusic.updateMusicFade();
@@ -1586,6 +1584,9 @@ void Game::updateFrame(float frameTime) {
     }
     const float worldDt = worldTime * _gameSpeed * _deathTimeScale;
     advanceDialogGate(worldTime * _gameSpeed);
+    _worldClockStep = _timeStopped ? 0.0f : worldDt;
+    _partyKilledAutoPauseDelay = std::max(0.0f, _partyKilledAutoPauseDelay - _worldClockStep);
+    updateDeferredAutoPause(_worldClockStep);
     // Sounds wait while a movie runs and resume once the frame's module
     // transition, if any, has been made.
     _services.audio.mixer.setSoundsHeldForMovie(static_cast<bool>(_movie), nullptr);
@@ -1596,7 +1597,7 @@ void Game::updateFrame(float frameTime) {
     syncPartyCombatMode();
     syncEngineCameraMode();
     if (_screen == Screen::InGame && _globalFade.opacity() <= 0.0f) {
-        updatePassiveSelection(frameTime, worldDt);
+        updatePassiveSelection(_worldClockStep);
         // Each member's party combat mode follows its own targets. A door or
         // placeable stored by a member in combat mode also counts for the
         // members after it in this pass. Leaving the mode lets the next enemy
@@ -1642,11 +1643,11 @@ void Game::updateFrame(float frameTime) {
         _party.updateFollowPath();
     }
     updateTemporaryDeath();
+    updateHostileHilites(dt);
 
     bool updModule = !_movie && _module && runsWorld(_screen);
     if (updModule && !_paused) {
         _floatingText.update(worldDt);
-        updateHostileHilites(worldDt);
         _attackMashTime = std::max(0.0f, _attackMashTime - worldDt);
         // While time is stopped the world clock waits and only the excluded
         // objects' clock runs.
@@ -7431,9 +7432,9 @@ void Game::delayNextEnemyAutoPause() {
 // A deferred autopause is dropped when the leader is in combat mode once it
 // is due. TSL pauses for an enemy sighting first; otherwise the stored reason
 // pauses.
-void Game::updateDeferredAutoPause(float frameTime) {
+void Game::updateDeferredAutoPause(float dt) {
     if (_deferredAutoPauseDelay > 0.0f) {
-        _deferredAutoPauseDelay -= frameTime;
+        _deferredAutoPauseDelay -= dt;
         if (_deferredAutoPauseDelay <= 0.0f && !_partyCombatMode) {
             if (isTSL()) {
                 autoPause(AutoPauseReason::EnemySighted);
@@ -7441,7 +7442,7 @@ void Game::updateDeferredAutoPause(float frameTime) {
             autoPause(_deferredAutoPauseReason);
         }
     } else if (_autoPauseDelayWindow > 0.0f) {
-        _autoPauseDelayWindow -= frameTime;
+        _autoPauseDelayWindow -= dt;
     }
 }
 
@@ -8375,17 +8376,16 @@ std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Ar
 
 // Driving out of combat mode lets go of the target after half a second of
 // world time.
-void Game::releaseTargetOnMove(float worldDt) {
+void Game::releaseTargetOnMove(float dt) {
     // While the leader is down for the moment, the count stands as it is.
     auto leader = _party.getLeader();
     if (leader && leader->isTemporarilyDead()) {
         return;
     }
-    // A deferred autopause holds the target too. World time stands still in a
-    // time stop.
+    // A deferred autopause holds the target too.
     if (!_partyCombatMode && _deferredAutoPauseDelay <= 0.0f && _lastTarget.resolve() &&
         _module->player().driveSpeed() >= Player::kMovingDriveSpeed) {
-        _targetMoveTime += _timeStopped ? 0.0f : worldDt;
+        _targetMoveTime += dt;
         if (_targetMoveTime >= kTargetMoveSpeedTime) {
             _targetMoveTime = 0.0f;
             _lastTarget.reset();
@@ -8396,7 +8396,7 @@ void Game::releaseTargetOnMove(float worldDt) {
 }
 
 // In combat mode a dead target stays for a moment before another is picked.
-bool Game::holdsDeadTarget(const std::shared_ptr<Object> &target, float frameTime) {
+bool Game::holdsDeadTarget(const std::shared_ptr<Object> &target, float dt) {
     auto targetCreature = std::dynamic_pointer_cast<Creature>(target);
     const bool down = targetCreature && isDownForSelection(*targetCreature);
     if (_deadTargetHold <= 0.0f) {
@@ -8406,7 +8406,7 @@ bool Game::holdsDeadTarget(const std::shared_ptr<Object> &target, float frameTim
         }
         return false;
     }
-    _deadTargetHold -= frameTime;
+    _deadTargetHold -= dt;
     if (_deadTargetHold <= 0.0f) {
         return false;
     }
@@ -8421,7 +8421,7 @@ bool Game::holdsDeadTarget(const std::shared_ptr<Object> &target, float frameTim
 // paused. A sighting holds while anything of its kind stays in view and for
 // ten seconds after the last one leaves, so only a fresh one counts.
 void Game::takeSightedTarget(TargetPass &pass, bool hostileCreature, bool hostileTrigger,
-                             const Creature &leader, const Area &area, float frameTime) {
+                             const Creature &leader, const Area &area, float dt) {
     bool enemyInView = false;
     bool mineInView = false;
     if (hostileCreature || hostileTrigger) {
@@ -8461,12 +8461,12 @@ void Game::takeSightedTarget(TargetPass &pass, bool hostileCreature, bool hostil
             }
         }
     }
-    auto updateSighting = [frameTime](bool inView, bool &sighted, float &hold) {
+    auto updateSighting = [dt](bool inView, bool &sighted, float &hold) {
         if (sighted && !inView) {
             if (hold < 0.0f) {
                 sighted = false;
             } else {
-                hold -= frameTime;
+                hold -= dt;
             }
         } else {
             sighted = inView;
@@ -8478,7 +8478,7 @@ void Game::takeSightedTarget(TargetPass &pass, bool hostileCreature, bool hostil
 }
 
 // A kept target must stay in view, or return to it within a second.
-bool Game::isTargetLost(TargetPass &pass, const Creature &leader, const Area &area, float frameTime) {
+bool Game::isTargetLost(TargetPass &pass, const Creature &leader, const Area &area, float dt) {
     auto listed = std::find_if(_nearestObjects.begin(), _nearestObjects.end(), [&pass](const auto &entry) {
         return entry.object.resolve() == pass.target;
     });
@@ -8489,7 +8489,7 @@ bool Game::isTargetLost(TargetPass &pass, const Creature &leader, const Area &ar
         _targetUnseenTime = 0.0f;
         return false;
     }
-    _targetUnseenTime += frameTime;
+    _targetUnseenTime += dt;
     if (_targetUnseenTime >= kTargetUnseenGrace) {
         _targetUnseenTime = 0.0f;
         return true;
@@ -8538,7 +8538,7 @@ std::shared_ptr<Object> Game::pickTarget(const std::vector<size_t> &cone, bool h
 }
 
 // Holds the target among the objects around the leader, or picks another.
-void Game::selectPassTarget(TargetPass &pass, const Creature &leader, const Area &area, float frameTime) {
+void Game::selectPassTarget(TargetPass &pass, const Creature &leader, const Area &area, float dt) {
     const auto cone = collectNearestObjects(leader, area);
     if (_nearestObjects.empty()) {
         return;
@@ -8560,12 +8560,12 @@ void Game::selectPassTarget(TargetPass &pass, const Creature &leader, const Area
         }
     }
     if (hostileCreature && _partyCombatMode && !pass.keep) {
-        pass.keep = holdsDeadTarget(pass.target, frameTime);
+        pass.keep = holdsDeadTarget(pass.target, dt);
     } else {
         _deadTargetHold = 0.0f;
     }
-    takeSightedTarget(pass, hostileCreature, hostileTrigger, leader, area, frameTime);
-    const bool repick = !pass.keep || !pass.target || isTargetLost(pass, leader, area, frameTime);
+    takeSightedTarget(pass, hostileCreature, hostileTrigger, leader, area, dt);
+    const bool repick = !pass.keep || !pass.target || isTargetLost(pass, leader, area, dt);
     if (!repick) {
         return;
     }
@@ -8601,11 +8601,12 @@ void Game::presentPassTarget(const TargetPass &pass) {
 }
 
 // Keeps the leader's target on a valid nearby object, every in-game frame and
-// also while paused. A first enemy or mine sighting takes the target and may
+// also while paused, when the holds below, which go by the world's clock,
+// stand still. A first enemy or mine sighting takes the target and may
 // pause play. A target that stays listed and in view, or out of view for less
 // than a second, is kept; otherwise one is picked from what lies ahead.
-void Game::updatePassiveSelection(float frameTime, float worldDt) {
-    releaseTargetOnMove(worldDt);
+void Game::updatePassiveSelection(float dt) {
+    releaseTargetOnMove(dt);
     TargetPass pass;
     pass.target = _lastTarget.resolve();
     if (!pass.target || pass.target != _passTarget.resolve()) {
@@ -8617,7 +8618,7 @@ void Game::updatePassiveSelection(float frameTime, float worldDt) {
         }
     }
     if (auto leader = _party.getLeader()) {
-        selectPassTarget(pass, *leader, *_module->area(), frameTime);
+        selectPassTarget(pass, *leader, *_module->area(), dt);
     }
     presentPassTarget(pass);
 }
@@ -8805,7 +8806,8 @@ void Game::showTarget(const std::shared_ptr<Object> &object, bool look, bool cam
     }
 }
 
-// The red flash runs on game time: it holds while play is paused.
+// The red flash fades by the frame's time, also while play is paused or a
+// menu is open.
 void Game::updateHostileHilites(float dt) {
     for (size_t i = _hostileHilites.size(); i-- > 0;) {
         auto &entry = _hostileHilites[i];
