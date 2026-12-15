@@ -418,9 +418,12 @@ void Module::loadParty(const std::string &entry, bool preserveSavedPlacement) {
     _area->loadParty(position, facing, preserveSavedPlacement);
     _area->onPartyLeaderMoved(true);
     _area->update3rdPersonCameraFacing();
-    // Placing the party ends its stealth and leaves solo mode.
+    // Placing the party ends its stealth and leaves solo mode. A saved game
+    // put back as it was keeps solo mode, and the stealth that goes with it.
     Party &party = _game.party();
-    party.setSoloMode(false);
+    if (!preserveSavedPlacement || !party.isSoloMode()) {
+        party.setSoloMode(false);
+    }
     // Each companion placed takes up the alignment its influence gives.
     for (const auto &member : party.members()) {
         if (!member.creature) {
