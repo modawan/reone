@@ -1946,8 +1946,10 @@ public:
     void setScriptAILevel(int level);
     /** Returns to the priority the script changed. */
     void resetScriptAILevel();
-    /** Whether a priority-0 creature is still skipping its full perception pass. */
-    bool throttlesPerceptionPass();
+    /** Seconds a priority-0 creature waits past the interval before a full perception pass. */
+    float perceptionDelay() const { return _aiLevel == 0 ? _perceptionDelay : 0.0f; }
+    /** Draws a priority-0 creature's wait for its next full perception pass. */
+    void drawPerceptionDelay();
 
     float perceptionPassTime() const { return _perceptionPassTime; }
     void setPerceptionPassTime(float time) { _perceptionPassTime = time; }
@@ -3161,7 +3163,7 @@ private:
     float _cloakRemovalTime {0.0f};
     int _aiLevel {1};
     int _savedAILevel {-1};
-    int _perceptionThrottle {0};
+    float _perceptionDelay {0.0f};
     /** Heartbeat interval (ms), and whether a level-0 creature passed over its last due heartbeat. */
     int _heartbeatInterval {3000};
     bool _heartbeatSkipped {false};

@@ -4309,14 +4309,16 @@ void Area::updatePerceptionPasses(float dt, bool all) {
         const bool inParty = _game.party().isMember(*observer);
         const bool started = observer->perceptionStarted();
         observer->setPerceptionPassTime(observer->perceptionPassTime() + dt);
-        const float interval = controlled ? kLeaderPerceptionPass : kPerceptionPass;
-        bool fullPass = all || (!started && !observer->firstLookWaits()) || observer->perceptionPassTime() >= interval;
-        // A priority-0 creature waits out its throttle before a timed pass.
-        if (fullPass && started && !all && observer->throttlesPerceptionPass()) {
-            fullPass = false;
-        }
+        // A priority-0 creature waits longer for a timed pass.
+        const float interval = (controlled ? kLeaderPerceptionPass : kPerceptionPass) + observer->perceptionDelay();
+        const bool due = observer->perceptionPassTime() >= interval;
+        const bool fullPass = all || (!started && !observer->firstLookWaits()) || due;
         if (fullPass) {
-            observer->setPerceptionPassTime(0.0f);
+            // The time past a due pass counts towards the next.
+            observer->setPerceptionPassTime(due ? std::fmod(observer->perceptionPassTime(), interval) : 0.0f);
+            if (started && !all) {
+                observer->drawPerceptionDelay();
+            }
         }
         observer->setPerceptionStarted();
         updatePerceptionPass(observer, !started || !inParty, fullPass);

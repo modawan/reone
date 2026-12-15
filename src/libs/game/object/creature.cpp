@@ -618,6 +618,8 @@ static constexpr float kEndRoundScriptInterval = 3.0f;
 
 // Perception and stealth detection
 static constexpr float kPerceptionRollInterval = 20.0f;
+// The unit in which a priority-0 creature's wait for a full perception pass is drawn.
+static constexpr float kPerceptionDelayTick = kReferenceFrameTime;
 static constexpr int kPlayerPerceptionRangeRow = 12;
 static constexpr int kCombatPerceptionRangeRow = 18;
 static constexpr int kAppearancePerceptionRange = 11;
@@ -1302,7 +1304,7 @@ void Creature::startUnsavedCounters() {
     _perceptionRolls.spot = randomInt(1, 10);
     _perceptionRolls.listen = randomInt(1, 10);
     _perceptionRolls.age = kPerceptionRollInterval;
-    _perceptionThrottle = randomInt(0, 99);
+    _perceptionDelay = randomInt(50, 149) * kPerceptionDelayTick;
     _heartbeatInterval = randomInt(kMinHeartbeatIntervalMilliseconds, kMaxHeartbeatIntervalMilliseconds);
     _heartbeatSkipped = randomInt(0, 1) == 1;
     // The first idle fidget waits one to two and a half minutes.
@@ -5127,15 +5129,10 @@ void Creature::resetScriptAILevel() {
     }
 }
 
-bool Creature::throttlesPerceptionPass() {
-    if (_aiLevel != 0) {
-        return false;
+void Creature::drawPerceptionDelay() {
+    if (_aiLevel == 0) {
+        _perceptionDelay = randomInt(100, 149) * kPerceptionDelayTick;
     }
-    if (_perceptionThrottle++ <= 148) {
-        return true;
-    }
-    _perceptionThrottle = randomInt(0, 49);
-    return false;
 }
 
 void Creature::updateCombat(float dt) {
