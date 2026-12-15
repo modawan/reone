@@ -219,12 +219,11 @@ void AreaMusicPlayer::load(std::shared_ptr<const Area> area) {
 // entered, as changed since.
 void AreaMusicPlayer::start() {
     _started = true;
-    // The track of the area just left may still be fading out. It is on its
-    // way to silence, not playing: it ends here, so that this area's music
-    // starts now and not after the fade and the area's music delay.
-    if (_fadeStart && _music) {
-        _music->stop();
-        _fadeStart.reset();
+    // The last conversation's track may still be fading out when the load
+    // was quicker than its fade. It does not carry into this area: what is
+    // left of the fade ends here.
+    if (_dialogAmbientFadeStart) {
+        playDialogAmbientTrack("");
     }
     if (_battleOn) {
         switchBattleMusic(true, battleTrack());
@@ -270,10 +269,16 @@ void AreaMusicPlayer::stopSoundsForMovie() {
     _ambientFailed = false;
 }
 
-// Nothing is on once the area is left, so nothing restarts until the next one
-// is loaded; a fading track still fades out, the conversation's too.
+// The area's music ends with it. The conversation's track fades out while
+// the next area loads, as the loading frames move its fade on, and arriving
+// there ends what is left. Nothing is on once the area is left, so nothing
+// restarts until the next one is loaded.
 void AreaMusicPlayer::unload() {
     stopSounds();
+    if (_music) {
+        _music->stop();
+    }
+    _fadeStart.reset();
     fadeDialogAmbientTrack();
     _started = false;
     _musicOn = false;

@@ -1854,6 +1854,8 @@ void Game::presentLoadFrame() {
     if (!_loadFramePump) {
         return;
     }
+    // The fades the area left behind go on while the next one loads.
+    _areaMusic.updateMusicFade();
     const auto before = std::chrono::steady_clock::now();
     if (_loadFrames > 0) {
         _longestLoadGap = std::max(_longestLoadGap, before - _lastLoadFrame);
