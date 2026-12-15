@@ -339,6 +339,8 @@ public:
      * while a pause or a menu holds the world, or while time is stopped.
      */
     float worldClockStep() const { return _worldClockStep; }
+    /** The share of full speed the world runs at: less than one only under the sequel's gameover panel. */
+    float deathTimeScale() const { return _deathTimeScale; }
     /**
      * Whether a conversation may speak its first line now. Conversations may
      * speak once a second has passed since the player arrived in a module, by
