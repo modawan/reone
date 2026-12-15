@@ -139,10 +139,10 @@ TEST_F(JournalTest, should_stamp_only_accepted_entry_changes_with_the_world_cloc
 TEST(JournalMenu, should_sort_quests_and_keep_newest_first_among_equal_rows) {
     using Row = JournalMenuTestAccess::Row;
     const std::vector<Row> rows {
-        {{"beta", 10, 1, 10}, {"beta", {-1, "Beta"}, 2, 1}, "Beta"},
-        {{"alpha_old", 10, 1, 20}, {"alpha_old", {-1, "Alpha"}, 1, 2}, "Alpha"},
-        {{"alpha_new", 10, 2, 5}, {"alpha_new", {-1, "Alpha"}, 1, 2}, "Alpha"},
-        {{"gamma", 10, 3, 0}, {"gamma", {-1, "Gamma"}, 3, 0}, "Gamma"},
+        {{"beta", 10, 1, 10}, {"beta", {-1, {{0, "Beta"}}}, 2, 1}, "Beta"},
+        {{"alpha_old", 10, 1, 20}, {"alpha_old", {-1, {{0, "Alpha"}}}, 1, 2}, "Alpha"},
+        {{"alpha_new", 10, 2, 5}, {"alpha_new", {-1, {{0, "Alpha"}}}, 1, 2}, "Alpha"},
+        {{"gamma", 10, 3, 0}, {"gamma", {-1, {{0, "Gamma"}}}, 3, 0}, "Gamma"},
     };
 
     EXPECT_EQ((std::vector<std::string> {"gamma", "alpha_new", "alpha_old", "beta"}),

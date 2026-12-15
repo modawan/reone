@@ -17,11 +17,11 @@
 
 #pragma once
 
+#include "reone/resource/gff.h"
+
 namespace reone {
 
 namespace resource {
-
-class Gff;
 
 namespace generated {
 
@@ -107,7 +107,7 @@ struct DLG_EntryReplyList {
     uint8_t SoundExists {0};
     std::string Speaker;
     float TarHeightOffset {0.0f};
-    std::pair<int, std::string> Text;
+    Gff::LocText Text;
     uint8_t VOTextChanged {0};
     std::string VO_ResRef;
     uint32_t WaitFlags {0};

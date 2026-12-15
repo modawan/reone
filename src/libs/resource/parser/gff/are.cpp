@@ -354,7 +354,7 @@ ARE parseARE(const Gff &gff) {
     strct.MoonFogNear = gff.getFloat("MoonFogNear");
     strct.MoonFogOn = gff.getUint("MoonFogOn");
     strct.MoonShadows = gff.getUint("MoonShadows");
-    strct.Name = std::make_pair(gff.getInt("Name"), gff.getString("Name"));
+    strct.Name = gff.getLocText("Name");
     strct.NoHangBack = gff.getUint("NoHangBack");
     strct.NoRest = gff.getUint("NoRest");
     strct.OnEnter = gff.getString("OnEnter");

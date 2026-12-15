@@ -139,25 +139,33 @@ bool Gff::readResRef(std::string &val, std::string_view label) const {
 // The text written for the game's language, in its male form, comes before
 // the talk table. Text written for another language is used only when there
 // is no talk-table entry to fall back on.
-static std::string writtenText(const Gff::Field &field, Language language) {
+static std::string writtenText(int32_t strRef, const std::vector<Gff::LocSubstring> &substrings, Language language) {
     const auto id = static_cast<uint32_t>(language) * 2;
-    for (const auto &substring : field.locSubstrings) {
+    for (const auto &substring : substrings) {
         if (substring.id == id) {
             return substring.text;
         }
     }
-    if (field.intValue < 0 && !field.locSubstrings.empty()) {
-        return field.locSubstrings.front().text;
+    if (strRef < 0 && !substrings.empty()) {
+        return substrings.front().text;
     }
     return std::string();
 }
 
+static LocString makeLocString(int32_t strRef, const std::vector<Gff::LocSubstring> &substrings, IStrings &strings) {
+    return LocString(strRef, writtenText(strRef, substrings, strings.language()), strings);
+}
+
 bool Gff::readLocString(LocString &val, std::string_view label, IStrings &strings) const {
     if (const Field *field = get(label)) {
-        val = LocString(field->intValue, writtenText(*field, strings.language()), strings);
+        val = makeLocString(field->intValue, field->locSubstrings, strings);
         return true;
     }
     return false;
+}
+
+LocString Gff::toLocString(const LocText &text, IStrings &strings) {
+    return makeLocString(text.strRef, text.substrings, strings);
 }
 
 bool Gff::readStrRef(StrRef &val, std::string_view label, IStrings &strings) const {
@@ -247,6 +255,14 @@ std::string Gff::getString(const std::string &name, std::string defValue) const 
         return defValue;
 
     return field->strValue;
+}
+
+Gff::LocText Gff::getLocText(const std::string &name) const {
+    const Field *field = get(name);
+    if (!field) {
+        return LocText();
+    }
+    return LocText {field->intValue, field->locSubstrings};
 }
 
 glm::vec3 Gff::getVector(const std::string &name, glm::vec3 defValue) const {

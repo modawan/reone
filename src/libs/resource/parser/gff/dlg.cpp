@@ -120,7 +120,7 @@ static DLG_EntryReplyList parseDLG_EntryReplyList(const Gff &gff) {
     strct.SoundExists = gff.getUint("SoundExists");
     strct.Speaker = gff.getString("Speaker");
     strct.TarHeightOffset = gff.getFloat("TarHeightOffset");
-    strct.Text = std::make_pair(gff.getInt("Text"), gff.getString("Text"));
+    strct.Text = gff.getLocText("Text");
     strct.VOTextChanged = gff.getUint("VOTextChanged");
     strct.VO_ResRef = gff.getString("VO_ResRef");
     strct.WaitFlags = gff.getUint("WaitFlags");
