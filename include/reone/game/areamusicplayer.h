@@ -97,7 +97,11 @@ public:
      * music, the pending restart and the ambient loop are switched off.
      */
     void stopSoundsForMovie();
-    /** Stop for the area being left; nothing plays until the next area is loaded and started. */
+    /**
+     * Stop for the area being left; nothing plays until the next area is
+     * loaded and started. The area's music ends; the conversation's track
+     * fades out.
+     */
     void unload();
     /**
      * Advance the fades, repeat ended tracks and restart an ended ambient loop.
@@ -135,7 +139,7 @@ public:
     std::shared_ptr<audio::AudioSource> musicPlayingThroughMovies() const {
         return _musicPlaysThroughMovies ? _music : nullptr;
     }
-    /** Advance the music's fade, as it goes on while a movie plays. */
+    /** Advance the fades, as they go on while a movie plays or the next area loads. */
     void updateMusicFade() {
         isMusicPlaying();
         isDialogAmbientPlaying();
