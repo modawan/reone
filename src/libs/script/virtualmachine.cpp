@@ -291,7 +291,7 @@ int VirtualMachine::execute(uint32_t insOff) {
         }
 
         if (_tracing) {
-            trace(LogChannel::Script, "Instruction: %s %s", describeInstruction(ins, *_context->routines), _logStream.str());
+            trace(LogChannel::Script, "Instruction: %s %s", describeInstruction(ins, _context->routines), _logStream.str());
             _logStream.str("");
             _logStream.clear();
         }
@@ -424,6 +424,10 @@ void VirtualMachine::executeCONSTO(const Instruction &ins) {
 }
 
 void VirtualMachine::executeACTION(const Instruction &ins) {
+    // A context outside the game, as in ncsrun, has none.
+    if (!_context->routines) {
+        throw std::runtime_error(str(boost::format("No routines to run action %d") % ins.routine));
+    }
     auto &routine = _context->routines->get(ins.routine);
     if (ins.argCount > routine.getArgumentCount()) {
         throw std::invalid_argument("Too many routine arguments");
@@ -1318,7 +1322,7 @@ const Variable &VirtualMachine::getStackVariable(int index) const {
 void VirtualMachine::dump() const {
     std::cerr << "PROGRAM " << _program->name() << "\n";
     for (const Instruction &inst : _program->instructions()) {
-        std::cerr << describeInstruction(inst, *_context->routines) << "\n";
+        std::cerr << describeInstruction(inst, _context->routines) << "\n";
     }
 }
 
