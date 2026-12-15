@@ -3136,7 +3136,13 @@ private:
      * spot as it opened.
      */
     void updateMouseLookPointer();
-    void updateSceneGraph(float dt);
+    /**
+     * Models go by \p worldDt, the world's time, or stand still for none; the
+     * rest of the scene goes by \p dt. In a frame of a time stop only the
+     * models of \p movingInTimeStop go on.
+     */
+    void updateSceneGraph(float dt, std::optional<float> worldDt,
+                          const std::optional<std::vector<RuntimeObjectRef<Object>>> &movingInTimeStop);
     void updateImGui(float dt);
 
     // END Updates

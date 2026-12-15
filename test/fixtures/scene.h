@@ -34,6 +34,7 @@ public:
     ~MockSceneGraph() override;
 
     MOCK_METHOD(void, update, (float dt), (override));
+    MOCK_METHOD(void, update, (float dt, std::optional<float> rootsDt), (override));
     MOCK_METHOD(graphics::Texture &, render, (const glm::ivec2 &dim), (override));
 
     MOCK_METHOD(void, clear, (), (override));
@@ -87,7 +88,6 @@ public:
     MOCK_METHOD(void, setCameraSurfaces, (std::set<uint32_t>), (override));
 
     MOCK_METHOD(void, setActiveCamera, (CameraSceneNode *), (override));
-    MOCK_METHOD(void, setUpdateRoots, (bool), (override));
 
     MOCK_METHOD(void, setRenderAABB, (bool), (override));
     MOCK_METHOD(void, setRenderWalkmeshes, (bool), (override));

@@ -1576,7 +1576,8 @@ void Game::updateFrame(float frameTime) {
     // A menu opened since then holds the world before it has lived through
     // that time, which it does once it goes on. The cameras and the GUIs run
     // on meanwhile, by the frame's own time.
-    if (holdsWorld()) {
+    const bool worldHeld = holdsWorld();
+    if (worldHeld) {
         _worldTimeOwed += worldTime;
         worldTime = 0.0f;
     } else {
@@ -1585,6 +1586,9 @@ void Game::updateFrame(float frameTime) {
     const float worldDt = worldTime * _gameSpeed * _deathTimeScale;
     advanceDialogGate(worldTime * _gameSpeed);
     _worldClockStep = _timeStopped ? 0.0f : worldDt;
+    // Those a time stop leaves out of it as the frame begins go through the
+    // frame, and the rest do not, though the stop may end within it.
+    const auto movingInTimeStop = _timeStopped ? std::make_optional(_timeStopExclusions) : std::nullopt;
     _partyKilledAutoPauseDelay = std::max(0.0f, _partyKilledAutoPauseDelay - _worldClockStep);
     updateDeferredAutoPause(_worldClockStep);
     // Sounds wait while a movie runs and resume once the frame's module
@@ -1774,7 +1778,9 @@ void Game::updateFrame(float frameTime) {
         queryExit();
     }
     updateSoloModeQuery();
-    updateSceneGraph(holdsWorld() ? dt : worldDt);
+    // The models go through the time the world did, also in a frame in which
+    // a script or an action opened a menu over it, or time was stopped.
+    updateSceneGraph(dt, worldHeld ? std::nullopt : std::make_optional(worldDt), movingInTimeStop);
     if (!_paused) {
         updateDrawDebug(dt);
     }
@@ -6413,23 +6419,22 @@ void Game::updateEnvironment(const glm::vec3 &cameraPosition) {
     _services.audio.mixer.setRoomReverb(envAudioReverberates(envAudio));
 }
 
-void Game::updateSceneGraph(float dt) {
+void Game::updateSceneGraph(float dt, std::optional<float> worldDt,
+                            const std::optional<std::vector<RuntimeObjectRef<Object>>> &movingInTimeStop) {
     auto camera = getActiveCamera();
     if (!camera) {
         return;
     }
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
     sceneGraph.setActiveCamera(camera->cameraSceneNode().get());
-    const bool areaFrozen = pausesWorld(_screen);
-    sceneGraph.setUpdateRoots(!_paused && !_timeStopped && !areaFrozen);
-    // While time is stopped only the excluded objects' models animate; a
-    // frozen area stops them too.
-    if (!_paused && !areaFrozen && _timeStopped) {
-        for (const auto &excluded : _timeStopExclusions) {
+    // While time is stopped only the excluded objects' models animate; a held
+    // world stops them too.
+    if (worldDt && movingInTimeStop) {
+        for (const auto &excluded : *movingInTimeStop) {
             auto object = excluded.resolve();
             auto model = object ? std::dynamic_pointer_cast<ModelSceneNode>(object->sceneNode()) : nullptr;
             if (model) {
-                model->update(dt);
+                model->update(*worldDt);
             }
         }
     }
@@ -6440,7 +6445,7 @@ void Game::updateSceneGraph(float dt) {
                                    _developerOverlay.visible &&
                                    _developerOverlay.triggers;
     sceneGraph.setRenderTriggers(isShowTriggersEnabled() || renderDeveloperTriggers);
-    sceneGraph.update(dt);
+    sceneGraph.update(dt, movingInTimeStop ? std::nullopt : worldDt);
 }
 
 bool Game::getGlobalBoolean(const std::string &name) const {
