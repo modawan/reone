@@ -1809,8 +1809,6 @@ TEST_F(SnapshotFixture, use_feat_round_trips_exact_saved_target_and_fresh_execut
     EXPECT_CALL(engine.resourceModule().strings(), getText(_))
         .Times(AnyNumber());
     restoredAction->execute(restoredAction, *restoredActor, 0.0f);
-    restored.combat().update(0.0f);
-    restoredAction->execute(restoredAction, *restoredActor, 0.0f);
 
     EXPECT_NE(restoredAction->result(), AttackResultType::Invalid);
     EXPECT_EQ(1u, restored.combat().roundCount());
@@ -1854,12 +1852,14 @@ TEST_F(SnapshotFixture, use_feat_save_is_observational_across_runtime_phases) {
     };
 
     expectCanonicalSnapshot(); // queued, not started
+    game.setPausedNow(true);
+    action->execute(action, *attacker, 0.0f);
+    ASSERT_EQ(game.combat().roundCount(), 0u);
+    expectCanonicalSnapshot(); // in reach, waiting while play is paused
+
+    game.setPausedNow(false);
     action->execute(action, *attacker, 0.0f);
     ASSERT_EQ(game.combat().roundCount(), 1u);
-    expectCanonicalSnapshot(); // started, awaiting the first attack slot
-
-    game.combat().update(0.0f);
-    action->execute(action, *attacker, 0.0f);
     ASSERT_TRUE(action->locked());
     ASSERT_NE(action->result(), AttackResultType::Invalid);
     // The attack is over with its swing; the round lands its hits.
@@ -1906,6 +1906,8 @@ TEST_F(SnapshotFixture, physical_feat_talent_dispatcher_exports_its_canonical_ac
     ASSERT_TRUE(action->subAction());
     player->addAction(action);
 
+    // An attack in reach waits while play is paused.
+    game.setPausedNow(true);
     action->execute(action, *player, 0.0f);
     ASSERT_TRUE(action->subAction());
     ASSERT_FALSE(action->subAction()->isCompleted());

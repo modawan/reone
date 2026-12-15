@@ -1396,9 +1396,17 @@ bool Object::executeActions(float dt) {
         }
         return false;
     }
+    auto *creature = dyn_cast<Creature>(this);
+    // The round dispatcher, once it heads the queue, hands what is due on to
+    // run now, ahead of it.
+    if (creature) {
+        _game.combat().dispatchDue(*creature);
+        if (!isRuntimeLive() || _actions.nodes.empty()) {
+            return false;
+        }
+    }
     auto node = _actions.nodes.front();
     auto action = node->action;
-    auto *creature = dyn_cast<Creature>(this);
     if (creature && _game.combat().blocksOwnerActions(*creature)) {
         return false;
     }

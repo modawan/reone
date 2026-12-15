@@ -2716,6 +2716,8 @@ void Creature::update(float dt) {
             VisualEffect::showLatestShell(*this);
         }
     }
+    // The creature's round goes first, then its effects and its actions.
+    _game.combat().update(*this, dt);
     Object::update(dt);
     releaseOrphanedPath();
     standOnGround();
@@ -2783,6 +2785,13 @@ void Creature::updateStealthXPTimer() {
     } else {
         *_stealthXPTimer -= _frameMilliseconds;
     }
+}
+
+// An update stamps the creature with its own time, which moves on ahead of the
+// frame's updates.
+bool Creature::isUpdateToCome() const {
+    return spatialArea() && !_game.isFrozenByTimeStop(*this) &&
+           _lastUpdateMilliseconds != _game.activeTimeMilliseconds(*this);
 }
 
 // With the clock stopped the frame takes no time, so nothing turns.

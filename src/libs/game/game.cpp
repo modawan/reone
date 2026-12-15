@@ -1674,9 +1674,6 @@ void Game::updateFrame(float frameTime) {
             return _module == updatedModule && _runtimeSessionGeneration == generation && !_movie;
         };
         if (current()) {
-            _combat.update(worldDt);
-        }
-        if (current()) {
             _party.runFollowerScripts(worldDt);
         }
         // Projectiles in flight stand still while time is stopped.
@@ -4592,8 +4589,12 @@ void Game::unregisterRuntimeObject(const std::shared_ptr<Object> &object) {
             action->markCancelled();
         }
     }
+    auto creature = std::dynamic_pointer_cast<Creature>(object);
+    if (creature) {
+        _combat.forget(*creature);
+    }
     object->_runtimeState = Object::RuntimeState::Retired;
-    if (auto creature = std::dynamic_pointer_cast<Creature>(object)) {
+    if (creature) {
         // A PartyTable binding denotes a live runtime object, not storage
         // ownership. Pointer-guarded clearing cannot disturb a replacement
         // that reused the same runtime number.

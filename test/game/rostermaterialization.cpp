@@ -1148,11 +1148,11 @@ TEST(RemoveNPCFromPartyToBase, persists_then_retires_the_exact_runtime_companion
     EXPECT_TRUE(carried->isRuntimeLive());
     EXPECT_EQ(player->id(), carried->owner());
     EXPECT_FALSE(equipped->isRuntimeLive());
-    harness.game.combat().update(0.0f);
+    harness.game.combat().update(*player, 0.0f);
     EXPECT_TRUE(companionAttack->isCancelled());
     EXPECT_TRUE(opponentAttack->isCancelled());
     // The opponent's round runs on to its end.
-    harness.game.combat().update(3.1f);
+    harness.game.combat().update(*player, 3.1f);
     EXPECT_EQ(0u, harness.game.combat().roundCount());
 }
 
@@ -1359,11 +1359,11 @@ TEST(RemoveNPCFromPartyToBase, retires_the_active_assigned_puppet_but_keeps_assi
     EXPECT_FALSE(harness.game.party().getAvailablePuppet(0));
     EXPECT_FALSE(harness.game.party().getAvailableMember(1));
     EXPECT_FALSE(puppet->isRuntimeLive());
-    harness.game.combat().update(0.0f);
+    harness.game.combat().update(*player, 0.0f);
     EXPECT_TRUE(puppetAttack->isCancelled());
     EXPECT_TRUE(opponentAttack->isCancelled());
     // The opponent's round runs on to its end.
-    harness.game.combat().update(3.1f);
+    harness.game.combat().update(*player, 3.1f);
     EXPECT_EQ(0u, harness.game.combat().roundCount());
     auto savedNpcResource = committed->find({"availnpc1", ResType::Utc});
     ASSERT_TRUE(savedNpcResource);

@@ -618,6 +618,8 @@ public:
     void update(float dt) override;
     /** Runs the action queue; with the clock stopped the frame takes no time, so nothing turns. */
     void runActions() override;
+    /** The area's update has yet to come to the creature this frame. */
+    bool isUpdateToCome() const;
     /**
      * The room, by its place in the area's layout, in which the creature's
      * ground was last found; -1 before any.

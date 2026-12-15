@@ -60,8 +60,8 @@ public:
     int currentCombatAttackType() const override { return _attacks.currentCombatAttackType(); }
     AttackResultType currentCombatAttackResult() const override { return _attacks.currentRangedResult(); }
     std::optional<std::reference_wrapper<AttackBuffer>> combatAttacks() override { return std::ref(_attacks); }
-    void releaseSwingHits(Creature &attacker, int pauseLeftMilliseconds, bool flush) override {
-        releasePhysicalHits(_schedule, _attacks, _game, _services, attacker, _target.resolve(), pauseLeftMilliseconds, flush);
+    void releaseSwingHits(Creature &attacker, int swingLeftMilliseconds, bool flush) override {
+        releasePhysicalHits(_schedule, _attacks, _game, _services, attacker, _target.resolve(), swingLeftMilliseconds, flush);
     }
     int pauseLeftAtLoadMilliseconds() const override { return _schedule.pauseLeftAtLoadMilliseconds(); }
     std::optional<SavedActionRecord> saveFacingState() const override;

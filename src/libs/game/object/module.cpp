@@ -1561,6 +1561,7 @@ void Module::deliverAppliedEffect(const EffectInstance &savedEffect, Object &tar
 }
 
 void Module::update(float dt) {
+    _game.combat().beginFrame(dt);
     // A script that plays a movie waits for it to end, and the world with it:
     // once a movie starts, the rest of the update waits for the next one
     // after the movie.

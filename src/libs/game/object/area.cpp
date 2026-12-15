@@ -1712,6 +1712,9 @@ bool Area::releaseObject(const std::shared_ptr<Object> &object) {
         return false;
     }
 
+    if (auto *creature = dyn_cast<Creature>(object.get())) {
+        _game.combat().leaveArea(*creature);
+    }
     detachObjectRuntime(object);
     return true;
 }
@@ -3037,6 +3040,7 @@ void Area::retireCreatureAreaRuntime(const std::shared_ptr<Creature> &creature) 
     // outgoing object are alive. Area-owned structural attachments follow,
     // then the raw Room pointer is invalidated before Room destruction.
     creature->retireAreaRuntime(_pathfinder, retainedObjectIds);
+    _game.combat().leaveArea(*creature);
     doDestroyObject(creature->id(), false);
     creature->setRoom(nullptr);
 }
