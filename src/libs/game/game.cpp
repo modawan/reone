@@ -1661,6 +1661,11 @@ void Game::updateFrame(float frameTime) {
             advanceWorldTime(worldDt);
         }
         advancePlayedTime(worldDt);
+        // Projectiles in flight stand still while time is stopped. One set off
+        // later in the frame sets off at its end, and flies from the next.
+        if (_worldClockStep > 0.0f) {
+            _services.game.projectiles.update(_worldClockStep, *this, _services);
+        }
         // Inventory and equipped items are not necessarily area objects.
         // Refresh their readiness before scripts can query item talents.
         for (const auto &[id, object] : _objectById) {
@@ -1680,10 +1685,6 @@ void Game::updateFrame(float frameTime) {
         };
         if (current()) {
             _party.runFollowerScripts(worldDt);
-        }
-        // Projectiles in flight stand still while time is stopped.
-        if (current() && !_timeStopped) {
-            _services.game.projectiles.update(worldDt, *this, _services);
         }
         if (current()) {
             updatedModule->dispatchDueSavedEvents();

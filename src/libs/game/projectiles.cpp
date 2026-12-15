@@ -82,6 +82,8 @@ static constexpr float kHighBallisticHeight = 30.0f;
 // A spiral swings this far out to the side, and closes over its last seconds.
 static constexpr float kSpiralRadius = 2.0f;
 static constexpr float kSpiralCloseSeconds = 2.5f;
+// How fast a spiral projectile circles its target, in metres a second.
+static constexpr float kSpiralSpeed = 7.5f;
 
 struct Projectiles::ActiveProjectile {
     SavedProjectile saved;
@@ -440,7 +442,6 @@ static void initializeMotion(SavedProjectile &s, bool &burstWentLeft) {
     auto &leg = s.legs[s.leg];
     s.acceleration = glm::vec3(0.0f);
     if (leg.duration <= 0.0f) {
-        s.velocity = glm::vec3(0.0f);
         return;
     }
     const glm::vec3 delta = leg.destination - s.position;
@@ -457,27 +458,22 @@ static void initializeMotion(SavedProjectile &s, bool &burstWentLeft) {
         burstWentLeft = !burstWentLeft;
         const glm::vec3 direction = glm::normalize(glm::vec3(glm::cos(angle), glm::sin(angle), rise));
         const int spread = std::abs(static_cast<int>(std::log(static_cast<double>(glm::length(delta))) * 5.0)) + 1;
-        s.velocity = (static_cast<float>(randomInt(0, spread - 1)) + 3.0f) * direction;
-        s.acceleration = 2.0f * (delta - s.velocity * time) / (time * time);
-        return;
-    }
-    if (leg.motion == ProjectileMotion::Ballistic) {
+        const glm::vec3 velocity {(static_cast<float>(randomInt(0, spread - 1)) + 3.0f) * direction};
+        s.acceleration = 2.0f * (delta - velocity * time) / (time * time);
+    } else if (leg.motion == ProjectileMotion::Ballistic) {
         s.acceleration.z = -9.81f;
     } else if (leg.motion == ProjectileMotion::Accelerating) {
         s.acceleration = 2.0f * delta / (time * time);
     } else if (leg.motion == ProjectileMotion::SpiralOpen) {
         glm::vec3 arrival {delta.x, delta.y, 0.0f};
         if (glm::length2(arrival) > 0.0f) {
-            arrival = glm::normalize(arrival) * 7.5f;
+            arrival = glm::normalize(arrival) * kSpiralSpeed;
         }
         // Only the horizontal speed changes on the way: the height changes at
         // a steady speed.
-        s.velocity = 2.0f * delta / time - arrival;
-        s.acceleration = (arrival - s.velocity) / time;
+        s.acceleration = 2.0f * (arrival - delta / time) / time;
         s.acceleration.z = 0.0f;
-        return;
     }
-    s.velocity = delta / time - 0.5f * s.acceleration * time;
 }
 
 void Projectiles::startLeg(ActiveProjectile &active, Game &game, ServicesView &services, bool restoring) {
@@ -942,25 +938,24 @@ void Projectiles::update(float dt, Game &game, ServicesView &services) {
                 const bool completed = frame >= before;
                 s.elapsed = completed ? leg.duration : s.elapsed + step;
                 frame -= step;
-                const float remaining = std::max(0.0f, leg.duration - s.elapsed);
-                if (completed || remaining <= 0.0f || leg.motion == ProjectileMotion::Jump || leg.motion == ProjectileMotion::Linked) {
+                if (completed || leg.motion == ProjectileMotion::Jump || leg.motion == ProjectileMotion::Linked) {
                     s.position = leg.destination;
                 } else if (leg.motion == ProjectileMotion::SpiralClose) {
-                    glm::vec3 tangent {-delta.y, delta.x, 0.0f};
-                    if (glm::length2(tangent) > 0.0f) {
-                        tangent = glm::normalize(tangent) * (s.clockwise ? 1.0f : -1.0f);
+                    // It closes in steadily as it circles at a steady speed, so
+                    // it turns faster the closer it comes: the same spiral
+                    // whatever the step's length.
+                    const float left = (before - step) / before;
+                    const float radius = glm::length(glm::vec2(delta));
+                    float turn = radius > 0.0f ? -kSpiralSpeed * before / radius * std::log(left) : 0.0f;
+                    if (s.clockwise) {
+                        turn = -turn;
                     }
-                    s.velocity = delta / remaining + tangent * 7.5f;
-                    s.position += s.velocity * step;
-                    if (glm::length2(s.position - previous) > glm::length2(delta)) {
-                        s.position = leg.destination;
-                    }
+                    s.position = leg.destination - left * (glm::angleAxis(turn, glm::vec3(0.0f, 0.0f, 1.0f)) * delta);
                 } else {
-                    s.velocity = (2.0f * delta - s.acceleration * remaining * remaining) / (2.0f * remaining);
-                    s.position += s.velocity * step;
-                    if (glm::length2(s.position - previous) > glm::length2(delta)) {
-                        s.position = leg.destination;
-                    }
+                    // The path that its steady acceleration takes to the
+                    // destination in the time left, whatever the step's length.
+                    const glm::vec3 velocity {delta / before - 0.5f * s.acceleration * before};
+                    s.position += velocity * step + 0.5f * s.acceleration * step * step;
                 }
                 if (s.orientationMode) {
                     glm::vec3 direction = s.orientationMode == 1 ? leg.destination - s.position : s.position - previous;
