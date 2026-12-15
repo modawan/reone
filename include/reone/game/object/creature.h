@@ -1926,8 +1926,8 @@ public:
 
     /** Refresh the detection rolls when 20 s of play have passed since the last refresh. */
     void refreshPerceptionRolls();
-    /** Whether this creature spots a creature now, reporting a spotted hider. */
-    bool detectsBySight(const Creature &target, bool invisible) const;
+    /** Whether this creature spots a creature now; with \p report, a spotted hider goes to the message log. */
+    bool detectsBySight(const Creature &target, bool invisible, bool report) const;
     /** Whether this creature hears a creature now, through what lies between them; a silenced one is never heard. */
     bool detectsBySound(const Creature &target, bool invisible) const;
     /** Whether a creature this one attacks is one it has detected. */

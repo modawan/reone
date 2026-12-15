@@ -6879,7 +6879,7 @@ bool Creature::isImmobile() const {
 // Spotting a creature: an unstealthed one within spot range is always seen; a
 // stealthed one is seen when awareness and the spot roll beat its stealth and
 // hide roll, with the running, combat, stillness, facing and distance terms.
-bool Creature::detectsBySight(const Creature &target, bool invisible) const {
+bool Creature::detectsBySight(const Creature &target, bool invisible, bool report) const {
     if (isBlind() || invisible) {
         return false;
     }
@@ -6937,7 +6937,7 @@ bool Creature::detectsBySight(const Creature &target, bool invisible) const {
         return false;
     }
 
-    if (leader.get() == this || leader.get() == &target) {
+    if (report && (leader.get() == this || leader.get() == &target)) {
         reportStealthDetection(target, _perceptionRolls.spot, hide, aware, rank,
                                observerStill, targetStill, -distance, facing, run, combat);
     }

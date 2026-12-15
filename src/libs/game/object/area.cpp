@@ -4627,7 +4627,7 @@ void Area::updatePerceptionPair(
             return;
         }
         heard = observer->detectsBySound(*target, invisible);
-        seen = spot && observer->detectsBySight(*target, invisible);
+        seen = spot && observer->detectsBySight(*target, invisible, /*report=*/true);
     };
     if (present) {
         if (perception.isInvisible(id) != invisible) {
