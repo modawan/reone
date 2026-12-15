@@ -1278,6 +1278,45 @@ TEST(ModelSceneNode, should_play_two_overlayed_animations) {
     EXPECT_NEAR(3.75f, dummyPosition.z, 1e-5);
 }
 
+// A keyed scale sizes the node and what hangs from it; the node keeps its
+// place under its parent.
+TEST(ModelSceneNode, a_scale_key_leaves_a_node_where_it_is) {
+    // given
+    auto graphicsOpt = GraphicsOptions();
+    auto pipelineFactory = MockRenderPipelineFactory();
+
+    auto graphicsModule = TestGraphicsModule();
+    graphicsModule.init();
+
+    auto audioModule = TestAudioModule();
+    audioModule.init();
+
+    auto resourceModule = TestResourceModule();
+    resourceModule.init();
+
+    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
+    auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, true, nullptr);
+    auto animRoot = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, false, nullptr);
+    animRoot->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(1.0f, 0.0f, 0.0f));
+    animRoot->floatTracks()[ControllerTypes::scale].add(0.0f, 2.0f);
+    auto animations = std::vector<std::shared_ptr<Animation>> {
+        std::make_shared<Animation>("grow", 1.0f, 0.0f, "root_node", animRoot, std::vector<Animation::Event>())};
+    auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
+    model->init();
+    auto modelSceneNode = scene->newModel(model, ModelUsage::Creature);
+
+    // when
+    modelSceneNode->playAnimation("grow", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+    modelSceneNode->update(0.1f);
+
+    // then
+    const glm::mat4 &transform = modelSceneNode->getNodeByName("root_node")->localTransform();
+    EXPECT_NEAR(1.0f, transform[3].x, 1e-5);
+    EXPECT_NEAR(2.0f, glm::length(glm::vec3(transform[0])), 1e-5);
+}
+
 TEST(ModelSceneNode, hould_transition_between_two_animations) {
     // given
     auto graphicsOpt = GraphicsOptions();
