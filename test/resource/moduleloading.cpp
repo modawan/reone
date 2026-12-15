@@ -228,7 +228,8 @@ protected:
             *_auxResources,
             _twoDas,
             std::move(roots),
-            jobs);
+            jobs,
+            &_clock);
     }
 
     std::string find(const std::string &resRef, ResType type = ResType::Txt) {
@@ -242,6 +243,7 @@ protected:
     graphics::GraphicsOptions _graphicsOpt;
 
     NiceMock<MockTwoDAs> _twoDas;
+    MockClock _clock;
 
     std::unique_ptr<IResources> _resources;
     std::unique_ptr<IResources> _auxResources;
@@ -1478,11 +1480,12 @@ TEST_F(K2ModuleLoadingTest, preparation_let_go_while_it_runs_ends_last_and_publi
     EXPECT_EQ(0u, jobs.stats().failed);
 }
 
-// Workers with no room for a preparation are offered it again each time it is
-// asked for, and it is never prepared where it is asked for: it is taken once
-// there is room, fails once it has been refused too often, and fails at once
-// when the workers have ended. A caller that waits still gets its module.
-TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_is_offered_again_and_fails_once_they_will_not_take_it) {
+// A preparation the workers have no room for is handed over again only once
+// they have some, and is never prepared where it is asked for: it fails by the
+// clock however often it is asked for, and fails at once when the workers have
+// ended. One they took is not failed by the clock. A caller that waits still
+// gets its module.
+TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_waits_for_room_and_fails_by_the_clock) {
     TmpDir game("reone_test_refused");
     TmpDir cwd("reone_test_refused_cwd");
     makeInstallation(game, cwd);
@@ -1513,22 +1516,26 @@ TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_is_offered_again_and_
     }
     director->onModuleLoad("old");
 
+    _clock.now = 1000000;
     auto refused = director->beginModulePreparation("next", nullptr);
-    int asked = 0;
-    EXPECT_THROW(
-        {
-            while (asked < 100000) {
-                EXPECT_FALSE(refused->poll());
-                ++asked;
-            }
-        },
-        std::runtime_error);
-    EXPECT_GT(asked, 1);
+    for (int i = 0; i < 1000; ++i) {
+        ASSERT_FALSE(refused->poll());
+    }
+    _clock.now = 2999999;
+    EXPECT_FALSE(refused->poll());
+    EXPECT_EQ(1u, jobs.stats().refused);
+    _clock.now = 3000000;
+    EXPECT_THROW(refused->poll(), std::runtime_error);
+    EXPECT_EQ(1u, jobs.stats().refused);
     EXPECT_EQ(0u, jobs.stats().done);
 
     auto taken = director->beginModulePreparation("next", nullptr);
     EXPECT_FALSE(taken->poll());
     jobs.cancel(filler);
+    EXPECT_FALSE(taken->poll());
+    EXPECT_EQ(2u, jobs.stats().refused);
+    ASSERT_EQ(1, jobs.stats().pending[static_cast<int>(JobPriority::Transition)]);
+    _clock.now = 60000000;
     EXPECT_FALSE(taken->poll());
 
     // One waited for while the workers have no room is prepared where it is
@@ -1553,6 +1560,59 @@ TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_is_offered_again_and_
     ASSERT_TRUE(again->wait());
     EXPECT_NO_THROW(EXPECT_FALSE(again->poll()));
     EXPECT_NO_THROW(EXPECT_FALSE(again->wait()));
+}
+
+// A job service whose room is always gone again by the time a job reaches it.
+class RoomTakenFirst : public JobService {
+public:
+    using JobService::JobService;
+
+    JobServiceStats stats() const override {
+        auto stats = JobService::stats();
+        stats.room.fill(true);
+        return stats;
+    }
+};
+
+// The workers say whether they take a preparation, not the room they were seen
+// to have: one that loses that room each time is still timed from when it was
+// first refused.
+TEST_F(K2ModuleLoadingTest, preparation_that_loses_the_room_it_saw_is_timed_from_its_first_refusal) {
+    TmpDir game("reone_test_room_taken");
+    TmpDir cwd("reone_test_room_taken_cwd");
+    makeInstallation(game, cwd);
+
+    auto modules = game.path / "modules";
+    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
+    writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
+
+    JobServiceOptions options;
+    options.workers = 1;
+    options.maxPending[static_cast<int>(JobPriority::Transition)] = 0;
+    RoomTakenFirst jobs(options);
+    auto director = makeDirector(game.path, {}, GameID::TSL, &jobs);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    director->onModuleLoad("old");
+
+    _clock.now = 1000000;
+    auto refused = director->beginModulePreparation("next", nullptr);
+    _clock.now = 2000000;
+    EXPECT_FALSE(refused->poll());
+    _clock.now = 2999999;
+    EXPECT_FALSE(refused->poll());
+    EXPECT_EQ(3u, jobs.stats().refused);
+    _clock.now = 3000000;
+    EXPECT_THROW(refused->poll(), std::runtime_error);
+    EXPECT_EQ(3u, jobs.stats().refused);
+
+    // Workers that end while one waits for room fail it without the wait.
+    auto waiting = director->beginModulePreparation("next", nullptr);
+    EXPECT_FALSE(waiting->poll());
+    jobs.shutdown();
+    EXPECT_THROW(waiting->poll(), std::runtime_error);
 }
 
 TEST_F(K2ModuleLoadingTest, module_prepared_on_a_worker_is_entered_through_what_preparation_opened) {

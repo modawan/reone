@@ -80,7 +80,8 @@ void ResourceModule::init() {
         *_auxResources,
         *_twoDas,
         _odysseyRoots,
-        _system ? &_system->services().jobs : nullptr);
+        _system ? &_system->services().jobs : nullptr,
+        _system ? &_system->clock() : nullptr);
 
     _strings->init(talkTableRoot(_gameId, _gamePath, _odysseyRoots));
     loadLiveTalkTables(*_strings, _odysseyRoots);

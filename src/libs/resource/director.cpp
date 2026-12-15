@@ -33,6 +33,7 @@
 #include "reone/resource/parser/gff/ifo.h"
 #include "reone/resource/provider/2das.h"
 #include "reone/resource/resources.h"
+#include "reone/system/clock.h"
 #include "reone/system/fileutil.h"
 #include "reone/system/jobs.h"
 #include "reone/system/logutil.h"
@@ -189,7 +190,7 @@ public:
 
     std::unique_ptr<PreparedModuleLoad> poll() override {
         if (_failure) {
-            std::rethrow_exception(std::exchange(_failure, nullptr));
+            std::rethrow_exception(_failure);
         }
         return std::move(_candidate);
     }
@@ -201,10 +202,9 @@ private:
     std::exception_ptr _failure;
 };
 
-// How many times a preparation the jobs had no room for asks again, once each
-// time it is asked for, before it fails. It is a count of askings, not a
-// time: at a frame an asking it is about two seconds at sixty frames a second.
-static constexpr int kAdmissionAttempts = 120;
+// How long the workers may have no room for a preparation, from when they
+// first refused it, before it fails.
+static constexpr uint64_t kMostMicrosWithoutRoom = 2000000;
 
 // A module prepared on a worker, from what was captured and nothing else, so
 // the reading and decoding are not the game thread's and its frames go on.
@@ -214,8 +214,8 @@ public:
 
     using Prepare = std::function<std::unique_ptr<PreparedModuleLoad>()>;
 
-    WorkerModulePreparation(IJobService &jobs, JobRequest request, std::string name, Prepare prepare) :
-        _jobs(jobs), _request(std::move(request)), _name(std::move(name)), _prepare(std::move(prepare)) {
+    WorkerModulePreparation(IJobService &jobs, IClock &clock, JobRequest request, std::string name, Prepare prepare) :
+        _jobs(jobs), _clock(clock), _request(std::move(request)), _name(std::move(name)), _prepare(std::move(prepare)) {
         submit();
     }
 
@@ -226,10 +226,10 @@ public:
     }
 
     // Asking never prepares the module where it is asked: a job refused for
-    // want of room is offered again, a bounded number of times, and one the
-    // jobs will never take, because they have ended, fails at once. The
-    // module is given once, and nothing after it; a failure is given each
-    // time it is asked for.
+    // want of room is handed over again once there is some, until it has gone
+    // without for too long, and one the jobs will never take, because they
+    // have ended, fails at once. The module is given once, and nothing after
+    // it; a failure is given each time it is asked for.
     std::unique_ptr<PreparedModuleLoad> poll() override {
         if (_taken) {
             return nullptr;
@@ -249,15 +249,21 @@ public:
             std::rethrow_exception(_job->failure());
         case JobState::Cancelled:
             throw std::runtime_error("Preparing module '" + _name + "' was cancelled");
-        case JobState::Refused:
-            if (!_jobs.stats().accepting) {
+        case JobState::Refused: {
+            const auto stats = _jobs.stats();
+            if (!stats.accepting) {
                 throw std::runtime_error("Preparing module '" + _name + "' was refused: the workers have ended");
             }
-            if (++_refusals > kAdmissionAttempts) {
+            if (_clock.micros() - *_refusedAt >= kMostMicrosWithoutRoom) {
                 throw std::runtime_error("Preparing module '" + _name + "' was refused: the workers had no room for it");
             }
-            submit();
+            // Room seen here may be gone by the time the job reaches them:
+            // whether it is taken is theirs to say.
+            if (stats.room[static_cast<int>(JobPriority::Transition)]) {
+                submit();
+            }
             return nullptr;
+        }
         default:
             return nullptr;
         }
@@ -288,13 +294,15 @@ public:
 
 private:
     IJobService &_jobs;
+    IClock &_clock;
     JobRequest _request;
     std::shared_ptr<PreparationJob> _job;
     std::string _name;
     /** Prepares the module from what was captured, wherever it is run. */
     Prepare _prepare;
     std::chrono::steady_clock::time_point _start {std::chrono::steady_clock::now()};
-    int _refusals {0};
+    /** When the jobs first refused it, by the clock; none while they have not. */
+    std::optional<uint64_t> _refusedAt;
     bool _taken {false};
     /** What preparing it where it was waited for threw. */
     std::exception_ptr _failure;
@@ -303,6 +311,9 @@ private:
         _job = submitJob(_jobs, _request, [prepare = _prepare](const JobContext &) {
             return prepare();
         });
+        if (_job->state() == JobState::Refused && !_refusedAt) {
+            _refusedAt = _clock.micros();
+        }
     }
 };
 
@@ -327,12 +338,12 @@ std::unique_ptr<IModulePreparation> ResourceDirector::beginModulePreparation(
     std::shared_ptr<const SaveWorkingState> workingState) {
     auto captured = std::make_shared<ModulePreparationInput>(
         captureModulePreparation(name, std::move(workingState)));
-    if (_jobs) {
+    if (_jobs && _clock) {
         JobRequest request;
         request.name = "prepare " + name;
         request.priority = JobPriority::Transition;
         request.world = captured->view.catalogue;
-        return std::make_unique<WorkerModulePreparation>(*_jobs, std::move(request), name, [captured]() {
+        return std::make_unique<WorkerModulePreparation>(*_jobs, *_clock, std::move(request), name, [captured]() {
             return prepareCapturedModule(std::move(*captured));
         });
     }

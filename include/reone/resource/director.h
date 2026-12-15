@@ -26,6 +26,7 @@
 
 namespace reone {
 
+class IClock;
 class IJobService;
 
 namespace graphics {
@@ -124,9 +125,10 @@ public:
     /**
      * The candidate once it is prepared, handed over once; nothing while it
      * is not. Throws what preparing it threw. It never prepares the module
-     * where it is asked: workers with no room for it are offered it again a
-     * bounded number of times, and it throws once they are out, or at once
-     * when they have ended.
+     * where it is asked: one the workers had no room for is handed over again
+     * once they have some. It throws when they have had none for two seconds
+     * since they first refused it, or at once when they have ended. One they
+     * have taken is never given up for the time it waited.
      */
     virtual std::unique_ptr<PreparedModuleLoad> poll() = 0;
     /**
@@ -312,7 +314,8 @@ public:
                      IResources &auxResources,
                      ITwoDAs &twoDas,
                      OdysseyResourceRoots odysseyRoots = {},
-                     IJobService *jobs = nullptr) :
+                     IJobService *jobs = nullptr,
+                     IClock *clock = nullptr) :
         _gameId(gameId),
         _gamePath(gamePath),
         _odysseyRoots(std::move(odysseyRoots)),
@@ -320,7 +323,8 @@ public:
         _resources(resources),
         _auxResources(auxResources),
         _twoDas(twoDas),
-        _jobs(jobs) {
+        _jobs(jobs),
+        _clock(clock) {
         if (!_odysseyRoots.nwmFiles) {
             _odysseyRoots.nwmFiles = defaultOdysseyResourceRoots(_gamePath).nwmFiles;
         }
@@ -383,8 +387,12 @@ private:
     IResources &_resources;
     IResources &_auxResources;
     ITwoDAs &_twoDas;
-    /** Where a module is prepared; none prepares it on the calling thread. */
+    /**
+     * Where a module is prepared, and what says how long it has been refused
+     * there. Without them it is prepared on the calling thread.
+     */
     IJobService *_jobs;
+    IClock *_clock;
 
     std::unique_ptr<SaveSessionState> _saveSession;
 
