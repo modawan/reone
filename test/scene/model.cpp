@@ -2286,7 +2286,7 @@ TEST(ModelSceneNode, a_look_at_ends_when_a_new_model_has_no_such_bone) {
     suit->init();
 
     auto modelSceneNode = scene->newModel(body, ModelUsage::Creature);
-    ASSERT_TRUE(modelSceneNode->beginLookAt("hturn_g", 60.0f, 30.0f));
+    ASSERT_TRUE(modelSceneNode->beginLookAt("hturn_g", 60.0f, 30.0f, false));
     modelSceneNode->setLookAtPoint(glm::vec3(10.0f, 0.0f, 0.0f));
 
     // when
@@ -2296,6 +2296,208 @@ TEST(ModelSceneNode, a_look_at_ends_when_a_new_model_has_no_such_bone) {
 
     // then
     EXPECT_NO_THROW(modelSceneNode->update(1.0f / 60.0f));
+}
+
+// A head no clip moves goes back to rest when a look without the turn back
+// to rest is let go, as one a clip moves goes back to the clip's pose.
+TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
+    // given
+    auto graphicsOpt = GraphicsOptions();
+    auto pipelineFactory = MockRenderPipelineFactory();
+
+    auto graphicsModule = TestGraphicsModule();
+    graphicsModule.init();
+
+    auto audioModule = TestAudioModule();
+    audioModule.init();
+
+    auto resourceModule = TestResourceModule();
+    resourceModule.init();
+
+    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    // The body's clip moves its root only.
+    const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
+    auto bodyRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, true, nullptr);
+    bodyRoot->addChild(std::make_shared<ModelNode>(1, "hturn_g", glm::vec3(0.0f), identity, true, bodyRoot.get()));
+    auto animRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, false, nullptr);
+    animRoot->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
+    std::vector<std::shared_ptr<Animation>> animations;
+    animations.push_back(std::make_shared<Animation>("default", 1.0f, 0.0f, "body", animRoot, std::vector<Animation::Event>()));
+    auto body = std::make_shared<Model>("body", 0, bodyRoot, animations, "", 1.0f);
+    body->init();
+    auto modelSceneNode = scene->newModel(body, ModelUsage::Creature);
+    modelSceneNode->update(1.0f / 60.0f);
+    ASSERT_TRUE(modelSceneNode->beginLookAt("hturn_g", 60.0f, 30.0f, false));
+    modelSceneNode->setLookAtPoint(glm::vec3(10.0f, 0.0f, 0.0f));
+    for (int frame = 0; frame < 60; ++frame) {
+        modelSceneNode->update(1.0f / 60.0f);
+    }
+    auto head = modelSceneNode->getNodeByName("hturn_g");
+    ASSERT_TRUE(head);
+    ASSERT_LT(head->localTransform()[1].y, 0.9f);
+
+    // when
+    modelSceneNode->endLookAt();
+    for (int frame = 0; frame < 10; ++frame) {
+        modelSceneNode->update(1.0f / 60.0f);
+    }
+
+    // then
+    EXPECT_FALSE(modelSceneNode->isLookingAt());
+    EXPECT_NEAR(1.0f, head->localTransform()[1].y, 1e-5);
+}
+
+// A look let go through rest, as TSL does, turns the head back to rest over a
+// quarter second, then eases it into its clip's pose over an eighth.
+TEST(ModelSceneNode, a_look_let_go_through_rest_turns_back_to_rest_then_to_the_clip) {
+    // given
+    auto graphicsOpt = GraphicsOptions();
+    auto pipelineFactory = MockRenderPipelineFactory();
+
+    auto graphicsModule = TestGraphicsModule();
+    graphicsModule.init();
+
+    auto audioModule = TestAudioModule();
+    audioModule.init();
+
+    auto resourceModule = TestResourceModule();
+    resourceModule.init();
+
+    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    // The clip holds the head a quarter turn round.
+    const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
+    const glm::quat clipTurn = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
+    auto bodyRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, true, nullptr);
+    bodyRoot->addChild(std::make_shared<ModelNode>(1, "hturn_g", glm::vec3(0.0f), identity, true, bodyRoot.get()));
+    auto animRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, false, nullptr);
+    auto animHead = std::make_shared<ModelNode>(1, "hturn_g", glm::vec3(0.0f), identity, false, animRoot.get());
+    animHead->quaternionTracks()[ControllerTypes::orientation].add(0.0f, clipTurn);
+    animRoot->addChild(animHead);
+    std::vector<std::shared_ptr<Animation>> animations;
+    animations.push_back(std::make_shared<Animation>("turned", 1.0f, 0.0f, "body", animRoot, std::vector<Animation::Event>()));
+    auto body = std::make_shared<Model>("body", 0, bodyRoot, animations, "", 1.0f);
+    body->init();
+    auto modelSceneNode = scene->newModel(body, ModelUsage::Creature);
+    modelSceneNode->playAnimation("turned", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+    modelSceneNode->update(1.0f / 60.0f);
+    auto head = modelSceneNode->getNodeByName("hturn_g");
+    ASSERT_TRUE(head);
+
+    ASSERT_TRUE(modelSceneNode->beginLookAt("hturn_g", 60.0f, 30.0f, true));
+    modelSceneNode->setLookAtPoint(glm::vec3(10.0f, 10.0f, 0.0f));
+    for (int frame = 0; frame < 60; ++frame) {
+        modelSceneNode->update(1.0f / 60.0f);
+    }
+    // A turn shows as where it points the head's forward axis.
+    auto facing = [](const glm::quat &turn) { return glm::vec3(glm::mat4_cast(turn)[1]); };
+    // Where the look left the head: well away from both rest and the clip's pose.
+    const glm::quat looked = glm::quat_cast(glm::mat3(head->localTransform()));
+    const float apart = std::cos(glm::radians(30.0f));
+    ASSERT_LT(glm::dot(facing(looked), facing(identity)), apart);
+    ASSERT_LT(glm::dot(facing(looked), facing(clipTurn)), apart);
+
+    auto expectFacing = [&head, &facing](const glm::quat &expected) {
+        const glm::vec3 shown {head->localTransform()[1]};
+        const glm::vec3 wanted {facing(expected)};
+        EXPECT_NEAR(wanted.x, shown.x, 1e-4);
+        EXPECT_NEAR(wanted.y, shown.y, 1e-4);
+        EXPECT_NEAR(wanted.z, shown.z, 1e-4);
+    };
+    // Steps of a sixteenth of a second add up to the quarter and eighth exactly.
+    const float step = 1.0f / 16.0f;
+
+    // when
+    modelSceneNode->endLookAt();
+    modelSceneNode->update(step);
+    modelSceneNode->update(step);
+
+    // then: halfway back to rest
+    EXPECT_FALSE(modelSceneNode->isLookingAt());
+    expectFacing(glm::slerp(looked, identity, 0.5f));
+
+    // when
+    modelSceneNode->update(step);
+    modelSceneNode->update(step);
+
+    // then: at rest, with the clip's pose not yet let in
+    expectFacing(identity);
+
+    // when
+    modelSceneNode->update(step);
+
+    // then: halfway from rest into the clip's pose
+    expectFacing(glm::slerp(identity, clipTurn, 0.5f));
+
+    // when
+    modelSceneNode->update(step);
+    modelSceneNode->update(step);
+
+    // then: in the clip's pose, and let go
+    expectFacing(clipTurn);
+}
+
+// A looking head keeps the size and place its clip gives it, and stays hidden
+// while its clip shrinks it to nothing.
+TEST(ModelSceneNode, a_looking_head_keeps_its_size_and_place) {
+    // given
+    auto graphicsOpt = GraphicsOptions();
+    auto pipelineFactory = MockRenderPipelineFactory();
+
+    auto graphicsModule = TestGraphicsModule();
+    graphicsModule.init();
+
+    auto audioModule = TestAudioModule();
+    audioModule.init();
+
+    auto resourceModule = TestResourceModule();
+    resourceModule.init();
+
+    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
+    const glm::vec3 neck {0.0f, 0.0f, 1.5f};
+    auto bodyRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, true, nullptr);
+    bodyRoot->addChild(std::make_shared<ModelNode>(1, "hturn_g", neck, identity, true, bodyRoot.get()));
+    std::vector<std::shared_ptr<Animation>> animations;
+    for (const auto &[name, scale] : {std::pair {"grow", 2.0f}, std::pair {"hide", 0.0f}}) {
+        auto animRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, false, nullptr);
+        auto animHead = std::make_shared<ModelNode>(1, "hturn_g", neck, identity, false, animRoot.get());
+        animHead->floatTracks()[ControllerTypes::scale].add(0.0f, scale);
+        animRoot->addChild(animHead);
+        animations.push_back(std::make_shared<Animation>(name, 1.0f, 0.0f, "body", animRoot, std::vector<Animation::Event>()));
+    }
+    auto body = std::make_shared<Model>("body", 0, bodyRoot, animations, "", 1.0f);
+    body->init();
+    auto modelSceneNode = scene->newModel(body, ModelUsage::Creature);
+    modelSceneNode->playAnimation("grow", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+    modelSceneNode->update(1.0f / 60.0f);
+    auto head = modelSceneNode->getNodeByName("hturn_g");
+    ASSERT_TRUE(head);
+
+    // when
+    ASSERT_TRUE(modelSceneNode->beginLookAt("hturn_g", 60.0f, 30.0f, false));
+    modelSceneNode->setLookAtPoint(glm::vec3(10.0f, 0.0f, 1.5f));
+    for (int frame = 0; frame < 30; ++frame) {
+        modelSceneNode->update(1.0f / 60.0f);
+    }
+
+    // then
+    EXPECT_LT(glm::normalize(glm::vec3(head->localTransform()[1])).y, 0.9f);
+    EXPECT_NEAR(2.0f, glm::length(glm::vec3(head->localTransform()[1])), 1e-4);
+    EXPECT_NEAR(1.5f, head->localTransform()[3].z, 1e-5);
+
+    // when
+    modelSceneNode->playAnimation("hide", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+    modelSceneNode->update(1.0f / 60.0f);
+
+    // then
+    const glm::mat4 &transform = head->localTransform();
+    EXPECT_NEAR(0.0f, glm::length(glm::vec3(transform[0])), 1e-5);
+    EXPECT_NEAR(0.0f, glm::length(glm::vec3(transform[1])), 1e-5);
+    EXPECT_NEAR(0.0f, glm::length(glm::vec3(transform[2])), 1e-5);
+    EXPECT_NEAR(1.5f, transform[3].z, 1e-5);
 }
 
 TEST(ModelSceneNode, children_keep_the_order_the_model_lists_them_in) {

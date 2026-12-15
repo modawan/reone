@@ -2967,7 +2967,7 @@ bool Creature::lookAt(const std::shared_ptr<Object> &target, float maxDistance) 
     _lookAtRunning = false;
     const glm::vec3 aim {lookAtAimPoint(*target)};
     for (auto &model : models) {
-        if (model.get().beginLookAt(_headBone, _headArcH, _headArcV)) {
+        if (model.get().beginLookAt(_headBone, _headArcH, _headArcV, _game.isTSL())) {
             model.get().setLookAtPoint(aim);
             _lookAtRunning = true;
         }
@@ -3006,7 +3006,7 @@ void Creature::restartLookAt() {
     for (auto &model : lookAtModels()) {
         if (model.get().isLookingAt()) {
             _lookAtRunning = true;
-        } else if (target && model.get().beginLookAt(_headBone, _headArcH, _headArcV)) {
+        } else if (target && model.get().beginLookAt(_headBone, _headArcH, _headArcV, _game.isTSL())) {
             model.get().setLookAtPoint(lookAtAimPoint(*target));
             _lookAtRunning = true;
         }
