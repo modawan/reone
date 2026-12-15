@@ -1579,11 +1579,12 @@ bool Combat::blocksOwnerActions(const Creature &actor) const {
     if (head->saved.applied) {
         return true;
     }
-    // A due entry waits for the dispatcher, and a round action for the end of
-    // the round its creature has acted in; whatever runs ahead of it goes on.
-    if (head->saved.type != SavedScheduledAction::kPauseType && (!dispatcherHeadsQueue(actor) ||
-                                                                 (!head->saved.isEquipment() && awaitsRoundEnd(actor, std::nullopt))))
+    // A due entry waits for the dispatcher, and for the end of the round its
+    // creature has acted in; whatever runs ahead of it goes on.
+    if (head->saved.type != SavedScheduledAction::kPauseType &&
+        (!dispatcherHeadsQueue(actor) || awaitsRoundEnd(actor, std::nullopt))) {
         return false;
+    }
     return head->saved.timer <= static_cast<int>(found->second->time * 1000.0f);
 }
 
@@ -1816,10 +1817,11 @@ void Combat::updateEquipment(float dt) {
                     break;
                 }
                 // Only the dispatcher, running at the head of the queue, takes an entry,
-                // and it takes no round action while its creature's round action is spent.
-                if (entry->saved.type != SavedScheduledAction::kPauseType && (!dispatcherHeadsQueue(*actor) ||
-                                                                              (!entry->saved.isEquipment() && awaitsRoundEnd(*actor, std::nullopt))))
+                // and it takes none while its creature's round action is spent.
+                if (entry->saved.type != SavedScheduledAction::kPauseType &&
+                    (!dispatcherHeadsQueue(*actor) || awaitsRoundEnd(*actor, std::nullopt))) {
                     break;
+                }
                 const auto taken = takeEntry(*actor, *owner, entry);
                 if (taken == EntryTake::Left) {
                     frame = 0.0f;
@@ -2066,7 +2068,6 @@ void Combat::endRound(Creature &actor, int runEndRound) {
         }
     }
     releasePartner(actor);
-    transferEquipment(actor);
     closeRound(actor, finished, runEndRound, suppressed);
 }
 
