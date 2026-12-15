@@ -1097,6 +1097,8 @@ private:
     // Objects
 
     ObjectList _objects;
+    /** The place in the list of the object an update comes to next. */
+    size_t _nextObject {0};
     /** Every object in the area, in X order. */
     std::vector<Object *> _objectsByX;
     /** Where the last shape query found its object: every shape query shares this cursor. */

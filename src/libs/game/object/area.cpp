@@ -1658,6 +1658,10 @@ void Area::detachObjectRuntime(const std::shared_ptr<Object> &object) {
             return candidate.get() == object.get();
         });
     if (maybeObject != _objects.end()) {
+        // Those after it move up, and the one due to be updated next with them.
+        if (static_cast<size_t>(maybeObject - _objects.begin()) < _nextObject) {
+            --_nextObject;
+        }
         _objects.erase(maybeObject);
     }
     auto maybeTagObjects = _objectsByTag.find(object->tag());
@@ -3279,13 +3283,14 @@ void Area::update(float dt) {
     }
     // Creatures look around before they act.
     updatePerception(dt);
-    // Update can create new objects, so iterate with indices. Objects held by
-    // a time stop stand still.
-    for (size_t i = 0; i < _objects.size() && !held(); ++i) {
-        if (_game.isFrozenByTimeStop(*_objects[i])) {
-            continue;
+    // Updates can create objects and take them out, so each is found by its
+    // place in the list, and held while it is updated. Objects held by a time
+    // stop stand still.
+    for (_nextObject = 0; _nextObject < _objects.size() && !held();) {
+        const auto object = _objects[_nextObject++];
+        if (!_game.isFrozenByTimeStop(*object)) {
+            object->update(dt);
         }
-        _objects[i]->update(dt);
     }
     if (held()) {
         return;
@@ -3311,13 +3316,13 @@ void Area::runObjectActions() {
     // Perception goes on under a pause: creatures outside the party
     // still check the party, and new ones see what is around them.
     updatePerception(0.0f);
-    // Actions can create new objects, so iterate with indices. Objects held
-    // by a time stop stand still.
-    for (size_t i = 0; i < _objects.size() && !held(); ++i) {
-        if (_game.isFrozenByTimeStop(*_objects[i])) {
-            continue;
+    // As in an update, actions can create objects and take them out. Objects
+    // held by a time stop stand still.
+    for (_nextObject = 0; _nextObject < _objects.size() && !held();) {
+        const auto object = _objects[_nextObject++];
+        if (!_game.isFrozenByTimeStop(*object)) {
+            object->runActions();
         }
-        _objects[i]->runActions();
     }
 }
 
