@@ -309,6 +309,24 @@ TEST(VirtualMachine, should_run_script_program__action) {
     EXPECT_EQ(1, std::get<0>(invocation[0])[1].intValue);
 }
 
+TEST(VirtualMachine, should_halt_at_an_action_without_routines) {
+    // given
+    auto program = std::make_shared<ScriptProgram>("some_program");
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction::newACTION(0, 1));
+    program->add(Instruction::newCONSTI(2));
+
+    auto context = std::make_unique<ExecutionContext>();
+    auto machine = VirtualMachine(program, std::move(context));
+
+    // when
+    auto result = machine.run();
+
+    // then
+    EXPECT_EQ(0, result);
+    EXPECT_EQ(1, machine.getStackSize());
+}
+
 TEST(VirtualMachine, should_run_script_program__action_with_vectors) {
     // given
     auto program = std::make_shared<ScriptProgram>("some_program");

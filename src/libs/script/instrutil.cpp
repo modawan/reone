@@ -132,7 +132,7 @@ static std::unordered_map<std::string, InstructionType> mapDescToInstrType() {
 
 static std::unordered_map<std::string, InstructionType> g_instrTypeByDesc = mapDescToInstrType();
 
-std::string describeInstruction(const Instruction &ins, IRoutines &routines) {
+std::string describeInstruction(const Instruction &ins, IRoutines *routines) {
     std::string desc(str(boost::format("%08x %s") % ins.offset % describeInstructionType(ins.type)));
 
     switch (ins.type) {
@@ -156,8 +156,8 @@ std::string describeInstruction(const Instruction &ins, IRoutines &routines) {
         break;
     case InstructionType::ACTION:
         // A routine that is not registered is described by its number alone.
-        if (routines.contains(ins.routine)) {
-            desc += str(boost::format(" %s(%d), %d") % routines.get(ins.routine).name() % ins.routine % ins.argCount);
+        if (routines && routines->contains(ins.routine)) {
+            desc += str(boost::format(" %s(%d), %d") % routines->get(ins.routine).name() % ins.routine % ins.argCount);
         } else {
             desc += str(boost::format(" %d, %d") % ins.routine % ins.argCount);
         }

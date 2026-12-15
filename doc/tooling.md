@@ -20,7 +20,7 @@ toolkit is a GUI application that can be used to preview, extract, edit and crea
 * _dataminer_ extracts information from game resources
 * _gff2json_ converts GFF resources to JSON: `gff2json input.gff`
 * _unerf_ extracts ERF archives: `unerf input.erf`
-* _ncsrun_ runs NCS programs without a game context: `ncsrun input.ncs` (game script routines are not handled)
+* _ncsrun_ runs NCS programs without a game context: `ncsrun input.ncs` (a script halts at its first call to a game script routine)
 
 ## Other Tools (External)
 

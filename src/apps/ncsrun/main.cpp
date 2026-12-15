@@ -40,7 +40,7 @@ static int run(const CmdArgs &args) {
     reader.load();
     auto program = reader.program();
 
-    // Run the program without actual game context. Routines are not handled.
+    // Run the program without actual game context. A script halts at its first action.
     auto ctx = std::make_unique<ExecutionContext>();
     return VirtualMachine(program, std::move(ctx)).run();
 }
