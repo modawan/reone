@@ -22,7 +22,9 @@
 #endif
 #include "SDL3/SDL.h"
 
+#include "reone/system/crashreport.h"
 #include "reone/system/logger.h"
+#include "reone/system/logutil.h"
 #include "reone/system/threadutil.h"
 
 #include "view/resource/explorerframe.h"
@@ -41,6 +43,7 @@ bool ToolkitApp::OnInit() {
                   {LogChannel::Graphics, LogSeverity::Debug},
                   {LogChannel::Audio, LogSeverity::Debug}}},
         "toolkit.log");
+    installCrashReport(Logger::instance);
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         throw std::runtime_error("SDL_Init failed: " + std::string(SDL_GetError()));
@@ -53,6 +56,45 @@ bool ToolkitApp::OnInit() {
     frame->Show();
     return true;
 };
+
+#if wxUSE_EXCEPTIONS
+// Logs the exception being handled. Call it inside a catch block.
+static void logCurrentException() {
+    try {
+        throw;
+    } catch (const std::exception &ex) {
+        error(std::string("Toolkit failure: ") + ex.what());
+    } catch (...) {
+        error("Toolkit failure: unknown exception");
+    }
+}
+
+bool ToolkitApp::OnExceptionInMainLoop() {
+    // A call while another waits on wxWidgets is for a new exception.
+    if (!m_exceptionLogged || m_exceptionHookDepth > 0) {
+        logCurrentException();
+    }
+    ++m_exceptionHookDepth;
+    try {
+        bool keepRunning = wxApp::OnExceptionInMainLoop();
+        --m_exceptionHookDepth;
+        // wxWidgets dropped the exception, so the next one is new.
+        m_exceptionLogged = false;
+        return keepRunning;
+    } catch (...) {
+        --m_exceptionHookDepth;
+        m_exceptionLogged = true;
+        throw;
+    }
+}
+
+void ToolkitApp::OnUnhandledException() {
+    if (!m_exceptionLogged) {
+        logCurrentException();
+    }
+    wxApp::OnUnhandledException();
+}
+#endif
 
 } // namespace reone
 
