@@ -607,16 +607,16 @@ public:
     void closeMessagePopup();
     /**
      * Pause play for a situation the player enabled in the autopause options.
-     * In the window after a door is opened, unlocked or bashed, the pause is
-     * deferred instead.
+     * In the window after a door is opened, unlocked or bashed, the pause for
+     * a sighted enemy is deferred instead.
      *
      * @param reason the situation
      */
     void requestAutoPause(AutoPauseReason reason);
     /**
-     * Opens the window in which the next autopause waits a second, unless a
-     * deferred autopause is already waiting. Opening, unlocking or bashing a
-     * door opens it.
+     * Opens the window in which a sighted enemy's autopause waits a second,
+     * unless a deferred autopause is already waiting. Opening, unlocking or
+     * bashing a door opens it.
      */
     void delayNextEnemyAutoPause();
     const AutoPauseOptions &autoPauseOptions() const { return _options.game.autoPause; }
@@ -2474,22 +2474,18 @@ private:
 
     // END Tutorial windows
     float _partyKilledAutoPauseDelay {0.0f};
-    /** Seconds left in which a requested autopause is deferred. */
+    /** Seconds left in which a sighted enemy's autopause is deferred. */
     float _autoPauseDelayWindow {0.0f};
     /** Seconds until the deferred autopause pauses; none is waiting at 0 or less. */
     float _deferredAutoPauseDelay {0.0f};
-    /** The reason of the deferred autopause. */
-    AutoPauseReason _deferredAutoPauseReason {AutoPauseReason::EnemySighted};
 
     /**
      * Pauses for \p reason over live play that is not paused already, or
-     * defers the pause while the delay window is open.
+     * defers a sighted enemy's pause while the delay window is open.
      *
      * @param reason the situation, already allowed by the autopause options
      */
     void autoPause(AutoPauseReason reason);
-    /** Uses up the autopause delay window: an autopause for \p reason follows after the deferral. */
-    void deferAutoPause(AutoPauseReason reason);
     /** Counts the deferred autopause down and pauses when it is due, or else counts the delay window down. */
     void updateDeferredAutoPause(float dt);
 

@@ -7318,8 +7318,8 @@ void Game::showSoloModeQuery(bool forStealth) {
 
 // The party-killed autopause comes at most once in this many seconds.
 static constexpr float kPartyKilledAutoPauseInterval = 2.0f;
-// After a door is opened, unlocked or bashed, an autopause requested within
-// this many seconds is deferred by the second constant.
+// After a door is opened, unlocked or bashed, the pause for an enemy sighted
+// within this many seconds is deferred by the second constant.
 static constexpr float kAutoPauseDelayWindow = 5.0f;
 static constexpr float kDeferredAutoPauseDelay = 1.0f;
 
@@ -7352,21 +7352,16 @@ void Game::requestAutoPause(AutoPauseReason reason) {
     autoPause(reason);
 }
 
-void Game::deferAutoPause(AutoPauseReason reason) {
-    _deferredAutoPauseDelay = kDeferredAutoPauseDelay;
-    _autoPauseDelayWindow = 0.0f;
-    _deferredAutoPauseReason = reason;
-}
-
 void Game::autoPause(AutoPauseReason reason) {
     // Autopause never stacks on an existing pause.
     if (_autoPaused || isPausedAtFrameEnd()) {
         return;
     }
-    // Within the delay window the request is deferred, even one made during
-    // a conversation.
-    if (_autoPauseDelayWindow > 0.0f) {
-        deferAutoPause(reason);
+    // Within the delay window a sighted enemy's pause is deferred, even one
+    // asked for during a conversation.
+    if (reason == AutoPauseReason::EnemySighted && _autoPauseDelayWindow > 0.0f) {
+        _deferredAutoPauseDelay = kDeferredAutoPauseDelay;
+        _autoPauseDelayWindow = 0.0f;
         return;
     }
     // Autopause applies only over live play, and never while a conversation
@@ -7436,16 +7431,12 @@ void Game::delayNextEnemyAutoPause() {
 }
 
 // A deferred autopause is dropped when the leader is in combat mode once it
-// is due. TSL pauses for an enemy sighting first; otherwise the stored reason
-// pauses.
+// is due.
 void Game::updateDeferredAutoPause(float dt) {
     if (_deferredAutoPauseDelay > 0.0f) {
         _deferredAutoPauseDelay -= dt;
         if (_deferredAutoPauseDelay <= 0.0f && !_partyCombatMode) {
-            if (isTSL()) {
-                autoPause(AutoPauseReason::EnemySighted);
-            }
-            autoPause(_deferredAutoPauseReason);
+            autoPause(AutoPauseReason::EnemySighted);
         }
     } else if (_autoPauseDelayWindow > 0.0f) {
         _autoPauseDelayWindow -= dt;
@@ -11753,13 +11744,8 @@ void Game::queryExit() {
         exitFreeLook();
     }
     if (!isPausedAtFrameEnd() && !_dialogUnderWay) {
-        // The pause also counts as an autopause, unless the autopause delay
-        // window is open, which it uses up instead.
-        const bool delayed = _autoPauseDelayWindow > 0.0f;
-        setPaused(true, PauseReason::Player, !delayed);
-        if (delayed) {
-            deferAutoPause(AutoPauseReason::EnemySighted);
-        }
+        // The pause also counts as an autopause.
+        setPaused(true, PauseReason::Player, true);
     }
     showConfirmPopup(_services.resource.strings.getText(kExitGameQuestionStrRef), [this]() { quit(); });
 }
