@@ -1526,6 +1526,8 @@ TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_waits_for_room_and_fa
     EXPECT_EQ(1u, jobs.stats().refused);
     _clock.now = 3000000;
     EXPECT_THROW(refused->poll(), std::runtime_error);
+    EXPECT_THROW(refused->wait(), std::runtime_error);
+    EXPECT_THROW(refused->poll(), std::runtime_error);
     EXPECT_EQ(1u, jobs.stats().refused);
     EXPECT_EQ(0u, jobs.stats().done);
 
@@ -1554,6 +1556,8 @@ TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_waits_for_room_and_fa
 
     jobs.shutdown();
     auto ended = director->beginModulePreparation("next", nullptr);
+    EXPECT_THROW(ended->poll(), std::runtime_error);
+    EXPECT_THROW(ended->wait(), std::runtime_error);
     EXPECT_THROW(ended->poll(), std::runtime_error);
     EXPECT_TRUE(director->prepareModuleLoad("next", nullptr));
     auto again = director->beginModulePreparation("next", nullptr);

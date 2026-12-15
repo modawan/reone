@@ -251,11 +251,11 @@ public:
             throw std::runtime_error("Preparing module '" + _name + "' was cancelled");
         case JobState::Refused: {
             const auto stats = _jobs.stats();
-            if (!stats.accepting) {
-                throw std::runtime_error("Preparing module '" + _name + "' was refused: the workers have ended");
-            }
-            if (_clock.micros() - *_refusedAt >= kMostMicrosWithoutRoom) {
-                throw std::runtime_error("Preparing module '" + _name + "' was refused: the workers had no room for it");
+            if (!stats.accepting || _clock.micros() - *_refusedAt >= kMostMicrosWithoutRoom) {
+                const char *reason = stats.accepting ? "the workers had no room for it" : "the workers have ended";
+                _failure = std::make_exception_ptr(std::runtime_error(
+                    "Preparing module '" + _name + "' was refused: " + reason));
+                std::rethrow_exception(_failure);
             }
             // Room seen here may be gone by the time the job reaches them:
             // whether it is taken is theirs to say.
@@ -304,7 +304,7 @@ private:
     /** When the jobs first refused it, by the clock; none while they have not. */
     std::optional<uint64_t> _refusedAt;
     bool _taken {false};
-    /** What preparing it where it was waited for threw. */
+    /** Terminal admission failure or exception from preparation on the calling thread. */
     std::exception_ptr _failure;
 
     void submit() {
