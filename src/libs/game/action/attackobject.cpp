@@ -189,6 +189,11 @@ void AttackObjectAction::execute(std::shared_ptr<Action> self, Object &actor, fl
     if (_game.combat().awaitsMaster(attacker, *target)) {
         return;
     }
+    // The partner's hits may bring the attacker down, or leave it unable to
+    // attack.
+    if (!_game.combat().landPartnerHits(attacker, *target, *self)) {
+        return;
+    }
     const CombatRound &round = _game.combat().addAction(self, actor);
     if (round.suspends(*self)) {
         return;

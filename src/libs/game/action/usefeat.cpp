@@ -116,6 +116,11 @@ void UseFeatAction::execute(std::shared_ptr<Action> self, Object &actor, float d
     if (!unheld && _game.combat().awaitsMaster(attacker, *target)) {
         return;
     }
+    // The partner's hits may bring the attacker down, or leave it unable to
+    // attack.
+    if (!unheld && !_game.combat().landPartnerHits(attacker, *target, *self)) {
+        return;
+    }
     const CombatRound &round = _game.combat().addAction(self, actor);
     if (round.suspends(*self)) {
         return;

@@ -250,7 +250,7 @@ public:
 
     /**
      * Where the cast is: each phase is waited for, then entered for one
-     * update.
+     * update. A wait that is already over takes no update of its own.
      */
     enum State {
         WaitConjure,
@@ -274,6 +274,8 @@ public:
      * the state reached.
      */
     State update(bool canStart, float dt);
+    /** The cast, starting in this update, started \p lead seconds ago. */
+    void startEarlier(float lead) { _time = lead; }
     /** Sets how long the conjure, the cast and the catch last, in seconds. */
     void setDurations(float conjTime, float castTime, float catchTime) {
         _conjTime = conjTime;

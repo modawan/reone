@@ -299,31 +299,27 @@ SpellSchedule::State SpellSchedule::update(bool canStart, float dt) {
         }
         break;
     }
-    case SpellSchedule::Conjure: {
+    case SpellSchedule::Conjure:
         _state = SpellSchedule::WaitCast;
-        break;
-    }
-
+        [[fallthrough]];
     case SpellSchedule::WaitCast: {
         if (_time >= _conjTime) {
             _state = SpellSchedule::Cast;
         }
         break;
     }
-    case SpellSchedule::Cast: {
+    case SpellSchedule::Cast:
         _state = SpellSchedule::WaitEffect;
-        break;
-    }
+        [[fallthrough]];
     case SpellSchedule::WaitEffect: {
         if (_time >= (_castTime + _conjTime)) {
             _state = SpellSchedule::Effect;
         }
         break;
     }
-    case SpellSchedule::Effect: {
+    case SpellSchedule::Effect:
         _state = SpellSchedule::WaitFinish;
-        break;
-    }
+        [[fallthrough]];
     case SpellSchedule::WaitFinish: {
         // The cast ends as its cast time runs out, caught or not; the catch
         // only lengthens the round pause.

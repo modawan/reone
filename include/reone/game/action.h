@@ -83,10 +83,10 @@ public:
     virtual std::optional<std::reference_wrapper<AttackBuffer>> combatAttacks() { return std::nullopt; }
     /**
      * The hits of the action's swing not yet out land as they come due with
-     * \p pauseLeftMilliseconds of its round's pause left, and, with \p flush,
-     * all of them as the pause ends.
+     * \p swingLeftMilliseconds of the swing left, and, with \p flush, all of
+     * them as it ends.
      */
-    virtual void releaseSwingHits(Creature &attacker, int pauseLeftMilliseconds, bool flush) {}
+    virtual void releaseSwingHits(Creature &attacker, int swingLeftMilliseconds, bool flush) {}
     /**
      * For an attack an earlier save took past its swing, with hits still to
      * land, the swing's pause it had left; 0 for any other action.

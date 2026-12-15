@@ -1470,7 +1470,8 @@ void HUD::refreshActionQueueItems() const {
     // under way, shows the entry last handed on: an attack as that entry, a cast
     // or item use as itself. Without one an attack shows nothing. The
     // dispatcher then shows each entry still pending, or with none pending
-    // and nothing shown yet, the attack its round serves.
+    // and nothing shown yet, the entry last handed on, if it is still held, or
+    // the attack its round serves.
     SmallVector<Combat::PendingEntry, kActionQueueSize> pending;
     _game.combat().pendingScheduled(*leader, pending);
     bool currentShown = false;
@@ -1497,7 +1498,7 @@ void HUD::refreshActionQueueItems() const {
         }
         if (pending.empty()) {
             if (!currentShown) {
-                show(namedIcon(g_attackIcon));
+                show(current ? roundActionIcon(*current, dispatcher) : namedIcon(g_attackIcon));
             }
             continue;
         }
