@@ -136,11 +136,13 @@ TEST(JobService, refuses_a_job_when_its_priority_has_no_room_and_takes_one_at_an
     EXPECT_TRUE(second->finished());
     EXPECT_EQ(JobState::Queued, other->state());
     EXPECT_EQ(1u, held.jobs.stats().refused);
+    EXPECT_EQ((std::array<bool, kNumJobPriorities> {true, false, true}), held.jobs.stats().room);
 
     held.release();
     held.jobs.wait(first);
     held.jobs.wait(other);
     EXPECT_EQ(2, ran);
+    EXPECT_TRUE(held.jobs.stats().room[static_cast<int>(JobPriority::Transition)]);
 }
 
 TEST(JobService, refuses_a_job_once_shut_down_and_cancels_what_had_not_started) {
@@ -158,6 +160,7 @@ TEST(JobService, refuses_a_job_once_shut_down_and_cancels_what_had_not_started) 
 
     auto late = submitJob(held.jobs, request("late"), [](const JobContext &) {});
     EXPECT_EQ(JobState::Refused, late->state());
+    EXPECT_EQ((std::array<bool, kNumJobPriorities> {false, false, false}), held.jobs.stats().room);
     EXPECT_FALSE(ran);
 }
 

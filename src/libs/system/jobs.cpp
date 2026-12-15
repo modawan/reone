@@ -119,7 +119,7 @@ void JobService::submit(std::shared_ptr<Job> job, JobRequest request) {
     job->_ticket = _nextTicket++;
 
     auto lane = laneOf(job->_priority);
-    if (!_accepting || _stats.pending[lane] >= _options.maxPending[lane]) {
+    if (!hasRoom(lane)) {
         _givenUp.push_back(std::move(job->_run));
         job->_run = nullptr;
         job->_state.store(JobState::Refused, std::memory_order_release);
@@ -225,7 +225,14 @@ JobServiceStats JobService::stats() const {
     auto stats = _stats;
     stats.running = static_cast<int>(_running.size());
     stats.accepting = _accepting;
+    for (int lane = 0; lane < kNumJobPriorities; ++lane) {
+        stats.room[lane] = hasRoom(lane);
+    }
     return stats;
+}
+
+bool JobService::hasRoom(int lane) const {
+    return _accepting && _stats.pending[lane] < _options.maxPending[lane];
 }
 
 void JobService::enqueue(const std::shared_ptr<Job> &job) {
