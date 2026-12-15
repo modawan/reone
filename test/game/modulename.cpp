@@ -95,8 +95,8 @@ struct ModuleNameFixture {
         return routines.get(kGetModuleName).invoke({}, ctx).strValue;
     }
 
-    // Run a program and return what it leaves on the stack: the virtual machine
-    // yields the topmost int, or -1 if the script halted.
+    // Run a program and return its answer: the one int it leaves on the stack, or
+    // 0 if it leaves anything else or halts.
     int run(const std::shared_ptr<script::ScriptProgram> &program) {
         auto execution = std::make_unique<script::ExecutionContext>();
         execution->routines = &routines;
