@@ -664,6 +664,13 @@ static std::string g_talkDummyNode("talkdummy");
 static const std::string g_headHookNode(Creature::kHeadHookNode);
 // The talking head plays once as a layer over the body's pose, on the head too.
 static constexpr int kHeadTalkFlags = AnimationFlags::layer | AnimationFlags::propagate;
+
+// A clip of the body blends in over its transition time, and one that plays
+// once holds its last pose until another replaces it. A loop does not hold,
+// so it can be told from a one-shot showing the same clip.
+static constexpr int bodyClipFlags(bool once) {
+    return AnimationFlags::blend | (once ? AnimationFlags::hold : 0);
+}
 static const std::string g_maskHookNode("gogglehook");
 static const std::string g_rightHandNode("rhand");
 static const std::string g_leftHandNode("lhand");
@@ -3605,7 +3612,7 @@ void Creature::playTopFireForgetAnimation() {
         // A one-shot of the body takes the talk or listen loop away, and holds
         // its last pose until the creature's time for it runs out.
         stopOverlayLoop();
-        properties.flags = AnimationFlags::blend | AnimationFlags::hold | AnimationFlags::propagate;
+        properties.flags = bodyClipFlags(true) | AnimationFlags::propagate;
         properties.speed = static_cast<float>(entry.lengthMilliseconds) * entry.rate / static_cast<float>(length);
         if (properties.speed == 0.0f) {
             properties.speed = 1.0f;
@@ -5256,6 +5263,7 @@ void Creature::playAnimation(const std::string &name, AnimationProperties proper
         playOverlayLoop(name, std::move(properties), source);
         return;
     }
+    properties.flags |= bodyClipFlags(fireForget);
 
     const bool started = doPlayAnimation(fireForget, [&]() {
         if (!fireForget && !storeLoop(name, properties, false, source)) {
@@ -5332,8 +5340,9 @@ bool Creature::playExternalAnimation(const std::shared_ptr<Animation> &anim, Ani
         abortFireForgetAnimation();
         flushFireForgetQueue();
     }
-    // The clip plays on the creature's head too, as any of its clips does.
-    properties.flags |= AnimationFlags::external | AnimationFlags::propagate;
+    // The clip plays on the creature's head too, and blends in, as any of its
+    // clips does.
+    properties.flags |= AnimationFlags::external | AnimationFlags::propagate | bodyClipFlags(fireForget);
     bool started = doPlayAnimation(fireForget, [&]() {
         if (!fireForget && !storeLoop(anim->name(), properties, false, source, anim)) {
             return;
