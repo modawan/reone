@@ -203,8 +203,8 @@ private:
     std::shared_ptr<const Area> _area;
     /** The track the last conversation started, which outlives it. */
     std::shared_ptr<audio::AudioSource> _dialogAmbient;
-    /** When the conversation's fading track ends. */
-    std::optional<uint32_t> _dialogAmbientFadeEnd;
+    /** The clock time the fade of the conversation's track started, while it fades. */
+    std::optional<uint32_t> _dialogAmbientFadeStart;
     /** The area has been arrived in, and its music and ambient loop play. */
     bool _started {false};
     /** The background music plays on through a movie that lets music play; set by the last track change. */
@@ -234,12 +234,14 @@ private:
     std::shared_ptr<audio::AudioSource> _music;
     /** The sound of the music track last started. */
     std::string _playingResRef;
-    /** The clock time the music's fade ends, while it fades. */
-    std::optional<uint32_t> _fadeEnd;
+    /** The clock time the music's fade started, while it fades. */
+    std::optional<uint32_t> _fadeStart;
     /** The ambient loop playing or fading, if any. */
     std::shared_ptr<audio::AudioSource> _ambient;
-    /** The clock time the ambient loop's fade ends, while it fades. */
-    std::optional<uint32_t> _ambientFadeEnd;
+    /** The clock time the ambient loop's fade started, while it fades. */
+    std::optional<uint32_t> _ambientFadeStart;
+    /** The ambient loop's volume, as a share of the loudest; a fade starts from it. */
+    float _ambientVolume {1.0f};
 
     /** Whether \p area is the one the player follows. */
     bool plays(const Area &area) const { return _area.get() == &area; }
@@ -259,6 +261,17 @@ private:
     /** The background music's sound for the part of the day; empty for none. */
     std::string backgroundTrack() const;
 
+    /** Gives the ambient loop the area's volume for the part of the day. */
+    void applyAmbientVolume();
+
+    /**
+     * Whether \p source sounds. One that fades does until its fade, begun at
+     * \p fadeStart from \p volume, has run for \p duration milliseconds.
+     */
+    bool isSounding(const std::shared_ptr<audio::AudioSource> &source,
+                    std::optional<uint32_t> &fadeStart,
+                    uint32_t duration,
+                    float volume = 1.0f) const;
     /** Whether music sounds, a fading track until its fade ends. */
     bool isMusicPlaying();
     /** Whether the ambient loop sounds, a fading loop until its fade ends. */

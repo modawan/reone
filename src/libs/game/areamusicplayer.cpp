@@ -111,46 +111,37 @@ std::string AreaMusicPlayer::backgroundTrack() const {
     return track(musicTrackRow()).resRef;
 }
 
-// A fading track sounds until its fade ends.
+void AreaMusicPlayer::applyAmbientVolume() {
+    _ambientVolume = ambientVolumeScale();
+    _ambient->setGainScale(_ambientVolume);
+}
+
+bool AreaMusicPlayer::isSounding(const std::shared_ptr<AudioSource> &source,
+                                 std::optional<uint32_t> &fadeStart,
+                                 uint32_t duration,
+                                 float volume) const {
+    if (fadeStart) {
+        const uint32_t elapsed = _services.system.clock.millis() - *fadeStart;
+        if (elapsed >= duration) {
+            source->stop();
+            fadeStart.reset();
+        } else {
+            source->setGainScale(volume * (duration - elapsed) / duration);
+        }
+    }
+    return source && source->isPlaying();
+}
+
 bool AreaMusicPlayer::isMusicPlaying() {
-    if (_fadeEnd) {
-        uint32_t now = _services.system.clock.millis();
-        if (now >= *_fadeEnd) {
-            _music->stop();
-            _fadeEnd.reset();
-        } else {
-            _music->setGainScale(static_cast<float>(*_fadeEnd - now) / kMusicFadeMilliseconds);
-        }
-    }
-    return _music && _music->isPlaying();
+    return isSounding(_music, _fadeStart, kMusicFadeMilliseconds);
 }
 
-// A fading loop sounds until its fade ends.
 bool AreaMusicPlayer::isAmbientPlaying() {
-    if (_ambientFadeEnd) {
-        uint32_t now = _services.system.clock.millis();
-        if (now >= *_ambientFadeEnd) {
-            _ambient->stop();
-            _ambientFadeEnd.reset();
-        } else {
-            _ambient->setGainScale(ambientVolumeScale() * (*_ambientFadeEnd - now) / kAmbientFadeMilliseconds);
-        }
-    }
-    return _ambient && _ambient->isPlaying();
+    return isSounding(_ambient, _ambientFadeStart, kAmbientFadeMilliseconds, _ambientVolume);
 }
 
-// A fading conversation track sounds until its fade ends.
 bool AreaMusicPlayer::isDialogAmbientPlaying() {
-    if (_dialogAmbientFadeEnd) {
-        uint32_t now = _services.system.clock.millis();
-        if (now >= *_dialogAmbientFadeEnd) {
-            _dialogAmbient->stop();
-            _dialogAmbientFadeEnd.reset();
-        } else {
-            _dialogAmbient->setGainScale(static_cast<float>(*_dialogAmbientFadeEnd - now) / kDialogAmbientFadeMilliseconds);
-        }
-    }
-    return _dialogAmbient && _dialogAmbient->isPlaying();
+    return isSounding(_dialogAmbient, _dialogAmbientFadeStart, kDialogAmbientFadeMilliseconds);
 }
 
 // The track plays as a sound effect in the area-wide ambient priority group.
@@ -159,15 +150,15 @@ void AreaMusicPlayer::playDialogAmbientTrack(const std::string &resRef) {
         _dialogAmbient->stop();
         _dialogAmbient.reset();
     }
-    _dialogAmbientFadeEnd.reset();
+    _dialogAmbientFadeStart.reset();
     if (!resRef.empty()) {
         _dialogAmbient = _services.audio.mixer.play(_services.resource.audioClips.get(resRef), AudioType::Sound, kAreaWideAmbientSoundGroup);
     }
 }
 
 void AreaMusicPlayer::fadeDialogAmbientTrack() {
-    if (isDialogAmbientPlaying() && !_dialogAmbientFadeEnd) {
-        _dialogAmbientFadeEnd = _services.system.clock.millis() + kDialogAmbientFadeMilliseconds;
+    if (isDialogAmbientPlaying() && !_dialogAmbientFadeStart) {
+        _dialogAmbientFadeStart = _services.system.clock.millis();
     }
 }
 
@@ -180,20 +171,20 @@ bool AreaMusicPlayer::playTrack(const std::string &resRef, bool takeLoadMusic) {
     if (takeLoadMusic && _loadMusicHandover) {
         if (auto loadMusic = _loadMusicHandover(resRef)) {
             _music = std::move(loadMusic);
-            _fadeEnd.reset();
+            _fadeStart.reset();
             _playingResRef = resRef;
             return true;
         }
     }
     _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(resRef), AudioType::Music, kMusicSoundGroup);
-    _fadeEnd.reset();
+    _fadeStart.reset();
     _playingResRef = resRef;
     return static_cast<bool>(_music);
 }
 
 void AreaMusicPlayer::fadeAndStop() {
-    if (isMusicPlaying() && !_fadeEnd) {
-        _fadeEnd = _services.system.clock.millis() + kMusicFadeMilliseconds;
+    if (isMusicPlaying() && !_fadeStart) {
+        _fadeStart = _services.system.clock.millis();
     }
 }
 
@@ -231,9 +222,9 @@ void AreaMusicPlayer::start() {
     // The track of the area just left may still be fading out. It is on its
     // way to silence, not playing: it ends here, so that this area's music
     // starts now and not after the fade and the area's music delay.
-    if (_fadeEnd && _music) {
+    if (_fadeStart && _music) {
         _music->stop();
-        _fadeEnd.reset();
+        _fadeStart.reset();
     }
     if (_battleOn) {
         switchBattleMusic(true, battleTrack());
@@ -255,7 +246,7 @@ void AreaMusicPlayer::stopSounds() {
     if (_ambient) {
         _ambient->stop();
     }
-    _ambientFadeEnd.reset();
+    _ambientFadeStart.reset();
     _ambientOn = false;
     _ambientFailed = false;
 }
@@ -274,7 +265,7 @@ void AreaMusicPlayer::stopSoundsForMovie() {
     if (_ambient) {
         _ambient->stop();
     }
-    _ambientFadeEnd.reset();
+    _ambientFadeStart.reset();
     _ambientOn = false;
     _ambientFailed = false;
 }
@@ -357,8 +348,8 @@ void AreaMusicPlayer::switchBattleMusic(bool play, const Track &battle) {
 // the request is kept for the start.
 void AreaMusicPlayer::switchAmbientSound(bool play) {
     if (!play) {
-        if (isAmbientPlaying() && !_ambientFadeEnd) {
-            _ambientFadeEnd = _services.system.clock.millis() + kAmbientFadeMilliseconds;
+        if (isAmbientPlaying() && !_ambientFadeStart) {
+            _ambientFadeStart = _services.system.clock.millis();
         }
         _ambientOn = false;
         _ambientFailed = false;
@@ -372,10 +363,10 @@ void AreaMusicPlayer::switchAmbientSound(bool play) {
         _ambient = _services.audio.mixer.play(
             _services.resource.audioClips.get(ambientTrack(ambientTrackRow())),
             AudioType::Sound, kAreaWideAmbientSoundGroup, 1.0f, true);
-        _ambientFadeEnd.reset();
+        _ambientFadeStart.reset();
         _ambientFailed = !_ambient;
         if (_ambient) {
-            _ambient->setGainScale(ambientVolumeScale());
+            applyAmbientVolume();
         }
     }
     _ambientOn = true;
@@ -460,14 +451,14 @@ void AreaMusicPlayer::ambientNightTrackChanged(const Area &area) {
 }
 
 void AreaMusicPlayer::ambientDayVolumeChanged(const Area &area) {
-    if (plays(area) && !_night && isAmbientPlaying() && !_ambientFadeEnd) {
-        _ambient->setGainScale(ambientVolumeScale());
+    if (plays(area) && !_night && isAmbientPlaying() && !_ambientFadeStart) {
+        applyAmbientVolume();
     }
 }
 
 void AreaMusicPlayer::ambientNightVolumeChanged(const Area &area) {
-    if (plays(area) && _night && isAmbientPlaying() && !_ambientFadeEnd) {
-        _ambient->setGainScale(ambientVolumeScale());
+    if (plays(area) && _night && isAmbientPlaying() && !_ambientFadeStart) {
+        applyAmbientVolume();
     }
 }
 
@@ -492,18 +483,18 @@ void AreaMusicPlayer::setNight(bool night) {
     if (previousAmbient != ambientTrack(ambientTrackRow())) {
         _ambientFailed = false;
     }
-    if (!_battleOn && _musicOn && isMusicPlaying() && !_fadeEnd && _playingResRef == previousMusic &&
+    if (!_battleOn && _musicOn && isMusicPlaying() && !_fadeStart && _playingResRef == previousMusic &&
         previousMusic != backgroundTrack()) {
         switchMusic(false);
         switchMusic(true);
         _countdown = kTrackChangeRestartMilliseconds;
     }
-    if (_ambientOn && isAmbientPlaying() && !_ambientFadeEnd) {
+    if (_ambientOn && isAmbientPlaying() && !_ambientFadeStart) {
         if (previousAmbient != ambientTrack(ambientTrackRow())) {
             switchAmbientSound(false);
             _ambientOn = true;
         } else {
-            _ambient->setGainScale(ambientVolumeScale());
+            applyAmbientVolume();
         }
     }
 }
