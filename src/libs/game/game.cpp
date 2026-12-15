@@ -1602,27 +1602,15 @@ void Game::updateFrame(float frameTime) {
     syncEngineCameraMode();
     if (_screen == Screen::InGame && _globalFade.opacity() <= 0.0f) {
         updatePassiveSelection(_worldClockStep);
-        // Each member's party combat mode follows its own targets. A door or
-        // placeable stored by a member in combat mode also counts for the
-        // members after it in this pass. Leaving the mode lets the next enemy
-        // sighting count at once.
-        std::shared_ptr<Object> carried;
+        // Each member's party combat mode follows its own targets. Leaving the
+        // mode lets the next enemy sighting count at once.
         for (int i = 0; i < _party.getSize(); ++i) {
             auto member = _party.getMember(i);
             if (!member) {
                 continue;
             }
-            const Creature *storedCreature = nullptr;
-            if (member->partyCombatMode()) {
-                if (auto stored = _party.members()[i].lastTarget.resolve()) {
-                    if (auto creature = Creature::asCreature(stored)) {
-                        storedCreature = &creature->get();
-                    } else {
-                        carried = std::move(stored);
-                    }
-                }
-            }
-            if (member->updatePartyCombatMode(storedCreature, carried.get(), i == 0 && isDeadTargetHoldRunning())) {
+            const auto stored = std::dynamic_pointer_cast<Creature>(_party.members()[i].lastTarget.resolve());
+            if (member->updatePartyCombatMode(stored.get(), i == 0 && isDeadTargetHoldRunning())) {
                 _enemySightingHold = -1.0f;
             }
         }

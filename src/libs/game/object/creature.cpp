@@ -7663,7 +7663,7 @@ void Creature::receiveSpellCastAt(uint32_t casterId, int spell, int harmful) {
     setExcitedState(1);
 }
 
-bool Creature::updatePartyCombatMode(const Creature *storedCreature, const Object *carriedObject, bool holdDeadTarget) {
+bool Creature::updatePartyCombatMode(const Creature *storedCreature, bool holdDeadTarget) {
     if (!isPartyMember()) {
         return false;
     }
@@ -7684,18 +7684,12 @@ bool Creature::updatePartyCombatMode(const Creature *storedCreature, const Objec
     if (holdDeadTarget) {
         return false;
     }
-    // A hostile stored creature keeps the mode even once it is dead, as does a
-    // locked door or placeable carried to this member.
-    if (storedCreature && isHostile(*storedCreature)) {
+    // The leader's hostile target keeps the mode even once it is dead. A
+    // companion's was stored when the player last controlled it, and keeps the
+    // mode only while it lives and the companion perceives it.
+    if (storedCreature && isHostile(*storedCreature) &&
+        (leader.get() == this || (!storedCreature->isDead() && _perception.has(storedCreature->id())))) {
         return false;
-    }
-    if (carriedObject) {
-        if (auto *door = dyn_cast<Door>(carriedObject); door && door->isLocked()) {
-            return false;
-        }
-        if (auto *placeable = dyn_cast<Placeable>(carriedObject); placeable && placeable->isLocked()) {
-            return false;
-        }
     }
     if (attacking) {
         return false;

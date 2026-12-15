@@ -2458,12 +2458,11 @@ public:
     /**
      * A party member enters party combat mode from its own live attempted
      * target and leaves it once nothing keeps it there. \p storedCreature is
-     * the creature stored as this member's last target, \p carriedObject the
-     * object other than a creature last stored by this or an earlier member
-     * in combat mode; the leader also holds while a dead target is held.
-     * Returns true when the member left combat mode.
+     * the creature stored as this member's last target; the leader also holds
+     * while a dead target is held. Returns true when the member left combat
+     * mode.
      */
-    bool updatePartyCombatMode(const Creature *storedCreature, const Object *carriedObject, bool holdDeadTarget);
+    bool updatePartyCombatMode(const Creature *storedCreature, bool holdDeadTarget);
     void clearCurrentAttackTarget() { _combatState.attackTarget.reset(); }
     /**
      * At a round's end the creature forgets its attack and spell targets,
