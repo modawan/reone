@@ -2295,6 +2295,47 @@ TEST(ModelSceneNode, should_keep_lip_animation_alive_for_channel_lifetime) {
     EXPECT_NEAR(1.0f, channels[0].lipAnim->length(), 1e-5);
 }
 
+// Lip sync shows in full from its first frame, here with the first shape it
+// holds until its first key.
+TEST(ModelSceneNode, lip_sync_shows_in_full_from_its_first_frame) {
+    // given
+    auto graphicsOpt = GraphicsOptions();
+    auto pipelineFactory = MockRenderPipelineFactory();
+
+    auto graphicsModule = TestGraphicsModule();
+    graphicsModule.init();
+
+    auto audioModule = TestAudioModule();
+    audioModule.init();
+
+    auto resourceModule = TestResourceModule();
+    resourceModule.init();
+
+    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+
+    const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
+    auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, true, nullptr);
+    auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, false, nullptr);
+    animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
+    animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 0.0f, 0.0f));
+    auto animations = std::vector<std::shared_ptr<Animation>> {
+        std::make_shared<Animation>("talk", 1.0f, 0.25f, "root_node", animRootNode, std::vector<Animation::Event>())};
+    auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
+    model->init();
+    auto modelSceneNode = scene->newModel(model, ModelUsage::Creature);
+    auto lipAnim = std::make_shared<LipAnimation>(
+        "talk", 1.0f, std::vector<LipAnimation::Keyframe> {{0.5f, 0}, {1.0f, 1}});
+
+    // when
+    modelSceneNode->playAnimation("talk", lipAnim, AnimationProperties::fromFlags(AnimationFlags::layer));
+    modelSceneNode->update(0.1f);
+
+    // then: shape 0 is the talk animation's pose a sixteenth of the way in
+    auto root = modelSceneNode->getNodeByName("root_node");
+    ASSERT_TRUE(root);
+    EXPECT_NEAR(1.0f / 16.0f, root->localTransform()[3].x, 1e-4);
+}
+
 TEST(ModelSceneNode, a_look_at_ends_when_a_new_model_has_no_such_bone) {
     // given
     auto graphicsOpt = GraphicsOptions();
