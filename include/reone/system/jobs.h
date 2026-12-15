@@ -181,6 +181,11 @@ struct JobServiceStats {
     std::uint64_t refused {0};
     /** Jobs are still taken: one refused now may find room later. False once the service is shut down. */
     bool accepting {true};
+    /**
+     * Whether a job handed over now would be taken at each priority. It is
+     * what was true when asked: handing the job over is what decides.
+     */
+    std::array<bool, kNumJobPriorities> room {true, true, true};
 };
 
 /**
@@ -317,6 +322,8 @@ private:
     void startWorkers();
     void workerLoop();
 
+    /** Whether a job would be taken in the lane now. Called with the lock held. */
+    bool hasRoom(int lane) const;
     void enqueue(const std::shared_ptr<Job> &job);
     void unqueue(const std::shared_ptr<Job> &job);
     std::shared_ptr<Job> dequeue();
