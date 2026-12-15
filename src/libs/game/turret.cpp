@@ -50,7 +50,6 @@
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
-#include "reone/system/di/services.h"
 #include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
@@ -903,7 +902,7 @@ bool Turret::start(const MinigameSpec &spec, FirstPersonCamera *camera, const st
     applyCameraProjection();
     // The minigame's own music loops from the start, over the area's.
     if (!_spec.music.empty()) {
-        _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(_spec.music, _services.system.jobs), AudioType::Music, kMusicSoundGroup, 1.0f, true);
+        _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(_spec.music), AudioType::Music, kMusicSoundGroup, 1.0f, true);
     }
     go(*_player);
     for (auto it = _enemies.rbegin(); it != _enemies.rend(); ++it) {

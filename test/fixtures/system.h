@@ -34,12 +34,15 @@ public:
     }
 
     uint32_t millis() const override {
-        return 0;
+        return static_cast<uint32_t>(now / 1000);
     }
 
     uint64_t micros() const override {
-        return 0;
+        return now;
     }
+
+    /** The time it tells, in microseconds, until a test moves it on. */
+    uint64_t now {0};
 };
 
 class TestSystemModule : boost::noncopyable {

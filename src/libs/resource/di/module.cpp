@@ -59,7 +59,11 @@ void ResourceModule::init() {
         *_textures,
         _graphics.uniforms(),
         _graphics.statistic());
-    _audioClips = std::make_unique<AudioClips>(*_resources, *_auxResources);
+    _audioClips = std::make_unique<AudioClips>(
+        *_resources,
+        *_auxResources,
+        _system ? &_system->services().jobs : nullptr,
+        _system ? &_system->clock() : nullptr);
     _movies = std::make_unique<Movies>(contentFolders(_gameId, _gamePath, _odysseyRoots, "movies"), _graphics.services(), _audio.mixer());
     _scripts = std::make_unique<Scripts>(*_resources);
     _dialogs = std::make_unique<Dialogs>(*_gffs, *_strings, *_twoDas, _gameId);

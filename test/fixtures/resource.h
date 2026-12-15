@@ -42,7 +42,6 @@
 #include "reone/resource/replacements.h"
 #include "reone/resource/resources.h"
 #include "reone/resource/strings.h"
-#include "reone/system/jobs.h"
 
 namespace reone {
 
@@ -160,7 +159,7 @@ public:
 
     MOCK_METHOD(void, clear, (), (override));
     MOCK_METHOD(std::shared_ptr<audio::AudioClip>, get, (const std::string &key), (override));
-    MOCK_METHOD(std::shared_ptr<audio::IPendingClip>, request, (const std::string &key, IJobService &jobs), (override));
+    MOCK_METHOD(std::shared_ptr<audio::IPendingClip>, request, (const std::string &key), (override));
     MOCK_METHOD(bool, hasMp3, (const std::string &resRef), (override));
 };
 
