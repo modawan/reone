@@ -73,7 +73,6 @@ static constexpr char kBlueprintResRefAtton[] = "p_atton";
 static constexpr char kBlueprintResRefKreia[] = "p_kreia";
 
 void Party::setPersistedState(PersistedState state) {
-    _solo = state.soloMode;
     _persistedState = std::move(state);
 }
 
@@ -639,7 +638,7 @@ bool Party::addMember(int npc, std::shared_ptr<Creature> creature) {
     // A first companion joining a stealthed leader puts the party in solo mode.
     const bool firstCompanion = npc != kNpcPlayer && npc != _persistedState.controlledNpc && companionCount() == 0;
     if (firstCompanion && !_members.empty() && _members.front().creature && _members.front().creature->isStealthed()) {
-        _solo = true;
+        _persistedState.soloMode = true;
     }
 
     Member member;
@@ -678,7 +677,7 @@ void Party::setSoloMode(bool value) {
     if (!value) {
         endStealth();
     }
-    _solo = value;
+    _persistedState.soloMode = value;
 }
 
 void Party::endStealth(bool quiet) {
@@ -709,7 +708,6 @@ std::string Party::playerCharacterName() const {
 
 void Party::reset() {
     retireRuntimeSession();
-    _solo = false;
     _gold = 0;
     _xp = 0;
     _galaxyMap.clear();
@@ -1839,7 +1837,7 @@ bool Party::removeMember(int npc, bool handOverLead) {
     }
     // Solo mode ends with the last companion.
     if (companionCount() == 0) {
-        _solo = false;
+        _persistedState.soloMode = false;
     }
     return true;
 }
