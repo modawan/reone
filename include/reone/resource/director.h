@@ -132,9 +132,9 @@ public:
      */
     virtual std::unique_ptr<PreparedModuleLoad> poll() = 0;
     /**
-     * The candidate, waited for. Throws what preparing it threw. Workers that
-     * refused it leave it to be prepared where it is waited for. Once the
-     * candidate has been handed over, by either call, both give nothing.
+     * Waits for the candidate. If the workers refused the job, the caller
+     * prepares it unless poll() has already reported a terminal failure.
+     * Both calls rethrow a reported failure and return nothing after success.
      */
     virtual std::unique_ptr<PreparedModuleLoad> wait() = 0;
 };
