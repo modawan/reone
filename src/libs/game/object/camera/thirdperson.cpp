@@ -71,9 +71,9 @@ static constexpr float kMaxZoom = 2.0f;
 static constexpr float kZoomRate = 12.0f;
 
 // Death orbit: heading rate (degrees per second), the distance it closes on,
-// the tilt below the level it turns to (degrees), the per-update easing of
-// heading, tilt, distance and aim height, the aim height it starts from, and
-// the clearance kept from what the view ray hits.
+// the tilt below the level it turns to (degrees), the share of the way that
+// heading, tilt, distance and aim height ease in a reference frame, the aim
+// height it starts from, and the clearance kept from what the view ray hits.
 static constexpr float kDeathOrbitRate = 30.0f;
 static constexpr float kDeathOrbitDistance = 3.0f;
 static constexpr float kDeathOrbitTilt = 90.0f;
@@ -84,19 +84,24 @@ static constexpr float kDeathLiftEasing = 0.01f;
 static constexpr float kDeathStartLift = 0.75f;
 static constexpr float kDeathClearance = 0.25f;
 
-// Heading and tilt of a view, in degrees, read from its up axis: heading 0
-// looks along +Y, and tilt 0 looks straight down.
+// The share of the way eased in \p seconds, where \p share is eased in each
+// reference frame.
+static float deathEasing(float share, float seconds) {
+    return 1.0f - std::pow(1.0f - share, seconds / kReferenceFrameTime);
+}
+
+// Heading and tilt of a view, in degrees: heading 0 looks along +Y, tilt 0
+// straight down, 90 level and 180 straight up. The heading is read from the
+// right axis, which stays level whatever the tilt.
 static float viewHeading(const glm::quat &orientation) {
-    const glm::vec3 up {orientation * glm::vec3(0.0f, 1.0f, 0.0f)};
-    if (up.x == 0.0f && up.y == 0.0f) {
-        return 0.0f;
-    }
-    return glm::degrees(std::atan2(-up.x, up.y));
+    const glm::vec3 right {orientation * glm::vec3(1.0f, 0.0f, 0.0f)};
+    return glm::degrees(std::atan2(right.y, right.x));
 }
 
 static float viewTilt(const glm::quat &orientation) {
     const glm::vec3 up {orientation * glm::vec3(0.0f, 1.0f, 0.0f)};
-    return glm::degrees(std::atan2(up.z, std::sqrt(up.x * up.x + up.y * up.y)));
+    const glm::vec3 back {orientation * glm::vec3(0.0f, 0.0f, 1.0f)};
+    return glm::degrees(std::atan2(up.z, back.z));
 }
 
 static glm::quat viewOrientation(float heading, float tilt) {
@@ -750,23 +755,24 @@ void ThirdPersonCamera::startDeathOrbit(const std::shared_ptr<Object> &target, c
     _deathLift = kDeathStartLift;
 }
 
-// Every update eases the view by a fixed share toward the orbit: half-way to
-// its heading and distance, a hundredth of the way to looking straight down
-// and to aiming at the body itself. The view ray from the aim point keeps a
-// quarter metre off whatever it hits.
+// Each reference frame eases the view by a fixed share toward the orbit:
+// half-way to its heading and distance, a hundredth of the way to looking
+// straight down and to aiming at the body itself. The heading turns with the
+// world, which the sequel's gameover panel slows; the easing does not slow.
+// The distance is kept from the aim point, and is longer by as much of that
+// point's height over the body as lies along the view. The view ray from the
+// aim point keeps a quarter metre off whatever it hits.
 void ThirdPersonCamera::updateDeathOrbit(float dt) {
     auto target = _deathTarget.resolve();
     if (!target) {
         return;
     }
 
-    _deathLift += (0.0f - _deathLift) * kDeathLiftEasing;
-    _deathYaw += dt * kDeathOrbitRate;
-    if (_deathYaw < 0.0f) {
-        _deathYaw += 360.0f;
-    } else if (_deathYaw >= 360.0f) {
-        _deathYaw -= 360.0f;
-    }
+    const float seconds = dt / _game.deathTimeScale();
+    const glm::vec3 body {target->position()};
+    const float distance = glm::distance(body + glm::vec3(0.0f, 0.0f, _deathLift), _deathPosition);
+    _deathLift += (0.0f - _deathLift) * deathEasing(kDeathLiftEasing, seconds);
+    _deathYaw = std::fmod(_deathYaw + dt * kDeathOrbitRate, 360.0f);
 
     // The current heading counts up by whole turns until the orbit's heading
     // lies within one turn above it.
@@ -780,16 +786,13 @@ void ThirdPersonCamera::updateDeathOrbit(float dt) {
     while (tiltGoal > tilt) {
         tilt += 360.0f;
     }
+    _deathOrientation = viewOrientation(heading + (_deathYaw - heading) * deathEasing(kDeathYawEasing, seconds),
+                                        tilt + (tiltGoal - tilt) * deathEasing(kDeathTiltEasing, seconds));
 
-    const float newHeading = heading + (_deathYaw - heading) * kDeathYawEasing;
-    const float newTilt = tilt + (tiltGoal - tilt) * kDeathTiltEasing;
-    _deathOrientation = viewOrientation(newHeading, newTilt);
-
-    const glm::vec3 body {target->position()};
-    const float distance = glm::distance(body, _deathPosition);
-    const float reach = distance + (kDeathOrbitDistance - distance) * kDeathDistanceEasing;
     const glm::vec3 anchor {body + glm::vec3(0.0f, 0.0f, _deathLift)};
     const glm::vec3 back {_deathOrientation * glm::vec3(0.0f, 0.0f, 1.0f)};
+    const float reachGoal = kDeathOrbitDistance + _deathLift * back.z;
+    const float reach = distance + (reachGoal - distance) * deathEasing(kDeathDistanceEasing, seconds);
     glm::vec3 placed {anchor + back * reach};
 
     Collision collision;
