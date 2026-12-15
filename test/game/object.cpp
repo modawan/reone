@@ -1504,9 +1504,13 @@ TEST(Creature, should_return_a_finished_external_animation_to_the_pause) {
     properties.flags = scene::AnimationFlags::propagate;
     properties.scale = 1.0f;
 
+    // The clip blends in over its transition time, here none, so it shows in
+    // full at once; the clip it replaced goes at the next update.
     ASSERT_TRUE(creature.playExternalAnimation(first, properties));
     modelNode->update(0.4f);
-    ASSERT_EQ(modelNode->animationChannels().size(), 1);
+    ASSERT_FALSE(modelNode->animationChannels().empty());
+    EXPECT_EQ(modelNode->activeAnimationName(), "first");
+    EXPECT_FLOAT_EQ(modelNode->animationChannels().front().weight, 1.0f);
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().time, 0.4f);
 
     // Playing the one-shot again makes the pause the loop and restarts the
@@ -1518,7 +1522,8 @@ TEST(Creature, should_return_a_finished_external_animation_to_the_pause) {
     creature.update(0.0f);
     EXPECT_EQ(modelNode->activeAnimationName(), "first");
     EXPECT_FALSE(modelNode->isAnimationFinished());
-    ASSERT_EQ(modelNode->animationChannels().size(), 1);
+    ASSERT_FALSE(modelNode->animationChannels().empty());
+    EXPECT_FLOAT_EQ(modelNode->animationChannels().front().weight, 1.0f);
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().time, 0.7f);
 
     auto rootSceneNode = modelNode->getNodeByName("root_node");
