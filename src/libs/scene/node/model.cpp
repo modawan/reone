@@ -1172,10 +1172,12 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float tim
                 state.flags |= AnimationStateFlags::transform;
             }
         }
+        // A node's scale sizes the node and what hangs from it, not its
+        // place under its parent.
         if (state.flags & AnimationStateFlags::transform) {
-            state.transform *= glm::scale(glm::vec3(scale));
             state.transform *= glm::translate(position);
             state.transform *= glm::mat4_cast(orientation);
+            state.transform *= glm::scale(glm::vec3(scale));
         }
         // A part takes the keys of its kind; the kinds share controller
         // numbers.
@@ -1219,17 +1221,23 @@ glm::mat4 ModelSceneNode::basePose(uint16_t number, const SceneNode &node) const
     return pose ? *pose : node.localTransform();
 }
 
-// The transform a factor of the way from one transform to another.
+// The transform a factor of the way from one transform to another. A side
+// with no size has no turn of its own, and takes the other side's.
 static glm::mat4 blendTransforms(const glm::mat4 &from, const glm::mat4 &to, float factor) {
-    glm::vec3 scale1, scale2, translation1, translation2, skew;
-    glm::quat orientation1, orientation2;
-    glm::vec4 perspective;
-    glm::decompose(to, scale1, orientation1, translation1, skew, perspective);
-    glm::decompose(from, scale2, orientation2, translation2, skew, perspective);
+    NodePose start;
+    NodePose end;
+    const bool startTurned = splitNodePose(from, start);
+    const bool endTurned = splitNodePose(to, end);
+    if (!startTurned) {
+        start.rotation = end.rotation;
+    }
+    if (!endTurned) {
+        end.rotation = start.rotation;
+    }
     glm::mat4 transform {1.0f};
-    transform *= glm::scale(glm::mix(scale2, scale1, factor));
-    transform *= glm::translate(glm::mix(translation2, translation1, factor));
-    transform *= glm::mat4_cast(glm::slerp(orientation2, orientation1, factor));
+    transform *= glm::translate(glm::mix(start.translation, end.translation, factor));
+    transform *= glm::mat4_cast(glm::slerp(start.rotation, end.rotation, factor));
+    transform *= glm::scale(glm::mix(start.scale, end.scale, factor));
     return transform;
 }
 
