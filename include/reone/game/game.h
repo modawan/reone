@@ -335,6 +335,11 @@ public:
      */
     bool holdsWorld() const;
     /**
+     * The seconds the world's clock goes through in the current frame: none
+     * while a pause or a menu holds the world, or while time is stopped.
+     */
+    float worldClockStep() const { return _worldClockStep; }
+    /**
      * Whether a conversation may speak its first line now. Conversations may
      * speak once a second has passed since the player arrived in a module, by
      * a clock that runs at the game's speed and stands still while the world
@@ -2314,6 +2319,8 @@ private:
     bool _worldWasHeld {false};
     /** The seconds that passed before a menu held the world, which it has yet to live through. */
     float _worldTimeOwed {0.0f};
+    /** The seconds the world's clock goes through in the current frame; see worldClockStep(). */
+    float _worldClockStep {0.0f};
     /** The sound mode the world's sounds were last paused or resumed for. */
     SoundMode _soundMode {SoundMode::Playing};
     int _motionBlurPrograms {0};
@@ -2476,7 +2483,7 @@ private:
     /** Uses up the autopause delay window: an autopause for \p reason follows after the deferral. */
     void deferAutoPause(AutoPauseReason reason);
     /** Counts the deferred autopause down and pauses when it is due, or else counts the delay window down. */
-    void updateDeferredAutoPause(float frameTime);
+    void updateDeferredAutoPause(float dt);
 
     bool _enemySighted {false};
     float _enemySightingHold {0.0f};
@@ -3101,13 +3108,13 @@ private:
     bool playNextMovie();
     void updateMovie(float dt);
     void updateMusic(float frameTime);
-    void updatePassiveSelection(float frameTime, float worldDt);
-    void releaseTargetOnMove(float worldDt);
-    void selectPassTarget(TargetPass &pass, const Creature &leader, const Area &area, float frameTime);
-    bool holdsDeadTarget(const std::shared_ptr<Object> &target, float frameTime);
+    void updatePassiveSelection(float dt);
+    void releaseTargetOnMove(float dt);
+    void selectPassTarget(TargetPass &pass, const Creature &leader, const Area &area, float dt);
+    bool holdsDeadTarget(const std::shared_ptr<Object> &target, float dt);
     void takeSightedTarget(TargetPass &pass, bool hostileCreature, bool hostileTrigger,
-                           const Creature &leader, const Area &area, float frameTime);
-    bool isTargetLost(TargetPass &pass, const Creature &leader, const Area &area, float frameTime);
+                           const Creature &leader, const Area &area, float dt);
+    bool isTargetLost(TargetPass &pass, const Creature &leader, const Area &area, float dt);
     std::shared_ptr<Object> pickTarget(const std::vector<size_t> &cone, bool hostileCreature,
                                        const Creature &leader, const Area &area);
     void presentPassTarget(const TargetPass &pass);

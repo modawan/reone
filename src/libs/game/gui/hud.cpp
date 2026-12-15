@@ -1121,7 +1121,10 @@ void HUD::update(float dt) {
         toggleCombat(false);
     }
 
-    updateCombatMessage(dt);
+    // The combat line, the status flashes and a bark go by the world's clock,
+    // and so wait while play is paused.
+    const float worldStep = _game.worldClockStep();
+    updateCombatMessage(worldStep);
     for (size_t i = 0; i < _statusFlashes.size(); ++i) {
         const auto category = static_cast<StatusSummaryCategory>(i);
         auto label = statusFlashLabel(category);
@@ -1130,7 +1133,7 @@ void HUD::update(float dt) {
         }
         // An indicator other than the journal's sounds the new quest notice
         // as its flash gets under way; it plays with the next summary.
-        if (_statusFlashes[i].update(dt) && category != StatusSummaryCategory::Journal) {
+        if (_statusFlashes[i].update(worldStep) && category != StatusSummaryCategory::Journal) {
             summary.submitQuestSound(false);
         }
         label->get().setVisible(_statusFlashes[i].visible());
@@ -1139,7 +1142,7 @@ void HUD::update(float dt) {
     _select.update(dt);
     _actionBar.update(dt);
     updateTransitionPresentation();
-    _barkBubble->update(dt);
+    _barkBubble->update(worldStep);
     if (_statusSummary && _statusSummary->isVisible()) {
         _statusSummary->update(dt);
     }
