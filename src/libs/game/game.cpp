@@ -2782,6 +2782,8 @@ void Game::retireActiveModuleRuntime() {
     _mineSighted = false;
     _enemySightingHold = 0.0f;
     _mineSightingHold = 0.0f;
+    _enemySightedInPause = false;
+    _mineSightedInPause = false;
     _lastRenderedSceneOutput = nullptr;
     _runtimeSessionPlayable = false;
 
@@ -8290,7 +8292,6 @@ std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Ar
     struct Candidate {
         NearestObject entry;
         float bearing;
-        float distance2;
     };
     const glm::vec3 facing {-std::sin(leader.getFacing()), std::cos(leader.getFacing()), 0.0f};
     const float facingYaw = std::atan2(-facing.x, facing.y) * kDegreesPerRadian;
@@ -8304,20 +8305,18 @@ std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Ar
         bool rangeHostile = false;
         bool hostile = false;
         if (auto *creature = dyn_cast<Creature>(object.get())) {
+            // The dead are never listed: a body bag is listed in their place,
+            // and a lootable corpse is searched by clicking it.
             if (isDownForSelection(*creature)) {
-                // A lootable corpse is what the player targets to search it.
-                if (!creature->isSelectable()) {
-                    continue;
-                }
-            } else {
-                // Listed once seen, or when spotted now while heard.
-                const auto &perception = leader.perception();
-                if (!perception.sees(creature->id()) &&
-                    !(perception.hears(creature->id()) &&
-                      leader.detectsBySight(*creature, false)))
-                    continue;
-                rangeHostile = hostile = _module->isHostileToPartyLeader(*creature);
+                continue;
             }
+            // Listed once seen, or when spotted now while heard.
+            const auto &perception = leader.perception();
+            if (!perception.sees(creature->id()) &&
+                !(perception.hears(creature->id()) &&
+                  leader.detectsBySight(*creature, creature->isInvisibleTo(leader), /*report=*/false)))
+                continue;
+            rangeHostile = hostile = _module->isHostileToPartyLeader(*creature);
         } else if (auto *trigger = dyn_cast<Trigger>(object.get())) {
             // Hostile mines are listed once the leader has found them, and at the shorter range.
             if (!trigger->isTrap() ||
@@ -8353,7 +8352,7 @@ std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Ar
         const glm::vec3 fromApex {object->position() - (leader.position() - kNearestConeApexOffset * facing)};
         const bool inCone = glm::dot(facing, offset) >= 0.0f &&
                             glm::dot(facing, glm::normalize(fromApex)) > kNearestConeCosine;
-        Candidate candidate {NearestObject {RuntimeObjectRef<Object>(object), inCone, hostile, std::nullopt}, bearing, distance2};
+        Candidate candidate {NearestObject {RuntimeObjectRef<Object>(object), inCone, hostile, std::nullopt, distance2}, bearing};
         candidates.push_back(std::move(candidate));
     }
     std::stable_sort(candidates.begin(), candidates.end(), [](const auto &left, const auto &right) {
@@ -8368,7 +8367,7 @@ std::vector<size_t> Game::collectNearestObjects(const Creature &leader, const Ar
         }
     }
     std::stable_sort(cone.begin(), cone.end(), [&candidates](size_t left, size_t right) {
-        return candidates[left].distance2 < candidates[right].distance2;
+        return candidates[left].entry.distance2 < candidates[right].entry.distance2;
     });
     return cone;
 }
@@ -8416,51 +8415,73 @@ bool Game::holdsDeadTarget(const std::shared_ptr<Object> &target, float dt) {
     return true;
 }
 
-// The first enemy or mine to come into view takes the target, unless play is
-// paused. A sighting holds while anything of its kind stays in view and for
-// ten seconds after the last one leaves, so only a fresh one counts.
+// The first enemy or mine to come into view takes the target, the nearest when
+// several do at once, unless the target held is itself one of them. A sighting
+// holds while anything of its kind stays in view and for ten seconds after the
+// last one leaves, so only a fresh one counts. One that comes into view while
+// play is paused counts when play goes on, without pausing play again.
 void Game::takeSightedTarget(TargetPass &pass, bool hostileCreature, bool hostileTrigger,
                              const Creature &leader, const Area &area, float dt) {
     bool enemyInView = false;
     bool mineInView = false;
+    // A kind that waits its turn this frame, as below.
+    bool enemyWaits = false;
+    bool mineWaits = false;
     if (hostileCreature || hostileTrigger) {
-        bool enemyDone = !hostileCreature;
-        bool mineDone = !hostileTrigger;
-        for (auto &entry : _nearestObjects) {
+        std::vector<std::reference_wrapper<NearestObject>> byDistance(_nearestObjects.begin(), _nearestObjects.end());
+        std::stable_sort(byDistance.begin(), byDistance.end(), [](const NearestObject &left, const NearestObject &right) {
+            return left.distance2 < right.distance2;
+        });
+        for (NearestObject &entry : byDistance) {
             auto object = entry.object.resolve();
-            if (!object || !entry.hostile || !isNearestObjectSeen(entry, leader, area)) {
+            if (!object || !entry.hostile) {
                 continue;
             }
-            auto *trigger = dyn_cast<Trigger>(object.get());
-            const bool mine = trigger && trigger->isTrap();
-            if (mine) {
-                mineInView = true;
-            } else {
-                enemyInView = true;
+            const bool mine = isa<Trigger>(object.get());
+            bool &inView = mine ? mineInView : enemyInView;
+            const bool sighted = mine ? _mineSighted : _enemySighted;
+            if (inView) {
+                continue;
             }
-            if (!_paused) {
-                bool &done = mine ? mineDone : enemyDone;
-                done = true;
-                if (!(mine ? _mineSighted : _enemySighted)) {
-                    if (!mine) {
-                        requestTutorialWindow(kHostileCreatureTutorial);
-                    }
-                    if (!_partyCombatMode) {
-                        requestAutoPause(mine ? AutoPauseReason::MineSighted : AutoPauseReason::EnemySighted);
-                    }
-                    pass.target = object;
-                    pass.keep = true;
-                    pass.sighted = true;
-                    _passTargetGone = false;
-                    break;
-                }
+            // After a sighting this frame, one of the other kind has its turn
+            // in the next, unless play is about to pause with it in view.
+            if (pass.sighted && !sighted && !isPausedAtFrameEnd()) {
+                (mine ? mineWaits : enemyWaits) = true;
+                continue;
             }
-            if (enemyDone && mineDone) {
-                break;
+            if (!isNearestObjectSeen(entry, leader, area)) {
+                continue;
             }
+            inView = true;
+            bool &inPause = mine ? _mineSightedInPause : _enemySightedInPause;
+            if (_paused && !sighted) {
+                inPause = true;
+            }
+            if (_paused || pass.sighted || sighted) {
+                continue;
+            }
+            if (!mine) {
+                requestTutorialWindow(kHostileCreatureTutorial);
+            }
+            // One that came into view during a pause was in view while play
+            // was paused, so it does not pause play again.
+            if (!_partyCombatMode && !inPause) {
+                requestAutoPause(mine ? AutoPauseReason::MineSighted : AutoPauseReason::EnemySighted);
+            }
+            inPause = false;
+            const auto isHeld = [&](NearestObject &other) {
+                return other.hostile && other.object.resolve() == pass.target &&
+                       isa<Trigger>(pass.target.get()) == mine && isNearestObjectSeen(other, leader, area);
+            };
+            const bool held = pass.keep && std::any_of(_nearestObjects.begin(), _nearestObjects.end(), isHeld);
+            if (!held) {
+                pass.target = object;
+            }
+            pass.keep = true;
+            pass.sighted = true;
         }
     }
-    auto updateSighting = [dt](bool inView, bool &sighted, float &hold) {
+    auto updateSighting = [this, dt](bool inView, bool &sighted, float &hold) {
         if (sighted && !inView) {
             if (hold < 0.0f) {
                 sighted = false;
@@ -8468,12 +8489,15 @@ void Game::takeSightedTarget(TargetPass &pass, bool hostileCreature, bool hostil
                 hold -= dt;
             }
         } else {
-            sighted = inView;
+            sighted = inView && (sighted || !_paused);
             hold = kSightingHold;
         }
     };
     updateSighting(enemyInView, _enemySighted, _enemySightingHold);
     updateSighting(mineInView, _mineSighted, _mineSightingHold);
+    // A note lasts while its kind is in view, or waits its turn.
+    _enemySightedInPause = _enemySightedInPause && (enemyInView || enemyWaits);
+    _mineSightedInPause = _mineSightedInPause && (mineInView || mineWaits);
 }
 
 // A kept target must stay in view, or return to it within a second.
@@ -8498,7 +8522,7 @@ bool Game::isTargetLost(TargetPass &pass, const Creature &leader, const Area &ar
 }
 
 // In combat mode with a hostile creature about: the nearest visible hostile
-// ahead, then any visible hostile, then the nearest other object ahead.
+// ahead, then the nearest anywhere, then the nearest other visible object ahead.
 // Otherwise the nearest visible object ahead.
 std::shared_ptr<Object> Game::pickTarget(const std::vector<size_t> &cone, bool hostileCreature,
                                          const Creature &leader, const Area &area) {
@@ -8516,32 +8540,32 @@ std::shared_ptr<Object> Game::pickTarget(const std::vector<size_t> &cone, bool h
     for (size_t index : cone) {
         auto &entry = _nearestObjects[index];
         auto object = entry.object.resolve();
-        if (!object) {
+        if (!object || !isNearestObjectSeen(entry, leader, area)) {
             continue;
         }
-        if (!entry.hostile) {
-            if (!ahead) {
-                ahead = object;
-            }
-        } else if (isNearestObjectSeen(entry, leader, area)) {
+        if (entry.hostile) {
             return object;
         }
+        if (!ahead) {
+            ahead = object;
+        }
     }
+    std::shared_ptr<Object> nearest;
+    float nearest2 = std::numeric_limits<float>::max();
     for (auto &entry : _nearestObjects) {
         auto object = entry.object.resolve();
-        if (object && entry.hostile && isNearestObjectSeen(entry, leader, area)) {
-            return object;
+        if (object && entry.hostile && entry.distance2 < nearest2 && isNearestObjectSeen(entry, leader, area)) {
+            nearest = std::move(object);
+            nearest2 = entry.distance2;
         }
     }
-    return ahead;
+    return nearest ? nearest : ahead;
 }
 
-// Holds the target among the objects around the leader, or picks another.
+// Holds the target among the objects around the leader, or picks another. With
+// none around, the holds still run out.
 void Game::selectPassTarget(TargetPass &pass, const Creature &leader, const Area &area, float dt) {
     const auto cone = collectNearestObjects(leader, area);
-    if (_nearestObjects.empty()) {
-        return;
-    }
     // Whether a hostile creature or mine is around, and whether the target is listed.
     bool hostileCreature = false;
     bool hostileTrigger = false;
@@ -8554,7 +8578,7 @@ void Game::selectPassTarget(TargetPass &pass, const Creature &leader, const Area
                 hostileTrigger = true;
             }
         }
-        if (object && object == pass.target && !_passTargetGone) {
+        if (object && object == pass.target) {
             pass.keep = true;
         }
     }
@@ -8573,7 +8597,6 @@ void Game::selectPassTarget(TargetPass &pass, const Creature &leader, const Area
         pass.target = std::move(picked);
         pass.keep = true;
         pass.repicked = true;
-        _passTargetGone = false;
     }
 }
 
@@ -8582,9 +8605,6 @@ void Game::selectPassTarget(TargetPass &pass, const Creature &leader, const Area
 void Game::presentPassTarget(const TargetPass &pass) {
     _lastTarget = pass.keep ? RuntimeObjectRef<Object>(pass.target) : RuntimeObjectRef<Object>();
     _party.setLeaderLastTarget(_lastTarget);
-    _passTarget = _lastTarget;
-    auto targetCreature = pass.keep ? std::dynamic_pointer_cast<Creature>(pass.target) : nullptr;
-    _passTargetUp = targetCreature && !isDownForSelection(*targetCreature);
     // The HUD shows the target unless the console pinned a selection.
     auto &area = *_module->area();
     if (!area.isSelectionForced()) {
@@ -8608,14 +8628,6 @@ void Game::updatePassiveSelection(float dt) {
     releaseTargetOnMove(dt);
     TargetPass pass;
     pass.target = _lastTarget.resolve();
-    if (!pass.target || pass.target != _passTarget.resolve()) {
-        _passTargetGone = false;
-    } else if (_passTargetUp) {
-        auto creature = std::dynamic_pointer_cast<Creature>(pass.target);
-        if (creature && isDownForSelection(*creature)) {
-            _passTargetGone = true;
-        }
-    }
     if (auto leader = _party.getLeader()) {
         selectPassTarget(pass, *leader, *_module->area(), dt);
     }

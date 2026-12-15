@@ -2493,6 +2493,9 @@ private:
     float _enemySightingHold {0.0f};
     bool _mineSighted {false};
     float _mineSightingHold {0.0f};
+    /** An enemy, or a mine, came into view while play was paused, and is not yet sighted. */
+    bool _enemySightedInPause {false};
+    bool _mineSightedInPause {false};
 
     /** An object around the leader that can hold the target. */
     struct NearestObject {
@@ -2501,6 +2504,8 @@ private:
         bool hostile {false};
         /** Whether the leader sees it, once asked. */
         std::optional<bool> seen;
+        /** The square of its distance from the leader. */
+        float distance2 {0.0f};
     };
 
     /** How the leader's target came to be held this pass, which decides how it is presented. */
@@ -2514,13 +2519,6 @@ private:
 
     /** The objects around the leader that can hold the target, in bearing order. */
     std::vector<NearestObject> _nearestObjects;
-    /**
-     * A creature that goes down while it is the target stops holding it; its
-     * lootable remains stand in for a separate body and are a new candidate.
-     */
-    RuntimeObjectRef<Object> _passTarget;
-    bool _passTargetUp {false};
-    bool _passTargetGone {false};
     float _targetUnseenTime {0.0f};
     float _deadTargetHold {0.0f};
     float _targetMoveTime {0.0f};
