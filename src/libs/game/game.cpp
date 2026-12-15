@@ -6100,7 +6100,7 @@ void Game::updateMusic(float frameTime) {
     if (_music && _music->isPlaying()) {
         return;
     }
-    _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(_musicResRef, _services.system.jobs), AudioType::Music, kMusicSoundGroup);
+    _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(_musicResRef), AudioType::Music, kMusicSoundGroup);
 }
 
 void Game::releaseInputOnModuleEntry() {

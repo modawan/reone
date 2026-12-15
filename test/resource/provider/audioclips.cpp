@@ -254,6 +254,36 @@ std::shared_ptr<audio::AudioClip> pollUntilEnded(audio::IPendingClip &pending) {
     return nullptr;
 }
 
+/// Workers with no room left for a clip: the one worker is held, and the one place at the clip's priority is taken.
+struct NoRoom {
+    test::Gate started;
+    test::Gate release;
+    JobService jobs;
+    std::shared_ptr<JobOf<void>> held;
+    std::shared_ptr<JobOf<void>> queued;
+
+    NoRoom() :
+        jobs([]() {
+            JobServiceOptions options;
+            options.workers = 1;
+            options.maxPending = {1, 1, 1};
+            return options;
+        }()) {
+        held = submitJob(jobs, {}, [this](const JobContext &) {
+            started.open();
+            release.wait();
+        });
+        started.wait();
+        JobRequest demand;
+        demand.priority = JobPriority::Demand;
+        queued = submitJob(jobs, demand, [](const JobContext &) {});
+    }
+
+    ~NoRoom() {
+        release.open();
+    }
+};
+
 JobServiceOptions oneWorker() {
     JobServiceOptions options;
     options.workers = 1;
@@ -268,9 +298,10 @@ TEST(AudioClips, decodes_a_requested_clip_on_a_worker_going_on_to_the_wav_when_t
     Resources streams;
     ordinary.addMemERF(erfWith("mus", ResType::Mp3, undecodableMp3()), ResourceOwner::Global);
     ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
-    AudioClips clips(ordinary, streams);
+    MockClock clock;
+    AudioClips clips(ordinary, streams, &jobs, &clock);
 
-    auto clip = pollUntilEnded(*clips.request("mus", jobs));
+    auto clip = pollUntilEnded(*clips.request("mus"));
 
     ASSERT_TRUE(static_cast<bool>(clip));
     ASSERT_EQ(1, clip->getFrameCount());
@@ -281,9 +312,10 @@ TEST(AudioClips, knows_a_requested_clip_is_missing_at_once) {
     JobService jobs(oneWorker());
     Resources ordinary;
     Resources streams;
-    AudioClips clips(ordinary, streams);
+    MockClock clock;
+    AudioClips clips(ordinary, streams, &jobs, &clock);
 
-    auto clip = clips.request("mus", jobs)->poll();
+    auto clip = clips.request("mus")->poll();
 
     ASSERT_TRUE(clip.has_value());
     EXPECT_FALSE(static_cast<bool>(*clip));
@@ -294,9 +326,10 @@ TEST(AudioClips, does_not_keep_a_requested_clip_whose_sources_changed_while_it_w
     Resources ordinary;
     Resources streams;
     ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
-    AudioClips clips(ordinary, streams);
+    MockClock clock;
+    AudioClips clips(ordinary, streams, &jobs, &clock);
 
-    auto pending = clips.request("mus", jobs);
+    auto pending = clips.request("mus");
     streams.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kStreamRate)), ResourceOwner::Global);
     auto clip = pollUntilEnded(*pending);
 
@@ -313,9 +346,10 @@ TEST(AudioClips, falls_back_for_a_requested_clip_in_the_sources_it_was_asked_of)
     ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
     streams.addMemERF(erfWith("mus", ResType::Mp3, undecodableMp3()), ResourceOwner::Global);
     streams.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kStreamRate)), ResourceOwner::Global);
-    AudioClips clips(ordinary, streams);
+    MockClock clock;
+    AudioClips clips(ordinary, streams, &jobs, &clock);
 
-    auto pending = clips.request("mus", jobs);
+    auto pending = clips.request("mus");
     streams.clear();
     auto clip = pollUntilEnded(*pending);
 
@@ -326,35 +360,94 @@ TEST(AudioClips, falls_back_for_a_requested_clip_in_the_sources_it_was_asked_of)
     EXPECT_EQ(kOrdinaryRate, clips.get("mus")->getFrame(0).format.sampleRate);
 }
 
-TEST(AudioClips, hands_a_requested_clip_over_again_until_the_workers_have_room_for_it) {
-    auto options = oneWorker();
-    options.maxPending = {1, 1, 1};
-    JobService jobs(options);
-    test::Gate started;
-    test::Gate release;
-    auto held = submitJob(jobs, {}, [&](const JobContext &) {
-        started.open();
-        release.wait();
-    });
-    started.wait();
-    // The clip's own priority has room for one job, and this one takes it.
-    JobRequest demand;
-    demand.priority = JobPriority::Demand;
-    auto queued = submitJob(jobs, demand, [](const JobContext &) {});
+TEST(AudioClips, hands_a_requested_clip_over_again_once_the_workers_have_room_for_it) {
+    NoRoom workers;
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    MockClock clock;
+    AudioClips clips(ordinary, streams, &workers.jobs, &clock);
+
+    // While there is no room the clip waits, and is not handed over again.
+    auto pending = clips.request("mus");
+    for (int i = 0; i < 1000; ++i) {
+        ASSERT_FALSE(pending->poll().has_value());
+    }
+    EXPECT_EQ(1u, workers.jobs.stats().refused);
+
+    // Room at its priority, with the worker still held: it is taken, and
+    // from then on no time spent waiting for the worker gives it up.
+    clock.now = 4000000;
+    workers.jobs.cancel(workers.queued);
+    EXPECT_FALSE(pending->poll().has_value());
+    EXPECT_EQ(1u, workers.jobs.stats().refused);
+    EXPECT_EQ(1, workers.jobs.stats().pending[static_cast<int>(JobPriority::Demand)]);
+    clock.now = 60000000;
+    EXPECT_FALSE(pending->poll().has_value());
+    workers.release.open();
+    auto clip = pollUntilEnded(*pending);
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate);
+}
+
+TEST(AudioClips, gives_up_a_requested_clip_the_workers_have_had_no_room_for_by_the_clock_however_often_it_is_polled) {
+    NoRoom workers;
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    MockClock clock;
+    clock.now = 1000000;
+    AudioClips clips(ordinary, streams, &workers.jobs, &clock);
+
+    // Turned away at one second. Any number of polls short of five seconds
+    // later leaves it waiting; one poll at five seconds gives it up.
+    auto pending = clips.request("mus");
+    for (int i = 0; i < 1000; ++i) {
+        ASSERT_FALSE(pending->poll().has_value());
+    }
+    clock.now = 5999999;
+    ASSERT_FALSE(pending->poll().has_value());
+    clock.now = 6000000;
+    auto clip = pending->poll();
+
+    ASSERT_TRUE(clip.has_value());
+    EXPECT_FALSE(static_cast<bool>(*clip));
+    EXPECT_EQ(1u, workers.jobs.stats().refused);
+    // Nothing is kept of it: whoever asks without workers still gets it.
+    EXPECT_TRUE(static_cast<bool>(clips.get("mus")));
+}
+
+TEST(AudioClips, gives_up_a_requested_clip_that_waits_for_room_at_once_when_the_workers_shut_down) {
+    NoRoom workers;
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    MockClock clock;
+    AudioClips clips(ordinary, streams, &workers.jobs, &clock);
+
+    auto pending = clips.request("mus");
+    ASSERT_FALSE(pending->poll().has_value());
+    workers.release.open();
+    workers.jobs.shutdown();
+    auto clip = pending->poll();
+
+    ASSERT_TRUE(clip.has_value());
+    EXPECT_FALSE(static_cast<bool>(*clip));
+    EXPECT_EQ(1u, workers.jobs.stats().refused);
+}
+
+TEST(AudioClips, decodes_a_requested_clip_where_it_is_asked_for_without_workers) {
     Resources ordinary;
     Resources streams;
     ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
     AudioClips clips(ordinary, streams);
 
-    auto pending = clips.request("mus", jobs);
-    EXPECT_FALSE(pending->poll().has_value());
-    EXPECT_FALSE(pending->poll().has_value());
-    EXPECT_EQ(3u, jobs.stats().refused);
-    release.open();
-    auto clip = pollUntilEnded(*pending);
+    auto clip = clips.request("mus")->poll();
 
-    ASSERT_TRUE(static_cast<bool>(clip));
-    EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate);
+    ASSERT_TRUE(clip.has_value());
+    ASSERT_TRUE(static_cast<bool>(*clip));
+    EXPECT_EQ(kOrdinaryRate, (*clip)->getFrame(0).format.sampleRate);
 }
 
 TEST(AudioClips, gives_up_a_requested_clip_at_once_when_the_workers_have_shut_down_and_does_not_keep_that) {
@@ -363,9 +456,10 @@ TEST(AudioClips, gives_up_a_requested_clip_at_once_when_the_workers_have_shut_do
     Resources ordinary;
     Resources streams;
     ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
-    AudioClips clips(ordinary, streams);
+    MockClock clock;
+    AudioClips clips(ordinary, streams, &jobs, &clock);
 
-    auto pending = clips.request("mus", jobs);
+    auto pending = clips.request("mus");
     auto clip = pending->poll();
 
     ASSERT_TRUE(clip.has_value());
