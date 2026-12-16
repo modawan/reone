@@ -169,7 +169,6 @@ public:
     bool isMinOneHP() const { return _minOneHP; }
     virtual bool isDead() const { return _dead; }
     bool isDestroyable() const { return _destroyable; }
-    void setRaiseable(bool value) { _raiseable = value; }
     /** Sets whether the object can be destroyed, raised, and selected while dead. */
     void setDestroyability(bool destroyable, bool raiseable, bool selectableWhenDead);
 

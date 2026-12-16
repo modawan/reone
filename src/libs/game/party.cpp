@@ -1652,8 +1652,7 @@ std::shared_ptr<Creature> Party::getLeader() const {
 bool Party::setPartyLeader(int npc) {
     if (npc == kNpcPlayer) {
         // Handing the lead to the player character stands a downed player
-        // character up first, whether or not it already leads, and leaves it
-        // raiseable.
+        // character up first, whether or not it already leads.
         for (const auto &member : _members) {
             const auto &creature = member.creature;
             if (!creature || !creature->actsAsPC()) {
@@ -1661,7 +1660,6 @@ bool Party::setPartyLeader(int npc) {
             }
             if (creature->isTemporarilyDead()) {
                 creature->applyEffect(_game.newEffect<ResurrectionEffect>(0), DurationType::Instant);
-                creature->setRaiseable(true);
             }
         }
         leadWithPlayerCharacter();

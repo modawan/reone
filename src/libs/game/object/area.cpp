@@ -3180,7 +3180,6 @@ void Area::loadParty(const glm::vec3 &position, float facing, bool preserveSaved
         if (creature.currentHitPoints() > 0) {
             return;
         }
-        creature.setRaiseable(true);
         creature.applyEffect(_game.newEffect<ResurrectionEffect>(0), DurationType::Instant);
     };
     for (const auto &member : party.members()) {
