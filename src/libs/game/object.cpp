@@ -1279,6 +1279,11 @@ std::optional<int> Object::actionGroup(const Action &action) const {
     return (*position)->groupId;
 }
 
+bool Object::hasActionsBehind(const Action &action) const {
+    const auto position = findActionNode(action);
+    return position != _actions.nodes.end() && std::next(position) != _actions.nodes.end();
+}
+
 void Object::removeActionsBehind(const Action &action, const std::function<bool(const Action &)> &matches) {
     auto &nodes = _actions.nodes;
     auto position = std::find_if(nodes.begin(), nodes.end(),

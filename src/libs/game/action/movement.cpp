@@ -944,6 +944,13 @@ void FollowLeaderAction::execute(std::shared_ptr<Action> self, Object &actor, fl
         return;
     }
 
+    // Following never ends of itself, so an action queued behind it, such as
+    // a conversation a script starts, takes its place.
+    if (actor.hasActionsBehind(*this)) {
+        complete();
+        return;
+    }
+
     glm::vec3 destination {leader->position()};
     float distance2 = creatureActor->getSquareDistanceTo(glm::vec2(destination));
     bool run = distance2 > kDistanceWalk;

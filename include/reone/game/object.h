@@ -480,6 +480,8 @@ public:
     bool addActionBefore(const Action &parent, std::shared_ptr<Action> action);
     /** The group of \p action's node, the one running it first; none when it is not queued. */
     std::optional<int> actionGroup(const Action &action) const;
+    /** Whether anything is queued behind \p action; false when it is not queued. */
+    bool hasActionsBehind(const Action &action) const;
     /** Drops the actions queued directly behind one, while they match. */
     void removeActionsBehind(const Action &action, const std::function<bool(const Action &)> &matches);
     /**
