@@ -390,7 +390,6 @@ public:
     static void useRuntimePazaakGUIs(Game &game);
     static void useAuthoredPazaakDecks(Game &game);
     static void finishPazaak(Game &game, PazaakCompletedResult result);
-    static void serializePazaakPartyTable(const Game &game, resource::Gff &gff);
     static void deserializePartyTable(Game &game, resource::Gff &gff);
     // Drive the two steps of Module::load that module identity depends on,
     // without the area/scene machinery a full load would need.

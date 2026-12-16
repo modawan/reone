@@ -15,11 +15,14 @@
 #include "reone/game/game.h"
 #include "reone/game/gui/pazaak.h"
 #include "reone/game/object/creature.h"
+#include "reone/game/savewidesnapshot.h"
 #include "reone/game/script/routines.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
+#include "reone/resource/format/gffreader.h"
 #include "reone/script/executioncontext.h"
 #include "reone/script/variable.h"
+#include "reone/system/stream/memoryinput.h"
 
 #include <map>
 #include <set>
@@ -103,13 +106,6 @@ void reone::game::TestGameModule::finishPazaak(
     PazaakCompletedResult result) {
 
     game.finishPazaak(result);
-}
-
-void reone::game::TestGameModule::serializePazaakPartyTable(
-    const Game &game,
-    resource::Gff &gff) {
-
-    game.serializePazaakPartyTable(gff);
 }
 
 void reone::game::TestGameModule::deserializePartyTable(
@@ -886,11 +882,16 @@ TEST(PazaakRetailData, CompletedSettlementAndChosenDeckRoundTripPartyTable) {
         fixture.game,
         PazaakCompletedResult::PlayerWon);
 
-    auto partyTable = Gff::Builder().build();
-    TestGameModule::serializePazaakPartyTable(fixture.game, *partyTable);
-    uint32_t savedGold = 0;
-    ASSERT_TRUE(partyTable->readDword(savedGold, "PT_GOLD"));
-    EXPECT_EQ(20u, savedGold);
+    auto player = fixture.game.newCreature();
+    TestGameModule::configureModuleSnapshot(fixture.game, fixture.game.newArea(), player, "end_m01aa", "end_m01aa");
+    auto saved = SaveWideSnapshotBuilder(fixture.game, SaveMetadataInput()).build();
+    ASSERT_TRUE(saved) << saved.message;
+    ByteBuffer bytes(saved.snapshot->looseSlotResources.at({"partytable", ResType::Res}));
+    MemoryInputStream stream(bytes);
+    GffReader reader(stream);
+    reader.load();
+    auto partyTable = reader.root();
+    EXPECT_EQ(20u, partyTable->getUint("PT_GOLD"));
 
     GameFixture loaded;
     TestGameModule::deserializePartyTable(loaded.game, *partyTable);

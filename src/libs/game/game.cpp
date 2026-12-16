@@ -9555,58 +9555,6 @@ bool Game::holdsConversation() const {
     return pausesWorld(_screen);
 }
 
-void Game::serializePazaakPartyTable(resource::Gff &ptGff) const {
-    auto replaceField = [&ptGff](resource::Gff::Field replacement) {
-        auto &fields = ptGff.fields();
-        auto found = std::find_if(fields.begin(), fields.end(), [&replacement](const auto &field) {
-            return field.label == replacement.label;
-        });
-        if (found == fields.end()) {
-            fields.push_back(std::move(replacement));
-        } else {
-            *found = std::move(replacement);
-        }
-    };
-
-    replaceField(resource::Gff::Field::newDword(
-        "PT_GOLD",
-        static_cast<uint32_t>(std::max(0, _party.gold()))));
-    if (!_party.hasValidPazaakData()) {
-        return;
-    }
-
-    // Only the entries the running title actually stores are written back.
-    std::vector<std::shared_ptr<resource::Gff>> cardEntries;
-    const auto &savedCounts = _party.pazaakCardCounts();
-    // Every count is an integer field but the last entry's, which is a byte.
-    const size_t cardCount = _party.pazaakCardCount();
-    for (size_t i = 0; i < cardCount; ++i) {
-        int count = savedCounts[i];
-        cardEntries.push_back(
-            resource::Gff::Builder()
-                .field(i + 1 < cardCount
-                           ? resource::Gff::Field::newInt("PT_PAZAAKCOUNT", count)
-                           : resource::Gff::Field::newByte("PT_PAZAAKCOUNT", static_cast<uint32_t>(count)))
-                .build());
-    }
-    replaceField(resource::Gff::Field::newList(
-        "PT_PAZAAKCARDS",
-        std::move(cardEntries)));
-
-    std::vector<std::shared_ptr<resource::Gff>> sideEntries;
-    for (int cardId : _party.pazaakSideDeck()) {
-        sideEntries.push_back(
-            resource::Gff::Builder()
-                .field(resource::Gff::Field::newInt(
-                    "PT_PAZSIDECARD",
-                    cardId))
-                .build());
-    }
-    replaceField(resource::Gff::Field::newList(
-        "PT_PAZSIDELIST",
-        std::move(sideEntries)));
-}
-
 bool Game::playPazaak(
     int opponentDeck,
     std::string continuationScript,
