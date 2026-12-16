@@ -235,7 +235,7 @@ void CombatTables::init(ITwoDAs &twoDas, GameID gameId) {
         _regeneration.inCombatHitPointBase = regenerationValue(*regeneration, "InCombatHPBase");
         _regeneration.outOfCombatHitPointBase = regenerationValue(*regeneration, "OutOfCombatHPBase");
         _regeneration.constitutionBonus = regenerationValue(*regeneration, "ConModBonus");
-        _regeneration.skillRankBonus = regenerationValue(*regeneration, "SkillRankBons");
+        _regeneration.skillRankBonus = regenerationValue(*regeneration, "SkillRankBonus");
         _regeneration.forcePointTime = regenerationValue(*regeneration, "FPRegenTime");
         _regeneration.inCombatForcePointBase = regenerationValue(*regeneration, "InCombatFPBase");
         _regeneration.outOfCombatForcePointBase = regenerationValue(*regeneration, "OutOfCombatFPBase");

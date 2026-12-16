@@ -145,11 +145,7 @@ struct UpgradeScreenRequest;
 
 enum class InventoryFilter;
 
-/**
- * Temporary death recovery's millisecond counters, independent of world simulation.
- * Game owns readiness/game-over/modal admission. Blocked calls must not sample
- * the clock: the next admitted call includes that real-time interval.
- */
+/** When downed party members recover, counted in world time, which stands still while the game is paused. */
 class TemporaryDeathRecovery {
 public:
     /** While a member is down, the area is scanned for hostiles this often. */
@@ -157,22 +153,26 @@ public:
     /** Members recover once no hostile has been seen for this long. */
     static constexpr std::uint32_t kSafeMilliseconds = 5000;
 
-    /** A new session starts both counters at zero, sampled from now. */
-    void reset(std::uint32_t now) {
-        _lastSample = now;
+    /** A new session starts both counters at zero, from its first sample. */
+    void reset() {
+        _lastSample.reset();
         _hostileScanElapsed = 0;
         _safeElapsed = 0;
     }
 
     /**
-     * Advance to the real time now. Returns whether the downed members recover.
+     * Advance to the world time now; a clock set back has not advanced.
+     * Returns whether the downed members recover.
      *
      * @param hasTemporaryDeath a party member is down
      * @param scan whether a hostile creature sees a party member
      */
     template <class HostileScan>
-    bool sample(std::uint32_t now, bool hasTemporaryDeath, HostileScan scan) {
-        const std::uint32_t elapsed = _lastSample ? now - *_lastSample : 0;
+    bool sample(std::uint64_t now, bool hasTemporaryDeath, HostileScan scan) {
+        // A step longer than a scan and the safe wait together counts as that
+        // long: it is long enough for both, and the counters stay small.
+        const std::uint64_t step = _lastSample && now > *_lastSample ? now - *_lastSample : 0;
+        const auto elapsed = static_cast<std::uint32_t>(std::min<std::uint64_t>(step, kHostileScanMilliseconds + kSafeMilliseconds));
         _lastSample = now;
         return update(elapsed, hasTemporaryDeath, scan);
     }
@@ -196,13 +196,11 @@ public:
             }
         }
         _safeElapsed += elapsedMilliseconds;
-        // Keep retrying until the next party scan finds no temporary deaths,
-        // including cases where resurrection was refused.
         return _safeElapsed > kSafeMilliseconds;
     }
 
 private:
-    std::optional<std::uint32_t> _lastSample;
+    std::optional<std::uint64_t> _lastSample;
     std::uint32_t _hostileScanElapsed {0};
     std::uint32_t _safeElapsed {0};
 };
