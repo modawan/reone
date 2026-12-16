@@ -22,10 +22,12 @@
 #include <boost/algorithm/string/predicate.hpp>
 
 #include "reone/game/twodautil.h"
+#include "reone/graphics/animation.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/2das.h"
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/provider/models.h"
+#include "reone/scene/node/model.h"
 #include "reone/system/logutil.h"
 
 using namespace reone::resource;
@@ -107,6 +109,16 @@ std::optional<std::reference_wrapper<const VisualEffectDesc>> VisualEffects::get
 int VisualEffects::hitVisual(int damageSlot, bool ranged) const {
     const auto &visuals = _hitVisuals[damageSlot];
     return ranged ? visuals.ranged : visuals.melee;
+}
+
+float playImpact(scene::ModelSceneNode &model) {
+    static constexpr char kImpactAnimation[] = "impact";
+    const auto animation = model.model().getAnimation(kImpactAnimation);
+    if (!animation) {
+        return kImpactModelHold;
+    }
+    model.playAnimation(kImpactAnimation);
+    return animation->length() + kImpactModelHold;
 }
 
 } // namespace game

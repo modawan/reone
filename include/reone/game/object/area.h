@@ -181,16 +181,20 @@ public:
     void releaseEffectModel(std::shared_ptr<scene::ModelSceneNode> model);
     /**
      * Shows a visual effect once at a point, as presentation only: its
-     * location model plays its impact animation there and goes when that
-     * ends, and its impact sound plays at the point. Nothing of it is saved.
+     * location model plays its impact animation there and goes a while after
+     * that ends, and its impact sound plays at the point. Nothing of it is
+     * saved.
      */
     void presentVisualAt(int visualEffectId, const glm::vec3 &position);
+    /** Shows a model once, as presentation only: it plays its impact animation and goes a while after that ends. */
+    void presentModelAt(std::shared_ptr<graphics::Model> model, const glm::mat4 &transform);
     /**
      * Shows a hit spark, as presentation only: the impact model of a visual
      * effect at \p hook of \p target's body, turned by \p direction, the
      * direction of the blow, against the target's facing. The spark follows
      * the node's position but not its rotation, plays its impact animation
-     * once and goes when that ends. A creature shows at most twelve at once.
+     * once and goes a while after that ends. At most twelve play on a creature
+     * at once.
      */
     void presentHitSpark(const Creature &target, int visualEffectId, const glm::vec3 &direction,
                          const std::string &hook);
@@ -1148,23 +1152,23 @@ private:
     std::deque<ReleasedBody> _corpses;
     std::vector<ReleasedBody> _corpseBagBodies;
     std::vector<std::shared_ptr<scene::ModelSceneNode>> _releasedEffectModels;
-    std::vector<std::shared_ptr<scene::ModelSceneNode>> _presentedVisuals;
     struct HitSpark {
         std::weak_ptr<scene::ModelSceneNode> body;
         std::string hook;
         glm::quat orientation {1.0f, 0.0f, 0.0f, 0.0f};
         std::shared_ptr<scene::ModelSceneNode> model;
+        /** Seconds until the spark goes. */
+        float remaining {0.0f};
     };
     std::vector<HitSpark> _hitSparks;
-    /** A removed mine's model, kept while it is shown leaving. */
-    struct RemovedMine {
-        /** The mine's model, no longer pickable. */
+    /** A model shown for a time where it is. */
+    struct PresentedModel {
         std::shared_ptr<scene::ModelSceneNode> model;
         /** Seconds until the model goes. */
         float remaining {0.0f};
     };
-    /** Removed mines still shown leaving. */
-    std::vector<RemovedMine> _removedMines;
+    /** Visual effects shown once, and removed mines still shown leaving. */
+    std::vector<PresentedModel> _presentedModels;
 
     /** Keep the body of a destroyed object in the scene, as a fading body, a kept corpse or a corpse bag's body. */
     void releaseDestroyedBody(const std::shared_ptr<Object> &object);
