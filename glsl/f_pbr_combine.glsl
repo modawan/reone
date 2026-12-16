@@ -90,9 +90,12 @@ void main() {
     unpackGeometryFeatures(lightmapSample.a, envmapped, shadowsEnabled, fogEnabled, unscaledLights);
     environment *= int(envmapped);
 
-    float shadow = getShadow(eyePos, fragPosWorld, normal, sShadowMap, sShadowMapCube);
-    shadow = max(shadow, 1.0 - rgbToLuma(lightmapSample.rgb));
-    shadow *= int(shadowsEnabled);
+    float unshadowed = shadowsEnabled
+                           ? 1.0 - getShadow(eyePos, fragPosWorld, normal, sShadowMap, sShadowMapCube)
+                           : 1.0;
+    // The lightmap dims the light that falls on a surface, but not the
+    // surface's own glow.
+    float directShare = min(unshadowed, rgbToLuma(lightmapSample.rgb));
 
     float fog = int(fogEnabled) * getFog(fragPosWorld);
 
@@ -170,12 +173,12 @@ void main() {
     vec3 selfillumstep = step(1e-4, selfIllumSample.rgb);
     float selfillumed = max(selfillumstep.x, max(selfillumstep.y, selfillumstep.z));
 
-    vec3 color = min(vec3(1.0), ao * ambientD + (1.0 - shadow) * (max(vec3(0.0), directD) + emission)) * albedo;
+    vec3 color = min(vec3(1.0), ao * ambientD + directShare * max(vec3(0.0), directD) + unshadowed * emission) * albedo;
     if (uForceSight != 0) {
         color = forceSightGrey(linearToGamma(color));
     } else {
         color += ao * ambientS;
-        color += (1.0 - selfillumed) * (1.0 - shadow) * max(vec3(0.0), directS);
+        color += (1.0 - selfillumed) * directShare * max(vec3(0.0), directS);
         color = linearToGamma(color);
     }
     color = mix(color, uFogColor.rgb, fog);
