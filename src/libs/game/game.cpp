@@ -3481,8 +3481,12 @@ Game::PartyTable Game::parsePartyTable(const resource::Gff &ptGff) const {
         }
         state.selectedPlanet = galaxy->getInt("GlxyMapSelPnt", -1);
     }
-    state.mapDisabled = ptGff.getBool("PT_DISABLEMAP");
-    state.regenerationDisabled = ptGff.getBool("PT_DISABLEREGEN");
+    // TSL keeps whether the map and regeneration are disabled in the last
+    // entry of the base items' cost multipliers.
+    if (const auto multipliers = ptGff.getList("PT_COST_MULT_LIS"); !multipliers.empty()) {
+        state.mapDisabled = multipliers.back()->getBool("PT_DISABLEMAP");
+        state.regenerationDisabled = multipliers.back()->getBool("PT_DISABLEREGEN");
+    }
     // TSL keeps the party's forfeit conditions, and the one last broken, in
     // the side deck's last entry.
     if (const auto sideDeck = ptGff.getList("PT_PAZSIDELIST"); !sideDeck.empty()) {

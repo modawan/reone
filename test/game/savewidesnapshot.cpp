@@ -392,6 +392,21 @@ TEST(SaveWideSnapshot, fresh_k2_party_has_saveable_title_defaults) {
     for (const auto &slot : sideDeck) {
         EXPECT_EQ(-1, slot->getInt("PT_PAZSIDECARD"));
     }
+    // A neutral cost multiplier for each base item, the last carrying the map
+    // and regeneration switches, both off.
+    const auto multipliers = party->getList("PT_COST_MULT_LIS");
+    const auto baseItems = testEngine().resourceModule().twoDas().get("baseitems");
+    ASSERT_TRUE(baseItems);
+    ASSERT_EQ(static_cast<size_t>(baseItems->getRowCount()), multipliers.size());
+    for (const auto &multiplier : multipliers) {
+        EXPECT_EQ(1.0f, multiplier->getFloat("PT_COST_MULT_VAL"));
+    }
+    EXPECT_EQ(Gff::FieldType::Int, multipliers.back()->fieldType("PT_DISABLEMAP"));
+    EXPECT_EQ(0, multipliers.back()->getInt("PT_DISABLEMAP"));
+    EXPECT_EQ(Gff::FieldType::Int, multipliers.back()->fieldType("PT_DISABLEREGEN"));
+    EXPECT_EQ(0, multipliers.back()->getInt("PT_DISABLEREGEN"));
+    EXPECT_FALSE(party->has("PT_DISABLEMAP"));
+    EXPECT_FALSE(party->has("PT_DISABLEREGEN"));
 }
 
 TEST(SaveWideSnapshot, restored_pazaak_state_remains_authoritative) {
@@ -473,6 +488,7 @@ TEST(SaveWideSnapshot, rich_k1_round_trips_all_common_state_and_shadows) {
     EXPECT_EQ(party->getList("JNL_Entries").size(), 1);
     EXPECT_EQ(party->getString("FutureParty"), "party-shadow");
     EXPECT_FALSE(party->has("PT_INFLUENCE"));
+    EXPECT_FALSE(party->has("PT_COST_MULT_LIS"));
     Game loaded(GameID::KotOR, "", engine.options(), engine.services(), console);
     TestGameModule::deserializePartyTable(loaded, *party);
     EXPECT_EQ(loaded.party().persistedState().playedSeconds, 56266u);
@@ -689,6 +705,16 @@ TEST(SaveWideSnapshot, rich_k2_writes_title_specific_party_pc_puppet_and_nfo) {
     rich.player->attributes().addClassLevels(soldier.get(), 1);
     rich.player->attributes().setAbilityScore(Ability::Constitution, 10);
     TestGameModule::setLevelHitDice(*rich.player, {40});
+    // A loaded table: its cost multipliers, and the fields beside the switches
+    // in the last one, stay as they are. Switches and forfeit conditions on the
+    // table itself, where an earlier save of ours put them, go.
+    auto firstMultiplier = Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 1.0f)).build();
+    auto raisedMultiplier = Gff::Builder().type(7).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 3.0f)).build();
+    auto lastMultiplier = Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 0.5f)).field(Gff::Field::newInt("PT_DISABLEMAP", 0)).field(Gff::Field::newInt("PT_DISABLEREGEN", 1)).field(Gff::Field::newByte("LEVELUPSOUND", 1)).build();
+    auto partyShadow = Gff::Builder().type(0xffffffff).field(Gff::Field::newCExoString("FutureParty", "party-shadow")).field(Gff::Field::newInt("PT_DISABLEMAP", 0)).field(Gff::Field::newInt("PT_DISABLEREGEN", 1)).field(Gff::Field::newInt("FORFEITCONDS", 9)).field(Gff::Field::newInt("FORFEITVIOL", 9)).field(Gff::Field::newList("PT_COST_MULT_LIS", {firstMultiplier, raisedMultiplier, lastMultiplier})).build();
+    game.captureSaveResourceShadow({SaveResourceKind::PartyTable, {}}, *partyShadow);
+    // The map is disabled and regeneration is not, unlike the loaded table.
+    game.party().setHealthRegenerationDisabled(false);
     game.party().setForfeitConditions(5);
     game.party().setLastForfeitViolation(4);
 
@@ -696,8 +722,29 @@ TEST(SaveWideSnapshot, rich_k2_writes_title_specific_party_pc_puppet_and_nfo) {
 
     ASSERT_TRUE(saved) << saved.message;
     auto party = readGff(saved.snapshot->looseSlotResources.at({"partytable", ResType::Res}));
-    // The forfeit conditions are in the side deck's last entry, not on the table.
-    EXPECT_FALSE(party->has("FORFEITCONDS"));
+    // The switches are in the last cost multiplier and the forfeit conditions
+    // in the side deck's last entry; neither is on the table.
+    for (const char *field : {"PT_DISABLEMAP", "PT_DISABLEREGEN", "FORFEITCONDS", "FORFEITVIOL"}) {
+        EXPECT_FALSE(party->has(field)) << field;
+    }
+    EXPECT_EQ(party->getString("FutureParty"), "party-shadow");
+    const auto multipliers = party->getList("PT_COST_MULT_LIS");
+    ASSERT_EQ(3, multipliers.size());
+    EXPECT_EQ(1.0f, multipliers[0]->getFloat("PT_COST_MULT_VAL"));
+    EXPECT_EQ(3.0f, multipliers[1]->getFloat("PT_COST_MULT_VAL"));
+    EXPECT_EQ(7u, multipliers[1]->type());
+    const auto &lastSaved = *multipliers[2];
+    std::vector<std::string> lastLabels;
+    for (const auto &field : lastSaved.fields()) {
+        lastLabels.push_back(field.label);
+    }
+    EXPECT_EQ((std::vector<std::string> {"PT_COST_MULT_VAL", "PT_DISABLEMAP", "PT_DISABLEREGEN", "LEVELUPSOUND"}), lastLabels);
+    EXPECT_EQ(0.5f, lastSaved.getFloat("PT_COST_MULT_VAL"));
+    EXPECT_EQ(Gff::FieldType::Int, lastSaved.fieldType("PT_DISABLEMAP"));
+    EXPECT_EQ(1, lastSaved.getInt("PT_DISABLEMAP"));
+    EXPECT_EQ(Gff::FieldType::Int, lastSaved.fieldType("PT_DISABLEREGEN"));
+    EXPECT_EQ(0, lastSaved.getInt("PT_DISABLEREGEN"));
+    EXPECT_EQ(1u, lastSaved.getUint("LEVELUPSOUND"));
     EXPECT_EQ(5, party->getList("PT_PAZSIDELIST").back()->getInt("FORFEITCONDS"));
     EXPECT_EQ(4, party->getList("PT_PAZSIDELIST").back()->getInt("FORFEITVIOL"));
     EXPECT_EQ(party->getList("PT_AVAIL_NPCS").size(), 12);
@@ -706,13 +753,14 @@ TEST(SaveWideSnapshot, rich_k2_writes_title_specific_party_pc_puppet_and_nfo) {
     EXPECT_EQ(party->getList("PT_INFLUENCE").size(), 12);
     EXPECT_EQ(party->getUint("PT_ITEM_COMPONEN"), 41u);
     EXPECT_EQ(party->getUint("PT_ITEM_CHEMICAL"), 17u);
-    EXPECT_TRUE(party->getBool("PT_DISABLEMAP"));
     EXPECT_EQ(party->getList("PT_COM_MSG_LIST").size(), 1);
     Game loaded(GameID::TSL, "", engine.options(), engine.services(), console);
     TestGameModule::deserializePartyTable(loaded, *party);
     EXPECT_EQ(loaded.party().persistedState().influence[0], 73);
     EXPECT_TRUE(loaded.party().persistedState().puppetAvailable[0]);
     EXPECT_EQ(loaded.party().pazaakCardCount(), 24);
+    EXPECT_TRUE(loaded.party().isMapDisabled());
+    EXPECT_FALSE(loaded.party().isHealthRegenerationDisabled());
     EXPECT_EQ(5, loaded.party().forfeitConditions());
     EXPECT_EQ(4, loaded.party().lastForfeitViolation());
 

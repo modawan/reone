@@ -18,6 +18,7 @@
 #include "reone/game/party.h"
 #include "reone/game/reputes.h"
 #include "reone/game/saveprovenance.h"
+#include "reone/game/twodautil.h"
 #include "reone/resource/format/gffreader.h"
 #include "reone/resource/format/gffwriter.h"
 #include "reone/resource/gff.h"
@@ -220,6 +221,11 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     }
 
     auto result = rootFromShadow(_game, SaveResourceKind::PartyTable);
+    // The map and regeneration switches and the forfeit conditions are kept
+    // in the lists below, never on the table itself.
+    for (const char *field : {"PT_DISABLEMAP", "PT_DISABLEREGEN", "FORFEITVIOL", "FORFEITCONDS"}) {
+        removeSaveField(*result, field);
+    }
     if (tsl) {
         put(*result, Gff::Field::newCExoString("PT_PCNAME", state.pcName));
         put(*result, Gff::Field::newDword("PT_ITEM_COMPONEN", state.itemComponent));
@@ -236,8 +242,6 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
         for (const char *field : k2Only) removeSaveField(*result, field);
         removeSaveField(*result, "PT_INFLUENCE");
         removeSaveField(*result, "PT_COM_MSG_LIST");
-        removeSaveField(*result, "PT_DISABLEMAP");
-        removeSaveField(*result, "PT_DISABLEREGEN");
     }
 
     put(*result, Gff::Field::newDword(
@@ -317,9 +321,23 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
                                     .build());
         }
         put(*result, Gff::Field::newList("PT_INFLUENCE", std::move(influence)));
-        put(*result, Gff::Field::newInt("PT_DISABLEMAP", state.mapDisabled));
-        put(*result, Gff::Field::newInt(
-            "PT_DISABLEREGEN", state.regenerationDisabled));
+
+        // The base items' cost multipliers, kept as they were loaded, carry
+        // the map and regeneration switches in their last entry. A table
+        // without them starts with a neutral multiplier for each base item.
+        auto multipliers = result->getList("PT_COST_MULT_LIS");
+        if (multipliers.empty()) {
+            const int baseItems = getRequiredTwoDA(_game._services.resource.twoDas, "baseitems")->getRowCount();
+            for (int row = 0; row < baseItems; ++row) {
+                multipliers.push_back(Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 1.0f)).build());
+            }
+        }
+        if (multipliers.empty()) {
+            throw ValidationException("no base item cost multiplier to carry the map and regeneration switches");
+        }
+        put(*multipliers.back(), Gff::Field::newInt("PT_DISABLEMAP", state.mapDisabled));
+        put(*multipliers.back(), Gff::Field::newInt("PT_DISABLEREGEN", state.regenerationDisabled));
+        put(*result, Gff::Field::newList("PT_COST_MULT_LIS", std::move(multipliers)));
     }
 
     const size_t tutorialBytes = tsl ? Party::kTutorialShownBytes : Party::kK1TutorialShownBytes;
