@@ -1335,8 +1335,9 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
     put(record, Gff::Field::newByte("StealthMode", creature._stealthMode));
     // Every creature searches for mines at all times.
     put(record, Gff::Field::newByte("DetectMode", 1));
-    // The size its appearance gives it; a record kept from a save has its own.
-    if (creature._hasSizeCategory && !record.has("CreatureSize")) {
+    // The size its appearance gives it now, over any a kept record has. One
+    // whose appearance names no size keeps what its record has.
+    if (creature._hasSizeCategory) {
         put(record, Gff::Field::newInt("CreatureSize", static_cast<int>(creature._size)));
     }
     if (_game.isTSL()) {

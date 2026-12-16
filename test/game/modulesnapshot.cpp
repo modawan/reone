@@ -2772,17 +2772,26 @@ TEST_F(SnapshotFixture, creature_records_name_the_area_the_creature_stands_in) {
     EXPECT_EQ(areaId, detached->getUint("AreaId", kSavedRuntimeInvalidObjectId));
 }
 
-TEST_F(SnapshotFixture, creature_record_names_its_size_unless_the_kept_one_does) {
+TEST_F(SnapshotFixture, creature_record_names_the_size_its_appearance_gives_it) {
     auto made = game.newCreature();
     made->setPC(false);
     TestGameModule::addSnapshotObject(*area, made);
     TestGameModule::setSizeCategory(*made, CreatureSize::Large);
+    // A kept record's size is replaced by the one the appearance gives now.
     auto kept = game.newCreature();
     kept->setPC(false);
     TestGameModule::addSnapshotObject(*area, kept);
     TestGameModule::setSizeCategory(*kept, CreatureSize::Large);
     auto earlier = Gff::Builder().type(0xbead).field(Gff::Field::newInt("CreatureSize", 5)).build();
     kept->captureSaveRecord(
+        *earlier,
+        SerializedIdentityContext::moduleGraph("tat_m17ab"),
+        {SaveRecordOriginKind::ActiveGitObject, "tat_m17ab"});
+    // An appearance that names no size leaves the kept record's.
+    auto unsized = game.newCreature();
+    unsized->setPC(false);
+    TestGameModule::addSnapshotObject(*area, unsized);
+    unsized->captureSaveRecord(
         *earlier,
         SerializedIdentityContext::moduleGraph("tat_m17ab"),
         {SaveRecordOriginKind::ActiveGitObject, "tat_m17ab"});
@@ -2795,7 +2804,10 @@ TEST_F(SnapshotFixture, creature_record_names_its_size_unless_the_kept_one_does)
     EXPECT_EQ(4, madeRecord->getInt("CreatureSize"));
     auto keptRecord = recordById(*saved.snapshot->git, "Creature List", kept->id());
     ASSERT_TRUE(keptRecord);
-    EXPECT_EQ(5, keptRecord->getInt("CreatureSize"));
+    EXPECT_EQ(4, keptRecord->getInt("CreatureSize"));
+    auto unsizedRecord = recordById(*saved.snapshot->git, "Creature List", unsized->id());
+    ASSERT_TRUE(unsizedRecord);
+    EXPECT_EQ(5, unsizedRecord->getInt("CreatureSize"));
 }
 
 TEST_F(SnapshotFixture, creature_record_out_of_combat_carries_an_empty_round) {
