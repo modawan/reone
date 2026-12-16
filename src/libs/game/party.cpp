@@ -873,11 +873,16 @@ static int acquiredPazaakCardSlot(int variation, bool tsl) {
     return 0;
 }
 
-bool Party::isCountedItem(const Item &item) const {
+bool Party::holdsPartyItems(const Creature &creature) const {
+    return creature.isPC() || isMember(creature) || actualPlayer().get() == &creature;
+}
+
+bool Party::isCountedItem(const Item &item, bool partyHeld) const {
     switch (item.itemType()) {
     case Item::kCreditsItemType:
-    case Item::kPazaakCardItemType:
         return true;
+    case Item::kPazaakCardItemType:
+        return partyHeld;
     case Item::kChemicalsItemType:
     case Item::kComponentsItemType:
         return _game.isTSL();
@@ -930,21 +935,27 @@ void Party::acquireCountedItemAsPlayer(Creature &player, const Item &item) {
     }
 }
 
-// The creature possessing a container item counts the credits and pazaak
-// cards put into it; none counts what any other item receives.
-static std::shared_ptr<Creature> containerCarrier(const Object &receiver, const Item &item) {
+// The creature possessing a container item counts the credits put into it,
+// and for the party the pazaak cards too; none counts what any other item
+// receives.
+static std::shared_ptr<Creature> containerCarrier(const Party &party, const Object &receiver, const Item &item) {
     const auto *container = dyn_cast<const Item>(&receiver);
-    if (!container || !container->isContainer() || !(item.isCredits() || item.itemType() == Item::kPazaakCardItemType)) {
+    if (!container || !container->isContainer()) {
         return nullptr;
     }
-    return std::dynamic_pointer_cast<Creature>(container->possessor());
+    auto carrier = std::dynamic_pointer_cast<Creature>(container->possessor());
+    const bool card = item.itemType() == Item::kPazaakCardItemType;
+    if (!carrier || !(item.isCredits() || (card && party.holdsPartyItems(*carrier)))) {
+        return nullptr;
+    }
+    return carrier;
 }
 
 bool Party::countsReceivedItem(const Object &receiver, const Item &item) const {
-    if (isa<Creature>(&receiver)) {
-        return isCountedItem(item);
+    if (const auto *creature = dyn_cast<const Creature>(&receiver)) {
+        return isCountedItem(item, holdsPartyItems(*creature));
     }
-    return containerCarrier(receiver, item) != nullptr;
+    return containerCarrier(*this, receiver, item) != nullptr;
 }
 
 void Party::acquireReceivedItem(Object &receiver, const Item &item) {
@@ -952,7 +963,7 @@ void Party::acquireReceivedItem(Object &receiver, const Item &item) {
         acquireCountedItem(*creature, item);
         return;
     }
-    const auto carrier = containerCarrier(receiver, item);
+    const auto carrier = containerCarrier(*this, receiver, item);
     if (item.isCredits()) {
         addCreatureCount(*carrier, HeldCount::Credits, item.stackSize());
     } else {

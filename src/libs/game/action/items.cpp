@@ -68,7 +68,7 @@ bool GiveItemAction::queue(Game &game, Object &giver, std::shared_ptr<Item> item
 // A creature gives from within use range of the receiver: out of it, it goes
 // to the receiver's use point, running when it sets off more than five metres
 // from it, and turns to that point. Credits it gives come out of its credits,
-// and a pazaak card out of the party's collection. A count short of the stack
+// and a pazaak card the party gives out of its collection. A count short of the stack
 // is split off it; otherwise the stack moves. A creature or placeable
 // receives the item (a creature counts credits and the other counted items it
 // acquires). The item is announced lost by the one it leaves and acquired by
@@ -91,7 +91,7 @@ void GiveItemAction::execute(std::shared_ptr<Action> self, Object &actor, float 
         }
         if (_item->itemType() == Item::kCreditsItemType) {
             party.removeCreatureGold(*giver, _item->stackSize());
-        } else if (_item->itemType() == Item::kPazaakCardItemType) {
+        } else if (_item->itemType() == Item::kPazaakCardItemType && party.holdsPartyItems(*giver)) {
             // The card a pazaak card item stands for is its model variation,
             // counted from one.
             party.removePazaakCards(_item->modelVariation() - 1, _item->stackSize());

@@ -265,6 +265,14 @@ void Object::placeItem(std::vector<std::shared_ptr<Item>> &items, std::shared_pt
     items.insert(items.begin() + position, std::move(item));
 }
 
+bool Object::joinsStack(const Item &item, const Item &stack) const {
+    const auto *creature = dyn_cast<const Creature>(this);
+    if (creature && !_game.party().holdsPartyItems(*creature) && item.isDropable() != stack.isDropable()) {
+        return false;
+    }
+    return stack.isStackCompatibleWith(item);
+}
+
 std::shared_ptr<Item> Object::appendOwnedItemCandidate(
     std::vector<std::shared_ptr<Item>> &items,
     const std::shared_ptr<Item> &item) {
@@ -272,7 +280,7 @@ std::shared_ptr<Item> Object::appendOwnedItemCandidate(
         throw ValidationException("Cannot stage a null owned Item");
     }
     for (const auto &existing : items) {
-        if (!existing || existing.get() == item.get() || !existing->isStackCompatibleWith(*item)) {
+        if (!existing || existing.get() == item.get() || !joinsStack(*item, *existing)) {
             continue;
         }
         if (existing->mergeStackFrom(*item)) {
@@ -1656,7 +1664,7 @@ std::shared_ptr<Item> Object::addItem(const std::shared_ptr<Item> &item, ItemSta
     }
     if (stacking == ItemStacking::Join) {
         for (const auto &existing : _items) {
-            if (!existing->isStackCompatibleWith(*item)) {
+            if (!joinsStack(*item, *existing)) {
                 continue;
             }
             if (existing->mergeStackFrom(*item)) {
