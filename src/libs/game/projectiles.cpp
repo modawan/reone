@@ -213,6 +213,12 @@ static glm::quat throwOrientation(const Object &source) {
     return glm::rotation(glm::vec3(0, 1, 0), glm::normalize(thrown));
 }
 
+// The attack animations of a creature model.
+static constexpr int kCreatureAttackAnimation = 288;
+static constexpr int kCreatureRapidShotAnimation = 289;
+static constexpr int kCreatureSniperShotAnimation = 351;
+static constexpr int kCreaturePowerBlastAnimation = 361;
+
 int rangedAttackAnimation(int attackType, CreatureWieldType wield, bool creatureModel) {
     // Rows per wield: blaster pistol, dual pistols, blaster rifle, none, heavy weapon.
     static constexpr int basic[] {217, 231, 239, 0, 352};
@@ -220,25 +226,25 @@ int rangedAttackAnimation(int attackType, CreatureWieldType wield, bool creature
     static constexpr int sniper[] {219, 233, 241, 0, 354};
     static constexpr int power[] {362, 363, 364, 0, 365};
     const int *rows = basic;
-    int creatureRow = 288;
+    int creatureRow = kCreatureAttackAnimation;
     switch (static_cast<FeatType>(attackType)) {
     case FeatType::MultiShot:
     case FeatType::RapidShot:
     case FeatType::ImprovedRapidShot:
         rows = rapid;
-        creatureRow = 289;
+        creatureRow = kCreatureRapidShotAnimation;
         break;
     case FeatType::ImprovedSniperShot:
     case FeatType::SniperShot:
     case FeatType::MasterSniperShot:
         rows = sniper;
-        creatureRow = 351;
+        creatureRow = kCreatureSniperShotAnimation;
         break;
     case FeatType::ImprovedPowerBlast:
     case FeatType::PowerBlast:
     case FeatType::MasterPowerBlast:
         rows = power;
-        creatureRow = 361;
+        creatureRow = kCreaturePowerBlastAnimation;
         break;
     default:
         break;
@@ -288,19 +294,45 @@ void Projectiles::init() {
     }
 }
 
+// The attack whose discharges a creature model's attack borrows when it has
+// none of its own: Power Blast is a single heavy shot, as Sniper Shot is.
+static std::optional<int> borrowedCreatureAttack(int animation) {
+    switch (animation) {
+    case kCreaturePowerBlastAnimation:
+        return kCreatureSniperShotAnimation;
+    case kCreatureSniperShotAnimation:
+    case kCreatureRapidShotAnimation:
+        return kCreatureAttackAnimation;
+    default:
+        return std::nullopt;
+    }
+}
+
 std::optional<ProjectileSpec> Projectiles::discharge(int animation, const Creature &attacker) const {
+    for (std::optional<int> attack = animation; attack; attack = borrowedCreatureAttack(*attack)) {
+        if (auto spec = ownDischarge(*attack, attacker)) {
+            return spec;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<ProjectileSpec> Projectiles::ownDischarge(int animation, const Creature &attacker) const {
     const std::string animationLabel = std::to_string(animation);
     std::string label = animationLabel;
     const auto animationRow = _discharges.find(animationLabel);
     if (animationRow != _discharges.end() && animationRow->second.droid) {
         // Droid rows are selected by the appearance race and prefixed with its
-        // droiddischarge cell. An empty cell selects no row.
+        // droiddischarge cell, or with that of its plain attack when empty.
         std::string prefix;
         const auto race = _droidPrefixes.find(boost::to_lower_copy(attacker.appearanceRace()));
         if (race != _droidPrefixes.end()) {
-            const auto found = race->second.find(animationLabel);
-            if (found != race->second.end()) {
-                prefix = found->second;
+            for (const auto &column : {animationLabel, std::to_string(kCreatureAttackAnimation)}) {
+                const auto found = race->second.find(column);
+                if (found != race->second.end() && !found->second.empty()) {
+                    prefix = found->second;
+                    break;
+                }
             }
         }
         label = prefix + "_" + animationLabel;
@@ -510,11 +542,10 @@ void Projectiles::startLeg(ActiveProjectile &active, Game &game, ServicesView &s
             }
             // A grenade is silent as it is thrown. Each bounce plays, where it
             // happens, the grenadesnd.2da sound of the surface the grenade
-            // lands on next, as a combat sound. The row is that surface's bit
-            // (1 << surface), not its number; a row past the table or with no
-            // sound plays nothing.
+            // lands on next, as a combat sound. A surface past the table or
+            // with no sound plays nothing.
             if (s.leg > 0 && leg.surface) {
-                const auto row = static_cast<size_t>(1) << *leg.surface;
+                const auto row = static_cast<size_t>(*leg.surface);
                 if (row < _grenadeSounds.size() && !_grenadeSounds[row].empty()) {
                     if (auto clip = services.resource.audioClips.get(_grenadeSounds[row])) {
                         services.audio.mixer.play(std::move(clip), audio::AudioType::Sound, kCombatSoundGroup, 1.0f, false, s.position);

@@ -111,7 +111,10 @@ public:
                                       const SafeProjectileShot &shot, Game &game, ServicesView &services) = 0;
     virtual std::vector<SavedProjectile> savePresentations() const = 0;
     virtual void restorePresentations(std::vector<SavedProjectile> records, Game &game, ServicesView &services) = 0;
-    /** Discharge row of \p animation (an animations.2da index) for \p attacker. */
+    /**
+     * Discharge row of \p animation (an animations.2da index) for \p attacker.
+     * A creature model's attack without a row takes that of a simpler attack.
+     */
     virtual std::optional<ProjectileSpec> discharge(int animation, const Creature &attacker) const = 0;
 };
 
@@ -173,6 +176,8 @@ private:
      * from when it sets out until it first arrives.
      */
     void startFlightSound(ActiveProjectile &active, ServicesView &services);
+    /** The row of \p animation itself. */
+    std::optional<ProjectileSpec> ownDischarge(int animation, const Creature &attacker) const;
 };
 
 } // namespace game

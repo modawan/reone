@@ -4789,6 +4789,19 @@ TEST(AddMultiClass, a_third_class_casts_a_power_for_a_script) {
     EXPECT_EQ(2, selection->classIndex);
 }
 
+TEST(SpellProjectileTime, close_projectiles_never_hang_in_the_air) {
+    Spell spell;
+    spell.projectile = true;
+    const auto timeTo = [&spell](float distance) {
+        return spellProjectileTimeMilliseconds(spell, glm::vec3(0.0f), glm::vec3(distance, 0.0f, 0.0f), ProjectilePathType::Default);
+    };
+
+    EXPECT_EQ(1u, timeTo(0.0f));
+    EXPECT_EQ(250u, timeTo(0.5f));
+    EXPECT_EQ(375u, timeTo(0.75f));
+    EXPECT_EQ(500u, timeTo(1.0f));
+}
+
 TEST(XPStatusSummary, should_format_plot_xp_text_and_leave_token_zero_set) {
     TestEngine &engine = testEngine();
     StubConsole console;
