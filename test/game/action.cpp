@@ -703,6 +703,28 @@ TEST(Action, follow_leader_keeps_running_once_the_follower_is_with_the_leader) {
     EXPECT_FALSE(action->isCompleted());
 }
 
+// H. Following never ends of itself, so an action queued behind it takes its
+// place: a conversation a script queues on a follower starts.
+TEST(Action, follow_leader_gives_way_to_an_action_queued_behind_it) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+
+    auto leader = game.newCreature();
+    game.party().addMember(kNpcPlayer, leader);
+    auto follower = game.newCreature();
+    ASSERT_TRUE(game.party().addAvailableMember(0, follower));
+    ASSERT_TRUE(game.party().addMember(0, follower));
+    ASSERT_EQ(leader->position(), follower->position());
+
+    auto follow = game.newAction<FollowLeaderAction>();
+    follower->addAction(follow);
+    follower->addAction(game.newAction<WaitAction>(1.0f));
+    follow->execute(follow, *follower, 1.0f);
+
+    EXPECT_TRUE(follow->isCompleted());
+}
+
 // F. "All commands will remove a RandomWalk() from the action queue if there
 // is one in place" (nwscript.nss, ActionRandomWalk).
 TEST(Action, a_queued_action_removes_a_random_walk_with_its_moves_and_pauses) {
