@@ -11647,6 +11647,11 @@ void Creature::finalizeModel(ModelSceneNode &body) {
         }
     }
 
+    // A hologram is one with all it wears and holds.
+    if (_hologram) {
+        body.setHologramTexture(_services.resource.textures.get("holotex", TextureUsage::MainTex));
+    }
+
     // A rebuilt body keeps whatever its hands and head have put away.
     presentHandItems(body);
     presentHeadItem(body);
@@ -12123,6 +12128,9 @@ void Creature::deserializeAll(
     gff.readByte(_bodyVariation, "BodyVariation");
     gff.readByte(_textureVar, "TextureVar");
     gff.readBool(_partyInteract, "PartyInteract");
+    if (_game.isTSL()) {
+        gff.readBool(_hologram, "Hologram");
+    }
     // A TSL creature can start with its rendering off.
     uint8_t willNotRender {0};
     if (_game.isTSL() && gff.readByte(willNotRender, "WillNotRender")) {
