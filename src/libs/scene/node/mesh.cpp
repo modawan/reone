@@ -224,6 +224,9 @@ bool MeshSceneNode::shouldRender() const {
     if (!mesh || !mesh->render || _alpha * _model.fadeAlpha() <= kMinRenderedAlpha) {
         return false;
     }
+    if (mesh->hiddenInHolograms && isHologram()) {
+        return false;
+    }
     // Renderability depends on the diffuse texture effectively bound to this node,
     // not on whether the model itself authored one. Creature bodies routinely defer
     // their skin to a runtime override applied through setMainTexture.
@@ -231,7 +234,8 @@ bool MeshSceneNode::shouldRender() const {
 }
 
 bool MeshSceneNode::shouldCastShadows() const {
-    if (_projectedBeam) {
+    // A hologram is light, and casts no shadow.
+    if (_projectedBeam || isHologram()) {
         return false;
     }
     std::shared_ptr<ModelNode::TriangleMesh> mesh(_modelNode.mesh());
@@ -251,8 +255,12 @@ bool MeshSceneNode::shouldCastShadows() const {
     }
 }
 
+bool MeshSceneNode::isHologram() const {
+    return _model.hologramTexture() && !_modelNode.isSaberMesh();
+}
+
 bool MeshSceneNode::isTransparent() const {
-    if (_projectedBeam) {
+    if (_projectedBeam || isHologram()) {
         return true;
     }
     // Under Force Sight, glowing and see-through models are blended over the
@@ -287,6 +295,9 @@ bool MeshSceneNode::isTransparent() const {
 bool MeshSceneNode::writesBlendedDepth() const {
     if (_projectedBeam) {
         return false;
+    }
+    if (isHologram()) {
+        return true;
     }
     if (_sceneGraph.isForceSightEnabled() && _model.forceSightStyle() != ModelSceneNode::ForceSightStyle::Grey) {
         return false;
@@ -449,6 +460,20 @@ void MeshSceneNode::addMainTexture(Material &material, Texture &texture) const {
     }
 }
 
+// A hologram texture of frames runs on the scene's texture clock too.
+void MeshSceneNode::addHologramTexture(Material &material) const {
+    if (!isHologram()) {
+        return;
+    }
+    auto &texture = *_model.hologramTexture();
+    if (texture.is2DArray()) {
+        material.textures.insert({TextureUnits::hologramArray, texture});
+        material.hologramFrame = getCycleFrame(texture, _sceneGraph.textureTime());
+    } else {
+        material.textures.insert({TextureUnits::hologram, texture});
+    }
+}
+
 void MeshSceneNode::render(IRenderPass &pass) {
     if (_projectedBeam) {
         renderProjectedBeam(pass);
@@ -513,6 +538,7 @@ void MeshSceneNode::render(IRenderPass &pass) {
     material.unscaledLights = isLitUnscaled(_model.usage());
     material.faceCulling = _nodeTextures.diffuse->features().decal ? FaceCullMode::None : FaceCullMode::Back;
     applyForceSight(material);
+    addHologramTexture(material);
     drawWithMaterial(pass, material);
 }
 
@@ -608,6 +634,7 @@ void MeshSceneNode::renderBlendedDepth(IRenderPass &pass) {
     Material material;
     material.type = MaterialType::BlendedModelDepth;
     addMainTexture(material, *_nodeTextures.diffuse);
+    addHologramTexture(material);
     material.uv = glm::mat3x4(
         glm::vec4(1.0f, 0.0f, 0.0f, 0.0f),
         glm::vec4(0.0f, 1.0f, 0.0f, 0.0f),

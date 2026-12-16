@@ -3,6 +3,7 @@
 
 #include "i_fog.glsl"
 #include "i_forcesight.glsl"
+#include "i_hologram.glsl"
 #include "i_math.glsl"
 #include "i_lighting.glsl"
 #include "i_normalmap.glsl"
@@ -46,6 +47,24 @@ void main() {
                              : texture(sMainTex, uv);
     vec3 diffuseColor = mainTexSample.rgb;
     float diffuseAlpha = mainTexSample.a;
+
+    if (isFeatureEnabled(FEATURE_HOLOGRAM)) {
+        // A hologram is not lit.
+        vec4 hologram = sampleHologram(fragPosWorld.xyz);
+        if (hologram.a == 0.0 || uColor.a == 0.0) {
+            discard;
+        }
+        vec4 color = hologramColor(diffuseColor, hologram, uForceSight != 0, uColor.a);
+        // What shows through it is in the fog already.
+        if (isFeatureEnabled(FEATURE_FOG)) {
+            color.rgb = mix(color.rgb, uFogColor.rgb * color.a, getFog(fragPosWorld.xyz));
+        }
+        float hologramWeight = OIT_weight(gl_FragCoord.z, color.a);
+        fragColor1 = vec4(color.rgb / color.a * hologramWeight, color.a);
+        fragColor2 = vec4(hologramWeight);
+        fragAdditive = vec4(0.0);
+        return;
+    }
 
     vec3 normal = getNormal(uv);
 

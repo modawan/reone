@@ -68,10 +68,13 @@ public:
     bool shouldCastShadows() const;
 
     bool isTransparent() const;
+    /** Whether the mesh is drawn as a hologram, as its model is; a lightsaber's blade is not. */
+    bool isHologram() const;
     /**
      * A blended mesh writes its depth where it shows, as an opaque one does,
-     * so what it covers stays hidden; an additive one does not, and neither
-     * does a model drawn see-through or glowing under Force Sight.
+     * so what it covers stays hidden, and so does a hologram; an additive one
+     * does not, and neither does a model drawn see-through or glowing under
+     * Force Sight.
      */
     bool writesBlendedDepth() const;
 
@@ -169,6 +172,8 @@ private:
     void drawWithMaterial(IRenderPass &pass, graphics::Material &material);
     /** Adds \p texture to \p material as its main texture, at its current frame if it has frames. */
     void addMainTexture(graphics::Material &material, graphics::Texture &texture) const;
+    /** Adds the hologram texture to \p material, at its current frame if it has frames, when drawn as one. */
+    void addHologramTexture(graphics::Material &material) const;
     /** Sets the Force Sight look of the model on \p material. */
     void applyForceSight(graphics::Material &material) const;
     /** Rebuilds the beam geometry for where the target is now and draws it. */

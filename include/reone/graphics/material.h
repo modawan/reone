@@ -47,6 +47,8 @@ public:
     int bumpMapFrame {0};
     /** The frame of a main texture that cycles through frames, bound to TextureUnits::mainTexArray. */
     int mainTexFrame {0};
+    /** The frame of a hologram texture that cycles through frames, bound to TextureUnits::hologramArray. */
+    int hologramFrame {0};
     float shellOffset {0.0f};
 
     glm::vec3 ambientColor {1.0f};

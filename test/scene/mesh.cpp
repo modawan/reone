@@ -218,6 +218,29 @@ TEST(MeshSceneNode, should_cull_aabb_mesh_despite_runtime_texture) {
     EXPECT_FALSE(fixture.meshNode("walkmesh_g").shouldRender());
 }
 
+TEST(MeshSceneNode, should_blend_a_hologram_without_a_shadow_and_leave_out_the_meshes_hidden_in_one) {
+    // given
+    MeshFixture fixture;
+    fixture.addMesh(1, "body_g", "some_texture")->shadow = true;
+    fixture.addMesh(2, "hair_g", "some_texture")->hiddenInHolograms = true;
+    fixture.build();
+    auto &body = fixture.meshNode("body_g");
+    auto &hair = fixture.meshNode("hair_g");
+    EXPECT_FALSE(body.isTransparent());
+    EXPECT_TRUE(body.shouldCastShadows());
+    EXPECT_TRUE(hair.shouldRender());
+
+    // when
+    fixture.node->setHologramTexture(fixture.texture);
+
+    // then
+    EXPECT_TRUE(body.shouldRender());
+    EXPECT_TRUE(body.isTransparent());
+    EXPECT_TRUE(body.writesBlendedDepth());
+    EXPECT_FALSE(body.shouldCastShadows());
+    EXPECT_FALSE(hair.shouldRender());
+}
+
 TEST(MeshSceneNode, should_propagate_runtime_texture_to_every_mesh_of_a_model) {
     // given
     MeshFixture fixture;

@@ -18,6 +18,8 @@ const int FEATURE_FORCEGLOW = 1 << 16;
 const int FEATURE_MAINTEXARRAY = 1 << 17;
 const int FEATURE_PUNCHTHROUGH = 1 << 18;
 const int FEATURE_UNSCALEDLIGHTS = 1 << 19;
+const int FEATURE_HOLOGRAM = 1 << 20;
+const int FEATURE_HOLOGRAMARRAY = 1 << 21;
 
 layout(std140) uniform Locals {
     mat4 uModel;
@@ -36,6 +38,7 @@ layout(std140) uniform Locals {
     float uBillboardSize;
     float uShellOffset;
     int uMainTexFrame;
+    int uHologramFrame;
 };
 
 uniform int uEnvMapDerivedLayer;

@@ -58,6 +58,8 @@ struct UniformsFeatureFlags {
     static constexpr int maintexarray = 1 << 17;
     static constexpr int punchthrough = 1 << 18;
     static constexpr int unscaledlights = 1 << 19;
+    static constexpr int hologram = 1 << 20;
+    static constexpr int hologramarray = 1 << 21;
 };
 
 struct alignas(16) GlobalUniformsLight {
@@ -132,7 +134,8 @@ struct LocalUniforms {
     float waterAlpha;
     float billboardSize;
     float shellOffset;
-    int mainTexFrame; /**< the frame of a main texture that cycles through frames */
+    int mainTexFrame;  /**< the frame of a main texture that cycles through frames */
+    int hologramFrame; /**< the frame of a hologram texture that cycles through frames */
 
     LocalUniforms() {
         reset();
@@ -155,6 +158,7 @@ struct LocalUniforms {
         billboardSize = 1.0f;
         shellOffset = 0.0f;
         mainTexFrame = 0;
+        hologramFrame = 0;
     }
 };
 

@@ -817,6 +817,15 @@ void ModelSceneNode::applyLookAt(float dt) {
 
 // END Head look-at
 
+void ModelSceneNode::setHologramTexture(std::shared_ptr<Texture> texture) {
+    _hologramTexture = std::move(texture);
+    for (auto &[_, attachment] : _attachments) {
+        if (attachment->type() == SceneNodeType::Model) {
+            static_cast<ModelSceneNode *>(attachment)->setHologramTexture(_hologramTexture);
+        }
+    }
+}
+
 void ModelSceneNode::setHiliteColor(std::optional<glm::vec3> color) {
     _hiliteColor = color;
     for (auto &[_, attachment] : _attachments) {

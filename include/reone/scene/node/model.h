@@ -363,6 +363,17 @@ public:
 
     // END Head look-at
 
+    // Hologram
+
+    /**
+     * Draws the model and its attached models as a hologram, in the colours
+     * and lines of \p texture; without one they are drawn as usual.
+     */
+    void setHologramTexture(std::shared_ptr<graphics::Texture> texture);
+    const std::shared_ptr<graphics::Texture> &hologramTexture() const { return _hologramTexture; }
+
+    // END Hologram
+
     // Hilite
 
     /** Multiply the diffuse colour and add to the emissive colour of every mesh, attachments included. */
@@ -448,6 +459,7 @@ private:
     // END Head look-at
 
     float _fadeAlpha {1.0f};
+    std::shared_ptr<graphics::Texture> _hologramTexture;
     std::optional<glm::vec3> _hiliteColor;
     std::optional<glm::vec3> _illumination;
     ForceSightStyle _forceSightStyle {ForceSightStyle::Grey};
