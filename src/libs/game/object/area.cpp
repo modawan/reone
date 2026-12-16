@@ -4814,8 +4814,7 @@ void Area::updatePerceptionPair(
     if (!newly) {
         return;
     }
-    // A new sighting starts the observer's stealth experience timer, a party
-    // member's too.
+    // A new sighting starts an enemy's stealth experience timer.
     if (present) {
         if (seen && !observer->perception().sees(id)) {
             observer->setObjectSeen(target, true);
