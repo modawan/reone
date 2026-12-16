@@ -91,6 +91,8 @@ struct Projectiles::ActiveProjectile {
     std::shared_ptr<scene::ModelSceneNode> flash;
     /** The sound looping above the projectile until it first arrives. */
     std::shared_ptr<audio::AudioSource> flightSound;
+    /** The creature that turns the bolt aside has swung at it. */
+    bool deflectionShown {false};
     ~ActiveProjectile() {
         if (model) {
             model->graph().removeRoot(*model);
@@ -879,6 +881,25 @@ static void presentBoltSpark(Area &area, const SavedProjectile &projectile) {
                          projectile.orientation * glm::vec3(0.0f, 1.0f, 0.0f), hit ? "impact" : "impact_bolt");
 }
 
+// A creature swings at a bolt it turns aside once the bolt is this many seconds away.
+static constexpr float kDeflectionLead = 0.11f;
+
+// A parried or deflected bolt is swung at as it nears the creature, unless the
+// creature is busy until it is there.
+static bool presentBoltDeflection(const SavedProjectile &projectile) {
+    const auto result = static_cast<AttackResultType>(projectile.combatResult);
+    if (projectile.kind != ProjectileKind::AttackBolt || projectile.leg != 0 ||
+        (result != AttackResultType::Parried && result != AttackResultType::Deflected)) {
+        return false;
+    }
+    const auto &leg = projectile.legs.front();
+    if (leg.duration - projectile.elapsed > kDeflectionLead) {
+        return false;
+    }
+    auto creature = std::dynamic_pointer_cast<Creature>(leg.target.boundObject());
+    return creature && creature->playBoltDeflection();
+}
+
 // A projectile shows between its legs, as one carrying on from a restore,
 // unless it is a thrown lightsaber, whose model is made only as one of its
 // legs sets out.
@@ -963,6 +984,9 @@ void Projectiles::update(float dt, Game &game, ServicesView &services) {
                         s.orientation = glm::rotation(glm::vec3(0, 1, 0), glm::normalize(direction));
                     }
                 }
+                if (!active.deflectionShown) {
+                    active.deflectionShown = presentBoltDeflection(s);
+                }
                 if (s.elapsed < leg.duration) {
                     break;
                 }
@@ -988,6 +1012,11 @@ void Projectiles::update(float dt, Game &game, ServicesView &services) {
                         presentBoltSpark(*game.module()->area(), s);
                     }
                     break;
+                }
+                // A bolt that bounces off a shield throws sparks there.
+                if (s.kind == ProjectileKind::AttackBolt &&
+                    static_cast<AttackResultType>(s.combatResult) == AttackResultType::ShieldHit) {
+                    game.module()->area()->presentVisualAt(kMetalParrySparksVisual, s.position);
                 }
                 startLeg(active, game, services);
             }

@@ -1642,6 +1642,13 @@ public:
     void playOverlayAnimation(AnimationType type);
     void playOverlayAnimation(const std::string &clip);
     /**
+     * Turns a bolt about to arrive aside, as a layer, with the deflection clip
+     * of the weapon class.
+     *
+     * @return false when the creature is dead, or busy with a one-shot
+     */
+    bool playBoltDeflection();
+    /**
      * The variant of a melee attack animation, 1 to 5 in a cinematic exchange, never the last
      * one again, else 1 or 2.
      */
@@ -3675,6 +3682,8 @@ private:
     /** The flinch pose of hands with no flinch stands. */
     bool showsDamageFlinchPose() const;
     std::string getDamageFlinchAnimation() const;
+    /** A deflection clip, 1 or 2, of the weapon class; empty when it has none. */
+    std::string getBoltDeflectionAnimation(int variant) const;
     std::string getRunAnimation() const;
     std::string getStealthWalkAnimation() const;
     std::string getWalkAnimation() const;

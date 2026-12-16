@@ -1786,7 +1786,6 @@ bool Creature::isUnableToReact() const {
 
 static constexpr int kLargeSparksVisual = 4003;
 static constexpr int kLightsaberSparksVisual = 4004;
-static constexpr int kMetalParrySparksVisual = 4011;
 
 // A hit, a critical hit, an automatic hit or a resisted attack of a melee
 // swing lands; a parried or missed one clashes against a parrying target.
@@ -2035,6 +2034,35 @@ void Creature::presentFootstep(Area &area, int material) {
         position.z = water ? water->z + kAboveWater : _position.z + kUnseenWater;
     }
     area.presentModelAt(std::move(model), glm::translate(position) * glm::rotate(facing, glm::vec3 {0.0f, 0.0f, 1.0f}));
+}
+
+bool Creature::playBoltDeflection() {
+    if (isDead() || isTemporarilyDead() || !_sceneNode || isPlayingOneShotAnimation()) {
+        return false;
+    }
+    playOverlayAnimation(getBoltDeflectionAnimation(randomInt(1, 2)));
+    return true;
+}
+
+// Melee weapons have two clips a class. In TSL only lightsabers use them, and
+// the rest turn a bolt aside by hand, complex unarmed fighters with two clips
+// of their own.
+std::string Creature::getBoltDeflectionAnimation(int variant) const {
+    if (_modelType == ModelType::Creature) {
+        return "";
+    }
+    const CreatureWieldType wield = getWieldType();
+    const bool melee = wield == CreatureWieldType::SingleSword || wield == CreatureWieldType::DoubleBladedSword ||
+                       wield == CreatureWieldType::DualSwords;
+    if (!_game.isTSL()) {
+        return melee ? formatCombatAnimation("c%dn%d", wield, variant) : "";
+    }
+    const auto right = getEquippedItem(InventorySlots::rightWeapon);
+    const auto left = getEquippedItem(InventorySlots::leftWeapon);
+    const bool lightsabers = right && right->isLightsaber() && (!left || left->isLightsaber());
+    return (melee && lightsabers) || wield == CreatureWieldType::HandToHandComplex
+               ? formatCombatAnimation("c%dn%d", wield, variant)
+               : "deflect";
 }
 
 bool Creature::isShowingParry() const {
@@ -3691,7 +3719,9 @@ void Creature::playTopFireForgetAnimation() {
     presentEquippedItems(entry.clip);
     _oneShot = RunningOneShot {entry.clip, entry.source.id, layered, overlayRow, static_cast<float>(length)};
     setAnimationSource(entry.source);
-    if (entry.attack) {
+    // A body clip that is no attack lands no blow. One laid over a swing
+    // leaves the swing its attack.
+    if (entry.attack || !layered) {
         _swingAttack = entry.attack;
     }
 }

@@ -53,6 +53,9 @@ namespace game {
 /** Seconds a model shown once stays after its impact animation, for its last particles to go. */
 constexpr float kImpactModelHold = 3.0f;
 
+/** The visual effect of sparks thrown off metal, where lightsabers meet or a bolt bounces off a shield. */
+constexpr int kMetalParrySparksVisual = 4011;
+
 /**
  * Plays the impact animation of a model shown once, if it has one.
  *
