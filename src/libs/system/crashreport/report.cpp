@@ -31,6 +31,12 @@
 
 #include "report.h"
 
+#if defined(_MSC_VER) && defined(TRACY_ENABLE)
+// In windows.cpp.
+extern "C" void ReoneDbgHelpLock();
+extern "C" void ReoneDbgHelpUnlock();
+#endif
+
 namespace reone {
 
 namespace crashreport {
@@ -116,9 +122,19 @@ std::size_t capturedFrames() {
     return g_frameCount.load();
 }
 
+static std::string describeFrames(const boost::stacktrace::stacktrace &trace) {
+#if defined(_MSC_VER) && defined(TRACY_ENABLE)
+    struct DbgHelpLock {
+        DbgHelpLock() { ReoneDbgHelpLock(); }
+        ~DbgHelpLock() { ReoneDbgHelpUnlock(); }
+    } lock;
+#endif
+    return boost::stacktrace::to_string(trace);
+}
+
 void writeSymbolisedFrames(std::size_t frames) {
     auto trace = boost::stacktrace::stacktrace::from_dump(g_frames, frames * sizeof(NativeFrame));
-    writeToSink(boost::stacktrace::to_string(trace));
+    writeToSink(describeFrames(trace));
 }
 
 void writeRawFrames() {
@@ -258,7 +274,7 @@ static std::string symbolise(const boost::stacktrace::stacktrace &trace) {
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock {mutex};
 #endif
-    return boost::stacktrace::to_string(trace);
+    return crashreport::describeFrames(trace);
 }
 
 std::string currentBacktrace() {

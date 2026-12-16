@@ -24,6 +24,13 @@ target_compile_definitions(tracy PUBLIC
 
 target_link_libraries(tracy PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 
+# MSVC builds read backtraces through dbghelp, which is single-threaded and
+# which Tracy uses too. Both take the lock in crashreport/windows.cpp, whose
+# functions start with this prefix.
+if(MSVC)
+    target_compile_definitions(tracy PRIVATE TRACY_DBGHELP_LOCK=ReoneDbgHelp)
+endif()
+
 # MSVC builds pick these libraries up from pragmas in the client's source, and
 # MinGW needs them named. Below Windows 8.1 the client leaves its system
 # tracing out, so its sources are built for Windows 10, as Tracy's own build
