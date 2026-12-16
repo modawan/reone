@@ -99,6 +99,16 @@ void Party::loadPersistedState(PersistedState state) {
     setPersistedState(std::move(state));
 }
 
+float Party::itemCostMultiplier(const Item &item) const {
+    const auto &byTag = _persistedState.itemCostMultipliers;
+    if (const auto found = byTag.find(item.tag()); found != byTag.end()) {
+        return found->second;
+    }
+    const auto &byBaseItem = _persistedState.baseItemCostMultipliers;
+    const int baseItem = item.baseItemType();
+    return baseItem >= 0 && baseItem < static_cast<int>(byBaseItem.size()) ? byBaseItem[baseItem] : 1.0f;
+}
+
 void Party::setPazaakData(
     PazaakCardCounts counts,
     PazaakSideDeck sideDeck,

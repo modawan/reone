@@ -3989,6 +3989,13 @@ Game::PartyTable Game::parsePartyTable(const resource::Gff &ptGff) const {
         state.forfeitViolation = sideDeck.back()->getInt("FORFEITVIOL");
         state.forfeitConditions = sideDeck.back()->getInt("FORFEITCONDS");
     }
+    for (const auto &entry : ptGff.getList("PT_COST_MULT_LIS")) {
+        state.baseItemCostMultipliers.push_back(entry->getFloat("PT_COST_MULT_VAL", 1.0f));
+    }
+    for (const auto &entry : ptGff.getList("PT_ITEM_COST_LST")) {
+        state.itemCostMultipliers.insert_or_assign(
+            entry->getString("PT_ITEM_COST_TAG"), entry->getFloat("PT_ITEM_COST_VAL", 1.0f));
+    }
 
     for (const auto &entry : ptGff.getList("PT_DLG_MSG_LIST")) {
         table.dialogMessages.push_back(
@@ -11511,11 +11518,6 @@ void Game::finishPostDialogCharacterSwitch() {
             break;
         }
     }
-}
-
-float Game::baseItemCostMultiplier(int baseItem) const {
-    auto found = _baseItemCostMultipliers.find(baseItem);
-    return found != _baseItemCostMultipliers.end() ? found->second : 1.0f;
 }
 
 // A station opening over a screen leaves that screen as it was, as a panel

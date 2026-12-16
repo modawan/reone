@@ -1172,7 +1172,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeItem(
     put(*result, Gff::Field::newCExoLocString("DescIdentified", item._descIdentified.id(), item._descIdentified.str()));
     put(*result, Gff::Field::newByte("Charges", item._charges));
     put(*result, Gff::Field::newByte("MaxCharges", item._maxCharges));
-    put(*result, Gff::Field::newDword("Cost", item.cost(_game.baseItemCostMultiplier(item.baseItemType()))));
+    put(*result, Gff::Field::newDword("Cost", item.cost()));
     put(*result, Gff::Field::newDword("AddCost", item._addCost));
     put(*result, Gff::Field::newByte("Stolen", item._stolen));
     put(*result, Gff::Field::newWord("StackSize", item._stackSize));

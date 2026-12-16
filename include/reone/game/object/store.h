@@ -59,18 +59,22 @@ public:
 
     /** The bonuses a script opens the store with, each held to -100 to 100. */
     void setBonusMarks(int markUp, int markDown);
-    /** What the store asks for the item: its cost by the mark-up and its bonus, in percent. */
+    /**
+     * What the store asks for the item: its cost by the mark-up and its bonus,
+     * in percent. An item that costs anything is asked at least 1 credit for,
+     * unless the marks come to 0 or less.
+     */
     int buyPrice(const Item &item) const;
     /** What the store pays for the item: its cost by the mark-down and its bonus, in percent. */
     int sellPrice(const Item &item) const;
 
     /**
      * Takes an item into the stock. A plot item is refused and destroyed. An
-     * item identical to the first stocked item with its tag adds its stack
-     * there (never for an endless stock) and is destroyed. Otherwise the
-     * store files it, identified, by cost.
+     * item identical to one in stock adds its stack there (never for an
+     * endless stock) and is destroyed. Otherwise the store keeps it,
+     * identified, after the last item dearer than it.
      *
-     * @return the item filed, or none
+     * @return the item kept, or none
      */
     std::shared_ptr<Item> acquireItem(const std::shared_ptr<Item> &item);
     /**
@@ -126,16 +130,6 @@ private:
      * a field it lacks counts as 0, otherwise the current value stays.
      */
     void readPlacement(const resource::Gff &gff, bool zeroWhereMissing);
-    int itemCost(const Item &item) const;
-    /**
-     * Files an item by cost. An item cheaper than the first goes in before
-     * the last item dearer than it; any other joins an identical stack or
-     * goes first.
-     *
-     * @return whether the item is stocked as a stack of its own, rather than
-     *         taken in whole by another
-     */
-    bool fileItem(const std::shared_ptr<Item> &item);
 };
 
 } // namespace game

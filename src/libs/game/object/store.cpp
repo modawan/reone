@@ -18,6 +18,8 @@
 #include "reone/game/object/store.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 
 #include "reone/game/di/services.h"
 #include "reone/game/equipmentrules.h"
@@ -116,8 +118,8 @@ void Store::readPlacement(const resource::Gff &gff, bool zeroWhereMissing) {
 
 // Loaded stock lies dearest first, items of one cost in the order read. It
 // is filled cheapest first, the last read of one cost first, each item at
-// the front unless it joins an identical stack already there: so an item
-// joins one read after it, whose flags, Infinite among them, stay.
+// the front unless it joins an identical stack already there. A stack an
+// endless item is part of never runs out.
 void Store::deserializeItems(
     const resource::Gff &gff,
     const SerializedIdentityContext &identityContext,
@@ -163,12 +165,16 @@ void Store::deserializeItems(
                 item->setOwner(*this);
                 loaded.push_back(std::move(item));
             }
-            std::stable_sort(loaded.begin(), loaded.end(), [this](const auto &left, const auto &right) {
-                return itemCost(*left) > itemCost(*right);
+            std::stable_sort(loaded.begin(), loaded.end(), [](const auto &left, const auto &right) {
+                return left->cost() > right->cost();
             });
             for (auto it = loaded.rbegin(); it != loaded.rend(); ++it) {
                 const auto &item = *it;
                 const bool joined = std::any_of(replacement.begin(), replacement.end(), [&](const auto &stocked) {
+                    if (stocked->isStackCompatibleWith(*item) && (stocked->isInfinite() || item->isInfinite())) {
+                        stocked->setInfinite(true);
+                        return true;
+                    }
                     return stocked->mergeStackFrom(*item);
                 });
                 if (joined) {
@@ -184,45 +190,26 @@ void Store::deserializeItems(
         });
 }
 
-int Store::itemCost(const Item &item) const {
-    return item.cost(_game.baseItemCostMultiplier(item.baseItemType()));
-}
-
-bool Store::fileItem(const std::shared_ptr<Item> &item) {
-    const int cost = itemCost(*item);
-    if (!_items.empty() && cost < itemCost(*_items.front())) {
-        // The first item is dearer, so there is a last dearer item.
-        const auto lastDearer = std::find_if(_items.rbegin(), _items.rend(), [&](const auto &stocked) {
-            return itemCost(*stocked) > cost;
-        });
-        _items.insert(std::prev(lastDearer.base()), item);
-        return true;
-    }
-    const bool joined = std::any_of(_items.begin(), _items.end(), [&](const auto &stocked) {
-        return stocked->mergeStackFrom(*item);
-    });
-    if (!joined) {
-        _items.insert(_items.begin(), item);
-    }
-    return !joined;
-}
-
 void Store::setBonusMarks(int markUp, int markDown) {
     _bonusMarkUp = std::clamp(markUp, -100, 100);
     _bonusMarkDown = std::clamp(markDown, -100, 100);
 }
 
-// A price is counted unsigned, so marks summing below zero wrap.
+// Neither the cost nor the marks' sum counts for less than 0.
 static int markedPrice(int cost, int percent) {
-    return static_cast<int>(static_cast<uint32_t>(cost) * static_cast<uint32_t>(percent) / 100u);
+    const int64_t price = static_cast<int64_t>(std::max(cost, 0)) * std::max(percent, 0) / 100;
+    return static_cast<int>(std::min<int64_t>(price, std::numeric_limits<int>::max()));
 }
 
 int Store::buyPrice(const Item &item) const {
-    return markedPrice(itemCost(item), _markUp + _bonusMarkUp);
+    const int cost = item.cost();
+    const int percent = _markUp + _bonusMarkUp;
+    // Rounding down gives nothing away.
+    return std::max(markedPrice(cost, percent), cost > 0 && percent > 0 ? 1 : 0);
 }
 
 int Store::sellPrice(const Item &item) const {
-    return markedPrice(itemCost(item), _markDown + _bonusMarkDown);
+    return markedPrice(item.cost(), _markDown + _bonusMarkDown);
 }
 
 std::shared_ptr<Item> Store::acquireItem(const std::shared_ptr<Item> &item) {
@@ -231,18 +218,22 @@ std::shared_ptr<Item> Store::acquireItem(const std::shared_ptr<Item> &item) {
         return nullptr;
     }
     item->setIdentified(true);
-    if (auto stocked = getItemByTag(item->tag()); stocked && stocked->isIdenticalTo(*item)) {
+    const auto identical = std::find_if(_items.begin(), _items.end(), [&item](const auto &stocked) {
+        return stocked->isIdenticalTo(*item);
+    });
+    if (identical != _items.end()) {
         // The stock grows by the whole stack taken in.
+        const auto &stocked = *identical;
         if (!stocked->isInfinite()) {
             stocked->setStackSize(stocked->stackSize() + item->stackSize());
         }
         _game.destroyRuntimeObjectGraph(item);
         return nullptr;
     }
-    if (!fileItem(item)) {
-        _game.destroyRuntimeObjectGraph(item);
-        return nullptr;
-    }
+    const auto lastDearer = std::find_if(_items.rbegin(), _items.rend(), [cost = item->cost()](const auto &stocked) {
+        return stocked->cost() > cost;
+    });
+    _items.insert(lastDearer.base(), item);
     item->setOwner(*this);
     return item;
 }

@@ -225,6 +225,34 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     for (const char *field : {"PT_DISABLEMAP", "PT_DISABLEREGEN", "FORFEITVIOL", "FORFEITCONDS"}) {
         removeSaveField(*result, field);
     }
+    // The base items' cost multipliers go into the entries the table was
+    // loaded with, which keep what else the game wrote there. A table without
+    // them starts with a neutral multiplier for each base item.
+    auto baseItemCosts = result->getList("PT_COST_MULT_LIS");
+    for (size_t i = 0; i < state.baseItemCostMultipliers.size(); ++i) {
+        auto multiplier = Gff::Field::newFloat("PT_COST_MULT_VAL", state.baseItemCostMultipliers[i]);
+        if (i < baseItemCosts.size()) {
+            put(*baseItemCosts[i], std::move(multiplier));
+        } else {
+            baseItemCosts.push_back(Gff::Builder().type(0).field(std::move(multiplier)).build());
+        }
+    }
+    if (baseItemCosts.empty()) {
+        const int baseItems = getRequiredTwoDA(_game._services.resource.twoDas, "baseitems")->getRowCount();
+        for (int row = 0; row < baseItems; ++row) {
+            baseItemCosts.push_back(Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 1.0f)).build());
+        }
+    }
+    put(*result, Gff::Field::newList("PT_COST_MULT_LIS", std::move(baseItemCosts)));
+    std::vector<std::shared_ptr<Gff>> itemCosts;
+    for (const auto &[tag, multiplier] : state.itemCostMultipliers) {
+        itemCosts.push_back(Gff::Builder()
+                                .type(0)
+                                .field(Gff::Field::newCExoString("PT_ITEM_COST_TAG", tag))
+                                .field(Gff::Field::newFloat("PT_ITEM_COST_VAL", multiplier))
+                                .build());
+    }
+    put(*result, Gff::Field::newList("PT_ITEM_COST_LST", std::move(itemCosts)));
     if (tsl) {
         put(*result, Gff::Field::newCExoString("PT_PCNAME", state.pcName));
         put(*result, Gff::Field::newDword("PT_ITEM_COMPONEN", state.itemComponent));
@@ -321,16 +349,9 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
         }
         put(*result, Gff::Field::newList("PT_INFLUENCE", std::move(influence)));
 
-        // The base items' cost multipliers, kept as they were loaded, carry
-        // the map and regeneration switches in their last entry. A table
-        // without them starts with a neutral multiplier for each base item.
+        // The base items' cost multipliers carry the map and regeneration
+        // switches in their last entry.
         auto multipliers = result->getList("PT_COST_MULT_LIS");
-        if (multipliers.empty()) {
-            const int baseItems = getRequiredTwoDA(_game._services.resource.twoDas, "baseitems")->getRowCount();
-            for (int row = 0; row < baseItems; ++row) {
-                multipliers.push_back(Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 1.0f)).build());
-            }
-        }
         if (multipliers.empty()) {
             throw ValidationException("no base item cost multiplier to carry the map and regeneration switches");
         }

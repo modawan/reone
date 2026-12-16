@@ -791,9 +791,6 @@ public:
     int inventoryMenuCharacter() const;
     /** The SUBSCREEN_ID_* of the open in-game menu tab; 0 when the menu is closed. */
     int subScreenId() const;
-    /** Script cost multipliers per base item; they last for the process and are not saved. */
-    float baseItemCostMultiplier(int baseItem) const;
-    void setBaseItemCostMultiplier(int baseItem, float multiplier) { _baseItemCostMultipliers[baseItem] = multiplier; }
     /** Control returns to this party member when the conversation it handed on ends. */
     void setPostDialogCharacterSwitch(const std::shared_ptr<Creature> &creature);
     void cancelPostDialogCharacterSwitch() { _postDialogCharacterSwitch.reset(); }
@@ -2390,7 +2387,6 @@ private:
     bool _levelUpPaused {false};
     /** The screen party selection was last opened over. */
     Screen _partySelectionUnderneath {Screen::InGame};
-    std::map<int, float> _baseItemCostMultipliers;
     bool _soloModeQueryOpen {false};
     bool _freeLook {false};
     bool _playerInputBlocked {false};

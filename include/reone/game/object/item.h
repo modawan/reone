@@ -340,22 +340,22 @@ public:
     const std::string &descIdentified() const { return _descIdentified.str(); }
     int baseItemType() const { return _baseItem; }
     /**
-     * The item's value: none when it is plot, else its added
-     * cost, a signed number, scaled by its base item and held within an int,
-     * and 1 when that is 0 or 1. KotOR raises a negative cost to 0; TSL keeps
-     * it negative.
+     * The item's value: none when it is plot, else its added cost, a signed
+     * number, scaled as scripts changed it (Party::itemCostMultiplier) and
+     * held within an int, and 1 when that is 0 or 1. KotOR raises a negative
+     * cost to 0; TSL keeps it negative.
      */
-    int cost(float baseCostMultiplier) const;
+    int cost() const;
     /**
      * TSL: what the item is worth in components at a workbench: a twentieth
      * of its cost, and 1 below a cost of 20.
      */
-    int componentValue(float baseCostMultiplier) const;
+    int componentValue() const;
     /**
      * TSL: what the item is worth in chemicals at a lab station: half its
      * cost, and 1 below a cost of 2.
      */
-    int chemicalValue(float baseCostMultiplier) const;
+    int chemicalValue() const;
     int itemType() const { return _itemType; }
     /** Where the base item is sorted among the store's and inventory's lists (baseitems.2da StorePanelSort). */
     int storePanelSort() const { return _storePanelSort; }

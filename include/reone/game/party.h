@@ -159,6 +159,10 @@ public:
         /** The forfeit conditions scripts set, and the last one a party member broke (TSL). */
         int forfeitConditions {0};
         int forfeitViolation {0};
+        /** What scripts scale the cost of an item by, by its tag. */
+        std::map<std::string, float> itemCostMultipliers;
+        /** What the cost of every other item is scaled by, by base item; 1 past the last. */
+        std::vector<float> baseItemCostMultipliers;
 
         PersistedState() {
             npcSelectable.fill(true);
@@ -264,6 +268,11 @@ public:
     void setForfeitConditions(int conditions) { _persistedState.forfeitConditions = conditions; }
     int lastForfeitViolation() const { return _persistedState.forfeitViolation; }
     void setLastForfeitViolation(int condition) { _persistedState.forfeitViolation = condition; }
+    float itemCostMultiplier(const Item &item) const;
+    /** Scales the cost of every item with the tag, in lower case, by the multiplier. */
+    void setItemCostMultiplier(const std::string &tag, float multiplier) {
+        _persistedState.itemCostMultipliers.insert_or_assign(tag, multiplier);
+    }
 
     /**
      * A companion's base influence by its tag (influence.2da, TSL); none for a
