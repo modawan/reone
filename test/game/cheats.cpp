@@ -224,22 +224,11 @@ TEST_F(CheatFixture, heal_restores_the_leaders_hit_points) {
 
 TEST_F(CheatFixture, heal_revives_a_dead_leader) {
     giveJediLevel(*player);
-    // A loaded creature is raiseable unless its record says otherwise.
-    player->setRaiseable(true);
     player->setCurrentHitPoints(-5);
 
     console.execute("heal");
 
     EXPECT_EQ(player->maxHitPoints(), player->currentHitPoints());
-}
-
-TEST_F(CheatFixture, heal_leaves_a_dead_leader_that_cannot_be_raised_dead) {
-    giveJediLevel(*player);
-    player->setCurrentHitPoints(-5);
-
-    console.execute("heal");
-
-    EXPECT_EQ(-5, player->currentHitPoints());
 }
 
 TEST_F(CheatFixture, heal_restores_the_leaders_force_points) {

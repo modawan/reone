@@ -5076,7 +5076,8 @@ void Creature::applyHealingEffect(int amount, const std::shared_ptr<Object> &cre
 }
 
 bool Creature::applyResurrectionEffect(int hpPercent) {
-    if (!_raiseable) {
+    // A party member can always be raised.
+    if (!_raiseable && !isPartyMember()) {
         return false;
     }
     // Skip the write when the combined pool is already positive.

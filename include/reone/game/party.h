@@ -311,8 +311,7 @@ public:
 
     /**
      * Hand the lead to a member, with no select sound. For kNpcPlayer a
-     * downed player character is stood up first and made raiseable, even when
-     * it already leads.
+     * downed player character is stood up first, even when it already leads.
      *
      * @param npc roster NPC number, or kNpcPlayer for the player character
      * @return false when an NPC number names no member, true otherwise
