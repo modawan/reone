@@ -32,6 +32,7 @@ option(BUILD_NCSRUN "build ncsrun application" ON)
 option(ENABLE_MOVIE "enable movie playback" ON)
 option(ENABLE_ASAN "enable address sanitizer" OFF)
 option(ENABLE_THROW_SITE_TRACES "log where caught and fatal exceptions are thrown" ON)
+option(ENABLE_TRACY "build with the Tracy profiler's client" OFF)
 
 # END Options
 
@@ -86,6 +87,18 @@ endif()
 
 if(NOT MSVC)
     add_subdirectory(cmake/libbacktrace ${CMAKE_BINARY_DIR}/extern/libbacktrace) # backtrace static library
+endif()
+
+if(ENABLE_TRACY)
+    add_subdirectory(cmake/tracy ${CMAKE_BINARY_DIR}/extern/tracy) # tracy static library
+    # reone's libraries don't all link each other, and a file that misses
+    # Tracy's definitions drops its zones without an error. So every target
+    # added below links the client.
+    link_libraries(tracy)
+    # Tracy's sampling follows frame pointers to find who called a function.
+    if(NOT MSVC)
+        add_compile_options(-fno-omit-frame-pointer)
+    endif()
 endif()
 
 if(ENABLE_THROW_SITE_TRACES)

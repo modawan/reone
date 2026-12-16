@@ -98,3 +98,4 @@ OpenAL Soft is discovered automatically using `brew --prefix openal-soft`; the s
 |BUILD_NCSRUN|Build ncsrun executable|ON
 |ENABLE_MOVIE|Enable movie playback|ON
 |ENABLE_ASAN|Enable address sanitizer (MSVC, Clang)|OFF|
+|ENABLE_TRACY|Build with the Tracy profiler's client, see [Profiling](profiling.md)|OFF|
