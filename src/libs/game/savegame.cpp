@@ -429,12 +429,8 @@ resource::SaveSlotDescriptor Game::saveTarget(const SaveRequest &request) const 
     // even if its directory suffix differs from the newly entered display
     // name; the authoritative user-facing name lives in savenfo.res.
     if (std::filesystem::is_directory(saves)) {
-        auto candidates = discoverSavedGames(_path);
-        auto existing = std::find_if(
-            candidates.begin(), candidates.end(), [&request](const auto &save) {
-                return save.slot == request.slot;
-            });
-        if (existing != candidates.end()) directory = existing->descriptor.directory;
+        auto existing = discoverSavedGames(_path, request.slot);
+        if (!existing.empty()) directory = existing.front().descriptor.directory;
     }
     return {directory, directory / "SAVEGAME.sav"};
 }

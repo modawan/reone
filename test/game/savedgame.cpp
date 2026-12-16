@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <map>
 
 #include "reone/game/savedgame.h"
 #include "reone/resource/format/gffwriter.h"
@@ -198,6 +199,65 @@ TEST_F(SaveBrowserTest, manualAllocationReservesRetailQuickAndAutoSlots) {
     addSlot("000002 First");
     addSlot("000009 Later");
     EXPECT_EQ(nextManualSaveSlot(discoverSavedGames(_root)), 10);
+}
+
+TEST_F(SaveBrowserTest, oneSlotIsTheSaveFullDiscoveryGivesForIt) {
+    const auto now = std::filesystem::file_time_type::clock::now();
+    const auto earlier = now - std::chrono::hours(1);
+    auto incomplete = [this](const std::string &directoryName) {
+        auto directory = _root / "saves" / directoryName;
+        std::filesystem::create_directories(directory);
+        std::ofstream(directory / "SAVEGAME.sav", std::ios::binary).put('x');
+        return directory;
+    };
+    auto malformed = [&incomplete](const std::string &directoryName) {
+        auto directory = incomplete(directoryName);
+        std::ofstream(directory / "savenfo.res", std::ios::binary).write("bad", 3);
+        return directory;
+    };
+
+    std::map<uint32_t, std::filesystem::path> expected;
+    expected[0] = addSlot("000000 - QUICKSAVE");
+    expected[1] = addSlot("000001 - Renamed autosave");
+    expected[2] = addSlot("000002 Renamed by hand");
+    // Of two complete directories, the one modified last has the slot.
+    auto older = addSlot("000003 - Older");
+    expected[3] = addSlot("000003 - Newer");
+    std::filesystem::last_write_time(older, earlier);
+    std::filesystem::last_write_time(expected[3], now);
+    // Modified at the same time, the first by name has it.
+    auto second = addSlot("000004 - Second");
+    expected[4] = addSlot("000004 - First");
+    std::filesystem::last_write_time(second, now);
+    std::filesystem::last_write_time(expected[4], now);
+    // A newer directory that is not a save does not take the slot.
+    expected[5] = addSlot("000005 - Complete");
+    std::filesystem::last_write_time(expected[5], earlier);
+    std::filesystem::last_write_time(malformed("000005 - Malformed"), now);
+    std::filesystem::last_write_time(incomplete("000005 - Incomplete"), now);
+    malformed("000006 - Malformed");
+    // 7 has no directory, and 8 only a link to one, which is not followed.
+    // Where links cannot be made it has none either.
+    std::error_code noLinks;
+    std::filesystem::create_directory_symlink(
+        expected[2], _root / "saves" / "000008 - Link", noLinks);
+
+    const auto all = discoverSavedGames(_root);
+    ASSERT_EQ(expected.size(), all.size());
+    for (const auto &save : all) {
+        EXPECT_EQ(expected[save.slot], save.descriptor.directory);
+    }
+    for (uint32_t slot = 0; slot <= 8; ++slot) {
+        const auto saves = discoverSavedGames(_root, slot);
+        if (expected.count(slot) == 0) {
+            EXPECT_TRUE(saves.empty()) << slot;
+            continue;
+        }
+        ASSERT_EQ(1u, saves.size()) << slot;
+        EXPECT_EQ(slot, saves[0].slot);
+        EXPECT_EQ(expected[slot], saves[0].descriptor.directory);
+        EXPECT_EQ(expected[slot] / "SAVEGAME.sav", saves[0].descriptor.archive);
+    }
 }
 
 TEST_F(SaveBrowserTest, deletesOnlyTheExactValidatedSlotDirectory) {
