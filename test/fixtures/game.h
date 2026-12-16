@@ -326,6 +326,13 @@ public:
         PazaakSession::MainDeckFactory mainDeckFactory,
         std::function<void(const std::string &, uint32_t)> continuation);
     static void setCurrentScreen(Game &game, int screen);
+    static void updateDeferredAutoPause(Game &game, float dt);
+    static void setPartyCombatMode(Game &game, bool combatMode);
+    static std::shared_ptr<Object> takeSightedTarget(
+        Game &game,
+        const std::vector<std::shared_ptr<Object>> &enemiesInView,
+        const Creature &leader,
+        const Area &area);
     static void setConversation(Game &game, Conversation *conversation);
     /** Let conversations speak at once, as a second after arriving in a module. */
     static void letConversationsSpeak(Game &game);
