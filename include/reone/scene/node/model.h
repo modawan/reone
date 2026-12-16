@@ -76,6 +76,17 @@ public:
         Pointer
     };
 
+    /**
+     * The meshes a segment can meet. Alpha-tested (punch-through) meshes count
+     * as opaque: the triangle test has no per-pixel alpha, so skipping such a
+     * mesh would let a segment through its solid parts as well as its holes.
+     */
+    enum class SegmentMeshes {
+        All,    /**< drawn or not */
+        Drawn,  /**< see-through ones too */
+        Opaque, /**< drawn, and not see-through */
+    };
+
     struct AnimationStateFlags {
         static constexpr int transform = 1;
     };
@@ -186,14 +197,11 @@ public:
      * Where the segment from \p from to \p to first meets a triangle of the
      * model's own meshes as they are posed, as a share of its length; none
      * when it meets none. Skinned meshes, lightsaber blades and attached
-     * models are not tested; with \p opaqueOnly, neither are meshes that are
-     * not drawn or are drawn see-through. Alpha-tested (punch-through)
-     * meshes count as opaque here: the triangle test has no per-pixel alpha,
-     * so skipping such a mesh would let a segment through its solid parts
-     * as well as its holes. With \p frontFacesOnly, a triangle is met only
-     * from the side its face normal points to.
+     * models are not tested; of the others, those \p meshes names are. With
+     * \p frontFacesOnly, a triangle is met only from the side its face normal
+     * points to.
      */
-    std::optional<float> intersectSegment(const glm::vec3 &from, const glm::vec3 &to, bool opaqueOnly = false, bool frontFacesOnly = false) const;
+    std::optional<float> intersectSegment(const glm::vec3 &from, const glm::vec3 &to, SegmentMeshes meshes = SegmentMeshes::All, bool frontFacesOnly = false) const;
     /**
      * Where the segment first meets one of the shown models attached to this
      * one that take hits of \p test, and theirs in turn, as intersectSegment
