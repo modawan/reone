@@ -169,7 +169,6 @@ static constexpr float kOpenSpotMaxDistance = 30.0f;
 static constexpr float kBudgeMargin = 3.0f;
 static constexpr float kBudgePlacementRadius = 10.0f;
 
-static glm::vec3 g_defaultAmbientColor {0.2f};
 static CameraStyle g_defaultCameraStyle {"", 3.2f, 83.0f, 0.45f, 55.0f};
 static constexpr int kCombatCameraStyle = 8;
 
@@ -357,7 +356,7 @@ void Area::loadCameraStyle(const resource::generated::ARE &are) {
 }
 
 void Area::loadAmbientColor(const resource::generated::ARE &are) {
-    _ambientColor = are.DynAmbientColor > 0 ? Gff::colorFromUint32(are.DynAmbientColor) : g_defaultAmbientColor;
+    _ambientColor = Gff::colorFromUint32(are.DynAmbientColor);
 
     applySceneProperties();
 }
