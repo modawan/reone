@@ -2678,7 +2678,7 @@ void Creature::setExcitedState(int row) {
     }
     _excitedMilliseconds = duration;
     auto area = battleMusicArea();
-    if (!area || !Combat::findNearestEnemy(*area, *this, *this, kBattleMusicEnemyRange)) {
+    if (!area || !Combat::findNearestEnemy(*area, *this, kBattleMusicEnemyRange)) {
         return;
     }
     area->playBattleMusic(true);
