@@ -97,7 +97,9 @@ public:
     bool isChoosingPartyItemTarget() const { return _partyItemTarget.has_value(); }
     /**
      * Use the item the bar waits to place on the party member at
-     * \p memberIndex, if that member can use it, and stop waiting.
+     * \p memberIndex, if that member can use it and needs it, and stop
+     * waiting. The member takes an antidote or a stim itself, and the leader
+     * uses any other kit on it.
      */
     void usePartyItemOn(int memberIndex);
     /** The party member at \p memberIndex is pointed at, or none is, while the bar waits for one. */
@@ -190,8 +192,9 @@ private:
     void stepEntry(Slot &guiSlot, bool previous);
     /**
      * TSL: a healing item from its slot goes to a party member the player
-     * picks. A party of one, or a squad recovery kit, uses it on the leader
-     * at once, if the leader can use it.
+     * picks. A leader alone in the party uses it at once, if able to and in
+     * need of it; so does a leader of any race a squad recovery kit, while
+     * one it treats is hurt.
      */
     void selectPartyItemTarget(const std::shared_ptr<Creature> &leader, const std::shared_ptr<Item> &item,
                                const std::shared_ptr<Spell> &spell);

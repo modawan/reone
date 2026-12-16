@@ -13208,11 +13208,26 @@ std::vector<ContextAction> Creature::powerMenuActions(std::optional<std::referen
         }
         const auto admitted = [&](const Spell &spell) { return (spell.exclusion & targetKind) == 0; };
         for (const auto &spell : _services.game.spells.getActionSpells(candidates, true, admitted, false)) {
-            // The entry belongs to the first item granting the power.
-            const auto source = sources[std::find(candidates.begin(), candidates.end(), spell->type) - candidates.begin()];
+            // The entry belongs to the first item granting the power that can
+            // be used now, or to the first of them when none can.
+            std::shared_ptr<Item> source;
+            PowerMenuStatus status;
+            for (size_t i = 0; i < candidates.size(); ++i) {
+                if (candidates[i] != spell->type) {
+                    continue;
+                }
+                const auto itemStatus = equipmentPowerStatus(*this, *sources[i], *spell);
+                if (!source || itemStatus.available()) {
+                    source = sources[i];
+                    status = itemStatus;
+                }
+                if (status.available()) {
+                    break;
+                }
+            }
             actions.emplace_back(source, spell);
             actions.back().equipmentPower = true;
-            actions.back().availability = equipmentPowerStatus(*this, *source, *spell);
+            actions.back().availability = status;
         }
         return actions;
     }

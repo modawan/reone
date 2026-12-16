@@ -1103,7 +1103,7 @@ void useItemAtOnce(Game &game, Creature &user, const std::shared_ptr<Item> &item
     if (user.isInCombat()) {
         user.startItemUseCooldown();
     }
-    game.breakForfeitCondition(user, Party::kForfeitNoItems);
+    game.breakItemForfeit(user, *item);
 }
 
 glm::vec3 menuItemLocation(const Object &user, const Object &target) {

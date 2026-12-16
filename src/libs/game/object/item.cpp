@@ -685,19 +685,11 @@ bool Item::consumeSpellUse(size_t index) {
                 other.usable = false;
             }
         }
-        // The item is spent unless the last of its use properties is still
-        // usable; then stims, medical kits and squad kits are spent, and
-        // anything else once no charged use is usable, whatever its upgrade.
-        const auto lastUse = std::find_if(_properties.rbegin(), _properties.rend(), [](const PropertyEntry &entry) {
-            return isUseProperty(entry.propertyName);
+        // The item is spent once its charges cover none of its uses, unless it
+        // has a use that takes no charges.
+        const bool exhausted = std::none_of(_properties.begin(), _properties.end(), [&](const PropertyEntry &entry) {
+            return isUseProperty(entry.propertyName) && (entry.usable || !isChargeUse(entry));
         });
-        bool exhausted = false;
-        if (!lastUse->usable) {
-            exhausted = _itemType == kStimItemType || _itemType == kMedicalItemType || _itemType == kSquadRecoveryItemType ||
-                        std::none_of(_properties.begin(), _properties.end(), [&](const PropertyEntry &entry) {
-                            return isChargeUse(entry) && entry.usable;
-                        });
-        }
         if (exhausted) {
             _stackSize = 0;
         }

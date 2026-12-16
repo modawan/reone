@@ -21,7 +21,6 @@
 #include "reone/game/castspell.h"
 #include "reone/game/combat.h"
 #include "reone/game/di/services.h"
-#include "reone/game/effect.h"
 #include "reone/game/equipmentoperation.h"
 #include "reone/game/equipmentrules.h"
 #include "reone/game/game.h"
@@ -52,6 +51,9 @@ static constexpr int kLargeWeaponWithLockedOffHandStrRef = 125569;
 static constexpr int kNotUsableEquipmentStrRef = 42485;
 static constexpr int kNotUsableStrRef = 42486;
 static constexpr int kFullHealthStrRef = 42499;
+// An antidote kit for a wounded creature that is not poisoned, which it
+// would not heal.
+static constexpr int kAntidoteNotNeededStrRef = 1434;
 static constexpr int kSquadFullHealthStrRef = 48494;
 static constexpr int kTSLSquadFullHealthStrRef = 48731;
 static constexpr int kItemUseTooSoonStrRef = 42409;
@@ -65,61 +67,26 @@ static constexpr char kRosterBrowsingModule[] = "003EBO";
 static constexpr int kRosterSize = static_cast<int>(Party::kK2NpcCount);
 static constexpr int kPlayerBrowseIndex = -1;
 
-// The party members a squad recovery kit heals besides the leader.
-static constexpr int kSquadMembersBesideLeader = 2;
-
-static bool isHurt(const Creature &creature) {
-    return creature.currentHitPoints() < creature.maxHitPoints();
-}
-
-// Activating an entry uses the item, or explains why not. Equipment and
-// anything else the leader cannot use get a message; so do healing kits with
-// nobody to heal, except that a poisoned leader at full vitality and a squad
-// kit while anyone is hurt get no response at all.
+// Activating an entry uses the item, or explains why not: equipment and
+// anything else the leader cannot use, or a healing item no one needs.
 static void describeActivation(Game &game, const Creature &leader, const Item &item, MenuItemView &view) {
     auto message = [&view](int strRef) {
         view.activation = InventoryActivation::Message;
         view.messageStrRef = strRef;
     };
-    if (!isLeaderUsableItem(leader, item)) {
+    // The leader is the one an item is used on here, so in TSL too it has to
+    // be of the race the item is for.
+    if (!isLeaderUsableItem(leader, item) || !canTakeItem(leader, item)) {
         message(item.isEquippable() ? kNotUsableEquipmentStrRef : kNotUsableStrRef);
         return;
     }
-    const bool tsl = game.isTSL();
-    const bool droid = leader.racialType() == RacialType::Droid;
-    switch (item.itemType()) {
-    case Item::kDroidRepairItemType:
-    case Item::kMedicalItemType:
-        if (!isHurt(leader)) {
-            if (leader.activePoisonEffectId() == kUnassignedEffectId) {
-                message(kFullHealthStrRef);
-            }
-            return;
-        }
-        // TSL keeps repair kits for droids and medical kits for everyone else.
-        if (tsl && droid != (item.itemType() == Item::kDroidRepairItemType)) {
-            message(kNotUsableStrRef);
-            return;
-        }
-        break;
-    case Item::kSquadRecoveryItemType: {
-        if (tsl && droid) {
-            break;
-        }
-        bool anyoneHurt = isHurt(leader);
-        for (int i = 1; i <= kSquadMembersBesideLeader; ++i) {
-            auto member = game.party().getMember(i);
-            if (member && isHurt(*member)) {
-                anyoneHurt = true;
-            }
-        }
-        if (!anyoneHurt) {
-            message(tsl ? kTSLSquadFullHealthStrRef : kSquadFullHealthStrRef);
+    if (!needsTreatment(leader, item)) {
+        if (item.itemType() == Item::kSquadRecoveryItemType) {
+            message(game.isTSL() ? kTSLSquadFullHealthStrRef : kSquadFullHealthStrRef);
+        } else {
+            message(isAntidote(item) && isHurt(leader) ? kAntidoteNotNeededStrRef : kFullHealthStrRef);
         }
         return;
-    }
-    default:
-        break;
     }
     view.activation = InventoryActivation::Use;
 }

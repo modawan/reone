@@ -8623,10 +8623,7 @@ bool Game::useItem(Creature &user, const Item &item, size_t property, const std:
     if (usable) {
         _combat.scheduleCast(user, use);
     }
-    // Using anything but forearm bands breaks the condition that allows only a shield.
-    if (!breakForfeitCondition(user, Party::kForfeitNoItems) && item.itemType() != Item::kForearmBandsItemType) {
-        breakForfeitCondition(user, Party::kForfeitNoItemButShield);
-    }
+    breakItemForfeit(user, item);
     return usable;
 }
 
@@ -8656,6 +8653,13 @@ bool Game::breakForfeitCondition(const Creature &member, int condition) {
         queueScriptEvent(area->get(), area->get(), *newEvent(static_cast<int>(SavedSignalEventType::UserDefined), std::vector<int32_t> {kForfeitViolationEvent}, std::vector<float> {}, std::vector<std::string> {}, std::vector<std::shared_ptr<Object>> {}));
     }
     return true;
+}
+
+void Game::breakItemForfeit(const Creature &member, const Item &item) {
+    // Using anything but forearm bands breaks the condition that allows only a shield.
+    if (!breakForfeitCondition(member, Party::kForfeitNoItems) && item.itemType() != Item::kForearmBandsItemType) {
+        breakForfeitCondition(member, Party::kForfeitNoItemButShield);
+    }
 }
 
 // The only tag the Dxun battle circle allows in a hand.

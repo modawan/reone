@@ -95,6 +95,10 @@ static int getCandidateEquipSlot(int slot) {
 
 // A cast-spell property of this spell lets anyone use a droid- or human-only item.
 static constexpr int kRaceExemptCastSpell = 129;
+// The spell of an antidote kit, which cures poison and heals nothing.
+static constexpr int kRemovePoisonSpell = 67;
+// The party members a squad recovery kit treats.
+static constexpr int kSquadRecoveryMembers = 3;
 // The iprp_costtable row of the minimum ability scores of Limit Use By Attribute.
 static constexpr int kAttributeLimitCostTable = 26;
 
@@ -102,7 +106,7 @@ static constexpr int kAttributeLimitCostTable = 26;
 static constexpr int kAlignmentRefusalStrRef = 1512;
 static constexpr int kClassRefusalStrRef = 1513;
 static constexpr int kRaceRefusalStrRef = 1514;
-static constexpr int kFeatRefusalStrRef = 0;
+static constexpr int kFeatRefusalStrRef = 1475;
 static constexpr int kGenderRefusalStrRef = 47993;
 static constexpr int kAttributeRefusalStrRef = 117590;
 static constexpr int kExcludedForCreatureRefusalStrRef = 130591;
@@ -131,7 +135,10 @@ std::optional<int> equipmentRefusalFeedback(EquipmentCandidateReason reason) {
     }
 }
 
-int minimumEquipLevel(const Creature &creature, const Item &item) {
+bool reachesItemLevel(const Creature &creature, const Item &item) {
+    if (!creature.isPC()) {
+        return true;
+    }
     const int cost = item.cost();
     const auto &limits = creature.services().game.combatTables.itemValueLimits();
     const int rows = static_cast<int>(limits.size());
@@ -139,7 +146,7 @@ int minimumEquipLevel(const Creature &creature, const Item &item) {
     while (row < rows && cost > limits[row]) {
         ++row;
     }
-    return row + 1;
+    return creature.attributes().getAggregateLevel() >= row + 1;
 }
 
 bool hasEquipmentProficiency(const Creature &creature, const Item &item) {
@@ -173,17 +180,10 @@ static bool hasProperty(const Item &item, ItemProperty type) {
     return item.hasActiveProperty(type);
 }
 
-// TSL passes when any limit matches the good-evil score; KotOR needs every
-// limit to name the creature's alignment.
-static bool meetsAlignmentLimits(const Creature &creature, const Item &item, bool tsl) {
+// Limited to alignment groups, of which the creature needs to be in one.
+static bool meetsAlignmentLimits(const Creature &creature, const Item &item) {
     if (!hasProperty(item, ItemProperty::UseLimitationAlignmentGroup) || creature.hasEffectiveFeat(FeatType::ProficiencyAll)) {
         return true;
-    }
-    const Alignment alignment = creature.alignment();
-    if (!tsl) {
-        return allActiveProperties(item, ItemProperty::UseLimitationAlignmentGroup, [alignment](const Item::PropertyEntry &property) {
-            return static_cast<Alignment>(property.subtype) == alignment;
-        });
     }
     return anyActiveProperty(item, ItemProperty::UseLimitationAlignmentGroup, [&creature](const Item::PropertyEntry &property) {
         return creature.isInAlignmentGroup(property.subtype);
@@ -275,8 +275,8 @@ static bool meetsPlayerCharacterLimits(const Creature &creature, const Item &ite
     });
 }
 
-// Each limit names an ability (the intelligence limit reads constitution) and
-// a minimum base score; a blank score, or one outside the table, is zero.
+// Each limit names an ability and a minimum base score; a blank score, or one
+// outside the table, is zero.
 static bool meetsAttributeLimits(const Creature &creature, const Item &item) {
     if (!hasProperty(item, ItemProperty::LimitUseByAttribute)) {
         return true;
@@ -286,33 +286,25 @@ static bool meetsAttributeLimits(const Creature &creature, const Item &item) {
         if (property.subtype > static_cast<int>(Ability::Charisma)) {
             return true;
         }
-        auto ability = static_cast<Ability>(property.subtype);
-        if (ability == Ability::Intelligence) {
-            ability = Ability::Constitution;
-        }
         const int required = values.row(property.costValue).value.value_or(0);
-        return creature.attributes().getAbilityScore(ability) >= required;
+        return creature.attributes().getAbilityScore(static_cast<Ability>(property.subtype)) >= required;
     });
 }
 
-// Bao-Dur cannot equip the Jedi robes (baseitems.2da rows).
+// The body wear Bao-Dur cannot put on (baseitems.2da rows).
 static bool isExcludedForCreature(const Creature &creature, const Item &item) {
-    static constexpr int kJediRobeBaseItems[] = {35, 36, 37, 97, 98, 99, 100, 102};
+    static constexpr int kExcludedBodyWear[] = {35, 36, 37, 98, 99, 100, 102};
     if (!boost::iequals(creature.tag(), "baodur")) {
         return false;
     }
-    return std::find(std::begin(kJediRobeBaseItems), std::end(kJediRobeBaseItems), item.baseItemType()) !=
-           std::end(kJediRobeBaseItems);
+    return std::find(std::begin(kExcludedBodyWear), std::end(kExcludedBodyWear), item.baseItemType()) !=
+           std::end(kExcludedBodyWear);
 }
 
 bool canUseItem(const Creature &creature, const Item &item, bool menuCheck) {
     const bool tsl = creature.game().isTSL();
-    if (!meetsAlignmentLimits(creature, item, tsl) || !meetsClassLimits(creature, item) ||
+    if (!meetsAlignmentLimits(creature, item) || !meetsClassLimits(creature, item) ||
         !meetsRaceLimits(creature, item, tsl, menuCheck))
-        return false;
-    // TSL menus offer no healing kit to a creature at full vitality.
-    if (tsl && menuCheck && (item.itemType() == Item::kDroidRepairItemType || item.itemType() == Item::kMedicalItemType) &&
-        creature.currentHitPoints() == creature.maxHitPoints())
         return false;
     if (!meetsFeatLimits(creature, item)) {
         return false;
@@ -320,7 +312,7 @@ bool canUseItem(const Creature &creature, const Item &item, bool menuCheck) {
     if (tsl && (!meetsGenderLimits(creature, item) || !meetsPlayerCharacterLimits(creature, item) ||
                 !meetsAttributeLimits(creature, item) || isExcludedForCreature(creature, item)))
         return false;
-    if (creature.isPC() && creature.attributes().getAggregateLevel() < minimumEquipLevel(creature, item)) {
+    if (!reachesItemLevel(creature, item)) {
         return false;
     }
     // A weapon may be at most one size larger than its user, unless it may be
@@ -329,6 +321,49 @@ bool canUseItem(const Creature &creature, const Item &item, bool menuCheck) {
         static_cast<int>(item.weaponSize()) - static_cast<int>(creature.size()) >= 2)
         return false;
     return !item.isEquippable() || hasEquipmentProficiency(creature, item);
+}
+
+bool isHurt(const Creature &creature) {
+    return creature.currentHitPointsWithoutTemporary() < creature.maxHitPoints();
+}
+
+bool isAntidote(const Item &item) {
+    return anyActiveProperty(item, ItemProperty::ActivateItem, [](const Item::PropertyEntry &property) {
+        return property.subtype == kRemovePoisonSpell;
+    });
+}
+
+bool needsTreatment(const Creature &creature, const Item &item) {
+    const bool down = creature.isDead() || creature.isTemporarilyDead();
+    switch (item.itemType()) {
+    case Item::kStimItemType:
+        return !down;
+    case Item::kMedicalItemType:
+    case Item::kDroidRepairItemType:
+        if (down) {
+            return false;
+        }
+        return isAntidote(item) ? creature.isPoisoned() : isHurt(creature);
+    case Item::kSquadRecoveryItemType:
+        for (int i = 0; i < kSquadRecoveryMembers; ++i) {
+            const auto member = creature.game().party().getMember(i);
+            if (member && isHurt(*member)) {
+                return true;
+            }
+        }
+        return false;
+    default:
+        return true;
+    }
+}
+
+bool canTakeItem(const Creature &creature, const Item &item) {
+    const bool menuCheck = item.itemType() != Item::kSquadRecoveryItemType;
+    return canUseItem(creature, item, menuCheck);
+}
+
+bool canTreatMember(const Creature &creature, const Item &item) {
+    return canTakeItem(creature, item) && needsTreatment(creature, item);
 }
 
 // The first property of a type that the item's upgrades leave in force.
@@ -439,7 +474,7 @@ EquipmentCandidateReason evaluateEquipmentAdmission(const Creature &creature, co
     if (!hasEquipmentProficiency(creature, item)) {
         return EquipmentCandidateReason::Proficiency;
     }
-    if (!meetsAlignmentLimits(creature, item, tsl)) {
+    if (!meetsAlignmentLimits(creature, item)) {
         return EquipmentCandidateReason::Alignment;
     }
     if (!meetsClassLimits(creature, item)) {

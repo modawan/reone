@@ -95,8 +95,8 @@ EquipmentCandidateReason evaluateEquipmentAdmission(const Creature &creature, co
 
 /** Base-item proficiency alone: equipable somewhere, and every required feat held. */
 bool hasEquipmentProficiency(const Creature &creature, const Item &item);
-/** The level an item asks of the player character: its itemvalue row by cost, counted from 1. */
-int minimumEquipLevel(const Creature &creature, const Item &item);
+/** The player character must reach the level an item asks for: its itemvalue row by cost, counted from 1. */
+bool reachesItemLevel(const Creature &creature, const Item &item);
 
 /**
  * Whether a creature may use an item: its alignment, class, race and feat
@@ -104,10 +104,35 @@ int minimumEquipLevel(const Creature &creature, const Item &item);
  * exclusions), the player character's minimum level, a weapon no more than
  * one size above its user, and proficiency for anything equippable. The
  * menus check strictly; the use itself is lenient, and in TSL lets a droid-
- * or human-only item past every race limit and a healing kit be used at
- * full vitality, which the menus refuse.
+ * or human-only item past every race limit.
  */
 bool canUseItem(const Creature &creature, const Item &item, bool menuCheck);
+
+/** Whether an item is an antidote kit, which cures poison and heals nothing. */
+bool isAntidote(const Item &item);
+
+/** Whether a creature is wounded: temporary vitality does not make up for a wound. */
+bool isHurt(const Creature &creature);
+
+/**
+ * Whether a healing item or stim would do a creature any good: an antidote
+ * kit needs it poisoned, any other medical or repair kit needs it wounded, and
+ * neither they nor stims work on one that is dead or down. A squad recovery
+ * kit, which also revives, needs someone in the party wounded or down.
+ * Temporary vitality does not make up for a wound. Any other item is always
+ * of use.
+ */
+bool needsTreatment(const Creature &creature, const Item &item);
+
+/**
+ * Whether an item can be used on a creature: one that may use it, as the menus
+ * check. A squad recovery kit treats the party, so its user is checked no more
+ * strictly than the use itself does, which in TSL allows any race.
+ */
+bool canTakeItem(const Creature &creature, const Item &item);
+
+/** Whether an item can be used on a creature and would do it good (canTakeItem, needsTreatment). */
+bool canTreatMember(const Creature &creature, const Item &item);
 
 /** Which usable items a leader-usable test admits: the menus ask for one kind each. */
 struct LeaderUsableFlags {
