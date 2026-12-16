@@ -111,7 +111,7 @@ constexpr int kDroidPlatingItemType = 15;
 constexpr int kGauntletsBaseItem = 45;
 // Items whose description names Bao-Dur among the party member requirements.
 // Bao-Dur also cannot equip base item 100, which is not on this list.
-constexpr int kBaoDurItems[] {35, 36, 37, 97, 98, 99, 102};
+constexpr int kBaoDurItems[] {35, 36, 37, 98, 99, 102};
 constexpr int kBaoDurNpc = 1;
 
 // Cost tables of the attribute limits and of the on-hit difficulty class.
@@ -131,7 +131,7 @@ constexpr int kOnHitSlayAlignmentGroup = 9;
 constexpr int kOnHitInstantDeath = 10;
 constexpr int kOnHitKnockdown = 11;
 
-// On-hit and vulnerability durations are in rounds, which last three seconds.
+// On-hit durations are in rounds, which last three seconds.
 constexpr int kSecondsPerRound = 3;
 
 // A Dexterity limit of this value means none.
@@ -238,9 +238,7 @@ public:
             addImmunities();
             addSaves();
             addSkills();
-            if (_tsl) {
-                addDeflection();
-            }
+            addDeflection();
             addOtherProperties();
         }
         std::string description(_item.descIdentified());
@@ -362,12 +360,60 @@ private:
         });
     }
 
-    // Another active property of the same kind and subtype has a higher value.
+    static bool isSameKind(const Item::PropertyEntry &left, const Item::PropertyEntry &right) {
+        return left.propertyName == right.propertyName && left.subtype == right.subtype;
+    }
+
+    // Another active property of the same kind and subtype has a higher value,
+    // or the same value and comes first: of a kind that counts once at its
+    // highest, the rest are not listed.
     bool isOutvalued(const Item::PropertyEntry &property) const {
-        return std::any_of(_active.begin(), _active.end(), [&property](const Item::PropertyEntry *other) {
-            return other->propertyName == property.propertyName && other->subtype == property.subtype &&
-                   other->costValue > property.costValue;
-        });
+        bool first = true;
+        for (const auto *other : _active) {
+            if (other == &property) {
+                first = false;
+            } else if (isSameKind(*other, property) &&
+                       (other->costValue > property.costValue || (first && other->costValue == property.costValue))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * What the active properties of a property's kind and subtype come to, of
+     * a kind that adds up, which the first of them is listed with; none for
+     * the others. Each gives its cost value, or the amount its cost table has
+     * for it.
+     */
+    std::optional<int> sumOfKind(const Item::PropertyEntry &property, bool tableAmounts = false) const {
+        std::shared_ptr<TwoDA> amounts;
+        if (tableAmounts) {
+            amounts = costTable(requiredTable("itempropdef")->getInt(type(property), "costtableresref"));
+        }
+        std::optional<int> sum;
+        for (const auto *other : _active) {
+            if (!isSameKind(*other, property)) {
+                continue;
+            }
+            if (!sum && other != &property) {
+                return std::nullopt;
+            }
+            sum = sum.value_or(0) + (amounts ? amounts->getInt(other->costValue, "value") : other->costValue);
+        }
+        return sum;
+    }
+
+    /**
+     * The Defense a bonus or penalty of a kind is listed with, none when
+     * another property stands for it: dodge amounts add up, and of any other
+     * kind the highest counts.
+     */
+    std::optional<int> defenseOfKind(const Item::PropertyEntry &property, ACBonus kind) const {
+        if (kind == ACBonus::Dodge) {
+            return sumOfKind(property);
+        }
+        return isOutvalued(property) ? std::nullopt : std::optional<int>(property.costValue);
     }
 
     /**
@@ -723,26 +769,35 @@ private:
         return minimum == maximum ? str(boost::format("+%d") % maximum) : str(boost::format("+%d-%d") % minimum % maximum);
     }
 
-    // The bonuses against groups are summed into one line, named for the
-    // last of them.
+    // One line for each group and damage kind, its bonuses summed.
     void addGroupDamage(ItemProperty kind, const std::string &end) {
-        const Item::PropertyEntry *last = nullptr;
-        int minimum = 0;
-        int maximum = 0;
-        for (const auto *property : _active) {
-            if (type(*property) != static_cast<int>(kind)) {
+        for (size_t i = 0; i < _active.size(); ++i) {
+            const auto &property = *_active[i];
+            if (type(property) != static_cast<int>(kind)) {
                 continue;
             }
-            const auto [low, high] = damageRange(property->costValue);
-            minimum += low;
-            maximum += high;
-            last = property;
+            bool listedBefore = false;
+            int minimum = 0;
+            int maximum = 0;
+            for (size_t j = 0; j < _active.size(); ++j) {
+                const auto &other = *_active[j];
+                if (!isSameKind(other, property) || other.paramValue != property.paramValue) {
+                    continue;
+                }
+                if (j < i) {
+                    listedBefore = true;
+                    break;
+                }
+                const auto [low, high] = damageRange(other.costValue);
+                minimum += low;
+                maximum += high;
+            }
+            if (listedBefore) {
+                continue;
+            }
+            const auto strings = propertyStrings(type(property), property.subtype, std::nullopt, property.paramValue, PropertyNaming::Full);
+            _text += strings.param + ": " + bonusRange(minimum, maximum) + " " + gui(kVersusStrRef) + " " + strings.subtype + end;
         }
-        if (!last) {
-            return;
-        }
-        const auto strings = propertyStrings(static_cast<int>(kind), last->subtype, std::nullopt, last->paramValue, PropertyNaming::Full);
-        _text += strings.param + ": " + bonusRange(minimum, maximum) + " " + gui(kVersusStrRef) + " " + strings.subtype + end;
     }
 
     // The amount a name ends with, as in "Penalty -2" or "Bonus +3", read
@@ -784,7 +839,7 @@ private:
             int maximum = 0;
             for (size_t j = 0; j < _active.size(); ++j) {
                 const auto &other = *_active[j];
-                if (type(other) != damageBonus) {
+                if (type(other) != damageBonus || hasDamageType(flags, other.subtype)) {
                     continue;
                 }
                 if (other.subtype != property.subtype &&
@@ -820,8 +875,7 @@ private:
         _text += str(boost::format("%s: %dm\n") % gui(kRangeStrRef) % static_cast<int>(_item.attackRange())) + "\n";
     }
 
-    // Keen doubles the threat range; massive criticals add their damage. In
-    // KotOR only the highest of a subtype counts.
+    // Keen doubles the threat range; massive criticals add their damage.
     void addCriticalThreat() {
         _text += gui(kCriticalThreatStrRef) + ":\n";
         int threat = _item.criticalThreat();
@@ -830,11 +884,8 @@ private:
         }
         int minimum = 0;
         int maximum = 0;
-        for (const auto *property : _active) {
-            if (type(*property) != static_cast<int>(ItemProperty::MassiveCriticals) || (!_tsl && isOutvalued(*property))) {
-                continue;
-            }
-            const auto [low, high] = damageRange(property->costValue);
+        for (int costValue : _item.massiveCriticalCosts()) {
+            const auto [low, high] = damageRange(costValue);
             minimum += low;
             maximum += high;
         }
@@ -943,56 +994,27 @@ private:
         _text += "\n";
     }
 
-    // One line per subtype; the running sum carries over from one subtype
-    // to the next.
+    // One line per subtype, its bonuses summed.
     void addAttackBonuses(int kind) {
-        int sum = 0;
-        for (size_t i = 0; i < _active.size(); ++i) {
-            const auto &property = *_active[i];
-            if (type(property) != kind) {
+        for (const auto *property : _active) {
+            if (type(*property) != kind) {
                 continue;
             }
-            bool listedBefore = false;
-            for (size_t j = 0; j < _active.size(); ++j) {
-                const auto &other = *_active[j];
-                if (type(other) != kind || other.subtype != property.subtype) {
-                    continue;
-                }
-                if (j < i) {
-                    listedBefore = true;
-                    break;
-                }
-                sum += other.costValue;
+            if (const auto sum = sumOfKind(*property)) {
+                const auto strings = propertyStrings(kind, property->subtype, std::nullopt, std::nullopt, PropertyNaming::Full);
+                _text += "+" + std::to_string(*sum) + " " + gui(kVersusStrRef) + " " + strings.subtype + "\n";
             }
-            if (listedBefore) {
-                continue;
-            }
-            const auto strings = propertyStrings(kind, property.subtype, property.costValue, std::nullopt, PropertyNaming::Full);
-            _text += "+" + std::to_string(sum) + " " + gui(kVersusStrRef) + " " + strings.subtype + "\n";
         }
     }
 
     void addDefense() {
-        // Armour bonuses stack unless the base item's defence is enchantment
-        // of a kind, where only the highest of a subtype counts; the first
-        // defence penalty counts when it is the highest of its subtype.
+        // A bonus is of the base item's kind, a penalty of its subtype's.
         int defense = _item.baseDefense();
         for (const auto *property : _active) {
-            if (type(*property) != static_cast<int>(ItemProperty::AcBonus)) {
-                continue;
-            }
-            if (_item.acBonusType() != ACBonus::Dodge && isOutvalued(*property)) {
-                continue;
-            }
-            defense += property->costValue;
-        }
-        if (hasProperty(ItemProperty::DecreasedAc)) {
-            const auto &properties = _item.properties();
-            auto penalty = std::find_if(properties.begin(), properties.end(), [](const Item::PropertyEntry &property) {
-                return type(property) == static_cast<int>(ItemProperty::DecreasedAc);
-            });
-            if (_item.isPropertyActive(*penalty) && !isOutvalued(*penalty)) {
-                defense -= penalty->costValue;
+            if (type(*property) == static_cast<int>(ItemProperty::AcBonus)) {
+                defense += defenseOfKind(*property, _item.acBonusType()).value_or(0);
+            } else if (type(*property) == static_cast<int>(ItemProperty::DecreasedAc)) {
+                defense -= defenseOfKind(*property, static_cast<ACBonus>(property->subtype)).value_or(0);
             }
         }
         if (defense != 0) {
@@ -1020,17 +1042,29 @@ private:
             const bool versus = kind == ItemProperty::AcBonusVsAlignmentGroup ||
                                 kind == ItemProperty::AcBonusVsDamageType ||
                                 kind == ItemProperty::AcBonusVsRacialGroup;
-            const bool protection = kind == ItemProperty::ImmunityDamageType || kind == ItemProperty::DamageResistance;
-            if ((!versus && !protection) || isOutvalued(*property)) {
-                continue;
-            }
-            const auto strings = propertyStrings(type(*property), property->subtype, property->costValue, std::nullopt, PropertyNaming::Full);
             if (versus) {
-                _text += "+" + strings.cost + " " + gui(kVersusStrRef) + " " + strings.subtype + "\n\n";
-            } else {
-                _text += strings.name + ": " + strings.cost + " " + gui(kVersusStrRef) + " " + strings.subtype + "\n\n";
+                if (const auto bonus = defenseOfKind(*property, _item.acBonusType())) {
+                    _text += "+" + std::to_string(*bonus) + versusSubtype(*property);
+                }
+            } else if (kind == ItemProperty::ImmunityDamageType) {
+                if (const auto percent = sumOfKind(*property, true)) {
+                    _text += propertyName(*property) + ": " + std::to_string(*percent) + "%" + versusSubtype(*property);
+                }
+            } else if (kind == ItemProperty::DamageResistance && !isOutvalued(*property)) {
+                const auto strings = propertyStrings(type(*property), std::nullopt, property->costValue, std::nullopt, PropertyNaming::Full);
+                _text += strings.name + ": " + strings.cost + versusSubtype(*property);
             }
         }
+    }
+
+    std::string propertyName(const Item::PropertyEntry &property) const {
+        return propertyStrings(type(property), std::nullopt, std::nullopt, std::nullopt, PropertyNaming::Full).name;
+    }
+
+    // The end of a line saying what its property is against.
+    std::string versusSubtype(const Item::PropertyEntry &property) const {
+        const auto strings = propertyStrings(type(property), property.subtype, std::nullopt, std::nullopt, PropertyNaming::Full);
+        return " " + gui(kVersusStrRef) + " " + strings.subtype + "\n\n";
     }
 
     // Miscellaneous lines
@@ -1059,9 +1093,9 @@ private:
     }
 
     // The whole an Activate Item property's uses left are shown out of: the
-    // full charges divided by the charges a use costs, except that two or
-    // one charges a use show the full charges; the uses a day of a daily
-    // property; one use of a timed one; none, shown as unlimited, otherwise.
+    // full charges divided by the charges a use costs; the uses a day of a
+    // daily property; one use of a timed one; none, shown as unlimited,
+    // otherwise.
     void addUses() {
         const int maximum = _item.maxCharges();
         for (const auto *property : _active) {
@@ -1075,7 +1109,7 @@ private:
             }
             int uses = 0;
             if (Item::isChargedUse(mode)) {
-                uses = Item::chargesPerUse(mode) > 2 ? maximum / Item::chargesPerUse(mode) : maximum;
+                uses = maximum / Item::chargesPerUse(mode);
             } else if (Item::isDailyUse(mode)) {
                 uses = mode - Item::kOneUsePerDay + 1;
             } else if (Item::isTimedUse(mode)) {
@@ -1096,7 +1130,7 @@ private:
         }
         int count = 0;
         for (const auto *property : _active) {
-            if (type(*property) != static_cast<int>(ItemProperty::Immunity)) {
+            if (type(*property) != static_cast<int>(ItemProperty::Immunity) || isOutvalued(*property)) {
                 continue;
             }
             const auto strings = propertyStrings(type(*property), property->subtype, std::nullopt, std::nullopt, PropertyNaming::Full);
@@ -1175,88 +1209,60 @@ private:
         return cost;
     }
 
-    /**
-     * The title of a deflection line: the part of the property name before
-     * its colon, followed by ": ". A name without a colon is used whole.
-     */
-    static std::string deflectionTitle(const std::string &name) {
-        const size_t colon = name.find(':');
-        return colon != std::string::npos ? name.substr(0, colon) + ": " : name;
-    }
-
-    // TSL sums the deflection bonuses and penalties; the line is titled with
+    // The deflection bonuses and penalties are summed; the line is titled with
     // the part of the first property's name before its colon.
     void addDeflection() {
-        if (!hasProperty(ItemProperty::BlasterBoltDeflectIncrease) && !hasProperty(ItemProperty::BlasterBoltDeflectDecrease)) {
-            return;
-        }
-        bool titled = false;
+        std::string title;
         int total = 0;
         for (const auto *property : _active) {
             const auto kind = static_cast<ItemProperty>(type(*property));
             if (kind != ItemProperty::BlasterBoltDeflectIncrease && kind != ItemProperty::BlasterBoltDeflectDecrease) {
                 continue;
             }
-            if (!titled) {
-                const auto strings = propertyStrings(type(*property), property->subtype, property->costValue, std::nullopt, PropertyNaming::Full);
-                const size_t colon = strings.name.find(':');
-                if (colon != std::string::npos) {
-                    _text += strings.name.substr(0, colon) + ": " + " ";
-                }
-                titled = true;
+            if (title.empty()) {
+                const auto name = propertyName(*property);
+                title = name.substr(0, name.find(':'));
             }
             total += kind == ItemProperty::BlasterBoltDeflectIncrease ? property->costValue : -property->costValue;
         }
-        if (total > 0) {
-            _text += "+";
+        if (!title.empty()) {
+            _text += title + str(boost::format(": %+d\n\n") % total);
         }
-        _text += std::to_string(total) + "\n\n";
     }
 
     void addOtherProperties() {
         for (const auto *property : _active) {
             const int kind = type(*property);
             switch (static_cast<ItemProperty>(kind)) {
-            case ItemProperty::AbilityBonus:
-            case ItemProperty::DecreasedAbilityScore: {
+            case ItemProperty::AbilityBonus: {
                 if (isOutvalued(*property)) {
                     break;
                 }
                 const auto strings = propertyStrings(kind, property->subtype, property->costValue, std::nullopt, PropertyNaming::Full);
-                _text += strings.subtype + ": " + penaltyOrCost(kind == static_cast<int>(ItemProperty::DecreasedAbilityScore), strings.cost) + "\n\n";
+                _text += strings.subtype + ": " + strings.cost + "\n\n";
                 break;
             }
-            // KotOR lists each deflection property among the others.
-            case ItemProperty::BlasterBoltDeflectIncrease:
-            case ItemProperty::BlasterBoltDeflectDecrease: {
-                if (_tsl || isOutvalued(*property)) {
-                    break;
-                }
-                const auto strings = propertyStrings(kind, std::nullopt, property->costValue, std::nullopt, PropertyNaming::Full);
-                if (kind == static_cast<int>(ItemProperty::BlasterBoltDeflectIncrease)) {
-                    _text += deflectionTitle(strings.name) + "+" + std::to_string(property->costValue) + "\n\n";
-                } else {
-                    _text += deflectionTitle(strings.name) + " -" + std::to_string(namedAmount(strings.cost, "%*s -%d")) + "\n\n";
+            // Unlike bonuses, an item's penalties to an attribute add up; the
+            // cost table has them as negative amounts.
+            case ItemProperty::DecreasedAbilityScore:
+                if (const auto amount = sumOfKind(*property, true)) {
+                    const auto strings = propertyStrings(kind, property->subtype, std::nullopt, std::nullopt, PropertyNaming::Full);
+                    _text += strings.subtype + ": " + std::to_string(*amount) + "\n\n";
                 }
                 break;
-            }
             case ItemProperty::BonusFeat: {
-                const auto strings = propertyStrings(kind, property->subtype, std::nullopt, std::nullopt, PropertyNaming::Full);
-                _text += strings.name + ": " + strings.subtype + "\n\n";
-                break;
-            }
-            case ItemProperty::DamageVulnerability: {
                 if (isOutvalued(*property)) {
                     break;
                 }
                 const auto strings = propertyStrings(kind, property->subtype, std::nullopt, std::nullopt, PropertyNaming::Full);
-                const auto odds = onHitOdds(property->costValue, property->paramValue);
-                _text += gui(kVulnerabilityStrRef) + ": " +
-                         str(boost::format("%d%% %s, %d%s ") % odds.chance % gui(kChanceStrRef) %
-                             (odds.durationRounds * kSecondsPerRound) % gui(kDurationStrRef)) +
-                         gui(kVersusStrRef) + " " + strings.subtype + "\n\n";
+                _text += strings.name + ": " + strings.subtype + "\n\n";
                 break;
             }
+            case ItemProperty::DamageVulnerability:
+                if (const auto percent = sumOfKind(*property, true)) {
+                    _text += gui(kVulnerabilityStrRef) + ": " + std::to_string(*percent) + "%" + versusSubtype(*property);
+                }
+                break;
             case ItemProperty::ImprovedForceResistance: {
                 if (isOutvalued(*property)) {
                     break;
@@ -1268,7 +1274,9 @@ private:
             case ItemProperty::Light:
             case ItemProperty::TrueSeeing:
             case ItemProperty::FreedomOfMovement:
-                _text += propertyStrings(kind, std::nullopt, std::nullopt, std::nullopt, PropertyNaming::Full).name + "\n\n";
+                if (!isOutvalued(*property)) {
+                    _text += propertyName(*property) + "\n\n";
+                }
                 break;
             case ItemProperty::UseLimitationAlignmentGroup:
             case ItemProperty::UseLimitationClass:
@@ -1276,14 +1284,11 @@ private:
                          propertyStrings(kind, property->subtype, std::nullopt, std::nullopt, PropertyNaming::Full).subtype + "\n\n";
                 break;
             case ItemProperty::Regeneration:
-            case ItemProperty::RegenerationForcePoints: {
-                if (isOutvalued(*property)) {
-                    break;
+            case ItemProperty::RegenerationForcePoints:
+                if (const auto amount = sumOfKind(*property)) {
+                    _text += propertyName(*property) + ": " + std::to_string(*amount) + "\n\n";
                 }
-                const auto strings = propertyStrings(kind, property->subtype, property->costValue, std::nullopt, PropertyNaming::Full);
-                _text += strings.name + ": " + strings.cost + "\n\n";
                 break;
-            }
             default:
                 break;
             }

@@ -200,10 +200,11 @@ void Item::deserializeAll(
     Object::deserialize(gff, identityContext);
 
     gff.readLocString(_localizedName, "LocalizedName", _services.resource.strings);
-    // A record with a description but no identified description shows its
+    // A record whose identified description is missing or blank shows its
     // description; a record with neither keeps what the item had.
     const bool describes = gff.readLocString(_description, "Description", _services.resource.strings);
-    if (!gff.readLocString(_descIdentified, "DescIdentified", _services.resource.strings) && describes) {
+    const bool identifies = gff.readLocString(_descIdentified, "DescIdentified", _services.resource.strings);
+    if (describes && (!identifies || _descIdentified.str().empty())) {
         _descIdentified = _description;
     }
 
@@ -1138,6 +1139,22 @@ bool Item::hasActiveProperty(ItemProperty type) const {
         }
     }
     return false;
+}
+
+std::vector<int> Item::massiveCriticalCosts() const {
+    std::vector<int> costs;
+    for (const PropertyEntry &property : _properties) {
+        if (property.type() == ItemProperty::MassiveCriticals && isPropertyActive(property)) {
+            costs.push_back(property.costValue);
+        }
+    }
+    if (_game.isTSL() || costs.empty()) {
+        return costs;
+    }
+    const auto &tables = _services.game.combatTables;
+    return {*std::max_element(costs.begin(), costs.end(), [&tables](int left, int right) {
+        return tables.damageCost(left).rank < tables.damageCost(right).rank;
+    })};
 }
 
 static SavingThrow getItemOnHitSavingThrow(ItemOnHitSubtype subtype) {

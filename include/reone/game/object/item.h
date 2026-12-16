@@ -439,6 +439,12 @@ public:
     }
     /** Whether the item has a property of the type that its upgrades leave in force. */
     bool hasActiveProperty(ItemProperty type) const;
+    /**
+     * The damage costs (iprp_damagecost rows) of the Massive Criticals that
+     * count on a critical hit, of those in force: the one of the highest rank
+     * in KotOR, all of them in TSL.
+     */
+    std::vector<int> massiveCriticalCosts() const;
     /** Whether an item is used through a property of this type: a cast spell, security spike, trap or computer spike. */
     static bool isUseProperty(uint16_t propertyName);
     /**
