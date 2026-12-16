@@ -30,7 +30,6 @@ public:
     }
 
     EffectApplicationResult onApply(Object &object, EffectInstance &) override;
-    void onRemove(Object &object, const EffectInstance &) override;
 };
 
 } // namespace game

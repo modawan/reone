@@ -755,12 +755,9 @@ public:
     /** Each damage shield of the creature strikes back at \p attacker. */
     void resolveDamageShields(Creature &attacker);
 
-    /**
-     * Takes \p amount from the whole Force pool, temporary points included, out of the
-     * ordinary points.
-     */
+    /** Takes \p amount from the temporary Force points first, and the rest from the ordinary ones. */
     void damageForcePoints(int amount);
-    /** Heals \p amount Force points against the whole pool, up to the maximum. */
+    /** Heals \p amount ordinary Force points, up to the maximum. */
     void healForcePoints(int amount);
     /** Adds to the ordinary Force pool without capping it at the maximum. */
     void addCurrentForcePoints(int amount);
@@ -768,10 +765,9 @@ public:
     void setCurrentForcePoints(int amount) { _currentForce = amount; }
     /** The Force point maximum; none for a droid or a creature without a Force-using class. */
     int maxForcePoints() const;
-    void setBodyFuel(bool active) { _bodyFuel = active; }
     void setThrowParryBlocked(bool blocked) { _throwParryBlocked = blocked; }
     bool throwParryBlocked() const { return _throwParryBlocked; }
-    /** Under Body Fuel the Force pool stays full. */
+    /** Under Body Fuel the Force pool is refilled at the end of each round. */
     void refreshBodyFuel();
     /**
      * The Force point cost of \p spell after alignment, Charisma, room and form; \p
@@ -819,12 +815,12 @@ public:
     void paySpellForcePointCost(const Spell &spell);
     /**
      * What a cast of \p spell charges the creature now: its adjusted cost,
-     * shared with vitality under Force Body.
+     * shared with vitality under Force Body and paid in it under Body Fuel.
      */
     ForcePointCharge spellForcePointCharge(const Spell &spell) const;
     /**
      * The Force points a cast of \p spell is recorded as costing: its
-     * adjusted cost, or under Force Body the share of it paid in vitality.
+     * adjusted cost, or under Force Body the share of it paid in Force points.
      */
     int recordedSpellForcePointCost(const Spell &spell) const;
     /** The equipment classes the creature wears, as the Force power equipment masks test them. */
@@ -2107,8 +2103,8 @@ public:
     int forcePoints() const { return _forcePoints; }
     int currentForce() const { return _currentForce + _temporaryForcePoints; }
     int currentForceWithoutTemporary() const { return _currentForce; }
-    /** Regenerates \p amount Force points against the whole pool, up to the maximum. */
-    void regenerateForcePoints(int amount);
+    /** Regenerates \p amount ordinary Force points, up to the maximum; in TSL the log leaves out a \p quiet gain. */
+    void regenerateForcePoints(int amount, bool quiet);
     /**
      * Takes a level of \p clazz with \p attributes, filling vitality and adding the Force
      * points it grants.
@@ -3112,7 +3108,6 @@ private:
      * movement. So it can differ from the effects.
      */
     int _effectAIStateMask {kAIStateUnrestricted};
-    bool _bodyFuel {false};
     bool _throwParryBlocked {false};
     EffectId _internalStateEffectId {0};
     EffectId _activeStateRootId {0};
@@ -3436,6 +3431,8 @@ private:
 
     /** Whether the creature can pay a known power when the AI picks a talent. */
     bool talentPowerAffordable(const Spell &spell) const;
+    /** What a power of \p cost charges the creature under its Body Fuel or Force Body. */
+    ForcePointCharge forcePointChargeFor(int cost) const;
     /** The item properties through which the creature can use a power. */
     std::vector<ItemPowerSource> talentItemPowers() const;
 
@@ -3819,6 +3816,13 @@ private:
      */
     bool difficultyKeepsAtOneHitPoint() const;
     int consumeTemporaryHitPoints(int amount);
+    /** Spends \p amount from the temporary Force points, and returns what is left to spend. */
+    int consumeTemporaryForcePoints(int amount);
+    /**
+     * Takes \p spent off what the effects of \p type granted, in the order
+     * they are kept. Returns those with nothing left of their grant.
+     */
+    std::vector<EffectId> debitTemporaryGrants(EffectType type, int spent);
     void updateDeathFromCurrentHitPoints();
     // END Blueprint
 };
