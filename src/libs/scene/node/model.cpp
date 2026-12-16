@@ -287,7 +287,7 @@ void ModelSceneNode::forEachLinkedNode(const std::function<void(const SceneNode 
     }
 }
 
-std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, const glm::vec3 &to, bool opaqueOnly, bool frontFacesOnly) const {
+std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, const glm::vec3 &to, SegmentMeshes meshes, bool frontFacesOnly) const {
     std::optional<float> nearest;
     for (const auto &[number, node] : _nodeByNumber) {
         if (node->type() != SceneNodeType::Mesh) {
@@ -297,7 +297,10 @@ std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, con
         if (!mesh || !mesh->mesh || mesh->skin || mesh->saber) {
             continue;
         }
-        if (opaqueOnly && (!mesh->render || node->modelNode().isAABBMesh() || static_cast<const MeshSceneNode *>(node)->isTransparent())) {
+        if (meshes != SegmentMeshes::All && (!mesh->render || node->modelNode().isAABBMesh())) {
+            continue;
+        }
+        if (meshes == SegmentMeshes::Opaque && static_cast<const MeshSceneNode *>(node)->isTransparent()) {
             continue;
         }
         const glm::vec3 localFrom {node->absoluteTransformInverse() * glm::vec4(from, 1.0f)};
@@ -346,7 +349,7 @@ std::optional<float> ModelSceneNode::intersectAttachments(const glm::vec3 &from,
 }
 
 std::optional<float> ModelSceneNode::intersectWithAttachments(const glm::vec3 &from, const glm::vec3 &to, HitTest test) const {
-    auto share = intersectSegment(from, to, /*opaqueOnly=*/false, /*frontFacesOnly=*/test == HitTest::Pointer);
+    auto share = intersectSegment(from, to, SegmentMeshes::All, /*frontFacesOnly=*/test == HitTest::Pointer);
     if (auto attached = intersectAttachments(from, to, "", test); attached && (!share || *attached < *share)) {
         share = attached;
     }
