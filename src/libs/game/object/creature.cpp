@@ -4713,15 +4713,16 @@ int Creature::getReputationFrom(Faction sourceFaction) const {
 }
 
 void Creature::joinEncounter(const Encounter &encounter) {
-    _encounterId = encounter.id();
+    _savedReferences[kSpawnedByReference] = _game.getObjectById(encounter.id());
     _actsAsPC = false;
 }
 
 void Creature::leaveEncounter() {
-    if (auto encounter = _game.getObjectById<Encounter>(_encounterId)) {
-        encounter->removeSpawnedCreature(_challengeRating);
+    if (auto encounter = std::dynamic_pointer_cast<Encounter>(savedReference(kSpawnedByReference))) {
+        encounter->removeSpawnedCreature();
     }
-    _leftEncounter = true;
+    _savedReferences.erase(kSpawnedByReference);
+    _savedReferenceIds.erase(kSpawnedByReference);
 }
 
 // An area of effect whose object is not in the area is placed there anew and
@@ -5145,9 +5146,7 @@ bool Creature::applyDeathEffect(const std::shared_ptr<Object> &damager, bool spe
     } else if (spectacular && (_destroyable || !_game.isTSL())) {
         applyEffect(_game.newEffect<VisualEffect>(kSpectacularDeathVisual, false, _services), DurationType::Instant);
         // A spectacular death leaves the creature's encounter at once.
-        if (isEncounterCreature()) {
-            leaveEncounter();
-        }
+        leaveEncounter();
     }
     // Destroyability is tested when the destruction is delivered. A death
     // leaves a destruction an earlier death queued pending.
@@ -12297,6 +12296,10 @@ void Creature::deserializeAll(
     }
     _actsAsPC = _isPC;
     gff.readBool(_playerCreated, "PlayerCreated");
+    uint32_t spawnedBy = script::kObjectInvalid;
+    if (gff.readDword(spawnedBy, kSpawnedByReference)) {
+        _savedReferenceIds.insert_or_assign(kSpawnedByReference, spawnedBy);
+    }
     // Only the value 1 is stealth. It shows once the model is built.
     setStealthMode(gff.getUint("StealthMode", _stealthMode ? 1 : 0) == 1, true);
     gff.readInt(_assignedPuppet, "AssignedPup");

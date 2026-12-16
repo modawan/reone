@@ -852,17 +852,19 @@ public:
     /** How an object of a faction outside the party regards this creature. */
     int getReputationFrom(Faction sourceFaction) const;
 
-    bool isEncounterCreature() const { return _encounterId != script::kObjectInvalid; }
+    /** The saved reference to the encounter whose wave the creature belongs to. */
+    static constexpr char kSpawnedByReference[] = "SpawnedBy";
+    /** Whether the creature belongs to an encounter's wave. */
+    bool isEncounterCreature() const { return _savedReferences.count(kSpawnedByReference) != 0; }
     /** The creature was spawned by \p encounter. */
     void joinEncounter(const Encounter &encounter);
-    /** The creature no longer counts against its encounter's wave. */
+    /** The creature no longer belongs to its encounter's wave, if it did. */
     void leaveEncounter();
     /**
      * The areas of effect the creature carries join the area it enters,
      * centred on it.
      */
     void placeCarriedAreasOfEffect(Area &area);
-    bool hasLeftEncounter() const { return _leftEncounter; }
 
     /**
      * Keep turning toward an object while standing (kObjectInvalid releases
@@ -2713,8 +2715,6 @@ private:
      */
     int _baseCNPCAlignment {0};
     float _challengeRating {0};
-    uint32_t _encounterId {script::kObjectInvalid};
-    bool _leftEncounter {false};
     uint32_t _orientationLock {script::kObjectInvalid};
     bool _engagedExchange {false};
     int _xp {0};

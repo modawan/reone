@@ -55,6 +55,7 @@ public:
         uint32_t lastSpawnTime {0};
         /** Spawned creatures still counted against the wave. */
         int32_t numberSpawned {0};
+        /** SpawnPoolActive as read; written back unchanged. */
         float spawnPoolActive {0.0f};
         /** A wave has been chosen; cleared when it is destroyed. */
         bool started {false};
@@ -134,10 +135,11 @@ public:
     void forgetOccupant(uint32_t objectId) { _occupants.erase(objectId); }
     /**
      * One of the encounter's creatures no longer counts against its wave. The
-     * last one exhausts the encounter: it deactivates, may be re-armed later,
-     * and signals itself to run OnExhausted.
+     * last one, with none still to appear, exhausts the encounter: it
+     * deactivates, may be re-armed later, and signals itself to run
+     * OnExhausted.
      */
-    void removeSpawnedCreature(float challengeRating);
+    void removeSpawnedCreature();
     void receiveEnteredSignal(const std::shared_ptr<Object> &entering);
     void receiveExitedSignal(const std::shared_ptr<Object> &exiting);
     void receiveExhaustedSignal();
@@ -164,6 +166,12 @@ private:
         bool _tried {false};
 
         PendingSpawn pendingSpawn() const { return PendingSpawn {_resRef, _cr}; }
+    };
+
+    enum class SpawnResult {
+        Spawned,
+        NoRoom,
+        Missing
     };
 
     static constexpr const char *kLastEnteredReference = "LastEntered";
@@ -199,8 +207,12 @@ private:
     int _spawnPointIndex {0};
     int _spawnsAtPoint {0};
     int _spawnsPerPoint {0};
-    /** The first title's wave budget, in creature points. */
-    float _spawnPool {0.0f};
+    /** The creature that set the encounter off. */
+    RuntimeObjectRef<Object> _activator;
+    /** Those of the wave that appeared are gone; the rest appear now or never. */
+    bool _lastTry {false};
+    /** Seconds until a wave that found no room tries again. */
+    float _noRoomWait {0.0f};
 
     void deserializeAll(
         const resource::Gff &gff,
@@ -215,13 +227,17 @@ private:
 
     /** Choose a wave, once per activation, when a hostile creature stands inside. */
     void spawnIfAppropriate(uint32_t triggeringId);
-    /** Whether a living creature hostile to the encounter stands inside it. */
-    bool updateActivation(uint32_t triggeringId);
+    /** A living creature hostile to the encounter inside it, if there is one. */
+    std::shared_ptr<Creature> findActivator(uint32_t triggeringId) const;
     bool isHostileTo(const Creature &creature) const;
     /** The sequel's wave: a count between the recommended and the maximum. */
     void chooseWaveByCount();
-    /** Place the next chosen creature, at most one an update. */
-    void spawnNext();
+    /** Place the chosen creatures still to appear, as far as there is room. */
+    void spawnWave();
+    /** Place the next chosen creature. */
+    SpawnResult spawnNext();
+    const SpawnPoint &nextSpawnPoint();
+    void exhaust();
     /** Re-arm a continuous encounter that resets once its reset time has passed. */
     void updateRespawn();
     /** Whether a point stands at the level of the encounter's position (see Area::isAtLevelOf); every point does outside an area. */
@@ -234,12 +250,12 @@ private:
     float creaturePoints(float challengeRating) const;
     /** The points of the cheapest creature. */
     float minimumCreaturePoints() const;
-    void addToSpawnPool();
-    /** The points of the hostile creatures around whoever entered. */
-    float tallyHostilePoints() const;
+    /** A wave's budget, in creature points, for the hostile creatures around whoever set the encounter off. */
+    float waveBudget(const Creature &activator);
+    float tallyHostilePoints(const Creature &activator) const;
     /** The first title's wave: spent from the budget, then filled up to the recommended count. */
-    void chooseWaveByPoints();
-    void chooseInitialWave(std::vector<PendingSpawn> &wave);
+    void chooseWaveByPoints(float budget);
+    void chooseInitialWave(std::vector<PendingSpawn> &wave, float budget);
     void replaceWithCheaper(std::vector<PendingSpawn> &wave, size_t index);
     void padWave(std::vector<PendingSpawn> &wave);
 };
