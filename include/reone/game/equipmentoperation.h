@@ -57,7 +57,8 @@ EquipmentOperationOutcome runEquip(
  * not, as Object::addItem does. Removing a main-hand item promotes a weapon
  * held in the paired off-hand slot, which readies the wearer for combat
  * outside a conversation. A primary hand the item leaves, emptied or given
- * the promoted weapon, is drawn unless the unequip is \p instant.
+ * the promoted weapon, is drawn unless the unequip is \p instant, which also
+ * puts a lightsaber out without a sound, or not \p drawn.
  *
  * @return the Item as it lies after leaving its slot, itself or the stack it
  *         joined; none when it did not leave the slot
@@ -68,7 +69,8 @@ std::shared_ptr<Item> runUnequip(
     const std::shared_ptr<Item> &item,
     const std::shared_ptr<Item> &container,
     ItemStacking stacking,
-    bool instant);
+    bool instant,
+    bool drawn = true);
 
 /**
  * Chooses the melee weapon, from the inventory and the weapon in the hand,
