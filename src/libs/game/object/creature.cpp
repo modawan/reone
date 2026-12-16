@@ -9553,24 +9553,13 @@ int Creature::getMassiveCriticalDamage(
         return 0;
     }
 
-    // KotOR counts one Massive Criticals property; TSL counts them all once
-    // one is in force.
-    const bool tsl = _game.isTSL();
-    if (tsl && !sourceItem->hasActiveProperty(ItemProperty::MassiveCriticals)) {
-        return 0;
-    }
     int damage = 0;
-    for (const auto &property : sourceItem->properties()) {
-        if (property.type() != ItemProperty::MassiveCriticals ||
-            (!tsl && !sourceItem->isPropertyActive(property))) {
-            continue;
-        }
-
+    for (int costValue : sourceItem->massiveCriticalCosts()) {
         // Massive Criticals selects dice by NumDice, not the increase-code
         // threshold. Keep that property contract separate from bonus effects.
-        const auto cost = _services.game.combatTables.damageCost(property.costValue);
+        const auto cost = _services.game.combatTables.damageCost(costValue);
         const int numDice = cost.numDice;
-        DamageModifier modifier {property.costValue, numDice, 0, property.costValue,
+        DamageModifier modifier {costValue, numDice, 0, costValue,
                                  getPrimaryDamageType(sourceItem->damageFlags())};
         modifier.usesDice = numDice != 0;
         if (modifier.usesDice) {
@@ -9578,9 +9567,6 @@ int Creature::getMassiveCriticalDamage(
             modifier.die = cost.die;
         }
         damage += rollDamageModifier(modifier, 1);
-        if (!tsl) {
-            break;
-        }
     }
 
     return damage;

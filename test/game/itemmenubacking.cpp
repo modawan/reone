@@ -239,3 +239,15 @@ TEST_F(ItemMenuBackingTest, same_blueprint_keeps_effective_instance_overrides_se
     EXPECT_NE(std::string::npos, view.items[0].description.find("Authored description"));
     EXPECT_NE(std::string::npos, view.items[1].description.find("Saved instance description"));
 }
+
+TEST_F(ItemMenuBackingTest, item_with_a_blank_identified_description_shows_its_other_one) {
+    auto record = Gff::Builder()
+                      .field(Gff::Field::newInt("BaseItem", 8))
+                      .field(Gff::Field::newCExoLocString("Description", -1, "Only description"))
+                      .field(Gff::Field::newCExoLocString("DescIdentified", -1, ""))
+                      .build();
+    auto item = game.newItem();
+    item->deserialize(*record, SerializedIdentityContext::templateResource());
+
+    EXPECT_EQ("Only description", item->descIdentified());
+}
