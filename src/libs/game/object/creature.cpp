@@ -2289,7 +2289,7 @@ bool Creature::isWalkGoalInReach(const Object &goal, std::optional<float> pathOf
 bool Creature::isSelectable() const {
     // A creature the player's side has not detected cannot be picked. Its
     // items are never looted from it directly, but from its body bag.
-    return _present && !isTemporarilyDead() && (!_dead || _selectableWhenDead);
+    return _present && !isTemporarilyDead() && !_dead;
 }
 
 bool Creature::isRunLimited() const {
