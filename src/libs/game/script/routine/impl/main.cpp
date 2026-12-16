@@ -7215,15 +7215,9 @@ static Variable SetGoodEvilValue(const std::vector<Variable> &args, const Routin
     auto creature = getCreatureOrNull(args, 0, ctx);
     auto nAlignment = getInt(args, 1);
 
-    // Execute: TSL writes the value alone; KotOR moves the alignment to it,
-    // Pure Good or Evil powers following.
-    if (!creature) {
-        return Variable::ofNull();
-    }
-    if (ctx.game.isTSL()) {
-        creature->setGoodEvil(std::clamp(nAlignment, kMinGoodEvil, kMaxGoodEvil));
-    } else {
-        creature->modifyAlignment(nAlignment - creature->goodEvil(), false);
+    // Execute
+    if (creature) {
+        creature->moveAlignmentTo(std::clamp(nAlignment, kMinGoodEvil, kMaxGoodEvil));
     }
     return Variable::ofNull();
 }
@@ -7565,9 +7559,10 @@ static Variable GetInfluence(const std::vector<Variable> &args, const RoutineCon
     return Variable::ofInt(ctx.game.party().influence(nNPC).value_or(kNeverSetInfluence));
 }
 
-// Influence runs from 0 to 100.
+// Influence runs from 0 to 100, and starts from 50.
 static constexpr int kMinInfluence = 0;
 static constexpr int kMaxInfluence = 100;
+static constexpr int kStartingInfluence = 50;
 
 // A changed influence is reported on the status summary, and the companion,
 // if it has a creature, takes up the alignment the influence gives.
@@ -7587,11 +7582,12 @@ static Variable SetInfluence(const std::vector<Variable> &args, const RoutineCon
     // Transform
     const int influence = std::clamp(nInfluence, kMinInfluence, kMaxInfluence);
 
-    // Execute: an NPC outside the party's reads 0 and keeps nothing, but a
-    // change from 0 is still reported.
+    // Execute: influence never set changes from its start. An NPC outside the
+    // party's reads 0 and keeps nothing, but a change from 0 is still
+    // reported.
     Party &party = ctx.game.party();
     const bool slot = Party::isNpcSlot(nNPC);
-    const auto previous = slot ? party.influence(nNPC) : std::optional<int>(0);
+    const int previous = slot ? party.influence(nNPC).value_or(kStartingInfluence) : 0;
     if (slot) {
         party.setInfluence(nNPC, influence);
     }
@@ -7606,10 +7602,8 @@ static Variable ModifyInfluence(const std::vector<Variable> &args, const Routine
     auto nNPC = getInt(args, 0);
     auto nModifier = getInt(args, 1);
 
-    // Execute: influence never set starts from 50. An NPC outside the
-    // party's reads 0 and keeps nothing, but a change from 0 is still
-    // reported.
-    static constexpr int kStartingInfluence = 50;
+    // Execute: an NPC outside the party's reads 0 and keeps nothing, but a
+    // change from 0 is still reported.
     Party &party = ctx.game.party();
     const bool slot = Party::isNpcSlot(nNPC);
     const int previous = slot ? party.influence(nNPC).value_or(kStartingInfluence) : 0;

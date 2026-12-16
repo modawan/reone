@@ -385,7 +385,7 @@ bool Party::addAvailableRosterRecord(
     creature->setMovementRate(identity.kind == RosterKind::Npc ? kPlayerMovementRate : kPuppetMovementRate);
     // A companion joining the roster takes up the alignment its influence gives.
     if (identity.kind == RosterKind::Npc) {
-        creature->recomputeInfluenceAlignment();
+        creature->recomputeInfluenceAlignment(identity.slot);
     }
     try {
         _game.saveRosterState(identity, *creature);
@@ -419,7 +419,7 @@ bool Party::addAvailableRosterRecord(
         }
         creature->setMovementRate(identity.kind == RosterKind::Npc ? kPlayerMovementRate : kPuppetMovementRate);
         if (identity.kind == RosterKind::Npc) {
-            creature->recomputeInfluenceAlignment();
+            creature->recomputeInfluenceAlignment(identity.slot);
         }
         _game.saveRosterState(identity, *creature);
     } catch (const std::exception &e) {
@@ -741,6 +741,7 @@ void Party::reset() {
     _pazaakSideDeck.fill(-1);
     _persistedState = PersistedState();
     _retreatScriptTimer = 0.0f;
+    _influenceCharisma.reset();
     resetFollowSlots();
 }
 
@@ -1265,6 +1266,18 @@ void Party::catchUpExperience(int npc, Creature &creature) {
 void Party::levelUpByItself(Creature &creature) {
     if (_game.autoLevelUpNPCs() && !creature.isPlayerCreated() && creature.isLevelUpPending()) {
         creature.autoLevelUp(true);
+    }
+}
+
+void Party::updateCompanionInfluence() {
+    const auto player = actualPlayer();
+    if (!_game.isTSL() || !player) {
+        return;
+    }
+    const int charisma = player->lastingAbilityModifier(Ability::Charisma);
+    if (_influenceCharisma != charisma) {
+        _influenceCharisma = charisma;
+        recomputeCompanionInfluence();
     }
 }
 

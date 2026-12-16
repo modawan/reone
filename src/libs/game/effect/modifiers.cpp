@@ -124,7 +124,6 @@ PureAlignmentClassGroup pureAlignmentClassGroup(ClassType clazz, bool tsl) {
 // The bonuses of the pure alignment powers; their damage bonus and poison
 // immunity count against every race.
 constexpr int kPureAlignmentAbilityBonus = 3;
-constexpr int kPureEvilForcePoints = 50;
 constexpr int kPureEvilDamageBonus = 8;
 constexpr int kPureEvilDamageType = 3;
 constexpr int kAllRacesSelector = 28;
@@ -138,8 +137,8 @@ EffectApplicationResult PureAlignmentPowersEffect::onApply(Object &object, Effec
     }
     const bool tsl = object.game().isTSL();
     const bool good = type() == EffectType::PureGoodPowers;
-    // The pools are saved relative to their maxima, so the powers top them up
-    // again whenever they are applied, restored powers included.
+    // The powers' bonuses are laid afresh whenever they are applied, restored
+    // powers included.
     const auto child = [&instance](const std::shared_ptr<Effect> &effect) {
         auto result = instance.linkedChild(effect);
         result.markGeneratedForLoad();
@@ -150,18 +149,20 @@ EffectApplicationResult PureAlignmentPowersEffect::onApply(Object &object, Effec
         object.applyEffect(child(std::make_shared<AbilityIncreaseEffect>(ability, kPureAlignmentAbilityBonus)));
     };
 
-    if (object.game().party().getLeader().get() == creature) {
+    // Only the player character gains by them, whoever is being controlled,
+    // and once for each group its classes are of: a Guardian and its prestige
+    // class share one bonus.
+    if (creature->isPC()) {
+        std::set<PureAlignmentClassGroup> groups;
         for (const auto &[clazz, level] : creature->attributes().classLevels()) {
-            switch (pureAlignmentClassGroup(clazz->type(), tsl)) {
+            groups.insert(pureAlignmentClassGroup(clazz->type(), tsl));
+        }
+        for (const auto group : groups) {
+            switch (group) {
             case PureAlignmentClassGroup::Force:
+                // The evil powers' Force points are part of the maximum.
                 if (good) {
-                    // Admitting the ability increase already moved current Force
-                    // points with the maximum; the powers add the rise again.
-                    const int before = creature->maxForcePoints();
                     raiseAbility(tsl ? Ability::Wisdom : Ability::Charisma);
-                    creature->addCurrentForcePoints(creature->maxForcePoints() - before);
-                } else {
-                    creature->addCurrentForcePoints(kPureEvilForcePoints);
                 }
                 break;
             case PureAlignmentClassGroup::Strength:
@@ -180,12 +181,7 @@ EffectApplicationResult PureAlignmentPowersEffect::onApply(Object &object, Effec
                 break;
             case PureAlignmentClassGroup::Vitality:
                 if (good) {
-                    // Admitting the Constitution increase already moved current
-                    // vitality with the maximum; the powers add the rise again.
-                    const int before = creature->maxHitPoints();
                     raiseAbility(Ability::Constitution);
-                    creature->Object::setCurrentHitPoints(
-                        creature->currentHitPointsWithoutTemporary() + creature->maxHitPoints() - before);
                 } else if (tsl) {
                     raiseAbility(Ability::Dexterity);
                 } else {

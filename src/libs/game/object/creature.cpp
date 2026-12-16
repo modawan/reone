@@ -4647,8 +4647,15 @@ void Creature::autoLevelUp(bool showLevel) {
 }
 
 void Creature::addClass(CreatureClass &clazz) {
+    // What the powers give depends on the classes, the evil ones' Force points
+    // as soon as the class is there.
+    const auto before = loadedPools();
     _attributes.addClassLevels(&clazz, 0);
-    updatePureGoodEvilPowers();
+    if (hasEffect(EffectType::PureGoodPowers) || hasEffect(EffectType::PureEvilPowers)) {
+        renewPureAlignmentPowers(before);
+    } else {
+        updatePureGoodEvilPowers();
+    }
 }
 
 void Creature::damage(
@@ -8059,44 +8066,37 @@ namespace {
 constexpr char kPlayerAlignmentGlobal[] = "G_PC_Align_Val";
 
 // Mastery of a side of the Force strengthens influence by the level held in
-// its prestige class.
-float influenceFactor(int classLevel) {
+// its prestige class, in tenths.
+int influenceFactor(int classLevel) {
     if (classLevel > 18) {
-        return 2.0f;
+        return 20;
     }
     if (classLevel > 14) {
-        return 1.8f;
+        return 18;
     }
     if (classLevel > 10) {
-        return 1.6f;
+        return 16;
     }
     if (classLevel > 6) {
-        return 1.4f;
+        return 14;
     }
     if (classLevel >= 1) {
-        return 1.2f;
+        return 12;
     }
-    return 1.0f;
+    return 10;
 }
+
+// A full pull: 50 of influence past balance, the plain factor of 10 and 50 of
+// the player character's alignment past balance.
+constexpr int kFullInfluencePull = 50 * 10 * 50;
 
 // Influence above 50 pulls the companion's own alignment toward the player
 // character's side, influence below 50 pushes it away; the further the player
 // character is from balance, the stronger the pull.
-int influenceAlignment(int base, int influence, int charismaBonus, float factor, int playerAlignment) {
-    const int total = influence + charismaBonus;
-    const float lean = total > 100 ? 50.0f : (total < 0 ? -50.0f : static_cast<float>(total - 50));
-    const float pull = factor * lean / 50.0f;
-    const float push = static_cast<float>(playerAlignment - 50) / 50.0f * pull;
-    const float value = push <= 0.0f
-                            ? static_cast<float>(base) * (1.0f + push)
-                            : static_cast<float>(base) + static_cast<float>(kMaxGoodEvil - base) * push;
-    if (value > static_cast<float>(kMaxGoodEvil)) {
-        return kMaxGoodEvil;
-    }
-    if (value < static_cast<float>(kMinGoodEvil)) {
-        return kMinGoodEvil;
-    }
-    return static_cast<int>(value);
+int influenceAlignment(int base, int pull) {
+    const int room = pull <= 0 ? base : kMaxGoodEvil - base;
+    const int value = (base * kFullInfluencePull + room * pull) / kFullInfluencePull;
+    return std::clamp(value, kMinGoodEvil, kMaxGoodEvil);
 }
 
 } // namespace
@@ -8117,7 +8117,7 @@ void Creature::modifyAlignment(int shift, bool dontModifyNPCs) {
             _game.setGlobalNumber(kPlayerAlignmentGlobal, _goodEvil);
             party.recomputeCompanionInfluence();
         }
-    } else if (party.isMember(*this)) {
+    } else if (const auto npc = influenceSlot(); npc && influencePull(*npc)) {
         _baseCNPCAlignment = clampGoodEvil(_baseCNPCAlignment + shift);
         recomputeInfluenceAlignment();
     } else {
@@ -8126,95 +8126,129 @@ void Creature::modifyAlignment(int shift, bool dontModifyNPCs) {
     updatePureGoodEvilPowers();
 }
 
+void Creature::setPC(bool value) {
+    // What the powers give depends on the flag, the evil ones' Force points
+    // as soon as it changes.
+    const bool renewsPowers = _isPC != value &&
+                              (hasEffect(EffectType::PureGoodPowers) || hasEffect(EffectType::PureEvilPowers));
+    const auto before = renewsPowers ? std::optional<LoadedPools>(loadedPools()) : std::nullopt;
+    _isPC = value;
+    _actsAsPC = value;
+    if (before) {
+        renewPureAlignmentPowers(*before);
+    }
+}
+
 void Creature::updatePureGoodEvilPowers() {
-    if (_goodEvil == kMaxGoodEvil) {
-        removePureAlignmentPowers(false);
-        addPureAlignmentPowers(true);
-    } else if (_goodEvil == kMinGoodEvil) {
-        removePureAlignmentPowers(true);
-        addPureAlignmentPowers(false);
-    } else {
-        removePureAlignmentPowers(true);
-        removePureAlignmentPowers(false);
+    // Powers taken up while the creature was down lack the ability bonus, which
+    // is refused then, so those held are given afresh once it stands.
+    const bool pure = _goodEvil == kMaxGoodEvil || _goodEvil == kMinGoodEvil;
+    if (hasEffect(EffectType::PureGoodPowers) != (_goodEvil == kMaxGoodEvil) ||
+        hasEffect(EffectType::PureEvilPowers) != (_goodEvil == kMinGoodEvil) ||
+        (pure && !isDead() && !isTemporarilyDead())) {
+        renewPureAlignmentPowers(loadedPools());
     }
 }
 
-void Creature::removePureAlignmentPowers(bool good) {
-    const EffectType type = good ? EffectType::PureGoodPowers : EffectType::PureEvilPowers;
-    const auto found = std::find_if(effects().begin(), effects().end(),
-                                    [type](const EffectInstance &effect) { return effect.type() == type; });
-    if (found != effects().end()) {
-        removeEffectsById(found->id);
-    }
-}
-
-void Creature::addPureAlignmentPowers(bool good) {
-    removePureAlignmentPowers(good);
-    auto powers = std::make_shared<PureAlignmentPowersEffect>(good);
-    auto instance = powers->saveFacingInstance();
-    instance.effect = powers;
-    instance.creatorId = id();
-    _game.bindEffectCreator(instance);
-    instance.setDuration(DurationType::Innate, 0.0f);
-    instance.restoring = false;
-    applyEffect(std::move(instance));
-}
-
-void Creature::recomputeInfluenceAlignment() {
-    if (!_game.isTSL()) {
-        return;
-    }
-    // Kreia's alignment is her own, whatever her influence.
-    if (boost::iequals(_tag, "kreia")) {
-        _goodEvil = std::clamp(_baseCNPCAlignment, kMinGoodEvil, kMaxGoodEvil);
-        return;
-    }
-    // Influence belongs to a companion's roster slot, and its base to the
-    // companion's row of influence.2da; a creature with neither has none.
-    Party &party = _game.party();
-    const auto identity = party.rosterIdentity(*this);
-    if (!identity || identity->kind != RosterKind::Npc) {
-        return;
-    }
-    const auto baseInfluence = party.baseInfluence(_tag);
-    if (!baseInfluence) {
-        return;
-    }
-
-    const int playerAlignment = _game.getGlobalNumber(kPlayerAlignmentGlobal);
-    std::shared_ptr<Creature> player;
-    for (int index = 0; index < 3 && !player; ++index) {
-        auto member = party.getMember(index);
-        if (member && member->isPlayerCreated()) {
-            player = std::move(member);
+void Creature::renewPureAlignmentPowers(const LoadedPools &before) {
+    std::vector<EffectId> held;
+    for (const auto &effect : effects()) {
+        if (effect.type() == EffectType::PureGoodPowers || effect.type() == EffectType::PureEvilPowers) {
+            held.push_back(effect.id);
         }
     }
-    if (!player) {
-        player = party.player();
+    // The new powers come before the old ones go, so that no bonus they share
+    // is missing in between.
+    if (_goodEvil == kMaxGoodEvil || _goodEvil == kMinGoodEvil) {
+        auto powers = std::make_shared<PureAlignmentPowersEffect>(_goodEvil == kMaxGoodEvil);
+        auto instance = powers->saveFacingInstance();
+        instance.effect = powers;
+        instance.creatorId = id();
+        _game.bindEffectCreator(instance);
+        instance.setDuration(DurationType::Innate, 0.0f);
+        instance.restoring = false;
+        applyEffect(std::move(instance));
     }
-    float factor = 1.0f;
-    int charismaBonus = 0;
-    if (player) {
-        charismaBonus = 3 * player->getEffectiveAbilityModifier(Ability::Charisma);
+    for (EffectId heldId : held) {
+        removeEffectsById(heldId);
+    }
+    followPoolMaxima(before);
+    _currentForce = std::max(0, _currentForce);
+}
+
+std::optional<int> Creature::influenceSlot() const {
+    const auto identity = _game.party().rosterIdentity(*this);
+    return _game.isTSL() && identity && identity->kind == RosterKind::Npc ? std::optional<int>(identity->slot) : std::nullopt;
+}
+
+std::optional<int> Creature::influencePull(int npc) {
+    // Influence belongs to a companion's roster slot, and its base to the
+    // companion's row of influence.2da; a creature without a row has none.
+    Party &party = _game.party();
+    const auto baseInfluence = party.baseInfluence(_tag);
+    if (!baseInfluence) {
+        return std::nullopt;
+    }
+    if (!party.influence(npc)) {
+        party.setInfluence(npc, *baseInfluence);
+    }
+    if (boost::iequals(_tag, "kreia")) {
+        return 0;
+    }
+    const int playerAlignment = _game.getGlobalNumber(kPlayerAlignmentGlobal);
+    int influence = *party.influence(npc);
+    int factor = influenceFactor(0);
+    // The player character counts wherever it is, even while a companion
+    // stands in for it.
+    const auto player = party.actualPlayer();
+    if (player && player->isPlayerCreated()) {
+        influence += 3 * player->lastingAbilityModifier(Ability::Charisma);
+        // The feats strengthen influence by the player character's own side.
         const auto &attributes = player->attributes();
         if (player->hasEffectiveFeat(FeatType::DarkSideCorruption)) {
-            if (player->alignment() == Alignment::DarkSide) {
+            if (player->goodEvil() <= kDarkSideMaxGoodEvil) {
                 factor = influenceFactor(attributes.getClassLevel(ClassType::SithLord));
             }
-        } else if (player->hasEffectiveFeat(FeatType::LightSideEnlightenment) && player->alignment() == Alignment::LightSide) {
+        } else if (player->hasEffectiveFeat(FeatType::LightSideEnlightenment) && player->goodEvil() >= kLightSideMinGoodEvil) {
             factor = influenceFactor(attributes.getClassLevel(ClassType::JediMaster));
         }
     }
+    return (std::clamp(influence, 0, 100) - 50) * factor * (playerAlignment - 50);
+}
 
-    const int npc = identity->slot;
-    auto influence = party.influence(npc);
-    // Influence never set starts at the companion's base influence.
-    if (!influence) {
-        influence = *baseInfluence;
-        party.setInfluence(npc, *influence);
+void Creature::recomputeInfluenceAlignment() {
+    if (const auto npc = influenceSlot()) {
+        recomputeInfluenceAlignment(*npc);
     }
-    _goodEvil = influenceAlignment(_baseCNPCAlignment, *influence, charismaBonus, factor, playerAlignment);
-    updatePureGoodEvilPowers();
+}
+
+void Creature::recomputeInfluenceAlignment(int npc) {
+    const auto pull = _game.isTSL() ? influencePull(npc) : std::nullopt;
+    if (pull) {
+        _goodEvil = influenceAlignment(_baseCNPCAlignment, *pull);
+        updatePureGoodEvilPowers();
+    }
+}
+
+void Creature::moveAlignmentTo(int value) {
+    const auto npc = influenceSlot();
+    const auto pull = npc ? influencePull(*npc) : std::nullopt;
+    if (!pull) {
+        modifyAlignment(value - _goodEvil, false);
+        return;
+    }
+    // Of the alignments brought equally near, the one nearest the present.
+    const auto distance = [&](int base) {
+        return std::make_pair(std::abs(influenceAlignment(base, *pull) - value), std::abs(base - _baseCNPCAlignment));
+    };
+    int nearest = _baseCNPCAlignment;
+    for (int base = kMinGoodEvil; base <= kMaxGoodEvil; ++base) {
+        if (distance(base) < distance(nearest)) {
+            nearest = base;
+        }
+    }
+    _baseCNPCAlignment = nearest;
+    recomputeInfluenceAlignment(*npc);
 }
 
 bool Creature::isEffectLinkImmune(const Effect &effect) const {
@@ -8260,10 +8294,15 @@ bool Creature::hasEffectImmunity(
 }
 
 int Creature::getAbilityEffectModifier(Ability ability) const {
+    return abilityEffectModifier(ability, true);
+}
+
+int Creature::abilityEffectModifier(Ability ability, bool temporary) const {
     auto reducer = EffectBonusReducer::forAbility(_game.isTSL());
     for (const EffectInstance &effect : effects()) {
         if (!effect.hasLiveRuntimeSource() ||
-            effect.integerParameter(0, -1) != static_cast<int>(ability))
+            effect.integerParameter(0, -1) != static_cast<int>(ability) ||
+            (!temporary && effect.durationType() == DurationType::Temporary))
             continue;
         if (effect.type() == EffectType::AbilityIncrease) {
             reducer.addIncrease(getEffectSourceKey(effect), effect.integerParameter(1));
@@ -8307,6 +8346,11 @@ int Creature::getEffectiveAbilityModifier(Ability ability) const {
 
 int Creature::effectiveAbilityModifierWith(const CreatureAttributes &attributes, Ability ability) const {
     return getAbilityModifierFromScore(effectiveAbilityScoreWith(attributes, ability));
+}
+
+int Creature::lastingAbilityModifier(Ability ability) const {
+    return getAbilityModifierFromScore(getAbilityScoreFromParts(
+        _attributes.getAbilityScore(ability), abilityEffectModifier(ability, false), racialAbilityAdjustment(ability)));
 }
 
 int Creature::getDexterityModifier(bool armourCapped) const {
@@ -13161,7 +13205,8 @@ int Creature::maxForcePoints() const {
     if (tsl) {
         bonuses += _bonusForcePoints;
     }
-    if (mastery && hasEffect(EffectType::PureEvilPowers)) {
+    // Only the player character gains by the powers.
+    if (_isPC && mastery && hasEffect(EffectType::PureEvilPowers)) {
         bonuses += 50;
     }
     // A creature without Force points reads no ability modifier.
@@ -13681,10 +13726,6 @@ void Creature::paySpellForcePointCost(const Spell &spell) {
 void Creature::damageForcePoints(int amount) {
     const int remainder = amount > 0 ? consumeTemporaryForcePoints(amount) : amount;
     _currentForce = std::max(0, _currentForce - remainder);
-}
-
-void Creature::addCurrentForcePoints(int amount) {
-    _currentForce += amount;
 }
 
 void Creature::healForcePoints(int amount) {
