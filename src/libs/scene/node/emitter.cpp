@@ -248,6 +248,14 @@ void EmitterSceneNode::spawnParticles(float dt) {
             _birthTimer.reset(_lightningDelay);
         }
         break;
+    case ModelNode::Emitter::UpdateMode::Explosion:
+        for (; _detonations > 0; --_detonations) {
+            const int count = static_cast<int>(_birthrate);
+            for (int i = 0; i < count; ++i) {
+                doSpawnParticle();
+            }
+        }
+        break;
     default:
         break;
     }
@@ -395,7 +403,9 @@ void EmitterSceneNode::spawnLightningParticles() {
 }
 
 void EmitterSceneNode::detonate() {
-    doSpawnParticle();
+    if (_modelNode.emitter()->updateMode == ModelNode::Emitter::UpdateMode::Explosion) {
+        ++_detonations;
+    }
 }
 
 void EmitterSceneNode::rearmSingle() {
