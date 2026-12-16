@@ -2842,6 +2842,8 @@ private:
     int _appearanceBeforeDisguise {0};
     bool _disguised {false};
     bool _useBackupHead {false};
+    /** Whether it is shown as a hologram (TSL). */
+    bool _hologram {false};
     Gender _gender {Gender::Male};
     /** The portraits.2da row; none for a portrait named by its resref. */
     std::optional<int> _portraitId;
