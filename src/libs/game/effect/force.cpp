@@ -344,7 +344,7 @@ EffectApplicationResult ForceSightEffect::onApply(Object &, EffectInstance &) {
 
 EffectApplicationResult FuryEffect::onApply(Object &object, EffectInstance &instance) {
     if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->applyFuryState(instance.spellId);
+        creature->applyFuryState(instance.spellId, instance.restoring);
     }
     return EffectApplicationResult::Retained;
 }
@@ -390,8 +390,13 @@ void LightsaberThrowEffect::onRemove(Object &object, const EffectInstance &) {
     }
 }
 
-EffectApplicationResult PsychicStaticEffect::onApply(Object &object, EffectInstance &) {
-    // The record is kept; applying it changes nothing else.
+EffectApplicationResult PsychicStaticEffect::onApply(Object &object, EffectInstance &instance) {
+    // The creature is confused for as long as the static lasts.
+    if (isa<Creature>(&object)) {
+        auto state = instance.linkedChild(std::make_shared<CreatureStateEffect>(CreatureState::Confusion));
+        state.markGeneratedForLoad();
+        object.applyEffect(std::move(state));
+    }
     return EffectApplicationResult::Retained;
 }
 

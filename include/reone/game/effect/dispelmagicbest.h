@@ -25,14 +25,15 @@ namespace game {
 
 /**
  * Removes one magical temporary or permanent effect group from the target:
- * the first group in the effect list whose roll succeeds, d20 plus the
- * caster's level against 11. A group whose creator is a creature of level 0
- * is passed over. The dispel itself is not retained.
+ * starting with the one whose creator has the highest level, the first whose
+ * roll succeeds: d20 plus the caster level, integer 0, must beat 11 plus the
+ * level of the group's creator. The dispel itself is not retained.
  */
 class DispelMagicBestEffect : public CopyableEffect<DispelMagicBestEffect> {
 public:
-    DispelMagicBestEffect() :
+    DispelMagicBestEffect(int casterLevel) :
         CopyableEffect(EffectType::DispelMagicBest) {
+        setSaveFacingInteger(0, casterLevel);
     }
 
     EffectApplicationResult onApply(Object &object, EffectInstance &instance) override;

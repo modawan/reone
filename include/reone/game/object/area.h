@@ -468,9 +468,10 @@ public:
      * on each axis from its home, on the ground found from roomLookupHeight
      * of the home's height, which the walker can walk straight to from where
      * it stands. A blocked point is brought in by a
-     * quarter while it stays at least three tenths of the full distance away;
-     * then the same bearing is tried level with the walker at full distance.
-     * After 22 tries, or once the distance falls under a metre, there is none.
+     * quarter while it stays at least three tenths of the full distance away,
+     * and then tried again at full distance in a new direction, as a random
+     * destination is. After 22 tries, or once the distance falls under a
+     * metre, there is none.
      */
     std::optional<glm::vec3> randomWalkPoint(const Creature &walker, const glm::vec3 &home) const;
     void initCameras(const glm::vec3 &entryPosition, float entryFacing);

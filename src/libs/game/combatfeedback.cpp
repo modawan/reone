@@ -58,10 +58,8 @@ static constexpr int kStrRefDamageTaken = 1402;
 static constexpr int kStrRefDamageDealt = 1403;
 static constexpr int kStrRefHitPointHealing = 1495;
 static constexpr int kStrRefForceHealing = 1031;
-static constexpr int kStrRefBlindnessImmunity = 0;
 static constexpr int kStrRefEntangleImmunity = 1491;
 static constexpr int kStrRefSlowImmunity = 1492;
-static constexpr int kStrRefDispel = 0;
 
 static constexpr int kStrRefDamageResistance = 1454;
 static constexpr int kStrRefDamageReduction = 1455;
@@ -179,12 +177,6 @@ void addHitPointHealingFeedback(Game &game, const std::shared_ptr<Object> &creat
     });
 }
 
-void addBlindnessImmunityFeedback(Game &game, const std::shared_ptr<Object> &creator, const Creature &target) {
-    tellRecipients(game, {recipientOf(creator), target}, MessageLog::Buffer::Combat, [&] {
-        return game.getFeedbackText(kStrRefBlindnessImmunity, {{0, target.name()}});
-    });
-}
-
 void addForceHealingFeedback(Game &game, const Creature &target, int amount) {
     tellRecipients(game, {target}, MessageLog::Buffer::Combat, [&] {
         return game.getFeedbackText(kStrRefForceHealing, {{0, target.name()}, {1, std::to_string(amount)}});
@@ -281,7 +273,7 @@ void addStateImmunityFeedback(Game &game, const std::shared_ptr<Object> &creator
 }
 
 // The line naming a creature immune to an effect, by the immunity that refused
-// it; none for the immunity types that report nothing.
+// it; none for the immunity types without a line.
 static std::optional<int> getLinkImmunityStrRef(ImmunityType immunity) {
     switch (immunity) {
     case ImmunityType::Disease:
@@ -311,13 +303,6 @@ static std::optional<int> getLinkImmunityStrRef(ImmunityType immunity) {
         return 1491;
     case ImmunityType::Slow:
         return 1492;
-    case ImmunityType::Blindness:
-    case ImmunityType::Deafness:
-    case ImmunityType::Silence:
-    case ImmunityType::Cursed:
-    case ImmunityType::Dazed:
-    case ImmunityType::Death:
-        return 0;
     default:
         return std::nullopt;
     }
@@ -405,7 +390,7 @@ void addDispelFeedback(Game &game, ServicesView &services, const Object &target,
         casterRecipient = otherThan(Recipient {caster->get()}, target);
     }
     tellRecipients(game, {target, casterRecipient}, MessageLog::Buffer::Combat, [&] {
-        std::string text = game.getFeedbackText(kStrRefDispel) + " : " + target.name() + " : ";
+        std::string text = target.name() + " : ";
         for (size_t i = 0; i < spellIds.size(); ++i) {
             if (i != 0) {
                 text += ", ";

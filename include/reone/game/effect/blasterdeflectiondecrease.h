@@ -25,14 +25,9 @@ namespace game {
 
 class BlasterDeflectionDecreaseEffect : public CopyableEffect<BlasterDeflectionDecreaseEffect> {
 public:
-    BlasterDeflectionDecreaseEffect(int change) :
-        CopyableEffect(EffectType::BlasterDeflectionDecrease) {
-        setSaveFacingInteger(0, change);
-    }
-
     /**
-     * The deflection roll reads integer 1; integer 0 carries the item
-     * property's subtype.
+     * The deflection roll reads integer 1; integer 0 carries the subtype of an
+     * item property, and is 0 for a script's effect.
      */
     BlasterDeflectionDecreaseEffect(int subtype, int deflection) :
         CopyableEffect(EffectType::BlasterDeflectionDecrease) {

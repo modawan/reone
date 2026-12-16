@@ -705,19 +705,12 @@ static bool racialTypeMatches(int racialType, const Creature &target) {
 
 /**
  * Whether an attack or damage property against an alignment group applies:
- * one against every group or the Neutral group applies always, even without
- * a target; another needs a target of its group.
+ * one against every group applies always, even without a target; another
+ * needs a target of its group.
  */
 static bool attackAlignmentGroupMatches(int alignment, const OptionalCreature &target) {
     auto group = static_cast<Alignment>(alignment);
-    return group == Alignment::All ||
-           group == Alignment::Neutral ||
-           (target && group == target->get().alignment());
-}
-
-static bool defenseAlignmentGroupMatches(int alignment, const Creature &attacker) {
-    auto group = static_cast<Alignment>(alignment);
-    return group == Alignment::All || group == attacker.alignment();
+    return group == Alignment::All || (target && target->get().isInAlignmentGroup(alignment));
 }
 
 static DamageType getItemPropertyDamageType(
@@ -893,20 +886,25 @@ static bool savingThrowModifierApplies(
 }
 
 /**
- * Whether a saving throw item property changes the requested save. Each of
- * the four kinds changes the save its subtype numbers when that is
- * Fortitude, Reflex or Will, and every save otherwise, against every kind of
- * threat.
+ * Whether a saving throw item property changes the requested save. Its
+ * subtype is the threat it covers, on every save: every threat, or the one
+ * the save is made against. For the two specific kinds it is the save they
+ * change, against every threat: Fortitude, Reflex or Will, or all three for
+ * any other value.
  */
 static bool savingThrowPropertyApplies(
     ItemProperty propertyType,
     int subtype,
-    int requestedSave) {
+    int requestedSave,
+    SavingThrowType requestedType) {
 
     switch (propertyType) {
     case ItemProperty::ImprovedSavingThrow:
+    case ItemProperty::DecreasedSavingThrows: {
+        const auto threat = static_cast<SavingThrowType>(subtype);
+        return threat == SavingThrowType::All || threat == requestedType;
+    }
     case ItemProperty::ImprovedSavingThrowSpecific:
-    case ItemProperty::DecreasedSavingThrows:
     case ItemProperty::DecreasedSavingThrowsSpecific: {
         const bool oneSave = subtype >= kFortitudeSavingThrow && subtype <= kWillSavingThrow;
         return !oneSave || subtype == requestedSave;
@@ -1060,13 +1058,11 @@ static DamageType getDamageModifierType(bool tsl, int flags) {
 
 /**
  * Merges an attack's damage modifiers, increases before decreases, of those
- * \p counts admits. Hand-specific increases are all kept, and each sets the
- * rank the following entries are measured against. A hand-specific decrease
- * takes its type's place only when that rank exceeds the rank of the decrease
- * already there. A miscellaneous entry takes a slot of its own, unless one of
- * the same spell and flags holds a slot, which it takes over only when that
- * rank exceeds the slot's; KotOR has 36 slots each for increases and
- * decreases, TSL 108.
+ * \p counts admits. Hand-specific increases are all kept, and of the
+ * hand-specific decreases the one of highest rank for each damage type. A
+ * miscellaneous entry takes a slot of its own, unless one of the same spell
+ * and flags holds a slot, which it takes over only when it has a higher rank;
+ * KotOR has 36 slots each for increases and decreases, TSL 108.
  */
 static MergedDamageModifiers mergeDamageModifiers(
     ServicesView &services,
@@ -1076,8 +1072,10 @@ static MergedDamageModifiers mergeDamageModifiers(
 
     const int slots = getEffectSourceCapacity(tsl);
     const auto &tables = services.game.combatTables;
+    const auto outranks = [&tables](int code, int held) {
+        return tables.damageCost(code).rank > tables.damageCost(held).rank;
+    };
     MergedDamageModifiers result;
-    int rank = 0;
     for (const bool increases : {true, false}) {
         for (const auto &entry : entries) {
             if (entry.increase != increases || !counts(entry)) {
@@ -1086,11 +1084,10 @@ static MergedDamageModifiers mergeDamageModifiers(
             if (entry.handSpecific) {
                 if (entry.increase) {
                     result.handIncreases.push_back(entry);
-                    rank = tables.damageCost(entry.code).rank;
                     continue;
                 }
-                auto &kept = result.handDecreases[static_cast<int>(getDamageModifierType(tsl, entry.flags))];
-                if (rank > tables.damageCost(kept).rank) {
+                auto &kept = result.handDecreases.try_emplace(static_cast<int>(getDamageModifierType(tsl, entry.flags)), entry.code).first->second;
+                if (outranks(entry.code, kept)) {
                     kept = entry.code;
                 }
                 continue;
@@ -1101,7 +1098,7 @@ static MergedDamageModifiers mergeDamageModifiers(
                     return held.spellId == entry.spellId && held.flags == entry.flags;
                 });
                 if (shared != list.end()) {
-                    if (rank > tables.damageCost(shared->code).rank) {
+                    if (outranks(entry.code, shared->code)) {
                         shared->code = entry.code;
                     }
                     continue;
@@ -2072,8 +2069,7 @@ bool Creature::hasVisibilityCounter(int bits) const {
 void Creature::restoreVisibilityCounter(
     EffectType type,
     int bit,
-    uint64_t removedApplication,
-    bool trueSeeingGivesUltravision) {
+    uint64_t removedApplication) {
 
     _visibilityCounterBits &= ~bit;
     bool another = std::any_of(
@@ -2085,11 +2081,7 @@ void Creature::restoreVisibilityCounter(
                    applied.type() == type;
         });
     if (another) {
-        if (trueSeeingGivesUltravision) {
-            _visibilityCounterBits |= kUltravisionCounter;
-        } else {
-            _visibilityCounterBits |= bit;
-        }
+        _visibilityCounterBits |= bit;
     }
 }
 
@@ -4219,6 +4211,10 @@ int Creature::skillRank(SkillType skill, bool baseOnly, const OptionalCreature &
     case SkillType::ComputerUse:
     case SkillType::Repair:
     case SkillType::Security:
+        // In TSL the Gear Head feats add only to a skill with points in it.
+        if (_game.isTSL() && _attributes.getSkillRank(skill) <= 0) {
+            break;
+        }
         if (hasEffectiveFeat(FeatType::GearHeadMaster)) {
             rank += 3;
         } else if (hasEffectiveFeat(FeatType::GearHeadAdept)) {
@@ -4327,13 +4323,13 @@ void Creature::updateHitPointRegeneration(float dt) {
         rate += 0.5f;
     }
     for (const auto &effect : effects()) {
-        // Each vitality regeneration modifier doubles the rate, whatever its amount.
         if (effect.type() == EffectType::VPRegenModifier) {
-            rate += rate;
+            rate += rate * static_cast<float>(effect.integerParameter(0)) / 100.0f;
         }
     }
-    const float change = dt * std::max(0.0001f, 1.0f / std::max(0.0001f, timePerPoint)) * rate;
-    if (change != 0.0f) {
+    // A low Constitution slows the healing, and never turns it into a loss.
+    const float change = dt * std::max(0.0001f, 1.0f / std::max(0.0001f, timePerPoint)) * std::max(0.0f, rate);
+    if (change > 0.0f) {
         _hitPointAccumulator += change;
         const int whole = static_cast<int>(std::floor(_hitPointAccumulator));
         _hitPointAccumulator -= whole;
@@ -4525,12 +4521,11 @@ void Creature::damage(
         setLastDamager(damager);
         setLastDamageAmounts(amounts);
     }
-    applyHitPointDamage(amount, amount, damager);
+    applyHitPointDamage(amount, damager);
 }
 
 void Creature::applyHitPointDamage(
     int amount,
-    int dealt,
     const std::shared_ptr<Object> &damager,
     std::optional<DamageReaction> reaction) {
     if (_dead) {
@@ -4574,10 +4569,10 @@ void Creature::applyHitPointDamage(
         if (isMinOneHP()) {
             _currentHitPoints = std::max(_currentHitPoints, 1);
         }
-        // The controlled creature is shown the damage it dealt, before the
-        // difficulty weighs it. The player is shown the damage that got past
-        // temporary hit points, 0 when they took all of it.
-        _game.floatingText().addDamage(*this, dealt, remainingDamage, damagerId);
+        // The controlled creature is shown the damage it dealt. The player is
+        // shown the damage that got past temporary hit points, 0 when they
+        // took all of it.
+        _game.floatingText().addDamage(*this, amount, remainingDamage, damagerId);
     }
 
     // The reaction comes after the vitality change and before the damaged script.
@@ -4937,7 +4932,6 @@ bool Creature::applyDeathEffect(const std::shared_ptr<Object> &damager, bool spe
     if (operation && shouldCheckDeathImmunity(operation->get().spellId, operation->get().category())) {
         auto creator = operation->get().boundCreator();
         if (hasEffectImmunity(ImmunityType::Death, asCreature(creator))) {
-            addLinkImmunityFeedback(_game, creator, *this, ImmunityType::Death);
             return false;
         }
     }
@@ -7216,8 +7210,11 @@ void Creature::setCombatState(bool active, CombatActivation activationType, bool
     }
 }
 
-void Creature::applyFuryState(int spellId) {
-    _furyDamageBonus = 0;
+void Creature::applyFuryState(int spellId, bool restoring) {
+    // A restored Fury keeps the damage its kills have earned.
+    if (!restoring || _furyDamageBonus == kNoFuryDamageBonus) {
+        _furyDamageBonus = 0;
+    }
     switch (spellId) {
     case static_cast<int>(SpellType::Fury):
     case static_cast<int>(SpellType::WookieeRageI):
@@ -7511,21 +7508,17 @@ void Creature::removeMindTrickEffects() {
     if (!_game.isTSL()) {
         return;
     }
-    // The live list is walked by position, which moves on after a removal:
-    // a record that a removal shifts into the freed position is passed over.
-    for (size_t index = 0; index < effects().size(); ++index) {
-        const auto &effect = effects()[index];
-        if (effect.serializedType > SavedEffectTypes::setState) {
-            break;
-        }
+    std::vector<EffectId> tricks;
+    for (const auto &effect : effects()) {
         if (effect.serializedType != SavedEffectTypes::setState) {
             continue;
         }
         const auto state = static_cast<CreatureState>(effect.integerParameter(0));
-        if (state != CreatureState::MindTrick && state != CreatureState::DroidScramble) {
-            continue;
+        if (state == CreatureState::MindTrick || state == CreatureState::DroidScramble) {
+            tricks.push_back(effect.id);
         }
-        const EffectId id = effect.id;
+    }
+    for (const auto id : tricks) {
         removeEffectsById(id);
     }
 }
@@ -7729,7 +7722,12 @@ bool Creature::updatePartyCombatMode(const Creature *storedCreature, bool holdDe
     const auto incoming = _incomingAttacker.boundObject();
     if (incoming && incoming != attack && incoming != spell && !incoming->isDead()) {
         auto *incomingCreature = dyn_cast<Creature>(incoming.get());
-        if (!incomingCreature || isHostile(*incomingCreature)) {
+        // An attacker that gave its attack up, with no target and nothing to
+        // do, is no longer on its way.
+        if (incomingCreature && !incomingCreature->getAttackTarget() &&
+            incomingCreature->getAttemptedAttackTarget() == script::kObjectInvalid && incomingCreature->actions().empty()) {
+            _incomingAttacker = SavedObjectReference {};
+        } else if (!incomingCreature || isHostile(*incomingCreature)) {
             return false;
         }
     }
@@ -7764,7 +7762,8 @@ void Creature::surrenderToEnemies(bool retainOwnEffects) {
                 !isEnemyReputation(getReputationToward(other)))
                 continue;
             other.cancelCombat();
-            other.clearAllEffects(retainOwnEffects);
+            // The party keeps its own buffs.
+            other.clearAllEffects(retainOwnEffects || _game.party().isMember(other));
         }
     }
     setFaction(Faction::Neutral);
@@ -7789,6 +7788,20 @@ void Creature::pacify() {
     }
 }
 
+int Creature::modifiedAttacks() const {
+    int bonus = 0;
+    int reduction = 0;
+    for (const auto &effect : effects()) {
+        if (effect.type() != EffectType::ModifyAttacks) {
+            continue;
+        }
+        const int attacks = effect.integerParameter(0);
+        bonus = std::max(bonus, attacks);
+        reduction += std::min(0, attacks);
+    }
+    return bonus + reduction;
+}
+
 void Creature::refreshBodyFuel() {
     if (hasEffect(EffectType::BodyFuel)) {
         _currentForce = maxForcePoints();
@@ -7809,7 +7822,8 @@ void Creature::releaseRoundAttackers() {
 }
 
 void Creature::recordCombatRound() {
-    if (auto target = _combatState.attackTarget.resolve()) {
+    const auto target = _combatState.attackTarget.resolve();
+    if (target && !target->isDead()) {
         _lastHostileTarget = target;
     } else {
         _lastHostileTarget.reset();
@@ -7824,15 +7838,6 @@ void Creature::recordCombatRound() {
         _lastForcePowerUsed = *_combatState.roundSpell;
     }
     _combatState.roundSpell.reset();
-}
-
-void Creature::adjustModifiedAttacks(int amount) {
-    _modifiedAttacks += amount;
-    // KotOR saturates this value on writes. TSL retains the raw value and caps
-    // its contribution when constructing on-hand attacks.
-    if (!_game.isTSL()) {
-        _modifiedAttacks = std::clamp(_modifiedAttacks, 0, 2);
-    }
 }
 
 bool Creature::applyAssuredHit() {
@@ -8231,26 +8236,6 @@ void Creature::appendEquippedItemEffects(
             continue;
         }
         switch (propertyType) {
-        case ItemProperty::SniperBonus:
-            if (_game.isTSL()) {
-                item->enableSniperBonus();
-            }
-            break;
-        case ItemProperty::RapidShotBonus:
-            if (_game.isTSL()) {
-                item->enableRapidShotBonus();
-            }
-            break;
-        case ItemProperty::Doorcutting:
-            if (_game.isTSL()) {
-                item->enableDoorCutting();
-            }
-            break;
-        case ItemProperty::Doorsabering:
-            if (_game.isTSL()) {
-                item->enableDoorSabering();
-            }
-            break;
         case ItemProperty::AcBonus:
         case ItemProperty::AcBonusVsAlignmentGroup:
         case ItemProperty::AcBonusVsDamageType:
@@ -8259,15 +8244,15 @@ void Creature::appendEquippedItemEffects(
             if (amount == 0) {
                 break;
             }
-            const int selector = propertyType == ItemProperty::AcBonusVsDamageType
-                                     ? property.subtype
-                                     : kPhysicalDamageTypeFlags;
-            auto effect = _game.newEffect<ACIncreaseEffect>(amount, item->acBonusType(), selector);
+            const int damageFlags = propertyType == ItemProperty::AcBonusVsDamageType
+                                        ? static_cast<int>(getItemPropertyDamageType(_services, property.subtype))
+                                        : kPhysicalDamageTypeFlags;
+            auto effect = _game.newEffect<ACIncreaseEffect>(amount, item->acBonusType(), damageFlags);
             if (propertyType == ItemProperty::AcBonusVsRacialGroup) {
                 effect->setVersusRacialType(property.subtype);
-            } else if (propertyType == ItemProperty::AcBonusVsAlignmentGroup &&
-                       property.subtype >= 1 && property.subtype <= 3)
+            } else if (propertyType == ItemProperty::AcBonusVsAlignmentGroup) {
                 effect->setVersusAlignment(0, property.subtype);
+            }
             append(std::move(effect));
             break;
         }
@@ -8655,8 +8640,8 @@ AttackBonusBreakdown Creature::getAttackBonusBreakdown(
                 modifier = value;
                 break;
             }
-            // Decreased Attack Modifier (41) has no gameplay effect.
-            case ItemProperty::AttackPenalty: {
+            case ItemProperty::AttackPenalty:
+            case ItemProperty::DecreasedAttackModifier: {
                 int value = getCostTableValue(
                     _services,
                     kDecreaseCostTable,
@@ -8920,12 +8905,11 @@ AttackResultType Creature::resolveRangedDefense(const Creature &shooter, int dam
     record.baseAttackBonus = getAttackBonusBreakdown(std::nullopt, weapon, false).baseAttackBonus;
     record.effects = 0;
     for (const auto &effect : effects()) {
-        // The deflection amount is the effect's second integer. KotOR adds a
-        // decrease's amount as it adds an increase's.
+        // The deflection amount is the effect's second integer.
         if (effect.serializedType == SavedEffectTypes::blasterDeflectionIncrease) {
             record.effects += effect.integerParameter(1);
         } else if (effect.serializedType == SavedEffectTypes::blasterDeflectionDecrease) {
-            record.effects += _game.isTSL() ? -effect.integerParameter(1) : effect.integerParameter(1);
+            record.effects -= effect.integerParameter(1);
         }
     }
     const int total = record.roll + bonuses + record.baseAttackBonus + record.effects;
@@ -8964,91 +8948,105 @@ int Creature::getAttackBonus(bool offHand) const {
     return getAttackBonusBreakdown(std::nullopt, weapon, offHand).total();
 }
 
-AttackBonusBreakdown Creature::getHandAttackBonusBreakdown(
-    bool ranged,
-    bool offHand,
-    bool doubleBladed,
-    bool meleeTwoWeapon) const {
-
-    auto right = getEquippedItem(InventorySlots::rightWeapon);
-    // While a round is under way, the type of its last resolved attack counts
-    // whatever hand is queried.
-    const auto action = _currentCombatAction.lock();
-    const auto attacks = action ? action->combatAction().combatAttacks() : std::nullopt;
-    const int roundType = attacks ? attacks->get().recordWeaponAttackType() : 0;
-    const bool tsl = _game.isTSL();
-    const auto handType = roundType != 0                ? static_cast<AttackBonus>(roundType)
-                          : offHand && (tsl || !ranged) ? AttackBonus::Offhand
-                          : tsl && !right               ? AttackBonus::Unarmed
-                                                        : AttackBonus::Onhand;
-    if (ranged) {
-        if (right && !right->isRanged()) {
-            return {};
-        }
-        auto weapon = offHand ? getEquippedItem(InventorySlots::leftWeapon) : right;
-        AttackBonusBreakdown result = getAttackBonusBreakdown(std::nullopt, weapon, offHand, handType);
-        // A ranged attack always uses Dexterity, and targeting needs no weapon.
-        result.strengthModifier = 0;
-        result.dexterityModifier = getDexterityModifier(false);
-        result.targetingBonus = getTargetingAttackBonus(
-            _game.isTSL(),
-            true,
-            getHighestOwnedFeatRank(*this, FeatType::Targeting1, 10));
-        if (!offHand) {
-            const auto twoWeapon = getTwoWeaponAttackPenalty(weapon, false, true);
-            result.smallOffhandBonus = twoWeapon.smallOffhandBonus;
-            result.dualWieldPenalty = -twoWeapon.penalty - result.smallOffhandBonus;
-        }
-        return result;
-    }
-    auto weapon = offHand && !doubleBladed ? getEquippedItem(InventorySlots::leftWeapon) : right;
-    if (weapon && weapon->isRanged()) {
-        return {};
-    }
-    AttackBonusBreakdown result = getAttackBonusBreakdown(std::nullopt, weapon, offHand, handType);
-    if (!meleeTwoWeapon) {
-        result.dualWieldPenalty = 0;
-        result.smallOffhandBonus = 0;
-    }
+AttackBonusBreakdown Creature::getShownAttackBonus(const std::shared_ptr<Item> &weapon, bool offHand) const {
+    AttackBonusBreakdown result = getAttackBonusBreakdown(
+        std::nullopt, weapon, offHand, std::nullopt, weapon ? nullptr : getEquippedItem(InventorySlots::hands));
+    addPartyLeadershipTerms(result, std::nullopt);
     return result;
 }
 
 int Creature::getTouchAttackBonus(bool ranged) const {
-    // A melee touch ignores two-weapon fighting.
-    return getHandAttackBonusBreakdown(ranged, false, false, false).total();
+    auto weapon = getEquippedItem(InventorySlots::rightWeapon);
+    if (weapon && weapon->isRanged() != ranged) {
+        weapon.reset();
+    }
+    AttackBonusBreakdown result = getAttackBonusBreakdown(std::nullopt, weapon, false);
+    // A touch ignores two-weapon fighting.
+    result.dualWieldPenalty = 0;
+    result.smallOffhandBonus = 0;
+    if (ranged) {
+        // A ranged touch always uses Dexterity, and targeting needs no weapon.
+        result.strengthModifier = 0;
+        result.dexterityModifier = getDexterityModifier(false);
+        result.targetingBonus = getTargetingAttackBonus(
+            _game.isTSL(), true, getHighestOwnedFeatRank(*this, FeatType::Targeting1, 10));
+    }
+    return result.total();
 }
 
 static bool isArmorClassEffect(const EffectInstance &effect) {
     return effect.type() == EffectType::ACIncrease || effect.type() == EffectType::ACDecrease;
 }
 
-static ArmorClassEffectData armorClassEffectData(const EffectInstance &effect) {
-    return {effect.integerParameter(0), effect.integerParameter(1),
-            effect.integerParameter(2, static_cast<int>(RacialType::All)),
-            effect.integerParameter(3), effect.integerParameter(4),
-            effect.integerParameter(5, kPhysicalDamageTypeFlags),
-            effect.type() == EffectType::ACDecrease};
+// The kinds of armour class bonus an effect can give, an ACBonus each.
+static constexpr int kArmorClassKindCount = 5;
+
+/**
+ * What a creature's armour class effects give against one attack, or in
+ * general. Dodge amounts add up; of any other kind the largest increase and
+ * the largest decrease count.
+ */
+struct ArmorClassEffects {
+    std::array<int, kArmorClassKindCount> increases {};
+    std::array<int, kArmorClassKindCount> decreases {};
+    /** Dodge against every attack, and against some only. */
+    int dodge {0};
+    int conditionalDodge {0};
+
+    /**
+     * Takes up \p effect if it counts against \p attacker and damage of
+     * \p damageFlags. Without an attacker only an effect against every
+     * attack counts: one for any race and alignment that names all the
+     * physical damage types.
+     */
+    void add(const EffectInstance &effect, const OptionalCreature &attacker, int damageFlags) {
+        static constexpr int kPhysicalTypes = static_cast<int>(DamageType::Physical);
+        const int kind = effect.integerParameter(0);
+        if (kind < 0 || kind >= kArmorClassKindCount) {
+            return;
+        }
+        const int flags = effect.integerParameter(5, kPhysicalDamageTypeFlags);
+        const bool anyDamage = (flags & kPhysicalTypes) == kPhysicalTypes;
+        const bool anyAttack = anyDamage && effect.appliesVersus(std::nullopt);
+        if (!anyAttack && !(attacker && effect.appliesVersus(attacker) && (anyDamage || damageTypeMatches(flags, damageFlags)))) {
+            return;
+        }
+        const bool decrease = effect.type() == EffectType::ACDecrease;
+        const int amount = effect.integerParameter(1);
+        if (kind == static_cast<int>(ACBonus::Dodge)) {
+            (anyAttack ? dodge : conditionalDodge) += decrease ? -amount : amount;
+        } else {
+            auto &largest = (decrease ? decreases : increases)[kind];
+            largest = std::max(largest, amount);
+        }
+    }
+
+    int net(ACBonus kind) const { return increases[static_cast<int>(kind)] - decreases[static_cast<int>(kind)]; }
+};
+
+// The most that dodge bonuses against every attack add up to.
+static constexpr int kMaxDodgeBonus = 10;
+
+static ArmorClassEffects collectArmorClassEffects(const Creature &creature, const OptionalCreature &attacker, int damageFlags) {
+    ArmorClassEffects result;
+    for (const auto &effect : creature.effects()) {
+        if (isArmorClassEffect(effect) && effect.hasLiveRuntimeSource()) {
+            result.add(effect, attacker, damageFlags);
+        }
+    }
+    return result;
 }
 
 int Creature::getArmorClassEffectTotal() const {
-    int total = 0;
-    for (const auto &effect : effects()) {
-        if (!isArmorClassEffect(effect) || !effect.hasLiveRuntimeSource()) {
-            continue;
-        }
-        const int amount = effect.integerParameter(1);
-        total += effect.type() == EffectType::ACDecrease ? -amount : amount;
-    }
-    return total;
+    const auto armorClass = collectArmorClassEffects(*this, std::nullopt, 0);
+    return armorClass.net(ACBonus::Natural) + armorClass.net(ACBonus::ArmourEnchantment) +
+           armorClass.net(ACBonus::ShieldEnchantment) + armorClass.net(ACBonus::Deflection) +
+           std::min(kMaxDodgeBonus, armorClass.dodge);
 }
 
 // Battle Precognition adds a positive Wisdom modifier while no armour with
 // base Defense is worn.
-int Creature::battlePrecognitionDefenseBonus() const {
-    return battlePrecognitionDefenseBonusWith(_attributes, getEffectiveAbilityModifier(Ability::Wisdom));
-}
-
-int Creature::battlePrecognitionDefenseBonusWith(const CreatureAttributes &attributes, int wisdomModifier) const {
+int Creature::battlePrecognitionBonusWith(const CreatureAttributes &attributes) const {
     if (!_game.isTSL() || !attributes.hasSpell(SpellType::BattlePrecognition)) {
         return 0;
     }
@@ -9056,11 +9054,7 @@ int Creature::battlePrecognitionDefenseBonusWith(const CreatureAttributes &attri
     if (armor && armor->baseDefense() != 0) {
         return 0;
     }
-    return std::max(0, wisdomModifier);
-}
-
-int Creature::sheetDefense() const {
-    return getDefense() + battlePrecognitionDefenseBonus();
+    return std::max(0, effectiveAbilityModifierWith(attributes, Ability::Wisdom));
 }
 
 // The line telling the controlled creature that a natural, armour, shield or
@@ -9068,32 +9062,21 @@ int Creature::sheetDefense() const {
 // plus the kind's armour class bonus type.
 static constexpr int kArmorClassBonusPresentStrRef = 1501;
 
-void Creature::addArmorClassEffect(const EffectInstance &effect) {
-    if (!isArmorClassEffect(effect)) {
-        return;
-    }
-    const auto data = armorClassEffectData(effect);
+void Creature::reportPresentArmorClassBonus(const EffectInstance &effect) const {
     // An unconditional increase of a kind the creature already has tells it
     // so, whether or not the new bonus is larger.
-    if (!data.decrease && data.category > ArmorClassEffectData::kDodge &&
-        data.category <= ArmorClassEffectData::kDeflection && data.unqualified() &&
-        _armorClassCache.increases[data.category] > 0 && _game.party().getLeader().get() == this) {
-        _game.addFeedbackMessage(kArmorClassBonusPresentStrRef + data.category);
+    const int kind = effect.integerParameter(0);
+    const auto givesBonus = [kind](const EffectInstance &increase) {
+        return increase.type() == EffectType::ACIncrease && increase.integerParameter(0) == kind &&
+               increase.integerParameter(1) > 0 && increase.appliesVersus(std::nullopt);
+    };
+    const auto hasBonus = [&givesBonus](const EffectInstance &applied) {
+        return applied.hasLiveRuntimeSource() && givesBonus(applied);
+    };
+    if (kind > static_cast<int>(ACBonus::Dodge) && kind < kArmorClassKindCount && givesBonus(effect) &&
+        _game.party().getLeader().get() == this && std::any_of(effects().begin(), effects().end(), hasBonus)) {
+        _game.addFeedbackMessage(kArmorClassBonusPresentStrRef + kind);
     }
-    _armorClassCache.add(data, _game.isTSL());
-}
-
-void Creature::removeArmorClassEffect(const EffectInstance &effect) {
-    if (!isArmorClassEffect(effect)) {
-        return;
-    }
-    const auto removed = armorClassEffectData(effect);
-    const auto maximum = remainingArmorClassMaximum(_armorClassCursor, effects().size(), removed, [&](size_t i) { return effects()[i].serializedType; }, [&](size_t i) { return armorClassEffectData(effects()[i]); }, [&](size_t i) { return effects()[i].applicationOrder == effect.applicationOrder; });
-    _armorClassCache.remove(removed, _game.isTSL(), maximum);
-}
-
-void Creature::updateArmorClassEffectCursor() {
-    _armorClassCursor.update(effects().size(), [&](size_t i) { return effects()[i].serializedType; });
 }
 
 DefenseBreakdown Creature::getDefenseBreakdown(std::optional<std::reference_wrapper<const Creature>> attacker, int damageFlags, bool touch) const {
@@ -9101,33 +9084,34 @@ DefenseBreakdown Creature::getDefenseBreakdown(std::optional<std::reference_wrap
     auto armor = getEquippedItem(InventorySlots::body);
     int armorDefense = armor ? armor->baseDefense() : 0;
 
-    ConditionalArmorClass conditional(_armorClassCache);
+    const auto armorClass = collectArmorClassEffects(*this, attacker, damageFlags);
     bool attackerSeen = true;
     if (attacker) {
-        for (size_t i = _armorClassCursor.position; i < effects().size(); ++i) {
-            const auto &effect = effects()[i];
-            if (effect.serializedType != SavedEffectTypes::acIncrease && effect.serializedType != SavedEffectTypes::acDecrease) {
-                break;
-            }
-            if (!isArmorClassEffect(effect) || !effect.hasLiveRuntimeSource()) {
-                continue;
-            }
-            conditional.add(armorClassEffectData(effect), static_cast<int>(attacker->get().racialType()),
-                            static_cast<int>(attacker->get().alignment()), damageFlags);
-        }
         const bool invisible = attacker->get().isInvisibleTo(*this);
         const bool seen = _perception.sees(attacker->get().id());
         attackerSeen = !invisible && seen;
-        if (invisible) {
+        // Uncanny Dodge keeps the Dexterity modifier against an attacker the
+        // creature does not see.
+        const bool uncannyDodge = hasEffectiveFeat(FeatType::UncannyDodge1) || hasEffectiveFeat(FeatType::UncannyDodge2);
+        if (invisible && !uncannyDodge) {
             dexterityModifier = std::min(dexterityModifier, 0);
-        } else if (!seen) {
+        } else if (!seen && !uncannyDodge) {
             dexterityModifier = 0;
         }
     }
-    const auto ac = armorClassParts(_armorClassCache, conditional, _naturalAC, armorDefense,
-                                    0, attacker.has_value(), attackerSeen, touch);
     DefenseBreakdown breakdown;
-    breakdown.armor = ac.armour;
+    // A touch attack ignores natural armour, worn armour and shields, with
+    // whatever raises or lowers them.
+    int shield = 0;
+    if (!touch) {
+        breakdown.natural = _naturalAC + armorClass.net(ACBonus::Natural);
+        breakdown.armor = armorDefense + armorClass.net(ACBonus::ArmourEnchantment);
+        shield = armorClass.net(ACBonus::ShieldEnchantment);
+    }
+    // Dodge against every attack counts only against an attacker it sees.
+    const int dodge = (attackerSeen ? std::min(kMaxDodgeBonus, armorClass.dodge) : 0) + armorClass.conditionalDodge;
+    breakdown.dodgeAndDeflection = shield + dodge + armorClass.net(ACBonus::Deflection) +
+                                   battlePrecognitionBonusWith(_attributes);
     breakdown.dexterity = dexterityModifier;
     breakdown.classDefense = _attributes.getAggregateDefenseBonus(_game.isTSL());
     if (isAutoBalanceEligible(
@@ -9140,11 +9124,8 @@ DefenseBreakdown Creature::getDefenseBreakdown(std::optional<std::reference_wrap
             _autoBalanceContext.playerLevelAtSpawn,
             row.armorClassMultiplier);
     }
-    breakdown.natural = ac.natural;
-    breakdown.dodgeAndDeflection = ac.shield + ac.dodgeAndDeflection;
     breakdown.feat = getDuelingBonus();
-    // The lightsaber form and Battle Precognition answer an attacker; the
-    // general Defense has neither.
+    // The lightsaber form answers an attacker; the general Defense has none.
     if (attacker) {
         const bool attackerIsCombatTarget =
             _combatState.attemptedAttackTarget.resolve().get() == &attacker->get() ||
@@ -9155,7 +9136,6 @@ DefenseBreakdown Creature::getDefenseBreakdown(std::optional<std::reference_wrap
             rightHandWeapon && rightHandWeapon->isLightsaber(),
             currentForm(),
             attackerIsCombatTarget);
-        breakdown.dodgeAndDeflection += battlePrecognitionDefenseBonus();
     }
     breakdown.debilitationPenalty = isDebilitated(true) ? -4 : 0;
     breakdown.total = kBaseDefense + breakdown.armor + breakdown.dexterity +
@@ -9186,14 +9166,7 @@ static int getClassSavingThrow(
     }
 }
 
-int Creature::getSavingThrowEffectBonus(
-    SavingThrow savingThrow, SavingThrowType savingThrowType, const OptionalObject &versus) const {
-    const int survival = getSurvivalSavingThrowBonus(
-        _game.isTSL(), hasEffectiveFeat(FeatType::Survival), currentHitPoints(), maxHitPoints());
-    return getSavingThrowEffectBonus(savingThrow, savingThrowType, versus, survival);
-}
-
-int Creature::getSavingThrowEffectBonus(
+int Creature::savingThrowModifierAgainst(
     SavingThrow savingThrow, SavingThrowType savingThrowType, const OptionalObject &versus, int survival) const {
     const int save = static_cast<int>(savingThrow);
 
@@ -9244,7 +9217,8 @@ int Creature::getSavingThrowEffectBonus(
             if (!savingThrowPropertyApplies(
                     propertyType,
                     property.subtype,
-                    save)) {
+                    save,
+                    savingThrowType)) {
                 continue;
             }
 
@@ -9265,7 +9239,11 @@ int Creature::getSavingThrowEffectBonus(
         }
     }
 
-    return getSavingThrowEffectTotal(_game.isTSL(), increases.total(), decreases.total(), survival);
+    const bool tsl = _game.isTSL();
+    const int room = tsl ? getRoomSavingThrowModifier(true, _goodEvil, _game.module()->area()->getRoomForceRating(position()))
+                         : 0;
+    return getSavingThrowModifier(
+        tsl, getSavingThrowEffectTotal(tsl, increases.total(), decreases.total(), survival), room);
 }
 
 int Creature::getSavingThrowBase(SavingThrow savingThrow) const {
@@ -9336,19 +9314,18 @@ LevelUpPreview Creature::previewLevelUp(const CreatureAttributes &levelled, int 
     LevelUpPreview preview;
     // A level-up counts the Constitution modifier for every level.
     preview.maxHitPoints = maxHitPointsWith(levelled, addedHitDie, effectiveAbilityModifierWith(levelled, Ability::Constitution), hasFeat);
-    // The sheet's Defense moves with the class defense, with the Dexterity
-    // modifier armour leaves, with the Dueling feats the level adds and with
-    // Battle Precognition.
-    preview.defense = sheetDefense() +
+    // The Defense moves with the class defense, with the Dexterity modifier
+    // armour leaves, with Battle Precognition and with the Dueling feats the
+    // level adds.
+    preview.defense = getDefense() +
                       levelled.getAggregateDefenseBonus(tsl) - _attributes.getAggregateDefenseBonus(tsl) +
                       dexterityModifierWith(dexterity, true) - getDexterityModifier(true) +
-                      duelingBonusWith(hasFeat) - getDuelingBonus() +
-                      battlePrecognitionDefenseBonusWith(levelled, effectiveAbilityModifierWith(levelled, Ability::Wisdom)) -
-                      battlePrecognitionDefenseBonus();
+                      battlePrecognitionBonusWith(levelled) - battlePrecognitionBonusWith(_attributes) +
+                      duelingBonusWith(hasFeat) - getDuelingBonus();
     // A level-up restores the vitality, so Survival adds nothing.
     const auto save = [this, &levelled, &hasFeat](SavingThrow savingThrow) {
-        return getSavingThrowStat(getSavingThrowBase(savingThrow, levelled, hasFeat),
-                                  getSavingThrowEffectBonus(savingThrow, SavingThrowType::All, std::nullopt, 0));
+        return getSavingThrowBase(savingThrow, levelled, hasFeat) +
+               savingThrowModifierAgainst(savingThrow, SavingThrowType::All, std::nullopt, 0);
     };
     preview.fortitude = save(SavingThrow::Fortitude);
     preview.reflex = save(SavingThrow::Reflex);
@@ -9356,35 +9333,21 @@ LevelUpPreview Creature::previewLevelUp(const CreatureAttributes &levelled, int 
     return preview;
 }
 
-int Creature::getSavingThrow(SavingThrow save) const {
-    return getSavingThrowStat(getSavingThrowBase(save),
-                              getSavingThrowEffectBonus(save, SavingThrowType::All, std::nullopt));
-}
-
-int Creature::getSavingThrowEffectBonus(SavingThrow save) const {
-    return getSavingThrowEffectBonus(save, SavingThrowType::All, std::nullopt);
-}
-
 SavingThrowBreakdown Creature::getSavingThrowBreakdown(
     SavingThrow save, SavingThrowType type, std::optional<std::reference_wrapper<const Object>> versus) const {
-    const int base = getSavingThrowBase(save);
-    const int effects = getSavingThrowEffectBonus(save, type, versus);
     const int survival = getSurvivalSavingThrowBonus(
         _game.isTSL(), hasEffectiveFeat(FeatType::Survival), currentHitPoints(), maxHitPoints());
-    int room = 0;
-    if (_game.isTSL()) {
-        room = getRoomSavingThrowModifier(true, _goodEvil,
-                                          _game.module()->area()->getRoomForceRating(position()));
-    }
-    return {base, getSavingThrowModifier(_game.isTSL(), effects, room, survival)};
+    return {getSavingThrowBase(save), savingThrowModifierAgainst(save, type, versus, survival)};
 }
 
 SavingThrowResult Creature::getSavingThrowResult(
     int total, int dc, SavingThrowType type, std::optional<std::reference_wrapper<const Object>> versus) const {
     return resolveSavingThrow(total, dc, [&] {
         int userType = -1;
-        if (type == SavingThrowType::Death && spellCast() != SpellType::All) {
-            auto spell = _services.game.spells.get(spellCast());
+        // The power or ability is that of the object the save is made against.
+        const auto cast = versus ? versus->get().spellCast() : SpellType::All;
+        if (type == SavingThrowType::Death && cast != SpellType::All) {
+            auto spell = _services.game.spells.get(cast);
             if (spell) {
                 userType = spell->userType;
             }
@@ -9403,21 +9366,15 @@ PhysicalDamageBonus Creature::getPhysicalDamageBonus(
     int abilityModifier = strengthModifier;
     const bool ranged = weapon && weapon->isRanged();
 
-    // A ranged attack adds no Strength, except a TSL off-hand shot. KotOR adds
-    // the whole Strength modifier to every melee hit. TSL halves a positive
-    // modifier for the off hand, and raises it by half for a single or
-    // double-bladed weapon held with the other hand empty.
-    if (!_game.isTSL()) {
-        if (ranged) {
-            abilityModifier = 0;
-        }
-    } else if (offHand) {
-        if (strengthModifier > 0) {
-            abilityModifier = strengthModifier / 2;
-        }
-    } else if (ranged) {
+    // A ranged attack adds no Strength. KotOR adds the whole Strength modifier
+    // to every melee hit. TSL halves a positive modifier for the off hand, and
+    // raises it by half for a single or double-bladed weapon held with the
+    // other hand empty.
+    if (ranged) {
         abilityModifier = 0;
-    } else if (strengthModifier > 0) {
+    } else if (_game.isTSL() && strengthModifier > 0 && offHand) {
+        abilityModifier = strengthModifier / 2;
+    } else if (_game.isTSL() && strengthModifier > 0) {
         const auto right = getEquippedItem(InventorySlots::rightWeapon);
         if (right && !getEquippedItem(InventorySlots::leftWeapon) &&
             (right->weaponWield() == WeaponWield::SingleSword ||
@@ -9525,7 +9482,7 @@ struct RolledDamageModifiers {
     std::map<int, int> typedDecreases;
     int miscellaneousIncrease {0};
     int miscellaneousDecrease {0};
-    /** The hand-specific dice at their lowest face less at their highest. */
+    /** The dice of the increases at their lowest face less at their highest. */
     int lowestDifference {0};
 };
 
@@ -9570,6 +9527,10 @@ static RolledDamageModifiers rollDamageModifiers(
     };
     for (const auto &entry : merged.miscellaneousIncreases) {
         result.miscellaneousIncrease += rollMiscellaneous(entry);
+        const auto modifier = getDamageModifier(services, entry.code, getDamageModifierType(tsl, entry.flags));
+        if (modifier.usesDice && dice == DamageDiceRoll::Highest) {
+            result.lowestDifference += modifier.numDice - modifier.numDice * modifier.die;
+        }
     }
     for (const auto &entry : merged.miscellaneousDecreases) {
         result.miscellaneousDecrease += rollMiscellaneous(entry);
@@ -9582,6 +9543,18 @@ static int getDamageModifierTotalCap(bool tsl) {
     return tsl ? kMaximumElementalDamageBonus : kMaximumDamageEffectModifier;
 }
 
+/** The hand whose damage modifiers count for an attack with \p weapon, none for an empty hand. */
+static DamageBonusHand getDamageBonusHand(const Creature &attacker, const std::shared_ptr<Item> &weapon, bool offHand) {
+    if (!weapon) {
+        const bool emptyCreatureWeapons = !attacker.game().isTSL() && isEmptyCreatureWeaponAttack(attacker, weapon);
+        return emptyCreatureWeapons ? DamageBonusHand::MainHand : DamageBonusHand::Unarmed;
+    }
+    if (isCreatureWeaponAttack(attacker, weapon)) {
+        return DamageBonusHand::CreatureWeapon;
+    }
+    return offHand ? DamageBonusHand::OffHand : DamageBonusHand::MainHand;
+}
+
 int Creature::addPhysicalDamageModifiers(
     DamagePacket &damage,
     DamageBreakdown &breakdown,
@@ -9592,17 +9565,11 @@ int Creature::addPhysicalDamageModifiers(
     DamageDiceRoll dice,
     std::optional<AttackBonus> handType) const {
 
-    const bool emptyCreatureWeapons = !_game.isTSL() && isEmptyCreatureWeaponAttack(*this, weapon);
-    const auto attackHand = handType                                ? static_cast<DamageBonusHand>(*handType)
-                            : emptyCreatureWeapons                  ? DamageBonusHand::MainHand
-                            : !weapon                               ? DamageBonusHand::Unarmed
-                            : isCreatureWeaponAttack(*this, weapon) ? DamageBonusHand::CreatureWeapon
-                            : offHand                               ? DamageBonusHand::OffHand
-                                                                    : DamageBonusHand::MainHand;
+    const auto attackHand = handType ? static_cast<DamageBonusHand>(*handType) : getDamageBonusHand(*this, weapon, offHand);
     const auto rolled = rollDamageModifiers(*this, target, attackHand, criticalMultiplier, dice);
 
-    // The hand-specific amounts join the hit by type. KotOR's miscellaneous
-    // amounts never reach the hit; TSL adds them to its base damage.
+    // The hand-specific amounts join the hit by type, and the miscellaneous
+    // ones its base damage.
     auto addDamage = [&](int amount, DamageType type) {
         damage.addBonus(amount, type);
         breakdown.addRawDamage(amount, type);
@@ -9615,12 +9582,9 @@ int Creature::addPhysicalDamageModifiers(
     for (const auto &[type, amount] : rolled.typedDecreases) {
         addDamage(-amount, static_cast<DamageType>(type));
     }
-    int miscellaneous = 0;
-    if (_game.isTSL()) {
-        miscellaneous = rolled.miscellaneousIncrease - rolled.miscellaneousDecrease;
-        damage.addPhysicalBase(miscellaneous, getPrimaryDamageType(damage.damageFlags()));
-        breakdown.otherSpecialBonus += miscellaneous;
-    }
+    const int miscellaneous = rolled.miscellaneousIncrease - rolled.miscellaneousDecrease;
+    damage.addPhysicalBase(miscellaneous, getPrimaryDamageType(damage.damageFlags()));
+    breakdown.effectDamage += miscellaneous;
     return miscellaneous;
 }
 
@@ -9764,49 +9728,27 @@ void Creature::getDamageRange(
     int &maximum) const {
 
     const bool tsl = _game.isTSL();
-    const int strength = getEffectiveAbilityModifier(Ability::Strength);
-    const PhysicalDamageBonus bonus = getPhysicalDamageBonus(weapon, offHand);
-    if (!weapon) {
-        // An unarmed hit adds the whole Strength modifier and, in TSL, the
-        // unarmed feat dice.
-        const auto lowest = rollUnarmedFeatDamage(
-            bonus.unarmedDice209, bonus.unarmedDice212, [](int) { return 1; });
-        const auto highest = rollUnarmedFeatDamage(
-            bonus.unarmedDice209, bonus.unarmedDice212, [](int die) { return die; });
-        minimum = 1 + strength + lowest.total();
-        maximum = getOrdinaryUnarmedDamageDie(tsl, size()) + strength + highest.total();
+    const PhysicalDamageBonus bonus = getPhysicalDamageBonus(
+        weapon, offHand, weapon ? nullptr : getEquippedItem(InventorySlots::hands));
+    if (weapon) {
+        const bool harmless = weapon->hasActiveProperty(ItemProperty::NoDamage);
+        minimum = harmless ? 0 : weapon->numDice();
+        maximum = harmless ? 0 : weapon->numDice() * weapon->dieToRoll();
     } else {
-        // A ranged weapon shows no Strength. TSL halves Strength for the off
-        // hand and raises a positive modifier by half for a single or
-        // double-bladed weapon while the left hand is empty.
-        int ability = 0;
-        if (!weapon->isRanged()) {
-            ability = strength;
-            if (tsl && offHand) {
-                ability = strength / 2;
-            } else if (tsl && strength > 0 && !getEquippedItem(InventorySlots::leftWeapon) &&
-                       (weapon->weaponWield() == WeaponWield::SingleSword ||
-                        weapon->weaponWield() == WeaponWield::DoubleBladedSword)) {
-                ability = 3 * strength / 2;
-            }
-        }
-        const int flat = ability + bonus.weaponSpecialization + bonus.combatFeatDamage + bonus.preciseShotDamage;
-        minimum = weapon->numDice() + flat;
-        maximum = weapon->numDice() * weapon->dieToRoll() + flat;
+        minimum = 1 + rollUnarmedFeatDamage(bonus.unarmedDice209, bonus.unarmedDice212, [](int) { return 1; }).total();
+        maximum = getOrdinaryUnarmedDamageDie(tsl, size()) +
+                  rollUnarmedFeatDamage(bonus.unarmedDice209, bonus.unarmedDice212, [](int die) { return die; }).total();
     }
+    minimum += bonus.total();
+    maximum += bonus.total();
 
     if (includeModifiers) {
         // The item and effect modifiers of one hit against no target, every
         // die at its highest face: the hand-specific and miscellaneous
         // increases, capped, less the decreases, capped. The lowest bound
-        // takes the hand-specific dice at their lowest face. They are those of
-        // the equipped hand, whichever weapon is shown; in KotOR the main
-        // hand's whatever it holds.
-        const auto handWeapon = offHand ? getEquippedOffhandWeapon() : getEquippedItem(InventorySlots::rightWeapon);
-        const auto attackHand = offHand              ? DamageBonusHand::OffHand
-                                : !tsl || handWeapon ? DamageBonusHand::MainHand
-                                                     : DamageBonusHand::Unarmed;
-        const auto rolled = rollDamageModifiers(*this, std::nullopt, attackHand, 1, DamageDiceRoll::Highest);
+        // takes the dice of the increases at their lowest face.
+        const auto rolled = rollDamageModifiers(
+            *this, std::nullopt, getDamageBonusHand(*this, weapon, offHand), 1, DamageDiceRoll::Highest);
         int increase = rolled.miscellaneousIncrease;
         for (const auto &[type, amount] : rolled.typedIncreases) {
             if (amount > 0) {
@@ -11352,8 +11294,7 @@ std::optional<int> Creature::getRelativeWeaponSize(const Item &weapon) const {
 
 Creature::TwoWeaponPenalty Creature::getTwoWeaponAttackPenalty(
     const std::shared_ptr<Item> &weapon,
-    bool offHand,
-    bool rangedSheet) const {
+    bool offHand) const {
 
     auto mainHand = getEquippedItem(InventorySlots::rightWeapon);
     if (!mainHand || mainHand->weaponType() == WeaponType::None) {
@@ -11393,17 +11334,7 @@ Creature::TwoWeaponPenalty Creature::getTwoWeaponAttackPenalty(
 
     // An attack eases the penalty for an off-hand weapon one size below the
     // wielder's, or a double-bladed weapon.
-    bool balanced = doubleBladed;
-    if (!balanced) {
-        // On the ranged sheet a main-hand size outside the span counts as
-        // smaller.
-        if (rangedSheet) {
-            const auto size = getRelativeWeaponSize(*mainHand);
-            balanced = !size || *size <= -1;
-        } else {
-            balanced = getRelativeWeaponSize(*offHandWeapon) == -1;
-        }
-    }
+    const bool balanced = doubleBladed || getRelativeWeaponSize(*offHandWeapon) == -1;
 
     const int smallOffhandBonus = balanced ? 2 : 0;
     int penalty = balanced ? 4 : 6;
@@ -12800,7 +12731,6 @@ bool Creature::isPartyMember() const {
 
 void Creature::applyDamageEffect(
     int amount,
-    int dealt,
     const std::shared_ptr<Object> &damager,
     std::optional<DamageReaction> reaction) {
 
@@ -12809,10 +12739,6 @@ void Creature::applyDamageEffect(
     }
 
     if (amount == 0) {
-        // Damage the difficulty weighs down to nothing still shows its number.
-        if (dealt > 0) {
-            _game.floatingText().addDamage(*this, dealt, 0, damager ? damager->id() : script::kObjectInvalid);
-        }
         if (reaction) {
             _game.combat().reactToDamage(*this, damager, *reaction);
         }
@@ -12820,7 +12746,7 @@ void Creature::applyDamageEffect(
         return;
     }
 
-    applyHitPointDamage(amount, dealt, damager, reaction);
+    applyHitPointDamage(amount, damager, reaction);
 }
 
 int Creature::selectMeleeAttackVariant(bool cinematic) {
@@ -12853,9 +12779,8 @@ DamagePower Creature::calculateDamagePower(
                           offHand,
                           handType)
                           .effectBonus;
-    // The power is the low byte of the bonus, so a net penalty becomes a
-    // power above every reduction's.
-    return static_cast<DamagePower>(static_cast<uint8_t>(effectBonus));
+    // A net penalty gives no power.
+    return static_cast<DamagePower>(std::max(0, effectBonus));
 }
 
 void Creature::getDamageResistanceFeatBonuses(
@@ -13547,12 +13472,12 @@ void Creature::recomputeMovementRate(uint64_t removingId) {
             continue;
         }
         if (effect.serializedType == SavedEffectTypes::movementSpeedIncrease) {
-            rate += effect.integerParameter(0) / 100.0f;
+            rate = clampMovementRate(rate * getMovementSpeedMultiplier(true, effect.integerParameter(0)));
         } else if (effect.serializedType == SavedEffectTypes::movementSpeedDecrease) {
-            rate -= effect.integerParameter(0) / 100.0f;
+            rate = clampMovementRate(rate * getMovementSpeedMultiplier(false, effect.integerParameter(0)));
         }
     }
-    _movementRate = clampMovementRate(rate);
+    _movementRate = rate;
 }
 
 void Creature::beginStateImmobilization() {
@@ -14000,10 +13925,10 @@ bool categoryMatches(int requested, int actual) {
     return true;
 }
 
-// A talent without exclusions passes, and so does one whose exclusions and the
-// requested inclusions are both empty; the two are not intersected.
+// A request for no inclusion takes any talent. Any other takes those without
+// exclusions and those that have one of the exclusions asked for.
 bool inclusionMatches(uint32_t exclusion, int inclusion) {
-    return exclusion == 0 || (static_cast<uint32_t>(inclusion) | exclusion) == 0;
+    return exclusion == 0 || inclusion == 0 || (static_cast<uint32_t>(inclusion) & exclusion) != 0;
 }
 
 // The challenge rating every ranked talent is first measured against.
@@ -14022,32 +13947,19 @@ struct Candidate {
 };
 
 struct CandidatePool {
+    // The highest challenge rating taken; none takes any talent, unranked.
+    std::optional<int> maxCR;
     std::vector<Candidate> entries;
     int bestCR {kLowestChallengeRating};
 
-    void add(Candidate candidate, int cr, bool ranked) {
-        if (ranked) {
-            if (cr < bestCR) {
+    void add(Candidate candidate, int cr) {
+        if (maxCR) {
+            if (cr > *maxCR || cr < bestCR) {
                 return;
             }
             if (cr > bestCR) {
                 entries.clear();
                 bestCR = cr;
-            }
-        }
-        entries.push_back(std::move(candidate));
-    }
-
-    // Known powers are ranked against the lowest challenge rating alone: a
-    // power above it replaces those gathered so far, and the rating to beat
-    // never rises.
-    void addKnownPower(Candidate candidate, int cr, bool ranked) {
-        if (ranked) {
-            if (cr < kLowestChallengeRating) {
-                return;
-            }
-            if (cr > kLowestChallengeRating) {
-                entries.clear();
             }
         }
         entries.push_back(std::move(candidate));
@@ -14080,10 +13992,7 @@ int Creature::featRemainingUses(FeatType feat) const {
         return kUnlimitedFeatUses;
     }
     const int spent = _attributes.spentFeatUses(feat);
-    // The uses left are a byte: spending past the maximum wraps round to a
-    // large count, which reads as unlimited.
-    const int remaining = static_cast<uint8_t>(maximum - spent);
-    return remaining < kUnlimitedFeatUses || maximum == spent ? remaining : kUnlimitedFeatUses;
+    return std::clamp(maximum - spent, 0, kUnlimitedFeatUses);
 }
 
 void Creature::spendFeatUse(FeatType feat) {
@@ -14164,7 +14073,7 @@ std::vector<Creature::ItemPowerSource> Creature::talentItemPowers() const {
             if (!item->isPropertyActive(property)) {
                 continue;
             }
-            result.push_back({item, i, equipped});
+            result.push_back({item, i});
         }
     };
     for (int slot = 0; slot != InventorySlots::count; ++slot) {
@@ -14217,19 +14126,13 @@ bool Creature::hasTalent(TalentType type, int id) const {
         if (!spell) {
             return false;
         }
-        bool found = false;
-        const auto &classes = _attributes.classLevels();
-        for (size_t index = 0; index < classes.size(); ++index) {
-            const bool known = hasAffordableSpell(*spell) && hasSpellUsesLeft(*spell, index);
-            if (isForceUsingClass(classes[index].first->type(), _game.isTSL())) {
-                found |= known;
-            } else {
-                const bool special = std::any_of(_spellLikeAbilities.begin(), _spellLikeAbilities.end(),
-                                                 [id](const auto &ability) { return ability.spell == id && ability.flags == 1; });
-                found |= special || known || itemForPower(id).has_value();
-            }
-        }
-        return found && (_effectAIStateMask & kAIStateCastPowers) != 0;
+        // Whatever its classes, a creature has the powers it knows, its special
+        // abilities and the powers of its items.
+        const auto special = [id](const auto &ability) { return ability.spell == id && ability.flags == 1; };
+        return (_effectAIStateMask & kAIStateCastPowers) != 0 &&
+               (hasAffordableSpell(*spell) ||
+                std::any_of(_spellLikeAbilities.begin(), _spellLikeAbilities.end(), special) ||
+                itemForPower(id).has_value());
     }
     default:
         return false;
@@ -14238,29 +14141,28 @@ bool Creature::hasTalent(TalentType type, int id) const {
 
 std::shared_ptr<Talent> Creature::selectTalent(int category, int crMax, int inclusion,
                                                int excludeType, int excludeId) const {
-    const bool ranked = crMax != -1;
+    const auto maxCR = crMax != -1 ? std::make_optional(crMax) : std::nullopt;
     const int excludedSpell = excludeType == 0 ? excludeId : -1;
     const int excludedFeat = excludeType == 1 ? excludeId : -1;
-    const auto suitable = [&](const Spell &spell, int excluded) {
+    const auto suitable = [&](const Spell &spell) {
         const int id = static_cast<int>(spell.type);
-        if (id == excluded || !hasTalent(TalentType::Spell, id)) {
-            return false;
-        }
-        return !spatialArea() || categoryMatches(category, static_cast<int>(spell.category));
+        return id != excludedSpell && hasTalent(TalentType::Spell, id) &&
+               categoryMatches(category, static_cast<int>(spell.category)) &&
+               inclusionMatches(spell.exclusion, inclusion);
     };
 
     const auto specialAbility = [&]() -> std::shared_ptr<Talent> {
-        CandidatePool pool;
+        CandidatePool pool {maxCR};
         for (const auto &ability : _spellLikeAbilities) {
             if (ability.flags == 0) {
                 continue;
             }
             const auto spell = _services.game.spells.get(static_cast<SpellType>(ability.spell));
-            if (!spell || !suitable(*spell, -1) || !inclusionMatches(spell->exclusion, inclusion)) {
+            if (!spell || !suitable(*spell)) {
                 continue;
             }
             pool.add({TalentType::Spell, ability.spell, kSpellLikeAbilityClass, script::kObjectInvalid, -1, ability.casterLevel},
-                     spell->maxCR, ranked);
+                     spell->maxCR);
         }
         return pool.choose(_game);
     };
@@ -14271,15 +14173,13 @@ std::shared_ptr<Talent> Creature::selectTalent(int category, int crMax, int incl
             if (!isForceUsingClass(clazz, _game.isTSL())) {
                 continue;
             }
-            CandidatePool pool;
+            CandidatePool pool {maxCR};
             for (const auto type : _attributes.spellsForClass(clazz)) {
                 const auto spell = _services.game.spells.get(type);
-                if (!spell || !talentPowerAffordable(*spell) || !suitable(*spell, excludedSpell)) {
+                if (!spell || !canPaySpellForcePointCost(*spell) || !suitable(*spell)) {
                     continue;
                 }
-                const int id = static_cast<int>(type);
-                pool.addKnownPower({TalentType::Spell, id, static_cast<int>(index)},
-                                   spell->maxCR, ranked);
+                pool.add({TalentType::Spell, static_cast<int>(type), static_cast<int>(index)}, spell->maxCR);
             }
             if (auto selected = pool.choose(_game)) {
                 return selected;
@@ -14288,27 +14188,20 @@ std::shared_ptr<Talent> Creature::selectTalent(int category, int crMax, int incl
         return nullptr;
     };
     const auto itemPower = [&]() -> std::shared_ptr<Talent> {
-        CandidatePool pool;
+        CandidatePool pool {maxCR};
         for (const auto &source : talentItemPowers()) {
             const int id = source.item->properties()[source.property].subtype;
             const auto spell = _services.game.spells.get(static_cast<SpellType>(id));
-            if (!spell) {
-                continue;
-            }
-            if (source.equipped) {
-                if (!suitable(*spell, -1) || !inclusionMatches(spell->exclusion, inclusion)) {
-                    continue;
-                }
-            } else if (!categoryMatches(category, static_cast<int>(spell->category))) {
+            if (!spell || !suitable(*spell)) {
                 continue;
             }
             pool.add({TalentType::Spell, id, kUnselectedCastingClass, source.item->id(), static_cast<int>(source.item->usePropertyPlace(source.property))},
-                     spell->maxCR, ranked);
+                     spell->maxCR);
         }
         return pool.choose(_game);
     };
     const auto feat = [&]() -> std::shared_ptr<Talent> {
-        CandidatePool pool;
+        CandidatePool pool {maxCR};
         // Feats are drawn from those the creature has learned; feats granted
         // by effects count as held but are not drawn.
         for (const auto type : _attributes.featOrder()) {
@@ -14318,7 +14211,7 @@ std::shared_ptr<Talent> Creature::selectTalent(int category, int crMax, int incl
                 !inclusionMatches(definition->exclusion, inclusion) || id == excludedFeat ||
                 !hasTalent(TalentType::Feat, id))
                 continue;
-            pool.add({TalentType::Feat, id}, definition->maxCR, ranked);
+            pool.add({TalentType::Feat, id}, definition->maxCR);
         }
         return pool.choose(_game);
     };

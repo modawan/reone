@@ -821,8 +821,11 @@ static Variable EffectForceShield(const std::vector<Variable> &args, const Routi
 }
 
 static Variable EffectDispelMagicAll(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute: the roll uses the caster's own level, not nCasterLevel.
-    auto effect = ctx.game.newEffect<DispelMagicAllEffect>();
+    // Load
+    auto nCasterLevel = getInt(args, 0);
+
+    // Execute
+    auto effect = ctx.game.newEffect<DispelMagicAllEffect>(nCasterLevel);
     return Variable::ofEffect(std::move(effect));
 }
 
@@ -862,7 +865,7 @@ static Variable EffectBlasterDeflectionIncrease(const std::vector<Variable> &arg
     // Transform
 
     // Execute
-    auto effect = ctx.game.newEffect<BlasterDeflectionIncreaseEffect>(nChange);
+    auto effect = ctx.game.newEffect<BlasterDeflectionIncreaseEffect>(0, nChange);
     return Variable::ofEffect(std::move(effect));
 }
 
@@ -873,7 +876,7 @@ static Variable EffectBlasterDeflectionDecrease(const std::vector<Variable> &arg
     // Transform
 
     // Execute
-    auto effect = ctx.game.newEffect<BlasterDeflectionDecreaseEffect>(nChange);
+    auto effect = ctx.game.newEffect<BlasterDeflectionDecreaseEffect>(0, nChange);
     return Variable::ofEffect(std::move(effect));
 }
 
@@ -897,8 +900,11 @@ static Variable EffectSpellLevelAbsorption(const std::vector<Variable> &args, co
 }
 
 static Variable EffectDispelMagicBest(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute: the roll uses the caster's own level, not nCasterLevel.
-    auto effect = ctx.game.newEffect<DispelMagicBestEffect>();
+    // Load
+    auto nCasterLevel = getInt(args, 0);
+
+    // Execute
+    auto effect = ctx.game.newEffect<DispelMagicBestEffect>(nCasterLevel);
     return Variable::ofEffect(std::move(effect));
 }
 

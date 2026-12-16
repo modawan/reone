@@ -446,48 +446,40 @@ public:
                 view.equipment[equippedSlot] = item->icon();
         // The main hand shows the right-hand weapon, or an unarmed hit. The
         // off hand shows a double-bladed right-hand weapon, else the left-hand
-        // weapon, and stays blank without either. The attack is that of the
-        // equipped hand for the shown weapon's kind. A value counts as raised
+        // weapon, and stays blank without either. A value counts as raised
         // when the item and effect modifiers lift a damage bound, or when the
-        // attack exceeds the base attack bonus. A hand whose damage
-        // minimum is 0 shows no damage.
+        // attack exceeds the base attack bonus.
         auto describeHand = [&subject](const std::shared_ptr<Item> &weapon, bool offHand, std::string &damage, bool &damageRaised,
                                        std::string &attack, bool &attackRaised) {
             int minimum, maximum, baseMinimum, baseMaximum;
             subject->getDamageRange(weapon, offHand, true, minimum, maximum);
             subject->getDamageRange(weapon, offHand, false, baseMinimum, baseMaximum);
-            damage = minimum != 0 ? str(boost::format("%d-%d") % minimum % maximum) : "";
+            damage = str(boost::format("%d-%d") % minimum % maximum);
             damageRaised = minimum > baseMinimum || maximum > baseMaximum;
-            const auto breakdown = subject->getHandAttackBonusBreakdown(
-                weapon && weapon->isRanged(), offHand,
-                weapon && weapon->weaponWield() == WeaponWield::DoubleBladedSword, true);
+            const auto breakdown = subject->getShownAttackBonus(weapon, offHand);
             const int bonus = breakdown.total();
             attack = (bonus > 0 ? "+" : "") + std::to_string(bonus);
             attackRaised = bonus > breakdown.baseAttackBonus;
         };
-        auto right = subject->getEquippedItem(InventorySlots::rightWeapon);
-        describeHand(right, false, view.mainDamage, view.mainDamageRaised, view.mainAttack, view.mainAttackRaised);
-        auto off = subject->getEquippedOffhandWeapon();
-        if (off) {
+        describeHand(subject->getEquippedItem(InventorySlots::rightWeapon), false,
+                     view.mainDamage, view.mainDamageRaised, view.mainAttack, view.mainAttackRaised);
+        if (auto off = subject->getEquippedOffhandWeapon()) {
             describeHand(off, true, view.offDamage, view.offDamageRaised, view.offAttack, view.offAttackRaised);
         }
-        // TSL also shows the other weapon set the same way, with the equipped
-        // hands' modifiers and attack. Only one double-bladed weapon across
-        // both sets gets its off-hand values: with one in the first set's
-        // right hand, the second set's off hand stays blank.
+        // TSL also shows the other weapon set as it will be when switched to.
         if (_game.isTSL()) {
-            // TSL does not colour these values.
-            bool raised = false;
-            auto right2 = subject->getEquippedItem(InventorySlots::rightWeapon2);
-            auto left2 = subject->getEquippedItem(InventorySlots::leftWeapon2);
-            const bool firstSetDouble = right && right->weaponWield() == WeaponWield::DoubleBladedSword;
-            if (left2) {
-                describeHand(left2, true, view.offDamage2, raised, view.offAttack2, raised);
-            }
-            if (right2 && right2->weaponWield() == WeaponWield::DoubleBladedSword && !firstSetDouble) {
-                describeHand(right2, true, view.offDamage2, raised, view.offAttack2, raised);
-            }
-            describeHand(right2, false, view.mainDamage2, raised, view.mainAttack2, raised);
+            auto equipment = subject->equipment();
+            std::swap(equipment[InventorySlots::rightWeapon], equipment[InventorySlots::rightWeapon2]);
+            std::swap(equipment[InventorySlots::leftWeapon], equipment[InventorySlots::leftWeapon2]);
+            subject->evaluateWithEquipment(std::move(equipment), [&]() {
+                // TSL does not colour these values.
+                bool raised = false;
+                describeHand(subject->getEquippedItem(InventorySlots::rightWeapon), false,
+                             view.mainDamage2, raised, view.mainAttack2, raised);
+                if (auto off = subject->getEquippedOffhandWeapon()) {
+                    describeHand(off, true, view.offDamage2, raised, view.offAttack2, raised);
+                }
+            });
         }
         return view;
     }

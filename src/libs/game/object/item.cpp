@@ -1135,6 +1135,10 @@ bool Item::isPropertyActive(const PropertyEntry &property) const {
     return property.upgradeType == PropertyEntry::kNoUpgrade || isUpgradeInstalled(property.upgradeType);
 }
 
+bool Item::hasActivePropertyTSL(ItemProperty type) const {
+    return _game.isTSL() && hasActiveProperty(type);
+}
+
 bool Item::hasActiveProperty(ItemProperty type) const {
     for (const PropertyEntry &property : _properties) {
         if (property.type() == type && isPropertyActive(property)) {

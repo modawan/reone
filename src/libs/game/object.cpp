@@ -435,6 +435,10 @@ void Object::setLocalBoolean(int index, bool value) {
 }
 
 void Object::setLocalNumber(int index, int value) {
+    // A local number is a signed byte. A value that doesn't fit is not stored.
+    if (value < std::numeric_limits<int8_t>::min() || value > std::numeric_limits<int8_t>::max()) {
+        return;
+    }
     _localNumbers[index] = value;
 }
 
@@ -508,7 +512,7 @@ void Object::deserializeRuntimeState(
         for (size_t index = 0; index < std::min<size_t>(bytes.size(), 32); ++index) {
             uint8_t value = 0;
             if (bytes[index]->readByte(value, "Variable") && value != 0) {
-                _localNumbers[static_cast<int>(index)] = value;
+                _localNumbers[static_cast<int>(index)] = static_cast<int8_t>(value);
             }
         }
     }
@@ -563,7 +567,6 @@ void Object::deserializeRuntimeState(
         _effects.clear();
         _damageImmunity.fill(0);
         if (auto *creature = dyn_cast<Creature>(this)) {
-            creature->clearArmorClassEffectCache();
             creature->clearVisibilityCounters();
         }
         _actions.clear();
@@ -1723,17 +1726,13 @@ std::shared_ptr<Item> Object::handOverItem(const std::shared_ptr<Item> &item, Ob
 }
 
 int Object::damageImmunity(int flags) const {
-    int result = 0;
+    std::optional<int> lowest;
     for (size_t bit = 0; bit < _damageImmunity.size(); ++bit) {
-        if ((flags & (1 << bit)) == 0) {
-            continue;
-        }
-        const int value = _damageImmunity[bit];
-        if (result == 0 || value < result) {
-            result = value;
+        if ((flags & (1 << bit)) != 0) {
+            lowest = std::min(lowest.value_or(_damageImmunity[bit]), _damageImmunity[bit]);
         }
     }
-    return result;
+    return lowest.value_or(0);
 }
 
 void Object::setDamageImmunity(int flags, int value) {
@@ -1854,7 +1853,7 @@ bool Object::admitEffect(EffectInstance effect) {
                                  });
     auto *creature = dyn_cast<Creature>(this);
     if (creature) {
-        creature->addArmorClassEffect(effect);
+        creature->reportPresentArmorClassBonus(effect);
     }
     // An ability effect moves the current pool by the change in its maximum.
     const auto poolMaximum = creature ? creature->abilityPoolMaximum(effect) : std::nullopt;
@@ -1866,11 +1865,8 @@ bool Object::admitEffect(EffectInstance effect) {
                                    effect.type() == EffectType::TrueSeeing ||
                                    effect.type() == EffectType::Blindness;
     const auto admitted = _effects.insert(position, std::move(effect));
-    if (creature) {
-        creature->updateArmorClassEffectCursor();
-        if (poolMaximum) {
-            creature->followAbilityPool(*admitted, *poolMaximum);
-        }
+    if (poolMaximum) {
+        creature->followAbilityPool(*admitted, *poolMaximum);
     }
     if (changesVisibility && creature) {
         creature->refreshVisibilityPerception();
@@ -1888,16 +1884,12 @@ size_t Object::removeEffectsById(EffectId id) {
                 value.effect->onRemove(*this, value);
             }
             if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->removeArmorClassEffect(value);
                 poolMaximum = creature->abilityPoolMaximum(value);
             }
             changesVisibility |=
                 value.type() == EffectType::Invisibility || value.type() == EffectType::Blindness; }, [&](const EffectInstance &value) {
-            if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->updateArmorClassEffectCursor();
-                if (poolMaximum) {
-                    creature->followAbilityPool(value, *poolMaximum);
-                }
+            if (auto *creature = dyn_cast<Creature>(this); creature && poolMaximum) {
+                creature->followAbilityPool(value, *poolMaximum);
             } });
     if (count && changesVisibility) {
         if (auto *creature = dyn_cast<Creature>(this)) {
@@ -1917,16 +1909,12 @@ bool Object::removeEffectApplication(uint64_t order) {
                 value.effect->onRemove(*this, value);
             }
             if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->removeArmorClassEffect(value);
                 poolMaximum = creature->abilityPoolMaximum(value);
             }
             changesVisibility |=
                 value.type() == EffectType::Invisibility || value.type() == EffectType::Blindness; }, [&](const EffectInstance &value) {
-            if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->updateArmorClassEffectCursor();
-                if (poolMaximum) {
-                    creature->followAbilityPool(value, *poolMaximum);
-                }
+            if (auto *creature = dyn_cast<Creature>(this); creature && poolMaximum) {
+                creature->followAbilityPool(value, *poolMaximum);
             } });
     if (removed && changesVisibility) {
         if (auto *creature = dyn_cast<Creature>(this)) {
@@ -2129,13 +2117,18 @@ std::shared_ptr<Item> Object::getItemByItemType(int itemType) const {
 
 void Object::clearAllEffects(bool retainOwn) {
     const bool hadEffects = !_effects.empty();
+    const auto &party = _game.party();
+    const auto isOwn = [&](const EffectInstance &effect) {
+        const auto creator = effect.boundCreator();
+        return creator && (creator.get() == this || (party.isMember(*this) && party.isMember(*creator)));
+    };
     // Innate and equipped effects and the internal state record (type 9) stay;
     // the internal state follows the state effects as they are removed.
     const auto clears = [&](const EffectInstance &effect) {
         return effect.durationType() != DurationType::Innate &&
                effect.durationType() != DurationType::Equipped &&
                effect.serializedType != SavedEffectTypes::setStateInternal &&
-               !(retainOwn && effect.boundCreator().get() == this);
+               !(retainOwn && isOwn(effect));
     };
     // Effects leave one at a time from the end of the list. A removal can add
     // or remove other effects, so every removal starts again from the end.
@@ -2288,7 +2281,6 @@ std::shared_ptr<Effect> Object::getNextEffect() {
 
 void Object::applyDamageEffect(
     int amount,
-    int,
     const std::shared_ptr<Object> &damager,
     std::optional<DamageReaction>) {
 

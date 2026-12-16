@@ -83,6 +83,7 @@
 #include "reone/game/effect/movementspeedincrease.h"
 #include "reone/game/effect/paralyze.h"
 #include "reone/game/effect/poison.h"
+#include "reone/game/effect/psychicstatic.h"
 #include "reone/game/effect/purealignmentpowers.h"
 #include "reone/game/effect/regenerate.h"
 #include "reone/game/effect/resurrection.h"
@@ -678,9 +679,9 @@ std::shared_ptr<Effect> executableEffect(const EffectInstance &instance) {
     case SavedEffectTypes::spellImmunity:
         return std::make_shared<SpellImmunityEffect>(static_cast<SpellType>(integer(0)));
     case SavedEffectTypes::blasterDeflectionIncrease:
-        return std::make_shared<BlasterDeflectionIncreaseEffect>(integer(0));
+        return std::make_shared<BlasterDeflectionIncreaseEffect>(integer(0), integer(1));
     case SavedEffectTypes::blasterDeflectionDecrease:
-        return std::make_shared<BlasterDeflectionDecreaseEffect>(integer(0));
+        return std::make_shared<BlasterDeflectionDecreaseEffect>(integer(0), integer(1));
     case SavedEffectTypes::assuredDeflection:
         return std::make_shared<AssuredDeflectionEffect>(integer(0));
     case SavedEffectTypes::damageForcePoints:
@@ -778,6 +779,8 @@ std::shared_ptr<Effect> executableEffect(const EffectInstance &instance) {
         return std::make_shared<EntangleEffect>();
     case SavedEffectTypes::forceDrain:
         return std::make_shared<ForceDrainEffect>(integer(0));
+    case SavedEffectTypes::psychicStatic:
+        return std::make_shared<PsychicStaticEffect>();
     case SavedEffectTypes::pureGoodPowers:
     case SavedEffectTypes::pureEvilPowers:
         return std::make_shared<PureAlignmentPowersEffect>(instance.serializedType == SavedEffectTypes::pureGoodPowers);
@@ -792,9 +795,9 @@ std::shared_ptr<Effect> executableEffect(const EffectInstance &instance) {
     case SavedEffectTypes::factionModifier:
         return std::make_shared<FactionModifierEffect>(integer(0));
     case SavedEffectTypes::dispelMagicAll:
-        return std::make_shared<DispelMagicAllEffect>();
+        return std::make_shared<DispelMagicAllEffect>(integer(0));
     case SavedEffectTypes::dispelMagicBest:
-        return std::make_shared<DispelMagicBestEffect>();
+        return std::make_shared<DispelMagicBestEffect>(integer(0));
     case SavedEffectTypes::timeStop:
         return std::make_shared<TimeStopEffect>();
     default:
@@ -966,12 +969,21 @@ void Effect::captureSaveFacingScriptArguments(
     case EffectType::DamageImmunityDecrease:
     case EffectType::ACIncrease:
     case EffectType::ACDecrease:
-        // These constructors author the canonical payload themselves.
-        // Re-capturing raw arguments would undo their normalization/defaults.
-        return;
+    case EffectType::AbilityIncrease:
+    case EffectType::AbilityDecrease:
+    case EffectType::AttackIncrease:
+    case EffectType::AttackDecrease:
+    case EffectType::DamageIncrease:
+    case EffectType::DamageDecrease:
+    case EffectType::SavingThrowIncrease:
+    case EffectType::SavingThrowDecrease:
+    case EffectType::Immunity:
     case EffectType::DispelMagicAll:
     case EffectType::DispelMagicBest:
-        // The caster level argument is discarded; the dispel carries no integer.
+    case EffectType::BlasterDeflectionIncrease:
+    case EffectType::BlasterDeflectionDecrease:
+        // These constructors author the canonical payload themselves.
+        // Re-capturing raw arguments would undo their normalization/defaults.
         return;
     default:
         break;
@@ -995,13 +1007,6 @@ void Effect::captureSaveFacingScriptArguments(
                 if (integerIndex == 1) {
                     setSaveFacingInteger(2, argument.intValue);
                 }
-            } else if ((_type == EffectType::SavingThrowIncrease ||
-                        _type == EffectType::SavingThrowDecrease) &&
-                       integerIndex < 3) {
-                static constexpr std::array<size_t, 3> kSaveParameterOrder {1, 0, 2};
-                setSaveFacingInteger(
-                    kSaveParameterOrder[integerIndex], argument.intValue);
-                setSaveFacingInteger(3, static_cast<int>(RacialType::All));
             } else if (_type == EffectType::ForcePushTargeted) {
                 setSaveFacingInteger(1, argument.intValue);
             } else if (_type != EffectType::LightsaberThrow &&
@@ -1415,7 +1420,7 @@ bool EffectInstance::appliesVersus(std::optional<std::reference_wrapper<const Cr
     if (hasRace && race != static_cast<int>(creature->get().racialType())) {
         return false;
     }
-    return !hasAlignment || alignment == static_cast<int>(creature->get().alignment());
+    return !hasAlignment || creature->get().isInAlignmentGroup(alignment);
 }
 
 bool EffectInstance::hasLiveRuntimeSource() const {
@@ -1500,6 +1505,13 @@ bool isDispellable(const EffectInstance &effect) {
            (lifetime == DurationType::Temporary || lifetime == DurationType::Permanent);
 }
 
+// The level an effect resists a dispel with: its creator's, 0 for one no
+// creature made.
+int effectCreatorLevel(const EffectInstance &effect) {
+    const auto creator = std::dynamic_pointer_cast<Creature>(effect.boundCreator());
+    return creator ? creator->getSpellLevel(false) : 0;
+}
+
 // A dispel is cast by the creature that created it; only a creature casts one.
 std::shared_ptr<Creature> dispelCaster(const EffectInstance &dispel) {
     return std::dynamic_pointer_cast<Creature>(dispel.boundCreator());
@@ -1512,7 +1524,7 @@ EffectApplicationResult DispelMagicAllEffect::onApply(Object &object, EffectInst
     if (!caster) {
         return EffectApplicationResult::Applied;
     }
-    const int casterLevel = caster->getSpellLevel(false);
+    const int casterLevel = instance.integerParameter(0);
     // Each group is judged once, by its first dispellable member.
     std::vector<EffectId> judged;
     std::vector<uint32_t> dispelledSpells;
@@ -1520,9 +1532,7 @@ EffectApplicationResult DispelMagicAllEffect::onApply(Object &object, EffectInst
         if (!isDispellable(effect) || std::find(judged.begin(), judged.end(), effect.id) != judged.end()) {
             continue;
         }
-        const auto creator = std::dynamic_pointer_cast<Creature>(effect.boundCreator());
-        const int resistance = kDispelResistance + (creator ? creator->getSpellLevel(false) : 0);
-        if (randomInt(1, 20) + casterLevel > resistance) {
+        if (randomInt(1, 20) + casterLevel > kDispelResistance + effectCreatorLevel(effect)) {
             object.game().queueEffectRemoval(object, effect.id);
             if (effect.spellId != kNoEffectSpell) {
                 dispelledSpells.push_back(effect.spellId);
@@ -1541,27 +1551,28 @@ EffectApplicationResult DispelMagicBestEffect::onApply(Object &object, EffectIns
     if (!caster) {
         return EffectApplicationResult::Applied;
     }
-    const int casterLevel = caster->getSpellLevel(false);
-    // A group that resists is set aside and the search starts over, until one
-    // group is dispelled or none is left.
+    const int casterLevel = instance.integerParameter(0);
+    // The group of the highest level is tried first. One that resists is set
+    // aside and the search starts over, until one group is dispelled or none is
+    // left.
     std::vector<EffectId> resisted;
     while (true) {
         const EffectInstance *chosen = nullptr;
+        int chosenLevel = 0;
         for (const auto &effect : object.effects()) {
             if (!isDispellable(effect) || std::find(resisted.begin(), resisted.end(), effect.id) != resisted.end()) {
                 continue;
             }
-            const auto creator = std::dynamic_pointer_cast<Creature>(effect.boundCreator());
-            if (creator && creator->getSpellLevel(false) == 0) {
-                continue;
+            const int level = effectCreatorLevel(effect);
+            if (!chosen || level > chosenLevel) {
+                chosen = &effect;
+                chosenLevel = level;
             }
-            chosen = &effect;
-            break;
         }
         if (!chosen) {
             return EffectApplicationResult::Applied;
         }
-        if (randomInt(1, 20) + casterLevel > kDispelResistance) {
+        if (randomInt(1, 20) + casterLevel > kDispelResistance + chosenLevel) {
             if (chosen->spellId != kNoEffectSpell) {
                 addDispelFeedback(object.game(), object.services(), object, std::nullopt, {chosen->spellId});
             }

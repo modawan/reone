@@ -157,8 +157,7 @@ std::shared_ptr<Gff> writeLocals(const Object &object) {
     }
     for (const auto &[index, value] : object.localNumbers()) {
         if (index >= 0 && index < 32) {
-            bytes[static_cast<size_t>(index)] = static_cast<uint8_t>(
-                std::clamp(value, 0, 255));
+            bytes[static_cast<size_t>(index)] = static_cast<uint8_t>(value);
         }
     }
     std::vector<std::shared_ptr<Gff>> bitList;

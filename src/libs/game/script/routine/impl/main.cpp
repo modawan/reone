@@ -5447,7 +5447,7 @@ static Variable getScriptSavingThrow(
         return Variable::ofInt(0);
     }
     if (const auto creature = dyn_cast<Creature>(object)) {
-        return Variable::ofInt(creature->getSavingThrow(save));
+        return Variable::ofInt(creature->getSavingThrowBreakdown(save).total());
     }
     if (const auto door = dyn_cast<Door>(object)) {
         return Variable::ofInt(door->savingThrow(save));
