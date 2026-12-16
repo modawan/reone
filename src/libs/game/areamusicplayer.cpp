@@ -546,9 +546,10 @@ void AreaMusicPlayer::fadeOutSounds() {
 // seconds of play.
 void AreaMusicPlayer::update(float dt, bool clockRuns) {
     isDialogAmbientPlaying();
-    // An ambient loop that is on but has ended, after a fade or a track
-    // change, starts again.
-    if (_started && _ambientOn && !_ambientFailed && !isAmbientPlaying()) {
+    // The ambient loop's fade runs on whether the loop is on or off. One that
+    // is on but has ended, after a fade or a track change, starts again.
+    const bool ambientPlaying = isAmbientPlaying();
+    if (_started && _ambientOn && !_ambientFailed && !ambientPlaying) {
         switchAmbientSound(true);
     }
     if (_ambientClip && _ambient->duration() > 0.0f) {
