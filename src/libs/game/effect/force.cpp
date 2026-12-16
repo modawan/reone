@@ -245,19 +245,10 @@ EffectApplicationResult BeamEffect::onApply(Object &object, EffectInstance &inst
     return EffectApplicationResult::Retained;
 }
 
-EffectApplicationResult BodyFuelEffect::onApply(Object &object, EffectInstance &) {
-    // The record is kept on any object; only a creature refills at the end of
-    // its round.
-    if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->setBodyFuel(true);
-    }
+EffectApplicationResult BodyFuelEffect::onApply(Object &, EffectInstance &) {
+    // A marker: the creature's round refills its Force points and casting
+    // pays in vitality while it lasts.
     return EffectApplicationResult::Retained;
-}
-
-void BodyFuelEffect::onRemove(Object &object, const EffectInstance &) {
-    if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->setBodyFuel(false);
-    }
 }
 
 EffectApplicationResult ForceBodyEffect::onApply(Object &object, EffectInstance &) {
