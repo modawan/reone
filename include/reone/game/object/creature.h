@@ -1146,6 +1146,8 @@ public:
     void setPuppet(bool puppet) { _puppet = puppet; }
     void setCurrentForm(CombatForm form) { _currentForm = form; }
     bool isStealthed() const { return _stealthMode; }
+    /** Whether the creature is in stealth mode and able to use the skill. */
+    bool hidesByStealth() const;
     /**
      * Whether the creature, following the party's leader, was within 5 m of
      * it at the party's last tick (see Party::runFollowerScripts). It starts
@@ -1161,7 +1163,8 @@ public:
     void setStealthMode(bool enabled, bool quiet = false);
     /**
      * Newly seeing \p seen: when it is the player character or the controlled
-     * creature, the area loses stealth experience in six seconds.
+     * creature, and this creature is its enemy, the area loses stealth
+     * experience in six seconds.
      */
     void startStealthXPTimer(const Creature &seen);
     /**

@@ -2842,7 +2842,7 @@ void Creature::update(float dt) {
     updateAlignmentTextures();
 }
 
-// A creature that newly sees the player's creature costs the area stealth
+// An enemy that newly sees the player's creature costs the area stealth
 // experience six seconds later.
 static constexpr int kStealthXPSightingMilliseconds = 6000;
 
@@ -2853,7 +2853,7 @@ static bool isPlayersCreature(Game &game, const Creature &creature) {
 }
 
 void Creature::startStealthXPTimer(const Creature &seen) {
-    if (isPlayersCreature(_game, seen)) {
+    if (isPlayersCreature(_game, seen) && isEnemyReputation(getReputationToward(seen))) {
         _stealthXPTimer = kStealthXPSightingMilliseconds;
     }
 }
@@ -3115,6 +3115,8 @@ void Creature::restartLookAt() {
 
 static constexpr float kMineCheckInterval = 0.1f;
 static constexpr float kMineCheckRange = 20.0f;
+// What running takes off every Awareness check.
+static constexpr int kRunningAwarenessPenalty = -5;
 static constexpr int kMineDetectionSummaryStrRef = 42132;
 static constexpr int kMineDetectionRollStrRef = 42123;
 
@@ -3185,7 +3187,7 @@ void Creature::updateMineCheck(float dt) {
             continue;
         }
         const int dc = trap.detectDC(_game);
-        const int roll = randomInt(1, 10) + 10 - (_movementType == MovementType::Run ? 5 : 0);
+        const int roll = randomInt(1, 10) + 10 + (_movementType == MovementType::Run ? kRunningAwarenessPenalty : 0);
         const bool found = rank + roll >= dc;
         if (!found && !detection.flagged) {
             continue;
@@ -7003,6 +7005,12 @@ bool Creature::isImmobile() const {
     return _runDistance < kImmobileRunSpeed;
 }
 
+// Stealth mode hides only a creature able to use the skill, however low its
+// total rank.
+bool Creature::hidesByStealth() const {
+    return _stealthMode && canUseSkill(SkillType::Stealth);
+}
+
 // Spotting a creature: an unstealthed one within spot range is always seen; a
 // stealthed one is seen when awareness and the spot roll beat its stealth and
 // hide roll, with the running, combat, stillness, facing and distance terms.
@@ -7019,18 +7027,15 @@ bool Creature::detectsBySight(const Creature &target, bool invisible, bool repor
     if (hasVisibilityCounter(kTrueSeeingCounter)) {
         return true;
     }
-    if (!target._stealthMode) {
+    if (!target.hidesByStealth()) {
         return true;
     }
     const int rank = target.getSkillRankVersus(SkillType::Stealth, *this);
-    if (rank == 0) {
-        return true;
-    }
 
     const int hide = target._perceptionRolls.hide;
     const int aware = getSkillRankVersus(SkillType::Awareness, target);
     int total = aware + _perceptionRolls.spot - (rank + hide);
-    const int run = _movementType == MovementType::Run ? -5 : 0;
+    const int run = _movementType == MovementType::Run ? kRunningAwarenessPenalty : 0;
     total += run;
     int facing = 0;
     auto leader = _game.party().getLeader();
@@ -7058,8 +7063,7 @@ bool Creature::detectsBySight(const Creature &target, bool invisible, bool repor
     total += observerStill - targetStill;
     const float third = glm::length(toTarget) / 3.0f;
     const int distance = third > 2.0f ? static_cast<int>(third - 2.0f) : 0;
-    // TSL counts distance in the spotter's favour; KotOR against it.
-    total += _game.isTSL() ? distance : -distance;
+    total -= distance;
     if (total <= 0) {
         return false;
     }
@@ -7097,20 +7101,17 @@ bool Creature::detectsBySound(const Creature &target, bool invisible) const {
         return false;
     }
     // Sound always gets through, so a creature not hiding is heard.
-    if (!target._stealthMode) {
+    if (!target.hidesByStealth()) {
         return true;
     }
     const int rank = target.getSkillRankVersus(SkillType::Stealth, *this);
-    if (rank == 0) {
-        return true;
-    }
     const int occlusion = area->soundOcclusion(*this, target, eye, targetEye);
 
     const int aware = getSkillRankVersus(SkillType::Awareness, target);
     int total = occlusion - (rank + target._perceptionRolls.moveSilently) + aware + _perceptionRolls.listen +
                 area->modListenCheck();
     if (_movementType == MovementType::Run) {
-        total -= 5;
+        total += kRunningAwarenessPenalty;
     }
     if (_combatState.active) {
         total -= 10;
@@ -7188,8 +7189,7 @@ void Creature::reportStealthDetection(const Creature &target, int spotRoll, int 
     _game.setCustomToken(2, std::to_string(hideRoll));
     _game.setCustomToken(3, std::to_string(rank));
     std::string hiderLine = text(kStealthHiderStrRef);
-    // The hider's stillness is listed when the spotter stands still.
-    if (observerStill != 0) {
+    if (targetStill != 0) {
         _game.setCustomToken(0, std::to_string(targetStill));
         hiderLine += " + " + text(kStealthStationaryStrRef);
     }

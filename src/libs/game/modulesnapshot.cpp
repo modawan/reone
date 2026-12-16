@@ -110,10 +110,11 @@ constexpr int kDamageFlinchAnimation = 10302;
 constexpr int kReadyAnimation = 10001;
 constexpr int kPauseAnimation = 10000;
 
-// The bits of a perception record's PerceptionData that say the object is seen
-// and heard.
+// The bits of a perception record's PerceptionData that say the object is
+// seen, heard and invisible.
 constexpr uint32_t kPerceptionSeenBit = 0x1;
 constexpr uint32_t kPerceptionHeardBit = 0x2;
+constexpr uint32_t kPerceptionInvisibleBit = 0x8;
 
 std::shared_ptr<Gff> emptyRecord(uint32_t type) {
     return Gff::Builder().type(type).build();
@@ -1633,13 +1634,15 @@ void ModuleSnapshotBuilder::writeCreaturePerception(
                               ? found->second
                               : emptyRecord(0);
         uint8_t data = static_cast<uint8_t>(
-            perception->getUint("PerceptionData") & ~(kPerceptionSeenBit | kPerceptionHeardBit));
+            perception->getUint("PerceptionData") & ~(kPerceptionSeenBit | kPerceptionHeardBit | kPerceptionInvisibleBit));
         if (creature._perception.sees(id)) {
             data |= kPerceptionSeenBit;
         }
-        // The invisible mark is written into the heard bit.
-        if (creature._perception.hears(id) || creature._perception.isInvisible(id)) {
+        if (creature._perception.hears(id)) {
             data |= kPerceptionHeardBit;
+        }
+        if (creature._perception.isInvisible(id)) {
+            data |= kPerceptionInvisibleBit;
         }
         put(*perception, Gff::Field::newDword("ObjectId", savedId));
         put(*perception, Gff::Field::newByte("PerceptionData", data));
