@@ -720,3 +720,48 @@ TEST(EmitterParticleDraw, a_colour_and_alpha_above_1_are_drawn_as_1) {
     ASSERT_EQ(1, pass.particles.size());
     EXPECT_EQ(glm::vec4(1.0f, 0.75f, 1.0f, 1.0f), pass.particles[0].color);
 }
+
+TEST(EmitterSceneNode, wind_carries_particles_of_emitters_it_affects) {
+    auto graphicsOpt = GraphicsOptions();
+    auto pipelineFactory = MockRenderPipelineFactory();
+
+    auto graphicsModule = TestGraphicsModule();
+    graphicsModule.init();
+    auto audioModule = TestAudioModule();
+    audioModule.init();
+    auto resourceModule = TestResourceModule();
+    resourceModule.init();
+
+    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    uint16_t number = 1;
+    for (const std::string name : {"windy", "still"}) {
+        auto emitter = std::make_shared<ModelNode::Emitter>();
+        emitter->updateMode = ModelNode::Emitter::UpdateMode::Single;
+        emitter->renderMode = ModelNode::Emitter::RenderMode::Normal;
+        emitter->affectedByWind = name == "windy";
+        auto emitterNode = std::make_shared<ModelNode>(number++, name, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
+        emitterNode->setEmitter(emitter);
+        emitterNode->floatTracks()[ControllerTypes::lifeExp].add(0.0f, 10.0f);
+        rootNode->addChild(emitterNode);
+    }
+    auto model = std::make_shared<Model>("wind", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
+    model->init();
+    auto sceneModel = scene->newModel(model, ModelUsage::Room);
+    sceneModel->init();
+    scene->addRoot(sceneModel);
+    const auto particlePosition = [&sceneModel](const std::string &name) {
+        return sceneModel->getNodeByName(name)->children().front()->origin();
+    };
+
+    scene->update(1.0f);
+    EXPECT_FLOAT_EQ(0.0f, particlePosition("windy").x);
+
+    WindProperties wind;
+    wind.velocity = glm::vec3(2.0f, 0.0f, 0.0f);
+    scene->setWind(wind);
+    scene->update(1.0f);
+    EXPECT_GT(particlePosition("windy").x, 0.0f);
+    EXPECT_LT(particlePosition("windy").x, 2.0f);
+    EXPECT_FLOAT_EQ(0.0f, particlePosition("still").x);
+}

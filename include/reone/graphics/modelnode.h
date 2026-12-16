@@ -156,6 +156,7 @@ public:
         bool loop {false};
         bool p2p {false};
         bool p2pBezier {false};
+        bool affectedByWind {false};
     };
 
     struct Reference {
