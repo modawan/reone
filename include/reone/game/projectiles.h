@@ -149,6 +149,7 @@ public:
 
 private:
     struct ActiveProjectile;
+    struct MuzzleFlash;
 
     /** A weapondischarge.2da row; a row without shots has no spec. */
     struct Discharge {
@@ -159,6 +160,8 @@ private:
     resource::TwoDAs &_twoDas;
 
     std::vector<std::shared_ptr<ActiveProjectile>> _active;
+    /** The flashes of shots fired, which play out whatever becomes of the bolt. */
+    std::vector<std::shared_ptr<MuzzleFlash>> _flashes;
     uint64_t _nextPresentationId {1};
     /** Successive burst projectiles set out to alternate sides. */
     bool _burstWentLeft {false};
@@ -169,7 +172,8 @@ private:
     /** grenadesnd.2da sound of each row, lower case; empty when the row has none. */
     std::vector<std::string> _grenadeSounds;
 
-    void attachPresentation(ActiveProjectile &active, Game &game, ServicesView &services, bool restoring);
+    void updateFlashes(float dt);
+    void attachPresentation(ActiveProjectile &active, Game &game, ServicesView &services);
     void startLeg(ActiveProjectile &active, Game &game, ServicesView &services, bool restoring = false);
     /**
      * Starts the projectile's flight sound, if it has one, looping above it
