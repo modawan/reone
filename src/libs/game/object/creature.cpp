@@ -1625,6 +1625,7 @@ void Creature::loadAppearance() {
         _sceneNode->setUser(*this);
         _sceneNode->setLocalTransform(_transform);
         updateSceneNodeEnabled();
+        powerHandsOnNewBody();
         _stealthShell.reset();
         // A rebuilt model keeps the stealth field.
         if (_stealthMode) {
@@ -1713,6 +1714,7 @@ void Creature::updateModel() {
     _specialAttackVisuals.detachFromBody();
     model->setModel(replacement);
     finalizeModel(*model);
+    powerHandsOnNewBody();
     // The new model shows the presented facing and ground tilt.
     updateTransform();
     for (const auto &applied : effects()) {
@@ -5284,13 +5286,6 @@ void Creature::updateCombat(float dt) {
     if (_game.isTSL() && _combatState.active && currentHitPoints() > 0) {
         setLightsabersPowered(true, true);
     }
-    _lightsaberIdlePowerDownTimer.update(dt);
-    if (_lightsaberIdlePowerDownPending &&
-        !_combatState.active &&
-        _lightsaberIdlePowerDownTimer.elapsed()) {
-        _lightsaberIdlePowerDownPending = false;
-        setLightsabersPowered(false, true);
-    }
 }
 
 void Creature::clearAllActions(bool force, bool evenUncommandable) {
@@ -6192,11 +6187,6 @@ void Creature::putInSlot(int slot, const std::shared_ptr<Item> &item) {
     bringOutHandForConversation(slot);
 
     updateEquipmentPresentation();
-    if (_sceneNode && _combatState.active &&
-        (slot == InventorySlots::rightWeapon ||
-         slot == InventorySlots::leftWeapon)) {
-        setLightsabersPowered(true, true);
-    }
 }
 
 bool Creature::canReplaceEquipment(
@@ -6270,7 +6260,7 @@ bool Creature::replaceEquipment(
 }
 
 std::shared_ptr<Item> Creature::takeEquippedItem(
-    const std::shared_ptr<Item> &item, bool updatePresentation) {
+    const std::shared_ptr<Item> &item, bool updatePresentation, bool instant) {
     auto equipped = std::find_if(
         _equipment.begin(), _equipment.end(),
         [&item](const auto &entry) { return entry.second == item; });
@@ -6285,7 +6275,7 @@ std::shared_ptr<Item> Creature::takeEquippedItem(
         if (equipped->first == InventorySlots::rightWeapon || equipped->first == InventorySlots::leftWeapon) {
             updatePoweredHands(*result, false);
         }
-        result->powerDown(_position, true, isPresent());
+        result->powerDown(_position, !instant, isPresent());
     }
     result->setEquipped(false);
     result->clearOwner();
@@ -6304,13 +6294,14 @@ std::shared_ptr<Item> Creature::takeEquippedItem(
 std::shared_ptr<Item> Creature::moveEquippedItemTo(
     const std::shared_ptr<Item> &item,
     Object &receiver,
-    ItemStacking stacking) {
+    ItemStacking stacking,
+    bool instant) {
     if (!item ||
         (!receiver.isRuntimeLive() && !receiver.isPresentationOnly()) ||
         (isPresentationOnly() != receiver.isPresentationOnly())) {
         return nullptr;
     }
-    auto taken = takeEquippedItem(item);
+    auto taken = takeEquippedItem(item, true, instant);
     if (!taken) {
         return nullptr;
     }
@@ -7242,8 +7233,6 @@ void Creature::setCombatState(bool active, CombatActivation activationType, bool
     }
     _combatState.active = active;
     _combatState.expiryHeld = active && _game.isTSL() && holdExpiry;
-    const bool drawnBladesLit = _lightsaberIdlePowerDownPending;
-    _lightsaberIdlePowerDownPending = false;
 
     if (active) {
         _combatState.expiryTimer.reset(8.0f);
@@ -7293,13 +7282,12 @@ void Creature::setCombatState(bool active, CombatActivation activationType, bool
     if (!active && activationType == CombatActivation::Direct) {
         setPartyCombatMode(false);
     }
-    // Only a change of combat state powers the hand items on or off; leaving
-    // it again puts out only the blades a weapon draw lit.
     if (!active || !wasActive) {
         _animDirty = true;
-        if (active != wasActive || drawnBladesLit) {
-            setLightsabersPowered(active, true);
-        }
+    }
+    // Only a change of combat state powers the hand items on or off.
+    if (active != wasActive) {
+        setLightsabersPowered(active, true);
     }
 }
 
@@ -7356,6 +7344,39 @@ void Creature::overrideLightsabers(int override, bool powered, bool animate) {
         return;
     }
     powerHandItems(powered, animate);
+}
+
+void Creature::lightItemPutInHand(int slot, bool animate) {
+    if (_handPowerHeld || (slot != InventorySlots::rightWeapon && slot != InventorySlots::leftWeapon)) {
+        return;
+    }
+    // Out of combat and of a conversation, the combat hold the equip raises
+    // lights it, and its end puts it out again.
+    if (!_combatState.active && !_game.isDialogUnderWay()) {
+        return;
+    }
+    powerSlotItem(slot, true, animate);
+}
+
+void Creature::powerHandsOnNewBody() {
+    // A presentation copy shows the hand items as they are.
+    if (isPresentationOnly()) {
+        return;
+    }
+    std::string look = str(boost::format("%d:%s:%s") % _appearance % getBodyModelName() % getBodyTextureName());
+    if (look == _shownBodyLook) {
+        return;
+    }
+    _shownBodyLook = std::move(look);
+    if (_handPowerHeld) {
+        return;
+    }
+    for (int slot : {InventorySlots::rightWeapon, InventorySlots::leftWeapon}) {
+        const auto item = getEquippedItem(slot);
+        if (item && item->isPowered() != _combatState.active) {
+            powerSlotItem(slot, _combatState.active, false);
+        }
+    }
 }
 
 void Creature::putOutItemLeavingSlot(int slot) {
@@ -9879,18 +9900,6 @@ void Creature::onEventSignalled(const std::string &name) {
     }
     if (name == "hitparry") {
         playSwingSound("parry", 2);
-        return;
-    }
-    // A draw lights the lightsabers it brings out. Outside combat they go out
-    // again eight seconds later, unless a conversation is running: a weapon
-    // brought out during one stays lit until combat comes and goes, a script
-    // puts it out, or its holder dies.
-    if (name == "draw_weapon") {
-        setLightsabersPowered(true, true);
-        if (!_combatState.active && !_game.isConversationActive()) {
-            _lightsaberIdlePowerDownPending = true;
-            _lightsaberIdlePowerDownTimer.reset(8.0f);
-        }
         return;
     }
     if (name == "contact") {
