@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 #include "reone/game/combatfeedback.h"
 #include "reone/game/combattables.h"
@@ -301,15 +302,17 @@ void PoisonEffect::applyDamage(Creature &creature, const EffectInstance &source,
         if (data.abilityDamage[ability] <= 0 || remaining <= 0) {
             continue;
         }
-        // The ability damage replaces that of the same spell: each decrease of
-        // the ability with the poison's spell is removed, walking on by index
-        // without starting over.
-        for (size_t index = 0; index < creature.effects().size(); ++index) {
-            const auto record = creature.effects()[index];
+        // The ability damage replaces that of the same spell, but no penalty
+        // of an item worn.
+        std::vector<uint64_t> replaced;
+        for (const auto &record : creature.effects()) {
             if (record.type() == EffectType::AbilityDecrease && record.spellId == source.spellId &&
-                record.integerParameter(0) == static_cast<int>(ability)) {
-                creature.removeEffectApplication(record.applicationOrder);
+                record.durationType() != DurationType::Equipped && record.integerParameter(0) == static_cast<int>(ability)) {
+                replaced.push_back(record.applicationOrder);
             }
+        }
+        for (uint64_t order : replaced) {
+            creature.removeEffectApplication(order);
         }
         auto decrease = std::make_shared<AbilityDecreaseEffect>(static_cast<Ability>(ability),
                                                                 poisonAbilityAmount(data.abilityDamage[ability], factor));

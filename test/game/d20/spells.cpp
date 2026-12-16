@@ -418,17 +418,17 @@ TEST_F(GrantedPowersTest, should_grant_the_forms_at_the_characters_jedi_level_to
 TEST_F(GrantedPowersTest, should_grant_prestige_class_powers_at_their_class_levels) {
     const std::map<ClassType, std::map<int, SpellType>> grants {
         {ClassType::JediWeaponMaster, {}},
-        {ClassType::JediMaster, {{1, SpellType::InspireFollowersI}, {5, SpellType::InspireFollowersII}, {9, SpellType::InspireFollowersIII}, {13, SpellType::InspireFollowersIV}, {17, SpellType::InspireFollowersV}}},
+        {ClassType::JediMaster, {{1, SpellType::InspireFollowersI}, {5, SpellType::InspireFollowersII}, {9, SpellType::InspireFollowersIII}, {13, SpellType::InspireFollowersIV}, {17, SpellType::InspireFollowersV}, {21, SpellType::InspireFollowersVI}}},
         {ClassType::JediWatchman, {{1, SpellType::ForceCamouflage}, {7, SpellType::ImprovedForceCamouflage}, {13, SpellType::MasterForceCamouflage}}},
         {ClassType::SithMarauder, {{1, SpellType::Fury}, {5, SpellType::ImprovedFury}, {9, SpellType::MasterFury}}},
-        {ClassType::SithLord, {{1, SpellType::CrushOppositionI}, {5, SpellType::CrushOppositionII}, {9, SpellType::CrushOppositionIII}, {13, SpellType::CrushOppositionIV}, {17, SpellType::CrushOppositionV}}},
+        {ClassType::SithLord, {{1, SpellType::CrushOppositionI}, {5, SpellType::CrushOppositionII}, {9, SpellType::CrushOppositionIII}, {13, SpellType::CrushOppositionIV}, {17, SpellType::CrushOppositionV}, {21, SpellType::CrushOppositionVI}}},
         {ClassType::SithAssassin, {{1, SpellType::ForceCamouflage}, {7, SpellType::ImprovedForceCamouflage}, {13, SpellType::MasterForceCamouflage}}}};
     for (auto &[type, byLevel] : grants) {
         CreatureAttributes prestige;
         prestige.addClassLevels(&getClass(type), 1);
         spells->addGrantedPowers(prestige);
         std::vector<SpellType> expected;
-        for (int level = 1; level <= 20; ++level) {
+        for (int level = 1; level <= 21; ++level) {
             if (level > 1) {
                 levelUp(prestige);
             }

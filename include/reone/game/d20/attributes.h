@@ -139,11 +139,7 @@ public:
     ClassType getEffectiveClass() const;
     int getClassLevel(ClassType clazz) const;
     int getAggregateAttackBonus() const;
-    /**
-     * @param tsl whether the title is TSL: there a class without levels adds
-     *            no defense, while in KotOR it adds its level 0 bonus
-     * @return the sum of the classes' defense bonuses at their levels
-     */
+    /** @return the sum of the classes' defense bonuses at their levels */
     int getAggregateDefenseBonus(bool tsl) const;
     SavingThrows getAggregateSavingThrows() const;
     const std::vector<std::pair<CreatureClass *, int>> &classLevels() const {

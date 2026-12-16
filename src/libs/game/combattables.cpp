@@ -248,11 +248,26 @@ void CombatTables::init(ITwoDAs &twoDas, GameID gameId) {
     }
 
     auto icons = getRequiredTwoDA(twoDas, "effecticon");
+    // Scripts number an icon by its row's label, which KotOR's later rows do
+    // not share with their place. The first row of a label is the one found.
+    // The pure alignment icons have no label of their own in KotOR, so both
+    // are found by name; KotOR's evil one is in an earlier row.
+    const auto iconNumber = [&icons, gameId](int row) {
+        const std::string name = icons->getString(row, "label");
+        if (name == "MAX_GOOD_ICON") {
+            return std::to_string(kPureGoodEffectIcon);
+        }
+        if (name == "MAX_EVIL_ICON") {
+            return std::to_string(gameId == GameID::TSL ? kPureEvilEffectIcon : kKotorPureEvilEffectIcon);
+        }
+        return icons->rows()[row].label;
+    };
     for (int row = 0; row < icons->getRowCount(); ++row) {
-        _effectIcons.push_back({icons->getString(row, "iconresref"),
-                                icons->getIntOpt(row, "priority"),
-                                icons->getBoolOpt(row, "good"),
-                                icons->getIntOpt(row, "namestrref")});
+        _effectIcons.emplace(iconNumber(row),
+                             EffectIconRow {icons->getString(row, "iconresref"),
+                                            icons->getIntOpt(row, "priority"),
+                                            icons->getBoolOpt(row, "good"),
+                                            icons->getIntOpt(row, "namestrref")});
     }
     auto values = getRequiredTwoDA(twoDas, "itemvalue");
     for (int row = 0; row < values->getRowCount(); ++row) {
@@ -391,8 +406,9 @@ const RegenerationRates &CombatTables::regeneration() const {
     return _regeneration;
 }
 
-EffectIconRow CombatTables::effectIcon(int row) const {
-    return rowOrBlank(_effectIcons, row);
+EffectIconRow CombatTables::effectIcon(int icon) const {
+    const auto row = _effectIcons.find(std::to_string(icon));
+    return row != _effectIcons.end() ? row->second : EffectIconRow();
 }
 
 const std::vector<int> &CombatTables::itemValueLimits() const {

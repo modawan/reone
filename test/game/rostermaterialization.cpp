@@ -411,14 +411,14 @@ TEST(RosterBinding, same_tag_npc_puppet_and_module_creature_coexist) {
 TEST(RosterBinding, same_tag_module_double_cannot_steal_upgraded_companion) {
     RosterHarness harness;
     auto companion = harness.creature("g0t0");
-    companion->setLocalNumber(7, 137);
+    companion->setLocalNumber(7, 117);
     ASSERT_TRUE(harness.game.party().addAvailableMember(3, companion));
 
     auto doubleCreature = harness.creature("g0t0");
     doubleCreature->setLocalNumber(7, 12);
 
     EXPECT_EQ(companion, harness.game.party().getAvailableMember(3));
-    EXPECT_EQ(137, companion->getLocalNumber(7));
+    EXPECT_EQ(117, companion->getLocalNumber(7));
     EXPECT_FALSE(harness.game.party().rosterIdentity(*doubleCreature));
 }
 
@@ -1078,7 +1078,7 @@ TEST(RemoveNPCFromPartyToBase, persists_then_retires_the_exact_runtime_companion
     area->add(player);
 
     companion->setCurrentHitPoints(17);
-    companion->setLocalNumber(7, 137);
+    companion->setLocalNumber(7, 117);
     auto companionAttack = harness.game.newAction<UseFeatAction>(
         FeatType::PowerAttack, player);
     companion->addAction(companionAttack);
@@ -1164,7 +1164,7 @@ TEST(RemoveNPCFromPartyToBase, readding_materializes_one_fresh_representation) {
     TestGameModule::configureModuleSnapshot(
         harness.game, area, player, "source", "source");
     area->add(player);
-    companion->setLocalNumber(7, 137);
+    companion->setLocalNumber(7, 117);
     ASSERT_TRUE(harness.game.party().addAvailableMember(4, companion));
     ASSERT_TRUE(harness.game.party().addMember(4, companion));
     area->add(companion);
@@ -1193,7 +1193,7 @@ TEST(RemoveNPCFromPartyToBase, readding_materializes_one_fresh_representation) {
     auto replacement = harness.game.party().getAvailableMember(4, true);
     ASSERT_TRUE(replacement);
     ASSERT_NE(companion, replacement);
-    EXPECT_EQ(137, replacement->getLocalNumber(7));
+    EXPECT_EQ(117, replacement->getLocalNumber(7));
     EXPECT_TRUE(harness.game.party().addMember(4, replacement));
     area->add(replacement);
 

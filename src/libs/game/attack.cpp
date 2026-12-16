@@ -602,11 +602,9 @@ bool AttackBuffer::addPhysicalAttacks(Creature &attacker, Object &target,
 
     const bool tsl = attacker.game().isTSL();
     _cutsceneHitsAtRelease = _cutscene && tsl;
-    // TSL counts at most two extra attacks, with no floor, so its on-hand
-    // count can fall below zero; in K1 the creature's count of extra attacks
-    // is already limited.
-    const int bonusAttacks = tsl ? std::min(attacker.modifiedAttacks(), 2)
-                                 : attacker.modifiedAttacks();
+    // At most two extra attacks count. K1 counts none below zero; TSL has no
+    // floor, so its on-hand count can fall below zero.
+    const int bonusAttacks = std::clamp(attacker.modifiedAttacks(), tsl ? std::numeric_limits<int>::min() : 0, 2);
     int mainHandAttacks = 1 + bonusAttacks;
     if (grantsExtraMainHandAttack(feat)) {
         ++mainHandAttacks;
@@ -718,7 +716,7 @@ void AttackBuffer::resolveUnarmedPassive(Attack &attack, Creature &attacker, Cre
     if ((rank == 1 && proc >= 10) || (rank == 2 && proc >= 15) ||
         (rank == 3 && proc > 19))
         return;
-    const int dc = attacker.attributes().getAggregateLevel() + 15;
+    const int dc = attacker.getSpellLevel(false) + 15;
     if (rollDeferredSave(attack, attacker, target, dc) == SavingThrowResult::Failed) {
         appendTargetEffect(attack, std::move(movement), DurationType::Temporary, kUnarmedSlowDuration);
     }
@@ -765,7 +763,7 @@ void AttackBuffer::resolveEchaniKnockdown(Attack &attack, Creature &attacker, Cr
     }
     auto effect = attacker.game().newEffect<ForcePushedEffect>();
     effect->setSaveFacingCreator(attack.sourceActor.resolve());
-    const int dc = attacker.attributes().getAggregateLevel() + 15;
+    const int dc = attacker.getSpellLevel(false) + 15;
     if (!target.isEffectLinkImmune(*effect) &&
         rollDeferredSave(attack, attacker, target, dc) == SavingThrowResult::Failed &&
         randomInt(0, 99) < chance) {
@@ -794,7 +792,7 @@ void AttackBuffer::resolveAssassinatePassive(Attack &attack, Creature &attacker,
     if (target.isEffectLinkImmune(*effect)) {
         return;
     }
-    const int dc = attacker.attributes().getAggregateLevel() + 10;
+    const int dc = attacker.getSpellLevel(false) + 10;
     if (rollDeferredSave(attack, attacker, target, dc) == SavingThrowResult::Failed) {
         appendTargetEffect(attack, std::move(effect), DurationType::Instant, 0.0f);
     }
@@ -833,7 +831,7 @@ bool AttackBuffer::resolvePostRoll(Attack &attack, size_t logicalIndex,
         return generation == _signalGeneration;
     }
     const auto feat = static_cast<FeatType>(attack.history->type);
-    const int penalty = attack.ranged ? getRangedSpecialAttackDefensePenalty(feat)
+    const int penalty = attack.ranged ? getRangedSpecialAttackDefensePenalty(tsl, feat)
                                       : getMeleeSpecialAttackDefensePenalty(tsl, feat);
     if (penalty != 0) {
         auto effect = attacker.game().newEffect<ACDecreaseEffect>(penalty, ACBonus::Dodge,
@@ -852,7 +850,7 @@ bool AttackBuffer::resolvePostRoll(Attack &attack, size_t logicalIndex,
     }
 
     if (attack.ranged) {
-        const int level = attacker.attributes().getAggregateLevel();
+        const int level = attacker.getSpellLevel(false);
         if (isRangedSniperFeat(feat) && isAttackSuccessful(attack.result)) {
             // Sniper Shot's DC adds the Intelligence modifier to the level.
             const int dc = level + attacker.getEffectiveAbilityModifier(Ability::Intelligence);
@@ -883,7 +881,7 @@ bool AttackBuffer::resolvePostRoll(Attack &attack, size_t logicalIndex,
     }
 
     // A melee feat's effects follow the roll, as a ranged feat's do.
-    const int level = attacker.attributes().getAggregateLevel();
+    const int level = attacker.getSpellLevel(false);
     const int strength = attacker.getEffectiveAbilityModifier(Ability::Strength);
     // A knockdown or stun from the feat keeps Echani Strike from knocking down.
     bool special = false;
@@ -1104,7 +1102,8 @@ static void applyItemOnHitApplication(const ItemOnHitApplication &application, O
         break;
     }
     case ItemOnHitSubtype::SlayRG:
-        // The target's race was matched when the property was rolled.
+    case ItemOnHitSubtype::SlayAG:
+        // The target's race or alignment was matched when the property was rolled.
         applyStandalone(target, std::make_shared<VisualEffectMarkerEffect>(kSlayVisual), creator, DurationType::Instant);
         applyStandalone(target, std::make_shared<DeathEffect>(false, true, false), creator, DurationType::Instant);
         break;
@@ -1112,10 +1111,6 @@ static void applyItemOnHitApplication(const ItemOnHitApplication &application, O
         if (game.isTSL())
             applyStandalone(target, std::make_shared<ForcePushedEffect>(), creator,
                             DurationType::Temporary, kPowerAttackKnockdownDuration);
-        break;
-    case ItemOnHitSubtype::SlayAG:
-        // Slay alignment group has no effect of its own, though its chance and
-        // save are still rolled.
         break;
     case ItemOnHitSubtype::InstantDeath:
         // The death is not magical, so death immunity does not stop it.
@@ -1403,13 +1398,30 @@ bool AttackBuffer::addRangedAttacks(
     const auto counts = getRoundAttackCounts(mainHandAttacks, offhand ? 1 : 0);
     // Every attack of the round is made. Those beyond the animation's shots
     // leave with its last one, or at once when it has none, each from its own
-    // hand. A cutscene attack fires only its animation's shots.
+    // hand: first the hand whose attacks the animation's shots fall short of,
+    // the main hand before the off hand. A cutscene attack fires only its
+    // animation's shots.
     if (!_cutscene) {
         const int lastShotTime = roundShots.empty() ? 0 : roundShots.back().timeMilliseconds;
         const int onHandAttacks = std::max(mainHandAttacks, 0);
-        const int attacks = onHandAttacks + (offhand ? 1 : 0);
-        for (int attack = static_cast<int>(roundShots.size()); attack < attacks; ++attack) {
-            roundShots.push_back({lastShotTime, attack < onHandAttacks ? 0 : 1});
+        const int offHandAttacks = offhand ? 1 : 0;
+        const auto shotsOf = [&roundShots](int hand) {
+            return static_cast<int>(std::count_if(roundShots.begin(), roundShots.end(), [hand](const auto &shot) {
+                return shot.hand == hand;
+            }));
+        };
+        int missing = onHandAttacks + offHandAttacks - static_cast<int>(roundShots.size());
+        int onHandShort = std::max(0, onHandAttacks - shotsOf(0));
+        int offHandShort = std::max(0, offHandAttacks - shotsOf(1));
+        for (; missing > 0; --missing) {
+            int hand = 0;
+            if (onHandShort > 0) {
+                --onHandShort;
+            } else if (offHandShort > 0) {
+                --offHandShort;
+                hand = 1;
+            }
+            roundShots.push_back({lastShotTime, hand});
         }
     }
     int hitShots = counts.total;
@@ -1485,7 +1497,7 @@ void AttackBuffer::saveContinuation(SavedPhysicalAction &saved, const Game &game
         std::vector<std::shared_ptr<G>> values, slots;
         // Value 39, once a stance's defense, stays at 0 so that every later
         // value keeps its place in saves.
-        const int fields[] = {static_cast<int>(a.source), static_cast<int>(a.ranged), static_cast<int>(a.result), static_cast<int>(a.roll), static_cast<int>(a.naturalTwenty), static_cast<int>(a.naturalOne), static_cast<int>(a.coupDeGrace), static_cast<int>(a.criticalThreat.threshold), static_cast<int>(a.criticalThreat.threatened), static_cast<int>(a.criticalThreat.confirmationRoll), static_cast<int>(a.criticalThreat.confirmationBonus), static_cast<int>(a.criticalThreat.confirmed), static_cast<int>(a.criticalThreat.multiplier), static_cast<int>(a.impactTimeMilliseconds), static_cast<int>(a.signaled), static_cast<int>(a.onHitResolved), static_cast<int>(a.attackBonusBreakdown.baseAttackBonus), static_cast<int>(a.attackBonusBreakdown.strengthModifier), static_cast<int>(a.attackBonusBreakdown.dexterityModifier), static_cast<int>(a.attackBonusBreakdown.dualWieldPenalty), static_cast<int>(a.attackBonusBreakdown.smallOffhandBonus), static_cast<int>(a.attackBonusBreakdown.featBonus), static_cast<int>(a.attackBonusBreakdown.duelingFeat), static_cast<int>(a.attackBonusBreakdown.duelingBonus), static_cast<int>(a.attackBonusBreakdown.closeProximityRangedBonus), static_cast<int>(a.attackBonusBreakdown.meleeOnRangedBonus), static_cast<int>(a.attackBonusBreakdown.weaponFocusBonus), static_cast<int>(a.attackBonusBreakdown.targetingBonus), static_cast<int>(a.attackBonusBreakdown.superiorWeaponFocusBonus), static_cast<int>(a.attackBonusBreakdown.formBonus), static_cast<int>(a.attackBonusBreakdown.dualStrikeBonus), static_cast<int>(a.attackBonusBreakdown.effectBonus), static_cast<int>(a.defenseBreakdown.total), static_cast<int>(a.defenseBreakdown.armor), static_cast<int>(a.defenseBreakdown.dexterity), static_cast<int>(a.defenseBreakdown.classDefense), static_cast<int>(a.defenseBreakdown.natural), static_cast<int>(a.defenseBreakdown.dodgeAndDeflection), static_cast<int>(a.defenseBreakdown.feat), 0, static_cast<int>(a.defenseBreakdown.form), static_cast<int>(a.defenseBreakdown.debilitationPenalty), static_cast<int>(a.damageBreakdown.strengthModifier), static_cast<int>(a.damageBreakdown.otherSpecialBonus), static_cast<int>(a.damageBreakdown.sneakAttack), static_cast<int>(a.damageBreakdown.weaponSpecialization), static_cast<int>(a.damageBreakdown.combatFeatDamage), static_cast<int>(a.damageBreakdown.preciseShotDamage), static_cast<int>(a.damageBreakdown.formDamage), static_cast<int>(a.damageBreakdown.unarmedFeatDamage209), static_cast<int>(a.damageBreakdown.unarmedFeatDamage212), static_cast<int>(a.damageBreakdown.criticalMultiplier), static_cast<int>(a.attackBonusBreakdown.inspireFollowersBonus), static_cast<int>(a.attackBonusBreakdown.leaderCharismaBonus), static_cast<int>(a.attackBonusBreakdown.crushOppositionPenalty), a.effectsAfterOnHit == std::numeric_limits<size_t>::max() ? -1 : static_cast<int>(a.effectsAfterOnHit), static_cast<int>(a.reportsEffectOutcome), a.effectCode, a.saveRecord.saveType, a.saveRecord.saveRoll, a.saveRecord.modifierTotal, a.saveRecord.baseSave, a.saveRecord.finalTotal, a.saveRecord.difficultyClass, a.saveRecord.outcome};
+        const int fields[] = {static_cast<int>(a.source), static_cast<int>(a.ranged), static_cast<int>(a.result), static_cast<int>(a.roll), static_cast<int>(a.naturalTwenty), static_cast<int>(a.naturalOne), static_cast<int>(a.coupDeGrace), static_cast<int>(a.criticalThreat.threshold), static_cast<int>(a.criticalThreat.threatened), static_cast<int>(a.criticalThreat.confirmationRoll), static_cast<int>(a.criticalThreat.confirmationBonus), static_cast<int>(a.criticalThreat.confirmed), static_cast<int>(a.criticalThreat.multiplier), static_cast<int>(a.impactTimeMilliseconds), static_cast<int>(a.signaled), static_cast<int>(a.onHitResolved), static_cast<int>(a.attackBonusBreakdown.baseAttackBonus), static_cast<int>(a.attackBonusBreakdown.strengthModifier), static_cast<int>(a.attackBonusBreakdown.dexterityModifier), static_cast<int>(a.attackBonusBreakdown.dualWieldPenalty), static_cast<int>(a.attackBonusBreakdown.smallOffhandBonus), static_cast<int>(a.attackBonusBreakdown.featBonus), static_cast<int>(a.attackBonusBreakdown.duelingFeat), static_cast<int>(a.attackBonusBreakdown.duelingBonus), static_cast<int>(a.attackBonusBreakdown.closeProximityRangedBonus), static_cast<int>(a.attackBonusBreakdown.meleeOnRangedBonus), static_cast<int>(a.attackBonusBreakdown.weaponFocusBonus), static_cast<int>(a.attackBonusBreakdown.targetingBonus), static_cast<int>(a.attackBonusBreakdown.superiorWeaponFocusBonus), static_cast<int>(a.attackBonusBreakdown.formBonus), static_cast<int>(a.attackBonusBreakdown.dualStrikeBonus), static_cast<int>(a.attackBonusBreakdown.effectBonus), static_cast<int>(a.defenseBreakdown.total), static_cast<int>(a.defenseBreakdown.armor), static_cast<int>(a.defenseBreakdown.dexterity), static_cast<int>(a.defenseBreakdown.classDefense), static_cast<int>(a.defenseBreakdown.natural), static_cast<int>(a.defenseBreakdown.dodgeAndDeflection), static_cast<int>(a.defenseBreakdown.feat), 0, static_cast<int>(a.defenseBreakdown.form), static_cast<int>(a.defenseBreakdown.debilitationPenalty), static_cast<int>(a.damageBreakdown.strengthModifier), static_cast<int>(a.damageBreakdown.otherSpecialBonus), static_cast<int>(a.damageBreakdown.sneakAttack), static_cast<int>(a.damageBreakdown.weaponSpecialization), static_cast<int>(a.damageBreakdown.combatFeatDamage), static_cast<int>(a.damageBreakdown.preciseShotDamage), static_cast<int>(a.damageBreakdown.formDamage), static_cast<int>(a.damageBreakdown.unarmedFeatDamage209), static_cast<int>(a.damageBreakdown.unarmedFeatDamage212), static_cast<int>(a.damageBreakdown.criticalMultiplier), static_cast<int>(a.attackBonusBreakdown.inspireFollowersBonus), static_cast<int>(a.attackBonusBreakdown.leaderCharismaBonus), static_cast<int>(a.attackBonusBreakdown.crushOppositionPenalty), a.effectsAfterOnHit == std::numeric_limits<size_t>::max() ? -1 : static_cast<int>(a.effectsAfterOnHit), static_cast<int>(a.reportsEffectOutcome), a.effectCode, a.saveRecord.saveType, a.saveRecord.saveRoll, a.saveRecord.modifierTotal, a.saveRecord.baseSave, a.saveRecord.finalTotal, a.saveRecord.difficultyClass, a.saveRecord.outcome, a.damageBreakdown.effectDamage};
         for (int value : fields) {
             values.push_back(G::Builder().type(0).field(F::newInt("Value", value)).build());
         }
@@ -1510,7 +1522,7 @@ void AttackBuffer::saveContinuation(SavedPhysicalAction &saved, const Game &game
     }
     std::vector<std::shared_ptr<G>> discharges;
     for (const auto &d : _discharges) {
-        discharges.push_back(G::Builder().type(0).field(F::newInt("Time", d.timeMilliseconds)).field(F::newInt("Hand", d.hand)).field(F::newInt("Attack", d.attack)).field(F::newInt("Result", static_cast<int>(d.result))).field(F::newFloat("X", d.endpoint.x)).field(F::newFloat("Y", d.endpoint.y)).field(F::newFloat("Z", d.endpoint.z)).field(F::newInt("Delay", d.delayMilliseconds)).field(F::newInt("AttackType", d.attackType)).field(F::newInt("WeaponAttackType", d.weaponAttackType)).build());
+        discharges.push_back(G::Builder().type(0).field(F::newInt("Time", d.timeMilliseconds)).field(F::newInt("Hand", d.hand)).field(F::newInt("Attack", d.attack)).field(F::newInt("Result", static_cast<int>(d.result))).field(F::newFloat("X", d.endpoint.x)).field(F::newFloat("Y", d.endpoint.y)).field(F::newFloat("Z", d.endpoint.z)).field(F::newInt("Delay", d.delayMilliseconds)).field(F::newInt("AttackType", d.attackType)).field(F::newInt("WeaponAttackType", d.weaponAttackType)).field(F::newInt("RecordRoll", d.recordRoll)).field(F::newInt("RecordModifier", d.recordModifier)).build());
     }
     saved.roundRecord.reset();
     if (_roundHistory) {
@@ -1519,15 +1531,15 @@ void AttackBuffer::saveContinuation(SavedPhysicalAction &saved, const Game &game
         record.fields = std::make_shared<AttackEventFields>(*_roundFields);
         saved.roundRecord = std::move(record);
     }
-    saved.state = G::Builder().type(0).field(F::newInt("Feat", static_cast<int>(_feat))).field(F::newInt("Pending", static_cast<int>(_pendingMeleeAttacks))).field(F::newByte("Prepared", _meleeSequencePrepared)).field(F::newList("Attacks", std::move(attacks))).field(F::newList("Discharges", std::move(discharges))).field(F::newInt("NextDischarge", static_cast<int>(_nextDischarge))).field(F::newByte("TargetReleased", _targetWorkReleased)).build();
+    saved.state = G::Builder().type(0).field(F::newInt("Feat", static_cast<int>(_feat))).field(F::newInt("Pending", static_cast<int>(_pendingMeleeAttacks))).field(F::newByte("Prepared", _meleeSequencePrepared)).field(F::newList("Attacks", std::move(attacks))).field(F::newList("Discharges", std::move(discharges))).field(F::newInt("NextDischarge", static_cast<int>(_nextDischarge))).field(F::newByte("TargetReleased", _targetWorkReleased)).field(F::newInt("RecordRoll", _recordRoll)).field(F::newInt("RecordModifier", _recordModifier)).build();
 }
 
 void AttackBuffer::restoreContinuation(const SavedPhysicalAction &saved) {
     ++_signalGeneration;
     _resolvingHistory.reset();
     _attacks.clear();
-    _recordRoll = 0;
-    _recordModifier = 0;
+    _recordRoll = saved.state->getInt("RecordRoll");
+    _recordModifier = saved.state->getInt("RecordModifier");
     _recordDeflection = DeflectionBreakdown {};
     _feat = static_cast<FeatType>(saved.state->getInt("Feat", -1));
     _pendingMeleeAttacks = saved.state->getInt("Pending");
@@ -1543,6 +1555,8 @@ void AttackBuffer::restoreContinuation(const SavedPhysicalAction &saved) {
         d.delayMilliseconds = g->getInt("Delay");
         d.attackType = g->getInt("AttackType");
         d.weaponAttackType = g->getInt("WeaponAttackType");
+        d.recordRoll = g->getInt("RecordRoll");
+        d.recordModifier = g->getInt("RecordModifier");
         _discharges.push_back(d);
     }
     _roundHistory.reset();
@@ -1626,6 +1640,7 @@ void AttackBuffer::restoreContinuation(const SavedPhysicalAction &saved) {
         a.saveRecord.finalTotal = value(62);
         a.saveRecord.difficultyClass = value(63);
         a.saveRecord.outcome = value(64);
+        a.damageBreakdown.effectDamage = value(65);
         const auto &slots = g->getList("DamageSlots");
         for (size_t n = 0; n < std::min(slots.size(), a.damageBreakdown.rawDamageSlots.size()); ++n) {
             a.damageBreakdown.rawDamageSlots[n] = slots[n]->getInt("Value");
@@ -1710,6 +1725,14 @@ void AttackBuffer::resolveItemOnHitProperties(
 
     for (const ItemOnHitProperty &property :
          sourceItem->itemOnHitProperties()) {
+        // A slay property works, and has its save rolled, only against a
+        // creature of its group.
+        if ((property.subtype == ItemOnHitSubtype::SlayRG &&
+             !matchesSlayRacialGroup(static_cast<int>(targetCreature->racialType()), property.parameter)) ||
+            (property.subtype == ItemOnHitSubtype::SlayAG &&
+             !targetCreature->isInAlignmentGroup(property.parameter))) {
+            continue;
+        }
         if (property.appliesStateForDuration &&
             (property.chance <= 0 || property.duration <= 0.0f)) {
             continue;
@@ -1769,13 +1792,6 @@ void AttackBuffer::resolveItemOnHitProperties(
             }
         }
         if (saved) {
-            continue;
-        }
-
-        if (property.subtype == ItemOnHitSubtype::SlayAG ||
-            (property.subtype == ItemOnHitSubtype::SlayRG &&
-             !matchesSlayRacialGroup(
-                 static_cast<int>(targetCreature->racialType()), property.parameter))) {
             continue;
         }
 
@@ -1879,21 +1895,29 @@ void AttackBuffer::appendHitVisuals(const Creature &attacker, Attack &attack) {
                            DurationType::Instant, 0.0f);
 }
 
+// A hit's lines go out before its feat's stun meets the target, whose immunity
+// to it is looked up here.
+static bool isStunRefused(int effectCode, const Object &target, std::optional<std::reference_wrapper<const Creature>> attacker) {
+    const auto *creature = dyn_cast<Creature>(&target);
+    return effectCode == kEffectCodeStun && creature &&
+           hasStateSpecificImmunity(*creature, CreatureState::Stun, attacker);
+}
+
 // A hit whose feat attempted a saving throw reports the effect it applied,
-// as soon as the hit is released. The attack record starts cleared, so
-// without a save its outcome is 0, which reads as a failed save.
+// as soon as the hit is released. A target that saved or is immune takes none.
 void AttackBuffer::reportEffectOutcome(Game &game, ServicesView &services, const Object &target, Attack &attack) {
     if (!attack.reportsEffectOutcome) {
         return;
     }
     attack.reportsEffectOutcome = false;
+    const auto attacker = attack.sourceActor.resolve();
+    if (attack.effectCode == 0 || isStunRefused(attack.effectCode, target, Creature::asCreature(attacker))) {
+        return;
+    }
     auto record = attack.saveRecord;
     record.present = true;
     record.effectType = attack.effectCode;
-    if (record.outcome < 0) {
-        record.outcome = static_cast<int>(SavingThrowResult::Failed);
-    }
-    addAttackEffectOutcomeFeedback(game, attack.sourceActor.resolve(), target, record);
+    addAttackEffectOutcomeFeedback(game, attacker, target, record);
 }
 
 void AttackBuffer::resolve(Creature &attacker, Object &target) {
@@ -2558,6 +2582,7 @@ static constexpr int kStrRefAttackDeflected = 42421;
 static constexpr int kStrRefAutomaticHit = 42390;
 static constexpr int kStrRefAutomaticMiss = 42391;
 static constexpr int kStrRefAttackEffect = 42030;
+static constexpr int kStrRefNotStunned = 42073;
 static constexpr int kStrRefBaseAttackBonus = 42392;
 static constexpr int kStrRefPoisonDamage = 41902;
 static constexpr int kStrRefDefenseDebilitated = 42427;
@@ -2567,6 +2592,7 @@ static constexpr int kStrRefDeflectionBreakdown = 42417;
 static constexpr int kStrRefDeflectionBaseAttackBonus = 42419;
 static constexpr int kStrRefDeflectionEffects = 42620;
 static constexpr int kStrRefDualStrikeBonus = 48201;
+static constexpr int kStrRefEffectDamage = 113780;
 static constexpr int kStrRefPcCharismaBonus = 126694;
 
 // The attack bonus of Inspire Followers VI and the penalty of Crush
@@ -2630,15 +2656,15 @@ static std::string getDamageBreakdown(
         return {};
     }
 
-    // Each damage slot with an amount is its own component. Energy and the
-    // three physical slots, in reverse, come first; the rest follow in slot
-    // order.
+    // Each damage slot with an amount is its own component, but the three
+    // physical slots make one. Energy and physical damage come first; the rest
+    // follow in slot order.
     const auto &slots = values.rawDamageSlots;
+    std::string breakdown;
+    appendDamageComponent(game, services, breakdown, kStrRefEnergyDamage, slots[12]);
+    appendDamageComponent(game, services, breakdown, kStrRefPhysicalDamage,
+                          std::max(0, slots[0]) + std::max(0, slots[1]) + std::max(0, slots[2]));
     static constexpr std::pair<int, int> kDamageComponents[] {
-        {12, kStrRefEnergyDamage},
-        {2, kStrRefPhysicalDamage},
-        {1, kStrRefPhysicalDamage},
-        {0, kStrRefPhysicalDamage},
         {3, kStrRefUniversalDamage},
         {4, kStrRefAcidDamage},
         {5, kStrRefColdDamage},
@@ -2650,7 +2676,6 @@ static std::string getDamageBreakdown(
         {11, kStrRefIonDamage},
         {13, kStrRefPoisonDamage},
     };
-    std::string breakdown;
     for (const auto &[slot, strRef] : kDamageComponents) {
         appendDamageComponent(
             game,
@@ -2678,9 +2703,13 @@ static std::string getDamageBreakdown(
             kStrRefWeaponSpecializationDamage,
             values.weaponSpecialization);
     }
+    // TSL gives the damage of effects a component of its own; in KotOR it is
+    // one of the other bonuses.
+    const bool tsl = game.isTSL();
     const int otherDamageBonus = values.otherSpecialBonus + values.combatFeatDamage +
                                  values.preciseShotDamage + values.formDamage +
-                                 values.unarmedFeatDamage209 + values.unarmedFeatDamage212;
+                                 values.unarmedFeatDamage209 + values.unarmedFeatDamage212 +
+                                 (tsl ? 0 : values.effectDamage);
     if (otherDamageBonus > 0) {
         appendDamageModifier(
             game,
@@ -2689,6 +2718,15 @@ static std::string getDamageBreakdown(
             " + ",
             kStrRefOtherDamageBonus,
             otherDamageBonus);
+    }
+    if (tsl && values.effectDamage != 0) {
+        appendDamageModifier(
+            game,
+            services,
+            breakdown,
+            " + ",
+            kStrRefEffectDamage,
+            values.effectDamage);
     }
     if (values.sneakAttack > 0) {
         appendDamageModifier(
@@ -2919,10 +2957,11 @@ std::string AttackBuffer::getAttackSummaryFeedback(
     } else if (attack.result == AttackResultType::Parried) {
         appendSuffix(kStrRefAttackParried);
     }
-    // A feat effect the hit applied closes the line. The summary goes out
-    // before the effect meets the target, so it never reads as resisted.
+    // A feat effect the hit applied closes the line.
     if (attack.effectCode != 0) {
-        const int label = *getEffectOutcomeLabelStrRef(game.isTSL(), attack.effectCode);
+        const int label = isStunRefused(attack.effectCode, target, attacker)
+                              ? kStrRefNotStunned
+                              : *getEffectOutcomeLabelStrRef(game.isTSL(), attack.effectCode);
         feedback += game.getFeedbackText(kStrRefAttackEffect,
                                          {{0, targetName}, {1, game.getFeedbackText(label)}});
     }
@@ -3091,14 +3130,6 @@ void AttackBuffer::addCombatFeedback(
         broadcasts);
 }
 
-// The deflection line shows a number as 0 to 255: a negative one reads 256
-// higher. TSL shows the totals and the effects with their sign.
-static constexpr int kDeflectionNumberRange = 256;
-
-static int getUnsignedDeflectionNumber(int value) {
-    return value < 0 ? value + kDeflectionNumberRange : value;
-}
-
 // A parried, deflected or shielded shot reports the record's last deflection
 // roll: the defender, the roll's total and parts, and the shot's score.
 void AttackBuffer::addDeflectionFeedback(
@@ -3123,15 +3154,11 @@ void AttackBuffer::addDeflectionFeedback(
         return;
     }
 
-    const bool tsl = game.isTSL();
     const DeflectionBreakdown &record = _recordDeflection;
-    const int total = tsl ? record.total : getUnsignedDeflectionNumber(record.total);
     // A record without a roll reports nothing.
-    if (total == 0) {
+    if (record.roll == 0) {
         return;
     }
-    const int attackTotal = tsl ? record.attackTotal : getUnsignedDeflectionNumber(record.attackTotal);
-    const int effects = tsl ? record.effects : getUnsignedDeflectionNumber(record.effects);
 
     std::string parts;
     const auto appendPart = [&](int strRef, int value) {
@@ -3169,15 +3196,15 @@ void AttackBuffer::addDeflectionFeedback(
         appendNamedPart(spellName(static_cast<SpellType>(record.form)), record.formBonus);
     }
     appendPart(kStrRefDeflectionBaseAttackBonus, record.baseAttackBonus);
-    appendPart(kStrRefDeflectionEffects, effects);
+    appendPart(kStrRefDeflectionEffects, record.effects);
 
     addCombatFeedbackLine(game, MessageLog::Style::Normal,
                           game.getFeedbackText(kStrRefDeflectionBreakdown,
                                                {
                                                    {0, target.name()},
-                                                   {1, std::to_string(total)},
+                                                   {1, std::to_string(record.total)},
                                                    {2, parts},
-                                                   {3, std::to_string(attackTotal)},
+                                                   {3, std::to_string(record.attackTotal)},
                                                }),
                           broadcasts);
 }
@@ -3631,7 +3658,7 @@ static int meleeAttackRow(const Creature &attacker, const Object &target, bool e
         if (!complexUnarmed) {
             return 247 + idx % 2;
         }
-        const int level = attacker.attributes().getAggregateLevel();
+        const int level = attacker.getSpellLevel(false);
         const int count = level > 9 ? 5 : level > 6 ? 4
                                       : level > 3   ? 3
                                                     : 2;

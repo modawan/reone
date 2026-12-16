@@ -63,7 +63,7 @@ static constexpr int kDroidStunVisual = 1007;
 static constexpr int kStunnedVisual = 2002;
 static constexpr int kBlindVisual = 5002;
 
-// Effect icons (effecticon.2da rows).
+// Effect icons (effecticon.2da labels).
 static constexpr int kFearIcon = 6;
 static constexpr int kConfusionIcon = 17;
 static constexpr int kStunIcon = 29;
@@ -89,6 +89,15 @@ static constexpr float kKnockdownFrontFacing = 0.707f;
 static constexpr int kKnockdownBackAnimationId = 10005;
 static constexpr int kKnockdownFrontAnimationId = 10007;
 
+// Each Force Immunity feat covers what the ranks below it do: fear, then stun,
+// then paralysis. Mandalorian Courage (TSL) covers fear.
+static bool hasFearImmunityFeat(const Creature &target) {
+    return target.hasEffectiveFeat(FeatType::ForceImmunityFear) ||
+           target.hasEffectiveFeat(FeatType::ForceImmunityStun) ||
+           target.hasEffectiveFeat(FeatType::ForceImmunityParalysis) ||
+           (target.game().isTSL() && target.hasEffectiveFeat(FeatType::MandalorianCourage));
+}
+
 bool hasStateSpecificImmunity(const Creature &target, CreatureState state, std::optional<std::reference_wrapper<const Creature>> creator) {
     switch (state) {
     case CreatureState::Sleep:
@@ -101,8 +110,7 @@ bool hasStateSpecificImmunity(const Creature &target, CreatureState state, std::
                target.hasEffectiveFeat(FeatType::ForceImmunityStun) ||
                target.hasEffectiveFeat(FeatType::ForceImmunityParalysis);
     case CreatureState::Fear:
-        return target.hasEffectImmunity(ImmunityType::Fear, creator) ||
-               (target.game().isTSL() && target.hasEffectiveFeat(FeatType::MandalorianCourage));
+        return target.hasEffectImmunity(ImmunityType::Fear, creator) || hasFearImmunityFeat(target);
     case CreatureState::Confusion:
         return target.hasEffectImmunity(ImmunityType::Confused, creator);
     case CreatureState::Knockdown:
@@ -114,8 +122,7 @@ bool hasStateSpecificImmunity(const Creature &target, CreatureState state, std::
     case CreatureState::DroidScramble:
         return false;
     case CreatureState::Horrified:
-        return target.hasEffectiveFeat(FeatType::ForceImmunityFear) ||
-               (target.game().isTSL() && target.hasEffectiveFeat(FeatType::MandalorianCourage));
+        return hasFearImmunityFeat(target);
     case CreatureState::DroidStun:
     case CreatureState::Choke:
     case CreatureState::Whirlwind:
@@ -378,12 +385,12 @@ EffectApplicationResult EffectIconMarkerEffect::onApply(Object &object, EffectIn
     }
     // Only an icon whose row gives its picture and priority is shown; TSL
     // also needs its side and name.
-    const int row = instance.integerParameter(0);
-    const auto icon = object.services().game.combatTables.effectIcon(row);
+    const int iconId = instance.integerParameter(0);
+    const auto icon = object.services().game.combatTables.effectIcon(iconId);
     if (icon.iconResRef.empty() || !icon.priority || (object.game().isTSL() && (!icon.good || !icon.nameStrRef))) {
         return EffectApplicationResult::Rejected;
     }
-    creature->addEffectIcon(row);
+    creature->addEffectIcon(iconId);
     return EffectApplicationResult::Retained;
 }
 
@@ -623,7 +630,6 @@ EffectApplicationResult BlindEffect::onApply(Object &object, EffectInstance &ins
     const auto creator = instance.boundCreator();
     if (mask == Creature::kBlindnessCounter &&
         creature->hasEffectImmunity(ImmunityType::Blindness, Creature::asCreature(creator))) {
-        addBlindnessImmunityFeedback(object.game(), creator, *creature);
         return EffectApplicationResult::Rejected;
     }
     if (object.plotFlag()) {
@@ -790,12 +796,12 @@ void reapplyBlindness(Object &object, bool freshId) {
 }
 
 void removeVisibilityCounter(Object &object, const EffectInstance &instance, EffectType type,
-                             int counter, bool trueSeeingGivesUltravision = false) {
+                             int counter) {
     auto *creature = dyn_cast<Creature>(&object);
     if (!creature) {
         return;
     }
-    creature->restoreVisibilityCounter(type, counter, instance.applicationOrder, trueSeeingGivesUltravision);
+    creature->restoreVisibilityCounter(type, counter, instance.applicationOrder);
     // Ultravision's blindings come back as new effects; True Seeing's keep
     // their ids.
     if (type == EffectType::Ultravision || type == EffectType::TrueSeeing) {
@@ -816,9 +822,7 @@ EffectApplicationResult TrueSeeingEffect::onApply(Object &object, EffectInstance
 }
 
 void TrueSeeingEffect::onRemove(Object &object, const EffectInstance &instance) {
-    // Removing True Seeing while another remains clears True Seeing and gives
-    // Ultravision.
-    removeVisibilityCounter(object, instance, EffectType::TrueSeeing, Creature::kTrueSeeingCounter, true);
+    removeVisibilityCounter(object, instance, EffectType::TrueSeeing, Creature::kTrueSeeingCounter);
 }
 
 EffectApplicationResult SeeInvisibleEffect::onApply(Object &object, EffectInstance &) {

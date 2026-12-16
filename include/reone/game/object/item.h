@@ -472,17 +472,14 @@ public:
     /** TSL: whether any of the item's slots holds an upgrade. */
     bool hasInstalledUpgrade() const;
 
-    /** Latches set by applying an item property, which removing it does not clear. */
-    void enableSniperBonus() { _sniperBonus = true; }
-    void enableRapidShotBonus() { _rapidShotBonus = true; }
-    void enableDoorCutting() { _doorCutting = true; }
-    void enableDoorSabering() { _doorSabering = true; }
-    bool sniperBonus() const { return _sniperBonus; }
-    bool rapidShotBonus() const { return _rapidShotBonus; }
-    /** Whether the item's hits cut doors, as set when it was worn with a Door Cutting property. */
-    bool cutsDoors() const { return _doorCutting; }
-    /** Whether the item burns through locked doors, as set when it was worn with a Door Sabering property. */
-    bool sabersDoors() const { return _doorSabering; }
+    /** TSL: whether the item strengthens Sniper Shot, by a Sniper Bonus property. */
+    bool sniperBonus() const { return hasActivePropertyTSL(ItemProperty::SniperBonus); }
+    /** TSL: whether the item strengthens Rapid Shot, by a Rapid Shot Bonus property. */
+    bool rapidShotBonus() const { return hasActivePropertyTSL(ItemProperty::RapidShotBonus); }
+    /** TSL: whether the item's hits cut doors, by a Door Cutting property. */
+    bool cutsDoors() const { return hasActivePropertyTSL(ItemProperty::Doorcutting); }
+    /** TSL: whether the item burns through locked doors, by a Door Sabering property. */
+    bool sabersDoors() const { return hasActivePropertyTSL(ItemProperty::Doorsabering); }
 
     bool hasDisguise() const { return _disguiseAppearance >= 0; }
     int disguiseAppearance() const { return _disguiseAppearance; }
@@ -673,11 +670,6 @@ private:
     CreatureSize _weaponSize {CreatureSize::Invalid};
 
     bool _equipped {false};
-    /** Item-property application sets these latches; removal does not clear them. */
-    bool _sniperBonus {false};
-    bool _rapidShotBonus {false};
-    bool _doorCutting {false};
-    bool _doorSabering {false};
     std::shared_ptr<AmmunitionType> _ammunitionType;
     bool _poweredItem {false};
     /** The base item's models differ by gender. */
@@ -707,6 +699,8 @@ private:
 
     /** Whether a property used once in so many minutes may be used again. */
     bool isUseIntervalOver(const PropertyEntry &property) const;
+    /** Whether the item has a property in force that only TSL has. */
+    bool hasActivePropertyTSL(ItemProperty type) const;
     /**
      * Marks the item dropable and pickpocketable when the creature at its top,
      * the one possessing it or \p holder, the item holding it, is a player

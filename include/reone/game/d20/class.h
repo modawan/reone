@@ -78,10 +78,13 @@ public:
     int getAttackBonus(int level) const;
 
     /**
-     * @return defense bonus at the class level, from the defense bonus
-     *         table's row level; 0 for a level without a row
+     * The defense bonus table gives level n's bonus in row n in KotOR and, as
+     * the other level tables do, in row n - 1 in TSL.
+     *
+     * @return defense bonus at the class level; 0 below level 1 and for a
+     *         level without a row
      */
-    int getDefenseBonus(int level) const;
+    int getDefenseBonus(int level, bool tsl) const;
 
     ClassType type() const { return _type; }
 

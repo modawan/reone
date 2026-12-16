@@ -802,16 +802,16 @@ private:
     void releasePartner(Creature &actor, float leftover);
     /**
      * Ends \p actor's round: its round target, spell target and movement are
-     * reset, and with \p runEndRound its end-of-round script runs unless
-     * \p suppressScript, and the leader's round end may pause play.
+     * reset and the round is recorded as the last one. Then, with
+     * \p runEndRound, its end-of-round script runs unless \p suppressScript,
+     * and the leader's round end may pause play.
      */
     void finishOwner(Creature &actor, int runEndRound, bool suppressScript);
     /**
      * Closes \p actor's round: the round finishes as finishOwner says; then,
      * with \p runEndRound, the controlled creature fights on as continueOwner
      * says with each of the \p ended entries, paired with whether it was a
-     * cutscene round. Only then is the round recorded as the last one, so the
-     * end-of-round script still reads the round before it.
+     * cutscene round.
      */
     void closeRound(Creature &actor, const std::vector<std::pair<CombatRound::RoundAction, bool>> &ended,
                     int runEndRound, bool suppressScript);

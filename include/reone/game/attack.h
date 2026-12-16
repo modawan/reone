@@ -242,9 +242,8 @@ struct ItemOnHitProperty {
 
 /**
  * The chance and duration that carry from one on-hit property of an item to
- * the next while its properties are read. A slay property keeps the chance
- * of the property before it, zero for the first. Which table a property's
- * values come from and how its effect applies are decided separately.
+ * the next while its properties are read. Which table a property's values
+ * come from and how its effect applies are decided separately.
  */
 struct ItemOnHitSelectionState {
     /** The activation chance as a percentage. */
@@ -252,10 +251,12 @@ struct ItemOnHitSelectionState {
     /** The duration in rounds. */
     int rounds {0};
 
-    /** Ability drain, poison, instant death and knockdown always activate. */
+    /** Ability drain, poison, the two slays, instant death and knockdown always activate. */
     void select(ItemOnHitSubtype subtype) {
         if (subtype == ItemOnHitSubtype::AbilityDrain ||
             subtype == ItemOnHitSubtype::ItemPoison ||
+            subtype == ItemOnHitSubtype::SlayRG ||
+            subtype == ItemOnHitSubtype::SlayAG ||
             subtype == ItemOnHitSubtype::InstantDeath ||
             subtype == ItemOnHitSubtype::Knockdown) {
             chance = 100;
@@ -447,6 +448,8 @@ struct DamageBreakdown {
     std::array<int, 14> rawDamageSlots;
     int strengthModifier {0};
     int otherSpecialBonus {0};
+    /** What damage increases and decreases add to the base damage. */
+    int effectDamage {0};
     int sneakAttack {0};
     int weaponSpecialization {0};
     int combatFeatDamage {0};

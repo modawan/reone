@@ -941,9 +941,9 @@ void CharacterGeneration::updateAttributes() {
         _controls.NEW_VIT_LBL->setTextMessage(std::to_string(vitality));
         _controls.OLD_DEF_LBL->setTextMessage(std::to_string(leader->getDefense()));
         _controls.NEW_DEF_LBL->setTextMessage(std::to_string(defense));
-        _controls.OLD_FORT_LBL->setTextMessage(std::to_string(leader->getSavingThrow(SavingThrow::Fortitude)));
-        _controls.OLD_REFL_LBL->setTextMessage(std::to_string(leader->getSavingThrow(SavingThrow::Reflex)));
-        _controls.OLD_WILL_LBL->setTextMessage(std::to_string(leader->getSavingThrow(SavingThrow::Will)));
+        _controls.OLD_FORT_LBL->setTextMessage(std::to_string(leader->getSavingThrowBreakdown(SavingThrow::Fortitude).total()));
+        _controls.OLD_REFL_LBL->setTextMessage(std::to_string(leader->getSavingThrowBreakdown(SavingThrow::Reflex).total()));
+        _controls.OLD_WILL_LBL->setTextMessage(std::to_string(leader->getSavingThrowBreakdown(SavingThrow::Will).total()));
     }
     _controls.NEW_FORT_LBL->setTextMessage(std::to_string(fortitude));
     _controls.NEW_REFL_LBL->setTextMessage(std::to_string(reflex));

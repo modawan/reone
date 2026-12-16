@@ -416,15 +416,10 @@ void CharacterMenu::refreshPools(const Creature &leader) {
     _controls.LBL_VITALITY_STAT->setTextColor(
         bonusPenaltyColor(tsl, leader.currentHitPoints() - leader.currentHitPointsWithoutTemporary()));
 
-    // KotOR colours Defense by its effects; TSL adds Battle Precognition and
-    // keeps the plain colour.
-    if (tsl) {
-        _controls.LBL_DEFENSE_STAT->setTextMessage(std::to_string(leader.sheetDefense()));
-        _controls.LBL_DEFENSE_STAT->setTextColor(kTSLColorNewText);
-    } else {
-        _controls.LBL_DEFENSE_STAT->setTextMessage(std::to_string(leader.getDefense()));
-        _controls.LBL_DEFENSE_STAT->setTextColor(bonusPenaltyColor(tsl, leader.getArmorClassEffectTotal()));
-    }
+    // KotOR colours Defense by its effects; TSL keeps the plain colour.
+    _controls.LBL_DEFENSE_STAT->setTextMessage(std::to_string(leader.getDefense()));
+    _controls.LBL_DEFENSE_STAT->setTextColor(
+        tsl ? kTSLColorNewText : bonusPenaltyColor(tsl, leader.getArmorClassEffectTotal()));
 
     // Force points show for a Force-using last class, temporary points
     // included and coloured; TSL shows none without a maximum.
@@ -480,8 +475,9 @@ void CharacterMenu::refreshSavingThrows(const Creature &leader) {
         {SavingThrow::Will, _controls.LBL_WILL_STAT},
     }};
     for (const auto &[save, label] : saves) {
-        label->setTextMessage(std::to_string(leader.getSavingThrow(save)));
-        label->setTextColor(bonusPenaltyColor(_game.isTSL(), leader.getSavingThrowEffectBonus(save)));
+        const auto breakdown = leader.getSavingThrowBreakdown(save);
+        label->setTextMessage(std::to_string(breakdown.total()));
+        label->setTextColor(bonusPenaltyColor(_game.isTSL(), breakdown.modifier));
     }
 }
 
