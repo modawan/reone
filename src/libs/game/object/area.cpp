@@ -87,6 +87,7 @@
 #include "reone/scene/graphs.h"
 #include "reone/scene/node/grass.h"
 #include "reone/scene/node/grasscluster.h"
+#include "reone/scene/node/light.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/sound.h"
 #include "reone/scene/node/trigger.h"
@@ -175,6 +176,11 @@ static constexpr int kCombatCameraStyle = 8;
 // ARE flags
 static constexpr uint32_t kInteriorAreaFlag = 0x1;
 static constexpr uint32_t kUndergroundAreaFlag = 0x2;
+
+static const std::string kSunModel = "gidy_sun";
+static const std::string kSunAmbientLight = "gidy_sun_amb";
+static const std::string kSunDiffuseLight = "gidy_sun_diff";
+static constexpr glm::vec3 kSunPosition {4000.0f, 4500.0f, 7000.0f};
 
 static bool sweepCircle(
     const glm::vec2 &origin,
@@ -297,6 +303,9 @@ void Area::activate() {
     // active again; the exploration it shows stays with the area.
     _game.map().load(_name);
     applySceneProperties();
+    if (_sun) {
+        _services.scene.graphs.get(_sceneName).addRoot(_sun);
+    }
 
     for (auto &pair : _rooms) {
         attachRoomToSceneGraph(*pair.second);
@@ -320,6 +329,7 @@ void Area::loadARE(const resource::generated::ARE &are) {
     loadHearing(are);
     loadGrass(are);
     loadFog(are);
+    loadSun(are);
     loadMiniGame(are);
     _roomAudio.clear();
     // A listed room without an AmbientScale reads 0, which silences its
@@ -485,6 +495,32 @@ void Area::loadFog(const resource::generated::ARE &are) {
     _sunFogColor = are.SunFogColor;
 
     applySceneProperties();
+}
+
+void Area::loadSun(const resource::generated::ARE &are) {
+    if (are.SunAmbientColor == 0 && are.SunDiffuseColor == 0) {
+        return;
+    }
+    auto model = _services.resource.models.get(kSunModel);
+    if (!model) {
+        return;
+    }
+    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
+    // Like a room's lights, the sun's shine wherever the party stands.
+    _sun = sceneGraph.newModel(model, ModelUsage::Room);
+    _sun->setLocalTransform(glm::translate(kSunPosition));
+    const auto setLight = [this](const std::string &name, uint32_t color) {
+        auto node = _sun->getNodeByName(name);
+        if (!node || node->type() != SceneNodeType::Light) {
+            return;
+        }
+        static_cast<LightSceneNode &>(*node).setColor(Gff::colorFromUint32(color));
+        // A black light gives nothing, and does not cast shadows either.
+        node->setEnabled(color != 0);
+    };
+    setLight(kSunAmbientLight, are.SunAmbientColor);
+    setLight(kSunDiffuseLight, are.SunDiffuseColor);
+    sceneGraph.addRoot(_sun);
 }
 
 void Area::loadMiniGame(const resource::generated::ARE &are) {
