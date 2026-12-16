@@ -198,6 +198,11 @@ struct TextureUnits {
 
     static constexpr int envMapCube = 20;
     static constexpr int shadowMapCube = 21;
+
+    // Holograms, as one image and as a texture of frames
+
+    static constexpr int hologram = 22;
+    static constexpr int hologramArray = 23;
 };
 
 // MDL

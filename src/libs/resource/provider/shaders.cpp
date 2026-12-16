@@ -281,6 +281,8 @@ std::shared_ptr<ShaderProgram> Shaders::initShaderProgram(std::vector<std::share
     program->setUniform("sIrradianceMapArray", TextureUnits::irradianceMapArray);
     program->setUniform("sPrefilteredEnvMapArray", TextureUnits::prefilteredEnvMapArray);
     program->setUniform("sMainTexArray", TextureUnits::mainTexArray);
+    program->setUniform("sHologram", TextureUnits::hologram);
+    program->setUniform("sHologramArray", TextureUnits::hologramArray);
 
     // Uniform Blocks
     program->bindUniformBlock("Globals", UniformBlockBindingPoints::globals);

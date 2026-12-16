@@ -275,6 +275,7 @@ void RetroRenderPass::applyMaterialToLocals(const Material &material,
         }
     }
     locals.mainTexFrame = material.mainTexFrame;
+    locals.hologramFrame = material.hologramFrame;
     if (material.textures.count(TextureUnits::bumpMapArray) > 0) {
         const auto &bumpmap = material.textures.at(TextureUnits::bumpMapArray).get();
         locals.bumpMapFrame = material.bumpMapFrame;
