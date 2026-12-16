@@ -1480,12 +1480,14 @@ public:
         Object &displacedReceiver);
     /**
      * Remove the equipment ownership edge for immediate transfer or retirement.
-     * Without the presentation update the model keeps showing the item.
+     * Without the presentation update the model keeps showing the item. A lit
+     * lightsaber goes out, without its power-down sound when \p instant.
      */
-    std::shared_ptr<Item> takeEquippedItem(const std::shared_ptr<Item> &item, bool updatePresentation = true);
+    std::shared_ptr<Item> takeEquippedItem(const std::shared_ptr<Item> &item, bool updatePresentation = true, bool instant = false);
     /**
      * Unequip an Item directly into an explicit owning inventory, joining its
-     * stacks or not as Object::addItem does.
+     * stacks or not as Object::addItem does. It leaves its slot as
+     * takeEquippedItem takes it.
      *
      * @return the Item as it lies in \p receiver, itself or the stack it
      *         joined; none when it could not be moved
@@ -1493,7 +1495,8 @@ public:
     std::shared_ptr<Item> moveEquippedItemTo(
         const std::shared_ptr<Item> &item,
         Object &receiver,
-        ItemStacking stacking = ItemStacking::Join);
+        ItemStacking stacking = ItemStacking::Join,
+        bool instant = false);
 
     std::shared_ptr<Item> getEquippedItem(int slot) const;
     /** The first item worn with tag \p tag, in slot order; KotOR has no second weapon set to search. */
@@ -1814,6 +1817,14 @@ public:
      * and sound when \p animate; nothing changes while a script holds them.
      */
     void setLightsabersPowered(bool powered, bool animate);
+    /**
+     * The item put in a hand in combat state or during a conversation lights
+     * as it is put there, with the power-up clip and sound when \p animate;
+     * one lit during a conversation stays lit until combat comes and goes.
+     * Otherwise the combat hold its equip raises lights it, and the hold's end
+     * puts it out. Nothing changes while a script holds the hand items.
+     */
+    void lightItemPutInHand(int slot, bool animate);
     /** A script powers both hand items on or off, and in KotOR holds them so. */
     void overrideLightsabers(int override, bool powered, bool animate);
     /** The item the equipment screen takes out of a slot goes out at once. */
@@ -3020,14 +3031,19 @@ private:
      * loops while it holds it.
      */
     void updateLoopingSounds();
-    bool _lightsaberIdlePowerDownPending {false};
-    Timer _lightsaberIdlePowerDownTimer;
     PoweredHands _poweredHands;
     /**
      * In KotOR a script can hold the hand items as it set them: nothing else
      * powers them on or off until a script lets go.
      */
     bool _handPowerHeld {false};
+    std::string _shownBodyLook; /**< the appearance, model and texture of the body last shown */
+    /**
+     * Hand items stay as they are through a change of equipment or head. A
+     * body that looks different shows them lit in combat state and out
+     * otherwise, at once, unless a script holds them.
+     */
+    void powerHandsOnNewBody();
 
     // Animation
 

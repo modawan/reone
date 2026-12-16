@@ -491,10 +491,12 @@ void swapWeaponSets(Game &game, Creature &creature) {
 
     // Off-hands leave before their main hands so neither is promoted, then each
     // set moves into the other pair. Each keeps its own stack, so the very
-    // item put away goes back on.
+    // item put away goes back on. The hands are not drawn as they empty when
+    // they take up the other set next, or while the player moves.
+    const bool drawn = !alternateRight && !alternateLeft && !(game.module() && game.module()->isPlayerMoving());
     for (const auto &item : {alternateLeft, alternateRight, left, right})
         if (item) {
-            runUnequip(game, creature, item, nullptr, ItemStacking::Own, false);
+            runUnequip(game, creature, item, nullptr, ItemStacking::Own, false, drawn);
         }
     if (alternateRight) {
         runEquip(game, creature, alternateRight, InventorySlots::rightWeapon, false);

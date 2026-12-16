@@ -2724,6 +2724,7 @@ std::shared_ptr<Item> UpgradeSelectionGUI::putBack(const std::shared_ptr<Item> &
         if (!wearer->equip(slot, worn)) {
             return inventory->addItem(worn);
         }
+        wearer->lightItemPutInHand(slot, true);
         _game.finishEquip(*wearer, slot, worn, false);
         return worn;
     };

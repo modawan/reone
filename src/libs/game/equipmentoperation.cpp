@@ -69,13 +69,17 @@ bool canRunEquipmentCommand(Game &game, const Creature &subject) {
     return !subject.isDead() && (!game.party().isMember(subject) || subject.currentHitPoints() > 0);
 }
 
-// A primary hand whose weapon changes, filled or emptied, is drawn unless the
-// change is instant.
-static void presentHandChange(Creature &subject, int slot, bool instant) {
-    if (instant || (slot != InventorySlots::rightWeapon && slot != InventorySlots::leftWeapon)) {
+// What is put in a primary hand lights as Creature::lightItemPutInHand rules,
+// and the hand, filled or emptied, is drawn. An instant change shows neither
+// the lighting nor the draw.
+static void presentHandChange(Creature &subject, int slot, bool instant, bool drawn = true) {
+    if (slot != InventorySlots::rightWeapon && slot != InventorySlots::leftWeapon) {
         return;
     }
-    subject.playWeaponDraw();
+    subject.lightItemPutInHand(slot, !instant);
+    if (!instant && drawn) {
+        subject.playWeaponDraw();
+    }
 }
 
 // One ordered transaction serves queued commands, round dispatch and screens.
@@ -133,13 +137,13 @@ static EquipmentOperationOutcome equipFrom(
     if ((occupant && !isLiveObject(game, *occupant)) || (paired && !isLiveObject(game, *paired))) {
         return EquipmentOperationOutcome::Rejected;
     }
-    if (occupant && !subject.moveEquippedItemTo(occupant, inventory)) {
+    if (occupant && !subject.moveEquippedItemTo(occupant, inventory, ItemStacking::Join, instant)) {
         return EquipmentOperationOutcome::Failed;
     }
     if (occupant && decision.actualSlot == InventorySlots::body) {
         subject.updateArmourAppearance(nullptr);
     }
-    if (paired && !subject.moveEquippedItemTo(paired, inventory)) {
+    if (paired && !subject.moveEquippedItemTo(paired, inventory, ItemStacking::Join, instant)) {
         return EquipmentOperationOutcome::Failed;
     }
     auto candidate = takeEquipmentCandidate(game, repository, item);
@@ -160,11 +164,11 @@ static EquipmentOperationOutcome equipFrom(
 
 // Removing a main-hand item promotes a weapon held in the paired off-hand slot.
 // A hand left with another weapon, or with none, is drawn anew unless the
-// unequip is instant. The item joins its stacks in the repository, or not, as
-// Object::addItem does.
+// unequip is instant or not to be drawn. The item joins its stacks in the
+// repository, or not, as Object::addItem does.
 static std::shared_ptr<Item> unequipInto(
     Game &game, Creature &subject, const std::shared_ptr<Item> &item, Object &repository, ItemStacking stacking,
-    bool instant) {
+    bool instant, bool drawn = true) {
     if (!item->isEquipped() || item->owner() != subject.id()) {
         return nullptr;
     }
@@ -184,7 +188,7 @@ static std::shared_ptr<Item> unequipInto(
         promoted = nullptr;
     }
 
-    auto lying = subject.moveEquippedItemTo(item, repository, stacking);
+    auto lying = subject.moveEquippedItemTo(item, repository, stacking, instant);
     if (!lying) {
         return nullptr;
     }
@@ -192,11 +196,11 @@ static std::shared_ptr<Item> unequipInto(
         subject.updateArmourAppearance(nullptr);
     }
     // The promoted weapon counts as newly equipped in the main hand.
-    if (auto moved = promoted ? subject.takeEquippedItem(promoted) : nullptr) {
+    if (auto moved = promoted ? subject.takeEquippedItem(promoted, true, instant) : nullptr) {
         subject.putInSlot(slot, moved);
         game.finishEquip(subject, slot, moved, false);
     }
-    presentHandChange(subject, slot, instant);
+    presentHandChange(subject, slot, instant, drawn);
     return lying;
 }
 
@@ -239,7 +243,8 @@ std::shared_ptr<Item> runUnequip(
     const std::shared_ptr<Item> &item,
     const std::shared_ptr<Item> &container,
     ItemStacking stacking,
-    bool instant) {
+    bool instant,
+    bool drawn) {
     if (!isLiveObject(game, subject) || !item) {
         return nullptr;
     }
@@ -256,7 +261,7 @@ std::shared_ptr<Item> runUnequip(
         return nullptr;
     }
     // A party member's item taken off but not at once sounds as it goes.
-    auto lying = unequipInto(game, subject, item, *repository, stacking, instant);
+    auto lying = unequipInto(game, subject, item, *repository, stacking, instant, drawn);
     if (lying && !instant && game.party().isMember(subject)) {
         item->playDropSound();
     }
