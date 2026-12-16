@@ -239,20 +239,18 @@ public:
      */
     static bool refusesAttack(const Creature &attacker);
     /**
-     * The nearest living creature, other than attacker, observer and
-     * \p excluded, that is hostile to attacker, that observer perceives and
-     * that is in line of sight, closer than maxDistance beyond both personal
-     * spaces. The search walks the area's objects outward from observer in X
-     * order; line of sight is taken from observer to those below it and from
-     * attacker to those above it. Nothing is found when observer is not in
-     * the area.
+     * The nearest creature that attacker regards as an enemy and sees, with a
+     * clear line from its eyes, closer than maxDistance beyond both personal
+     * spaces. A dead or downed creature, attacker, \p excluded and \p spotter
+     * are passed over. With \p spotter, only a creature it saw as well
+     * counts. Nothing is found when attacker is not in the area.
      */
     static std::shared_ptr<Creature> findNearestEnemy(
         Area &area,
         const Creature &attacker,
-        const Creature &observer,
         float maxDistance,
-        std::optional<std::reference_wrapper<const Object>> excluded = std::nullopt);
+        std::optional<std::reference_wrapper<const Object>> excluded = std::nullopt,
+        std::optional<std::reference_wrapper<const Creature>> spotter = std::nullopt);
 
     /** A frame of \p dt seconds begins, before anything in the world has gone through it. */
     void beginFrame(float dt) { _frameTime = dt; }

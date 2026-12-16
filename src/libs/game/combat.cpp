@@ -208,44 +208,40 @@ static bool isHostileForContinuation(const Creature &source, const Creature &tar
 std::shared_ptr<Creature> Combat::findNearestEnemy(
     Area &area,
     const Creature &attacker,
-    const Creature &observer,
     float maxDistance,
-    std::optional<std::reference_wrapper<const Object>> excluded) {
+    std::optional<std::reference_wrapper<const Object>> excluded,
+    std::optional<std::reference_wrapper<const Creature>> spotter) {
 
-    std::optional<uint32_t> nearest;
+    if (!area.isObjectResident(attacker)) {
+        return nullptr;
+    }
+    std::shared_ptr<Creature> nearest;
     float nearestDistance = maxDistance;
-    // The search walks the area's objects outward from the observer in X
-    // order, alternately below and above it. Line of sight runs at eye height
-    // from the observer to those below it and from the attacker to those above
-    // it; doors and placeables stop it, a see-through door does not, creatures
-    // never do. Each way stops once the X gap from the observer exceeds the nearest
-    // distance found so far.
-    area.forEachObjectOutwardInX(observer, [&](const Object &object, bool above) {
-        if (object.id() == attacker.id() || (excluded && &object == &excluded->get())) {
-            return true;
+    const glm::vec3 lift {0.0f, 0.0f, Object::kEyeHeight};
+    for (const auto &object : area.getObjectsByType(ObjectType::Creature)) {
+        auto candidate = std::static_pointer_cast<Creature>(object);
+        if (candidate.get() == &attacker || (excluded && candidate.get() == &excluded->get()) ||
+            (spotter && candidate.get() == &spotter->get())) {
+            continue;
         }
-        const auto *candidate = dyn_cast<const Creature>(&object);
-        if (candidate && !isUnavailableAttackTarget(*candidate)) {
-            const bool isEnemy = observer.id() == attacker.id()
-                                     ? isHostileForContinuation(*candidate, attacker)
-                                     : isHostileForContinuation(attacker, *candidate);
-            const float distance = attacker.getDistanceTo(*candidate) -
-                                   observer.creaturePersonalSpace() -
-                                   candidate->creaturePersonalSpace();
-            if (isEnemy && observer.perception().sees(candidate->id()) && distance < nearestDistance) {
-                const Creature &from = above ? attacker : observer;
-                const glm::vec3 lift {0.0f, 0.0f, Object::kEyeHeight};
-                if (area.isEyeLineClear(from.position() + lift, candidate->position() + lift, from, *candidate,
-                                        /*pastSeeThroughDoor=*/true)) {
-                    nearest = candidate->id();
-                    nearestDistance = distance;
-                }
-            }
+        if (isUnavailableAttackTarget(*candidate) || !isHostileForContinuation(attacker, *candidate) ||
+            !attacker.perception().sees(candidate->id()) ||
+            (spotter && !spotter->get().perception().sees(candidate->id()))) {
+            continue;
         }
-        return std::abs(object.position().x - observer.position().x) <= nearestDistance;
-    });
-
-    return nearest ? attacker.game().getObjectById<Creature>(*nearest) : nullptr;
+        const float distance = attacker.getDistanceTo(*candidate) -
+                               attacker.creaturePersonalSpace() -
+                               candidate->creaturePersonalSpace();
+        // Doors and placeables block the line, a see-through door does not,
+        // and creatures never do.
+        if (distance < nearestDistance &&
+            area.isEyeLineClear(attacker.position() + lift, candidate->position() + lift, attacker, *candidate,
+                                /*pastSeeThroughDoor=*/true)) {
+            nearest = std::move(candidate);
+            nearestDistance = distance;
+        }
+    }
+    return nearest;
 }
 
 std::shared_ptr<CombatRound> Combat::findRoundForAction(
@@ -3018,15 +3014,15 @@ void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneR
         std::shared_ptr<Creature> enemy;
         auto &area = *_game.module()->area();
         const float searchRange = actor->maxCleaveRange(*actor);
-        // After a kill the search starts around the creature's attempted
-        // target, its attempted spell target after a spell round, and passes
-        // over that creature.
+        // After a kill the creature first looks among the enemies its
+        // attempted target saw, its attempted spell target after a spell
+        // round, which keeps it on that creature's side of the fight.
         const auto from = std::dynamic_pointer_cast<Creature>(spellRound ? attempted.spell : attempted.attack);
         if (died && from) {
-            enemy = findNearestEnemy(area, *actor, *from, searchRange, std::cref<Object>(*from));
+            enemy = findNearestEnemy(area, *actor, searchRange, std::nullopt, std::cref(*from));
         }
         if (!enemy) {
-            enemy = findNearestEnemy(area, *actor, *actor, searchRange);
+            enemy = findNearestEnemy(area, *actor, searchRange);
         }
         // With no enemy left the creature drops its combat modes; its combat
         // state runs out on its own.

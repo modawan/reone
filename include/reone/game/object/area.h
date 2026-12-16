@@ -61,6 +61,12 @@ class ModelSceneNode;
 
 } // namespace scene
 
+namespace script {
+
+struct ExecutionContext;
+
+}
+
 namespace game {
 
 const float kHeartbeatInterval = 6.0f;
@@ -224,30 +230,6 @@ public:
             [](const Object *entry, float x) { return entry->position().x < x; });
         for (; it != _objectsByX.end() && (*it)->position().x <= maxX; ++it) {
             visit(static_cast<const Object &>(**it));
-        }
-    }
-    /**
-     * Visit the objects outward from \p origin in X order, alternately the
-     * next one below it and the next one above it. \p visit takes the object
-     * and whether it lies above \p origin, and returns false to stop going
-     * that way. Nothing is visited when \p origin is not in the area.
-     */
-    template <class Visit>
-    void forEachObjectOutwardInX(const Object &origin, Visit &&visit) const {
-        const auto found = std::find(_objectsByX.begin(), _objectsByX.end(), &origin);
-        if (found == _objectsByX.end()) {
-            return;
-        }
-        const size_t index = static_cast<size_t>(found - _objectsByX.begin());
-        bool down = index > 0;
-        bool up = index + 1 < _objectsByX.size();
-        for (size_t step = 1; down || up; ++step) {
-            if (down) {
-                down = visit(static_cast<const Object &>(*_objectsByX[index - step]), false) && index > step;
-            }
-            if (up) {
-                up = visit(static_cast<const Object &>(*_objectsByX[index + step]), true) && index + step + 1 < _objectsByX.size();
-            }
         }
     }
     /**
@@ -559,12 +541,26 @@ public:
 
     /** Keep a moved object in X order; it passes only objects strictly before or after it. */
     void updateObjectSpatialIndex(Object &object);
+    /** What a script looks for in a shape. */
+    struct ShapeQuery {
+        int shape {0};
+        float size {0.0f};
+        glm::vec3 target {0.0f};
+        glm::vec3 origin {0.0f};
+        int objectFilter {0};
+
+        bool operator==(const ShapeQuery &other) const {
+            return shape == other.shape && size == other.size && target == other.target &&
+                   origin == other.origin && objectFilter == other.objectFilter;
+        }
+    };
     /**
-     * The first or next object in X order, from minX to maxX, that matches.
-     * Every caller shares one cursor; a search that finds nothing leaves it
-     * where it was.
+     * The first or next object in X order, from minX to maxX, that matches
+     * what the script run looks for. Each search keeps its own place, so one
+     * made within another leaves the other where it was.
      */
-    std::optional<std::reference_wrapper<Object>> getObjectInShape(bool first, float minX, float maxX,
+    std::optional<std::reference_wrapper<Object>> getObjectInShape(const script::ExecutionContext &run, const ShapeQuery &query,
+                                                                   bool first, float minX, float maxX,
                                                                    const std::function<bool(const Object &)> &matches);
 
     /** How moving turns a creature. */
@@ -797,8 +793,7 @@ public:
     std::optional<std::reference_wrapper<const Object>> getNearestObject(const Object &target, int nth, const std::function<bool(const Object &)> &matches) const;
 
     /**
-     * Find the nth nearest object to a position. The first object at or beyond
-     * the position along the x axis is never a result.
+     * Find the nth nearest object to a position.
      *
      * @param nth a 0-based object index
      */
@@ -1103,8 +1098,16 @@ private:
     size_t _nextObject {0};
     /** Every object in the area, in X order. */
     std::vector<Object *> _objectsByX;
-    /** Where the last shape query found its object: every shape query shares this cursor. */
-    std::optional<size_t> _shapeQueryIndex;
+    /** A script run's search of a shape, and the place in X order it goes on from. */
+    struct ShapeSearch {
+        const script::ExecutionContext *run {nullptr};
+        /** The run's instruction count, which lives as long as the run. */
+        std::weak_ptr<int> runCount;
+        ShapeQuery query;
+        size_t next {0};
+    };
+    /** The searches under way, the one last begun or gone on with at the end. */
+    std::vector<ShapeSearch> _shapeSearches;
     /** Where each persistent object's resident query resumes, by object id. */
     std::map<uint32_t, size_t> _persistentQueryIndex;
 
@@ -1348,17 +1351,19 @@ private:
 
     /**
      * The nth nearest creature to origin that matches the criteria, the
-     * excluded object never among them. Reputation and perception criteria
+     * searching object never among them. Reputation and perception criteria
      * are judged by the searching object.
      */
-    std::shared_ptr<Creature> findNearestCreature(const glm::vec3 &origin, const Object &excluded,
+    std::shared_ptr<Creature> findNearestCreature(const glm::vec3 &origin,
                                                   std::optional<std::reference_wrapper<const Object>> searching,
                                                   const SearchCriteriaList &criterias, int nth);
     /**
-     * The nth nearest object to origin that matches, walking out from the
-     * base entry of the x-ordered objects; see getNearestObject.
+     * The nth nearest object to origin that matches, the searching object
+     * never among them. Of objects equally near, the one fewer places from
+     * origin among the x-ordered objects comes first.
      */
-    std::optional<std::reference_wrapper<const Object>> findNearestObject(const glm::vec3 &origin, size_t base, int nth, const std::function<bool(const Object &)> &matches) const;
+    std::optional<std::reference_wrapper<const Object>> findNearestObject(const glm::vec3 &origin,
+                                                                          std::optional<std::reference_wrapper<const Object>> searching, int nth, const std::function<bool(const Object &)> &matches) const;
     bool matchesCriterias(const Creature &creature, const SearchCriteriaList &criterias,
                           std::optional<std::reference_wrapper<const Object>> searching) const;
 

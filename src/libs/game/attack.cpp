@@ -3259,7 +3259,7 @@ AttackApproachStep approachAttackTarget(Creature &attacker, Object &target, floa
         }
         attacker.clearBlockedAttackSight();
         attacker.clearCurrentAttackTarget();
-        auto enemy = Combat::findNearestEnemy(area, attacker, attacker,
+        auto enemy = Combat::findNearestEnemy(area, attacker,
                                               attacker.maxAttackRange(attacker, false, true), target);
         if (!enemy) {
             attacker.cancelAllCombatModes();
