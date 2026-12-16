@@ -8565,6 +8565,32 @@ std::deque<EffectInstance> Creature::rebuildEquippedItemEffects(
     return result;
 }
 
+std::deque<EffectInstance> Creature::effectsWithEquipment(
+    const std::map<int, std::shared_ptr<Item>> &equipment) const {
+    const auto isActiveIn = [](const std::map<int, std::shared_ptr<Item>> &worn, const Object &item) {
+        return std::any_of(worn.begin(), worn.end(), [&item](const auto &entry) {
+            return entry.second.get() == &item && equippedItemPropertiesAreActive(entry.first);
+        });
+    };
+    std::deque<EffectInstance> result;
+    for (const EffectInstance &effect : effects()) {
+        const auto source = effect.durationType() == DurationType::Equipped ? effect.boundCreator() : nullptr;
+        if (!source || isActiveIn(equipment, *source)) {
+            result.push_back(effect);
+        }
+    }
+    for (const auto &[slot, item] : equipment) {
+        if (item && !isActiveIn(_equipment, *item)) {
+            appendEquippedItemEffects(result, slot, item);
+        }
+    }
+    // Effects are kept in the order of their types.
+    std::stable_sort(result.begin(), result.end(), [](const auto &left, const auto &right) {
+        return left.serializedType < right.serializedType;
+    });
+    return result;
+}
+
 // TSL party leadership terms of the targeted attack modifier. The shorter
 // helpers used by touch attacks and the character sheet carry none of them.
 void Creature::addPartyLeadershipTerms(AttackBonusBreakdown &result, std::optional<std::reference_wrapper<const Creature>> target) const {
@@ -9679,7 +9705,7 @@ bool Creature::isWeaponEffective(std::optional<std::reference_wrapper<Object>> v
     if (versus->get().plotFlag()) {
         return false;
     }
-    return getMaximumWeaponDamage(versus, offHand) + getMaximumElementalDamageBonus(versus->get()) > 0;
+    return getMaximumWeaponDamage(versus, offHand) + getMaximumElementalDamageBonus(versus->get(), offHand) > 0;
 }
 
 int Creature::getMaximumWeaponDamage(std::optional<std::reference_wrapper<Object>> versus, bool offHand) const {
@@ -9714,7 +9740,7 @@ int Creature::getMaximumWeaponDamage(std::optional<std::reference_wrapper<Object
     }
 
     const auto versusCreature = versus ? asCreature(versus->get()) : std::nullopt;
-    const int damageFlags = attackWeapon ? attackWeapon->damageFlags() : static_cast<int>(DamageType::Bludgeoning);
+    const int damageFlags = weapon ? weapon->damageFlags() : static_cast<int>(DamageType::Bludgeoning);
     // Of the item and effect modifiers only the miscellaneous amount counts,
     // with every die at its highest face.
     DamagePacket modifiers;
@@ -9739,25 +9765,40 @@ int Creature::getMaximumWeaponDamage(std::optional<std::reference_wrapper<Object
 void Creature::evaluateWithEquipment(
     std::map<int, std::shared_ptr<Item>> equipment,
     const std::function<void()> &evaluate) {
-    // The creature answers from the given equipment while the evaluation
-    // runs; its effects, items and presentation stay as they are.
-    struct Restore {
-        std::map<int, std::shared_ptr<Item>> &current;
-        std::map<int, std::shared_ptr<Item>> &held;
-        ~Restore() { current.swap(held); }
+    // The creature answers from the given equipment and its effects while the
+    // evaluation runs; its items and presentation stay as they are.
+    auto effects = effectsWithEquipment(equipment);
+    struct Exchange {
+        Creature &creature;
+        std::map<int, std::shared_ptr<Item>> &equipment;
+        std::deque<EffectInstance> &effects;
+
+        Exchange(Creature &creature, std::map<int, std::shared_ptr<Item>> &equipment, std::deque<EffectInstance> &effects) :
+            creature(creature), equipment(equipment), effects(effects) {
+            swap();
+        }
+        ~Exchange() { swap(); }
+
+        void swap() {
+            creature._equipment.swap(equipment);
+            creature._effects.swap(effects);
+        }
     };
-    _equipment.swap(equipment);
-    Restore restore {_equipment, equipment};
+    Exchange exchange {*this, equipment, effects};
     evaluate();
 }
 
-int Creature::getMaximumElementalDamageBonus(Object &versus) const {
+int Creature::getMaximumElementalDamageBonus(Object &versus, bool offHand) const {
     const bool tsl = _game.isTSL();
     const auto versusCreature = asCreature(versus);
-    // KotOR counts the main hand's modifiers; TSL those of the main hand
-    // with a right-hand weapon, else those of an unarmed attack.
-    const auto attackHand = !tsl || getEquippedItem(InventorySlots::rightWeapon) ? DamageBonusHand::MainHand
-                                                                                 : DamageBonusHand::Unarmed;
+    // Without a weapon in the off hand, KotOR counts the main hand's
+    // modifiers; TSL those of the main hand with a right-hand weapon, else
+    // those of an unarmed attack.
+    auto attackHand = !tsl || getEquippedItem(InventorySlots::rightWeapon) ? DamageBonusHand::MainHand
+                                                                           : DamageBonusHand::Unarmed;
+    if (offHand && getEquippedItem(InventorySlots::leftWeapon)) {
+        attackHand = DamageBonusHand::OffHand;
+    }
     // A modifier without a physical type counts whoever it is against and
     // whichever attack it is for; one that mixes in a physical type must apply.
     const auto merged = mergeDamageModifiers(
@@ -9798,6 +9839,33 @@ int Creature::getMaximumElementalDamageBonus(Object &versus) const {
         if (code > 0) {
             decrease += code;
         }
+    }
+    const int cap = getDamageModifierTotalCap(tsl);
+    return std::min(increase, cap) - std::min(decrease, cap);
+}
+
+int Creature::getMaximumHandDamageBonus(
+    const std::shared_ptr<Item> &weapon,
+    bool offHand,
+    std::optional<std::reference_wrapper<Object>> versus,
+    bool physicalOnly) const {
+
+    const bool tsl = _game.isTSL();
+    const auto target = versus ? asCreature(versus->get()) : std::nullopt;
+    const auto merged = mergeDamageModifiers(
+        _services, tsl, collectDamageModifiers(*this, target, getDamageBonusHand(*this, weapon, offHand)),
+        [physicalOnly](const DamageModifierEntry &entry) {
+            return entry.applies && entry.handSpecific && entry.flags != 0 &&
+                   (!physicalOnly || entry.flags <= static_cast<int>(DamageType::Physical));
+        });
+    int increase = 0;
+    for (const auto &entry : merged.handIncreases) {
+        const auto modifier = getDamageModifier(_services, entry.code, getDamageModifierType(tsl, entry.flags));
+        increase += rollDamageModifier(modifier, 1, DamageDiceRoll::Highest);
+    }
+    int decrease = 0;
+    for (const auto &[type, code] : merged.handDecreases) {
+        decrease += std::max(0, code);
     }
     const int cap = getDamageModifierTotalCap(tsl);
     return std::min(increase, cap) - std::min(decrease, cap);

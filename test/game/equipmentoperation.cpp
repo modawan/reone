@@ -17,6 +17,9 @@
 
 #include "reone/game/equipmentoperation.h"
 #include "../fixtures/engine.h"
+#include "reone/game/action.h"
+#include "reone/game/d20/class.h"
+#include "reone/game/d20/classes.h"
 #include "reone/game/equipmentrules.h"
 #include "reone/game/game.h"
 #include "reone/game/object/creature.h"
@@ -36,20 +39,22 @@ std::shared_ptr<TwoDA> makeLightsaberBaseItemsTable() {
     TwoDA::Builder builder;
     builder.columns({"maxattackrange", "crithitmult", "critthreat", "damageflags", "dietoroll",
                      "equipableslots", "itemclass", "numdice", "weapontype", "weaponwield",
-                     "ammunitiontype", "bodyvar", "rangedweapon"});
-    for (int i = 0; i <= 12; ++i) {
+                     "ammunitiontype", "bodyvar", "rangedweapon", "weaponsize"});
+    for (int i = 0; i <= 13; ++i) {
         if (i == 1) {
-            builder.row({"1.5", "2", "2", "2", "4", "48", "w_stunbaton", "1", "1", "1", "-1", "", ""});
+            builder.row({"1.5", "2", "2", "2", "4", "48", "w_stunbaton", "1", "1", "1", "-1", "", "", "2"});
         } else if (i == 3) {
-            builder.row({"1.5", "2", "2", "2", "6", "48", "w_vbroswrd", "1", "1", "2", "-1", "", ""});
+            builder.row({"1.5", "2", "2", "2", "6", "48", "w_vbroswrd", "1", "1", "2", "-1", "", "", "2"});
         } else if (i == 6) {
-            builder.row({"1.5", "2", "2", "2", "8", "48", "w_dblsbr", "1", "1", "3", "-1", "", ""});
+            builder.row({"1.5", "2", "2", "2", "8", "48", "w_dblsbr", "1", "1", "3", "-1", "", "", "2"});
         } else if (i == 8) {
-            builder.row({"1.5", "2", "2", "2", "8", "48", "w_lghtsbr", "1", "1", "2", "-1", "", ""});
+            builder.row({"1.5", "2", "2", "2", "8", "48", "w_lghtsbr", "1", "1", "2", "-1", "", "", "2"});
         } else if (i == 12) {
-            builder.row({"23", "2", "2", "2", "6", "48", "w_blstrpstl", "1", "4", "4", "-1", "", "1"});
+            builder.row({"23", "2", "2", "2", "6", "48", "w_blstrpstl", "1", "4", "4", "-1", "", "1", "2"});
+        } else if (i == 13) {
+            builder.row({"23", "2", "2", "2", "8", "48", "w_hvyblstr", "1", "4", "4", "-1", "", "1", "2"});
         } else {
-            builder.row({"", "", "", "", "", "", "", "", "", "", "", "", ""});
+            builder.row({"", "", "", "", "", "", "", "", "", "", "", "", "", ""});
         }
     }
     return std::shared_ptr<TwoDA>(builder.build());
@@ -83,6 +88,58 @@ protected:
             .WillRepeatedly(Return(makeLightsaberBaseItemsTable()));
     }
 };
+// A creature chooses among the weapons it carries: by their base items, from
+// the strongest, a lightsaber (8, 1d8), a vibrosword (3, 1d6) and a stun baton
+// (1, 1d4), and a heavy blaster (13, 1d8) and a blaster pistol (12, 1d6).
+class BestWeapon : public EquipmentOperation {
+protected:
+    std::shared_ptr<Creature> fighter;
+
+    void SetUp() override {
+        EquipmentOperation::SetUp();
+        fighter = game.newCreature();
+        // Not a player character: no minimum equip level applies.
+        fighter->setPC(false);
+        fighter->attributes().setAbilityScore(Ability::Strength, 10);
+        // Each weapon is small, and so fits either hand.
+        TestGameModule::setSizeCategory(*fighter, CreatureSize::Medium);
+    }
+
+    std::shared_ptr<Item> hold(int slot, std::string tag, int baseItem) {
+        auto item = makeItem(game, std::move(tag), baseItem, 1);
+        EXPECT_TRUE(fighter->equip(slot, item));
+        return item;
+    }
+
+    std::shared_ptr<Item> carry(std::string tag, int baseItem, int cost = 0, std::vector<std::shared_ptr<Gff>> properties = {}) {
+        auto item = game.newItem();
+        item->deserialize(*Gff::Builder()
+                               .field(Gff::Field::newCExoString("Tag", std::move(tag)))
+                               .field(Gff::Field::newInt("BaseItem", baseItem))
+                               .field(Gff::Field::newDword("AddCost", cost))
+                               .field(Gff::Field::newList("PropertiesList", std::move(properties)))
+                               .build(),
+                          SerializedIdentityContext::templateResource());
+        fighter->addItem(item);
+        return item;
+    }
+
+    // What the hands hold, the main hand first.
+    std::vector<std::shared_ptr<Item>> hands() const {
+        return {fighter->getEquippedItem(InventorySlots::rightWeapon),
+                fighter->getEquippedItem(InventorySlots::leftWeapon)};
+    }
+
+    // Whether the creature is about to equip the item in the hand.
+    bool isAboutToWield(const Item &item, int hand = InventorySlots::rightWeapon) const {
+        const auto action = fighter->getCurrentAction();
+        const auto command = action ? action->saveFacingState() : std::nullopt;
+        return command && command->type() == SavedActionType::EquipItem &&
+               command->objectParameter(0).id == item.id() &&
+               equipmentSlotFromMask(static_cast<uint32_t>(command->integerParameter(1))) == hand;
+    }
+};
+
 class HealingItem : public EquipmentOperation {
 protected:
     // The items' base item rows.
@@ -258,6 +315,133 @@ TEST_F(EquipmentOperation, stun_baton_keeps_the_other_hand_in_either_hand) {
         EXPECT_EQ(1u, owner->items().size());
         EXPECT_EQ(owner->id(), off->owner());
     }
+}
+
+TEST_F(BestWeapon, keeps_the_pistols_in_both_hands_when_none_carried_deals_more) {
+    auto right = hold(InventorySlots::rightWeapon, "right", 13);
+    auto left = hold(InventorySlots::leftWeapon, "left", 13);
+    carry("weaker", 12);
+    carry("saber", 8);
+
+    // They are ranged weapons, so no melee weapon is wanted instead.
+    EXPECT_TRUE(equipMostDamagingRangedWeapon(game, *fighter, nullptr));
+
+    EXPECT_FALSE(fighter->getCurrentAction());
+    EXPECT_EQ((std::vector<std::shared_ptr<Item>> {right, left}), hands());
+    EXPECT_EQ(2u, fighter->items().size());
+}
+
+TEST_F(BestWeapon, takes_the_carried_pistol_that_deals_the_most) {
+    auto right = hold(InventorySlots::rightWeapon, "right", 12);
+    auto left = hold(InventorySlots::leftWeapon, "left", 12);
+    carry("equal", 12);
+    auto stronger = carry("stronger", 13);
+
+    EXPECT_TRUE(equipMostDamagingRangedWeapon(game, *fighter, nullptr));
+
+    // The hands are cleared by the equip, not by the choice.
+    EXPECT_TRUE(isAboutToWield(*stronger));
+    EXPECT_EQ((std::vector<std::shared_ptr<Item>> {right, left}), hands());
+}
+
+TEST_F(BestWeapon, finds_no_ranged_weapon_among_melee_weapons) {
+    auto vibrosword = hold(InventorySlots::rightWeapon, "vibrosword", 3);
+    carry("saber", 8);
+
+    EXPECT_FALSE(equipMostDamagingRangedWeapon(game, *fighter, nullptr));
+
+    EXPECT_FALSE(fighter->getCurrentAction());
+    EXPECT_EQ(vibrosword, fighter->getEquippedItem(InventorySlots::rightWeapon));
+}
+
+TEST_F(BestWeapon, takes_the_melee_weapon_that_deals_the_most_into_empty_hands) {
+    carry("baton", 1);
+    auto saber = carry("saber", 8);
+    carry("vibrosword", 3);
+    carry("blaster", 13);
+
+    equipMostDamagingMeleeWeapon(game, *fighter, nullptr, false);
+
+    EXPECT_TRUE(isAboutToWield(*saber));
+}
+
+TEST_F(BestWeapon, keeps_the_pistol_when_no_melee_weapon_is_carried) {
+    auto pistol = hold(InventorySlots::rightWeapon, "pistol", 12);
+    carry("blaster", 13);
+
+    equipMostDamagingMeleeWeapon(game, *fighter, nullptr, false);
+
+    EXPECT_FALSE(fighter->getCurrentAction());
+    EXPECT_EQ(pistol, fighter->getEquippedItem(InventorySlots::rightWeapon));
+}
+
+TEST_F(BestWeapon, finds_a_main_hand_weapon_with_one_in_each_hand) {
+    auto right = hold(InventorySlots::rightWeapon, "right", 1);
+    auto left = hold(InventorySlots::leftWeapon, "left", 1);
+    carry("vibrosword", 3);
+    auto saber = carry("saber", 8);
+
+    equipMostDamagingMeleeWeapon(game, *fighter, nullptr, false);
+
+    EXPECT_TRUE(isAboutToWield(*saber));
+    EXPECT_EQ((std::vector<std::shared_ptr<Item>> {right, left}), hands());
+}
+
+TEST_F(BestWeapon, counts_the_damage_bonuses_of_a_weapon) {
+    // The kinds of damage a bonus can be of.
+    ON_CALL(engine.resourceModule().twoDas(), get(std::string("iprp_damagetype")))
+        .WillByDefault(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().columns({"label"}).row({"Bludgeoning"}).row({"Piercing"}).row({"Slashing"}).build())));
+    engine.initCombatTables();
+    auto bonus = Gff::Builder()
+                     .field(Gff::Field::newWord("PropertyName", static_cast<int>(ItemProperty::DamageBonus)))
+                     .field(Gff::Field::newWord("Subtype", 2))
+                     .field(Gff::Field::newWord("CostValue", 5))
+                     .build();
+    // Up to 4 and its bonus of 5, against up to 8.
+    auto baton = carry("baton", 1, 0, {std::move(bonus)});
+    carry("saber", 8);
+
+    equipMostDamagingMeleeWeapon(game, *fighter, nullptr, false);
+
+    EXPECT_TRUE(isAboutToWield(*baton));
+}
+
+TEST_F(BestWeapon, takes_an_off_hand_weapon_beside_a_melee_weapon) {
+    auto right = hold(InventorySlots::rightWeapon, "right", 8);
+    carry("baton", 1);
+    auto vibrosword = carry("vibrosword", 3);
+
+    equipMostDamagingMeleeWeapon(game, *fighter, nullptr, true);
+
+    EXPECT_TRUE(isAboutToWield(*vibrosword, InventorySlots::leftWeapon));
+    EXPECT_EQ(right, fighter->getEquippedItem(InventorySlots::rightWeapon));
+}
+
+TEST_F(BestWeapon, takes_no_off_hand_weapon_beside_a_pistol) {
+    auto pistol = hold(InventorySlots::rightWeapon, "pistol", 12);
+    carry("vibrosword", 3);
+
+    equipMostDamagingMeleeWeapon(game, *fighter, nullptr, true);
+
+    EXPECT_FALSE(fighter->getCurrentAction());
+    EXPECT_EQ(pistol, fighter->getEquippedItem(InventorySlots::rightWeapon));
+}
+
+TEST_F(BestWeapon, leaves_what_a_player_character_has_no_level_for) {
+    // The first level reaches what costs up to 100, the second up to 1000.
+    ON_CALL(engine.resourceModule().twoDas(), get(std::string("itemvalue")))
+        .WillByDefault(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().columns({"maxsingleitemvalue"}).row({"100"}).row({"1000"}).build())));
+    engine.initCombatTables();
+    Classes classes(engine.resourceModule().strings(), engine.resourceModule().twoDas());
+    CreatureClass soldier(ClassType::Soldier, classes, engine.resourceModule().strings(), engine.resourceModule().twoDas());
+    fighter->setPC(true);
+    fighter->attributes().addClassLevels(&soldier, 1);
+    auto vibrosword = carry("vibrosword", 3, 50);
+    carry("saber", 8, 500);
+
+    equipMostDamagingMeleeWeapon(game, *fighter, nullptr, false);
+
+    EXPECT_TRUE(isAboutToWield(*vibrosword));
 }
 
 TEST_F(HealingItem, treats_the_wounded_of_its_own_race) {

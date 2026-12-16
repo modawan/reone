@@ -74,9 +74,8 @@ std::shared_ptr<Item> runUnequip(
 
 /**
  * Chooses the melee weapon, from the inventory and the weapon in the hand,
- * that deals the most damage to \p versus and queues its equip. A ranged
- * weapon in that hand returns to the inventory at once, the off-hand item with
- * a main-hand one; each goes in by name, in its own stack.
+ * that deals the most damage to \p versus and queues its equip, which puts
+ * away a ranged weapon in that hand, the off-hand item with a main-hand one.
  */
 void equipMostDamagingMeleeWeapon(
     Game &game,
@@ -85,10 +84,11 @@ void equipMostDamagingMeleeWeapon(
     bool offHand);
 
 /**
- * Chooses the ranged weapon with the best attack against \p versus and queues
- * its equip into the main hand. Whenever the main hand holds anything the
- * off-hand item returns to the inventory at once, by name, in its own stack.
- * False when no better ranged weapon than the one held was found.
+ * Chooses the ranged weapon that deals the most damage to \p versus and queues
+ * its equip into the main hand. A ranged weapon in the main hand stays there,
+ * with nothing moved, unless another deals more. One in the off hand is no
+ * candidate, as moving it would empty that hand. False when the creature has no
+ * ranged weapon it can equip.
  */
 bool equipMostDamagingRangedWeapon(
     Game &game,
