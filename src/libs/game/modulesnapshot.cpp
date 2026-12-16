@@ -1283,6 +1283,11 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeCreature(
     // identity the module's saved graph gives that area. A creature that
     // stands in no area, as one held in limbo, names the invalid object.
     put(*result, Gff::Field::newDword("AreaId", creatureAreaId(creature, ids)));
+    if (auto encounter = creature.savedReference(Creature::kSpawnedByReference); encounter && ids.contains(*encounter)) {
+        put(*result, Gff::Field::newDword(Creature::kSpawnedByReference, ids.objectId(*encounter)));
+    } else {
+        removeSaveField(*result, Creature::kSpawnedByReference);
+    }
     writeCreatureState(*result, creature);
     writeCreatureAttributes(*result, creature);
     writeCreatureScripts(*result, creature);

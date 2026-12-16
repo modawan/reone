@@ -19,6 +19,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+
+#include <glm/gtx/norm.hpp>
 
 #include "reone/game/combattables.h"
 #include "reone/game/di/services.h"
@@ -36,6 +39,7 @@
 #include "reone/resource/provider/2das.h"
 #include "reone/resource/provider/gffs.h"
 #include "reone/resource/strings.h"
+#include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
 
 using namespace reone::resource;
@@ -231,8 +235,10 @@ static constexpr float kCreaturePointBase = 1.5f;
 static constexpr int kCreaturePointTableSize = 50;
 // A spawn point hands its creature to the safe-location search within this radius.
 static constexpr float kSpawnPointPlacementRadius = 20.0f;
-// The first title's hostile tally counts creatures within this box around the entrant.
+// The first title's hostile tally counts creatures within this box around whoever set the encounter off.
 static constexpr float kHostileTallyExtent = 30.0f;
+// How long a wave that found no room waits before it tries again.
+static constexpr float kNoRoomWaitSeconds = 0.5f;
 // The spawn option of an encounter that spawns again; its respawn limit when it has none.
 static constexpr int kContinuousSpawnOption = 1;
 static constexpr int kUnlimitedRespawns = -1;
@@ -248,7 +254,10 @@ static constexpr int kExitedEvent = static_cast<int>(SavedSignalEventType::Exite
 static constexpr int kExhaustedEvent = static_cast<int>(SavedSignalEventType::EncounterExhausted);
 
 void Encounter::update(float dt) {
-    spawnNext();
+    _noRoomWait = std::max(0.0f, _noRoomWait - dt);
+    if (_noRoomWait == 0.0f) {
+        spawnWave();
+    }
     updateRespawn();
     if (_active) {
         updateHeartbeat();
@@ -324,25 +333,23 @@ void Encounter::receiveExitedSignal(const std::shared_ptr<Object> &exiting) {
 }
 
 // A wave is chosen once per activation, when a creature hostile to the
-// encounter stands inside it. The first title also needs points in its
-// budget.
+// encounter stands inside it. The first title gives each wave a budget of its
+// own.
 void Encounter::spawnIfAppropriate(uint32_t triggeringId) {
     if (!_active || _savedRuntimeState.started) {
         return;
     }
-    if (!updateActivation(triggeringId)) {
+    const auto activator = findActivator(triggeringId);
+    if (!activator) {
         return;
     }
+    _activator = activator;
     if (_game.isTSL()) {
         chooseWaveByCount();
-        _savedRuntimeState.started = true;
-        return;
+    } else {
+        chooseWaveByPoints(waveBudget(*activator));
     }
-    addToSpawnPool();
-    if (_spawnPool > 0.0f) {
-        chooseWaveByPoints();
-        _savedRuntimeState.started = true;
-    }
+    _savedRuntimeState.started = true;
 }
 
 bool Encounter::isHostileTo(const Creature &creature) const {
@@ -350,12 +357,13 @@ bool Encounter::isHostileTo(const Creature &creature) const {
     return isEnemyReputation(creature.getReputationFrom(_faction));
 }
 
-// Whether a living creature hostile to the encounter is inside it. The
-// creature that just entered counts wherever it stands within the area's
-// width. A player-only encounter needs a player character or party member.
-bool Encounter::updateActivation(uint32_t triggeringId) {
+// A living creature hostile to the encounter inside it: the creature that just
+// entered, or else the leader, or else any other. The creature that just
+// entered counts wherever it stands within the area's width. A player-only
+// encounter needs a player character or party member.
+std::shared_ptr<Creature> Encounter::findActivator(uint32_t triggeringId) const {
     if (_geometry.empty()) {
-        return false;
+        return nullptr;
     }
     auto area = _game.module()->area();
     float minX = _geometry.front().x;
@@ -368,7 +376,8 @@ bool Encounter::updateActivation(uint32_t triggeringId) {
         minY = std::min(minY, point.y);
         maxY = std::max(maxY, point.y);
     }
-    bool activated = false;
+    const auto leader = _game.party().getLeader();
+    std::shared_ptr<Creature> activator;
     for (const auto &object : area->getObjectsByType(ObjectType::Creature)) {
         const auto &creature = static_cast<const Creature &>(*object);
         const glm::vec3 offset {creature.position() - _position};
@@ -384,14 +393,19 @@ bool Encounter::updateActivation(uint32_t triggeringId) {
         if (_playerOnly && !creature.isPC() && !_game.party().isMember(creature)) {
             continue;
         }
-        activated = true;
+        if (creature.id() == triggeringId) {
+            return std::static_pointer_cast<Creature>(object);
+        }
+        if (!activator || object == leader) {
+            activator = std::static_pointer_cast<Creature>(object);
+        }
     }
-    return activated;
+    return activator;
 }
 
 void Encounter::chooseWaveByCount() {
     std::vector<PendingSpawn> wave;
-    int wanted = _recCreatures + randomInt(0, _maxCreatures - _recCreatures);
+    int wanted = _recCreatures + randomInt(0, std::max(0, _maxCreatures - _recCreatures));
     if (wanted > 0 && !_creatures.empty()) {
         // Single-spawn creatures come first, one each.
         bool allSingle = true;
@@ -446,88 +460,96 @@ void Encounter::chooseWaveByCount() {
         return;
     }
     _pendingSpawns.insert(_pendingSpawns.end(), wave.begin(), wave.end());
-    if (!_spawnPoints.empty()) {
-        _spawnsPerPoint = static_cast<int>(_pendingSpawns.size()) / static_cast<int>(_spawnPoints.size());
-    }
+    _spawnPointIndex = 0;
+    _spawnsAtPoint = 0;
+    _spawnsPerPoint = 0;
 }
 
-// One chosen creature appears per update. When the encounter has spawn points
-// it appears round the point chosen for whoever entered, or round the world
-// origin when no one did; failing that, or without spawn points, it appears at
-// the first open spot in sight of the encounter's position. A creature that
-// cannot appear yet is tried again next update.
-void Encounter::spawnNext() {
+// The chosen creatures appear at once, in order, as far as there is room; the
+// rest are tried again a little later, or once one of the others is gone. One
+// whose template is missing is left out. When none of the others is left and
+// the next still finds no room, the rest never appear. The encounter is
+// exhausted once none is left to appear and none to destroy.
+void Encounter::spawnWave() {
     if (_pendingSpawns.empty()) {
         return;
     }
-    auto area = _game.module()->area();
-    const auto entrant = std::dynamic_pointer_cast<Creature>(lastEntered());
-    glm::vec3 spawnPosition {0.0f};
-    std::optional<float> spawnFacing;
-    bool atSpawnPoint = false;
-    if (!_spawnPoints.empty()) {
-        int index;
-        if (_game.isTSL()) {
-            if (_spawnsPerPoint == 0) {
-                _spawnsPerPoint = static_cast<int>(_pendingSpawns.size()) / static_cast<int>(_spawnPoints.size());
-            }
-            if (_spawnsAtPoint == _spawnsPerPoint) {
-                ++_spawnPointIndex;
-                _spawnsAtPoint = 0;
-                if (_spawnPointIndex >= static_cast<int>(_spawnPoints.size())) {
-                    _spawnPointIndex = 0;
-                }
-            }
-            index = _spawnPointIndex;
-            ++_spawnsAtPoint;
-        } else {
-            // The first title uses the point furthest from whoever entered.
-            index = 0;
-            if (entrant) {
-                float furthest = -1.0f;
-                for (size_t i = 0; i < _spawnPoints.size(); ++i) {
-                    const glm::vec3 offset {_spawnPoints[i].position - entrant->position()};
-                    const float distance2 = glm::dot(offset, offset);
-                    if (distance2 > furthest) {
-                        furthest = distance2;
-                        index = static_cast<int>(i);
-                    }
-                }
-            }
+    while (!_pendingSpawns.empty()) {
+        const auto result = spawnNext();
+        if (result == SpawnResult::NoRoom) {
+            _noRoomWait = kNoRoomWaitSeconds;
+            break;
         }
-        if (entrant) {
-            spawnPosition = _spawnPoints[index].position;
-            // A spawn point's orientation is its clockwise bearing from north.
-            spawnFacing = -_spawnPoints[index].orientation;
-        }
-        atSpawnPoint = true;
+        _pendingSpawns.erase(_pendingSpawns.begin());
     }
+    const bool lastTry = std::exchange(_lastTry, false);
+    if (_savedRuntimeState.numberSpawned != 0 || (!_pendingSpawns.empty() && !lastTry)) {
+        return;
+    }
+    if (!_pendingSpawns.empty()) {
+        warn(str(boost::format("Encounter %s has no room for the last %d of its creatures") % _tag % _pendingSpawns.size()));
+        _pendingSpawns.clear();
+    }
+    exhaust();
+}
+
+// The spawn point the next creature appears round. In the first title it is
+// the one furthest from whoever set the encounter off, or from the encounter
+// when that creature is gone; in the sequel each takes an equal share of the
+// wave in turn, at least one.
+const Encounter::SpawnPoint &Encounter::nextSpawnPoint() {
+    if (_game.isTSL()) {
+        if (_spawnsPerPoint == 0) {
+            _spawnsPerPoint = std::max(1, static_cast<int>(_pendingSpawns.size() / _spawnPoints.size()));
+        }
+        if (_spawnsAtPoint == _spawnsPerPoint) {
+            _spawnPointIndex = (_spawnPointIndex + 1) % static_cast<int>(_spawnPoints.size());
+            _spawnsAtPoint = 0;
+        }
+        return _spawnPoints[_spawnPointIndex];
+    }
+    const auto activator = _activator.resolve();
+    const glm::vec3 from {activator ? activator->position() : _position};
+    return *std::max_element(_spawnPoints.begin(), _spawnPoints.end(), [&from](const auto &a, const auto &b) {
+        return glm::distance2(a.position, from) < glm::distance2(b.position, from);
+    });
+}
+
+// A creature appears round its spawn point, facing as the point does; failing
+// that, or without spawn points, at the first open spot in sight of the
+// encounter's position.
+Encounter::SpawnResult Encounter::spawnNext() {
+    auto area = _game.module()->area();
     const auto &next = _pendingSpawns.front();
     auto creature = _game.newCreatureFromBlueprint(next.resRef);
     if (!creature) {
-        return;
+        warn(str(boost::format("Encounter %s names a missing creature: %s") % _tag % next.resRef));
+        return SpawnResult::Missing;
     }
+    const SpawnPoint *point = _spawnPoints.empty() ? nullptr : &nextSpawnPoint();
     std::optional<glm::vec3> placed;
-    if (atSpawnPoint) {
-        placed = area->computeSafeLocation(spawnPosition, kSpawnPointPlacementRadius, *creature, false);
+    if (point) {
+        placed = area->computeSafeLocation(point->position, kSpawnPointPlacementRadius, *creature, false);
     }
     if (!placed) {
         placed = area->findOpenSpotInSight(_position, *creature);
     }
     if (!placed) {
         _game.destroyRuntimeObjectGraph(creature);
-        return;
+        return SpawnResult::NoRoom;
     }
     creature->joinEncounter(*this);
     creature->setPosition(*placed);
     area->landObject(*creature);
-    if (atSpawnPoint && spawnFacing) {
-        creature->setFacing(*spawnFacing);
+    if (point) {
+        // A spawn point's orientation is its clockwise bearing from north.
+        creature->setFacing(-point->orientation);
+        ++_spawnsAtPoint;
     }
     ++_savedRuntimeState.numberSpawned;
-    _pendingSpawns.erase(_pendingSpawns.begin());
     area->add(creature);
     area->signalEntered(*creature);
+    return SpawnResult::Spawned;
 }
 
 // A continuous encounter that resets re-arms once its reset time has passed
@@ -552,8 +574,6 @@ void Encounter::updateRespawn() {
     state.lastSpawnTime = 0;
     _active = true;
     spawnIfAppropriate(script::kObjectInvalid);
-    _spawnPool = 0.0f;
-    state.spawnPoolActive = 0.0f;
 }
 
 // A due heartbeat is signalled as an event; the first check, with no stamp,
@@ -576,18 +596,27 @@ void Encounter::receiveHeartbeatSignal() {
     }
 }
 
-void Encounter::removeSpawnedCreature(float challengeRating) {
+// The rest of the wave still waiting to appear gets one more try before the
+// encounter is exhausted.
+void Encounter::removeSpawnedCreature() {
     auto &state = _savedRuntimeState;
     if (state.numberSpawned == 0) {
         return;
     }
-    if (!_game.isTSL()) {
-        state.spawnPoolActive = std::max(0.0f, state.spawnPoolActive - creaturePoints(challengeRating));
-    }
     --state.numberSpawned;
+    _noRoomWait = 0.0f;
     if (state.numberSpawned != 0) {
         return;
     }
+    if (_pendingSpawns.empty()) {
+        exhaust();
+    } else {
+        _lastTry = true;
+    }
+}
+
+void Encounter::exhaust() {
+    auto &state = _savedRuntimeState;
     _game.queueScriptEvent(*this, *this, Event(kExhaustedEvent));
     if (_reset) {
         state.lastSpawnDay = _game.worldTimeDay();
@@ -634,31 +663,25 @@ float Encounter::minimumCreaturePoints() const {
     return _creatures.empty() ? 0.0f : creaturePoints(_creatures.back()._cr);
 }
 
-// Each activation adds points for a level two below the hostiles present
-// (by their points' weight), raised by the encounter's difficulty.
-void Encounter::addToSpawnPool() {
+// The points of a creature two levels below the hostiles present (by their
+// points' weight), raised by the encounter's difficulty.
+float Encounter::waveBudget(const Creature &activator) {
     auto &state = _savedRuntimeState;
-    state.areaPoints = tallyHostilePoints();
-    if (state.areaPoints == 0.0f) {
-        return;
-    }
+    state.areaPoints = tallyHostilePoints(activator);
     const double hostileLevel = std::log(static_cast<double>(state.areaPoints) * kHostilePointsShare) / std::log(static_cast<double>(kCreaturePointBase));
     const int level = static_cast<int>(hostileLevel + 0.5) + _difficulty;
-    _spawnPool += creaturePoints(static_cast<float>(level - 1));
+    return creaturePoints(static_cast<float>(level - 1));
 }
 
-// Hostile living creatures around whoever entered, at their level's points;
-// creatures other than player characters count at half their level.
-float Encounter::tallyHostilePoints() const {
-    const auto entrant = std::dynamic_pointer_cast<Creature>(lastEntered());
-    if (!entrant) {
-        return 0.0f;
-    }
+// Hostile living creatures around whoever set the encounter off, at their
+// level's points; creatures other than player characters count at half their
+// level.
+float Encounter::tallyHostilePoints(const Creature &activator) const {
     auto area = _game.module()->area();
     float points = 0.0f;
     for (const auto &object : area->getObjectsByType(ObjectType::Creature)) {
         const auto &creature = static_cast<const Creature &>(*object);
-        const glm::vec3 offset {creature.position() - entrant->position()};
+        const glm::vec3 offset {creature.position() - activator.position()};
         if (std::abs(offset.x) > kHostileTallyExtent || std::abs(offset.y) > kHostileTallyExtent) {
             continue;
         }
@@ -674,12 +697,12 @@ float Encounter::tallyHostilePoints() const {
     return points;
 }
 
-void Encounter::chooseWaveByPoints() {
+void Encounter::chooseWaveByPoints(float budget) {
     const int recommended = _recCreatures - _savedRuntimeState.numberSpawned;
     std::vector<PendingSpawn> wave;
-    chooseInitialWave(wave);
+    chooseInitialWave(wave, budget);
     if (recommended > static_cast<int>(wave.size())) {
-        if (_spawnPool > minimumCreaturePoints()) {
+        if (budget > minimumCreaturePoints()) {
             int index = static_cast<int>(wave.size()) - 1;
             for (; index >= 0 && recommended > static_cast<int>(wave.size()); --index) {
                 replaceWithCheaper(wave, static_cast<size_t>(index));
@@ -691,25 +714,23 @@ void Encounter::chooseWaveByPoints() {
             padWave(wave);
         }
     }
-    if (minimumCreaturePoints() > _spawnPool) {
-        _spawnPool = 0.0f;
-    }
     _pendingSpawns.insert(_pendingSpawns.end(), wave.begin(), wave.end());
 }
 
 // Spend the budget from the highest challenge rating down: single-spawn
 // creatures cost nothing, a creature alone at its rating is repeated while
 // the budget lasts, and creatures sharing a rating are drawn among at random.
-void Encounter::chooseInitialWave(std::vector<PendingSpawn> &wave) {
+void Encounter::chooseInitialWave(std::vector<PendingSpawn> &wave, float budget) {
     const int limit = _maxCreatures - _savedRuntimeState.numberSpawned;
-    float remaining = _spawnPool - _savedRuntimeState.spawnPoolActive;
+    float remaining = budget;
     const float tolerance = remaining / kBudgetToleranceDivisor;
     size_t index = 0;
     while (index < _creatures.size() && static_cast<int>(wave.size()) < limit && remaining > 0.0f) {
-        const auto &creature = _creatures[index];
+        auto &creature = _creatures[index];
         const float points = creaturePoints(creature._cr);
         if (creature._singleSpawn && !creature._used) {
             wave.push_back(creature.pendingSpawn());
+            creature._used = true;
             ++index;
             continue;
         }
@@ -718,20 +739,16 @@ void Encounter::chooseInitialWave(std::vector<PendingSpawn> &wave) {
             continue;
         }
         if (index + 1 >= _creatures.size() || _creatures[index + 1]._cr != creature._cr) {
-            bool used = creature._used;
-            while (remaining + tolerance >= points && static_cast<int>(wave.size()) < limit) {
-                if (creature._singleSpawn && used) {
-                    break;
-                }
+            while (!creature._singleSpawn && remaining + tolerance >= points && static_cast<int>(wave.size()) < limit) {
                 wave.push_back(creature.pendingSpawn());
                 remaining -= points;
-                used = true;
             }
             ++index;
             continue;
         }
         size_t last = index;
-        int singles = 1;
+        int singles = creature._singleSpawn ? 1 : 0;
+        creature._tried = false;
         while (last + 1 < _creatures.size() && _creatures[last + 1]._cr == creature._cr) {
             ++last;
             _creatures[last]._tried = false;
@@ -767,6 +784,13 @@ void Encounter::replaceWithCheaper(std::vector<PendingSpawn> &wave, size_t index
     const float budgetPoints = creaturePoints(wave[index].challengeRating);
     if (budgetPoints == minimumCreaturePoints()) {
         return;
+    }
+    // A creature swapped out may be chosen again.
+    const auto swapped = std::find_if(_creatures.begin(), _creatures.end(), [&](const auto &creature) {
+        return creature._used && creature._cr == wave[index].challengeRating && creature._resRef == wave[index].resRef;
+    });
+    if (swapped != _creatures.end()) {
+        swapped->_used = false;
     }
     wave.erase(wave.begin() + static_cast<std::ptrdiff_t>(index));
     float budget = budgetPoints;

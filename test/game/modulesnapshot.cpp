@@ -758,6 +758,25 @@ TEST_F(SnapshotFixture, rewrites_perception_shadow_ids_from_detached_namespace) 
     EXPECT_NE(rewritten, 77u);
 }
 
+TEST_F(SnapshotFixture, saves_the_encounter_a_creature_belongs_to) {
+    auto encounter = game.newEncounter();
+    TestGameModule::addSnapshotObject(*area, encounter);
+    auto spawned = game.newCreature();
+    spawned->setPC(false);
+    spawned->joinEncounter(*encounter);
+    TestGameModule::addSnapshotObject(*area, spawned);
+
+    auto result = ModuleSnapshotBuilder(game, "module003").build();
+    ASSERT_TRUE(result) << result.message;
+    auto git = readGff(result.snapshot->gitBytes);
+    auto record = recordById(*git, "Creature List", spawned->id());
+    ASSERT_TRUE(record);
+    EXPECT_EQ(record->getUint("SpawnedBy"), encounter->id());
+
+    spawned->leaveEncounter();
+    EXPECT_FALSE(spawned->isEncounterCreature());
+}
+
 TEST_F(SnapshotFixture, last_damager_round_trips_as_exact_saved_reference) {
     auto victim = game.newCreature();
     victim->setPC(false);

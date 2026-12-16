@@ -1832,7 +1832,7 @@ void Area::doDestroyObject(uint32_t objectId, bool destroyRuntimeObject) {
     }
 
     // A destroyed encounter creature no longer counts against its wave.
-    if (auto creature = dyn_cast<Creature>(object); creature && creature->isEncounterCreature() && !creature->hasLeftEncounter()) {
+    if (auto creature = dyn_cast<Creature>(object)) {
         creature->leaveEncounter();
     }
     // An area of effect that goes runs OnExit at once for those still inside,
