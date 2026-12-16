@@ -242,12 +242,7 @@ void AreaMusicPlayer::stopSounds() {
     switchMusic(false);
     _battleOn = false;
     _countdown = 0;
-    if (_ambient) {
-        _ambient->stop();
-    }
-    _ambientFadeStart.reset();
-    _ambientOn = false;
-    _ambientFailed = false;
+    stopAmbientSound();
 }
 
 // A movie turns the music off only once the area's sounds have started: before
@@ -261,12 +256,7 @@ void AreaMusicPlayer::stopSoundsForMovie() {
     }
     _battleOn = false;
     _countdown = 0;
-    if (_ambient) {
-        _ambient->stop();
-    }
-    _ambientFadeStart.reset();
-    _ambientOn = false;
-    _ambientFailed = false;
+    stopAmbientSound();
 }
 
 // The area's music ends with it. The conversation's track fades out while
@@ -356,6 +346,7 @@ void AreaMusicPlayer::switchAmbientSound(bool play) {
         if (isAmbientPlaying() && !_ambientFadeStart) {
             _ambientFadeStart = _services.system.clock.millis();
         }
+        _ambientClip.reset();
         _ambientOn = false;
         _ambientFailed = false;
         return;
@@ -365,16 +356,29 @@ void AreaMusicPlayer::switchAmbientSound(bool play) {
         return;
     }
     if (!isAmbientPlaying()) {
-        _ambient = _services.audio.mixer.play(
-            _services.resource.audioClips.get(ambientTrack(ambientTrackRow())),
-            AudioType::Sound, kAreaWideAmbientSoundGroup, 1.0f, true);
+        if (!_ambientClip) {
+            _ambientClip = _services.resource.audioClips.request(ambientTrack(ambientTrackRow()));
+        }
+        _ambient = _services.audio.mixer.playPending(_ambientClip, AudioType::Sound, kAreaWideAmbientSoundGroup, 1.0f, true);
         _ambientFadeStart.reset();
         _ambientFailed = !_ambient;
         if (_ambient) {
             applyAmbientVolume();
+        } else {
+            _ambientClip.reset();
         }
     }
     _ambientOn = true;
+}
+
+void AreaMusicPlayer::stopAmbientSound() {
+    if (_ambient) {
+        _ambient->stop();
+    }
+    _ambientClip.reset();
+    _ambientFadeStart.reset();
+    _ambientOn = false;
+    _ambientFailed = false;
 }
 
 // A track that was playing stops and the background music starts again.
@@ -435,6 +439,10 @@ void AreaMusicPlayer::battleMusicTrackChanged(const Area &area, int previousTrac
 
 void AreaMusicPlayer::playAmbientSound(const Area &area, bool play) {
     if (plays(area)) {
+        // Asking again asks for the clip again, whatever came of the last one.
+        if (!isAmbientPlaying()) {
+            _ambientClip.reset();
+        }
         switchAmbientSound(play);
     }
 }
@@ -487,6 +495,7 @@ void AreaMusicPlayer::setNight(bool night) {
     // A loop that failed is tried again with this part's track.
     if (previousAmbient != ambientTrack(ambientTrackRow())) {
         _ambientFailed = false;
+        _ambientClip.reset();
     }
     if (!_battleOn && _musicOn && isMusicPlaying() && !_fadeStart && _playingResRef == previousMusic &&
         previousMusic != backgroundTrack()) {
@@ -541,6 +550,9 @@ void AreaMusicPlayer::update(float dt, bool clockRuns) {
     // change, starts again.
     if (_started && _ambientOn && !_ambientFailed && !isAmbientPlaying()) {
         switchAmbientSound(true);
+    }
+    if (_ambientClip && _ambient->duration() > 0.0f) {
+        _ambientClip.reset();
     }
     if (isMusicPlaying() || !clockRuns) {
         return;

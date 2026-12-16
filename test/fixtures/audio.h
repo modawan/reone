@@ -77,6 +77,14 @@ bool openTestContext(Context &context);
 /** A short silent mono clip, for a source a test plays without listening to it. */
 std::shared_ptr<AudioClip> silentClip();
 
+/** A clip being decoded, whose decoding the test ends when it likes. */
+class TestPendingClip : public IPendingClip {
+public:
+    std::optional<std::shared_ptr<AudioClip>> poll() override { return result; }
+
+    std::optional<std::shared_ptr<AudioClip>> result;
+};
+
 class MockAudioMixer : public IAudioMixer, boost::noncopyable {
 public:
     MockAudioMixer();
