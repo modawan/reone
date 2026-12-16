@@ -17,6 +17,7 @@
 
 #include "reone/system/jobs.h"
 
+#include "reone/system/profilezone.h"
 #include "reone/system/threadutil.h"
 
 namespace reone {
@@ -78,7 +79,13 @@ void JobService::startWorkers() {
     for (int i = 0; i < _options.workers; ++i) {
         _workers.push_back(startThread(
             "job" + std::to_string(i + 1),
-            [this]() { workerLoop(); }));
+            [this]() {
+                // Named here to keep Tracy's client, and the port it listens
+                // on, out of the launcher. The launcher links startThread, and
+                // stays open while the engine runs.
+                R_PROFILE_THREAD_NAME(threadName().c_str());
+                workerLoop();
+            }));
     }
 }
 

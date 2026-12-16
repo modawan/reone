@@ -27,6 +27,7 @@
 #include "reone/resource/exception/notfound.h"
 #include "reone/resource/gameprobe.h"
 #include "reone/system/framerate.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stringutil.h"
 #include "reone/system/unicodeutil.h"
@@ -249,6 +250,7 @@ bool Engine::showLoadFrame() {
         showCursor(false);
     }
     _window->swapNow();
+    R_PROFILE_FRAME_MARK();
     _services->audio.mixer.render();
     return true;
 }
@@ -293,6 +295,8 @@ int Engine::run() {
     // system boot, so it was routinely days.
     _ticks = clock.micros();
 
+    // Startup is a frame of its own.
+    R_PROFILE_FRAME_MARK();
     bool quit = false;
     while (!quit) {
         // Debug and trace lines wait in the log's buffer; flushing each frame
@@ -322,6 +326,7 @@ int Engine::run() {
             break;
         }
         _profiler->measure(kMainThreadName, kProfilerInputTimeIndex, [this, &quit]() {
+            R_PROFILE_ZONE("input");
             // A handler can start a load. Once the application has quit
             // during one, what is left in the queue reaches nothing: the game
             // it was meant for has been given up.
@@ -363,6 +368,7 @@ int Engine::run() {
             frameTime = discontinuity ? 0.0f : kReferenceFrameTime;
         }
         _profiler->measure(kMainThreadName, kProfilerUpdateTimeIndex, [this, &frameTime]() {
+            R_PROFILE_ZONE("update");
             imguiNewFrame();
             _game->update(frameTime);
             // The system translates keys into text only while the console, a
@@ -394,6 +400,7 @@ int Engine::run() {
             _profiler->update(frameTime);
         });
         _profiler->measure(kMainThreadName, kProfilerRenderGraphicsTimeIndex, [this, &quit]() {
+            R_PROFILE_ZONE("graphics");
             _services->graphics.statistic.resetDrawCalls();
             if (_options.graphics.pbr) {
                 _services->graphics.pbrTextures.refresh();
@@ -409,7 +416,9 @@ int Engine::run() {
             captureIfRequested(quit);
             _window->swap();
         });
+        R_PROFILE_FRAME_MARK();
         _profiler->measure(kMainThreadName, kProfilerRenderAudioTimeIndex, [this]() {
+            R_PROFILE_ZONE("audio");
             _services->audio.mixer.render();
         });
     }
