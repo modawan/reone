@@ -192,8 +192,8 @@ void Placeable::deserializeAll(
     gff.readBool(_minOneHP, "Min1HP");
     _lock.deserialize(gff, _game.isTSL(), true);
     _trap.deserialize(gff);
-    // A placeable keeps the DCs its record stores, saved or placed.
-    _trap.deserializeArming(gff, _game, false);
+    _trap.resolveTriggeredScript(_game);
+    _trap.deserializeArming(gff, identityContext);
     gff.readByte(_usable, "Useable");
     gff.readBool(_notBlastable, "NotBlastable");
     gff.readBool(_groundPile, "GroundPile");
@@ -598,9 +598,6 @@ int Placeable::savingThrow(SavingThrow save) const {
 
 // Traps
 
-// The setter's Demolitions rank counts at a twentieth in a mine's blast at a
-// placeable.
-static constexpr int kMineBlastRankDivisor = 20;
 // A fragmentation mine's blast at a placeable goes off this far below it.
 static constexpr float kFragmentationMineDrop = 2.0f;
 
@@ -613,15 +610,19 @@ void Placeable::triggerTrap(const std::shared_ptr<Creature> &caller, bool force)
 void Placeable::armMine(int trapType, int detectDC, int disarmDC, int ownerDemolitionsSkill,
                         const std::shared_ptr<Trigger> &linkedMine,
                         const std::shared_ptr<Creature> &setter, int blastBonus, bool blast) {
-    _trap.armMine(_game, trapType, detectDC, disarmDC, ownerDemolitionsSkill,
+    _trap.armMine(*this, trapType, detectDC, disarmDC, ownerDemolitionsSkill,
                   linkedMine, setter, blastBonus, blast);
 }
 
 // A blast that breaks the lock, checked against the DC to open it, unlocks
 // the placeable at once and tells it that its setter unlocked it. Either way
 // the setter becomes the placeable's latest entrant.
-void Placeable::updateMineBlast(float dt) {
-    auto blast = _trap.updateMineBlast(dt, kMineBlastRankDivisor, _lock.unlockDC(_game));
+void Placeable::receiveMineSignal(const std::shared_ptr<Creature> &caller, const MineSignal &signal) {
+    if (!signal.blast) {
+        triggerTrap(caller, signal.force);
+        return;
+    }
+    const auto blast = _trap.mineBlast(caller, signal.blastBonus, _lock.unlockDC(_game));
     if (!blast) {
         return;
     }
@@ -649,7 +650,6 @@ void Placeable::updateMineBlast(float dt) {
 void Placeable::update(float dt) {
     updateHeartbeat();
     Object::update(dt);
-    updateMineBlast(dt);
     updateOpenStateAnimation();
     if (_isBodyBag) {
         updateBodyBagPresentation();

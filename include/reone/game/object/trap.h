@@ -61,12 +61,37 @@ struct MineBlast {
     std::shared_ptr<Creature> setter;
     /** The setter's Demolitions rank. */
     int rank {0};
-    /** The blast's check: a share of the rank, the mine's bonus and a roll of 20. */
+    /** The bonus of the mine's type. */
+    int bonus {0};
+    /** The blast's check: half the rank, the mine's bonus and a roll of 20. */
     int total {0};
     /** The lock's DC the check is against. */
     int lockDC {0};
     /** Whether the blast breaks the lock. */
     bool opens {false};
+};
+
+/**
+ * What a door or placeable is told about the mine on it (script event 26). Its
+ * trap goes off on the caller, or a mine the caller set blows at its lock, or
+ * a door whose lock was blown swings open.
+ */
+struct MineSignal {
+    /** Whether the trap goes off on a caller it is not hostile to. */
+    bool force {false};
+    /** Whether the mine blows at the lock. */
+    bool blast {false};
+    /** The blast's bonus, of the mine's type. */
+    int blastBonus {0};
+    /** Whether the door swings open. */
+    bool opensDoor {false};
+
+    MineSignal() = default;
+    /** Read a signal from its event's integers; one the event lacks is 0. */
+    explicit MineSignal(const std::vector<int32_t> &integers);
+
+    /** Send the signal to the door or placeable after a delay. */
+    void queue(Object &target, const Object &caller, uint32_t delayMilliseconds) const;
 };
 
 /**
@@ -103,24 +128,33 @@ public:
     /** Read the fields every trapped record shares: type, flags, scripts and the setter's Demolitions skill. */
     void deserialize(const resource::Gff &gff);
 
-    /**
-     * Read the armed flag and the DCs a door or placeable record keeps. With
-     * keepShiftedDCs, a DC the record lacks becomes the current one as
-     * shifted for difficulty.
-     */
-    void deserializeArming(const resource::Gff &gff, const Game &game, bool keepShiftedDCs);
+    /** An empty or "default" trap script means the trap type's own script. */
+    void resolveTriggeredScript(const Game &game);
+
+    /** Read the armed flag, the DCs and the linked mine trigger a door or placeable record keeps. */
+    void deserializeArming(const resource::Gff &gff, const SerializedIdentityContext &identityContext);
+
+    /** Find the linked mine trigger a saved record named. */
+    void bindSavedReferences(const Game &game);
 
     /** Take the DCs of the trap's type; a blank cell keeps the current one. */
     void loadTypeDCs(const Game &game);
 
+    /** Read the DCs a saved trap trigger keeps; one its record lacks stays as it is. */
+    void deserializeMineDCs(const resource::Gff &gff);
+
     /**
-     * The DC to find the trap. In TSL the difficulty shifts it: by -5 on easy
-     * and +5 on hard. KotOR reads it as stored.
+     * The DC to find the trap. In TSL the difficulty shifts it, by -5 on easy
+     * and +5 on hard, to no less than 1. KotOR reads it as stored.
      */
     int detectDC(const Game &game) const;
 
     /** The DC to disarm the trap, shifted for difficulty as the detect DC is. */
     int disarmDC(const Game &game) const;
+
+    /** The DCs as they are stored and saved, before any difficulty shift. */
+    int storedDetectDC() const { return _detectDC; }
+    int storedDisarmDC() const { return _disarmDC; }
 
     /**
      * The trap goes off on the caller, unless the caller is immune to traps
@@ -156,7 +190,7 @@ public:
      * mine tries to blow the object's lock a few seconds later.
      */
     void armMine(
-        const Game &game,
+        Object &owner,
         int trapType,
         int detectDC,
         int disarmDC,
@@ -176,11 +210,10 @@ public:
     void hide();
 
     /**
-     * Count down to a mine's blast. A blast comes due only on a trap still
-     * armed; its check takes the setter's Demolitions rank divided by
-     * rankDivisor, and opens the lock when it reaches lockDC.
+     * The blast of a mine set on the object, against its lock's DC: none on a
+     * trap no longer armed.
      */
-    std::optional<MineBlast> updateMineBlast(float dt, int rankDivisor, int lockDC);
+    std::optional<MineBlast> mineBlast(const std::shared_ptr<Creature> &setter, int bonus, int lockDC) const;
 
     /** Report a mine's blast at a door to the player, its check in full. The mine is spent. */
     void reportMineBlast(Game &game, const MineBlast &blast);
@@ -206,6 +239,7 @@ public:
     uint32_t disarmer() const { return _disarmer; }
     /** The TSL mine trigger that marks a mine set on the door or placeable; none once it is gone. */
     std::shared_ptr<Trigger> linkedMine() const;
+    const SavedObjectReference &linkedMineReference() const { return _linkedMine; }
     /**
      * Whether the trap counts among the area's traps: while armed, and after a
      * disarm signal disarmed it, until a disarm or recover by skill takes it
@@ -215,30 +249,11 @@ public:
     TrapDetection &detection() { return _detection; }
     const TrapDetection &detection() const { return _detection; }
 
-    void setTriggeredScript(std::string script) { _triggeredScript = std::move(script); }
     void setDisarmDC(int dc) { _disarmDC = dc; }
 
 private:
-    /** How a difficulty shift settles a DC. */
-    enum class DCRule {
-        /** The DC is a whole number: a shifted DC at or below 0 reads as 1. */
-        Whole,
-        /**
-         * The DC is a byte: the shift wraps it around 256, so an easy shift
-         * takes a DC under 5 up near 255, and a DC that lands on 0 reads as 1.
-         */
-        Byte,
-        /**
-         * The shift is taken in full: a shifted DC at or below 0 reads as 1,
-         * and one past 255 wraps, the DC being a byte.
-         */
-        ClampedByte
-    };
-
-    /** The kind of object the trap is on, which sets its DC rules and defaults. */
+    /** The kind of object the trap is on, which sets its defaults. */
     Carrier _carrier;
-    DCRule _detectRule;
-    DCRule _disarmRule;
 
     // Serializable
 
@@ -254,6 +269,8 @@ private:
     int _ownerDemolitionsSkill {0};
     std::string _triggeredScript;
     std::string _disarmScript;
+    /** The TSL mine trigger that marks a mine set on a door or placeable. */
+    SavedObjectReference _linkedMine;
 
     // END Serializable
 
@@ -265,20 +282,6 @@ private:
     /** Whether a disarm or recover by skill took the trap out of the area's traps. */
     bool _leftAreaTraps {false};
 
-    // Mine
-
-    /** The TSL mine trigger that marks a mine set on a door or placeable. */
-    RuntimeObjectRef<Trigger> _linkedMine;
-    RuntimeObjectRef<Creature> _mineSetter;
-    int _mineBlastBonus {0};
-    /** Seconds until a set mine's blast, while one is due. */
-    std::optional<float> _mineBlastDelay;
-
-    // END Mine
-
-    static int shiftDC(int dc, int shift, DCRule rule);
-
-    int shiftedDC(int dc, DCRule rule, const Game &game) const;
     void removeLinkedMine(Game &game);
     /** A mine that went off is spent: disarmed, lost from sight, and its trigger goes. */
     void spendMine(Game &game);

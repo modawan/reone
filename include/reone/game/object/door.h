@@ -189,6 +189,8 @@ public:
     void armMine(int trapType, int detectDC, int disarmDC, int ownerDemolitionsSkill,
                  const std::shared_ptr<Trigger> &linkedMine,
                  const std::shared_ptr<Creature> &setter, int blastBonus, bool blast);
+    /** The trap goes off on the caller, the caller's mine blows at the lock, or the door it blew open swings. */
+    void receiveMineSignal(const std::shared_ptr<Creature> &caller, const MineSignal &signal);
 
     // END Traps
 
@@ -204,6 +206,12 @@ public:
     uint8_t linkedToFlags() const { return _linkedToFlags; }
     /** The door leads to another door or to a waypoint. */
     bool isLinked() const;
+    /**
+     * The door this one is linked to: for a door linked to a door or a
+     * waypoint in its own module, the first object of the linked tag there, if
+     * that is a door. It is looked up once and kept while it exists.
+     */
+    std::shared_ptr<Door> linkedDoor();
     const std::string &transitionDestin() const { return _transitionDestin.str(); }
     const resource::LocString &transitionDestination() const { return _transitionDestin; }
     /** The bounds of the door's closed walkmesh across the ground, as four points in its own frame; none without one. */
@@ -269,7 +277,8 @@ public:
      * closed state), the nearer one over walkable ground, else the farther
      * one over walkable ground; then, for a door not closed, a
      * point of the closed state that is nearer still and over walkable
-     * ground. The world origin when no point qualifies.
+     * ground. When no point qualifies, the nearer use point of the state, or
+     * the door's position when the state has none.
      */
     glm::vec3 nearestActionPoint(const glm::vec3 &from, bool closed) const;
 
@@ -339,8 +348,6 @@ private:
     bool _blocksSight {true};
     /** Whether the door type shows a model; a door without one stays destroyed whatever state it is asked to take. */
     bool _visibleModel {true};
-    /** Seconds until a door whose lock a mine blew swings open, while it is due. */
-    std::optional<float> _mineOpenDelay;
     std::string _soundArmorType;
     /** The sounds of the door's opening, closing and death swings. */
     std::string _openedSound;
@@ -392,8 +399,6 @@ private:
     RuntimeObjectRef<Door> _linkedDoor;
 
     void runDamagedScript();
-    /** Count down to a set mine's blast at the lock and to the door swinging open after it. */
-    void updateMineBlast(float dt);
 
     void deserializeAll(
         const resource::Gff &gff,
@@ -423,12 +428,6 @@ private:
     void swingOpen(DoorTransition opening);
     /** Swings this door alone shut; a door without a visible model stays destroyed. */
     void swingShut();
-    /**
-     * The door this one is linked to: for a door linked to a door or a
-     * waypoint, the first object of the linked tag in the module, if that is a
-     * door. It is looked up once and kept while it exists.
-     */
-    std::shared_ptr<Door> linkedDoor();
     void beginTransition(DoorTransition transition);
     /** Plays the swing of animations.2da row \p swingRow, if any, for \p transition. */
     void playSwing(DoorTransition transition, std::optional<int> swingRow);

@@ -377,6 +377,12 @@ public:
      */
     void updateSubAreaOccupancy(const std::shared_ptr<Creature> &creature, bool announce = true,
                                 std::optional<glm::vec3> from = std::nullopt);
+    /**
+     * Note a creature put where it stands other than by its own steps: as
+     * updateSubAreaOccupancy, and signalled to the triggers it is in, but not
+     * to area transitions, which only a step sets off.
+     */
+    void noteArrival(const std::shared_ptr<Creature> &creature);
 
     /**
      * The first creature the mover walks into on a step between two points,

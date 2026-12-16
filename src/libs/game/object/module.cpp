@@ -1297,6 +1297,14 @@ void Module::deliverSignalEvent(const SavedEventRecord &savedEvent, const std::s
     } else if (auto trap = target->findTrap(); trap && type == Signal::Disarmed) {
         // A trap told it was disarmed remembers who did it and runs its disarm script.
         trap->get().receiveDisarmSignal(*target, callerId());
+    } else if (type == Signal::MineTriggered && doorOrPlaceable) {
+        const auto creature = std::dynamic_pointer_cast<Creature>(savedEvent.caller.boundObject());
+        const MineSignal signal(event.integers);
+        if (auto door = dyn_cast<Door>(target)) {
+            door->receiveMineSignal(creature, signal);
+        } else {
+            placeable->receiveMineSignal(creature, signal);
+        }
     } else if (type == Signal::FailToOpen && doorOrPlaceable) {
         // A door, or in TSL a placeable, that failed to open for its caller
         // runs its script for that; the first integer quiets a door's locked
@@ -1444,6 +1452,12 @@ void Module::deliverSafeProjectile(const SavedEventRecord &savedEvent) {
 
 void Module::deliverDestruction(const std::shared_ptr<Object> &target, bool keepsCallerFade) {
     if ((isa<Door>(target) || isa<Placeable>(target)) && !target->isDestroyable()) {
+        return;
+    }
+    // A linked door stays as an open, destroyed doorway, so the way it leads
+    // is still there.
+    if (auto door = dyn_cast<Door>(target); door && door->isLinked()) {
+        door->enterDestroyedState();
         return;
     }
     if (auto creature = dyn_cast<Creature>(target)) {

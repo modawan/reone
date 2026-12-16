@@ -1681,12 +1681,12 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeDoor(
     put(*result, Gff::Field::newByte("TrapType", door.trapBaseType()));
     put(*result, Gff::Field::newByte("TrapDisarmable", door.trapDisarmable()));
     put(*result, Gff::Field::newByte("TrapDetectable", door.trapDetectable()));
-    // Saved DCs are the difficulty-shifted values, so they shift again on every save.
-    put(*result, Gff::Field::newByte("DisarmDC", static_cast<uint8_t>(door.trapDisarmDC())));
-    put(*result, Gff::Field::newByte("TrapDetectDC", static_cast<uint8_t>(door.trapDetectDC())));
+    put(*result, Gff::Field::newByte("DisarmDC", static_cast<uint8_t>(door.trap().storedDisarmDC())));
+    put(*result, Gff::Field::newByte("TrapDetectDC", static_cast<uint8_t>(door.trap().storedDetectDC())));
     put(*result, Gff::Field::newByte("TrapOneShot", door.trapOneShot()));
     if (_game.isTSL()) {
         put(*result, Gff::Field::newInt("OwnerDemolitions", door.ownerDemolitionsSkill()));
+        put(*result, Gff::Field::newDword("LinkedMine", serializedReferenceId(door.trap().linkedMineReference(), ids)));
     }
     put(*result, Gff::Field::newByte("KeyRequired", door.lock().isKeyRequired()));
     put(*result, Gff::Field::newByte("AutoRemoveKey", door.lock().isAutoRemoveKey()));
@@ -1725,12 +1725,12 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writePlaceable(
     put(*result, Gff::Field::newByte("TrapType", placeable.trapBaseType()));
     put(*result, Gff::Field::newByte("TrapDisarmable", placeable.trapDisarmable()));
     put(*result, Gff::Field::newByte("TrapDetectable", placeable.trapDetectable()));
-    // Saved DCs are the difficulty-shifted values, so they shift again on every save.
-    put(*result, Gff::Field::newByte("DisarmDC", static_cast<uint8_t>(placeable.trapDisarmDC())));
-    put(*result, Gff::Field::newByte("TrapDetectDC", static_cast<uint8_t>(placeable.trapDetectDC())));
+    put(*result, Gff::Field::newByte("DisarmDC", static_cast<uint8_t>(placeable.trap().storedDisarmDC())));
+    put(*result, Gff::Field::newByte("TrapDetectDC", static_cast<uint8_t>(placeable.trap().storedDetectDC())));
     put(*result, Gff::Field::newByte("TrapOneShot", placeable.trapOneShot()));
     if (_game.isTSL()) {
         put(*result, Gff::Field::newInt("OwnerDemolitions", placeable.ownerDemolitionsSkill()));
+        put(*result, Gff::Field::newDword("LinkedMine", serializedReferenceId(placeable.trap().linkedMineReference(), ids)));
         putLockDifficulty(*result, placeable.lock());
     }
     put(*result, Gff::Field::newByte("UseTweakColor", placeable._useTweakColor));
@@ -1772,12 +1772,17 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeTrigger(
     auto result = objectBase(trigger, ResType::Utt, 1);
     writeObjectState(*result, trigger, ids);
     putTransform(*result, trigger);
+    put(*result, Gff::Field::newCExoLocString("LocalizedName", trigger._locName.id(), trigger._locName.str()));
     put(*result, Gff::Field::newResRef("ScriptOnEnter", trigger._onEnter));
     put(*result, Gff::Field::newResRef("ScriptOnExit", trigger._onExit));
     put(*result, Gff::Field::newResRef("OnClick", trigger._onClick));
     put(*result, Gff::Field::newResRef("OnDisarm", trigger.trap().disarmScript()));
     put(*result, Gff::Field::newResRef("OnTrapTriggered", trigger.trap().triggeredScript()));
     put(*result, Gff::Field::newByte("TrapType", trigger.trapBaseType()));
+    // A mine keeps the DCs its setter's skill gave it. A trigger's template
+    // has DCs under their usual labels, which its trap does not use.
+    put(*result, Gff::Field::newInt("MineDetectDC", trigger.trap().storedDetectDC()));
+    put(*result, Gff::Field::newInt("MineDisarmDC", trigger.trap().storedDisarmDC()));
     put(*result, Gff::Field::newByte("TrapOneShot", trigger.trapOneShot()));
     put(*result, Gff::Field::newByte("TrapDisarmable", trigger.trapDisarmable()));
     put(*result, Gff::Field::newByte("TrapDetectable", trigger.trapDetectable()));

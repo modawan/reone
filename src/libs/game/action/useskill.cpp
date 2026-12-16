@@ -63,6 +63,9 @@ static constexpr int kDisarmActionStrRef = 1529;
 static constexpr int kSetMineActionStrRef = 1530;
 static constexpr int kExamineActionStrRef = 1532;
 static constexpr int kDemolitionsNameStrRef = 324;
+// Recovering a mine is this much harder than disarming it, which is five
+// harder than setting it.
+static constexpr int kRecoverDCIncrease = 5;
 // A disarm against a DC above this always fails.
 static constexpr int kHighestDisarmableDC = 35;
 static constexpr int kHighestDisarmableDCTSL = 65;
@@ -186,6 +189,13 @@ void UseSkillAction::executeDemolitions(Creature &actor, float dt) {
     if (setMine) {
         // The kit must still be carried, there must be somewhere to set it, and the area limit holds for everyone.
         if (!_itemUsed->isHeld() || !_target || !area->playerCanSetMines()) {
+            complete();
+            return;
+        }
+        // In TSL a door or placeable holds one trap at a time: a mine is not
+        // set on an armed one, and its kit is kept.
+        const auto trap = _target->findTrap();
+        if (_game.isTSL() && _target->type() != ObjectType::Trigger && trap && trap->get().isArmed()) {
             complete();
             return;
         }
@@ -410,8 +420,6 @@ void UseSkillAction::resolveMine(Creature &actor) {
         if (trigger && isOwnMine(_game, actor, *trigger, false)) {
             signalDisarmed(*trigger, actor);
             removeDisarmedMine(*trigger, actor);
-            // The award compares against an unset DC; it takes the lower rate.
-            awardXP(0);
             reportSkill(actor, _target, kDisarmActionStrRef, roll, rank, disarmDC, SkillResult::OwnMine);
             return;
         }
@@ -449,10 +457,10 @@ void UseSkillAction::resolveMine(Creature &actor) {
         if (trigger && isOwnMine(_game, actor, *trigger, false)) {
             removeDisarmedMine(*trigger, actor);
             recoverItem();
-            reportSkill(actor, _target, kRecoverActionStrRef, roll, rank, disarmDC + 10, SkillResult::OwnMine);
+            reportSkill(actor, _target, kRecoverActionStrRef, roll, rank, disarmDC + kRecoverDCIncrease, SkillResult::OwnMine);
             return;
         }
-        const int dc = std::max(1, disarmDC + 10);
+        const int dc = std::max(1, disarmDC + kRecoverDCIncrease);
         const bool success = total >= dc;
         SkillResult result = success ? SkillResult::Success : take20        ? SkillResult::Take20Failure
                                                           : total < dc - 10 ? SkillResult::CriticalFailure
@@ -558,20 +566,16 @@ void UseSkillAction::resolveSetMine(Creature &actor) {
         } else {
             auto *door = dyn_cast<Door>(_target.get());
             auto *placeable = dyn_cast<Placeable>(_target.get());
-            const bool trapped = door ? door->isTrapped() : placeable->isTrapped();
-            // TSL consumes the kit and reports success on an already trapped object.
-            if (!(trapped && _game.isTSL())) {
-                std::shared_ptr<Trigger> linked;
-                if (_game.isTSL()) {
-                    linked = area->spawnMine(trapType, _target->position(), actorPtr, actor.faction(), detectDC, disarmDC, rank);
-                    linked->hideLinkedMine();
-                }
-                const bool blast = _game.isTSL() && result != SkillResult::CriticalFailure;
-                if (door) {
-                    door->armMine(trapType, detectDC, disarmDC, rank, linked, actorPtr, blastBonus, blast);
-                } else {
-                    placeable->armMine(trapType, detectDC, disarmDC, rank, linked, actorPtr, blastBonus, blast);
-                }
+            std::shared_ptr<Trigger> linked;
+            if (_game.isTSL()) {
+                linked = area->spawnMine(trapType, _target->position(), actorPtr, actor.faction(), detectDC, disarmDC, rank);
+                linked->hideLinkedMine();
+            }
+            const bool blast = _game.isTSL() && result != SkillResult::CriticalFailure;
+            if (door) {
+                door->armMine(trapType, detectDC, disarmDC, rank, linked, actorPtr, blastBonus, blast);
+            } else {
+                placeable->armMine(trapType, detectDC, disarmDC, rank, linked, actorPtr, blastBonus, blast);
             }
         }
         // One kit is spent; the last is announced lost, told. TSL also tells

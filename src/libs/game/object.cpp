@@ -43,6 +43,7 @@
 #include "reone/game/object/item.h"
 #include "reone/game/object/lock.h"
 #include "reone/game/object/module.h"
+#include "reone/game/object/trap.h"
 #include "reone/game/room.h"
 #include "reone/game/savedruntime.h"
 #include "reone/game/script/runner.h"
@@ -961,6 +962,9 @@ void Object::resolveSavedReferences(
     if (_savedLastDamagerId &&
         *_savedLastDamagerId != script::kObjectInvalid) {
         _lastDamager = resolver(*_savedLastDamagerId);
+    }
+    if (auto trap = findTrap()) {
+        trap->get().bindSavedReferences(_game);
     }
 }
 
@@ -2426,7 +2430,7 @@ void Object::presentLocked(const Lock &lock, float soundHeight) {
 
 // TSL's standard DC to open a lock, before the difficulty shift.
 static constexpr int kStandardUnlockDC = 21;
-// A lock scaled to the PC level asks this much more than the level.
+// What the PC level asks of a lock is this much more than the level.
 static constexpr int kPCLevelUnlockBonus = 7;
 // An open-lock DC counts from 0 to 255; a count past 255 starts again from 0.
 static constexpr int kUnlockDCRange = 256;
@@ -2480,6 +2484,19 @@ void Lock::deserialize(const resource::Gff &gff, bool tsl, bool placeable) {
     }
 }
 
+static int pcLevelSharePercent(LockDifficulty difficulty) {
+    switch (difficulty) {
+    case LockDifficulty::None:
+        return 0;
+    case LockDifficulty::Hard:
+        return 70;
+    case LockDifficulty::ScaledToPCLevel:
+        return 100;
+    default:
+        return 30;
+    }
+}
+
 int Lock::unlockDC(const Game &game) const {
     if (!game.isTSL()) {
         return _openDC;
@@ -2489,10 +2506,9 @@ int Lock::unlockDC(const Game &game) const {
     if (_difficulty == LockDifficulty::Set) {
         dc = std::max(0, _openDC + shift);
     } else {
-        dc = kStandardUnlockDC + shift + _difficultyModifier;
-        if (_difficulty == LockDifficulty::ScaledToPCLevel) {
-            dc += _pcLevelAtSpawn + kPCLevelUnlockBonus;
-        }
+        const int level = _pcLevelAtSpawn != 0 ? _pcLevelAtSpawn : game.getGlobalNumber("G_PC_LEVEL");
+        dc = kStandardUnlockDC + shift + _difficultyModifier +
+             (level + kPCLevelUnlockBonus) * pcLevelSharePercent(_difficulty) / 100;
     }
     return (dc % kUnlockDCRange + kUnlockDCRange) % kUnlockDCRange;
 }

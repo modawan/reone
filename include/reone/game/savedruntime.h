@@ -136,6 +136,8 @@ enum class SavedSignalEventType : uint16_t {
     /** A trap was disarmed; the caller is the one who disarmed it. */
     Disarmed = 24,
     Used = 25,
+    /** A mine or trap on a door or placeable goes off; see MineSignal. The caller is who it is for. */
+    MineTriggered = 26,
     /** An item was added to or removed from a placeable's inventory. */
     InventoryDisturbed = 27,
     Locked = 28,
