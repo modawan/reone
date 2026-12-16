@@ -132,7 +132,7 @@ std::optional<int> equipmentRefusalFeedback(EquipmentCandidateReason reason) {
 }
 
 int minimumEquipLevel(const Creature &creature, const Item &item) {
-    const int cost = item.cost(creature.game().baseItemCostMultiplier(item.baseItemType()));
+    const int cost = item.cost();
     const auto &limits = creature.services().game.combatTables.itemValueLimits();
     const int rows = static_cast<int>(limits.size());
     int row = 0;

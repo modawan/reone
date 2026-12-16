@@ -131,6 +131,8 @@ RichState configureRich(Game &game, bool tsl) {
     state.selectedPlanet = 4;
     state.mapDisabled = true;
     state.regenerationDisabled = true;
+    state.itemCostMultipliers["g_i_medeqpmnt01"] = 3.0f;
+    state.baseItemCostMultipliers = {1.0f, 2.0f};
     // The party-state message lists are the game's message log.
     game.messageLog().addDialog("Carth", "We should go.");
     game.messageLog().add(5, MessageLog::Style::Normal, "Feedback");
@@ -381,6 +383,25 @@ TEST(SaveWideSnapshot, fresh_k1_party_has_saveable_title_defaults) {
     }
 }
 
+// A game started here has loaded no multipliers, and saves a neutral one for
+// each base item in either game.
+TEST(SaveWideSnapshot, fresh_k1_party_saves_a_neutral_cost_multiplier_for_each_base_item) {
+    auto party = freshNewGamePartyTable(GameID::KotOR);
+
+    ASSERT_TRUE(party);
+    const auto multipliers = party->getList("PT_COST_MULT_LIS");
+    const auto baseItems = testEngine().resourceModule().twoDas().get("baseitems");
+    ASSERT_TRUE(baseItems);
+    ASSERT_GT(baseItems->getRowCount(), 0);
+    ASSERT_EQ(static_cast<size_t>(baseItems->getRowCount()), multipliers.size());
+    for (const auto &multiplier : multipliers) {
+        EXPECT_EQ(1.0f, multiplier->getFloat("PT_COST_MULT_VAL"));
+        // The switches go with them in TSL alone.
+        EXPECT_FALSE(multiplier->has("PT_DISABLEMAP"));
+        EXPECT_FALSE(multiplier->has("PT_DISABLEREGEN"));
+    }
+}
+
 TEST(SaveWideSnapshot, fresh_k2_party_has_saveable_title_defaults) {
     auto party = freshNewGamePartyTable(GameID::TSL);
 
@@ -556,10 +577,18 @@ TEST(SaveWideSnapshot, rich_k1_round_trips_all_common_state_and_shadows) {
     EXPECT_EQ(party->getList("JNL_Entries").size(), 1);
     EXPECT_EQ(party->getString("FutureParty"), "party-shadow");
     EXPECT_FALSE(party->has("PT_INFLUENCE"));
-    EXPECT_FALSE(party->has("PT_COST_MULT_LIS"));
+    // KotOR saves the base items' cost multipliers too, but no switches with them.
+    const auto multipliers = party->getList("PT_COST_MULT_LIS");
+    ASSERT_EQ(2, multipliers.size());
+    EXPECT_EQ(1.0f, multipliers[0]->getFloat("PT_COST_MULT_VAL"));
+    EXPECT_EQ(2.0f, multipliers[1]->getFloat("PT_COST_MULT_VAL"));
+    EXPECT_FALSE(multipliers[1]->has("PT_DISABLEMAP"));
     Game loaded(GameID::KotOR, "", engine.options(), engine.services(), console);
     TestGameModule::deserializePartyTable(loaded, *party);
     EXPECT_EQ(loaded.party().persistedState().playedSeconds, 56266u);
+    EXPECT_EQ(loaded.party().persistedState().itemCostMultipliers,
+              (std::map<std::string, float> {{"g_i_medeqpmnt01", 3.0f}}));
+    EXPECT_EQ(loaded.party().persistedState().baseItemCostMultipliers, (std::vector<float> {1.0f, 2.0f}));
     ASSERT_EQ(loaded.party().persistedState().memberIds.size(), 1);
     EXPECT_EQ(loaded.party().persistedState().memberIds[0], 0);
     EXPECT_EQ(loaded.party().persistedState().leader, 0);
@@ -773,8 +802,8 @@ TEST(SaveWideSnapshot, rich_k2_writes_title_specific_party_pc_puppet_and_nfo) {
     rich.player->attributes().addClassLevels(soldier.get(), 1);
     rich.player->attributes().setAbilityScore(Ability::Constitution, 10);
     TestGameModule::setLevelHitDice(*rich.player, {40});
-    // A loaded table: its cost multipliers, and the fields beside the switches
-    // in the last one, stay as they are. Switches and forfeit conditions on the
+    // A loaded table: the fields beside the switches in its last cost
+    // multiplier stay as they are. Switches and forfeit conditions on the
     // table itself, where an earlier save of ours put them, go.
     auto firstMultiplier = Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 1.0f)).build();
     auto raisedMultiplier = Gff::Builder().type(7).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 3.0f)).build();
@@ -798,8 +827,9 @@ TEST(SaveWideSnapshot, rich_k2_writes_title_specific_party_pc_puppet_and_nfo) {
     EXPECT_EQ(party->getString("FutureParty"), "party-shadow");
     const auto multipliers = party->getList("PT_COST_MULT_LIS");
     ASSERT_EQ(3, multipliers.size());
+    // The party's multipliers go into the loaded entries, which keep the rest.
     EXPECT_EQ(1.0f, multipliers[0]->getFloat("PT_COST_MULT_VAL"));
-    EXPECT_EQ(3.0f, multipliers[1]->getFloat("PT_COST_MULT_VAL"));
+    EXPECT_EQ(2.0f, multipliers[1]->getFloat("PT_COST_MULT_VAL"));
     EXPECT_EQ(7u, multipliers[1]->type());
     const auto &lastSaved = *multipliers[2];
     std::vector<std::string> lastLabels;

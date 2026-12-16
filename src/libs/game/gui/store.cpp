@@ -400,9 +400,9 @@ void StoreGUI::offerToBuy(const std::shared_ptr<Item> &item) {
     if (!store) {
         return;
     }
-    const auto price = static_cast<uint32_t>(store->buyPrice(*item));
+    const int price = store->buyPrice(*item);
     // KotOR says so in its examine box.
-    if (static_cast<uint32_t>(_game.party().gold()) < price) {
+    if (_game.party().gold() < price) {
         if (isTSL()) {
             _game.showMessagePopup(_game.getInterfaceText(kNotEnoughCreditsStrRef), "", {}, popupColors());
         } else {
@@ -412,7 +412,7 @@ void StoreGUI::offerToBuy(const std::shared_ptr<Item> &item) {
     }
     const auto &party = _game.party();
     const int limit = party.getLeader() ? leaderLevel(party) * kTradeLimitPerLevel : kTradeLimitPerLevel;
-    if (price > static_cast<uint32_t>(limit)) {
+    if (price > limit) {
         RuntimeObjectRef<Item> offered(item);
         _game.showConfirmPopup(
             _game.getInterfaceText(kConfirmBuyAbovePriceStrRef, {{0, std::to_string(limit)}}),
@@ -456,7 +456,7 @@ void StoreGUI::offerToSell(const std::shared_ptr<Item> &item) {
         _game.showConfirmPopup(_game.getInterfaceText(kConfirmSellEquippedStrRef), sellOffered, {}, popupColors());
         return;
     }
-    if (static_cast<uint32_t>(store->sellPrice(*item)) > static_cast<uint32_t>(limit)) {
+    if (store->sellPrice(*item) > limit) {
         _game.showConfirmPopup(
             _game.getInterfaceText(kConfirmSellAbovePriceStrRef, {{0, std::to_string(limit)}}),
             sellOffered,
@@ -477,8 +477,7 @@ void StoreGUI::buy(const std::shared_ptr<Item> &item) {
     const int price = store->buyPrice(*item);
     _game.party().takeGold(price);
     store->sellItem(item, leader);
-    // TSL shows the first row selected again.
-    relist(*_controls.LB_SHOPITEMS, !isTSL());
+    relist(*_controls.LB_SHOPITEMS);
     showCredits();
 }
 
@@ -491,10 +490,9 @@ void StoreGUI::sell(const std::shared_ptr<Item> &item) {
         return;
     }
     auto inventory = _game.party().sharedInventoryReceiver(leader);
-    const bool wasEquipped = item->isEquipped();
     // The item comes off into a stack of its own; an unequip that is refused
     // sells nothing.
-    if (wasEquipped && !runUnequip(_game, *leader, item, nullptr, ItemStacking::Own, true)) {
+    if (item->isEquipped() && !runUnequip(_game, *leader, item, nullptr, ItemStacking::Own, true)) {
         return;
     }
     _presentation.sounds.play(_presentation.sounds.getInventoryDrop());
@@ -512,12 +510,11 @@ void StoreGUI::sell(const std::shared_ptr<Item> &item) {
         item->announceLoss(true);
     }
     store->acquireItem(sold);
-    // TSL shows the first row selected again after an equipped item's sale.
-    relist(*_controls.LB_INVITEMS, !wasEquipped);
+    relist(*_controls.LB_INVITEMS);
     showCredits();
 }
 
-void StoreGUI::relist(ListBox &list, bool keepSelection) {
+void StoreGUI::relist(ListBox &list) {
     const int selected = list.selectedItemIndex();
     const int offset = list.getItemOffset();
     if (&list == _controls.LB_INVITEMS.get()) {
@@ -526,7 +523,7 @@ void StoreGUI::relist(ListBox &list, bool keepSelection) {
         listShopItems();
     }
     list.restoreItemOffset(offset);
-    if (keepSelection && list.getItemCount() > 0) {
+    if (list.getItemCount() > 0) {
         list.setSelectedItemIndex(std::min(selected, list.getItemCount() - 1));
         showRow(list);
     }

@@ -61,6 +61,7 @@
 #include "reone/game/object/module.h"
 #include "reone/game/object/placeable.h"
 #include "reone/game/object/sound.h"
+#include "reone/game/object/store.h"
 #include "reone/game/object/trigger.h"
 #include "reone/game/object/waypoint.h"
 #include "reone/game/pathfinder.h"
@@ -3066,6 +3067,54 @@ TEST(Object, should_convert_credits_to_gold_for_any_creature) {
     ASSERT_EQ(thug->items().size(), 0);
     EXPECT_EQ(thug->gold(), 5);
     EXPECT_TRUE(footlocker->items().empty());
+}
+
+TEST(Store, should_stock_and_price_what_it_takes_in) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder()
+                                                          .columns({"itemclass", "stacking"})
+                                                          .row({"I_Blaster", "1"})
+                                                          .build())));
+    EXPECT_CALL(engine.resourceModule().textures(), get("ii_blaster_001", _))
+        .Times(AnyNumber());
+    const auto makeStock = [&game](std::string tag, uint32_t cost, uint8_t charges) {
+        auto gff = Gff::Builder()
+                       .field(Gff::Field::newCExoString("Tag", std::move(tag)))
+                       .field(Gff::Field::newInt("BaseItem", 0))
+                       .field(Gff::Field::newWord("StackSize", 1))
+                       .field(Gff::Field::newDword("AddCost", cost))
+                       .field(Gff::Field::newByte("Charges", charges))
+                       .build();
+        auto item = game.newItem();
+        item->deserialize(*gff, SerializedIdentityContext::templateResource());
+        return item;
+    };
+    auto store = game.newStore();
+    auto dear = makeStock("rifle", 200, 1);
+    auto plain = makeStock("blaster", 100, 1);
+    auto changed = makeStock("blaster", 100, 2);
+    auto cheap = makeStock("scrap", 1, 1);
+    for (const auto &item : {dear, plain, changed, cheap}) {
+        EXPECT_EQ(store->acquireItem(item), item);
+    }
+
+    // It joins the one like it, behind another with the same tag.
+    EXPECT_FALSE(store->acquireItem(makeStock("blaster", 100, 1)));
+    EXPECT_EQ(store->items(), (std::vector<std::shared_ptr<Item>> {dear, changed, plain, cheap}));
+    EXPECT_EQ(plain->stackSize(), 2);
+    EXPECT_EQ(changed->stackSize(), 1);
+
+    store->setBonusMarks(-50, 0);
+    EXPECT_EQ(store->buyPrice(*dear), 100);
+    EXPECT_EQ(store->buyPrice(*cheap), 1);
+
+    game.party().setItemCostMultiplier("blaster", 3.0f);
+    EXPECT_EQ(store->sellPrice(*plain), 300);
+    EXPECT_EQ(store->sellPrice(*dear), 200);
 }
 
 // A door record holding more current hit points than its maximum, as the

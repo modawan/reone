@@ -796,24 +796,21 @@ std::shared_ptr<TwoDA> ItemCreationPanel::createTable() const {
 }
 
 int ItemCreationPanel::itemValue(const Item &item) const {
-    return item.componentValue(_game.baseItemCostMultiplier(item.baseItemType()));
+    return item.componentValue();
 }
 
 std::vector<std::shared_ptr<Item>> ItemCreationPanel::listBreakable(const std::shared_ptr<Creature> &character) const {
-    // What the lab station makes is not broken down here; a missing table
-    // leaves out nothing.
+    // What the lab station makes is not broken down here.
     std::vector<std::string> excluded;
-    if (_excludedTable) {
-        for (int row = 0; row < _excludedTable->getRowCount(); ++row) {
-            excluded.push_back(_excludedTable->getString(row, "label"));
-        }
+    for (int row = 0; row < _excludedTable->getRowCount(); ++row) {
+        excluded.push_back(_excludedTable->getString(row, "label"));
     }
     std::vector<std::shared_ptr<Item>> breakable;
     for (const auto &item : inventoryOf(character)) {
         if (std::find(excluded.begin(), excluded.end(), item->tag()) != excluded.end() ||
             item->plotFlag() ||
             !passesBreakdownFilter(*character, *item) ||
-            item->cost(_game.baseItemCostMultiplier(item->baseItemType())) == 0) {
+            item->cost() == 0) {
             continue;
         }
         breakable.push_back(item);
@@ -881,7 +878,7 @@ std::shared_ptr<TwoDA> LabStationPanel::createTable() const {
 }
 
 int LabStationPanel::itemValue(const Item &item) const {
-    return item.chemicalValue(_game.baseItemCostMultiplier(item.baseItemType()));
+    return item.chemicalValue();
 }
 
 std::vector<std::shared_ptr<Item>> LabStationPanel::listBreakable(const std::shared_ptr<Creature> &character) const {
@@ -896,7 +893,7 @@ std::vector<std::shared_ptr<Item>> LabStationPanel::listBreakable(const std::sha
         const int row = chemicalCreate.indexByCellValue("label", item->tag());
         if (row == -1 ||
             chemicalCreate.getInt(row, "group") == kExcludedChemicalGroup ||
-            item->cost(_game.baseItemCostMultiplier(item->baseItemType())) == 0) {
+            item->cost() == 0) {
             continue;
         }
         breakable.push_back(item);

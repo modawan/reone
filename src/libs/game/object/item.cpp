@@ -74,11 +74,11 @@ static constexpr int kOnHitDurationParameterTable = 1;
 // The charges a new item holds.
 static constexpr int kNewItemCharges = 50;
 
-int Item::cost(float baseCostMultiplier) const {
+int Item::cost() const {
     if (plotFlag()) {
         return 0;
     }
-    const float scaled = static_cast<float>(static_cast<int32_t>(_addCost)) * baseCostMultiplier;
+    const float scaled = static_cast<float>(static_cast<int32_t>(_addCost)) * _game.party().itemCostMultiplier(*this);
     // KotOR raises a negative cost to 0; TSL keeps it.
     const float kept = _game.isTSL() ? scaled : std::max(scaled, 0.0f);
     const auto value = static_cast<int>(std::clamp<double>(
@@ -88,15 +88,15 @@ int Item::cost(float baseCostMultiplier) const {
     return value == 0 || value == 1 ? 1 : value;
 }
 
-int Item::componentValue(float baseCostMultiplier) const {
+int Item::componentValue() const {
     static constexpr int kCostPerComponent = 20;
-    const int value = cost(baseCostMultiplier);
+    const int value = cost();
     return value < kCostPerComponent ? 1 : value / kCostPerComponent;
 }
 
-int Item::chemicalValue(float baseCostMultiplier) const {
+int Item::chemicalValue() const {
     static constexpr int kCostPerChemical = 2;
-    const int value = cost(baseCostMultiplier);
+    const int value = cost();
     return value < kCostPerChemical ? 1 : value / kCostPerChemical;
 }
 

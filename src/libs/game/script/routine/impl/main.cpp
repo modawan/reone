@@ -3688,7 +3688,7 @@ static Variable GetGoldPieceValue(const std::vector<Variable> &args, const Routi
     if (!item) {
         return Variable::ofInt(0);
     }
-    return Variable::ofInt(item->cost(ctx.game.baseItemCostMultiplier(item->baseItemType())));
+    return Variable::ofInt(item->cost());
 }
 
 static Variable GetIsPlayableRacialType(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -7181,11 +7181,10 @@ static Variable ChangeItemCost(const std::vector<Variable> &args, const RoutineC
     auto fCostMultiplier = getFloat(args, 1);
 
     // Execute
-    // The multiplier belongs to the template's base item, so it applies to
-    // every item of that kind.
+    // An item is known by its template's tag, which its saved record keeps.
     auto uti = ctx.services.resource.gffs.get(sItem, resource::ResType::Uti);
     if (uti) {
-        ctx.game.setBaseItemCostMultiplier(uti->getInt("BaseItem"), fCostMultiplier);
+        ctx.game.party().setItemCostMultiplier(boost::to_lower_copy(uti->getString("Tag")), fCostMultiplier);
     }
     return Variable::ofNull();
 }
@@ -7408,8 +7407,7 @@ static Variable callerCraftingValue(const RoutineContext &ctx, HeldCount count) 
     if (!item) {
         return Variable::ofInt(0);
     }
-    const float multiplier = ctx.game.baseItemCostMultiplier(item->baseItemType());
-    return Variable::ofInt(count == HeldCount::Components ? item->componentValue(multiplier) : item->chemicalValue(multiplier));
+    return Variable::ofInt(count == HeldCount::Components ? item->componentValue() : item->chemicalValue());
 }
 
 static Variable GetItemComponent(const std::vector<Variable> &, const RoutineContext &ctx) {

@@ -88,8 +88,8 @@ public:
                                   "feedbacktext", "aiscripts", "plot", "placeables"}) {
             ON_CALL(_resourceModule->twoDas(), get(std::string(table))).WillByDefault(testing::Return(empty));
         }
-        // Base items with every column blank, enough for a TSL party table's
-        // cost multipliers; a test that needs real rows mocks the table itself.
+        // Base items with every column blank, enough for a party table's cost
+        // multipliers; a test that needs real rows mocks the table itself.
         resource::TwoDA::Builder baseItems;
         for (int row = 0; row < 3; ++row) {
             baseItems.row({});

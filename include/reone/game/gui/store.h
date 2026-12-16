@@ -132,7 +132,7 @@ private:
     void buy(const std::shared_ptr<Item> &item);
     void sell(const std::shared_ptr<Item> &item);
     /** Lists the items again, keeping the first row shown and the row selected where they still are. */
-    void relist(gui::ListBox &list, bool keepSelection);
+    void relist(gui::ListBox &list);
     void showCredits();
     void close();
 };
