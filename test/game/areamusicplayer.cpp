@@ -23,11 +23,21 @@
 #include "../fixtures/game.h"
 #include "../fixtures/scene.h"
 
+#include "reone/audio/clip.h"
+#include "reone/audio/context.h"
+#include "reone/audio/mixer.h"
 #include "reone/audio/source.h"
 #include "reone/game/areamusicplayer.h"
 #include "reone/game/game.h"
 #include "reone/game/object/area.h"
 #include "reone/resource/2da.h"
+#include "reone/resource/format/erfwriter.h"
+#include "reone/resource/provider/audioclips.h"
+#include "reone/resource/resources.h"
+#include "reone/system/jobs.h"
+#include "reone/system/stream/memoryoutput.h"
+
+#include "al.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -53,9 +63,7 @@ struct MusicFixture {
             .WillByDefault(Return(std::shared_ptr<resource::TwoDA>(resource::TwoDA::Builder()
                                                                        .columns({"resource"})
                                                                        .build())));
-        // Each track the mixer is asked for plays until it is stopped. The
-        // area's ambient loop is a sound too, so a test finds the
-        // conversation's track as the sound it adds.
+        // Each track the mixer is asked for plays until it is stopped.
         auto newTrack = [](std::vector<std::shared_ptr<audio::AudioSource>> &list) {
             auto track = std::make_shared<audio::AudioSource>(audio::silentClip());
             track->startPaused();
@@ -160,4 +168,249 @@ TEST(AreaMusicPlayer, ends_what_is_left_of_the_conversation_s_fade_on_arrival) {
 
     // then the track ends
     EXPECT_FALSE(track->isPlaying());
+}
+
+namespace {
+
+// An area whose ambient loop plays through a real mixer, from clips whose
+// decoding a test ends when it likes. By day the loop is "amb_day" at half
+// the loudest volume, by night "amb_night".
+class AmbientLoopTest : public Test {
+protected:
+    struct Request {
+        std::string resRef;
+        // The test keeps no hold on the clip, to see it let go of.
+        std::weak_ptr<audio::TestPendingClip> clip;
+    };
+
+    void SetUp() override {
+        if (!audio::openTestContext(openAL)) {
+            GTEST_SKIP() << "no OpenAL device opens";
+        }
+        auto &resources = fixture.engine.resourceModule();
+        ON_CALL(resources.twoDas(), get("ambientsound"))
+            .WillByDefault(Return(std::shared_ptr<resource::TwoDA>(resource::TwoDA::Builder()
+                                                                       .columns({"resource"})
+                                                                       .row({""})
+                                                                       .row({"amb_day"})
+                                                                       .row({"amb_night"})
+                                                                       .row({"amb_other"})
+                                                                       .build())));
+        ON_CALL(resources.audioClips(), request(_)).WillByDefault(Invoke([this](const std::string &resRef) {
+            auto clip = std::make_shared<audio::TestPendingClip>();
+            if (resRef.rfind("amb_", 0) == 0) {
+                requests.push_back(Request {resRef, clip});
+            }
+            return clip;
+        }));
+        ON_CALL(fixture.engine.audioModule().mixer(), playPending(_, audio::AudioType::Sound, _, _, _, _, _, _))
+            .WillByDefault(Invoke([this](auto clip, auto type, auto group, float gain, bool loop, auto position, auto distances, auto variance) {
+                ambient = mixer.playPending(std::move(clip), type, group, gain, loop, position, distances, variance);
+                return ambient;
+            }));
+        // The loop is never decoded where it is asked for.
+        EXPECT_CALL(resources.audioClips(), get(_)).Times(0);
+
+        player.init(false);
+        arrive();
+    }
+
+    void arrive() {
+        area = fixture.game->newArea();
+        area->setAmbientSoundDayVolume(50);
+        area->setAmbientSoundNightVolume(100);
+        player.load(area);
+        player.start();
+    }
+
+    // A frame: the game's update, then the sounds'.
+    void frame(uint32_t milliseconds = 0) {
+        fixture.advanceClock(milliseconds);
+        player.update(milliseconds / 1000.0f);
+        mixer.render();
+    }
+
+    void frames(int count) {
+        for (int i = 0; i < count; ++i) {
+            frame();
+        }
+    }
+
+    void endDecoding(size_t request, std::shared_ptr<audio::AudioClip> clip) {
+        auto pending = requests.at(request).clip.lock();
+        ASSERT_TRUE(pending);
+        pending->result = std::move(clip);
+    }
+
+    bool isHeard() const {
+        ALint state = 0;
+        alGetSourcei(ambient->alSource(), AL_SOURCE_STATE, &state);
+        return state == AL_PLAYING;
+    }
+
+    float gain() const {
+        ALfloat value = 0.0f;
+        alGetSourcef(ambient->alSource(), AL_GAIN, &value);
+        return value;
+    }
+
+    // Goes first, so that it outlives every source.
+    audio::Context openAL;
+    MusicFixture fixture;
+    audio::AudioOptions options;
+    NiceMock<audio::MockContext> context;
+    audio::AudioMixer mixer {options, context};
+    AreaMusicPlayer player {fixture.engine.services()};
+    std::shared_ptr<Area> area;
+    std::vector<Request> requests;
+    /** The loop the mixer played last. */
+    std::shared_ptr<audio::AudioSource> ambient;
+};
+
+} // namespace
+
+TEST_F(AmbientLoopTest, is_heard_once_its_clip_is_decoded_at_the_volume_the_area_has_by_then) {
+    ASSERT_EQ(1u, requests.size());
+    EXPECT_EQ("amb_day", requests[0].resRef);
+    frames(3);
+    EXPECT_TRUE(ambient->isPlaying());
+    EXPECT_FALSE(isHeard());
+    const float half = gain();
+
+    area->setAmbientSoundDayVolume(100);
+    player.ambientDayVolumeChanged(*area);
+    endDecoding(0, audio::silentClip());
+    frames(3);
+
+    EXPECT_TRUE(isHeard());
+    EXPECT_TRUE(ambient->isLooping());
+    EXPECT_GT(half, 0.0f);
+    EXPECT_FLOAT_EQ(2.0f * half, gain());
+    EXPECT_EQ(1u, requests.size());
+    // What was decoded from is let go of once the loop has its clip.
+    EXPECT_TRUE(requests[0].clip.expired());
+}
+
+TEST_F(AmbientLoopTest, a_clip_that_comes_to_nothing_is_not_asked_for_again_until_the_area_asks) {
+    for (const auto &nothing : {std::shared_ptr<audio::AudioClip>(), std::make_shared<audio::AudioClip>()}) {
+        const size_t asked = requests.size();
+        endDecoding(asked - 1, nothing);
+        frames(100);
+        EXPECT_EQ(asked, requests.size());
+        EXPECT_FALSE(ambient && ambient->isPlaying());
+
+        player.playAmbientSound(*area, true);
+        EXPECT_EQ(asked + 1, requests.size());
+    }
+    endDecoding(2, audio::silentClip());
+    frames(2);
+    EXPECT_TRUE(isHeard());
+}
+
+// The decoding ends as the sounds are updated, after the game. What the next
+// frame asks for before it updates the music must not be answered with it.
+TEST_F(AmbientLoopTest, a_failure_not_yet_noticed_does_not_answer_for_what_is_asked_next) {
+    endDecoding(0, nullptr);
+    mixer.render();
+    player.playAmbientSound(*area, true);
+    frames(2);
+    ASSERT_EQ(2u, requests.size());
+    EXPECT_EQ("amb_day", requests[1].resRef);
+
+    endDecoding(1, nullptr);
+    mixer.render();
+    player.setNight(true);
+    frames(2);
+    ASSERT_EQ(3u, requests.size());
+    EXPECT_EQ("amb_night", requests[2].resRef);
+}
+
+TEST_F(AmbientLoopTest, a_loop_stopped_by_the_mixer_goes_on_from_the_clip_already_asked_for) {
+    mixer.stopAll();
+    frames(3);
+    EXPECT_TRUE(ambient->isPlaying());
+
+    endDecoding(0, audio::silentClip());
+    frames(2);
+
+    EXPECT_TRUE(isHeard());
+    EXPECT_EQ(1u, requests.size());
+}
+
+TEST_F(AmbientLoopTest, a_track_replaced_while_it_is_decoded_gives_way_to_the_new_one) {
+    const float half = gain();
+    // given the day's track replaced, then night falling over its successor
+    area->setAmbientSoundDayTrack(3);
+    player.ambientDayTrackChanged(*area);
+    frame(5999);
+    EXPECT_EQ(1u, requests.size());
+    frame(1);
+    ASSERT_EQ(2u, requests.size());
+    EXPECT_EQ("amb_other", requests[1].resRef);
+    EXPECT_TRUE(requests[0].clip.expired());
+
+    player.setNight(true);
+    frame(6000);
+
+    // then only the night's is decoded, and heard at the night's volume
+    ASSERT_EQ(3u, requests.size());
+    EXPECT_EQ("amb_night", requests[2].resRef);
+    EXPECT_TRUE(requests[1].clip.expired());
+    endDecoding(2, audio::silentClip());
+    frames(2);
+    EXPECT_TRUE(isHeard());
+    EXPECT_FLOAT_EQ(2.0f * half, gain());
+}
+
+TEST_F(AmbientLoopTest, leaving_the_area_lets_go_of_the_clip_being_decoded) {
+    const auto left = ambient;
+    player.unload();
+    EXPECT_FALSE(left->isPlaying());
+    EXPECT_TRUE(requests[0].clip.expired());
+    frames(3);
+    EXPECT_EQ(1u, requests.size());
+
+    arrive();
+    ASSERT_EQ(2u, requests.size());
+    endDecoding(1, audio::silentClip());
+    frames(2);
+    EXPECT_TRUE(isHeard());
+    EXPECT_FALSE(left->isPlaying());
+}
+
+// Workers that have no room for the loop's clip are offered it for as long as
+// a clip waits for room. It is then given up, and they are not offered it
+// again until the area asks again.
+TEST_F(AmbientLoopTest, a_clip_the_workers_have_no_room_for_is_given_up_once) {
+    player.unload();
+    JobServiceOptions full;
+    full.maxPending = {0, 0, 0};
+    JobService jobs(full);
+    resource::ErfWriter erf;
+    erf.add(resource::ErfWriter::Resource {"amb_day", resource::ResType::Wav, ByteBuffer(1)});
+    ByteBuffer bytes;
+    MemoryOutputStream stream(bytes);
+    erf.save(resource::ErfWriter::FileType::ERF, stream);
+    resource::Resources ordinary;
+    ordinary.addMemERF(std::move(bytes), resource::ResourceOwner::Global);
+    resource::Resources streams;
+    resource::AudioClips clips(ordinary, streams, &jobs, &fixture.engine.services().system.clock);
+    ON_CALL(fixture.engine.resourceModule().audioClips(), request("amb_day"))
+        .WillByDefault(Invoke([&clips](const std::string &resRef) { return clips.request(resRef); }));
+
+    arrive();
+    frame(4999);
+    EXPECT_TRUE(ambient->isPlaying());
+    for (int second = 0; second < 60; ++second) {
+        frame(1000);
+    }
+    EXPECT_FALSE(ambient);
+    EXPECT_EQ(1u, jobs.stats().refused);
+
+    player.playAmbientSound(*area, true);
+    EXPECT_TRUE(ambient->isPlaying());
+    EXPECT_EQ(2u, jobs.stats().refused);
+
+    // The clip goes before the workers it was asked of.
+    player.unload();
 }

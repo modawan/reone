@@ -392,14 +392,6 @@ TEST(AudioMixer, streamed_positional_sound_falls_off_by_its_own_line_and_facing)
 
 namespace {
 
-/// A clip being decoded, whose decoding the test ends when it likes.
-class TestPendingClip : public IPendingClip {
-public:
-    std::optional<std::shared_ptr<AudioClip>> poll() override { return result; }
-
-    std::optional<std::shared_ptr<AudioClip>> result;
-};
-
 ALint stateOf(const AudioSource &source) {
     ALint state = 0;
     alGetSourcei(source.alSource(), AL_SOURCE_STATE, &state);

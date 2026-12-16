@@ -32,6 +32,7 @@ namespace reone {
 namespace audio {
 
 class AudioSource;
+class IPendingClip;
 
 }
 
@@ -242,6 +243,12 @@ private:
     std::optional<uint32_t> _fadeStart;
     /** The ambient loop playing or fading, if any. */
     std::shared_ptr<audio::AudioSource> _ambient;
+    /**
+     * The clip asked for the ambient loop, until the loop has it, fails or is
+     * turned off. A loop that ends before it has its clip is played from it
+     * again, which tells a clip that came to nothing from a loop stopped early.
+     */
+    std::shared_ptr<audio::IPendingClip> _ambientClip;
     /** The clock time the ambient loop's fade started, while it fades. */
     std::optional<uint32_t> _ambientFadeStart;
     /** The ambient loop's volume, as a share of the loudest; a fade starts from it. */
@@ -299,6 +306,8 @@ private:
     void switchBattleMusic(bool play, const Track &battle);
     /** Turns the ambient loop on or off; before arrival the request waits for the start. */
     void switchAmbientSound(bool play);
+    /** Ends the ambient loop at once and turns it off. */
+    void stopAmbientSound();
     /** Restarts the background music, stopping a track of \p previousTrack that plays. */
     void restartMusic(int previousTrack);
 };
