@@ -2034,6 +2034,36 @@ void Creature::presentFootstep(Area &area, FootstepDisturbance disturbance) {
     area.presentModelAt(std::move(model), glm::translate(position) * glm::rotate(facing, glm::vec3 {0.0f, 0.0f, 1.0f}));
 }
 
+bool Creature::playBoltDeflection() {
+    if (isDead() || isTemporarilyDead() || !_sceneNode || isPlayingOneShotAnimation()) {
+        return false;
+    }
+    // Its hands hold lightsabers when the main hand holds one and the off hand one or nothing.
+    const auto right = getEquippedItem(InventorySlots::rightWeapon);
+    const auto left = getEquippedItem(InventorySlots::leftWeapon);
+    const bool lightsabers = right && right->isLightsaber() && (!left || left->isLightsaber());
+    playOverlayAnimation(getBoltDeflectionAnimation(_game.isTSL(), _modelType == ModelType::Creature, getWieldType(),
+                                                    lightsabers, randomInt(1, 2)));
+    return true;
+}
+
+// Melee weapons have two clips a class. In TSL only lightsabers use them, and
+// the rest turn a bolt aside by hand, complex unarmed fighters with two clips
+// of their own.
+std::string getBoltDeflectionAnimation(bool tsl, bool creatureModel, CreatureWieldType wield, bool lightsabers, int variant) {
+    if (creatureModel) {
+        return "";
+    }
+    const bool melee = wield == CreatureWieldType::SingleSword || wield == CreatureWieldType::DoubleBladedSword ||
+                       wield == CreatureWieldType::DualSwords;
+    if (!tsl) {
+        return melee ? formatCombatAnimation("c%dn%d", wield, variant) : "";
+    }
+    return (melee && lightsabers) || wield == CreatureWieldType::HandToHandComplex
+               ? formatCombatAnimation("c%dn%d", wield, variant)
+               : "deflect";
+}
+
 bool Creature::isShowingParry() const {
     return _oneShot && _services.game.animations.isParry(_oneShot->clip);
 }
@@ -3686,7 +3716,9 @@ void Creature::playTopFireForgetAnimation() {
     presentEquippedItems(entry.clip);
     _oneShot = RunningOneShot {entry.clip, entry.source.id, layered, overlayRow, static_cast<float>(length)};
     setAnimationSource(entry.source);
-    if (entry.attack) {
+    // A body clip that is no attack lands no blow. One laid over a swing
+    // leaves the swing its attack.
+    if (entry.attack || !layered) {
         _swingAttack = entry.attack;
     }
 }
