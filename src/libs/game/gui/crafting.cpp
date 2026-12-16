@@ -772,13 +772,14 @@ void ItemCreationPanel::open(const std::shared_ptr<Creature> &character,
                              bool disableUpgrade,
                              std::function<void(bool)> onClose) {
     // A table a script names is read for this opening, and with it the
-    // tutorial's list of what the lab station makes.
-    if (itemCreateTable.empty()) {
-        _createTable = _itemCreate;
-        _excludedTable = _game.chemicalCreate();
-    } else {
+    // tutorial's list of what the lab station makes, where there is one.
+    _createTable = _itemCreate;
+    _excludedTable = _game.chemicalCreate();
+    if (!itemCreateTable.empty()) {
         _createTable = _services.resource.twoDas.get(itemCreateTable);
-        _excludedTable = _services.resource.twoDas.get("tutchemcreate");
+        if (auto tutorialTable = _services.resource.twoDas.get("tutchemcreate")) {
+            _excludedTable = std::move(tutorialTable);
+        }
     }
     _onClose = std::move(onClose);
     _controls.BTN_Cancel->setTextMessage(_services.resource.strings.getText(disableUpgrade ? kCloseStrRef : kCancelStrRef));
@@ -1669,16 +1670,17 @@ void ItemUpgradePanel::placeInstalledUpgrades() {
             if (tsl) {
                 const auto &upgradeSlots = _item->upgradeSlots();
                 installed = upgradeSlots[slot] == row;
-                // The second crystal slot holds a crystal the first doesn't;
-                // its record is left as it is.
-                auto &second = _slots[kLightsaberSecondCrystalSlot];
-                if (!installed &&
-                    _type == UpgradableType::Lightsaber &&
+                // A crystal in the second crystal slot is found here while
+                // the first is still to be filled.
+                if (_type == UpgradableType::Lightsaber &&
                     slot == kLightsaberFirstCrystalSlot &&
                     upgradeSlots[kLightsaberSecondCrystalSlot] == row &&
-                    !second.held) {
-                    second.held = _game.newItemFromBlueprint(tag);
-                    break;
+                    !_slots[kLightsaberSecondCrystalSlot].held) {
+                    _slots[kLightsaberSecondCrystalSlot].held = _game.newItemFromBlueprint(tag);
+                    slotRecord(kLightsaberSecondCrystalSlot) = {row, tag};
+                    if (!installed) {
+                        break;
+                    }
                 }
             } else {
                 installed = _item->isUpgradeInstalled(row);
@@ -2041,16 +2043,12 @@ void ItemUpgradePanel::pick(int entry) {
         _game.showMessagePopup(_services.resource.strings.getText(kUpgradeTooHighStrRef), "", {}, kCraftingPopupColors);
         return;
     }
-    const bool tsl = _game.isTSL();
-    const bool colour = !slotInfos()[slot].upgradeType;
-    // The slot's current upgrade closes the list unchanged in TSL, as the
-    // current colour crystal does in both games. In KotOR any other slot's
-    // current upgrade is given back and taken again like any other.
-    if ((tsl || colour) && candidate.current) {
+    // The slot's current upgrade closes the list unchanged.
+    if (candidate.current) {
         closeList();
         return;
     }
-    if (colour) {
+    if (!slotInfos()[slot].upgradeType) {
         swapLightsaber(*candidate.row);
         giveBack(place.held);
         place.held = take(candidate.item);
@@ -2058,54 +2056,66 @@ void ItemUpgradePanel::pick(int entry) {
         refresh3D();
         return;
     }
-    auto &record = slotRecord(slot);
-    auto chosen = candidate.item;
+    const auto held = place.held;
+    const auto heldRow = slotRecord(slot).row;
+    if (held) {
+        detach(slot, *heldRow);
+    }
+    if (!candidate.item) {
+        fillSlot(candidate);
+        return;
+    }
+    // An item its wearer could no longer wear is asked about first. No puts
+    // the item back as it was and leaves the list open; nothing has moved to
+    // or from the party.
+    attach(slot, *candidate.item, *candidate.row);
+    if (wearerRefusesItem()) {
+        _game.showConfirmPopup(
+            _services.resource.strings.getText(kCannotWearStrRef),
+            [this, candidate]() {
+                fillSlot(candidate);
+            },
+            [this, slot, held, heldRow, row = *candidate.row]() {
+                detach(slot, row);
+                if (held) {
+                    attach(slot, *held, *heldRow);
+                }
+            });
+        return;
+    }
+    fillSlot(candidate);
+}
+
+// TSL's item records the first row with the upgrade's template and takes the
+// upgrade's properties; KotOR's already has them, keyed to the row.
+void ItemUpgradePanel::attach(int slot, const Item &upgrade, int row) {
+    if (_game.isTSL()) {
+        _item->setUpgradeSlot(slot, firstRowWithTemplateOf(row));
+        _item->addUpgrade(upgrade, slot);
+    } else {
+        _item->setUpgradeInstalled(row, true);
+    }
+}
+
+void ItemUpgradePanel::detach(int slot, int row) {
+    if (_game.isTSL()) {
+        _item->removeUpgrade(slot);
+        _item->setUpgradeSlot(slot, std::nullopt);
+    } else {
+        _item->setUpgradeInstalled(row, false);
+    }
+}
+
+void ItemUpgradePanel::fillSlot(const Candidate &candidate) {
+    auto &place = _slots[*_listSlot];
     if (place.held) {
-        // The upgrade is counted before it rejoins a stack.
-        if (tsl) {
-            _item->removeUpgrade(slot);
-            _item->setUpgradeSlot(slot, std::nullopt);
-        } else {
-            _item->setUpgradeInstalled(*record.row, false);
-        }
-        // The slot's own crystal, given back, is gone once it joins a stack,
-        // and the slot stays empty.
-        const auto stack = giveBack(place.held);
-        if (chosen == place.held && stack != chosen) {
-            chosen.reset();
-        }
+        giveBack(place.held);
         place.held.reset();
     }
-    if (chosen) {
+    if (candidate.item) {
         // The slot answers to the entry's row.
-        record.row = candidate.row;
-        if (tsl) {
-            // The item records the first row with its template and takes the
-            // upgrade's properties. An item its wearer could no longer wear
-            // is asked about first: Yes takes the upgrade into the slot; No
-            // takes the upgrade's properties and row off the item again and
-            // leaves the list open, the slot empty and the upgrade with the
-            // party.
-            _item->setUpgradeSlot(slot, firstRowWithTemplateOf(*candidate.row));
-            _item->addUpgrade(*chosen, slot);
-            if (wearerRefusesItem()) {
-                _game.showConfirmPopup(
-                    _services.resource.strings.getText(kCannotWearStrRef),
-                    [this, slot, chosen]() {
-                        _slots[slot].held = take(chosen);
-                        closeList();
-                    },
-                    [this, slot]() {
-                        _item->removeUpgrade(slot);
-                        _item->setUpgradeSlot(slot, std::nullopt);
-                    });
-                return;
-            }
-            place.held = take(chosen);
-        } else {
-            place.held = take(chosen);
-            _item->setUpgradeInstalled(*candidate.row, true);
-        }
+        slotRecord(*_listSlot).row = candidate.row;
+        place.held = take(candidate.item);
     }
     closeList();
 }
@@ -2162,7 +2172,7 @@ std::shared_ptr<Item> ItemUpgradePanel::take(const std::shared_ptr<Item> &stack)
     return taken;
 }
 
-std::shared_ptr<Item> ItemUpgradePanel::giveBack(const std::shared_ptr<Item> &upgrade) {
+void ItemUpgradePanel::giveBack(const std::shared_ptr<Item> &upgrade) {
     auto taken = std::find(_taken.begin(), _taken.end(), upgrade);
     const bool takenNow = taken != _taken.end();
     if (takenNow) {
@@ -2170,9 +2180,8 @@ std::shared_ptr<Item> ItemUpgradePanel::giveBack(const std::shared_ptr<Item> &up
     }
     auto stack = partyInventory()->addItem(upgrade);
     if (!takenNow) {
-        _returned.push_back(stack);
+        _returned.push_back(std::move(stack));
     }
-    return stack;
 }
 
 // Clicking the lists is silent: a click selecting another entry sounds as the
