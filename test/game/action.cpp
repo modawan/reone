@@ -39,6 +39,7 @@
 #include "reone/game/object/area.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
+#include "reone/game/object/placeable.h"
 #include "reone/game/party.h"
 #include "reone/game/script/routines.h"
 #include "reone/resource/2da.h"
@@ -1164,4 +1165,61 @@ TEST(AttackImpactTiming, every_hit_due_within_one_long_step_lands_in_it) {
     // they would over the shorter steps of a higher frame rate.
     EXPECT_EQ(2u, attacks.signalReadyMelee(
                       1000, false, game, engine.services(), *attacker, *target));
+}
+
+namespace {
+
+std::shared_ptr<Creature> addStanding(Game &game, Area &area, const glm::vec3 &position) {
+    auto creature = game.newCreature();
+    creature->setPC(false);
+    creature->setMaxHitPoints(10);
+    creature->setCurrentHitPoints(10);
+    creature->setPosition(position);
+    area.add(creature);
+    return creature;
+}
+
+} // namespace
+
+// After a kill the leader looks first among the enemies the fallen creature
+// saw, and takes the one nearest to itself wherever it stands. Before, the
+// search walked out from the fallen creature along X and stopped at the first
+// object further off that way than the best so far: here the crate, so the
+// enemy 4 m away behind it was missed for the one 13 m away.
+TEST(CombatTargets, after_a_kill_the_nearest_enemy_the_fallen_saw_is_taken) {
+    TestEngine engine;
+    engine.init();
+    // Everyone is everyone else's enemy.
+    auto &reputes = static_cast<MockReputes &>(engine.services().game.reputes);
+    ON_CALL(reputes, getReputation(_, _)).WillByDefault(Return(0));
+    // Nothing blocks a line of sight.
+    auto sceneGraph = std::make_shared<NiceMock<scene::MockSceneGraph>>();
+    ON_CALL(engine.sceneModule().graphs(), get(_))
+        .WillByDefault([sceneGraph](const std::string &) -> scene::ISceneGraph & {
+            return *sceneGraph;
+        });
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+    auto area = game.newArea();
+    TestGameModule::setActiveModuleArea(game, area);
+
+    auto leader = addStanding(game, *area, glm::vec3(0.0f));
+    auto fallen = addStanding(game, *area, glm::vec3(10.0f, 0.0f, 0.0f));
+    auto farEnemy = addStanding(game, *area, glm::vec3(13.0f, 0.0f, 0.0f));
+    auto nearEnemy = addStanding(game, *area, glm::vec3(-4.0f, 0.0f, 0.0f));
+    auto crate = game.newPlaceable();
+    crate->setPosition(glm::vec3(-3.5f, 0.0f, 0.0f));
+    area->add(crate);
+    // The nearest of all, which only the leader saw.
+    auto unseen = addStanding(game, *area, glm::vec3(1.0f, 0.0f, 0.0f));
+    for (const auto &enemy : {farEnemy, nearEnemy, unseen}) {
+        leader->setObjectSeen(enemy, true);
+    }
+    fallen->setObjectSeen(farEnemy, true);
+    fallen->setObjectSeen(nearEnemy, true);
+
+    const float blasterRange = 22.0f;
+    EXPECT_EQ(nearEnemy, Combat::findNearestEnemy(*area, *leader, blasterRange, std::nullopt, std::cref(*fallen)));
+    // Without the fallen creature's sight to go by, the nearest is taken.
+    EXPECT_EQ(unseen, Combat::findNearestEnemy(*area, *leader, blasterRange));
 }

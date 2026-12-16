@@ -2148,6 +2148,8 @@ void Combat::finishOwner(Creature &actor, int runEndRound, bool suppressScript) 
     if (!actor.isDead() && !actor.isTemporarilyDead()) {
         actor.showPauseReadyAnimation(false);
     }
+    // The script reads the round that has just ended as the last one.
+    actor.recordCombatRound();
     const auto leader = _game.party().getLeader();
     // The script is also withheld from a party member at zero vitality.
     if (runEndRound && !suppressScript && actor.currentSerializedActionId() != static_cast<uint32_t>(SavedActionType::MoveToPoint) &&
@@ -2190,7 +2192,6 @@ void Combat::closeRound(Creature &actor, const std::vector<std::pair<CombatRound
             continueOwner(entry, cutscene, attempted);
         }
     }
-    actor.recordCombatRound();
 }
 
 void Combat::update(Creature &actor, float dt) {

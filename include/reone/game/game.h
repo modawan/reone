@@ -1499,6 +1499,7 @@ public:
      * remembers the order.
      */
     void sendAttack(Creature &attacker, const std::shared_ptr<Object> &target, FeatType feat = FeatType::Invalid);
+    /** The damage \p target takes of \p damage: a party member's is weighed by the difficulty, and is at least 1. */
     int scaleDamageForDifficulty(int damage, const Object &target) const;
     /** TSL shifts trap detect and disarm DCs by -5 on easy and +5 on difficult. */
     int trapDifficultyModifier() const;

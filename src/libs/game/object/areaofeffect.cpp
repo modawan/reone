@@ -87,8 +87,10 @@ void AreaOfEffect::deserialize(
     _durationType = static_cast<DurationType>(gff.getUint("DurationType", static_cast<uint32_t>(DurationType::Permanent)));
     gff.readDword(_heartbeatDay, "LastHrtbtDay");
     gff.readDword(_heartbeatTime, "LastHrtbtTime");
-    // The enter, exit, heartbeat and user-defined scripts are saved but not
-    // read back: a loaded area of effect runs no scripts.
+    gff.readString(_onHeartbeat, "OnHeartbeat");
+    gff.readString(_onUserDefined, "OnUserDefined");
+    gff.readString(_onEnter, "OnObjEnter");
+    gff.readString(_onExit, "OnObjExit");
 
     gff.readFloat(_position.x, "PositionX");
     gff.readFloat(_position.y, "PositionY");

@@ -25,6 +25,7 @@
 #include "reone/game/action/playanimation.h"
 #include "reone/game/animations.h"
 #include "reone/game/animationutil.h"
+#include "reone/game/combattables.h"
 #include "reone/game/d20/skills.h"
 #include "reone/game/di/services.h"
 #include "reone/game/effect/heal.h"
@@ -672,11 +673,11 @@ void UseSkillAction::executeTreatInjury(Creature &actor, float dt) {
     resolveHeal(actor, *target);
 }
 
-// Treat Injury, taking 20 out of combat, against the patient's first poison:
-// treating a poison always meets difficulty 1, and a treated poison is
-// removed. A patient with no poison and no injury is not treated and keeps the
-// healer's work for its next heal. Otherwise the healer reports the roll, uses
-// up one of the item when it holds it (a party member in the party
+// Treat Injury, taking 20 out of combat, against the difficulty of the
+// patient's first poison, at least 1; a treated poison is removed. A patient
+// with no poison and no injury, temporary vitality aside, is not treated and
+// keeps the healer's work for its next heal. Otherwise the healer reports the
+// roll, uses up one of the item when it holds it (a party member in the party
 // inventory), and heals the roll plus its rank.
 void UseSkillAction::resolveHeal(Creature &actor, Creature &target) {
     const int rank = actor.getSkillRankVersus(SkillType::TreatInjury, target);
@@ -689,11 +690,11 @@ void UseSkillAction::resolveHeal(Creature &actor, Creature &target) {
     });
     int dc = 0;
     if (poison != effects.end()) {
-        dc = 1;
+        dc = std::max(_services.game.combatTables.poison(poison->integerParameter(0)).difficultyClass, 1);
         if (total >= dc) {
             target.removeEffectsById(poison->id);
         }
-    } else if (target.currentHitPoints() >= target.maxHitPoints()) {
+    } else if (target.currentHitPointsWithoutTemporary() >= target.maxHitPoints()) {
         complete();
         return;
     }

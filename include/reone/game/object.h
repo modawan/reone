@@ -148,12 +148,11 @@ public:
         int amount,
         const std::shared_ptr<Object> &damager);
     /**
-     * \p dealt is the damage before the difficulty weighs it, \p amount
-     * after. \p reaction is set for damage other than a weapon hit.
+     * \p amount is the damage as the difficulty weighs it. \p reaction is set
+     * for damage other than a weapon hit.
      */
     virtual void applyDamageEffect(
         int amount,
-        int dealt,
         const std::shared_ptr<Object> &damager,
         std::optional<DamageReaction> reaction);
 
@@ -234,10 +233,8 @@ public:
     /** Whether the object is plot. */
     bool plotFlag() const { return _plot; }
     /**
-     * Damage immunity is kept per damage type. For several types in \p flags,
-     * the types are taken in bit order: a running value of 0 takes the next
-     * type's value, and otherwise only a lower value replaces it. The result
-     * is within -100..100.
+     * Damage immunity is kept per damage type, within -100..100. Several
+     * types in \p flags give the lowest of theirs.
      */
     int damageImmunity(int flags) const;
     /** Stores \p value, within -100..100, for the lowest type in \p flags only. */
@@ -345,8 +342,8 @@ public:
     /**
      * Removes every effect except innate and equipped effects and the internal
      * state record, from the end of the list; with retainOwn, effects the
-     * object created itself stay too. An object that had effects is
-     * commandable afterwards.
+     * object created itself stay too, and on a party member those any member
+     * created. An object that had effects is commandable afterwards.
      */
     void clearAllEffects(bool retainOwn = false);
     /**

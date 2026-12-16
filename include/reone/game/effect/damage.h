@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -133,6 +134,8 @@ struct DamageResolution {
     int percentageResistanceBonus {0};
     int improvedToughnessBonus {0};
     int wookieeEnduranceBonus {0};
+    /** What the resistance feats take off the hit. */
+    int resistanceFeatTotal() const { return percentageResistanceBonus + improvedToughnessBonus + wookieeEnduranceBonus; }
     std::optional<int> resistancePoolRemaining;
     int damageAfterResistance {0};
 
@@ -264,15 +267,9 @@ inline int getDamageAmountByType(const std::array<int, 15> &amounts, int flags) 
     return slot < amounts.size() ? amounts[slot] : 0;
 }
 
-/** The sum of the damage event slots that hold damage. */
+/** The damage dealt, which the last damage event slot holds; the others hold its parts. */
 inline int getTotalDamageAmounts(const std::array<int, 15> &amounts) {
-    int result = 0;
-    for (int amount : amounts) {
-        if (amount > 0) {
-            result += amount;
-        }
-    }
-    return result;
+    return std::max(0, amounts.back());
 }
 
 class Creature;
