@@ -3386,6 +3386,8 @@ private:
     void playWeaponSound(int weaponSoundRow, const std::string &column);
     /** Plays the creature's body-fall sound for the surface under it. */
     void playFallSound();
+    /** A lightsaber met in a swing throws metal sparks from the body's lightsaber hook. */
+    void presentLightsaberContact();
     /** A step raises \p disturbance, as presentation only. */
     void presentFootstep(Area &area, FootstepDisturbance disturbance);
     /** The shown clip is a parry. */
