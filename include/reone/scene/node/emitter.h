@@ -77,6 +77,11 @@ public:
     glm::vec3 animatedVector(graphics::ControllerType type) const;
     void setAnimatedVector(graphics::ControllerType type, glm::vec3 value);
 
+    /**
+     * An Explosion emitter lets out its whole birth rate of particles at once
+     * at its next update, once for each detonation since its last; another is
+     * unaffected.
+     */
     void detonate();
     void rearmSingle();
 
@@ -154,6 +159,7 @@ private:
     float _particleAccumulator {0.0f};
     Timer _birthTimer;
     bool _spawned {false};
+    int _detonations {0}; /**< bursts waiting for the next update */
 
     std::deque<ParticleSceneNode *> _particlePool; /**< pre-allocated pool of particles */
 
