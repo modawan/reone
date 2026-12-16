@@ -1824,6 +1824,7 @@ void Game::updateFrame(float frameTime) {
 
     if (_module && _module->area()) {
         _party.updateFollowPath();
+        _party.updateCompanionInfluence();
     }
     updateTemporaryDeath();
     updateHostileHilites(dt);

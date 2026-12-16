@@ -558,8 +558,6 @@ public:
     void damageForcePoints(int amount);
     /** Heals \p amount ordinary Force points, up to the maximum. */
     void healForcePoints(int amount);
-    /** Adds to the ordinary Force pool without capping it at the maximum. */
-    void addCurrentForcePoints(int amount);
     /** Sets the ordinary Force pool, leaving temporary Force points alone. */
     void setCurrentForcePoints(int amount) { _currentForce = amount; }
     /** The Force point maximum; none for a droid or a creature without a Force-using class. */
@@ -1013,10 +1011,7 @@ public:
      * own copy. A creature whose record does not carry IsPC is a player
      * character.
      */
-    void setPC(bool value) {
-        _isPC = value;
-        _actsAsPC = value;
-    }
+    void setPC(bool value);
     /** The appearance's race label, which picks droid discharges. */
     const std::string &appearanceRace() const { return _appearanceRace; }
     /** The appearance's blood colour: R, G, Y or none. */
@@ -1034,11 +1029,20 @@ public:
      */
     void modifyAlignment(int shift, bool dontModifyNPCs);
     /**
+     * Move the good/evil value to \p value. A TSL party NPC's own alignment
+     * becomes the one its influence brings nearest to the value.
+     */
+    void moveAlignmentTo(int value);
+    /**
      * TSL: a party NPC's good/evil follows from its own alignment, its
      * influence with the player character and the player character's
-     * alignment, Charisma and mastery of a side of the Force.
+     * alignment, lasting Charisma and mastery of a side of the Force. Kreia's
+     * is her own, whatever her influence. Influence never set starts here, at
+     * the companion's base influence.
      */
     void recomputeInfluenceAlignment();
+    /** The same for a creature joining the roster, as the NPC \p npc. */
+    void recomputeInfluenceAlignment(int npc);
     int assignedPuppet() const { return _assignedPuppet; }
     bool isPuppet() const { return _puppet; }
     CombatForm currentForm() const { return _currentForm; }
@@ -2062,6 +2066,8 @@ public:
         ImmunityType immunityType,
         std::optional<std::reference_wrapper<const Creature>> creator = std::nullopt) const;
     int getAbilityEffectModifier(Ability ability) const;
+    /** The ability's modifier without the effects that run out. */
+    int lastingAbilityModifier(Ability ability) const;
     int getEffectiveAbilityScore(Ability ability) const;
     int getEffectiveAbilityModifier(Ability ability) const;
     /** The race's adjustment to \p ability. */
@@ -3227,10 +3233,6 @@ private:
     void playBattleCry();
     /** Pure Good powers at good/evil 100, Pure Evil powers at 0, neither otherwise. */
     void updatePureGoodEvilPowers();
-    /** Takes off the held Pure Good or Pure Evil powers. */
-    void removePureAlignmentPowers(bool good);
-    /** Held powers of the same kind are taken off and applied afresh. */
-    void addPureAlignmentPowers(bool good);
     void startSwitchWeaponsCooldown();
     void updateExcitement();
     void updateForcedMove(float dt);
@@ -3309,6 +3311,16 @@ private:
      */
     int maxHitPointsWith(const CreatureAttributes &attributes, int addedHitDie, int constitutionModifier,
                          const std::function<bool(FeatType)> &hasVitalityFeat) const;
+    /** TSL: the creature's NPC slot of the party's roster, whose influence it follows; none outside it. */
+    std::optional<int> influenceSlot() const;
+    /**
+     * TSL: how far influence moves the alignment of the NPC \p npc, above 0
+     * toward the light; none for a creature without influence. Influence never
+     * set starts here.
+     */
+    std::optional<int> influencePull(int npc);
+    /** What the creature's effects give the ability, with or without those that run out. */
+    int abilityEffectModifier(Ability ability, bool temporary) const;
     /** The ability's score with \p attributes' base score, the creature's race and its effects. */
     int effectiveAbilityScoreWith(const CreatureAttributes &attributes, Ability ability) const;
     /** The modifier of that score (effectiveAbilityScoreWith). */
@@ -3667,6 +3679,11 @@ private:
     void followPoolMaxima(const LoadedPools &before);
     /** Counts the pools as recountPoolLevel() does, from the maxima of \p before. */
     void recountPoolLevel(const LoadedPools &before);
+    /**
+     * Takes off any held Pure Good or Pure Evil powers and applies those
+     * good/evil now calls for; the pools follow the maxima from \p before.
+     */
+    void renewPureAlignmentPowers(const LoadedPools &before);
     /** The pools as loaded, until followLiveMaxima is done with them. */
     std::optional<LoadedPools> _poolsAwaitingEffects;
     /** Takes \p amount from the creature's vitality. */

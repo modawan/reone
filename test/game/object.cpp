@@ -4982,6 +4982,47 @@ TEST(Party, tsl_companion_starts_at_its_levels_experience_and_gets_the_mentors_b
     EXPECT_EQ(103, game.statusSummary().pending().entry(StatusSummaryCategory::PlotXP).amount);
 }
 
+// The companion's own alignment is balanced and its influence starts at 50.
+TEST(Party, tsl_companion_follows_the_player_characters_lasting_charisma) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    ON_CALL(engine.resourceModule().twoDas(), get(std::string("influence")))
+        .WillByDefault(Return(std::shared_ptr<TwoDA>(TwoDA::Builder()
+                                                         .columns({"tag", "baseinfluence"})
+                                                         .row({"atton", "50"})
+                                                         .build())));
+    game.party().init();
+    auto player = game.newCreature();
+    player->setPlayerCreated(true);
+    player->setGoodEvil(50);
+    player->attributes().setAbilityScore(Ability::Charisma, 10);
+    game.party().addMember(kNpcPlayer, player);
+    game.party().setPlayer(player);
+    auto companion = game.newCreature();
+    companion->setTag("atton");
+    game.party().addAvailableMember(0, companion);
+    game.party().addMember(0, companion);
+
+    companion->moveAlignmentTo(50);
+    player->modifyAlignment(25, false);
+    EXPECT_EQ(50, game.party().influence(0));
+    EXPECT_EQ(50, companion->goodEvil());
+
+    // Four of Charisma modifier count as 12 of influence.
+    player->attributes().setAbilityScore(Ability::Charisma, 18);
+    game.party().updateCompanionInfluence();
+    EXPECT_EQ(56, companion->goodEvil());
+
+    // The effect is refused by a character that is down.
+    player->setCurrentHitPoints(10);
+    ASSERT_TRUE(player->applyEffect(game.newEffect<AbilityIncreaseEffect>(Ability::Charisma, 4), DurationType::Temporary, 30.0f));
+    game.party().updateCompanionInfluence();
+    companion->recomputeInfluenceAlignment();
+    EXPECT_EQ(56, companion->goodEvil());
+}
+
 TEST(XPStatusSummary, should_accumulate_each_positive_party_award_once) {
     TestEngine &engine = testEngine();
     StubConsole console;

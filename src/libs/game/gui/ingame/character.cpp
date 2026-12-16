@@ -506,14 +506,14 @@ void CharacterMenu::refreshEffectIcons(const Creature &character) {
     _controls.LBL_MORE->setVisible(icons.size() > _lblGood.size());
 }
 
-// The Force mastery line describes the leader's Pure Good or Pure Evil powers
-// for its last class.
+// The Force mastery line describes the Pure Good or Pure Evil powers of the
+// player character, who alone gains by them, for its last class.
 void CharacterMenu::refreshForceMastery(const Creature &leader) {
     const auto &classLevels = leader.attributes().classLevels();
     const bool pureGood = leader.hasEffect(EffectType::PureGoodPowers);
     const bool pureEvil = !pureGood && leader.hasEffect(EffectType::PureEvilPowers);
     std::optional<int> strRef;
-    if ((pureGood || pureEvil) && !classLevels.empty()) {
+    if (leader.isPC() && (pureGood || pureEvil) && !classLevels.empty()) {
         strRef = forceMasteryStrRef(classLevels.back().first->type(), pureGood);
     }
     _controls.LBL_FORCEMASTERY->setVisible(strRef.has_value());

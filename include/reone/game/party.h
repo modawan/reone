@@ -751,6 +751,8 @@ public:
      * a creature through its influence (Creature::recomputeInfluenceAlignment).
      */
     void recomputeCompanionInfluence();
+    /** TSL: so does a change in the player character's lasting Charisma modifier. */
+    void updateCompanionInfluence();
     /** Every companion travelling with the party levels up by itself (levelUpByItself). */
     void levelUpCompanionsByThemselves();
     /**
@@ -955,6 +957,8 @@ private:
     float _followAnchorFacing {0.0f};
     /** Seconds of world time since a follower last ran k_hen_retreat, up to the retreat interval. */
     float _retreatScriptTimer {0.0f};
+    /** The player character's Charisma modifier the companions' alignments were last worked out with. */
+    std::optional<int> _influenceCharisma;
 
     // END Follow path
 
