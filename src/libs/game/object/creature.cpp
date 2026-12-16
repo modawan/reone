@@ -1974,6 +1974,17 @@ void Creature::playFallSound() {
     }
 }
 
+void Creature::presentLightsaberContact() {
+    const auto area = spatialArea();
+    auto body = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
+    if (!area || !body) {
+        return;
+    }
+    if (auto *hook = body->getNodeByName("lightsaberhook")) {
+        area->get().presentVisualAt(kMetalParrySparksVisual, hook->origin());
+    }
+}
+
 // The puff or splash goes up where the foot comes down: ahead of a creature
 // that moves, behind one that walks backwards, at the feet of one that stands.
 // A splash goes up a little to one side when the creature moves, from the
@@ -9915,6 +9926,10 @@ void Creature::onEventSignalled(const std::string &name) {
             _lightsaberIdlePowerDownPending = true;
             _lightsaberIdlePowerDownTimer.reset(8.0f);
         }
+        return;
+    }
+    if (name == "contact") {
+        presentLightsaberContact();
         return;
     }
     if (name == "snd_hitground") {
