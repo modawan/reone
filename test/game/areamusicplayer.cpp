@@ -337,6 +337,25 @@ TEST_F(AmbientLoopTest, a_loop_stopped_by_the_mixer_goes_on_from_the_clip_alread
     EXPECT_EQ(1u, requests.size());
 }
 
+// A fade runs by the clock from when it was asked for, heard or not, and a
+// clip that comes during it is heard from where the fade has got to.
+TEST_F(AmbientLoopTest, turned_off_while_its_clip_is_decoded_it_fades_by_the_clock_and_ends) {
+    const float full = gain();
+    player.playAmbientSound(*area, false);
+    frame(3000);
+    endDecoding(0, audio::silentClip());
+    frame();
+    EXPECT_TRUE(isHeard());
+    EXPECT_FLOAT_EQ(full / 2.0f, gain());
+
+    frame(2999);
+    EXPECT_TRUE(ambient->isPlaying());
+    frame(1);
+    EXPECT_FALSE(ambient->isPlaying());
+    frames(3);
+    EXPECT_EQ(1u, requests.size());
+}
+
 TEST_F(AmbientLoopTest, a_track_replaced_while_it_is_decoded_gives_way_to_the_new_one) {
     const float half = gain();
     // given the day's track replaced, then night falling over its successor
