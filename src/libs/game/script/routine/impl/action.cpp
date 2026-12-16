@@ -947,7 +947,7 @@ static Variable ActionEquipMostDamagingRanged(const std::vector<Variable> &args,
     auto oVersus = getObjectOrNull(args, 0, ctx);
 
     // Execute
-    // Without a better ranged weapon the melee choice is made for the main hand.
+    // Without a ranged weapon to equip the melee choice is made for the main hand.
     if (auto caller = std::dynamic_pointer_cast<Creature>(getCaller(ctx)); caller && caller->isCommandable()) {
         if (!equipMostDamagingRangedWeapon(ctx.game, *caller, oVersus)) {
             equipMostDamagingMeleeWeapon(ctx.game, *caller, oVersus, false);

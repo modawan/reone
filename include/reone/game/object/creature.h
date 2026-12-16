@@ -2159,10 +2159,21 @@ public:
      */
     int getMaximumWeaponDamage(std::optional<std::reference_wrapper<Object>> versus, bool offHand) const;
     /**
-     * The highest elemental damage bonus of one hit against \p versus, after
-     * its immunity and resistance.
+     * The highest elemental damage bonus of one hit of the given hand against
+     * \p versus, after its immunity and resistance.
      */
-    int getMaximumElementalDamageBonus(Object &versus) const;
+    int getMaximumElementalDamageBonus(Object &versus, bool offHand) const;
+    /**
+     * The most the modifiers of the given hand's attack alone, such as the
+     * enhancement of its \p weapon, add to one hit against \p versus, if
+     * any, before anything mitigates it; with \p physicalOnly, those of
+     * physical types.
+     */
+    int getMaximumHandDamageBonus(
+        const std::shared_ptr<Item> &weapon,
+        bool offHand,
+        std::optional<std::reference_wrapper<Object>> versus,
+        bool physicalOnly) const;
     /**
      * The weapon's size relative to the creature's, from two smaller to one
      * larger; none outside that span or when either size is invalid.
@@ -3560,6 +3571,12 @@ private:
     std::deque<EffectInstance> effectsWithoutEquippedSource(
         const std::optional<std::reference_wrapper<const Item>> &source) const;
     std::deque<EffectInstance> rebuildEquippedItemEffects(
+        const std::map<int, std::shared_ptr<Item>> &equipment) const;
+    /**
+     * The creature's effects as they would be with \p equipment worn: without
+     * those of items it leaves out, and with those of items it adds.
+     */
+    std::deque<EffectInstance> effectsWithEquipment(
         const std::map<int, std::shared_ptr<Item>> &equipment) const;
     void refreshVitalityConstitution();
     void followMaximumHitPoints(int previousMaximum);
