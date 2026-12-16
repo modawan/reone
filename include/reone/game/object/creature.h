@@ -1533,8 +1533,10 @@ public:
     std::optional<int> appearanceBodyBagRow() const { return _appearanceBodyBag; }
     /** The appearance's delay in milliseconds before a destroyed body fades; blank keeps the corpse. */
     std::optional<int> fadeDelayOnDeath() const { return _fadeDelayOnDeath; }
-    /** The items a body leaves in its bag: droppable equipment of the first fourteen slots (sixteen in TSL), then droppable inventory. */
+    /** The items a body leaves in its bag: droppable equipment but natural weapons and hide, then droppable inventory. */
     std::vector<std::shared_ptr<Item>> dropableItems() const;
+    /** Whether a body leaves anything in its bag: an item, credits, components or chemicals. */
+    bool leavesLoot() const;
     /** The body shows no weapons in its hands; its equipment is unchanged. */
     void stripHandWeapons();
     /** The bag made when this creature was destroyed, which its kept corpse passes picks to. */
@@ -2271,9 +2273,6 @@ public:
 
     // Gold
 
-    void takeGold(int amount);
-
-    int gold() const { return _gold; }
     /** A count the creature holds itself, which counts while it is outside the party. */
     int heldCount(HeldCount count) const;
     /** Sets a count the creature holds itself. */
@@ -3542,8 +3541,8 @@ private:
         const SerializedIdentityContext &identityContext,
         bool placedTemplate);
     /**
-     * Credits, chemicals, components and pazaak cards read into the inventory
-     * are acquired as counts.
+     * Credits, chemicals and components read into the inventory, and for the
+     * party pazaak cards, are acquired as counts.
      *
      * @param partyMember whether the creature's record is read as a party
      *        member's: its counts are then the party's

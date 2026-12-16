@@ -866,7 +866,7 @@ uint32_t Module::spawnBodyBag(Object &source) {
         const int appearanceRow = creature->appearanceBodyBagRow().value_or(0);
         const int row = creature->bodyBagRow() != 0 ? creature->bodyBagRow() : appearanceRow;
         corpse = tables.bodyBag(row).corpse;
-        if (!corpse && creature->dropableItems().empty() && creature->gold() == 0) {
+        if (!corpse && !creature->leavesLoot()) {
             return script::kObjectInvalid;
         }
         const auto own = tables.bodyBag(creature->bodyBagRow());

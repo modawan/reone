@@ -299,10 +299,10 @@ public:
     // Inventory
 
     /**
-     * The object acquires an item: a creature counts credits, chemicals,
-     * components and pazaak cards instead of keeping them (the item is
-     * destroyed), and a stackable item joins matching stacks as far as they
-     * hold it. An inventory that keeps itself in order places the item by
+     * The object acquires an item: a creature counts credits, chemicals and
+     * components, and for the party pazaak cards, instead of keeping them (the
+     * item is destroyed), and a stackable item joins matching stacks as far as
+     * they hold it. An inventory that keeps itself in order places the item by
      * base item and name. An acquisition marks the item new: in KotOR the
      * stack that holds it, in TSL only an item kept as an entry of its own.
      * Returns the stack now holding the item, or null when it was counted.
@@ -776,6 +776,11 @@ protected:
     std::shared_ptr<Item> appendOwnedItemCandidate(
         std::vector<std::shared_ptr<Item>> &items,
         const std::shared_ptr<Item> &item);
+    /**
+     * Whether \p item joins \p stack among the object's items. Outside the
+     * party a creature keeps what it drops apart from what it does not.
+     */
+    bool joinsStack(const Item &item, const Item &stack) const;
     /**
      * Where a new item goes among the object's items: by base item, then by
      * name among items of one base item, when the object keeps its items in

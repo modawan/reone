@@ -3065,8 +3065,84 @@ TEST(Object, should_convert_credits_to_gold_for_any_creature) {
 
     EXPECT_EQ(game.party().gold(), 0);
     ASSERT_EQ(thug->items().size(), 0);
-    EXPECT_EQ(thug->gold(), 5);
+    EXPECT_EQ(thug->heldCount(HeldCount::Credits), 5);
     EXPECT_TRUE(footlocker->items().empty());
+}
+
+// Loot given to an enemy that carries the same item for its own use.
+TEST(Object, should_keep_dropped_items_apart_outside_the_party) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder()
+                                                          .columns({"itemclass", "stacking"})
+                                                          .row({"I_Medpac", "99"})
+                                                          .build())));
+    EXPECT_CALL(engine.resourceModule().textures(), get("ii_medpac_001", _))
+        .Times(AnyNumber());
+
+    auto thug = game.newCreature();
+    thug->setPC(false);
+    auto own = makeItem(game, "g_i_medeqpmnt01", 0, 1);
+    own->setDropable(false);
+    thug->addItem(own);
+    auto loot = makeItem(game, "g_i_medeqpmnt01", 0, 1);
+    thug->addItem(loot);
+
+    EXPECT_EQ(thug->items().size(), 2);
+    EXPECT_EQ(thug->dropableItems(), std::vector<std::shared_ptr<Item>> {loot});
+}
+
+// A TSL enemy's components and chemicals are counts, not items, and go into its
+// body bag as stacks beside its credits.
+TEST(Object, should_leave_an_enemys_components_and_chemicals_in_its_body_bag) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    const std::vector<std::pair<HeldCount, int>> itemTypes {
+        {HeldCount::Credits, Item::kCreditsItemType},
+        {HeldCount::Components, Item::kComponentsItemType},
+        {HeldCount::Chemicals, Item::kChemicalsItemType}};
+    TwoDA::Builder baseItems;
+    baseItems.columns({"itemclass", "itemtype"});
+    for (const auto &[count, itemType] : itemTypes) {
+        baseItems.row({"I_Stack", std::to_string(itemType)});
+    }
+    ON_CALL(engine.resourceModule().twoDas(), get(std::string("baseitems")))
+        .WillByDefault(Return(std::shared_ptr<TwoDA>(baseItems.build())));
+    const std::vector<std::string> templates {Item::kCreditsResRef, Item::kComponentsResRef, Item::kChemicalsResRef};
+    for (int row = 0; row < static_cast<int>(templates.size()); ++row) {
+        auto stack = Gff::Builder().field(Gff::Field::newInt("BaseItem", row)).build();
+        ON_CALL(engine.resourceModule().gffs(), get(templates[row], ResType::Uti))
+            .WillByDefault(Return(stack));
+    }
+
+    // Any one count is loot enough for a bag.
+    for (const auto &[count, itemType] : itemTypes) {
+        auto thug = game.newCreature();
+        thug->setPC(false);
+        ASSERT_FALSE(thug->leavesLoot());
+        thug->setHeldCount(count, 1);
+        EXPECT_TRUE(thug->leavesLoot()) << "item type " << itemType;
+    }
+
+    auto thug = game.newCreature();
+    thug->setPC(false);
+    thug->setHeldCount(HeldCount::Credits, 5);
+    thug->setHeldCount(HeldCount::Components, 4);
+    thug->setHeldCount(HeldCount::Chemicals, 7);
+    auto bag = game.newPlaceable();
+    bag->fillBodyBag(*thug, false, std::nullopt);
+
+    std::map<int, int> stacks;
+    for (const auto &item : bag->items()) {
+        stacks[item->itemType()] += item->stackSize();
+    }
+    EXPECT_EQ((std::map<int, int> {{Item::kCreditsItemType, 5}, {Item::kComponentsItemType, 4}, {Item::kChemicalsItemType, 7}}), stacks);
+    EXPECT_FALSE(thug->leavesLoot());
 }
 
 TEST(Store, should_stock_and_price_what_it_takes_in) {

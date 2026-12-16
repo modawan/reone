@@ -79,7 +79,7 @@ static constexpr std::array<int, 6> kAnimationStateClips {
 static constexpr int kDestroyedAnimation = 307;
 static constexpr int kDamagedEvent = static_cast<int>(SavedSignalEventType::Damaged);
 // A container broken open opens for the controlled creature this long after it
-// breaks; in TSL only when that creature is within this reach.
+// breaks, when that creature is within this reach.
 static constexpr float kBrokenOpenReach = 3.0f;
 static constexpr uint32_t kBrokenOpenDelayMilliseconds = 1000;
 // The light a placeable with a light colour carries, raised this far above
@@ -370,16 +370,16 @@ void Placeable::damage(
         return;
     }
 
-    // A container broken open becomes plot and unlocked. It swings open and
-    // opens for the controlled creature a second later; in TSL only when that
-    // creature is close by.
+    // A container broken open becomes plot and unlocked, and swings open. It
+    // opens for the controlled creature a second later, when that creature is
+    // close by.
     _plot = true;
     _lock.setLocked(false);
+    setStateAnimation(kOpenAnimationId);
     auto leader = _game.party().getLeader();
-    if (!leader || (_game.isTSL() && glm::distance(leader->position(), _position) >= kBrokenOpenReach)) {
+    if (!leader || glm::distance(leader->position(), _position) >= kBrokenOpenReach) {
         return;
     }
-    setStateAnimation(kOpenAnimationId);
     SavedEventRecord event;
     _game.setEventDueAfter(event, kBrokenOpenDelayMilliseconds);
     event.object = SavedObjectReference::fromRuntimeId(_id);
@@ -736,9 +736,15 @@ void Placeable::fillBodyBag(Object &source, bool corpse, std::optional<int> name
     setFacing(source.getFacing());
 }
 
+// The templates of the stacks a creature's counts become.
+static constexpr std::pair<HeldCount, const char *> kCountTemplates[] {
+    {HeldCount::Credits, Item::kCreditsResRef},
+    {HeldCount::Components, Item::kComponentsResRef},
+    {HeldCount::Chemicals, Item::kChemicalsResRef}};
+
 // A creature gives up its droppable items, equipment first, each announced
-// lost, and all its gold as a stack of credits; a placeable gives up
-// everything.
+// lost, and all its credits, components and chemicals as stacks; a placeable
+// gives up everything.
 void Placeable::acquireItemsFrom(Object &source) {
     if (auto *creature = dyn_cast<Creature>(&source)) {
         for (const auto &item : creature->dropableItems()) {
@@ -751,10 +757,12 @@ void Placeable::acquireItemsFrom(Object &source) {
             item->announceLoss(true);
             addItem(item);
         }
-        if (const int gold = creature->gold()) {
-            addItem(Item::kCreditsResRef, gold);
-            creature->takeGold(gold);
+        for (const auto &[count, resRef] : kCountTemplates) {
+            if (const int held = creature->heldCount(count)) {
+                addItem(resRef, held);
+            }
         }
+        creature->clearHeldCounts();
         return;
     }
     const auto items = source.items();

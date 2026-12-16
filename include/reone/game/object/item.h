@@ -103,6 +103,9 @@ public:
 
     /** The template of a stack of credits. */
     static constexpr char kCreditsResRef[] = "g_i_credits001";
+    /** TSL: the templates of a stack of components and one of chemicals. */
+    static constexpr char kComponentsResRef[] = "compont_00001";
+    static constexpr char kChemicalsResRef[] = "chem_00001";
 
     /** TSL: the upgrade slots of an item. */
     static constexpr int kUpgradeSlotCount = 6;

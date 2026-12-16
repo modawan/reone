@@ -633,11 +633,14 @@ public:
 
     // END Held counts
 
+    /** Whether what a creature carries is the party's: a party member's or a player character's. */
+    bool holdsPartyItems(const Creature &creature) const;
     /**
-     * Credits, chemicals (TSL), components (TSL) and pazaak cards a creature
-     * acquires are counted, not kept.
+     * Credits, chemicals (TSL) and components (TSL) a creature acquires are
+     * counted, not kept. So are pazaak cards that come to the party
+     * (\p partyHeld); any other creature keeps them.
      */
-    bool isCountedItem(const Item &item) const;
+    bool isCountedItem(const Item &item, bool partyHeld) const;
     /**
      * A creature acquires a counted item: credits, chemicals and components
      * become its counts, a party member's gained through the leader, who is
@@ -648,14 +651,15 @@ public:
     /**
      * The player, read as a party member's, carries a counted item: credits,
      * chemicals and components become the party's, up to kMaxHeldCount, and
-     * the player is told each change; pazaak cards are acquired as any
-     * creature's are. The caller discards the item.
+     * the player is told each change; pazaak cards join the party's
+     * collection. The caller discards the item.
      */
     void acquireCountedItemAsPlayer(Creature &player, const Item &item);
     /**
      * Whether an item \p receiver receives is counted rather than kept: a
      * creature counts what isCountedItem names, and the creature possessing a
-     * container item counts the credits and pazaak cards put into it.
+     * container item counts the credits put into it, and for the party the
+     * pazaak cards too.
      */
     bool countsReceivedItem(const Object &receiver, const Item &item) const;
     /**

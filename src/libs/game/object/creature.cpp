@@ -6306,16 +6306,13 @@ void Creature::updateEquipmentPresentation() {
     }
 }
 
-// Only the first fourteen equipment slots leave items in a body bag, sixteen
-// in TSL.
-static constexpr int kBodyBagEquipmentSlots = 14;
-static constexpr int kTslBodyBagEquipmentSlots = 16;
-
+// What a creature wears is left in its body bag, its second weapon set too,
+// but not its natural weapons and hide.
 std::vector<std::shared_ptr<Item>> Creature::dropableItems() const {
     std::vector<std::shared_ptr<Item>> result;
-    const int bodyBagSlots = _game.isTSL() ? kTslBodyBagEquipmentSlots : kBodyBagEquipmentSlots;
     for (const auto &[slot, item] : _equipment) {
-        if (slot < bodyBagSlots && item->isDropable()) {
+        const bool natural = slot >= InventorySlots::cWeaponL && slot <= InventorySlots::cArmour;
+        if (!natural && item->isDropable()) {
             result.push_back(item);
         }
     }
@@ -6325,6 +6322,10 @@ std::vector<std::shared_ptr<Item>> Creature::dropableItems() const {
         }
     }
     return result;
+}
+
+bool Creature::leavesLoot() const {
+    return _gold != 0 || _components != 0 || _chemicals != 0 || !dropableItems().empty();
 }
 
 void Creature::stripHandWeapons() {
@@ -10077,10 +10078,6 @@ void Creature::stopRollingFootstep() {
     }
 }
 
-void Creature::takeGold(int amount) {
-    _gold -= amount;
-}
-
 int Creature::heldCount(HeldCount count) const {
     switch (count) {
     case HeldCount::Credits:
@@ -12558,7 +12555,7 @@ void Creature::deserializeHeldCounts(const resource::Gff &gff) {
 void Creature::countLoadedItems(bool partyMember) {
     std::vector<std::shared_ptr<Item>> counted;
     for (const auto &item : _items) {
-        if (_game.party().isCountedItem(*item)) {
+        if (_game.party().isCountedItem(*item, partyMember || _game.party().holdsPartyItems(*this))) {
             counted.push_back(item);
         }
     }
@@ -12679,7 +12676,7 @@ void Creature::deserializeOwnedItemsAndEquipment(
                         item->setOwner(*this);
                         // The creature acquires what it carries, but not what
                         // it counts, which goes as it is counted.
-                        if (!_game.party().isCountedItem(*item)) {
+                        if (!_game.party().isCountedItem(*item, _game.party().holdsPartyItems(*this))) {
                             _game.recordCarriedOnLoad(item);
                         }
                         // Carried items keep their own stacks.
