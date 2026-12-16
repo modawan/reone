@@ -17,11 +17,14 @@
 
 #pragma once
 
+#include <array>
+
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/types.h"
 
 #include "../grassproperties.h"
 #include "../node.h"
+#include "../windproperties.h"
 
 #include "grasscluster.h"
 
@@ -71,6 +74,10 @@ private:
     std::stack<GrassClusterSceneNode *> _clusterPool;                          /**< pre-allocated pool of clusters */
     std::map<int, std::vector<GrassClusterSceneNode *>> _materializedClusters; /**< materialized clusters grouped by face */
     bool _hasLightmapUV {true};
+    /** How far the tops of the clusters in each square of the wind lean. */
+    std::array<std::array<glm::vec2, kNumWindCells>, kNumWindCells> _sway {};
+
+    void updateSway(float dt);
 };
 
 } // namespace scene

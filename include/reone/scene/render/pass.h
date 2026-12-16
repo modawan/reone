@@ -74,6 +74,7 @@ struct GrassInstance {
     int variant {0};
     glm::vec3 position {0.0f};
     glm::vec2 lightmapUV {0.0f};
+    glm::vec2 sway {0.0f}; /**< how far the top leans along x and y */
 };
 
 class IRenderPass {

@@ -260,6 +260,7 @@ void PBRRenderPass::drawGrass(float radius,
             const auto &instance = instances[i];
             grass.clusters[i].positionVariant = glm::vec4(instance.position, static_cast<float>(instance.variant));
             grass.clusters[i].lightmapUV = instance.lightmapUV;
+            grass.clusters[i].sway = instance.sway;
         }
     });
     _meshRegistry.get(MeshName::grass).drawInstanced(instances.size(), _statistic);

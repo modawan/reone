@@ -64,10 +64,23 @@ void GrassSceneNode::init() {
     }
 }
 
+// The tops settle where the wind holds them, as far from upright as its speed,
+// and bigger grass gets there sooner.
+void GrassSceneNode::updateSway(float dt) {
+    const float kept = glm::exp(-_properties.quadSize * dt);
+    for (int x = 0; x < kNumWindCells; ++x) {
+        for (int y = 0; y < kNumWindCells; ++y) {
+            const auto wind = glm::vec2(_sceneGraph.windAt(glm::vec3(x, y, 0.0f)));
+            _sway[x][y] = glm::mix(wind, _sway[x][y], kept);
+        }
+    }
+}
+
 void GrassSceneNode::update(float dt) {
     if (!_enabled) {
         return;
     }
+    updateSway(dt);
     auto camera = _sceneGraph.camera();
     if (!camera) {
         return;
@@ -168,6 +181,7 @@ void GrassSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNode 
         instances[i].position = cluster->origin();
         instances[i].variant = cluster->variant();
         instances[i].lightmapUV = cluster->lightmapUV();
+        instances[i].sway = _sway[windCell(instances[i].position.x)][windCell(instances[i].position.y)];
     }
     pass.drawGrass(kMaxClusterDistance,
                    _properties.quadSize,

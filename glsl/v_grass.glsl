@@ -26,7 +26,8 @@ void main() {
     fragPos = vec4(aPosition, 1.0);
     fragPosWorld = vec4(uGrassClusters[gl_InstanceID].positionVariant.xyz +
                             right * aPosition.x * uGrassQuadSize.x +
-                            up * aPosition.y * uGrassQuadSize.y,
+                            up * aPosition.y * uGrassQuadSize.y +
+                            vec3(uGrassClusters[gl_InstanceID].sway, 0.0) * aPosition.y,
                         1.0);
 
     gl_Position = uProjection * uView * fragPosWorld;
