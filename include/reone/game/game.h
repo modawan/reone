@@ -1450,10 +1450,8 @@ public:
      * use goes on the creature's round when the creature may use the item and
      * the property is a usable cast spell whose upgrade, if it waits for one,
      * is installed. Once the creature may use the item and the property
-     * exists, a party member breaks the forfeit condition that forbids items
-     * or, with anything but forearm bands, the one that forbids all but a
-     * shield. Returns
-     * whether the use went on the round.
+     * exists, the use counts against a party member's forfeit conditions
+     * (breakItemForfeit). Returns whether the use went on the round.
      */
     bool useItem(Creature &user, const Item &item, size_t property, const std::shared_ptr<Action> &use);
     /**
@@ -1469,6 +1467,12 @@ public:
      * event 4001. Returns whether the condition was set.
      */
     bool breakForfeitCondition(const Creature &member, int condition);
+    /**
+     * A party member's use of an item breaks the forfeit condition that
+     * forbids items or, with anything but forearm bands, the one that forbids
+     * all but a shield.
+     */
+    void breakItemForfeit(const Creature &member, const Item &item);
     /**
      * A party member's item newly in its body slot or a primary hand breaks
      * the first forfeit condition it offends: armour in the body; in a hand,

@@ -122,7 +122,7 @@ struct EntryIdentity {
     SkillType skill {SkillType::Invalid};
     int subSkill {0};
     std::optional<SpellType> spell;
-    /** The id of the entry's item. */
+    /** The id of the entry's item, but for a worn item's power, which another item may grant next. */
     std::optional<uint32_t> item;
     bool form {false};
     std::optional<int> implantMode;

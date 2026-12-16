@@ -17,6 +17,7 @@
 
 #include "reone/game/equipmentoperation.h"
 #include "../fixtures/engine.h"
+#include "reone/game/equipmentrules.h"
 #include "reone/game/game.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/item.h"
@@ -82,6 +83,57 @@ protected:
             .WillRepeatedly(Return(makeLightsaberBaseItemsTable()));
     }
 };
+class HealingItem : public EquipmentOperation {
+protected:
+    // The items' base item rows.
+    static constexpr int kMedpac = 0;
+    static constexpr int kRepairKit = 1;
+    static constexpr int kSquadKit = 2;
+    static constexpr int kStim = 3;
+
+    void SetUp() override {
+        constexpr auto human = Item::DroidOrHuman::HumanOnly;
+        constexpr auto droid = Item::DroidOrHuman::DroidOnly;
+        TwoDA::Builder table;
+        table.columns({"itemclass", "itemtype", "droidorhuman"});
+        for (const auto &[itemType, race] : {std::make_pair(Item::kMedicalItemType, human),
+                                             std::make_pair(Item::kDroidRepairItemType, droid),
+                                             std::make_pair(Item::kSquadRecoveryItemType, human),
+                                             std::make_pair(Item::kStimItemType, human)}) {
+            table.row({"I_Medpac", std::to_string(itemType), std::to_string(static_cast<int>(race))});
+        }
+        ON_CALL(engine.resourceModule().twoDas(), get(std::string("baseitems")))
+            .WillByDefault(Return(std::shared_ptr<TwoDA>(table.build())));
+    }
+
+    // A creature with 10 vitality points, of which it has some left.
+    static std::shared_ptr<Creature> makePatient(Game &game, RacialType race, int vitality) {
+        auto patient = game.newCreature();
+        // Not a player character: no minimum equip level applies.
+        patient->setPC(false);
+        patient->setRacialType(race);
+        patient->setMaxHitPoints(10);
+        patient->setCurrentHitPoints(vitality);
+        return patient;
+    }
+
+    // The kit that removes poison.
+    std::shared_ptr<Item> makeAntidote() {
+        constexpr int kRemovePoison = 67;
+        auto cure = Gff::Builder()
+                        .field(Gff::Field::newWord("PropertyName", static_cast<int>(ItemProperty::ActivateItem)))
+                        .field(Gff::Field::newWord("Subtype", kRemovePoison))
+                        .build();
+        auto antidote = game.newItem();
+        antidote->deserialize(*Gff::Builder()
+                                   .field(Gff::Field::newInt("BaseItem", kMedpac))
+                                   .field(Gff::Field::newList("PropertiesList", {std::move(cure)}))
+                                   .build(),
+                              SerializedIdentityContext::templateResource());
+        return antidote;
+    }
+};
+
 } // namespace
 
 TEST_F(EquipmentOperation, equips_replaces_and_returns_items_to_explicit_inventory) {
@@ -205,6 +257,86 @@ TEST_F(EquipmentOperation, stun_baton_keeps_the_other_hand_in_either_hand) {
         EXPECT_EQ(baton, subject->getEquippedItem(slots.second));
         EXPECT_EQ(1u, owner->items().size());
         EXPECT_EQ(owner->id(), off->owner());
+    }
+}
+
+TEST_F(HealingItem, treats_the_wounded_of_its_own_race) {
+    auto medpac = makeItem(game, "medpac", kMedpac, 1);
+    auto repairKit = makeItem(game, "repair", kRepairKit, 1);
+    auto human = makePatient(game, RacialType::Human, 10);
+    auto droid = makePatient(game, RacialType::Droid, 10);
+
+    EXPECT_FALSE(canTreatMember(*human, *medpac));
+    EXPECT_FALSE(canTreatMember(*droid, *repairKit));
+
+    human->setCurrentHitPoints(4);
+    droid->setCurrentHitPoints(4);
+    EXPECT_TRUE(canTreatMember(*human, *medpac));
+    EXPECT_FALSE(canTreatMember(*human, *repairKit));
+    EXPECT_TRUE(canTreatMember(*droid, *repairKit));
+    EXPECT_FALSE(canTreatMember(*droid, *medpac));
+
+    // Temporary vitality doesn't make up for a wound.
+    human->addTemporaryHitPoints(6);
+    EXPECT_TRUE(canTreatMember(*human, *medpac));
+}
+
+TEST_F(HealingItem, leaves_the_dead_and_the_down_to_a_squad_kit) {
+    auto medpac = makeItem(game, "medpac", kMedpac, 1);
+    auto stim = makeItem(game, "stim", kStim, 1);
+    auto squadKit = makeItem(game, "squad", kSquadKit, 1);
+    auto leader = makePatient(game, RacialType::Human, 10);
+    game.party().addMember(kNpcPlayer, leader);
+
+    // A stim is of use to anyone standing.
+    EXPECT_TRUE(canTreatMember(*leader, *stim));
+
+    leader->setCurrentHitPoints(0);
+    ASSERT_TRUE(leader->isTemporarilyDead());
+    EXPECT_FALSE(canTreatMember(*leader, *medpac));
+    EXPECT_FALSE(canTreatMember(*leader, *stim));
+    EXPECT_TRUE(canTreatMember(*leader, *squadKit));
+
+    auto dead = makePatient(game, RacialType::Human, 0);
+    ASSERT_TRUE(dead->isDead());
+    EXPECT_FALSE(canTreatMember(*dead, *medpac));
+    EXPECT_FALSE(canTreatMember(*dead, *stim));
+}
+
+TEST_F(HealingItem, is_an_antidote_for_the_poisoned_alone) {
+    auto antidote = makeAntidote();
+    ASSERT_TRUE(isAntidote(*antidote));
+    ASSERT_FALSE(isAntidote(*makeItem(game, "medpac", kMedpac, 1)));
+
+    // It heals no wounds.
+    auto wounded = makePatient(game, RacialType::Human, 4);
+    EXPECT_FALSE(canTreatMember(*wounded, *antidote));
+
+    auto poisoned = makePatient(game, RacialType::Human, 10);
+    poisoned->setActivePoisonEffectId(1);
+    EXPECT_TRUE(canTreatMember(*poisoned, *antidote));
+}
+
+TEST_F(HealingItem, treats_the_whole_party_when_a_squad_kit) {
+    for (GameID gameId : {GameID::KotOR, GameID::TSL}) {
+        SCOPED_TRACE(gameId == GameID::TSL ? "TSL" : "KotOR");
+        Game partyGame(gameId, "", engine.options(), engine.services(), console);
+        auto squadKit = makeItem(partyGame, "squad", kSquadKit, 1);
+        auto droid = makePatient(partyGame, RacialType::Droid, 10);
+        auto human = makePatient(partyGame, RacialType::Human, 10);
+        partyGame.party().addMember(kNpcPlayer, droid);
+        ASSERT_TRUE(partyGame.party().addAvailableMember(0, human));
+        ASSERT_TRUE(partyGame.party().addMember(0, human));
+
+        EXPECT_FALSE(canTreatMember(*droid, *squadKit));
+        EXPECT_FALSE(canTreatMember(*human, *squadKit));
+
+        droid->setCurrentHitPoints(4);
+        EXPECT_TRUE(canTreatMember(*human, *squadKit));
+
+        // The kit is for humans, but TSL lets a droid use it for the party.
+        EXPECT_EQ(gameId == GameID::TSL, canUseItem(*droid, *squadKit, false));
+        EXPECT_EQ(gameId == GameID::TSL, canTreatMember(*droid, *squadKit));
     }
 }
 

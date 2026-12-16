@@ -146,7 +146,7 @@ EntryIdentity::EntryIdentity(const ContextAction &entry) :
     if (entry.spell) {
         spell = entry.spell->type;
     }
-    if (entry.item) {
+    if (entry.item && !entry.equipmentPower) {
         item = entry.item->id();
     }
     if (entry.implant) {

@@ -59,8 +59,6 @@ static constexpr int kPartyItemTargetPrompt = 124446;
 static constexpr int kPartyItemTargetCanUse = 124447;
 static constexpr int kPartyItemTargetCannotUse = 124448;
 static constexpr int kPartyItemTargetHint = 124449;
-/** The party members a squad recovery kit heals besides the leader. */
-static constexpr int kSquadMembersBesideLeader = 2;
 
 /** The tutorial window and message a behaviour selection brings. */
 struct BehaviorSelection {
@@ -98,41 +96,37 @@ static void rotateActionBarArrow(std::shared_ptr<gui::Button> button) {
     button->setHilightFillTransform(gui::Control::Border::FillTransform::Rotate180);
 }
 
-static bool isHurt(const Creature &creature) {
-    return creature.currentHitPoints() < creature.maxHitPoints();
+/**
+ * Whether \p item would do some good used from the bar; one that is no kit
+ * would. KotOR's leader uses a kit on itself, and a squad recovery kit treats
+ * the party; TSL asks whom any other kit is for, so there one member it would
+ * treat is enough.
+ */
+static bool wouldTreat(Game &game, const Creature &leader, const Item &item) {
+    const bool asksWhom = game.isTSL() && (item.itemType() == Item::kMedicalItemType ||
+                                           item.itemType() == Item::kDroidRepairItemType);
+    if (!asksWhom) {
+        return needsTreatment(leader, item);
+    }
+    const auto &members = game.party().members();
+    return std::any_of(members.begin(), members.end(), [&item](const auto &member) {
+        return member.creature && canTreatMember(*member.creature, item);
+    });
 }
 
 /**
- * Whether the entry for \p item can be used. KotOR refuses a medical or
- * repair kit while the leader is unhurt and not poisoned, and a squad
- * recovery kit while neither the leader nor the next two party members is
- * hurt. Otherwise a worn item, but for a TSL wrist launcher, takes its use
- * from its cast-spell property.
+ * Whether the entry for \p item can be used. A kit is refused while it would
+ * do no good. A worn item, but for a TSL wrist launcher, needs a use left.
  */
 static PowerMenuStatus itemEntryStatus(Game &game, const Creature &leader, const Item &item, const Spell &spell, bool worn) {
     PowerMenuStatus status;
     const bool tsl = game.isTSL();
     const int type = item.itemType();
-    if (!tsl && (type == Item::kMedicalItemType || type == Item::kDroidRepairItemType) && !isHurt(leader)) {
-        if (!leader.isPoisoned()) {
-            status.disallow(PowerUnavailableReason::NoOneToHeal);
-        }
+    if (!wouldTreat(game, leader, item)) {
+        status.disallow(isAntidote(item) ? PowerUnavailableReason::None : PowerUnavailableReason::NoOneToHeal);
         return status;
     }
-    if (!tsl && type == Item::kSquadRecoveryItemType) {
-        bool anyoneHurt = isHurt(leader);
-        for (int i = 1; i <= kSquadMembersBesideLeader; ++i) {
-            auto member = game.party().getMember(i);
-            if (member && isHurt(*member)) {
-                anyoneHurt = true;
-            }
-        }
-        if (!anyoneHurt) {
-            status.disallow(PowerUnavailableReason::NoOneToHeal);
-        }
-        return status;
-    }
-    if (worn && !(tsl && type == Item::kWristLauncherItemType) && !item.properties()[*item.spellProperty(spell.type)].usable) {
+    if (worn && !(tsl && type == Item::kWristLauncherItemType) && !item.spellProperty(spell.type)) {
         status.disallow(PowerUnavailableReason::None);
     }
     return status;
@@ -424,8 +418,9 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
 void ActionBar::selectPartyItemTarget(const std::shared_ptr<Creature> &leader, const std::shared_ptr<Item> &item,
                                       const std::shared_ptr<Spell> &spell) {
     Party &party = _game.party();
+    // A squad kit treats the party, so there is no one to pick.
     if (party.getSize() == 1 || item->itemType() == Item::kSquadRecoveryItemType) {
-        if (canUseItem(*leader, *item, true)) {
+        if (canTreatMember(*leader, *item)) {
             _game.useMenuItem(*leader, item, item->spellProperty(spell->type), leader,
                               menuItemLocation(*leader, *leader));
         }
@@ -449,11 +444,15 @@ void ActionBar::usePartyItemOn(int memberIndex) {
     std::shared_ptr<Creature> leader = _game.party().getLeader();
     std::shared_ptr<Creature> member = _game.party().getMember(memberIndex);
     // An item used up meanwhile is no longer there to use.
-    if (!target.item->isRuntimeLive() || !canUseItem(*member, *target.item, true)) {
+    if (!target.item->isRuntimeLive() || !canTreatMember(*member, *target.item)) {
         return;
     }
-    _game.useMenuItem(*leader, target.item, target.item->spellProperty(target.spell->type), member,
-                      menuItemLocation(*leader, *member));
+    // An antidote cures the one who uses it, and a stim does nothing while one
+    // of its kind works in the one who uses it, so the member takes either.
+    const bool takesItself = target.item->itemType() == Item::kStimItemType || isAntidote(*target.item);
+    Creature &user = takesItself ? *member : *leader;
+    _game.useMenuItem(user, target.item, target.item->spellProperty(target.spell->type), member,
+                      menuItemLocation(user, *member));
 }
 
 void ActionBar::pointAtPartyItemTarget(std::optional<int> memberIndex) {
@@ -473,7 +472,7 @@ std::string ActionBar::partyItemTargetPrompt() const {
     }
     std::shared_ptr<Creature> member = _game.party().getMember(*_pointedMember);
     const Item &item = *_partyItemTarget->item;
-    const bool usable = item.isRuntimeLive() && canUseItem(*member, item, true);
+    const bool usable = item.isRuntimeLive() && canTreatMember(*member, item);
     return _game.getInterfaceText(usable ? kPartyItemTargetCanUse : kPartyItemTargetCannotUse) + " " +
            member->name() + "\n" + _game.getInterfaceText(kPartyItemTargetHint);
 }
