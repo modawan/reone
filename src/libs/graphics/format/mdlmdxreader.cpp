@@ -654,6 +654,7 @@ std::shared_ptr<ModelNode::Emitter> MdlMdxReader::readEmitter() {
     emitter->loop = static_cast<bool>(loop);
     emitter->p2p = flags & EmitterFlags::p2p;
     emitter->p2pBezier = flags & EmitterFlags::p2pBezier;
+    emitter->affectedByWind = flags & EmitterFlags::affectedByWind;
 
     return emitter;
 }

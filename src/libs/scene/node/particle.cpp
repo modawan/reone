@@ -19,6 +19,7 @@
 
 #include "reone/graphics/modelnode.h"
 
+#include "reone/scene/graph.h"
 #include "reone/scene/node/emitter.h"
 
 using namespace reone::graphics;
@@ -47,6 +48,10 @@ void ParticleSceneNode::update(float dt) {
 
     auto transform = _localTransform;
     transform *= glm::translate(_velocity * dt);
+    if (modelNode.emitter()->affectedByWind) {
+        glm::vec3 wind(_emitter.absoluteTransformInverse() * glm::vec4(_sceneGraph.windAt(origin()), 0.0f));
+        transform *= glm::translate(wind * dt);
+    }
     setLocalTransform(std::move(transform));
 
     // Gravity-type P2P emitter
