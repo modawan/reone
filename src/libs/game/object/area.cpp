@@ -93,6 +93,7 @@
 #include "reone/scene/node/trigger.h"
 #include "reone/scene/node/walkmesh.h"
 #include "reone/scene/types.h"
+#include "reone/script/executioncontext.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/logutil.h"
 #include "reone/system/profilezone.h"
@@ -1178,26 +1179,48 @@ void Area::updateObjectSpatialIndex(Object &object) {
 }
 
 std::optional<std::reference_wrapper<Object>> Area::getObjectInShape(
-    bool first, float minX, float maxX,
+    const script::ExecutionContext &run, const ShapeQuery &query, bool first, float minX, float maxX,
     const std::function<bool(const Object &)> &matches) {
-    size_t index = _shapeQueryIndex ? *_shapeQueryIndex + 1 : 0;
-    if (first) {
-        auto begin = std::lower_bound(
+    // The searches of a run end with it.
+    _shapeSearches.erase(std::remove_if(_shapeSearches.begin(), _shapeSearches.end(),
+                                        [](const auto &search) { return search.runCount.expired(); }),
+                         _shapeSearches.end());
+    const auto ofRun = [&run](const ShapeSearch &search) {
+        return search.run == &run && search.runCount.lock() == run.instructionsRun;
+    };
+    // The run's search for the same thing goes on or, with the first object,
+    // starts over. A search may ask for something else from its second object
+    // on: the one last begun or gone on with then does.
+    auto search = std::find_if(_shapeSearches.rbegin(), _shapeSearches.rend(),
+                               [&](const auto &entry) { return ofRun(entry) && entry.query == query; });
+    if (search == _shapeSearches.rend() && !first) {
+        search = std::find_if(_shapeSearches.rbegin(), _shapeSearches.rend(), ofRun);
+    }
+    ShapeSearch current {&run, run.instructionsRun, query, 0};
+    if (search == _shapeSearches.rend() || first) {
+        const auto begin = std::lower_bound(
             _objectsByX.begin(), _objectsByX.end(), minX,
             [](const Object *entry, float x) { return entry->position().x < x; });
-        index = static_cast<size_t>(begin - _objectsByX.begin());
+        current.next = static_cast<size_t>(begin - _objectsByX.begin());
+    } else {
+        current.next = search->next;
     }
-    for (; index < _objectsByX.size(); ++index) {
+    if (search != _shapeSearches.rend()) {
+        _shapeSearches.erase(std::next(search).base());
+    }
+    _shapeSearches.push_back(std::move(current));
+
+    size_t &next = _shapeSearches.back().next;
+    for (size_t index = next; index < _objectsByX.size(); ++index) {
         Object *object = _objectsByX[index];
         if (object->position().x > maxX) {
             break;
         }
         if (matches(*object)) {
-            _shapeQueryIndex = index;
+            next = index + 1;
             return *object;
         }
     }
-    // Failed First/Next calls leave the last successful index unchanged.
     return std::nullopt;
 }
 
@@ -4127,30 +4150,28 @@ std::optional<std::reference_wrapper<const Object>> Area::getNearestObject(const
     if (!isObjectResident(target)) {
         return std::nullopt;
     }
-    auto base = std::find(_objectsByX.begin(), _objectsByX.end(), &target);
-    return findNearestObject(target.position(), static_cast<size_t>(base - _objectsByX.begin()), nth, matches);
+    return findNearestObject(target.position(), target, nth, matches);
 }
 
 std::optional<std::reference_wrapper<const Object>> Area::getNearestObjectToLocation(const glm::vec3 &position, int nth, const std::function<bool(const Object &)> &matches) const {
-    auto base = std::lower_bound(
-        _objectsByX.begin(), _objectsByX.end(), position.x,
-        [](const Object *entry, float x) { return entry->position().x < x; });
-    // With no object at or beyond the position along the x axis there is nothing to find.
-    if (base == _objectsByX.end()) {
-        return std::nullopt;
-    }
-    return findNearestObject(position, static_cast<size_t>(base - _objectsByX.begin()), nth, matches);
+    return findNearestObject(position, std::nullopt, nth, matches);
 }
 
-// The search walks outwards from the base entry of the x-ordered list: one
-// step east, one west, two west, two east, three east, three west, and so on.
-// The base entry is never visited. Matches rank by distance, ties in the
-// order the walk finds them.
-std::optional<std::reference_wrapper<const Object>> Area::findNearestObject(const glm::vec3 &origin, size_t base, int nth,
+// Matches rank by distance. Those equally near rank in the order of a walk
+// outwards through the x-ordered list: one step east, one west, two west, two
+// east, three east, three west, and so on.
+std::optional<std::reference_wrapper<const Object>> Area::findNearestObject(const glm::vec3 &origin,
+                                                                            std::optional<std::reference_wrapper<const Object>> searching, int nth,
                                                                             const std::function<bool(const Object &)> &matches) const {
+    // The walk starts from the searching object, or else from the first object
+    // at or beyond the origin.
+    const auto base = searching
+                          ? std::find(_objectsByX.begin(), _objectsByX.end(), &searching->get())
+                          : std::lower_bound(_objectsByX.begin(), _objectsByX.end(), origin.x,
+                                             [](const Object *entry, float x) { return entry->position().x < x; });
     std::vector<std::pair<std::reference_wrapper<const Object>, float>> candidates;
     const auto count = static_cast<std::ptrdiff_t>(_objectsByX.size());
-    const auto start = static_cast<std::ptrdiff_t>(base);
+    const auto start = static_cast<std::ptrdiff_t>(base - _objectsByX.begin());
     auto visit = [&](std::ptrdiff_t index) {
         if (index < 0 || index >= count) {
             return;
@@ -4161,6 +4182,9 @@ std::optional<std::reference_wrapper<const Object>> Area::findNearestObject(cons
         }
         candidates.emplace_back(object, object.getSquareDistanceTo(origin));
     };
+    if (!searching) {
+        visit(start);
+    }
     for (std::ptrdiff_t step = 1; step <= count; ++step) {
         const std::ptrdiff_t first = step % 2 ? step : -step;
         visit(start + first);
@@ -4184,30 +4208,20 @@ std::shared_ptr<Creature> Area::getNearestCreature(const std::shared_ptr<Object>
     if (!isObjectResident(*target)) {
         return nullptr;
     }
-    return findNearestCreature(target->position(), *target, *target, criterias, nth);
+    return findNearestCreature(target->position(), *target, criterias, nth);
 }
 
 std::shared_ptr<Creature> Area::getNearestCreatureToLocation(const Location &location, const SearchCriteriaList &criterias, int nth) {
-    // The search starts from the first object at or beyond the location along
-    // the x axis, and that object is never one of its results. With no such
-    // object there is nothing to find. Among objects at the same x, the first
-    // in the x order is taken.
-    auto start = std::lower_bound(
-        _objectsByX.begin(), _objectsByX.end(), location.position().x,
-        [](const Object *entry, float x) { return entry->position().x < x; });
-    if (start == _objectsByX.end()) {
-        return nullptr;
-    }
-    return findNearestCreature(location.position(), **start, std::nullopt, criterias, nth);
+    return findNearestCreature(location.position(), std::nullopt, criterias, nth);
 }
 
-std::shared_ptr<Creature> Area::findNearestCreature(const glm::vec3 &origin, const Object &excluded,
+std::shared_ptr<Creature> Area::findNearestCreature(const glm::vec3 &origin,
                                                     std::optional<std::reference_wrapper<const Object>> searching,
                                                     const SearchCriteriaList &criterias, int nth) {
     std::vector<std::pair<std::shared_ptr<Creature>, float>> candidates;
 
     for (auto &object : getObjectsByType(ObjectType::Creature)) {
-        if (object.get() == &excluded) {
+        if (searching && object.get() == &searching->get()) {
             continue;
         }
         auto creature = std::static_pointer_cast<Creature>(object);
@@ -4276,13 +4290,12 @@ static bool matchesPerception(const Creature &candidate, const Creature &searchi
     return true;
 }
 
-// Whichever criterion asks for the race, the first criterion's value being
-// racial type "all" matches every creature and "invalid" matches none.
-static bool matchesRace(const Creature &candidate, int firstValue, int race) {
-    if (firstValue == static_cast<int>(RacialType::All)) {
+// Racial type "all" matches every creature and "invalid" matches none.
+static bool matchesRace(const Creature &candidate, int race) {
+    if (race == static_cast<int>(RacialType::All)) {
         return true;
     }
-    if (firstValue == static_cast<int>(RacialType::Invalid)) {
+    if (race == static_cast<int>(RacialType::Invalid)) {
         return false;
     }
     return static_cast<int>(candidate.racialType()) == race;
@@ -4301,8 +4314,8 @@ static bool matchesClass(const Creature &candidate, int clazz) {
 
 // Criteria are tested in order against a running result that starts false,
 // and the first that fails rejects the creature. A criterion whose type or
-// value is -1 is skipped. The alive criterion tests nothing and leaves the
-// running result as it is, so it rejects every creature when it comes first.
+// value is -1 is skipped. Every creature asked about is alive, as the dead are
+// never found; asking for the dead leaves the running result as it is.
 // Reputation needs an object the search is centred on; perception without a
 // searching creature leaves the running result as it is.
 bool Area::matchesCriterias(const Creature &creature, const SearchCriteriaList &criterias,
@@ -4311,7 +4324,6 @@ bool Area::matchesCriterias(const Creature &creature, const SearchCriteriaList &
     if (searching) {
         searchingCreature = Creature::asCreature(searching->get());
     }
-    const int firstValue = criterias.empty() ? -1 : criterias.front().second;
     bool matched = false;
 
     for (const auto &[type, value] : criterias) {
@@ -4320,7 +4332,7 @@ bool Area::matchesCriterias(const Creature &creature, const SearchCriteriaList &
         }
         switch (type) {
         case CreatureType::RacialType:
-            matched = matchesRace(creature, firstValue, value);
+            matched = matchesRace(creature, value);
             break;
         case CreatureType::PlayerChar:
             matched = static_cast<int>(creature.isPC()) == value;
@@ -4332,6 +4344,7 @@ bool Area::matchesCriterias(const Creature &creature, const SearchCriteriaList &
             matched = searching && matchesReputation(creature, searching->get(), value, matched, _game);
             break;
         case CreatureType::IsAlive:
+            matched = matched || value != 0;
             break;
         case CreatureType::HasSpellEffect:
             matched = creature.hasSpellEffect(value);
