@@ -128,6 +128,19 @@ struct SwingAttack {
     bool killingBlow {false};
 };
 
+/** What a footstep raises from the surface under it. */
+enum class FootstepDisturbance {
+    None,
+    Dust,
+    Splash
+};
+
+/**
+ * A step on dirt raises dust, and one in water, a puddle, swamp or mud a
+ * splash. A creature whose footstep type has wings raises nothing.
+ */
+FootstepDisturbance getFootstepDisturbance(int surfaceMaterial, int footstepType);
+
 class Creature : public Object, public scene::IAnimationEventListener {
 public:
     /** The Fury damage bonus of a creature that is not in a Fury. */
@@ -3373,6 +3386,8 @@ private:
     void playWeaponSound(int weaponSoundRow, const std::string &column);
     /** Plays the creature's body-fall sound for the surface under it. */
     void playFallSound();
+    /** A step raises \p disturbance, as presentation only. */
+    void presentFootstep(Area &area, FootstepDisturbance disturbance);
     /** The shown clip is a parry. */
     bool isShowingParry() const;
     void queueLoopTransition(int newId, int oldId, float speed);

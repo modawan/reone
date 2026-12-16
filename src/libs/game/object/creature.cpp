@@ -27,6 +27,7 @@
 
 #include <glm/gtx/quaternion.hpp>
 
+#include "reone/audio/context.h"
 #include "reone/audio/di/services.h"
 #include "reone/audio/mixer.h"
 #include "reone/game/action.h"
@@ -69,7 +70,6 @@
 #include "reone/game/effect/blasterdeflectionincrease.h"
 #include "reone/game/effect/bonusfeat.h"
 #include "reone/game/effect/creaturestate.h"
-#include "reone/game/effect/knockdown.h"
 #include "reone/game/effect/damage.h"
 #include "reone/game/effect/damagedecrease.h"
 #include "reone/game/effect/damageimmunitydecrease.h"
@@ -84,6 +84,7 @@
 #include "reone/game/effect/forceshield.h"
 #include "reone/game/effect/immunity.h"
 #include "reone/game/effect/invisibility.h"
+#include "reone/game/effect/knockdown.h"
 #include "reone/game/effect/linkeffects.h"
 #include "reone/game/effect/purealignmentpowers.h"
 #include "reone/game/effect/regenerate.h"
@@ -539,8 +540,14 @@ static constexpr int kStealthWalkAnimationId = 10133;
 static constexpr int kInjuredWalkAnimationId = 10093;
 static constexpr int kInjuredRunAnimationId = 10094;
 static constexpr int kWalkBackAnimationId = 10003;
-// Steps on wood may creak; footstep types with wings never do.
+// Steps on wood may creak; footstep types with wings never do. Steps on dirt
+// raise dust, and steps in water, puddles, swamp or mud splash.
+static constexpr int kDirtSurfaceMaterial = 1;
 static constexpr int kWoodSurfaceMaterial = 5;
+static constexpr int kWaterSurfaceMaterial = 6;
+static constexpr int kPuddlesSurfaceMaterial = 11;
+static constexpr int kSwampSurfaceMaterial = 12;
+static constexpr int kMudSurfaceMaterial = 13;
 static constexpr int kWingsFootstepType = 6;
 static constexpr int kHugeWingsFootstepType = 7;
 static constexpr int kFloorCreakPercent = 5;
@@ -1955,6 +1962,65 @@ void Creature::playFallSound() {
     if (auto clip = _services.resource.audioClips.get(resRef)) {
         _services.audio.mixer.play(std::move(clip), AudioType::Sound, kUnmaskableSoundGroup, 1.0f, false, _position);
     }
+}
+
+FootstepDisturbance getFootstepDisturbance(int surfaceMaterial, int footstepType) {
+    if (footstepType == kWingsFootstepType || footstepType == kHugeWingsFootstepType) {
+        return FootstepDisturbance::None;
+    }
+    switch (surfaceMaterial) {
+    case kDirtSurfaceMaterial:
+        return FootstepDisturbance::Dust;
+    case kWaterSurfaceMaterial:
+    case kPuddlesSurfaceMaterial:
+    case kSwampSurfaceMaterial:
+    case kMudSurfaceMaterial:
+        return FootstepDisturbance::Splash;
+    default:
+        return FootstepDisturbance::None;
+    }
+}
+
+// The puff or splash goes up where the foot comes down: ahead of a creature
+// that moves, behind one that walks backwards, at the feet of one that stands.
+// A splash goes up a little to one side when the creature moves, from the
+// surface drawn over its feet, up to a metre above them.
+void Creature::presentFootstep(Area &area, FootstepDisturbance disturbance) {
+    static constexpr float kDustReach = 0.1f;
+    static constexpr float kSplashReach = 0.5f;
+    static constexpr float kSplashScatter = 0.19f;
+    static constexpr float kHighestWater = 1.0f;
+    static constexpr float kAboveWater = 0.01f;
+    static constexpr float kUnseenWater = 0.35f;
+    if (disturbance == FootstepDisturbance::None) {
+        return;
+    }
+    const bool splash = disturbance == FootstepDisturbance::Splash;
+    // A step raises nothing much further away than it can be heard.
+    static constexpr float kPastHearing = 2.0f;
+    const float listenerDistance = glm::distance(_position, _services.audio.context.listenerPosition());
+    if (listenerDistance > _services.audio.mixer.priorityGroup(footstepSoundGroup()).cutoffDistance + kPastHearing) {
+        return;
+    }
+    auto model = _services.resource.models.get(splash ? "fx_step_splash" : "fx_step_dust");
+    if (!model) {
+        return;
+    }
+    const float facing = getFacing();
+    const glm::vec3 front {-std::sin(facing), std::cos(facing), 0.0f};
+    glm::vec3 position {_position};
+    if (!isStationaryForDetection()) {
+        const float reach = splash ? kSplashReach : kDustReach;
+        position += (currentAnimationId() == kWalkBackAnimationId ? -reach : reach) * front;
+        if (splash) {
+            position += randomFloat(-kSplashScatter, kSplashScatter) * glm::vec3 {front.y, -front.x, 0.0f};
+        }
+    }
+    if (splash) {
+        const auto water = _services.scene.graphs.get(_sceneName).findDrawnRoomPoint(_position + glm::vec3 {0.0f, 0.0f, kHighestWater}, _position);
+        position.z = water ? water->z + kAboveWater : _position.z + kUnseenWater;
+    }
+    area.presentModelAt(std::move(model), glm::translate(position) * glm::rotate(facing, glm::vec3 {0.0f, 0.0f, 1.0f}));
 }
 
 bool Creature::isShowingParry() const {
@@ -9810,6 +9876,7 @@ void Creature::onEventSignalled(const std::string &name) {
     // A step sounds one of three variants of the sound of the surface under
     // the creature, named by the surface; a surface without a name is silent.
     const int material = area->get().getSurfaceMaterial(_position);
+    presentFootstep(area->get(), getFootstepDisturbance(material, footstepType));
     const Surface &surface = _services.game.surfaces.getSurface(material);
     if (surface.name.empty()) {
         return;

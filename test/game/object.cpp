@@ -1084,6 +1084,22 @@ std::shared_ptr<Dialog> makeRoutingDialog() {
 
 } // namespace
 
+// Surface materials: 1 dirt, 3 grass, 5 wood, 6 water, 10 metal, 11 puddles,
+// 12 swamp, 13 mud. Footstep types 6 and 7 have wings.
+TEST(Creature, raises_dust_on_dirt_and_a_splash_in_water_from_a_step_but_nothing_with_wings) {
+    EXPECT_EQ(FootstepDisturbance::Dust, getFootstepDisturbance(1, 0));
+    for (int material : {6, 11, 12, 13}) {
+        EXPECT_EQ(FootstepDisturbance::Splash, getFootstepDisturbance(material, 0)) << material;
+    }
+    for (int material : {3, 5, 10}) {
+        EXPECT_EQ(FootstepDisturbance::None, getFootstepDisturbance(material, 0)) << material;
+    }
+    for (int footstepType : {6, 7}) {
+        EXPECT_EQ(FootstepDisturbance::None, getFootstepDisturbance(1, footstepType)) << footstepType;
+        EXPECT_EQ(FootstepDisturbance::None, getFootstepDisturbance(6, footstepType)) << footstepType;
+    }
+}
+
 TEST(Creature, restores_the_creation_script_flag_only_from_a_saved_record) {
     TestEngine &engine = testEngine();
     StubConsole console;
