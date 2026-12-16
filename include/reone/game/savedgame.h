@@ -50,8 +50,13 @@ struct SavedGame {
  */
 std::filesystem::path savedGamesDirectory(const std::filesystem::path &gamePath);
 
-/** Discover structurally usable durable slots below one installation root. */
-std::vector<SavedGame> discoverSavedGames(const std::filesystem::path &gamePath);
+/**
+ * Discover structurally usable durable slots below one installation root: all
+ * of them, or only the one asked for, without reading the files of the others.
+ */
+std::vector<SavedGame> discoverSavedGames(
+    const std::filesystem::path &gamePath,
+    std::optional<uint32_t> onlySlot = std::nullopt);
 
 /**
  * The player character's name as the slot's archive records it. KotOR's own

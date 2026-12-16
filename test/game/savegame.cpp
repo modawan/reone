@@ -439,6 +439,36 @@ TEST_F(SaveFixture, quick_auto_same_slot_overwrite_and_save_as_keep_source_coher
     EXPECT_LT(terminalResults[3].requestId, terminalResults[4].requestId);
 }
 
+TEST_F(SaveFixture, save_goes_to_the_directory_its_slot_has_whatever_the_suffix) {
+    auto addSave = [this](const std::string &directoryName) {
+        auto directory = root.path / "saves" / directoryName;
+        std::filesystem::create_directories(directory);
+        test::detail::writeFile(directory / "SAVEGAME.sav", "x");
+        auto nfo = Gff::Builder().field(Gff::Field::newCExoString("SAVEGAMENAME", "Named")).build();
+        const auto bytes = GffWriter(GffFileFormat::v32("NFO "), *nfo).toBytes();
+        test::detail::writeFile(directory / "savenfo.res", std::string(bytes.begin(), bytes.end()));
+    };
+    addSave("000000 - Renamed quicksave");
+    addSave("000001 Renamed autosave");
+    addSave("000010 - Renamed by hand");
+    addSave("000011 - Game10");
+
+    ASSERT_EQ(SaveStatus::Accepted, game->requestQuickSave().status);
+    TestGameModule::processPendingSave(*game);
+    ASSERT_EQ(SaveStatus::Accepted, game->requestAutoSave().status);
+    TestGameModule::processPendingSave(*game);
+    ASSERT_EQ(SaveStatus::Accepted, game->requestManualSave(10, "Manual").status);
+    TestGameModule::processPendingSave(*game);
+    ASSERT_EQ(SaveStatus::Accepted, game->requestManualSave(12, "Manual").status);
+    TestGameModule::processPendingSave(*game);
+
+    ASSERT_EQ(4u, packageTargets.size());
+    EXPECT_EQ("000000 - Renamed quicksave", packageTargets[0].directory.filename());
+    EXPECT_EQ("000001 Renamed autosave", packageTargets[1].directory.filename());
+    EXPECT_EQ("000010 - Renamed by hand", packageTargets[2].directory.filename());
+    EXPECT_EQ("000012 - Game11", packageTargets[3].directory.filename());
+}
+
 TEST_F(SaveFixture, loose_passthrough_comes_only_from_the_current_source_slot) {
     auto source = root.path / "source-slot";
     std::filesystem::create_directories(source / "nested");
