@@ -1113,12 +1113,9 @@ Area::~Area() {
     }
     // Corpses, fading bodies and released effect models go with the area.
     if (_fadingBodies.empty() && _corpses.empty() && _corpseBagBodies.empty() && _releasedEffectModels.empty() &&
-        _presentedVisuals.empty() && _hitSparks.empty() && _removedMines.empty())
+        _hitSparks.empty() && _presentedModels.empty())
         return;
     auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-    for (auto &mine : _removedMines) {
-        sceneGraph.removeRoot(*mine.model);
-    }
     for (auto &body : _fadingBodies) {
         sceneGraph.removeRoot(*body.model);
     }
@@ -1131,8 +1128,8 @@ Area::~Area() {
     for (auto &model : _releasedEffectModels) {
         sceneGraph.removeRoot(*model);
     }
-    for (auto &model : _presentedVisuals) {
-        sceneGraph.removeRoot(*model);
+    for (auto &presented : _presentedModels) {
+        sceneGraph.removeRoot(*presented.model);
     }
     for (auto &spark : _hitSparks) {
         sceneGraph.removeRoot(*spark.model);
@@ -1958,6 +1955,15 @@ void Area::releaseEffectModel(std::shared_ptr<ModelSceneNode> model) {
     }
 }
 
+void Area::presentModelAt(std::shared_ptr<Model> model, const glm::mat4 &transform) {
+    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
+    auto node = sceneGraph.newModel(std::move(model), ModelUsage::Projectile);
+    sceneGraph.addRoot(node);
+    node->setLocalTransform(transform);
+    const float remaining = playImpact(*node);
+    _presentedModels.push_back({std::move(node), remaining});
+}
+
 // The visual's model plays its impact at the point and its impact sound
 // above it.
 void Area::presentVisualAt(int visualEffectId, const glm::vec3 &position) {
@@ -1967,12 +1973,7 @@ void Area::presentVisualAt(int visualEffectId, const glm::vec3 &position) {
     }
     const VisualEffectDesc &desc = *found;
     if (desc.locationModel) {
-        auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-        auto model = sceneGraph.newModel(desc.locationModel, ModelUsage::Projectile);
-        sceneGraph.addRoot(model);
-        model->setLocalTransform(glm::translate(position));
-        model->playAnimation("impact");
-        _presentedVisuals.push_back(std::move(model));
+        presentModelAt(desc.locationModel, glm::translate(position));
     }
     if (desc.soundImpact) {
         const glm::vec3 soundPosition {position + glm::vec3 {0.0f, 0.0f, kEffectSoundHeight}};
@@ -1998,7 +1999,7 @@ void Area::presentHitSpark(const Creature &target, int visualEffectId, const glm
         return;
     }
     const auto shown = std::count_if(_hitSparks.begin(), _hitSparks.end(), [&body](const HitSpark &spark) {
-        return spark.body.lock() == body;
+        return isImpactPlaying(spark.remaining) && spark.body.lock() == body;
     });
     if (static_cast<size_t>(shown) >= kMaxHitSparksPerCreature) {
         return;
@@ -2026,7 +2027,7 @@ void Area::presentHitSpark(const Creature &target, int visualEffectId, const glm
     spark.model = sceneGraph.newModel(desc.impactModel, ModelUsage::Projectile);
     sceneGraph.addRoot(spark.model);
     spark.model->setLocalTransform(glm::translate(node->origin()) * glm::mat4_cast(spark.orientation));
-    spark.model->playAnimation("impact");
+    spark.remaining = playImpact(*spark.model);
     _hitSparks.push_back(std::move(spark));
 }
 
@@ -2062,12 +2063,12 @@ void Area::presentMineRemoval(Trigger &mine) {
         model->playAnimation(name);
         clipLength = animation->length();
     }
-    _removedMines.push_back({std::move(model), clipLength + kRemovedMineHold});
+    _presentedModels.push_back({std::move(model), clipLength + kRemovedMineHold});
 }
 
 void Area::updateReleasedPresentation(float dt) {
     if (_fadingBodies.empty() && _corpses.empty() && _corpseBagBodies.empty() && _releasedEffectModels.empty() &&
-        _presentedVisuals.empty() && _hitSparks.empty() && _removedMines.empty())
+        _hitSparks.empty() && _presentedModels.empty())
         return;
     auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     for (auto it = _fadingBodies.begin(); it != _fadingBodies.end();) {
@@ -2093,33 +2094,30 @@ void Area::updateReleasedPresentation(float dt) {
             it = _releasedEffectModels.erase(it);
         }
     }
-    for (auto it = _removedMines.begin(); it != _removedMines.end();) {
-        it->remaining -= dt;
+    // Models shown for a time stand still with the world while time is
+    // stopped, and so does the time they have left.
+    const float worldDt = _game.isTimeStopped() ? 0.0f : dt;
+    for (auto it = _presentedModels.begin(); it != _presentedModels.end();) {
+        it->remaining -= worldDt;
         if (it->remaining <= 0.0f) {
             sceneGraph.removeRoot(*it->model);
-            it = _removedMines.erase(it);
+            it = _presentedModels.erase(it);
         } else {
             ++it;
         }
     }
-    for (auto it = _presentedVisuals.begin(); it != _presentedVisuals.end();) {
-        if ((*it)->isAnimationFinished()) {
-            sceneGraph.removeRoot(**it);
-            it = _presentedVisuals.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    // A spark keeps to its node while the body shows it.
+    // A spark keeps to its node while it plays and the body shows it. What is
+    // left in the air afterwards stays there.
     for (auto it = _hitSparks.begin(); it != _hitSparks.end();) {
-        if (it->model->isAnimationFinished()) {
+        it->remaining -= worldDt;
+        if (it->remaining <= 0.0f) {
             sceneGraph.removeRoot(*it->model);
             it = _hitSparks.erase(it);
             continue;
         }
         // A spark whose body has gone, or whose rebuilt body lacks the node,
         // stays where it is.
-        auto body = it->body.lock();
+        auto body = isImpactPlaying(it->remaining) ? it->body.lock() : nullptr;
         auto *node = body ? body->getNodeByName(it->hook) : nullptr;
         if (node) {
             it->model->setLocalTransform(glm::translate(node->origin()) * glm::mat4_cast(it->orientation));
