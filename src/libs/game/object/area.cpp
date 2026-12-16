@@ -329,6 +329,7 @@ void Area::loadARE(const resource::generated::ARE &are) {
     loadHearing(are);
     loadGrass(are);
     loadFog(are);
+    loadWind(are);
     loadSun(are);
     loadMiniGame(are);
     _roomAudio.clear();
@@ -498,6 +499,12 @@ void Area::loadFog(const resource::generated::ARE &are) {
     applySceneProperties();
 }
 
+void Area::loadWind(const resource::generated::ARE &are) {
+    _windPower = are.WindPower;
+
+    applySceneProperties();
+}
+
 void Area::loadSun(const resource::generated::ARE &are) {
     if (are.SunAmbientColor == 0 && are.SunDiffuseColor == 0) {
         return;
@@ -524,6 +531,28 @@ void Area::loadSun(const resource::generated::ARE &are) {
     sceneGraph.addRoot(_sun);
 }
 
+// Gusts turn a wind well to either side but barely tilt it, more the stronger
+// it is.
+static WindProperties windOfPower(int power) {
+    WindProperties wind;
+    const auto direction = glm::normalize(glm::vec3(1.0f, 1.0f, 0.0f));
+    switch (power) {
+    case 1:
+        wind.velocity = direction;
+        wind.yawDeviation = glm::radians(100.0f);
+        wind.pitchDeviation = glm::radians(3.0f);
+        break;
+    case 2:
+        wind.velocity = 2.0f * direction;
+        wind.yawDeviation = glm::radians(150.0f);
+        wind.pitchDeviation = glm::radians(5.0f);
+        break;
+    default:
+        break;
+    }
+    return wind;
+}
+
 void Area::loadMiniGame(const resource::generated::ARE &are) {
     _miniGameSpec = parseMinigameSpec(are);
 }
@@ -538,6 +567,8 @@ void Area::applySceneProperties() {
     fogProperties.farPlane = _fogFar;
     fogProperties.color = fogColor();
     sceneGraph.setFog(fogProperties);
+
+    sceneGraph.setWind(windOfPower(_windPower));
 }
 
 void Area::setFogColor(const glm::vec3 &color) {

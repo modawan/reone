@@ -44,6 +44,7 @@
 #include "reone/scene/render/pipeline.h"
 #include "reone/system/logutil.h"
 #include "reone/system/profilezone.h"
+#include "reone/system/randomutil.h"
 
 using namespace reone::graphics;
 
@@ -82,9 +83,10 @@ void SceneGraph::clear() {
     _floorStacking.reset();
     _roomTest.reset();
     _activeLights.clear();
-    // An emptied scene has no fog, and the frame is black where nothing is
-    // drawn until the next area sets its fog.
+    // An emptied scene has no fog or wind, and the frame is black where
+    // nothing is drawn until the next area sets its fog.
     setFog(FogProperties());
+    setWind(WindProperties());
 
     // Clear nodes by type: opaque, transparent, blended, shell, etc.
     refresh();
@@ -285,6 +287,8 @@ void SceneGraph::removeRoot(SoundSceneNode &node) {
 }
 
 static constexpr float kForceSightPulsePeriod = 2.048f;
+/** Seconds each gust of wind lasts. */
+static constexpr float kGustDuration = 2.0f;
 
 void SceneGraph::update(float dt, std::optional<float> rootsDt) {
     R_PROFILE_ZONE("SceneGraph::update");
@@ -292,6 +296,7 @@ void SceneGraph::update(float dt, std::optional<float> rootsDt) {
     _forceSightPhase = std::fmod(_forceSightPhase + dt, kForceSightPulsePeriod);
     _textureTime += dt;
     if (rootsDt) {
+        updateWind(*rootsDt);
         for (auto &root : _modelRoots) {
             root->update(*rootsDt);
         }
@@ -317,6 +322,65 @@ void SceneGraph::update(float dt, std::optional<float> rootsDt) {
     updateSounds();
     prepareOpaqueLeafs();
     prepareTransparentLeafs();
+}
+
+void SceneGraph::setWind(WindProperties wind) {
+    _wind = std::move(wind);
+    _gustTime = 0.0f;
+    if (_wind.velocity != glm::vec3(0.0f)) {
+        for (auto &field : _windFields) {
+            field = randomWindField();
+        }
+    }
+}
+
+// Nearby squares have more of their strength in common than far ones.
+SceneGraph::WindField SceneGraph::randomWindField() {
+    static constexpr std::array<std::pair<int, float>, 5> kLayers {{{4, 0.5f}, {2, 0.25f}, {1, 0.125f}, {1, 0.0625f}, {1, 0.03125f}}};
+    WindField field {};
+    for (const auto &[size, strength] : kLayers) {
+        for (int x = 0; x < kNumWindCells; x += size) {
+            for (int y = 0; y < kNumWindCells; y += size) {
+                const float value = randomFloat(0.0f, strength);
+                for (int i = x; i < x + size; ++i) {
+                    for (int j = y; j < y + size; ++j) {
+                        field[i][j] += value;
+                    }
+                }
+            }
+        }
+    }
+    return field;
+}
+
+void SceneGraph::updateWind(float dt) {
+    if (_wind.velocity == glm::vec3(0.0f)) {
+        return;
+    }
+    _gustTime += dt;
+    if (_gustTime < kGustDuration) {
+        return;
+    }
+    // The wind passes on to a new field; after more than one gust, the field
+    // it passes from is new too.
+    _windFields[0] = _gustTime < 2.0f * kGustDuration ? _windFields[1] : randomWindField();
+    _windFields[1] = randomWindField();
+    _gustTime = std::fmod(_gustTime, kGustDuration);
+}
+
+glm::vec3 SceneGraph::windAt(const glm::vec3 &position) const {
+    if (_wind.velocity == glm::vec3(0.0f)) {
+        return glm::vec3(0.0f);
+    }
+    const int x = windCell(position.x);
+    const int y = windCell(position.y);
+    const float gust = _gustTime / kGustDuration;
+    const float strength = glm::mix(_windFields[0][x][y], _windFields[1][x][y], gust);
+    const float tilt = glm::mix(_windFields[0][y][x], _windFields[1][y][x], gust);
+    const float yaw = _wind.yawDeviation * (2.0f * strength - 1.0f);
+    const float pitch = _wind.pitchDeviation * (2.0f * tilt - 1.0f);
+    const auto turn = glm::angleAxis(yaw, glm::vec3(0.0f, 0.0f, 1.0f)) * glm::angleAxis(pitch, glm::vec3(1.0f, 0.0f, 0.0f));
+    return turn * (strength * _wind.velocity);
 }
 
 // The glow pulses between half and full strength.
