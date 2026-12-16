@@ -151,11 +151,11 @@ void MeshSceneNode::stepDanglyAnimation(int steps, const ModelNode::Danglymesh &
     glm::vec3 objSpaceDeltaPos = _absTransformInv * glm::vec4 {deltaPos, 0.0f};
     // A mesh that jumped starts again at rest.
     if (glm::length(deltaPos) <= 5.0f) {
+        glm::vec3 objSpaceWind = _absTransformInv * glm::vec4 {_sceneGraph.windAt(worldPos), 0.0f};
         for (int i = 0; i < steps; ++i) {
-            swingDanglyMesh(kDanglyStep, i == 0 ? objSpaceDeltaPos : glm::vec3 {0.0f}, mesh);
+            swingDanglyMesh(kDanglyStep, i == 0 ? objSpaceDeltaPos : glm::vec3 {0.0f}, objSpaceWind, mesh);
         }
     } else {
-        _windTime = glm::mod(_windTime + steps * kDanglyStep, glm::two_pi<float>());
         for (auto &vertex : _dangly.vertices) {
             vertex.displacement = glm::vec3 {0.0f};
             vertex.prevDisplacement = glm::vec3 {0.0f};
@@ -165,11 +165,7 @@ void MeshSceneNode::stepDanglyAnimation(int steps, const ModelNode::Danglymesh &
     _dangly.prevWorldPos = std::move(worldPos);
 }
 
-void MeshSceneNode::swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPos, const ModelNode::Danglymesh &mesh) {
-    _windTime = glm::mod(_windTime + step, glm::two_pi<float>());
-    auto wind = 0.01f * glm::vec3 {glm::abs(glm::sin(_windTime)), 0.0f, 0.0f};
-    glm::vec3 objSpaceWind = _absTransformInv * glm::vec4 {wind, 0.0f};
-
+void MeshSceneNode::swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPos, const glm::vec3 &objSpaceWind, const ModelNode::Danglymesh &mesh) {
     for (size_t i = 0; i < _dangly.vertices.size(); ++i) {
         if (mesh.constraints[i] == 0.0f) {
             continue;
@@ -184,7 +180,7 @@ void MeshSceneNode::swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPo
         vertex.velocity += acceleration * step;
         displacement += vertex.velocity * step;
 
-        auto windScaled = 20.0f * mesh.displacement * (1.0f - mesh.constraints[i] / 255.0f) * objSpaceWind;
+        auto windScaled = 20.0f * mesh.displacement * (1.0f - mesh.constraints[i] / 255.0f) * objSpaceWind * step;
         displacement += windScaled;
 
         float dispmag = glm::length(displacement);

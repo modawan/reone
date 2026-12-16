@@ -1197,6 +1197,8 @@ private:
 
     // END Fog
 
+    /** The wind's strength: none, light or strong. */
+    int _windPower {0};
     /** The sun's lights, in an area that gives them a colour. */
     std::shared_ptr<scene::ModelSceneNode> _sun;
 
@@ -1399,6 +1401,7 @@ private:
     void loadHearing(const resource::generated::ARE &are);
     void loadGrass(const resource::generated::ARE &are);
     void loadFog(const resource::generated::ARE &are);
+    void loadWind(const resource::generated::ARE &are);
     void loadSun(const resource::generated::ARE &are);
     void loadMiniGame(const resource::generated::ARE &are);
 

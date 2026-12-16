@@ -156,8 +156,6 @@ private:
     float _alpha {1.0f};
     glm::vec3 _selfIllumColor {0.0f};
 
-    float _windTime {0.0f};
-
     std::unique_ptr<ProjectedBeam> _projectedBeam;
 
     void initTextures();
@@ -188,7 +186,7 @@ private:
     /** Steps the swing \p steps times, the mesh's move since the last step going into the first. */
     void stepDanglyAnimation(int steps, const graphics::ModelNode::Danglymesh &mesh);
     /** One step of the swing, \p step seconds long. */
-    void swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPos, const graphics::ModelNode::Danglymesh &mesh);
+    void swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPos, const glm::vec3 &objSpaceWind, const graphics::ModelNode::Danglymesh &mesh);
     void updateSaberAnimation(float dt);
 
     // END Animation

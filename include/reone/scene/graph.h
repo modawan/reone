@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <array>
+
 #include "reone/scene/render/pipeline.h"
 
 #include "fogproperties.h"
@@ -31,6 +33,7 @@
 #include "node/trigger.h"
 #include "node/walkmesh.h"
 #include "user.h"
+#include "windproperties.h"
 
 namespace reone {
 
@@ -287,6 +290,10 @@ public:
     virtual bool isFogEnabled() const = 0;
     virtual void setFog(FogProperties fog) = 0;
 
+    virtual void setWind(WindProperties wind) = 0;
+    /** The wind's velocity at a point, gusts included. */
+    virtual glm::vec3 windAt(const glm::vec3 &position) const = 0;
+
     virtual void setWalkableSurfaces(std::set<uint32_t> surfaces) = 0;
     virtual void setWalkcheckSurfaces(std::set<uint32_t> surfaces) = 0;
     virtual void setLineOfSightSurfaces(std::set<uint32_t> surfaces) = 0;
@@ -469,6 +476,13 @@ public:
 
     // END Fog
 
+    // Wind
+
+    void setWind(WindProperties wind) override;
+    glm::vec3 windAt(const glm::vec3 &position) const override;
+
+    // END Wind
+
     // Shadows
 
     // Off by option means the frame has no shadow light at all, so the pass and
@@ -637,6 +651,22 @@ private:
     FogProperties _fog;
 
     // END Fog
+
+    // Wind
+
+    /** How strong the wind is in each square, from 0 to 1. */
+    using WindField = std::array<std::array<float, kNumWindCells>, kNumWindCells>;
+
+    static WindField randomWindField();
+
+    void updateWind(float dt);
+
+    WindProperties _wind;
+    /** The wind passes from the first field to the second over each gust. */
+    std::array<WindField, 2> _windFields {};
+    float _gustTime {0.0f}; /**< seconds into the current gust */
+
+    // END Wind
 
     // Surfaces
 

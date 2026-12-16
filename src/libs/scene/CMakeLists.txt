@@ -49,7 +49,8 @@ set(SCENE_HEADERS
     ${SCENE_INCLUDE_DIR}/render/pipeline/retro.h
     ${SCENE_INCLUDE_DIR}/render/pipeline/pbr.h
     ${SCENE_INCLUDE_DIR}/types.h
-    ${SCENE_INCLUDE_DIR}/user.h)
+    ${SCENE_INCLUDE_DIR}/user.h
+    ${SCENE_INCLUDE_DIR}/windproperties.h)
 
 set(SCENE_SOURCES
     ${SCENE_SOURCE_DIR}/di/module.cpp
