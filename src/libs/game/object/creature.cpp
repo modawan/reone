@@ -1359,7 +1359,6 @@ void Creature::retireAreaRuntime(
     _combatState.decisionScriptTime = kEndRoundScriptInterval;
     _orientationLock = script::kObjectInvalid;
     _blockedAttackSight.reset();
-    _lastSpellProjectileMilliseconds = 0;
     _hitPointAccumulator = 0.0f;
     _forcePointAccumulator = 0.0f;
     // Its next update covers no time, whatever the clock does meanwhile.

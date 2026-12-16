@@ -200,11 +200,11 @@ bool queueSpellImpact(Game &game, const Spell &spell, Object &caster,
 /**
  * Use an item at once, as the inventory does: its first cast-spell property,
  * whether or not an upgrade gates it, takes effect on the user after the
- * user's last measured spell flight, with no action or animation (the release
- * still shows its cast sound and cast visuals, and is announced), spends one
- * use (an exhausted item is destroyed), and, in combat, holds back the next
- * item use. A party member's use breaks the forfeit condition that forbids
- * items.
+ * spell's own flight to where the user stands, with no action or animation
+ * (the release still shows its cast sound and cast visuals, and is announced),
+ * spends one use (an exhausted item is destroyed), and, in combat, holds back
+ * the next item use. It counts against a party member's forfeit conditions as
+ * any use of the item does.
  */
 void useItemAtOnce(Game &game, Creature &user, const std::shared_ptr<Item> &item);
 
@@ -374,8 +374,8 @@ private:
 
 /**
  * An entangled caster's paid cast fails: the caster shows its combat-ready
- * pose, in combat or not, its orientation is released, and a controlled caster
- * reads the failure line. Returns whether the cast was interrupted.
+ * pose, in combat or not, and its orientation is released. Returns whether the
+ * cast was interrupted.
  */
 bool interruptEntangledCast(Creature &caster);
 
@@ -398,6 +398,9 @@ public:
                 const glm::vec3 &targetPosition, const SpellSchedule &schedule, SpellSchedule::State state);
     /** Shows again what a restored cast was showing. */
     void restore(Creature &caster, const Spell &spell, const SpellSchedule &schedule);
+    /** Shows again what a restored item use was showing. */
+    void restoreItem(Creature &user, const Spell &spell, int itemType, std::optional<std::reference_wrapper<Creature>> targetCreature,
+                     const glm::vec3 &targetPosition, const SpellSchedule &schedule);
 
 private:
     std::optional<ItemUsePresentation> _item;

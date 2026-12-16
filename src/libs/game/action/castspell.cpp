@@ -218,7 +218,15 @@ void CastSpellAction::execute(std::shared_ptr<Action> self, Object &actor, float
             if (_ownsMovementRestriction) {
                 creature->setMovementRestricted(true);
             }
-            _presenter.restore(*creature, *_spell, _schedule);
+            if (_item) {
+                std::optional<std::reference_wrapper<Creature>> target;
+                if (_target && _target->type() == ObjectType::Creature) {
+                    target = static_cast<Creature &>(*_target);
+                }
+                _presenter.restoreItem(*creature, *_spell, *_itemType, target, _location, _schedule);
+            } else {
+                _presenter.restore(*creature, *_spell, _schedule);
+            }
         }
     }
     // A cast fails, as every action does, once its caster is dead or down;
@@ -548,20 +556,12 @@ void CastSpellAction::release(Object &actor) {
             publishItemCastLevel(*creature);
         }
     }
-    // An instant cast's projectile flies, and its impact waits, for as long as
-    // the caster's last measured flight.
-    if (!_instantSpell)
-        actor.setLastSpellProjectileMilliseconds(spellProjectileTimeMilliseconds(
-            *_spell, actor.position(), aimPosition(), _projectilePathType));
-    const uint32_t projectileMilliseconds = actor.lastSpellProjectileMilliseconds();
+    const uint32_t projectileMilliseconds = spellProjectileTimeMilliseconds(
+        *_spell, actor.position(), aimPosition(), _projectilePathType);
     _projectileTime = projectileMilliseconds / 1000.0f;
-    // An instant cast lands at the origin, which its target object's position
-    // replaces when the impact is delivered. An item use, instant or not,
-    // lands at the location its command carries.
-    const glm::vec3 impactPosition = _instantSpell && !_item ? glm::vec3(0.0f) : _location;
     // A fake cast shows the projectile and has no impact.
     // A grenade thrown by hand lands at its point, with no target object.
-    _dispatched = _fake || queueSpellImpact(_game, *_spell, actor, thrownAtPoint() ? nullptr : _target, impactPosition,
+    _dispatched = _fake || queueSpellImpact(_game, *_spell, actor, thrownAtPoint() ? nullptr : _target, _location,
                                             _castContext, _item ? *_item : nullptr, projectileMilliseconds);
     if (!_dispatched) {
         finish(actor);

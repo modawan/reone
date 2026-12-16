@@ -556,18 +556,12 @@ const ItemUsePresentation &CastPresenter::itemUse(const Creature &user, const Sp
     return *_item;
 }
 
-// The line the controlled caster reads when its cast fails to entanglement.
-static constexpr int kEntangledCastStrRef = 0;
-
 bool interruptEntangledCast(Creature &caster) {
     if (!caster.hasEffect(EffectType::Entangle)) {
         return false;
     }
     caster.showReadyAnimation();
     caster.setOrientationLock(script::kObjectInvalid);
-    if (caster.game().party().getLeader().get() == &caster) {
-        caster.game().addFeedbackMessage(kEntangledCastStrRef);
-    }
     return true;
 }
 
@@ -810,6 +804,32 @@ void CastPresenter::restore(Creature &caster, const Spell &spell, const SpellSch
     }
 }
 
+// A restored item use shows its clip again on a party member, which comes back
+// without one; the user's loop is held each update as it is.
+void CastPresenter::restoreItem(Creature &user, const Spell &spell, int itemType,
+                                std::optional<std::reference_wrapper<Creature>> targetCreature,
+                                const glm::vec3 &targetPosition, const SpellSchedule &schedule) {
+    std::optional<std::reference_wrapper<const Creature>> target;
+    if (targetCreature) {
+        target = targetCreature->get();
+    }
+    const auto &look = itemUse(user, spell, itemType, target, targetPosition);
+    const bool onOther = look.onTarget && targetCreature && &targetCreature->get() != &user;
+    auto &shown = onOther ? targetCreature->get() : user;
+    const float clipEnd = look.loopAt >= 0.0f ? look.loopAt : look.end;
+    if (!look.hold || schedule.time() >= clipEnd || !user.game().party().isMember(shown)) {
+        return;
+    }
+    if (!look.loops) {
+        if (onOther) {
+            shown.markAnimationChosen();
+        }
+        shown.playFireForgetAnimation(look.clip, AnimationSource {look.clipId});
+    } else if (onOther) {
+        shown.playAnimation(look.clip, scene::AnimationProperties::fromFlags(scene::AnimationFlags::loop));
+    }
+}
+
 ProjectilePathType normalizeProjectilePath(ProjectilePathType path) {
     switch (path) {
     case ProjectilePathType::Default:
@@ -885,7 +905,9 @@ ProjectilePathType effectiveProjectilePath(const Spell &spell, ProjectilePathTyp
 // much longer than its path would take.
 static constexpr uint32_t kHighBallisticMilliseconds = 2000;
 static constexpr uint32_t kSpiralExtraMilliseconds = 2500;
-static constexpr double kUntimedFlightMilliseconds = 4294967296.0;
+// Closer than this a projectile flies no slower than from here, so that it
+// never hangs in the air.
+static constexpr float kSlowestProjectileDistance = 1.0f;
 
 uint32_t spellProjectileTimeMilliseconds(
     const Spell &spell, const glm::vec3 &origin, const glm::vec3 &destination,
@@ -894,8 +916,7 @@ uint32_t spellProjectileTimeMilliseconds(
         return 0;
     }
     const float distance = glm::distance(origin, destination);
-    const float logarithm = static_cast<float>(std::log(static_cast<double>(distance)));
-    float speed = logarithm * 3.0f + 2.0f;
+    float speed = std::log(std::max(distance, kSlowestProjectileDistance)) * 3.0f + 2.0f;
     const auto path = effectiveProjectilePath(spell, overridePath);
     if (path == ProjectilePathType::HighBallistic) {
         return kHighBallisticMilliseconds;
@@ -909,15 +930,11 @@ uint32_t spellProjectileTimeMilliseconds(
     } else if (path == ProjectilePathType::Bounce) {
         speed *= 0.4f;
     }
-    // A projectile too close to have a speed arrives at once.
-    if (speed <= 0.0f) {
+    // A projectile with no way to go arrives at once.
+    if (distance <= 0.0f) {
         return 1;
     }
-    // A flight too long to be timed takes the longest time there is.
-    const float travel = distance / speed * 1000.0f;
-    auto milliseconds = static_cast<double>(travel) < kUntimedFlightMilliseconds
-                            ? static_cast<uint32_t>(travel)
-                            : std::numeric_limits<uint32_t>::max();
+    auto milliseconds = static_cast<uint32_t>(distance / speed * 1000.0f);
     // A spiral spell takes longer whatever path it is cast on, except on the
     // paths with a fixed time.
     if (spell.projectilePath == ProjectilePathType::Spiral) {
@@ -1063,9 +1080,8 @@ void useItemAtOnce(Game &game, Creature &user, const std::shared_ptr<Item> &item
         return;
     }
     const size_t index = static_cast<size_t>(property - properties.begin());
-    // The spell is aimed at the user and the origin, and takes effect after
-    // the user's last measured spell flight. The use leaves the user's casting
-    // class and level override as they were.
+    // The spell is aimed at the user and the origin. The use leaves the user's
+    // casting class and level override as they were.
     if (auto spell = user.services().game.spells.get(static_cast<SpellType>(property->subtype))) {
         SpellCastContext context;
         beginSpellCastContext(context, *spell);
@@ -1074,7 +1090,8 @@ void useItemAtOnce(Game &game, Creature &user, const std::shared_ptr<Item> &item
         context.forcePointCost = user.recordedSpellForcePointCost(*spell);
         user.setSpellCastContext(context);
         queueSpellImpact(game, *spell, user, game.getObjectById(user.id()), glm::vec3(0.0f),
-                         context, item, user.lastSpellProjectileMilliseconds());
+                         context, item,
+                         spellProjectileTimeMilliseconds(*spell, user.position(), user.position(), ProjectilePathType::Default));
         // The impact goes out with the same release presentation and
         // announcement as a cast.
         presentSpellRelease(user, *spell);

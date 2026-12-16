@@ -145,9 +145,9 @@ private:
 
     std::shared_ptr<scene::ModelSceneNode> _node;
     std::vector<NodeModel> _nodeModels;
-    /** A missed beam ends at a point: a stand-in model there, and the node of it the beam reaches. */
+    /** A missed beam ends at a point, at a stand-in model there. */
+    bool _missedBeam {false};
     std::shared_ptr<scene::ModelSceneNode> _beamEnd;
-    std::string _beamEndNode;
     std::shared_ptr<scene::ModelSceneNode> _attached;
     std::shared_ptr<scene::ModelSceneNode> _attachedOwner;
     scene::SceneNode *_hookNode {nullptr};
