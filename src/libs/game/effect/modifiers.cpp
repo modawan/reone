@@ -402,7 +402,7 @@ EffectApplicationResult ForceResistanceIncreaseEffect::onApply(Object &object, E
 
 void ForceResistanceIncreaseEffect::onRemove(Object &object, const EffectInstance &instance) {
     if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->forceResistance().removeIncrease(object.effects(), instance);
+        creature->forceResistance().rebuildWithout(object.effects(), instance);
     }
 }
 
@@ -425,7 +425,7 @@ EffectApplicationResult ForceResistanceDecreaseEffect::onApply(Object &object, E
 
 void ForceResistanceDecreaseEffect::onRemove(Object &object, const EffectInstance &instance) {
     if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->forceResistance().removeDecrease(object.effects(), instance);
+        creature->forceResistance().rebuildWithout(object.effects(), instance);
     }
 }
 

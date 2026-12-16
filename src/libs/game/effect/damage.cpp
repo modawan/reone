@@ -1044,13 +1044,13 @@ EffectApplicationResult HealEffect::onApply(Object &object, EffectInstance &inst
     if (instance.restoring) {
         return EffectApplicationResult::Applied;
     }
-    if (instance.integerParameter(1) == kForcePointsResource) {
-        if (auto *creature = dyn_cast<Creature>(&object)) {
-            creature->regenerateForcePoints(instance.integerParameter(0));
+    if (auto *creature = dyn_cast<Creature>(&object)) {
+        const bool quiet = instance.integerParameter(2) != 0;
+        if (instance.integerParameter(1) == kForcePointsResource) {
+            creature->regenerateForcePoints(instance.integerParameter(0), quiet);
+        } else {
+            creature->applyHealingEffect(instance.integerParameter(0), instance.boundCreator(), quiet);
         }
-    } else if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->applyHealingEffect(instance.integerParameter(0), instance.boundCreator(),
-                                     instance.integerParameter(2) != 0);
     }
     return EffectApplicationResult::Applied;
 }

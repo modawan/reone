@@ -4340,6 +4340,8 @@ void Creature::updateK1ForcePointRegeneration(float dt) {
                         ? RegenerationRates::kOutOfCombatRow
                         : RegenerationRates::kInCombatRow;
     const float rate = _services.game.combatTables.regeneration().forceRegen[row];
+    // Temporary points speed the regeneration up, but only the ordinary ones
+    // are regenerated.
     const int totalMaximum = maximum + _temporaryForcePoints;
     const float pointsPerSecond = std::max(
         0.0001f,
@@ -4352,8 +4354,7 @@ void Creature::updateK1ForcePointRegeneration(float dt) {
     const int whole = static_cast<int>(rounded);
     _forcePointAccumulator -= whole;
 
-    const int current = _currentForce + _temporaryForcePoints;
-    _currentForce = std::min(totalMaximum, current + whole);
+    _currentForce = std::min(maximum, _currentForce + whole);
 }
 
 void Creature::updateForcePointRegeneration(float dt) {
@@ -4365,6 +4366,8 @@ void Creature::updateForcePointRegeneration(float dt) {
     if (maximum <= 0) {
         return;
     }
+    // Temporary points speed the regeneration up, but only the ordinary ones
+    // are regenerated.
     const int totalMaximum = maximum + _temporaryForcePoints;
     const int roomRating = area->get().getRoomForceRating(position());
     const auto &rates = _services.game.combatTables.regeneration();
@@ -4373,7 +4376,8 @@ void Creature::updateForcePointRegeneration(float dt) {
     // Niman needs a lightsaber in the right hand.
     const auto right = getEquippedItem(InventorySlots::rightWeapon);
     const bool lightsaber = right && right->isLightsaber();
-    if (!_combatState.active || _combatState.activationType == CombatActivation::Indirect) {
+    const bool fighting = _combatState.active && _combatState.activationType != CombatActivation::Indirect;
+    if (!fighting) {
         rate = rates.outOfCombatForcePointBase;
     } else if (_currentForm == CombatForm::SaberVINiman && lightsaber) {
         rate = rates.outOfCombatForcePointBase * 0.3f;
@@ -4391,7 +4395,7 @@ void Creature::updateForcePointRegeneration(float dt) {
             rate += static_cast<float>(effect.integerParameter(0)) / 100.0f;
         }
     }
-    if (_currentForm == CombatForm::ForceIChannel) {
+    if (_currentForm == CombatForm::ForceIChannel && !fighting) {
         rate += 0.5f;
     }
     const float roomChange = roomRating * rate / 100.0f;
@@ -4408,10 +4412,7 @@ void Creature::updateForcePointRegeneration(float dt) {
                                   : std::floor(_forcePointAccumulator);
         const int whole = static_cast<int>(rounded);
         _forcePointAccumulator -= whole;
-        const int current = _currentForce + _temporaryForcePoints;
-        // The result is written to ordinary FP; the separate temporary pool is
-        // not debited or refilled by this update.
-        _currentForce = std::min(totalMaximum, std::max(0, current + whole));
+        _currentForce = std::min(maximum, std::max(0, _currentForce + whole));
     }
 }
 
@@ -7775,7 +7776,7 @@ void Creature::pacify() {
 }
 
 void Creature::refreshBodyFuel() {
-    if (_bodyFuel) {
+    if (hasEffect(EffectType::BodyFuel)) {
         _currentForce = maxForcePoints();
     }
 }
@@ -12975,28 +12976,15 @@ PowerMenuStatus Creature::powerMenuStatus(const Spell &spell, std::optional<std:
     // The power menu only reports a power's status; it neither admits nor
     // pays for a cast. Menus count the party cost modifiers for every subject.
     PowerMenuStatus status;
-    // A power offered against a mine reads Force points alone, counts a
-    // missing Force Body as its first level, and skips the range and
-    // equipment checks.
-    const bool mine = target && target->get().type() == ObjectType::Trigger;
     const auto costTerms = spellForcePointCostTerms(spell, true);
-    const int cost = adjustedForcePointCost(costTerms);
-    const int pool = _bodyFuel && !mine ? currentHitPoints() : currentForce();
-    const int forceBody = mine ? std::max(0, forceBodyLevel()) : forceBodyLevel();
-    if (_game.isTSL() && forceBody != -1) {
-        const int percentage = static_cast<uint32_t>(forceBody) < 3
-                                   ? 50 - 10 * forceBody
-                                   : 0;
-        const int lifeShare = cost * percentage / 100;
-        if (static_cast<uint32_t>(cost - lifeShare) > static_cast<uint32_t>(pool)) {
-            status.disallow(PowerUnavailableReason::InsufficientForce);
-        } else if (currentHitPoints() - lifeShare <= 0) {
-            status.disallow(PowerUnavailableReason::InsufficientVitality);
-        }
-    } else if (static_cast<uint32_t>(cost) > static_cast<uint32_t>(pool)) {
+    const auto charge = forcePointChargeFor(adjustedForcePointCost(costTerms));
+    if (charge.spentForce > currentForce()) {
         status.disallow(PowerUnavailableReason::InsufficientForce);
+    } else if (!canPayForcePointCharge(charge, currentForce(), currentHitPoints())) {
+        status.disallow(PowerUnavailableReason::InsufficientVitality);
     }
-    if (mine) {
+    // A power offered against a mine skips the range and equipment checks.
+    if (target && target->get().type() == ObjectType::Trigger) {
         return status;
     }
 
@@ -13391,13 +13379,16 @@ int Creature::forceBodyLevel() const {
     return -1;
 }
 
+ForcePointCharge Creature::forcePointChargeFor(int cost) const {
+    return hasEffect(EffectType::BodyFuel) ? bodyFuelCharge(cost) : forcePointCharge(cost, forceBodyLevel());
+}
+
 ForcePointCharge Creature::spellForcePointCharge(const Spell &spell) const {
-    return forcePointCharge(adjustedSpellForcePointCost(spell, isPartyMember()), forceBodyLevel());
+    return forcePointChargeFor(adjustedSpellForcePointCost(spell, isPartyMember()));
 }
 
 bool Creature::canPaySpellForcePointCost(const Spell &spell) const {
-    return canPayForcePointCharge(spellForcePointCharge(spell),
-                                  _currentForce + _temporaryForcePoints, _currentHitPoints + _temporaryHitPoints);
+    return canPayForcePointCharge(spellForcePointCharge(spell), currentForce(), currentHitPoints());
 }
 
 int Creature::recordedSpellForcePointCost(const Spell &spell) const {
@@ -13408,14 +13399,16 @@ void Creature::paySpellForcePointCost(const Spell &spell) {
     ForcePointPools pools {_currentForce, _temporaryForcePoints, _currentHitPoints, _temporaryHitPoints};
     payForcePointCharge(pools, spellForcePointCharge(spell));
     const int spentTemporaryHitPoints = _temporaryHitPoints - pools.temporaryHitPoints;
+    const int spentTemporaryForcePoints = _temporaryForcePoints - pools.temporaryForce;
     _currentForce = pools.force;
-    _temporaryForcePoints = pools.temporaryForce;
+    consumeTemporaryForcePoints(spentTemporaryForcePoints);
     _currentHitPoints = pools.hitPoints;
     consumeTemporaryHitPoints(spentTemporaryHitPoints);
 }
 
 void Creature::damageForcePoints(int amount) {
-    _currentForce = damagedForcePointPool(_currentForce, _temporaryForcePoints, amount);
+    const int remainder = amount > 0 ? consumeTemporaryForcePoints(amount) : amount;
+    _currentForce = std::max(0, _currentForce - remainder);
 }
 
 void Creature::addCurrentForcePoints(int amount) {
@@ -13423,25 +13416,19 @@ void Creature::addCurrentForcePoints(int amount) {
 }
 
 void Creature::healForcePoints(int amount) {
-    _currentForce = healedForcePointPool(_currentForce, _temporaryForcePoints, amount, maxForcePoints());
+    _currentForce = std::min(maxForcePoints(), _currentForce + amount);
     if (_game.isTSL()) {
         addForceHealingFeedback(_game, *this, amount);
     }
 }
 
-void Creature::regenerateForcePoints(int amount) {
-    // Force points restored by a Heal effect count the temporary points toward
-    // the maximum, are written to the ordinary points, and always report the
-    // gain, unlike healForcePoints.
-    const int current = _currentForce + _temporaryForcePoints;
-    const int maximum = maxForcePoints();
-    int result = current + amount;
-    if (result > maximum) {
-        amount = maximum - current;
-        result = maximum;
+void Creature::regenerateForcePoints(int amount, bool quiet) {
+    // Unlike healForcePoints, only as much is reported as there was room for.
+    amount = std::min(amount, maxForcePoints() - _currentForce);
+    _currentForce += amount;
+    if (!_game.isTSL() || !quiet) {
+        addForceHealingFeedback(_game, *this, amount);
     }
-    _currentForce = result;
-    addForceHealingFeedback(_game, *this, amount);
 }
 
 void Creature::addTemporaryHitPoints(int amount, bool restoring) {
@@ -13457,15 +13444,29 @@ bool Creature::difficultyKeepsAtOneHitPoint() const {
 int Creature::consumeTemporaryHitPoints(int amount) {
     amount = std::max(0, amount);
     const int remainder = consumeTemporaryResource(_temporaryHitPoints, amount);
-    int spent = amount - remainder;
-    std::vector<EffectId> depleted;
     // Commit every grant debit before removing packages: removal can execute
     // callbacks, remove siblings, or add effects and invalidate collection refs.
+    for (const auto id : debitTemporaryGrants(EffectType::TemporaryHitpoints, amount - remainder)) {
+        removeEffectsById(id);
+    }
+    return remainder;
+}
+
+int Creature::consumeTemporaryForcePoints(int amount) {
+    amount = std::max(0, amount);
+    const int remainder = consumeTemporaryResource(_temporaryForcePoints, amount);
+    // A grant spent whole stays until its time is up.
+    (void)debitTemporaryGrants(EffectType::TemporaryForcePoints, amount - remainder);
+    return remainder;
+}
+
+std::vector<EffectId> Creature::debitTemporaryGrants(EffectType type, int spent) {
+    std::vector<EffectId> depleted;
     for (auto &effect : _effects) {
         if (spent == 0) {
             break;
         }
-        if (effect.type() != EffectType::TemporaryHitpoints ||
+        if (effect.type() != type ||
             std::find(_removingEffectApplications.begin(), _removingEffectApplications.end(),
                       effect.applicationOrder) != _removingEffectApplications.end())
             continue;
@@ -13480,10 +13481,7 @@ int Creature::consumeTemporaryHitPoints(int amount) {
             depleted.push_back(effect.id);
         }
     }
-    for (const auto id : depleted) {
-        removeEffectsById(id);
-    }
-    return remainder;
+    return depleted;
 }
 
 void Creature::removeTemporaryHitPoints(int amount) {
@@ -13504,8 +13502,8 @@ void Creature::addTemporaryForcePoints(int amount, bool restoring) {
 }
 
 void Creature::removeTemporaryForcePoints(int amount) {
-    // Unlike temporary HP, removal subtracts the original grant even if spent.
-    _temporaryForcePoints -= amount;
+    // What is left of a grant goes with it; the pool does not fall below zero.
+    _temporaryForcePoints = std::max(0, _temporaryForcePoints - amount);
 }
 
 void Creature::multiplyMovementRate(float multiplier) {
@@ -14039,25 +14037,6 @@ struct CandidatePool {
     }
 };
 
-// The share of a power's cost Force Body takes from vitality at its level.
-int bodyCostShare(int cost, int level) {
-    int percent = 0;
-    switch (level) {
-    case 0:
-        percent = 50;
-        break;
-    case 1:
-        percent = 40;
-        break;
-    case 2:
-        percent = 30;
-        break;
-    default:
-        break;
-    }
-    return cost * percent / 100;
-}
-
 } // namespace
 
 // The uses left that a feat reads as having when its uses are unlimited.
@@ -14113,30 +14092,12 @@ FeatType Creature::useFeat(FeatType feat) {
     return isPhysicalAttackFeat(feat) ? feat : FeatType::Invalid;
 }
 
-// Under Force Body a known power is affordable when the Force points cover the
-// vitality share; asking for uses left compares the rest of the cost instead.
-bool Creature::talentPowerAffordable(const Spell &spell) const {
-    const int cost = adjustedSpellForcePointCost(spell, isPartyMember());
-    const int body = _game.isTSL() ? forceBodyLevel() : -1;
-    if (body == -1) {
-        return cost <= currentForce();
-    }
-    const int share = bodyCostShare(cost, body);
-    return share <= currentForce() && currentHitPoints() - share > 1;
-}
-
 bool Creature::hasAffordableSpell(const Spell &spell) const {
-    return _attributes.hasSpell(spell.type) && talentPowerAffordable(spell);
+    return _attributes.hasSpell(spell.type) && canPaySpellForcePointCost(spell);
 }
 
 bool Creature::hasSpellUsesLeft(const Spell &spell, size_t classIndex) const {
-    if (classIndex >= _attributes.classLevels().size()) {
-        return false;
-    }
-    const int cost = adjustedSpellForcePointCost(spell, isPartyMember());
-    const int body = _game.isTSL() ? forceBodyLevel() : -1;
-    const int share = body == -1 ? 0 : bodyCostShare(cost, body);
-    return cost - share <= currentForce() && (body == -1 || currentHitPoints() - share > 0);
+    return classIndex < _attributes.classLevels().size() && canPaySpellForcePointCost(spell);
 }
 
 bool Creature::canLearnPower(SpellType power, ClassType owner) const {
