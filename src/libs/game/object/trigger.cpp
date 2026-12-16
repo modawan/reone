@@ -156,13 +156,10 @@ void Trigger::deserializeAll(
     }
     gff.readEnum(_faction, "Faction");
     gff.readString(_keyName, "KeyName");
-    // The detect and disarm DCs come from traps.2da, not from the record.
+    // The detect and disarm DCs come from traps.2da, unless a save kept them.
     _trap.loadTypeDCs(_game);
-    // An empty or "default" trap script means the trap type's own script.
-    static const std::string kDefaultTrapScript {"default"};
-    if (_trap.triggeredScript().empty() || _trap.triggeredScript() == kDefaultTrapScript) {
-        _trap.setTriggeredScript(_game.trapType(_trap.type()).script);
-    }
+    _trap.deserializeMineDCs(gff);
+    _trap.resolveTriggeredScript(_game);
     uint32_t creatorId = 0;
     if (gff.readDword(creatorId, "CreatorId")) {
         _creator = SavedObjectReference::fromSerializedId(creatorId, identityContext);
@@ -404,7 +401,12 @@ void Trigger::enterMine(const std::shared_ptr<Creature> &creature, bool force) {
     fireMine(force);
 }
 
+// A mine that is spent, or was disarmed, no longer goes off while it waits to
+// be removed.
 void Trigger::fireMine(bool force) {
+    if (_mineRemoval == MineRemoval::Disarmed || _game.module()->area()->isObjectPendingDestruction(*this)) {
+        return;
+    }
     stepOnMine(force);
     // Set after the trap's scripts, so it holds over any removal they gave.
     _mineRemoval = MineRemoval::Explosion;
@@ -417,13 +419,15 @@ void Trigger::stepOnMine(bool force) {
     }
     auto area = _game.module()->area();
 
-    // Carrying the trap's key disarms it instead. A party member's key may be
-    // anywhere in the party's inventory.
+    // Carrying the trap's key, when it has one, disarms it instead. A party
+    // member's key may be anywhere in the party's inventory.
     const std::string keyTag = boost::to_lower_copy(_keyName);
-    auto repository = _game.party().sharedInventoryReceiver(creature);
-    std::shared_ptr<Item> key = repository->getItemByTag(keyTag);
+    std::shared_ptr<Item> key;
+    if (!keyTag.empty()) {
+        key = _game.party().sharedInventoryReceiver(creature)->getItemByTag(keyTag);
+    }
     bool equippedKey = false;
-    if (!key) {
+    if (!key && !keyTag.empty()) {
         // The last item worn with the tag is the key.
         for (const auto &[slot, item] : creature->equipment()) {
             if (item && item->tag() == keyTag) {
@@ -620,6 +624,14 @@ void Trigger::receiveClick(const std::shared_ptr<Object> &clicker) {
 }
 
 static constexpr int kEnteredEvent = static_cast<int>(SavedSignalEventType::Entered);
+
+void Trigger::admitArrival(const std::shared_ptr<Creature> &creature) {
+    if (isAreaTransition() || isTenant(creature) || !isIn(creature->position())) {
+        return;
+    }
+    recordTenant(creature);
+    _game.queueScriptEvent(*this, *creature, Event(kEnteredEvent, {}, {}, {}, {creature}));
+}
 
 void Trigger::receiveEntered(const std::shared_ptr<Object> &enterer, std::optional<int> transition, bool force) {
     _lastEnteredId = enterer ? enterer->id() : script::kObjectInvalid;

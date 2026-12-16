@@ -40,15 +40,19 @@ class Object;
 
 /**
  * How TSL counts the DC to open a lock, as a door or placeable record names
- * it. KotOR always takes the lock's own DC. A kind not named here counts as
- * Standard.
+ * it. KotOR always takes the lock's own DC. Every kind but a set DC starts
+ * from the standard DC of the game difficulty, plus the lock's modifier, and
+ * adds a share of what the PC level asks: seven more than the level. A kind
+ * not named here counts as Standard.
  */
 enum class LockDifficulty {
-    /** A placeable record that names no kind; it counts as Standard. */
+    /** None of the PC level's share; also a placeable record that names no kind. */
     None = 0,
-    /** The standard DC of the game difficulty, plus the lock's modifier. */
+    /** 30% of the PC level's share. */
     Standard = 1,
-    /** As Standard, plus seven more than the PC level the object took. */
+    /** 70% of the PC level's share. */
+    Hard = 2,
+    /** The PC level's share in full. */
     ScaledToPCLevel = 3,
     /** The lock's own DC, shifted for the game difficulty and at least 0. */
     Set = 4
@@ -83,9 +87,9 @@ public:
     /**
      * The DC to open the lock. KotOR takes the lock's own DC. TSL takes it,
      * shifted for difficulty and at least 0, for a set DC; otherwise 21,
-     * shifted for difficulty, plus the lock's modifier and, scaled to the PC
-     * level, the level the object took plus 7. The DC counts from 0 to 255;
-     * a count past 255 starts again from 0.
+     * shifted for difficulty, plus the lock's modifier and its share of 7 more
+     * than the PC level the object took, or has now when it has taken none.
+     * The DC counts from 0 to 255; a count past 255 starts again from 0.
      */
     int unlockDC(const Game &game) const;
 

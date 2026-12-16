@@ -21,6 +21,7 @@
 
 #include <boost/algorithm/string.hpp>
 
+#include "reone/game/event.h"
 #include "reone/game/game.h"
 #include "reone/game/messagelog.h"
 #include "reone/game/object/area.h"
@@ -46,12 +47,12 @@ namespace game {
 static constexpr int kTrapTriggeredStrRef = 1461;
 // An armed trap goes off on an attacker that strikes it from within this range.
 static constexpr float kStrikeRange = 4.0f;
-// A DC is a byte: it takes one of this many values.
-static constexpr int kByteDCValues = 256;
 
 // Mine blasts
-static constexpr float kMineBlastDelay = 3.0f;
+static constexpr uint32_t kMineBlastDelayMilliseconds = 3000;
 static constexpr int kMineBlastRoll = 20;
+// The setter's Demolitions rank counts at half in a mine's blast.
+static constexpr int kMineBlastRankDivisor = 2;
 static constexpr int kMineBlastSuccessStrRef = 128534;
 static constexpr int kMineBlastFailureStrRef = 128533;
 static constexpr int kMineBlastReportStrRef = 128535;
@@ -63,17 +64,11 @@ static constexpr int kMineBlastRankToken = 4;
 static constexpr int kMineBlastBonusToken = 5;
 static constexpr int kMineBlastDCToken = 6;
 
-// A door's detect DC takes the difficulty shift in full; its disarm DC and
-// both of a placeable's are bytes. A trap trigger's DCs come from its type and
-// are whole numbers. A door's trap can be found and disarmed unless its record
-// says otherwise; a trap trigger's only when it says so. A placeable's trap is
-// neither detectable, disarmable nor one-shot unless its record says so.
+// A door's trap can be found and disarmed unless its record says otherwise; a
+// trap trigger's only when it says so. A placeable's trap is neither
+// detectable, disarmable nor one-shot unless its record says so.
 Trap::Trap(Carrier carrier) :
     _carrier(carrier),
-    _detectRule(carrier == Carrier::Door        ? DCRule::ClampedByte
-                : carrier == Carrier::Placeable ? DCRule::Byte
-                                                : DCRule::Whole),
-    _disarmRule(carrier == Carrier::Trigger ? DCRule::Whole : DCRule::Byte),
     _detectable(carrier == Carrier::Door),
     _disarmable(carrier == Carrier::Door),
     _oneShot(carrier != Carrier::Placeable) {
@@ -125,18 +120,31 @@ void Trap::deserialize(const Gff &gff) {
     gff.readResRef(_disarmScript, "OnDisarm");
 }
 
-void Trap::deserializeArming(const Gff &gff, const Game &game, bool keepShiftedDCs) {
+void Trap::resolveTriggeredScript(const Game &game) {
+    static const std::string kDefaultTrapScript {"default"};
+    if (_triggeredScript.empty() || _triggeredScript == kDefaultTrapScript) {
+        _triggeredScript = game.trapType(_type).script;
+    }
+}
+
+void Trap::deserializeArming(const Gff &gff, const SerializedIdentityContext &identityContext) {
     gff.readByte(_trapFlag, "TrapFlag");
     uint8_t dc = 0;
     if (gff.readByte(dc, "DisarmDC")) {
         _disarmDC = dc;
-    } else if (keepShiftedDCs) {
-        _disarmDC = disarmDC(game);
     }
     if (gff.readByte(dc, "TrapDetectDC")) {
         _detectDC = dc;
-    } else if (keepShiftedDCs) {
-        _detectDC = detectDC(game);
+    }
+    uint32_t linkedMineId = 0;
+    if (gff.readDword(linkedMineId, "LinkedMine")) {
+        _linkedMine = SavedObjectReference::fromSerializedId(linkedMineId, identityContext);
+    }
+}
+
+void Trap::bindSavedReferences(const Game &game) {
+    if (!_linkedMine.isInvalid()) {
+        game.bindSavedObjectReference(_linkedMine);
     }
 }
 
@@ -146,32 +154,21 @@ void Trap::loadTypeDCs(const Game &game) {
     _detectDC = row.detectDCMod.value_or(_detectDC);
 }
 
-int Trap::shiftDC(int dc, int shift, DCRule rule) {
-    switch (rule) {
-    case DCRule::Byte: {
-        const int wrapped = ((dc + shift) % kByteDCValues + kByteDCValues) % kByteDCValues;
-        return wrapped == 0 ? 1 : wrapped;
-    }
-    case DCRule::ClampedByte: {
-        const int shifted = dc + shift;
-        return shifted <= 0 ? 1 : shifted % kByteDCValues;
-    }
-    case DCRule::Whole:
-    default:
-        return std::max(dc + shift, 1);
-    }
+void Trap::deserializeMineDCs(const Gff &gff) {
+    gff.readInt(_detectDC, "MineDetectDC");
+    gff.readInt(_disarmDC, "MineDisarmDC");
 }
 
-int Trap::shiftedDC(int dc, DCRule rule, const Game &game) const {
-    return game.isTSL() ? shiftDC(dc, game.trapDifficultyModifier(), rule) : dc;
+static int shiftedDC(int dc, const Game &game) {
+    return game.isTSL() ? std::max(dc + game.trapDifficultyModifier(), 1) : dc;
 }
 
 int Trap::detectDC(const Game &game) const {
-    return shiftedDC(_detectDC, _detectRule, game);
+    return shiftedDC(_detectDC, game);
 }
 
 int Trap::disarmDC(const Game &game) const {
-    return shiftedDC(_disarmDC, _disarmRule, game);
+    return shiftedDC(_disarmDC, game);
 }
 
 void Trap::spring(Object &owner, Faction faction, const Creature &caller, bool force) {
@@ -238,7 +235,7 @@ void Trap::recordDisarm(Object &owner, uint32_t disarmerId) {
 }
 
 void Trap::armMine(
-    const Game &game,
+    Object &owner,
     int trapType,
     int detectDC,
     int disarmDC,
@@ -247,6 +244,7 @@ void Trap::armMine(
     const std::shared_ptr<Creature> &setter,
     int blastBonus,
     bool blast) {
+    auto &game = owner.game();
     _trapFlag = 1;
     _leftAreaTraps = false;
     _type = trapType;
@@ -257,10 +255,33 @@ void Trap::armMine(
     _oneShot = true;
     _ownerDemolitionsSkill = ownerDemolitionsSkill;
     _disarmable = !game.isTSL();
-    _linkedMine = linkedMine;
-    _mineSetter = setter;
-    _mineBlastBonus = blastBonus;
-    _mineBlastDelay = blast ? std::optional<float>(kMineBlastDelay) : std::nullopt;
+    _linkedMine = SavedObjectReference::fromRuntimeId(linkedMine ? linkedMine->id() : script::kObjectInvalid);
+    bindSavedReferences(game);
+    if (blast) {
+        MineSignal signal;
+        signal.force = true;
+        signal.blast = true;
+        signal.blastBonus = blastBonus;
+        signal.queue(owner, *setter, kMineBlastDelayMilliseconds);
+    }
+}
+
+// A mine signal's integers, by place: whether the trap goes off on anyone,
+// whether it goes off even so, whether it blows the lock, the blast's bonus,
+// and whether the door swings open.
+MineSignal::MineSignal(const std::vector<int32_t> &integers) {
+    const auto integer = [&integers](size_t place) { return place < integers.size() ? integers[place] : 0; };
+    force = integer(0) != 0;
+    blast = integer(2) != 0 && integer(1) == 0;
+    blastBonus = integer(3);
+    opensDoor = integer(4) != 0;
+}
+
+void MineSignal::queue(Object &target, const Object &caller, uint32_t delayMilliseconds) const {
+    target.game().queueScriptEvent(
+        target, caller,
+        Event(static_cast<int>(SavedSignalEventType::MineTriggered), {force, 0, blast, blastBonus, opensDoor}, {}, {}, {}),
+        delayMilliseconds);
 }
 
 void Trap::setUpMine(const Game &game, int trapType, int detectDC, int disarmDC, int ownerDemolitionsSkill) {
@@ -278,22 +299,15 @@ void Trap::hide() {
     _disarmable = false;
 }
 
-std::optional<MineBlast> Trap::updateMineBlast(float dt, int rankDivisor, int lockDC) {
-    if (!_mineBlastDelay) {
-        return std::nullopt;
-    }
-    *_mineBlastDelay -= dt;
-    if (*_mineBlastDelay >= 0.0f) {
-        return std::nullopt;
-    }
-    _mineBlastDelay.reset();
+std::optional<MineBlast> Trap::mineBlast(const std::shared_ptr<Creature> &setter, int bonus, int lockDC) const {
     if (!isArmed()) {
         return std::nullopt;
     }
     MineBlast blast;
-    blast.setter = _mineSetter.resolve();
-    blast.rank = blast.setter ? blast.setter->getUnopposedSkillRank(SkillType::Demolitions) : 0;
-    blast.total = blast.rank / rankDivisor + _mineBlastBonus + kMineBlastRoll;
+    blast.setter = setter;
+    blast.rank = setter ? setter->getUnopposedSkillRank(SkillType::Demolitions) : 0;
+    blast.bonus = bonus;
+    blast.total = blast.rank / kMineBlastRankDivisor + bonus + kMineBlastRoll;
     blast.lockDC = lockDC;
     blast.opens = blast.total >= lockDC;
     return blast;
@@ -305,7 +319,7 @@ void Trap::reportMineBlast(Game &game, const MineBlast &blast) {
     game.setCustomToken(kMineBlastTotalToken, std::to_string(blast.total));
     game.setCustomToken(kMineBlastRollToken, std::to_string(kMineBlastRoll));
     game.setCustomToken(kMineBlastRankToken, std::to_string(blast.rank));
-    game.setCustomToken(kMineBlastBonusToken, std::to_string(_mineBlastBonus));
+    game.setCustomToken(kMineBlastBonusToken, std::to_string(blast.bonus));
     game.setCustomToken(kMineBlastDCToken, std::to_string(blast.lockDC));
     game.messageLog().add(
         MessageLog::kFeedbackMessageType,
@@ -328,17 +342,17 @@ void Trap::spendMine(Game &game) {
 }
 
 std::shared_ptr<Trigger> Trap::linkedMine() const {
-    return _linkedMine.resolve();
+    return std::dynamic_pointer_cast<Trigger>(_linkedMine.boundObject());
 }
 
 // A linked mine still standing goes with its explosion, destroyed with the
 // area's other objects.
 void Trap::removeLinkedMine(Game &game) {
-    if (auto mine = _linkedMine.resolve()) {
+    if (auto mine = linkedMine()) {
         mine->setMineRemoval(MineRemoval::Explosion);
         game.module()->area()->destroyObject(*mine);
     }
-    _linkedMine.reset();
+    _linkedMine = SavedObjectReference {};
 }
 
 } // namespace game

@@ -167,6 +167,8 @@ public:
     void armMine(int trapType, int detectDC, int disarmDC, int ownerDemolitionsSkill,
                  const std::shared_ptr<Trigger> &linkedMine,
                  const std::shared_ptr<Creature> &setter, int blastBonus, bool blast);
+    /** The trap goes off on the caller, or the caller's mine blows at the lock. */
+    void receiveMineSignal(const std::shared_ptr<Creature> &caller, const MineSignal &signal);
 
     // END Traps
 
@@ -326,8 +328,6 @@ public:
 private:
     friend class ModuleSnapshotBuilder;
 
-    /** Count down to a set mine's blast at the lock. */
-    void updateMineBlast(float dt);
     void updateHeartbeat();
     void acquireItemsFrom(Object &source);
     void updateBodyBagPresentation();

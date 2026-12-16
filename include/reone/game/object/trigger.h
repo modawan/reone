@@ -90,6 +90,8 @@ public:
     void addTenant(const std::shared_ptr<Object> &object);
     /** Counts the object inside without announcing it: it must step out and in again to be announced. */
     void recordTenant(const std::shared_ptr<Object> &object);
+    /** A creature put inside, not walking in, is counted there and signalled to have entered; not at an area transition. */
+    void admitArrival(const std::shared_ptr<Creature> &creature);
 
     /**
      * Drops an object from the tenants. Announced, it becomes the object that

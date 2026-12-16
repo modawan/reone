@@ -1530,8 +1530,8 @@ SavedExecutionSupport SavedEventRecord::executionSupport() const {
             Signal::UserDefined, Signal::PlayerLevelUp,
             Signal::Entered, Signal::Exited, Signal::ModuleLoaded, Signal::ItemActivated, Signal::ItemAcquired,
             Signal::ItemLost, Signal::EncounterExhausted, Signal::InventoryOpened, Signal::InventoryClosed,
-            Signal::Disarmed, Signal::Used, Signal::InventoryDisturbed, Signal::Locked, Signal::Unlocked, Signal::Clicked,
-            Signal::FailToOpen, Signal::ItemEquipped};
+            Signal::Disarmed, Signal::Used, Signal::MineTriggered, Signal::InventoryDisturbed, Signal::Locked,
+            Signal::Unlocked, Signal::Clicked, Signal::FailToOpen, Signal::ItemEquipped};
         const auto *event = std::get_if<SavedScriptEvent>(&payload);
         if (event && delivered.count(static_cast<Signal>(event->type)) != 0) {
             return SavedExecutionSupport::Executable;

@@ -936,18 +936,13 @@ EffectApplicationResult DeathEffect::onApply(Object &object, EffectInstance &ins
     if (door) {
         door->enterDestroyedState();
         door->playDestroyedSound();
-        // A door linked to another door or to a waypoint destroys the door of
-        // that tag in its area too.
-        if (door->isLinked()) {
-            auto linked = object.spatialArea()->get().getObjectByTag(door->linkedTo());
-            auto linkedDoor = std::dynamic_pointer_cast<Door>(linked);
-            if (linkedDoor && linkedDoor->state() != DoorState::Destroyed) {
-                auto child = instance;
-                child.effect = instance.effect->cloneEffect();
-                child.setIntegerParameter(0, 0);
-                child.setIntegerParameter(1, 1);
-                linkedDoor->applyEffect(std::move(child));
-            }
+        // The door it is linked to is destroyed too.
+        if (auto linked = door->linkedDoor(); linked && linked->state() != DoorState::Destroyed) {
+            auto child = instance;
+            child.effect = instance.effect->cloneEffect();
+            child.setIntegerParameter(0, 0);
+            child.setIntegerParameter(1, 1);
+            linked->applyEffect(std::move(child));
         }
     }
     // The death event and the destruction go through the module's event queue.

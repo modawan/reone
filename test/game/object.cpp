@@ -3229,6 +3229,8 @@ TEST(UnlockObjectAction, should_unlock_and_open_plot_nonlockable_door_unlocking_
     StubConsole console;
     Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
 
+    // The door is told it was unlocked through the module.
+    TestGameModule::setActiveModuleArea(game, game.newArea());
     auto door = game.newDoor();
     door->setLocked(true);
     door->setPlotFlag(true);
@@ -3246,6 +3248,7 @@ TEST(UnlockObjectAction, should_unlock_plot_nonlockable_placeable_without_openin
     StubConsole console;
     Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
 
+    TestGameModule::setActiveModuleArea(game, game.newArea());
     auto placeable = game.newPlaceable();
     placeable->setLocked(true);
     placeable->setPlotFlag(true);
@@ -3256,6 +3259,31 @@ TEST(UnlockObjectAction, should_unlock_plot_nonlockable_placeable_without_openin
     EXPECT_FALSE(placeable->isLocked());
     EXPECT_FALSE(placeable->isOpen());
     EXPECT_TRUE(action->isCompleted());
+}
+
+TEST(Door, mine_set_on_its_lock_blows_it_open) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    TestGameModule::setActiveModuleArea(game, game.newArea());
+    auto setter = game.newCreature();
+    auto door = game.newDoor();
+    door->setLocked(true);
+
+    // The bonus takes the blast's check past the standard lock on any difficulty.
+    door->armMine(0, 0, 0, 0, nullptr, setter, 10, true);
+    TestGameModule::advanceWorldTime(game, 3.0f);
+    game.module()->dispatchDueSavedEvents();
+
+    EXPECT_FALSE(door->isTrapped());
+    EXPECT_FALSE(door->isOpen());
+
+    TestGameModule::advanceWorldTime(game, 1.0f);
+    game.module()->dispatchDueSavedEvents();
+
+    EXPECT_FALSE(door->isLocked());
+    EXPECT_TRUE(door->isOpen());
 }
 
 TEST(UnlockObjectAction, should_be_idempotent_for_unlocked_supported_targets) {
@@ -4110,6 +4138,35 @@ TEST_P(ModuleTransitionActivatorFixture, follower_does_not_bounce_the_party_back
     player->setPosition(glm::vec3(-0.5f, -1.5f, 0.0f));
     ASSERT_TRUE(stepIn(player));
     EXPECT_TRUE(area->transitionPending());
+}
+
+// A creature a script puts inside triggers is in them at once, but sets off
+// no transition until it steps into one.
+TEST_P(ModuleTransitionActivatorFixture, creature_put_inside_enters_all_but_the_transition) {
+    auto generic = game.newTrigger();
+    generic->deserialize(*makeEnterTriggerGff(""), SerializedIdentityContext::templateResource());
+    area->add(generic);
+    auto creature = creatureBelowTrigger();
+    creature->setPosition(glm::vec3(0.0f));
+
+    area->noteArrival(creature);
+
+    EXPECT_TRUE(generic->isTenant(creature));
+    EXPECT_FALSE(trigger->isTenant(creature));
+}
+
+// Destroying a door to another module leaves its doorway.
+TEST_P(ModuleTransitionActivatorFixture, destroyed_transition_door_stays_open) {
+    auto door = makeTransitionDoor(game, engine);
+    area->add(door);
+
+    game.postObjectDestruction(*door, script::kObjectInvalid, 0.0f);
+    TestGameModule::dispatchSnapshotEvents(*game.module());
+
+    EXPECT_EQ(door->state(), DoorState::Destroyed);
+    EXPECT_TRUE(door->isOpen());
+    EXPECT_TRUE(area->isObjectResident(*door));
+    EXPECT_FALSE(area->isObjectPendingDestruction(*door));
 }
 
 INSTANTIATE_TEST_SUITE_P(

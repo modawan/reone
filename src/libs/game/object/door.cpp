@@ -207,9 +207,8 @@ void Door::deserializeAll(
     gff.readResRef(_onFailToOpen, "OnFailToOpen");
     gff.readResRef(_onDialog, "OnDialog");
     _trap.deserialize(gff);
-    // A saved door without a DC keeps the current one as shifted for difficulty.
-    // Placed doors take their DCs from the blueprint alone.
-    _trap.deserializeArming(gff, _game, identityContext.isSerializedState());
+    _trap.resolveTriggeredScript(_game);
+    _trap.deserializeArming(gff, identityContext);
     gff.readByte(_linkedToFlags, "LinkedToFlags");
     gff.readString(_linkedTo, "LinkedTo");
     gff.readResRef(_linkedToModule, "LinkedToModule");
@@ -526,6 +525,10 @@ std::shared_ptr<Door> Door::linkedDoor() {
     if (!isLinked()) {
         return nullptr;
     }
+    const auto module = _game.module();
+    if (!_linkedToModule.empty() && !(module && boost::iequals(_linkedToModule, module->name()))) {
+        return nullptr;
+    }
     if (auto linked = _linkedDoor.resolve()) {
         return linked;
     }
@@ -661,7 +664,6 @@ void Door::update(float dt) {
     // A dead door runs no heartbeat.
     updateStampedHeartbeat(_onHeartbeat, !isDead());
     Object::update(dt);
-    updateMineBlast(dt);
 
     if (_transition != DoorTransition::None && isTransitionComplete()) {
         finishTransition();
@@ -845,13 +847,7 @@ std::optional<std::array<glm::vec3, 2>> Door::actionPoints(DoorState state) cons
     return points;
 }
 
-// A door with no use point over walkable ground is used from the world
-// origin.
 glm::vec3 Door::nearestActionPoint(const glm::vec3 &from, bool closed) const {
-    // A point beyond this squared distance does not compete with a closed
-    // state point when the door's own state offers none.
-    static constexpr float kNoPointDistance2 = 1000.0f;
-
     const Area &area = spatialArea()->get();
     auto walkable = [&area](const glm::vec3 &point) {
         return area.isPositionWalkable(point);
@@ -862,8 +858,8 @@ glm::vec3 Door::nearestActionPoint(const glm::vec3 &from, bool closed) const {
     };
 
     const DoorState state = closed ? DoorState::Closed : actionState();
-    glm::vec3 best {0.0f};
-    float bestDistance2 = kNoPointDistance2;
+    glm::vec3 best {_position};
+    float bestDistance2 = std::numeric_limits<float>::max();
     if (auto points = actionPoints(state)) {
         const auto &[first, second] = *points;
         // The nearer point over walkable ground, else the other one; the
@@ -871,8 +867,8 @@ glm::vec3 Door::nearestActionPoint(const glm::vec3 &from, bool closed) const {
         const bool firstNearer = distance2(second) > distance2(first);
         const glm::vec3 &nearer = firstNearer ? first : second;
         const glm::vec3 &farther = firstNearer ? second : first;
+        best = nearer;
         if (walkable(nearer)) {
-            best = nearer;
             bestDistance2 = distance2(nearer);
         } else if (walkable(farther)) {
             best = farther;
@@ -1070,9 +1066,7 @@ int Door::savingThrow(SavingThrow save) const {
 // Traps
 
 // A door whose lock a mine blew swings open this long after the blast.
-static constexpr float kMineOpenDelay = 1.0f;
-// The setter's Demolitions rank counts at half in a mine's blast at a door.
-static constexpr int kMineBlastRankDivisor = 2;
+static constexpr uint32_t kMineOpenDelayMilliseconds = 1000;
 
 void Door::triggerTrap(const std::shared_ptr<Creature> &caller, bool force) {
     if (caller) {
@@ -1083,29 +1077,34 @@ void Door::triggerTrap(const std::shared_ptr<Creature> &caller, bool force) {
 void Door::armMine(int trapType, int detectDC, int disarmDC, int ownerDemolitionsSkill,
                    const std::shared_ptr<Trigger> &linkedMine,
                    const std::shared_ptr<Creature> &setter, int blastBonus, bool blast) {
-    _trap.armMine(_game, trapType, detectDC, disarmDC, ownerDemolitionsSkill,
+    _trap.armMine(*this, trapType, detectDC, disarmDC, ownerDemolitionsSkill,
                   linkedMine, setter, blastBonus, blast);
 }
 
 // A blast that breaks the lock unlocks the door, which swings open a moment
 // later. The blast's check is against the DC to open the lock. Either way the
 // mine's setter becomes the door's latest entrant.
-void Door::updateMineBlast(float dt) {
-    if (_mineOpenDelay) {
-        *_mineOpenDelay -= dt;
-        if (*_mineOpenDelay < 0.0f) {
-            _mineOpenDelay.reset();
-            _lock.setLocked(false);
-            open();
-        }
+void Door::receiveMineSignal(const std::shared_ptr<Creature> &caller, const MineSignal &signal) {
+    if (signal.opensDoor) {
+        // The door counts as having opened itself.
+        _lock.setLocked(false);
+        open(*this);
+        onOpen(id());
+        return;
     }
-    auto blast = _trap.updateMineBlast(dt, kMineBlastRankDivisor, _lock.unlockDC(_game));
+    if (!signal.blast) {
+        triggerTrap(caller, signal.force);
+        return;
+    }
+    const auto blast = _trap.mineBlast(caller, signal.blastBonus, _lock.unlockDC(_game));
     if (!blast) {
         return;
     }
     if (blast->opens) {
         // The door opens a moment later; it is told at once that its setter unlocked it.
-        _mineOpenDelay = kMineOpenDelay;
+        MineSignal opening;
+        opening.opensDoor = true;
+        opening.queue(*this, *this, kMineOpenDelayMilliseconds);
         _lock.signalUnlocked(*this, blast->setter);
     }
     _trap.reportMineBlast(_game, *blast);

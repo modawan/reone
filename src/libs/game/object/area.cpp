@@ -2724,6 +2724,13 @@ void Area::updateSubAreaOccupancy(const std::shared_ptr<Creature> &creature, boo
     }
 }
 
+void Area::noteArrival(const std::shared_ptr<Creature> &creature) {
+    updateSubAreaOccupancy(creature);
+    for (const auto &object : _objectsByType[ObjectType::Trigger]) {
+        static_cast<Trigger &>(*object).admitArrival(creature);
+    }
+}
+
 void Area::jumpCarriedAreaEffects(const Creature &carrier) {
     for (const auto &object : _objectsByType[ObjectType::AreaOfEffect]) {
         auto &areaOfEffect = static_cast<AreaOfEffect &>(*object);
@@ -4095,6 +4102,9 @@ std::shared_ptr<Object> Area::createObject(ObjectType type, const std::string &b
     add(object);
 
     auto creature = std::dynamic_pointer_cast<Creature>(object);
+    if (creature) {
+        noteArrival(creature);
+    }
     // An appearing creature starts with the appear action, which the actions
     // of its creation script, run later, wait behind.
     if (creature && appear) {
