@@ -79,6 +79,8 @@ public:
         bool render {false};
         bool shadow {false};
         bool backgroundGeometry {false};
+        /** Left out when the model is drawn as a hologram (TSL). */
+        bool hiddenInHolograms {false};
 
         // END Flags
 
