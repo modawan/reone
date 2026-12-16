@@ -31,7 +31,6 @@
 #include "reone/game/d20/classes.h"
 #include "reone/game/game.h"
 #include "reone/game/modulesnapshot.h"
-#include "reone/game/savewidesnapshot.h"
 #include "reone/game/object/area.h"
 #include "reone/game/object/camera/static.h"
 #include "reone/game/object/creature.h"
@@ -45,6 +44,7 @@
 #include "reone/game/object/trigger.h"
 #include "reone/game/object/waypoint.h"
 #include "reone/game/savedruntime.h"
+#include "reone/game/savewidesnapshot.h"
 #include "reone/game/script/savedsituation.h"
 #include "reone/resource/format/erfreader.h"
 #include "reone/resource/format/gffreader.h"
@@ -2824,11 +2824,7 @@ TEST_F(SnapshotFixture, creature_record_out_of_combat_carries_an_empty_round) {
 
 // The weapons a kept record names are those of the save it came from.
 TEST_F(SnapshotFixture, kept_combat_information_names_the_weapons_now_wielded) {
-    auto combat = Gff::Builder().type(0xcafe)
-        .field(Gff::Field::newDword("RightEquip", 77))
-        .field(Gff::Field::newDword("LeftEquip", 78))
-        .field(Gff::Field::newByte("NumAttacks", 2))
-        .build();
+    auto combat = Gff::Builder().type(0xcafe).field(Gff::Field::newDword("RightEquip", 77)).field(Gff::Field::newDword("LeftEquip", 78)).field(Gff::Field::newByte("NumAttacks", 2)).build();
     auto earlier = Gff::Builder().type(0xbead).field(Gff::Field::newStruct("CombatInfo", combat)).build();
     player->captureSaveRecord(
         *earlier,
@@ -2852,14 +2848,8 @@ TEST_F(SnapshotFixture, kept_combat_information_names_the_weapons_now_wielded) {
 // level than is modelled; writing the modelled part keeps the rest.
 TEST_F(SnapshotFixture, kept_follow_state_and_level_history_keep_unmodelled_fields) {
     auto follow = Gff::Builder().type(0).field(Gff::Field::newFloat("MaxSpeed", 5.4f)).build();
-    auto level = Gff::Builder().type(0)
-        .field(Gff::Field::newByte("LvlStatHitDie", 1))
-        .field(Gff::Field::newByte("LvlStatClass", 2))
-        .build();
-    auto earlier = Gff::Builder().type(0xbead)
-        .field(Gff::Field::newStruct("FollowInfo", follow))
-        .field(Gff::Field::newList("LvlStatList", {level}))
-        .build();
+    auto level = Gff::Builder().type(0).field(Gff::Field::newByte("LvlStatHitDie", 1)).field(Gff::Field::newByte("LvlStatClass", 2)).build();
+    auto earlier = Gff::Builder().type(0xbead).field(Gff::Field::newStruct("FollowInfo", follow)).field(Gff::Field::newList("LvlStatList", {level})).build();
     player->captureSaveRecord(
         *earlier,
         SerializedIdentityContext::moduleGraph("tat_m17ab"),

@@ -150,7 +150,8 @@ RichState configureRich(Game &game, bool tsl) {
     game.party().setXP(4321);
     Party::PazaakCardCounts cards {};
     const size_t cardTypes = tsl ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
-    for (size_t i = 0; i < cardTypes; ++i) cards[i] = static_cast<int>(i % 4);
+    for (size_t i = 0; i < cardTypes; ++i)
+        cards[i] = static_cast<int>(i % 4);
     Party::PazaakSideDeck sideDeck;
     sideDeck.fill(-1);
     game.party().setPazaakData(cards, sideDeck, cardTypes);
