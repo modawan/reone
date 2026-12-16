@@ -356,6 +356,40 @@ TEST_F(AmbientLoopTest, turned_off_while_its_clip_is_decoded_it_fades_by_the_clo
     EXPECT_EQ(1u, requests.size());
 }
 
+// While a transition waits, the game only advances fades before the mixer renders.
+TEST_F(AmbientLoopTest, a_loop_decoded_while_the_transition_waits_plays_at_its_faded_volume) {
+    const float full = gain();
+    player.playAmbientSound(*area, false);
+    frame();
+
+    fixture.advanceClock(3000);
+    endDecoding(0, audio::silentClip());
+    player.updateMusicFade();
+    mixer.render();
+    EXPECT_TRUE(isHeard());
+    EXPECT_FLOAT_EQ(full / 2.0f, gain());
+
+    fixture.advanceClock(3000);
+    player.updateMusicFade();
+    mixer.render();
+    EXPECT_FALSE(ambient->isPlaying());
+    EXPECT_FALSE(isHeard());
+    EXPECT_EQ(1u, requests.size());
+}
+
+TEST_F(AmbientLoopTest, a_loop_decoded_after_its_fade_ends_does_not_start_while_the_transition_waits) {
+    player.playAmbientSound(*area, false);
+    frame();
+
+    fixture.advanceClock(6001);
+    endDecoding(0, audio::silentClip());
+    player.updateMusicFade();
+    mixer.render();
+    EXPECT_FALSE(ambient->isPlaying());
+    EXPECT_FALSE(isHeard());
+    EXPECT_EQ(1u, requests.size());
+}
+
 TEST_F(AmbientLoopTest, a_track_replaced_while_it_is_decoded_gives_way_to_the_new_one) {
     const float half = gain();
     // given the day's track replaced, then night falling over its successor

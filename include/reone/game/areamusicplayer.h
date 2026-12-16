@@ -142,6 +142,7 @@ public:
     }
     /** Advance the fades, as they go on while a movie plays or the next area loads. */
     void updateMusicFade() {
+        isAmbientPlaying();
         isMusicPlaying();
         isDialogAmbientPlaying();
     }
