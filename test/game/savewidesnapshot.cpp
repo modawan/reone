@@ -465,12 +465,13 @@ TEST(SaveWideSnapshot, pazaak_list_ends_with_the_session_cheat_flag) {
             SCOPED_TRACE(std::string(tsl ? "TSL" : "KotOR") + " cheat " + std::to_string(cheatUsed));
             Game game(gameId, "", engine.options(), engine.services(), console);
             game.party().reset();
-            auto loaded = savedPazaakTable(cardTypes, 7, 3, cheatUsed ? 0 : 1);
+            // A count needs more than a byte.
+            auto loaded = savedPazaakTable(cardTypes, 300, 3, cheatUsed ? 0 : 1);
             TestGameModule::deserializePartyTable(game, *loaded);
             ASSERT_TRUE(game.party().hasValidPazaakData());
             EXPECT_EQ(cardTypes, game.party().pazaakCardTypes());
             const auto &counts = game.party().pazaakCardCounts();
-            EXPECT_EQ(7 + 3, std::accumulate(counts.begin(), counts.end(), 0));
+            EXPECT_EQ(300 + 3, std::accumulate(counts.begin(), counts.end(), 0));
 
             const std::string module = tsl ? "001ebo" : "end_m01aa";
             TestGameModule::configureModuleSnapshot(game, game.newArea(), game.newCreature(), module, module);
@@ -485,7 +486,7 @@ TEST(SaveWideSnapshot, pazaak_list_ends_with_the_session_cheat_flag) {
             for (size_t card = 0; card < cardTypes; ++card) {
                 EXPECT_EQ(Gff::FieldType::Int, cards[card]->fieldType("PT_PAZAAKCOUNT"));
             }
-            EXPECT_EQ(7, cards[0]->getInt("PT_PAZAAKCOUNT"));
+            EXPECT_EQ(300, cards[0]->getInt("PT_PAZAAKCOUNT"));
             EXPECT_EQ(3, cards[8]->getInt("PT_PAZAAKCOUNT"));
             EXPECT_EQ(Gff::FieldType::Byte, cards.back()->fieldType("PT_PAZAAKCOUNT"));
             EXPECT_EQ(cheatUsed, cards.back()->getUint("PT_PAZAAKCOUNT"));

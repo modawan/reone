@@ -368,8 +368,8 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     std::vector<std::shared_ptr<Gff>> cards;
     for (size_t card = 0; card < cardTypes; ++card) {
         int count = party.pazaakCardCounts()[card];
-        if (count < 0 || count > 255) {
-            throw ValidationException("Pazaak ownership count is outside byte range");
+        if (count < 0) {
+            throw ValidationException("Pazaak ownership count is negative");
         }
         cards.push_back(Gff::Builder().type(0).field(Gff::Field::newInt("PT_PAZAAKCOUNT", count)).build());
     }

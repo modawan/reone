@@ -3567,7 +3567,7 @@ void Game::deserializePazaakPartyTable(resource::Gff &ptGff) {
         bool valid = true;
         for (size_t i = 0; i < cardTypes; ++i) {
             counts[i] = pazaakCards[i]->getInt("PT_PAZAAKCOUNT", -1);
-            valid = valid && counts[i] >= 0 && counts[i] <= 255;
+            valid = valid && counts[i] >= 0;
         }
         bool allEmpty = true;
         bool allSelected = true;
