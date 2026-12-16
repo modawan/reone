@@ -67,7 +67,8 @@ void main() {
     float features = packGeometryFeatures(isFeatureEnabled(FEATURE_ENVMAPCUBE),
                                           isFeatureEnabled(FEATURE_SHADOWS),
                                           isFeatureEnabled(FEATURE_FOG),
-                                          isFeatureEnabled(FEATURE_UNSCALEDLIGHTS));
+                                          isFeatureEnabled(FEATURE_UNSCALEDLIGHTS),
+                                          false);
 
     vec3 eyeNormal = transpose(mat3(uViewInv)) * normal;
     eyeNormal = 0.5 * eyeNormal + 0.5;

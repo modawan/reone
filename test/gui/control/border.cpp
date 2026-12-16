@@ -36,7 +36,7 @@ public:
     void drawBillboard(Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
     void drawParticles(Texture &, FaceCullMode, bool, const glm::ivec2 &, const std::vector<ParticleInstance> &) override {}
     void drawProjectedBeam(Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
-    void drawGrass(float, float, Texture &, std::optional<std::reference_wrapper<Texture>> &, const std::vector<GrassInstance> &) override {}
+    void drawGrass(float, float, const glm::vec3 &, bool, Texture &, std::optional<std::reference_wrapper<Texture>> &, const std::vector<GrassInstance> &) override {}
     void drawAABB(const std::vector<glm::vec4> &) override {}
     void drawImage(Texture &, const glm::ivec2 &position, const glm::ivec2 &size, glm::vec4, glm::mat3x4, ImageAlphaMode, int) override {
         positions.push_back(position);

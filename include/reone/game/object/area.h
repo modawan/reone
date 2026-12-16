@@ -88,6 +88,7 @@ public:
         float quadSize {0.0f};
         int ambient {0};
         int diffuse {0};
+        uint32_t emissive {0};
         glm::vec4 probabilities {0.0f};
     };
 

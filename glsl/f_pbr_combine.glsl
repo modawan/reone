@@ -87,7 +87,8 @@ void main() {
     bool shadowsEnabled;
     bool fogEnabled;
     bool unscaledLights;
-    unpackGeometryFeatures(lightmapSample.a, envmapped, shadowsEnabled, fogEnabled, unscaledLights);
+    bool litGlow;
+    unpackGeometryFeatures(lightmapSample.a, envmapped, shadowsEnabled, fogEnabled, unscaledLights, litGlow);
     environment *= int(envmapped);
 
     float unshadowed = shadowsEnabled
@@ -171,7 +172,7 @@ void main() {
     }
 
     vec3 selfillumstep = step(1e-4, selfIllumSample.rgb);
-    float selfillumed = max(selfillumstep.x, max(selfillumstep.y, selfillumstep.z));
+    float selfillumed = int(!litGlow) * max(selfillumstep.x, max(selfillumstep.y, selfillumstep.z));
 
     vec3 color = min(vec3(1.0), ao * ambientD + directShare * max(vec3(0.0), directD) + unshadowed * emission) * albedo;
     if (uForceSight != 0) {
