@@ -573,11 +573,8 @@ static boost::container::small_vector<glm::vec2, 9> levelOverlap(const Walkmesh:
 
 std::optional<Walkmesh::Standing> Walkmesh::standingFace(const std::set<uint32_t> &surfaces, const std::set<uint32_t> &walkable,
                                                            const glm::vec3 &point, float top, float reach, bool stacked) const {
-    // A face whose normal is at least this near upright lies within 45
-    // degrees of level. The normal is the one the walkmesh holds, as for the
-    // raycast that finds the face.
-    static constexpr float kLevelCosine = 0.7071f;
-
+    // The normal tested against kLevelCosine is the one the walkmesh holds,
+    // as for the raycast that finds the face.
     const float bottom = top - reach;
     const auto meet = [&](float from) -> std::optional<Standing> {
         if (from <= bottom) {

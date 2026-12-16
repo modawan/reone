@@ -56,6 +56,7 @@ static constexpr int kMaxFlareLights = 4;
 static constexpr float kShadowFadeSpeed = 2.0f;
 
 static constexpr float kLightRadiusBias = 64.0f;
+static constexpr float kMinShadowLightColor = 0.1f;
 
 static constexpr float kPointLightShadowsFOV = glm::radians(90.0f);
 static constexpr float kPointLightShadowsNearPlane = 0.25f;
@@ -364,12 +365,16 @@ void SceneGraph::updateWalkmeshRevision() {
     }
 }
 
+// How far a light reaches is measured across the ground, whatever its height.
+static bool isWithinReach(float groundDistance2, float reach) {
+    return groundDistance2 < reach * reach;
+}
+
 void SceneGraph::updateLighting() {
     R_PROFILE_ZONE("SceneGraph::updateLighting");
     // Find closest lights and create a lookup
-    auto closestLights = computeClosestLights(kMaxLights, [](auto &light, float distance2) {
-        float radius = light.radius() + kLightRadiusBias;
-        return distance2 < radius * radius;
+    auto closestLights = computeClosestLights(kMaxLights, true, [](auto &light, float groundDistance2) {
+        return isWithinReach(groundDistance2, light.radius() + kLightRadiusBias);
     });
     std::set<LightSceneNode *> lookup;
     for (auto &light : closestLights) {
@@ -403,12 +408,13 @@ void SceneGraph::updateLighting() {
 }
 
 void SceneGraph::updateShadowLight(float dt) {
-    auto closestLights = computeClosestLights(1, [this](auto &light, float distance2) {
-        if (!light.modelNode().light()->shadow) {
+    // A light that is too dim, or only adds to the ambient light, casts no shadows
+    auto closestLights = computeClosestLights(1, true, [](auto &light, float groundDistance2) {
+        const auto &node = *light.modelNode().light();
+        if (!node.shadow || node.ambientOnly || !glm::any(glm::greaterThan(light.color(), glm::vec3(kMinShadowLightColor)))) {
             return false;
         }
-        float radius = light.radius();
-        return distance2 < radius * radius;
+        return isWithinReach(groundDistance2, light.radius());
     });
     if (_shadowLight) {
         if (closestLights.empty() || _shadowLight != closestLights.front()) {
@@ -430,7 +436,7 @@ void SceneGraph::updateShadowLight(float dt) {
 }
 
 void SceneGraph::updateFlareLights() {
-    _flareLights = computeClosestLights(kMaxFlareLights, [](auto &light, float distance2) {
+    _flareLights = computeClosestLights(kMaxFlareLights, false, [](auto &light, float distance2) {
         if (light.modelNode().light()->flares.empty()) {
             return false;
         }
@@ -960,18 +966,23 @@ void SceneGraph::computeLightSpaceMatrices() {
     }
 }
 
-std::vector<LightSceneNode *> SceneGraph::computeClosestLights(int count, const std::function<bool(const LightSceneNode &, float)> &pred) const {
+std::vector<LightSceneNode *> SceneGraph::computeClosestLights(int count, bool onGround, const std::function<bool(const LightSceneNode &, float)> &pred) const {
+    // A distance across the ground does not tell floors apart, so where one
+    // floor lies over another, a light on another floor is left out. A
+    // directional light lights the whole area, not one floor.
+    const bool stacked = onGround && hasStackedFloors();
+
     // Compute distance from each light to the camera
     std::vector<std::pair<LightSceneNode *, float>> distances;
     for (auto &light : _lights) {
-        float distance2 = light->getSquareDistanceTo(*_activeCamera);
+        float distance2 = onGround ? light->getSquareDistanceTo2D(_activeCamera->origin2D()) : light->getSquareDistanceTo(*_activeCamera);
         if (!pred(*light, distance2)) {
             continue;
         }
         distances.push_back(std::make_pair(light, distance2));
     }
 
-    // Sort lights by distance to the camera. Directional lights are prioritizied
+    // Sort lights by that distance to the camera. Directional lights are prioritizied
     sort(distances.begin(), distances.end(), [](auto &a, auto &b) {
         auto aLight = a.first;
         auto bLight = b.first;
@@ -986,16 +997,25 @@ std::vector<LightSceneNode *> SceneGraph::computeClosestLights(int count, const 
         return aDistance < bDistance;
     });
 
-    // Keep up to maximum number of lights
-    if (distances.size() > count) {
-        distances.erase(distances.begin() + count, distances.end());
-    }
-
+    // Keep up to maximum number of lights, testing for a floor in between
+    // only until enough are kept
     std::vector<LightSceneNode *> lights;
     for (auto &light : distances) {
+        if (lights.size() >= static_cast<size_t>(count)) {
+            break;
+        }
+        if (stacked && !light.first->isDirectional() && isFloorBetweenLightAndCamera(*light.first)) {
+            continue;
+        }
         lights.push_back(light.first);
     }
     return lights;
+}
+
+bool SceneGraph::isFloorBetweenLightAndCamera(const LightSceneNode &light) const {
+    Collision collision;
+    return testLineOfSight(light.origin(), _activeCamera->origin(), collision) &&
+           collision.normal.z >= graphics::Walkmesh::kLevelCosine;
 }
 
 bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const {

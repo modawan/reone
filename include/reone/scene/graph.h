@@ -700,7 +700,15 @@ private:
 
     void computeLightSpaceMatrices();
 
-    std::vector<LightSceneNode *> computeClosestLights(int count, const std::function<bool(const LightSceneNode &, float)> &pred) const;
+    /**
+     * Up to \p count lights that \p pred takes, given each one's squared
+     * distance to the camera, nearest first: across the ground if \p onGround,
+     * leaving out, in an area that lays floors over floors, a light that is
+     * not directional with a floor between it and the camera.
+     */
+    std::vector<LightSceneNode *> computeClosestLights(int count, bool onGround, const std::function<bool(const LightSceneNode &, float)> &pred) const;
+    /** Whether a level walkmesh face lies between \p light and the camera. */
+    bool isFloorBetweenLightAndCamera(const LightSceneNode &light) const;
 
     template <class T, class... Params>
     std::shared_ptr<T> newSceneNode(Params... params) {
