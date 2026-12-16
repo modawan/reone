@@ -214,9 +214,8 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     const auto &state = party.persistedState();
     const bool tsl = _game.isTSL();
     const size_t npcCount = tsl ? Party::kK2NpcCount : Party::kK1NpcCount;
-    const size_t cardCount = tsl ? Party::kK2PazaakCardCount
-                                 : Party::kK1PazaakCardCount;
-    if (!party.hasValidPazaakData() || party.pazaakCardCount() != cardCount) {
+    const size_t cardTypes = tsl ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
+    if (!party.hasValidPazaakData() || party.pazaakCardTypes() != cardTypes) {
         throw ValidationException("party has no valid title-specific Pazaak state");
     }
 
@@ -367,18 +366,16 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     put(*result, Gff::Field::newStruct("GlxyMap", std::move(galaxy)));
 
     std::vector<std::shared_ptr<Gff>> cards;
-    for (size_t card = 0; card < cardCount; ++card) {
+    for (size_t card = 0; card < cardTypes; ++card) {
         int count = party.pazaakCardCounts()[card];
         if (count < 0 || count > 255) {
             throw ValidationException("Pazaak ownership count is outside byte range");
         }
-        // Every count is an integer field but the last entry's, which is a byte.
-        cards.push_back(Gff::Builder().type(0)
-                            .field(card + 1 < cardCount
-                                       ? Gff::Field::newInt("PT_PAZAAKCOUNT", count)
-                                       : Gff::Field::newByte("PT_PAZAAKCOUNT", count))
-                            .build());
+        cards.push_back(Gff::Builder().type(0).field(Gff::Field::newInt("PT_PAZAAKCOUNT", count)).build());
     }
+    // After the counts, one entry that is not a card: a byte under the same
+    // label, whether a cheat was used, as PT_CHEAT_USED says.
+    cards.push_back(Gff::Builder().type(0).field(Gff::Field::newByte("PT_PAZAAKCOUNT", _metadata.cheatUsed)).build());
     put(*result, Gff::Field::newList("PT_PAZAAKCARDS", std::move(cards)));
     std::vector<std::shared_ptr<Gff>> sideDeck;
     bool allEmpty = true;
@@ -386,7 +383,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     Party::PazaakCardCounts selectedCounts {};
     for (int card : party.pazaakSideDeck()) {
         allEmpty = allEmpty && card == -1;
-        bool selected = card >= 0 && static_cast<size_t>(card) < cardCount - 1;
+        bool selected = card >= 0 && static_cast<size_t>(card) < cardTypes;
         allSelected = allSelected && selected;
         if (selected) ++selectedCounts[static_cast<size_t>(card)];
         sideDeck.push_back(Gff::Builder().type(0)
@@ -397,7 +394,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
         throw ValidationException("Pazaak side deck is partially or invalidly selected");
     }
     if (allSelected) {
-        for (size_t card = 0; card < cardCount - 1; ++card) {
+        for (size_t card = 0; card < cardTypes; ++card) {
             if (selectedCounts[card] > party.pazaakCardCounts()[card]) {
                 throw ValidationException("Pazaak side deck exceeds owned card counts");
             }
@@ -855,10 +852,9 @@ void SaveWideSnapshotBuilder::validate(const SaveWideSnapshot &snapshot) const {
     auto party = readGff(snapshot.looseSlotResources.at({"partytable", ResType::Res}));
     const size_t npcCount = _game.isTSL() ? Party::kK2NpcCount
                                           : Party::kK1NpcCount;
-    const size_t cardCount = _game.isTSL() ? Party::kK2PazaakCardCount
-                                           : Party::kK1PazaakCardCount;
+    const size_t cardTypes = _game.isTSL() ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
     if (party->getList("PT_AVAIL_NPCS").size() != npcCount ||
-        party->getList("PT_PAZAAKCARDS").size() != cardCount ||
+        party->getList("PT_PAZAAKCARDS").size() != cardTypes + 1 ||
         party->getList("PT_PAZSIDELIST").size() != Party::kK1PazaakSideDeckSize) {
         throw ValidationException("generated PARTYTABLE title topology is invalid");
     }

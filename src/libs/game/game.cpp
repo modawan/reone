@@ -3557,17 +3557,15 @@ void Game::deserializeGalaxyMap(resource::Gff &ptGff) {
 void Game::deserializePazaakPartyTable(resource::Gff &ptGff) {
     const auto &pazaakCards = ptGff.getList("PT_PAZAAKCARDS");
     const auto &pazaakSide = ptGff.getList("PT_PAZSIDELIST");
-    // Each title stores its own number of ownership entries, so the saved table
-    // is accepted at either authored length and the card-type ID range follows
-    // from it.
-    size_t expectedCards = isTSL() ? Party::kK2PazaakCardCount : Party::kK1PazaakCardCount;
-    size_t cardTypes = expectedCards - 1;
-    if (pazaakCards.size() == expectedCards &&
+    // The saved list holds a count of each of the title's card types, then
+    // one more entry that is not a card and stays out of the collection.
+    const size_t cardTypes = isTSL() ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
+    if (pazaakCards.size() == cardTypes + 1 &&
         pazaakSide.size() == Party::kK1PazaakSideDeckSize) {
         Party::PazaakCardCounts counts {};
         Party::PazaakSideDeck sideDeck;
         bool valid = true;
-        for (size_t i = 0; i < expectedCards; ++i) {
+        for (size_t i = 0; i < cardTypes; ++i) {
             counts[i] = pazaakCards[i]->getInt("PT_PAZAAKCOUNT", -1);
             valid = valid && counts[i] >= 0 && counts[i] <= 255;
         }
@@ -3590,7 +3588,7 @@ void Game::deserializePazaakPartyTable(resource::Gff &ptGff) {
             }
         }
         if (valid) {
-            _party.setPazaakData(std::move(counts), std::move(sideDeck), expectedCards);
+            _party.setPazaakData(std::move(counts), std::move(sideDeck), cardTypes);
         } else {
             warn("Game: invalid Pazaak state in PARTYTABLE.res");
         }
@@ -9585,9 +9583,8 @@ bool Game::playPazaak(
         error("Unable to start Pazaak: PARTYTABLE.res has no valid Pazaak data");
         return false;
     }
-    int cardTypes = static_cast<int>(
-        (isTSL() ? Party::kK2PazaakCardCount : Party::kK1PazaakCardCount) - 1);
-    std::array<std::optional<size_t>, Party::kMaxPazaakCardCount> collectionIndex;
+    const int cardTypes = static_cast<int>(isTSL() ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes);
+    std::array<std::optional<size_t>, Party::kMaxPazaakCardTypes> collectionIndex;
     const auto &counts = _party.pazaakCardCounts();
     size_t ownedCards = 0;
     for (int cardId = 0; cardId < cardTypes; ++cardId) {

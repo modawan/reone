@@ -48,16 +48,16 @@ void reone::game::TestGameModule::configurePazaak(
     game._pazaakPaceAutomaticDraws = false;
     game._pazaakContinuationOverride = std::move(continuation);
     game._pazaakOpponentDeckOverride = PazaakSession::makeDebugOpponentSideDeck(false);
-    // Own two of every card type the running title stores; entries beyond the
-    // title's table stay zero so a save round trip is byte-for-byte stable.
-    size_t cardCount = game.isTSL() ? Party::kK2PazaakCardCount : Party::kK1PazaakCardCount;
+    // Own two of every card type the running title has; entries beyond its
+    // card types stay zero so a save round trip is byte-for-byte stable.
+    size_t cardTypes = game.isTSL() ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
     Party::PazaakCardCounts counts {};
-    for (size_t i = 0; i < cardCount; ++i) {
+    for (size_t i = 0; i < cardTypes; ++i) {
         counts[i] = 2;
     }
     Party::PazaakSideDeck sideDeck;
     sideDeck.fill(-1);
-    game._party.setPazaakData(std::move(counts), std::move(sideDeck), cardCount);
+    game._party.setPazaakData(std::move(counts), std::move(sideDeck), cardTypes);
 }
 
 void reone::game::TestGameModule::setCurrentScreen(Game &game, int screen) {
@@ -376,7 +376,7 @@ TEST(PazaakGameLifecycle, KotorTwoMatchOffersOnlyTheCardsTheSaveOwns) {
     }
     Party::PazaakSideDeck saved;
     saved.fill(-1);
-    game.party().setPazaakData(counts, saved, Party::kK2PazaakCardCount);
+    game.party().setPazaakData(counts, saved, Party::kK2PazaakCardTypes);
 
     ASSERT_TRUE(game.playPazaak(0, "", 0, false, opponent));
     const auto *session = game.pazaakSession();
@@ -407,7 +407,7 @@ TEST(PazaakGameLifecycle, KotorTwoMatchUsesTheSavedSideDeckIncludingSpecials) {
     counts[4] = 1;
     counts[18] = 1;
     Party::PazaakSideDeck saved {0, 0, 1, 1, 2, 2, 3, 3, 4, 18};
-    game.party().setPazaakData(counts, saved, Party::kK2PazaakCardCount);
+    game.party().setPazaakData(counts, saved, Party::kK2PazaakCardTypes);
 
     ASSERT_TRUE(game.playPazaak(0, "", 0, false, opponent));
     const auto *session = game.pazaakSession();

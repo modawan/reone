@@ -96,13 +96,13 @@ struct AIScriptRow {
 
 class Party {
 public:
-    // PARTYTABLE.res stores one ownership count per card type plus one spare
-    // entry: KotOR I ships eighteen card types, KotOR II twenty-three.
-    static constexpr size_t kK1PazaakCardCount = 19;
-    static constexpr size_t kK2PazaakCardCount = 24;
-    static constexpr size_t kMaxPazaakCardCount = kK2PazaakCardCount;
+    // The Pazaak card types a collection counts: KotOR I has eighteen, KotOR
+    // II twenty-three.
+    static constexpr size_t kK1PazaakCardTypes = 18;
+    static constexpr size_t kK2PazaakCardTypes = 23;
+    static constexpr size_t kMaxPazaakCardTypes = kK2PazaakCardTypes;
     static constexpr size_t kK1PazaakSideDeckSize = 10;
-    using PazaakCardCounts = std::array<int, kMaxPazaakCardCount>;
+    using PazaakCardCounts = std::array<int, kMaxPazaakCardTypes>;
     using PazaakSideDeck = std::array<int, kK1PazaakSideDeckSize>;
     static constexpr size_t kK1NpcCount = 9;
     static constexpr size_t kK2NpcCount = 12;
@@ -646,17 +646,17 @@ public:
      */
     void acquireReceivedItem(Object &receiver, const Item &item);
 
-    // Pazaak state stored in PARTYTABLE.res. The final ownership slot is retained
-    // verbatim even though side decks only use the card-type IDs before it.
+    // The party's Pazaak collection, a count of each card type, and its side
+    // deck, which names card types.
     bool hasValidPazaakData() const { return _pazaakDataValid; }
     const PazaakCardCounts &pazaakCardCounts() const { return _pazaakCardCounts; }
-    /// Number of ownership entries the loaded table actually carries.
-    size_t pazaakCardCount() const { return _pazaakCardCount; }
+    /// Number of card types the collection counts.
+    size_t pazaakCardTypes() const { return _pazaakCardTypes; }
     const PazaakSideDeck &pazaakSideDeck() const { return _pazaakSideDeck; }
     void setPazaakData(
         PazaakCardCounts counts,
         PazaakSideDeck sideDeck,
-        size_t cardCount = kK1PazaakCardCount);
+        size_t cardTypes = kK1PazaakCardTypes);
     void setPazaakSideDeck(PazaakSideDeck sideDeck);
     /** Takes up to count cards of one kind from the collection. */
     void removePazaakCards(int card, int count);
@@ -890,7 +890,7 @@ private:
     int _returnStrRef {kDefaultReturnStrRef};
     int _returnQueryStrRef {kDefaultReturnQueryStrRef};
     bool _pazaakDataValid {false};
-    size_t _pazaakCardCount {kK1PazaakCardCount};
+    size_t _pazaakCardTypes {kK1PazaakCardTypes};
     PazaakCardCounts _pazaakCardCounts {};
     PazaakSideDeck _pazaakSideDeck {};
     PersistedState _persistedState;
