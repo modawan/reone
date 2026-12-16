@@ -3636,6 +3636,11 @@ private:
     void playWeaponSound(int weaponSoundRow, const std::string &column);
     /** Plays the creature's body-fall sound for the surface under it. */
     void playFallSound();
+    /**
+     * A step on dirt raises dust, and one in water, a puddle, swamp or mud a
+     * splash, as presentation only.
+     */
+    void presentFootstep(Area &area, int material);
     /** The shown clip is a parry. */
     bool isShowingParry() const;
     void queueLoopTransition(int newId, int oldId, float speed);
