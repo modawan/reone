@@ -1100,6 +1100,22 @@ TEST(Creature, raises_dust_on_dirt_and_a_splash_in_water_from_a_step_but_nothing
     }
 }
 
+TEST(Creature, turns_a_bolt_aside_with_its_weapon_class_clip_and_in_tsl_by_hand_without_lightsabers) {
+    // KotOR: the melee classes' clips, and none for other weapons or a creature model.
+    EXPECT_EQ("c2n1", getBoltDeflectionAnimation(false, false, CreatureWieldType::SingleSword, false, 1));
+    EXPECT_EQ("c4n2", getBoltDeflectionAnimation(false, false, CreatureWieldType::DualSwords, false, 2));
+    EXPECT_EQ("", getBoltDeflectionAnimation(false, false, CreatureWieldType::BlasterPistol, false, 1));
+    EXPECT_EQ("", getBoltDeflectionAnimation(false, false, CreatureWieldType::HandToHandComplex, false, 1));
+    EXPECT_EQ("", getBoltDeflectionAnimation(false, true, CreatureWieldType::SingleSword, true, 1));
+    // TSL: the melee classes' clips with lightsabers, the complex unarmed
+    // class's own, and the hand otherwise.
+    EXPECT_EQ("c3n2", getBoltDeflectionAnimation(true, false, CreatureWieldType::DoubleBladedSword, true, 2));
+    EXPECT_EQ("deflect", getBoltDeflectionAnimation(true, false, CreatureWieldType::SingleSword, false, 1));
+    EXPECT_EQ("c10n1", getBoltDeflectionAnimation(true, false, CreatureWieldType::HandToHandComplex, false, 1));
+    EXPECT_EQ("deflect", getBoltDeflectionAnimation(true, false, CreatureWieldType::BlasterRifle, false, 1));
+    EXPECT_EQ("", getBoltDeflectionAnimation(true, true, CreatureWieldType::SingleSword, true, 1));
+}
+
 TEST(Creature, restores_the_creation_script_flag_only_from_a_saved_record) {
     TestEngine &engine = testEngine();
     StubConsole console;

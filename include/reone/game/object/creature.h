@@ -141,6 +141,14 @@ enum class FootstepDisturbance {
  */
 FootstepDisturbance getFootstepDisturbance(int surfaceMaterial, int footstepType);
 
+/**
+ * The clip a creature turns a bolt aside with: deflection clip \p variant, 1
+ * or 2, of its weapon class, empty when it has none. In TSL only lightsabers,
+ * held in the main hand and in the off hand if any, use the melee classes'
+ * clips, and the rest turn the bolt aside by hand.
+ */
+std::string getBoltDeflectionAnimation(bool tsl, bool creatureModel, CreatureWieldType wield, bool lightsabers, int variant);
+
 class Creature : public Object, public scene::IAnimationEventListener {
 public:
     /** The Fury damage bonus of a creature that is not in a Fury. */
@@ -1421,6 +1429,13 @@ public:
      */
     void playOverlayAnimation(AnimationType type);
     void playOverlayAnimation(const std::string &clip);
+    /**
+     * Turns a bolt about to arrive aside, as a layer, with the deflection clip
+     * of the weapon class.
+     *
+     * @return false when the creature is dead, or busy with a one-shot
+     */
+    bool playBoltDeflection();
     /**
      * The variant of a melee attack animation, 1 to 5 in a cinematic exchange, never the last
      * one again, else 1 or 2.
