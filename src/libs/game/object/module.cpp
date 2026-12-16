@@ -1208,11 +1208,6 @@ void Module::deliverSpellImpact(const SavedEventRecord &savedEvent, Object &targ
         savedEvent.eventId == static_cast<uint32_t>(SavedEventType::ItemOnHitSpellImpact)
             ? std::optional<int>(0)
             : std::nullopt;
-    // A creature's on-hit impact measures its flight again, on the default
-    // path, to where the impact lands.
-    if (overrideLevel && isa<Creature>(caster.get()))
-        caster->setLastSpellProjectileMilliseconds(spellProjectileTimeMilliseconds(
-            spell, caster->position(), position, ProjectilePathType::Default));
     runSpellImpact(_game, spell, *caster, spellTarget,
                    std::make_shared<Location>(position, targetFacing), context, item, overrideLevel);
 }

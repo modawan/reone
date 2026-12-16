@@ -252,12 +252,6 @@ public:
     void setSpellCastContext(SpellCastContext context) { _spellScriptContext.cast = context; }
     SpellScriptContext &spellScriptContext() { return _spellScriptContext; }
     const SpellScriptContext &spellScriptContext() const { return _spellScriptContext; }
-    /**
-     * The flight time of the object's last spell projectile, measured when a
-     * cast releases it. An instant cast measures none and reuses this one.
-     */
-    uint32_t lastSpellProjectileMilliseconds() const { return _lastSpellProjectileMilliseconds; }
-    void setLastSpellProjectileMilliseconds(uint32_t milliseconds) { _lastSpellProjectileMilliseconds = milliseconds; }
     /** The area whose spatial index holds the object; none while it is in no area. */
     std::optional<std::reference_wrapper<Area>> spatialArea() const {
         if (!_spatialArea) {
@@ -833,7 +827,6 @@ protected:
     SpellType _spellCast {SpellType::All};
     SpellScriptContext _spellScriptContext;
     uint32_t _effectSpellId {kNoEffectSpellId}; /**< Only while running a spell-impact script. */
-    uint32_t _lastSpellProjectileMilliseconds {0};
     bool _dead {false};
     bool _destroyable {true};
     bool _raiseable {false};

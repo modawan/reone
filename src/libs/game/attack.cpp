@@ -1398,18 +1398,25 @@ bool AttackBuffer::addRangedAttacks(
     _roundHistory->type = static_cast<int>(_feat);
     _roundFields = std::make_shared<AttackEventFields>();
     _roundFields->ranged = true;
-    // An animation without discharges resolves no shot and no attack.
-    if (!spec) {
-        return true;
-    }
-
+    auto roundShots = spec ? spec->shots : std::vector<ProjectileSpec::Shot>();
     const auto *targetCreature = dyn_cast<Creature>(&target);
     const auto counts = getRoundAttackCounts(mainHandAttacks, offhand ? 1 : 0);
+    // Every attack of the round is made. Those beyond the animation's shots
+    // leave with its last one, or at once when it has none, each from its own
+    // hand. A cutscene attack fires only its animation's shots.
+    if (!_cutscene) {
+        const int lastShotTime = roundShots.empty() ? 0 : roundShots.back().timeMilliseconds;
+        const int onHandAttacks = std::max(mainHandAttacks, 0);
+        const int attacks = onHandAttacks + (offhand ? 1 : 0);
+        for (int attack = static_cast<int>(roundShots.size()); attack < attacks; ++attack) {
+            roundShots.push_back({lastShotTime, attack < onHandAttacks ? 0 : 1});
+        }
+    }
     int hitShots = counts.total;
     size_t logicalIndex = 0;
-    const int shots = static_cast<int>(spec->shots.size());
+    const int shots = static_cast<int>(roundShots.size());
     for (int shotIndex = 0; shotIndex < shots; ++shotIndex) {
-        const auto &shot = spec->shots[shotIndex];
+        const auto &shot = roundShots[shotIndex];
         Discharge discharge;
         discharge.timeMilliseconds = shot.timeMilliseconds;
         discharge.hand = shot.hand;
