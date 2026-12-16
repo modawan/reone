@@ -212,6 +212,11 @@ public:
      */
     virtual bool testCameraLine(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const = 0;
     /**
+     * Where the line first meets a drawn mesh of an enabled room model, water
+     * and other see-through meshes included; none when it meets none.
+     */
+    virtual std::optional<glm::vec3> findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const = 0;
+    /**
      * The first room walkmesh, in layout order, with a walk-check face on the
      * vertical through a point, within a thousand units above and below it.
      * Where the area lays floors over floors (see
@@ -509,6 +514,7 @@ public:
     bool testSceneHit(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, const std::string &excludedHook, Collision &outCollision) const override;
     bool testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const override;
     bool testCameraLine(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const override;
+    std::optional<glm::vec3> findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const override;
     void setCameraSurfaces(std::set<uint32_t> surfaces) override { _cameraSurfaces = std::move(surfaces); }
     std::shared_ptr<WalkmeshSceneNode> findRoomWalkmesh(const glm::vec3 &position) const override;
     std::optional<RoomFace> findRoomFace(const WalkmeshSceneNode &room, const glm::vec3 &position, RoomFaceProbe probe) const override;
@@ -714,11 +720,11 @@ private:
     bool testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest, LineOfSightScope scope, Collision &outCollision) const;
 
     /**
-     * Where the ray from origin along dir first meets the opaque, drawn
-     * meshes of an enabled room model, within maxDistance; none when it
-     * reaches that far unobstructed.
+     * Where the ray from origin along dir first meets one of \p meshes of an
+     * enabled room model, within maxDistance; none when it reaches that far
+     * unobstructed.
      */
-    std::optional<float> nearestDrawnRoomHit(const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance) const;
+    std::optional<float> nearestRoomHit(const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance, ModelSceneNode::SegmentMeshes meshes) const;
     /** Keeps the blocking surfaces in step with the walkable and walk-check ones. */
     void updateBlockingSurfaces();
     const FloorStacking &floorStacking() const;
