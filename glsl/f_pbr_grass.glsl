@@ -31,13 +31,13 @@ void main() {
     vec3 eyeNormal = transpose(mat3(uViewInv)) * normalize(fragNormalWorld);
     eyeNormal = 0.5 * eyeNormal + 0.5;
 
-    float features = packGeometryFeatures(false, false, false, false);
+    float features = packGeometryFeatures(false, false, isFeatureEnabled(FEATURE_FOG), false, true);
 
     fragDiffuseColor = mainTexSample;
     fragLightmapColor = isFeatureEnabled(FEATURE_LIGHTMAP)
                             ? vec4(texture(sLightmap, uGrassClusters[fragInstanceID].lightmapUV).rgb, features)
                             : vec4(vec3(1.0), features);
 
-    fragSelfIllumColor = vec4(0.0);
+    fragSelfIllumColor = vec4(uGrassSelfIllumColor.rgb, 0.0);
     fragEyeNormal = vec4(eyeNormal, 0.0);
 }

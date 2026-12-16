@@ -219,6 +219,8 @@ void RetroRenderPass::drawProjectedBeam(Mesh &mesh,
 
 void RetroRenderPass::drawGrass(float radius,
                                 float quadSize,
+                                const glm::vec3 &selfIllumColor,
+                                bool affectedByFog,
                                 Texture &texture,
                                 std::optional<std::reference_wrapper<Texture>> &lightmap,
                                 const std::vector<GrassInstance> &instances) {
@@ -227,16 +229,20 @@ void RetroRenderPass::drawGrass(float radius,
     if (lightmap) {
         _context.bindTexture(lightmap->get(), TextureUnits::lightmap);
     }
-    _uniforms.setLocals([&lightmap](auto &locals) {
+    _uniforms.setLocals([&lightmap, &affectedByFog](auto &locals) {
         locals.reset();
         locals.featureMask |= UniformsFeatureFlags::hashedalphatest;
         if (lightmap) {
             locals.featureMask |= UniformsFeatureFlags::lightmap;
         }
+        if (affectedByFog) {
+            locals.featureMask |= UniformsFeatureFlags::fog;
+        }
     });
-    _uniforms.setGrass([&radius, &quadSize, &instances](auto &grass) {
+    _uniforms.setGrass([&radius, &quadSize, &selfIllumColor, &instances](auto &grass) {
         grass.radius = radius;
         grass.quadSize = glm::vec2(quadSize);
+        grass.selfIllumColor = glm::vec4(selfIllumColor, 1.0f);
         for (size_t i = 0; i < instances.size(); ++i) {
             const auto &instance = instances[i];
             grass.clusters[i].positionVariant = glm::vec4(instance.position, static_cast<float>(instance.variant));

@@ -171,6 +171,8 @@ void GrassSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNode 
     }
     pass.drawGrass(kMaxClusterDistance,
                    _properties.quadSize,
+                   _properties.selfIllumColor,
+                   _sceneGraph.isFogEnabled(),
                    *_properties.texture,
                    lightmap,
                    instances);

@@ -8,5 +8,6 @@ struct GrassCluster {
 layout(std140) uniform Grass {
     vec2 uGrassQuadSize;
     float uGrassRadius;
+    vec4 uGrassSelfIllumColor;
     GrassCluster uGrassClusters[MAX_GRASS_CLUSTERS];
 };

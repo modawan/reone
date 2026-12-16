@@ -482,6 +482,7 @@ void Area::loadGrass(const resource::generated::ARE &are) {
     _grass.quadSize = are.Grass_QuadSize;
     _grass.ambient = are.Grass_Ambient;
     _grass.diffuse = are.Grass_Diffuse;
+    _grass.emissive = are.Grass_Emissive;
     _grass.probabilities[0] = are.Grass_Prob_UL;
     _grass.probabilities[1] = are.Grass_Prob_UR;
     _grass.probabilities[2] = are.Grass_Prob_LL;
@@ -998,6 +999,7 @@ void Area::buildGrass() {
     GrassProperties properties;
     properties.density = _grass.density;
     properties.quadSize = _grass.quadSize;
+    properties.selfIllumColor = Gff::colorFromUint32(_grass.emissive);
     properties.probabilities = _grass.probabilities;
     properties.materials = _services.game.surfaces.getGrassSurfaces();
     properties.texture = _grass.texture;

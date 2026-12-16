@@ -123,6 +123,8 @@ public:
 
     virtual void drawGrass(float radius,
                            float quadSize,
+                           const glm::vec3 &selfIllumColor,
+                           bool affectedByFog,
                            graphics::Texture &texture,
                            std::optional<std::reference_wrapper<graphics::Texture>> &lightmap,
                            const std::vector<GrassInstance> &instances) = 0;
