@@ -65,6 +65,7 @@
 #include "reone/resource/strings.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 
 #include "../action/commonactions.h"
 
@@ -575,6 +576,7 @@ bool Module::handleMouseMotion(const input::MouseMotionEvent &event) {
 }
 
 void Module::updateHover() {
+    R_PROFILE_ZONE("Module::updateHover");
     if (!_area) {
         return;
     }
@@ -1031,6 +1033,7 @@ void Module::publishSavedEvent(size_t index) {
 }
 
 void Module::dispatchDueSavedEvents() {
+    R_PROFILE_ZONE("Module::dispatchDueSavedEvents");
     publishSavedEventQueue();
     detail::dispatchDueSavedEvents(_publishedSavedEvents, _dispatchingSavedEvents, [&]() { return _game.worldTimeMilliseconds(); }, [&](PublishedSavedEvent &event) { deliverSavedEvent(event); }, [&]() { return static_cast<bool>(_game.movie()); });
 }

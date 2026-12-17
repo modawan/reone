@@ -46,6 +46,7 @@
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/randomutil.h"
 #include "reone/system/smallset.h"
 
@@ -2198,6 +2199,7 @@ void Combat::closeRound(Creature &actor, const std::vector<std::pair<CombatRound
 }
 
 void Combat::update(Creature &actor, float dt) {
+    R_PROFILE_ZONE("Combat::update");
     // A creature freed since its last update could have acted from then on.
     _leadActor = actor.id();
     _lead = 0.0f;
