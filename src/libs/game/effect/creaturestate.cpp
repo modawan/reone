@@ -85,8 +85,6 @@ static constexpr int kBlindMissChance = 50;
 
 static constexpr float kKnockdownAIHoldSeconds = 1.5f;
 static constexpr float kKnockdownFrontFacing = 0.707f;
-static constexpr int kKnockdownBackAnimationId = 10005;
-static constexpr int kKnockdownFrontAnimationId = 10007;
 
 // Each Force Immunity feat covers what the ranks below it do: fear, then stun,
 // then paralysis. Mandalorian Courage (TSL) covers fear.
@@ -363,10 +361,11 @@ void CreatureAIStateEffect::onRemove(Object &object, const EffectInstance &insta
         if (creature->effectAIStateMask() != 0) {
             creature->recomputeAIStateEffects(Creature::kAIStateUnrestricted, instance.applicationOrder);
         }
-        // A fighter the hold leaves free, with no state on it and nothing to
-        // do, decides again: a decision taken while the hold refused its
-        // attacks was lost, as after a Force push the creature withstood.
-        if (creature->isRuntimeLive() && !creature->isDead() && creature->effectState() == 0 &&
+        // A fighter the hold leaves free, with no state on it or about to be
+        // laid and nothing to do, decides again: a decision taken while the
+        // hold refused its attacks was lost, as after a Force push the
+        // creature withstood.
+        if (creature->isRuntimeLive() && !creature->isDead() && creature->activeStateRootId() == kUnassignedEffectId &&
             creature->isInCombat() && creature->canAttack() && !creature->hasOrdinaryActionsPending()) {
             creature->runEndRoundScript();
         }
@@ -611,11 +610,11 @@ EffectApplicationResult KnockdownEffect::onApply(Object &object, EffectInstance 
 }
 
 void KnockdownEffect::onRemove(Object &object, const EffectInstance &) {
-    // A creature that is still alive stands ready and takes commands again.
+    // A creature that is still alive gets up and takes commands again.
     if (auto *creature = dyn_cast<Creature>(&object);
         creature && !creature->isDead() && !creature->isTemporarilyDead()) {
         creature->setCommandable(true);
-        creature->showPauseReadyAnimation(false);
+        creature->getUpFromKnockdown();
     }
 }
 

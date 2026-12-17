@@ -3501,6 +3501,8 @@ private:
     void endSourceSession(const std::string &destination);
     /** Create the destination module and make it the current one. */
     void publishDestinationModule(const std::string &name, const resource::Gff &ifo, bool restoringSavedWorld);
+    /** The lasting visuals of the party that crossed show again where it now stands, with no impact. */
+    void presentPartyVisualsAgain(const std::vector<PartyTransitionState> &states);
     void restorePartyTransitionState(std::vector<PartyTransitionState> &states);
     std::vector<TravellingCompanion> captureTravellingCompanions();
     /**

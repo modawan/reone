@@ -2752,6 +2752,35 @@ void Game::publishDestinationModule(const std::string &name, const resource::Gff
         });
 }
 
+void Game::presentPartyVisualsAgain(const std::vector<PartyTransitionState> &states) {
+    for (const auto &state : states) {
+        auto creature = state.creature.resolve();
+        // A companion that stood in the area left without following the party
+        // is in no area now, and shows nothing.
+        if (!creature || !creature->spatialArea()) {
+            continue;
+        }
+        std::vector<uint64_t> visuals;
+        for (const auto &effect : creature->effects()) {
+            if (effect.type() == EffectType::Visual && effect.effect) {
+                visuals.push_back(effect.applicationOrder);
+            }
+        }
+        for (const uint64_t order : visuals) {
+            auto record = creature->findEffectApplication(order);
+            if (!record) {
+                continue;
+            }
+            auto &visual = record->get();
+            const bool restoring = visual.restoring;
+            visual.restoring = true;
+            const auto executable = visual.effect;
+            executable->onApply(*creature, visual);
+            visual.restoring = restoring;
+        }
+    }
+}
+
 // Publish the exact runtime incarnations already bound in their source graph.
 // Do not look up their serialized numbers again in the destination.
 void Game::restorePartyTransitionState(std::vector<PartyTransitionState> &states) {
@@ -3443,6 +3472,7 @@ void Game::buildDestination(ModuleLoad &load) {
     if (!stillCurrent()) {
         return;
     }
+    presentPartyVisualsAgain(partyTransitionState);
     signalKeptEquippedOnLoad();
     endPhase("party and saved state");
     readEncounterCreatures(*destination->area());

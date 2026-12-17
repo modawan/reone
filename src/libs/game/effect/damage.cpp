@@ -740,7 +740,10 @@ EffectApplicationResult DamageEffect::onApply(Object &object, EffectInstance &in
             creature->setLastHostileActor(creator ? creator->id() : script::kObjectInvalid);
         }
     }
-    object.setLastDamageAmounts(damageAmounts);
+    // Only a creature records the amounts; a door or placeable keeps none.
+    if (creature) {
+        object.setLastDamageAmounts(damageAmounts);
+    }
     debug(LogChannel::GameCombat, "Damage taken: %s %d", object.tag(), amount);
     if (application->preResolved && !application->suppressDamageShields) {
         auto attacker = std::dynamic_pointer_cast<Creature>(instance.boundCreator());

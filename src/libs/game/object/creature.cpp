@@ -2537,7 +2537,9 @@ void Creature::setStealthMode(bool enabled, bool quiet) {
         return;
     }
     _stealthMode = enabled;
-    _animDirty = true;
+    if (!holdsKnockdownLoop()) {
+        _animDirty = true;
+    }
     if (isRunLimited() && _movementType == MovementType::Run) {
         setMovementType(MovementType::Walk);
     }
@@ -3355,7 +3357,12 @@ static bool isAttackingOrCasting(const OrdinaryActionQueue &queue) {
 //
 // The flinch pose of hands with no flinch is no pause: the leader and a
 // following member leave it for their pose, and everyone else keeps it.
+//
+// A knockdown's loop, whoever holds it, stays until the knockdown ends.
 void Creature::updateIdleLoop(const std::string &active) {
+    if (holdsKnockdownLoop()) {
+        return;
+    }
     const bool flinchPose = showsDamageFlinchPose();
     switch (animationUpdater()) {
     case AnimationUpdater::Drive: {
@@ -3872,6 +3879,10 @@ bool Creature::storeLoop(const std::string &clip, const AnimationProperties &pro
         if (_storedLoop) {
             queueLoopTransition(source.id, _storedLoop->source.id, properties.speed);
         }
+    } else if (_storedLoop->source.id != source.id) {
+        // A loop that shows the same clip under another animation ID, as the
+        // knockdown's shows the pause, has the transition between the two IDs.
+        queueLoopTransition(source.id, _storedLoop->source.id, properties.speed);
     }
     _storedLoop = StoredLoop {clip, properties, stateDriven, source, std::move(external)};
     if (isPlayingOneShotAnimation()) {
@@ -5218,6 +5229,11 @@ bool Creature::applyDeathEffect(const std::shared_ptr<Object> &damager, bool spe
         clearAllActions(true);
         _game.combat().cancelActions(*this);
     }
+    // A creature that has lost its AI capabilities, as one that has died
+    // already, a downed party member included, dies no further.
+    if (_effectAIStateMask == kAIStateNone) {
+        return false;
+    }
     _game.setLastPartyMemberTempKilled(*this);
     if (operation && shouldCheckDeathImmunity(operation->get().spellId, operation->get().category())) {
         auto creator = operation->get().boundCreator();
@@ -5324,7 +5340,7 @@ bool Creature::applyDeathEffect(const std::shared_ptr<Object> &damager, bool spe
     // its visual.
     if (partyDeath) {
         _game.queueScriptEvent(*_game.module(), *this, Event(kPlayerDeathEvent));
-    } else if (spectacular && (_destroyable || !_game.isTSL())) {
+    } else if (spectacular && _destroyable) {
         applyEffect(_game.newEffect<VisualEffect>(kSpectacularDeathVisual, false, _services), DurationType::Instant);
         // A spectacular death leaves the creature's encounter at once.
         leaveEncounter();
@@ -5343,8 +5359,7 @@ void Creature::applyHealingEffect(int amount, const std::shared_ptr<Object> &cre
     }
     const int current = currentHitPointsWithoutTemporary();
     const int maximum = maxHitPoints();
-    const int sum = current + amount;
-    if (sum > maximum) {
+    if (amount > maximum - current) {
         amount = maximum - current;
     }
     _game.floatingText().addHeal(*this, amount);
@@ -5911,8 +5926,16 @@ void Creature::showReadyAnimation() {
     playAnimation(AnimationType::LoopingReady, AnimationProperties(), AnimationSource {kReadyAnimationId});
 }
 
-// The pause or ready pose takes the talk or listen loop away.
+// The pause or ready pose takes the talk or listen loop away. The knocked down
+// come back to it only when they get up.
 void Creature::refreshPauseAnimation() {
+    if (holdsKnockdownLoop()) {
+        return;
+    }
+    choosePauseAnimation();
+}
+
+void Creature::choosePauseAnimation() {
     stopOverlayLoop();
     _injuredIdle = false;
     _damageFlinchHeld = false;
@@ -5943,8 +5966,9 @@ void Creature::refillForceShieldPools() {
 }
 
 void Creature::holdCastAnimation(std::string loop) {
-    // An unchanged cast animation is not sent again.
-    if (_castAnimation == loop) {
+    // An unchanged cast animation is not sent again, and one that runs on under
+    // a knockdown waits until its caster gets up.
+    if (_castAnimation == loop || holdsKnockdownLoop()) {
         return;
     }
     // It replaces the pose the creature was given, and a loop the idle.
@@ -5963,7 +5987,9 @@ void Creature::releaseCastAnimation() {
         return;
     }
     _castAnimation.reset();
-    _animDirty = true;
+    if (!holdsKnockdownLoop()) {
+        _animDirty = true;
+    }
 }
 
 // Every flinch row plays as a layer; a clip the model lacks shows nothing.
@@ -6018,9 +6044,16 @@ bool Creature::showsDamageFlinchPose() const {
     return _animationSource.id == kDamageFlinchAnimationId;
 }
 
+bool Creature::holdsKnockdownLoop() const {
+    return _storedLoop &&
+           (_storedLoop->source.id == kKnockdownFrontAnimationId ||
+            _storedLoop->source.id == kKnockdownBackAnimationId) &&
+           isKnockedDown();
+}
+
 bool Creature::showsPauseReadyAnimation() const {
     return _movementType == MovementType::None && !liesDead() && !_injuredPause && !_damageFlinchHeld && !_castAnimation &&
-           !isPlayingOneShotAnimation() &&
+           !isPlayingOneShotAnimation() && !holdsKnockdownLoop() &&
            getActiveAnimationName() == getPauseAnimation(_injuredIdle && !isFreeLookLeader(_game, *this));
 }
 
@@ -7473,7 +7506,9 @@ void Creature::setCombatState(bool active, CombatActivation activationType, bool
         setPartyCombatMode(false);
     }
     if (!active || !wasActive) {
-        _animDirty = true;
+        if (!holdsKnockdownLoop()) {
+            _animDirty = true;
+        }
     }
     // Only a change of combat state powers the hand items on or off.
     if (active != wasActive) {
@@ -11580,8 +11615,6 @@ void Creature::playDieTransition(int leftLoopId) {
     queueLoopTransition(deadId, leftLoopId, 1.0f);
 }
 
-// In TSL a character model's knock-down fall waits in the one-shot queue. KotOR
-// shows no fall, nor does a creature model.
 bool Creature::isKnockedDown() const {
     return std::any_of(effects().begin(), effects().end(), [](const EffectInstance &applied) {
         const auto *knockdown = dynamic_cast<const KnockdownEffect *>(applied.effect.get());
@@ -11589,11 +11622,27 @@ bool Creature::isKnockedDown() const {
     });
 }
 
+// A TSL character model's fall waits in the one-shot queue, and its
+// knocked-down state lays it prone. Any other creature takes the knockdown's
+// own loop, which has no clip and so shows the pause: it falls into it and
+// gets up from it when the knockdown ends.
 void Creature::showKnockdownFall(int animationId) {
-    if (!_game.isTSL() || _modelType == ModelType::Creature) {
+    if (_game.isTSL() && _modelType != ModelType::Creature) {
+        addFireForgetAnimation("g1y1", false, AnimationSource {animationId});
         return;
     }
-    addFireForgetAnimation("g1y1", false, AnimationSource {animationId});
+    // In TSL the knocked-down state stops a creature on the move. It stops
+    // before the fall here, as one on the move takes no loop.
+    if (_game.isTSL()) {
+        setMovementType(MovementType::None);
+    }
+    playAnimation(AnimationType::LoopingPause, AnimationProperties(), AnimationSource {animationId});
+}
+
+void Creature::getUpFromKnockdown() {
+    markAnimationChosen();
+    _injuredPause = false;
+    choosePauseAnimation();
 }
 
 // The visual is presentation only. It goes off where its node on the body
@@ -14063,9 +14112,16 @@ void Creature::rebuildStateEffects(std::optional<std::reference_wrapper<const Ef
     const bool removal = !pending;
     const auto state = winner ? static_cast<CreatureState>(winner->integerParameter(0)) : CreatureState::None;
     _internalStateEffectId = 0;
-    _effectState = static_cast<int>(state);
-    _effectAmbientState = getStateAmbientCode(state, _game.isTSL());
+    // A removal ends the old internal state before the state is handed on, so
+    // the end-of-round script it runs sees the creature in no state. The root
+    // that remains is named already, which leaves the pose to its state.
+    const auto takeState = [this](CreatureState taken) {
+        _effectState = static_cast<int>(taken);
+        _effectAmbientState = getStateAmbientCode(taken, _game.isTSL());
+    };
+    takeState(removal ? CreatureState::None : state);
     _activeStateRootId = winner ? winner->id : kUnassignedEffectId;
+    bool setsPose = false;
     for (size_t index = 0; index < _effects.size();) {
         const auto record = _effects[index];
         if (record.serializedType > SavedEffectTypes::setStateInternal) {
@@ -14076,6 +14132,7 @@ void Creature::rebuildStateEffects(std::optional<std::reference_wrapper<const Ef
             continue;
         }
         const auto removed = removeEffectsById(record.id);
+        setsPose |= removed != 0 && stateRemovalAppliesPose(record.integerParameter(0), _game.isTSL());
         // An application advances after erasure; a removal consumes the shifted entry.
         if (!removal || removed == 0) {
             ++index;
@@ -14087,6 +14144,10 @@ void Creature::rebuildStateEffects(std::optional<std::reference_wrapper<const Ef
     // The state that remains after a removal takes command back at once,
     // whichever state it is.
     if (removal) {
+        takeState(state);
+        if (setsPose) {
+            refreshStatePose();
+        }
         setCommandable(false);
     }
     auto internal = makeInternalStateInstance(*winner, removal);
@@ -14113,8 +14174,12 @@ void Creature::onInternalStateRemoved(EffectId id, bool setsPose) {
     if (_internalStateEffectId == id) {
         _internalStateEffectId = kUnassignedEffectId;
     }
-    _effectAmbientState = getStateAmbientCode(static_cast<CreatureState>(_effectState), _game.isTSL());
-    if (setsPose) {
+    const auto state = static_cast<CreatureState>(_effectState);
+    _effectAmbientState = getStateAmbientCode(state, _game.isTSL());
+    // While a state that remains is still to be laid, the creature waits for
+    // its pose: one in between would lose the way out of the old loop.
+    const bool handingOn = state == CreatureState::None && _activeStateRootId != kUnassignedEffectId;
+    if (setsPose && !handingOn) {
         refreshStatePose();
     }
 }

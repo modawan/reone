@@ -62,6 +62,10 @@ class TwoDA;
 
 namespace game {
 
+/** The loops of a creature knocked down from behind and from the front. */
+constexpr int kKnockdownBackAnimationId = 10005;
+constexpr int kKnockdownFrontAnimationId = 10007;
+
 struct PowerMenuStatus;
 enum class PowerUnavailableReason;
 struct ContextAction;
@@ -526,7 +530,10 @@ public:
     void setInternalStateEffect(int state, int ambientState, EffectId id);
     /** The record \p id that laid the state ended: the creature is free of it. */
     void clearInternalStateEffect(EffectId id);
-    /** The record \p id that laid the state is gone; \p setsPose refreshes the pose. */
+    /**
+     * The record \p id that laid the state is gone; \p setsPose refreshes the
+     * pose, unless a state that remains is about to.
+     */
     void onInternalStateRemoved(EffectId id, bool setsPose);
     /**
      * Takes away the AI capabilities \p mask lacks, as an AI-state effect does
@@ -1338,7 +1345,7 @@ public:
     void showPauseReadyAnimation(bool pauseEnd);
     /** Shows the combat-ready loop, in combat state or not. */
     void showReadyAnimation();
-    /** Chooses the idle loop again, as when its pose is sent anew. */
+    /** Chooses the idle loop again, as when its pose is sent anew; the knocked down stay down. */
     void refreshPauseAnimation();
     /**
      * The flinch of damage other than a weapon hit: once until another
@@ -1391,8 +1398,8 @@ public:
     bool isInjured() const;
     /**
      * Stands in its plain pause or ready loop: not moving, not in a one-shot,
-     * a script loop, a talk, sleep or death pose, and not given the injured
-     * pause at a round pause end.
+     * a script loop, a talk, sleep or death pose or a knockdown's loop, and
+     * not given the injured pause at a round pause end.
      */
     bool showsPauseReadyAnimation() const;
     /**
@@ -1938,8 +1945,10 @@ public:
 
     /** The creature lies under a knockdown that took it down alive. */
     bool isKnockedDown() const;
-    /** Show the fall of a knockdown under the given animation ID. */
+    /** Show the fall of a knockdown under the given animation ID, and lay the creature down in its loop. */
     void showKnockdownFall(int animationId);
+    /** The knockdown ends: the creature gets up into its pause or ready pose. */
+    void getUpFromKnockdown();
 
     int forcePoints() const { return _forcePoints; }
     int currentForce() const { return _currentForce + _temporaryForcePoints; }
@@ -3549,6 +3558,10 @@ private:
     void holdDamageFlinchPose();
     /** The flinch pose of hands with no flinch stands. */
     bool showsDamageFlinchPose() const;
+    /** The loop to return to is a knockdown's, which stays until the knockdown ends. */
+    bool holdsKnockdownLoop() const;
+    /** Chooses the pause or ready loop over whatever loop the creature holds. */
+    void choosePauseAnimation();
     std::string getDamageFlinchAnimation() const;
     std::string getRunAnimation() const;
     std::string getStealthWalkAnimation() const;
