@@ -57,6 +57,7 @@ private:
         bool sharpen {true};
         bool fullRes {false};
         bool stretch {false};
+        int rumble {100};
         int texQuality {0};
         int shadowres {1};
         int anisofilter {2};
@@ -89,6 +90,7 @@ private:
     wxCheckBox *_checkBoxSharpen;
     wxCheckBox *_checkBoxFullRes;
     wxCheckBox *_checkBoxStretch;
+    wxSlider *_sliderRumble;
     wxSlider *_sliderVolumeMusic;
     wxSlider *_sliderVolumeVoice;
     wxSlider *_sliderVolumeSound;

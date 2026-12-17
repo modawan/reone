@@ -1965,8 +1965,8 @@ void Area::presentModelAt(std::shared_ptr<Model> model, const glm::mat4 &transfo
     _presentedModels.push_back({std::move(shown), remaining});
 }
 
-// The visual's model plays its impact at the point and its impact sound
-// above it.
+// The visual's model plays its impact at the point, its impact sound above
+// it, and its rumble pattern when the point is near the party leader.
 void Area::presentVisualAt(int visualEffectId, const glm::vec3 &position) {
     const auto found = _services.game.visualEffects.get(visualEffectId);
     if (!found) {
@@ -1979,6 +1979,9 @@ void Area::presentVisualAt(int visualEffectId, const glm::vec3 &position) {
     if (desc.soundImpact) {
         const glm::vec3 soundPosition {position + glm::vec3 {0.0f, 0.0f, kEffectSoundHeight}};
         _services.audio.mixer.play(desc.soundImpact, audio::AudioType::Sound, kSpellEffectSoundGroup, 1.0f, false, soundPosition);
+    }
+    if (desc.rumble) {
+        _game.playRumbleNear(*desc.rumble, position);
     }
 }
 

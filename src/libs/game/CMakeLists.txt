@@ -189,6 +189,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/areamapstate.h
     ${GAME_INCLUDE_DIR}/galaxymapstate.h
     ${GAME_INCLUDE_DIR}/game.h
+    ${GAME_INCLUDE_DIR}/gamepadrumble.h
     ${GAME_INCLUDE_DIR}/globalfade.h
     ${GAME_INCLUDE_DIR}/helditems.h
     ${GAME_INCLUDE_DIR}/itemdescription.h
@@ -435,6 +436,7 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/areamapstate.cpp
     ${GAME_SOURCE_DIR}/galaxymapstate.cpp
     ${GAME_SOURCE_DIR}/game.cpp
+    ${GAME_SOURCE_DIR}/gamepadrumble.cpp
     ${GAME_SOURCE_DIR}/globalfade.cpp
     ${GAME_SOURCE_DIR}/contextorder.cpp
     ${GAME_SOURCE_DIR}/itemdescription.cpp

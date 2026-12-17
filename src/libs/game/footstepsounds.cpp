@@ -38,6 +38,7 @@ std::shared_ptr<FootstepTypeSounds> FootstepSounds::doGet(uint32_t type) {
             result->cells.emplace(boost::to_lower_copy(column), twoDa->getString(static_cast<int>(type), column));
         }
         result->pitchOffset = twoDa->getFloat(static_cast<int>(type), "pitchoffset");
+        result->rumble = readRumbleCue(*twoDa, static_cast<int>(type));
     }
 
     return result;

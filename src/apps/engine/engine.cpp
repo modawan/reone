@@ -39,6 +39,8 @@
 #include <iomanip>
 #include <span>
 
+#include <glm/common.hpp>
+
 using namespace reone::audio;
 using namespace reone::game;
 using namespace reone::graphics;
@@ -272,6 +274,10 @@ void Engine::deinit() {
         SDL_DestroyCursor(cursor.second);
     }
     _overlayCursors.clear();
+    for (auto &gamepad : _gamepads) {
+        SDL_CloseGamepad(gamepad.second);
+    }
+    _gamepads.clear();
     _services.reset();
 
     _gameModule.reset();
@@ -323,6 +329,7 @@ int Engine::run() {
         // transition under way goes on to its end, as a load asked for at
         // once does, and holds the world meanwhile.
         if (unfocused && !_game->isTransitionPending()) {
+            rumbleGamepads(glm::vec2 {0.0f});
             std::this_thread::sleep_for(std::chrono::milliseconds {100});
             _ticks = clock.micros();
             continue;
@@ -406,6 +413,7 @@ int Engine::run() {
                 const glm::vec2 position = windowFromScreen(warp->x, warp->y);
                 _window->warpMouse(position.x, position.y);
             }
+            rumbleGamepads(_game->rumbleStrength());
             _profiler->update(frameTime);
         });
         _profiler->measure(kMainThreadName, kProfilerRenderGraphicsTimeIndex, [this, &quit]() {
@@ -590,6 +598,19 @@ void Engine::processEvents(bool &quit) {
             }
             continue;
         }
+        // A controller is opened as it is attached, which those attached at
+        // the start are too, and closed as it is detached.
+        if (sdlEvent.type == SDL_EVENT_GAMEPAD_ADDED && _gamepads.count(sdlEvent.gdevice.which) == 0) {
+            if (auto gamepad = SDL_OpenGamepad(sdlEvent.gdevice.which)) {
+                _gamepads.emplace(sdlEvent.gdevice.which, gamepad);
+            }
+        } else if (sdlEvent.type == SDL_EVENT_GAMEPAD_REMOVED) {
+            auto gamepad = _gamepads.find(sdlEvent.gdevice.which);
+            if (gamepad != _gamepads.end()) {
+                SDL_CloseGamepad(gamepad->second);
+                _gamepads.erase(gamepad);
+            }
+        }
         if (sdlEvent.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && _window->isAssociatedWith(sdlEvent)) {
             // Asked once the load is done: the question needs a game to pause.
             if (_inLoadFrame || _game->isTransitionPending()) {
@@ -742,6 +763,29 @@ void Engine::setRelativeMouseMode(bool relative) {
     }
     _window->setRelativeMouseMode(relative);
     _relativeMouseMode = relative;
+}
+
+// The motors take a strength for a quarter of a second, and a strength is sent
+// again a tenth of a second after the last, so they stop soon after it is no
+// longer given. A strength that has not changed and stills them is not sent
+// again.
+static constexpr uint32_t kRumbleMilliseconds = 250;
+static constexpr uint64_t kRumbleResendMilliseconds = 100;
+
+// Every controller's low frequency motor rumbles with the left strength and
+// its high frequency one with the right.
+void Engine::rumbleGamepads(const glm::vec2 &strength) {
+    const glm::u16vec2 motors {glm::round(strength * 65535.0f)};
+    const uint64_t now = SDL_GetTicks();
+    const bool still = motors == glm::u16vec2 {0};
+    if (motors == _rumbleSent && (still || now - _rumbleSentAt < kRumbleResendMilliseconds)) {
+        return;
+    }
+    for (auto &gamepad : _gamepads) {
+        SDL_RumbleGamepad(gamepad.second, motors.x, motors.y, still ? 0 : kRumbleMilliseconds);
+    }
+    _rumbleSent = motors;
+    _rumbleSentAt = now;
 }
 
 // The character a key types with the modifiers \p mod, or 0 for none.

@@ -202,6 +202,7 @@ Game::Game(
     _turret(*this, services),
     _journal(services.resource.gffs, services.resource.strings, services.resource.twoDas),
     _floatingText(*this, services),
+    _rumble(services.resource.twoDas),
     _areaMusic(services),
     _pointer(pointer ? std::move(pointer) : std::make_shared<PresentationPointer>(services.resource.cursors)) {
     initJournalNotifications();
@@ -1606,6 +1607,33 @@ std::optional<glm::ivec2> Game::consumePointerWarp() {
     return warp;
 }
 
+// The patterns wait where they are while the screen fades or is black.
+bool Game::fadeHoldsRumble() const {
+    return _globalFade.obscuring() || _globalFade.fading();
+}
+
+glm::vec2 Game::rumbleStrength() const {
+    if (_movie || isTransitionPending() || !runsWorld(_screen, _containerPausesArea) || holdsWorld() || fadeHoldsRumble()) {
+        return glm::vec2 {0.0f};
+    }
+    return 0.01f * _options.game.rumble * _rumble.strength();
+}
+
+void Game::playRumbleNear(const RumbleCue &cue, const glm::vec3 &position) {
+    const auto leader = _party.getLeader();
+    if (!leader) {
+        return;
+    }
+    // A conversation is felt from where it is heard, as its camera may be far
+    // from the leader.
+    const glm::vec3 from = isConversationActive() ? _services.audio.context.listenerPosition() : leader->position();
+    // It is as strong as it gets to half as far, and fades from there on.
+    const float distance = glm::distance(position, from);
+    if (distance < cue.cutoff) {
+        _rumble.play(cue.pattern, std::min(1.0f, 2.0f * (1.0f - distance / cue.cutoff)));
+    }
+}
+
 // The frame runs as play stood when it began, input handled before it
 // included; a pause asked for during it is taken at its end.
 void Game::update(float frameTime) {
@@ -1779,6 +1807,9 @@ void Game::updateFrame(float frameTime) {
         worldTime += std::exchange(_worldTimeOwed, 0.0f);
     }
     const float worldDt = worldTime * _gameSpeed * _deathTimeScale;
+    if (!fadeHoldsRumble()) {
+        _rumble.update(worldDt);
+    }
     advanceDialogGate(worldTime * _gameSpeed);
     _worldClockStep = _timeStopped ? 0.0f : worldDt;
     // Those a time stop leaves out of it as the frame begins go through the
@@ -3581,12 +3612,14 @@ void Game::retireActiveModuleRuntime() {
     }
 
     _combat.reset();
-    // Leaving a module ends the player's pause and a time stop, and the stop's
-    // exclusions go with it. A Time Stop effect applied again afterwards, a
-    // restored one included, stops time anew.
+    // Leaving a module ends the player's pause, a time stop and the rumble
+    // patterns playing, and the stop's exclusions go with it. A Time Stop
+    // effect applied again afterwards, a restored one included, stops time
+    // anew.
     setPausedNow(false);
     _timeStopped = false;
     _timeStopExclusions.clear();
+    _rumble.stopAll();
     _module.reset();
     _party.enterModule(std::string());
     _loadedModules.clear();
@@ -3709,6 +3742,7 @@ void Game::retireRuntimeSession() {
     setPausedNow(false);
     _timeStopped = false;
     _timeStopExclusions.clear();
+    _rumble.stopAll();
     _timeStopMilliseconds = 0;
     _timeStopFraction = 0.0;
     _partyCombatMode = false;

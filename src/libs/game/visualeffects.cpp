@@ -62,6 +62,7 @@ static void parseEffects(const resource::TwoDA &twoDa,
             }
         }
         desc.soundImpact = audioClips.get(twoDa.getString(row, "soundimpact"));
+        desc.rumble = readRumbleCue(twoDa, row);
         desc.progFXImpact = twoDa.getInt(row, "progfx_impact", -1);
         desc.progFXDuration = twoDa.getInt(row, "progfx_duration", -1);
         desc.progFXCessation = twoDa.getInt(row, "progfx_cessation", -1);

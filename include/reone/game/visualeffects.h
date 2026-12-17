@@ -27,6 +27,8 @@
 #include "reone/game/types.h"
 #include "reone/resource/types.h"
 
+#include "gamepadrumble.h"
+
 namespace reone {
 
 namespace graphics {
@@ -219,6 +221,8 @@ struct VisualEffectDesc {
      */
     std::shared_ptr<graphics::Model> locationModel;
     std::shared_ptr<audio::AudioClip> soundImpact;
+    /** What the visual rumbles with where it lands, if it does. */
+    std::optional<RumbleCue> rumble;
     /**
      * The visual program run on impact, or -1 for none. A visual whose root
      * cell for its target names a model runs no programs.

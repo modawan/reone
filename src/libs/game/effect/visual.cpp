@@ -839,6 +839,11 @@ EffectApplicationResult VisualEffect::present(Object &object, EffectInstance &in
             _services.audio.mixer.play(desc.soundImpact, audio::AudioType::Sound, kSpellEffectSoundGroup, 1.0f, false, soundPosition);
             presentationDuration = std::max(presentationDuration, desc.soundImpact->duration());
         }
+        // Its rumble pattern plays there too, when that is near the party
+        // leader.
+        if (!instance.restoring && desc.rumble) {
+            object.game().playRumbleNear(*desc.rumble, _beamEnd ? _beamEnd->origin() : position);
+        }
         if (desc.soundDuration) {
             _durationSound = _services.audio.mixer.play(desc.soundDuration, audio::AudioType::Sound, kSpellEffectSoundGroup, 1.0f, true, durationSoundPosition(_location, object));
         }
