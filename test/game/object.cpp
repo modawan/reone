@@ -3303,7 +3303,11 @@ TEST(TransitionPresentationPortals, should_ignore_non_transitions_and_expose_emp
 
     auto nonTransition = game.newTrigger();
     nonTransition->deserialize(
-        *makeTransitionTriggerGff("", "", "", "Not a transition"),
+        *makeEnterTriggerGff("some_script"),
+        SerializedIdentityContext::templateResource());
+    auto unlinkedTransition = game.newTrigger();
+    unlinkedTransition->deserialize(
+        *makeTransitionTriggerGff("", "", "", "Exit Ebon Hawk"),
         SerializedIdentityContext::templateResource());
     auto emptyDestination = game.newTrigger();
     emptyDestination->deserialize(
@@ -3314,14 +3318,16 @@ TEST(TransitionPresentationPortals, should_ignore_non_transitions_and_expose_emp
         *makeTransitionTriggerGff("missing_module", "missing_waypoint"),
         SerializedIdentityContext::templateResource());
     area->add(nonTransition);
+    area->add(unlinkedTransition);
     area->add(emptyDestination);
     area->add(missingDestination);
 
     auto portals = area->transitionPresentationPortals();
 
-    ASSERT_EQ(portals.size(), 2u);
-    EXPECT_TRUE(portals[0].destination.empty());
+    ASSERT_EQ(portals.size(), 3u);
+    EXPECT_EQ(portals[0].destination, "Exit Ebon Hawk");
     EXPECT_TRUE(portals[1].destination.empty());
+    EXPECT_TRUE(portals[2].destination.empty());
     EXPECT_EQ(scheduledTransition(engine, game), std::make_pair(std::string(), std::string()));
 }
 
