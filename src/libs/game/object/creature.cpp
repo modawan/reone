@@ -4179,8 +4179,10 @@ void Creature::followAbilityPool(const EffectInstance &effect, int previousMaxim
 }
 
 void Creature::adjustBaseAbilityScore(Ability ability, int amount) {
+    // A base score is held within 0 to 255.
     const auto setBase = [&]() {
-        _attributes.setAbilityScore(ability, _attributes.getAbilityScore(ability) + amount);
+        const int64_t score = static_cast<int64_t>(_attributes.getAbilityScore(ability)) + amount;
+        _attributes.setAbilityScore(ability, static_cast<int>(std::clamp<int64_t>(score, 0, 255)));
     };
     if (ability != Ability::Constitution) {
         setBase();

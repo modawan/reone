@@ -477,6 +477,8 @@ public:
     /** Whether a click may start a conversation or use a placeable. */
     bool canClick() const;
     bool isTSL() const { return _gameId == resource::GameID::TSL; }
+    /** KotOR: whether the dancedancemalak console cheat was entered, which GetCheatCode(0) answers. */
+    bool isDanceDanceMalak() const { return _danceDanceMalak; }
     resource::GameID gameId() const { return _gameId; }
 
     Camera *getActiveCamera() const;
@@ -3007,6 +3009,7 @@ private:
     EffectIdNamespace _effectIds;
     bool _runtimeSessionPlayable {false};
     bool _cheatUsed {false};
+    bool _danceDanceMalak {false};
     uint64_t _runtimeSessionGeneration {1};
     uint64_t _savedGraphGeneration {1};
     bool _loadingFromSaveGame {false};
@@ -3961,6 +3964,7 @@ private:
     void consoleHeal(const ConsoleArgs &tokens);
     void consoleInvulnerability(const ConsoleArgs &tokens);
     void consoleWhereAmI(const ConsoleArgs &tokens);
+    void consoleDanceDanceMalak(const ConsoleArgs &tokens);
     void consoleExplain(const ConsoleArgs &tokens);
     void consoleLogSeverity(const ConsoleArgs &tokens);
     void consoleWarp(const ConsoleArgs &tokens);

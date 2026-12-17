@@ -74,6 +74,12 @@ void SoundSceneNode::setGainScale(float scale) {
     }
 }
 
+void SoundSceneNode::setPitch(float pitch) {
+    if (_source) {
+        _source->setPitch(pitch);
+    }
+}
+
 void SoundSceneNode::setAudible(bool audible) {
     if (_audible == audible) {
         return;

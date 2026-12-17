@@ -517,7 +517,7 @@ static constexpr int kConversationRevivePercent = 2;
 
 static Variable ActionStartConversation(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oObjectToConverse = getObject(args, 0, ctx);
+    auto oObjectToConverse = getObjectOrNull(args, 0, ctx);
     auto sDialogResRef = getStringOrElse(args, 1, "");
     auto bPrivateConversation = getIntOrElse(args, 2, 0);
     auto nConversationType = getIntOrElse(args, 3, 0);
@@ -603,6 +603,8 @@ static Variable ActionStartConversation(const std::vector<Variable> &args, const
     if (ctx.game.isTSL() && !dontClearAllActions) {
         caller->clearAllActions(true);
     }
+    // With nobody to talk to, the conversation stays under way until the
+    // queued request reaches its turn and fails.
     auto action = ctx.game.newAction<StartConversationAction>(
         std::move(oObjectToConverse),
         dialogResRef,
@@ -1100,9 +1102,12 @@ static Variable ActionFollowOwner(const std::vector<Variable> &args, const Routi
 }
 
 static Variable ActionSwitchWeapons(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto action = ctx.game.newAction<SwitchWeaponsAction>();
-    getCaller(ctx)->addAction(std::move(action));
+    // Execute: only a creature switches weapons.
+    auto caller = getCaller(ctx);
+    if (caller->type() != ObjectType::Creature) {
+        return Variable::ofNull();
+    }
+    caller->addAction(ctx.game.newAction<SwitchWeaponsAction>());
     return Variable::ofNull();
 }
 

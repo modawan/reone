@@ -75,7 +75,8 @@ public:
     void setActive(bool active);
     /** 0-127, clamped. A clip already playing follows it, and so do later ones. */
     void setVolume(int volume);
-    void setFixedVariance(float variance) { _fixedVariance = variance; }
+    /** A new pitch from 0.5 to 2 retunes the sound playing too, but not that of a looping sound object. */
+    void setFixedVariance(float variance);
     void setPitchVariation(float variation) { _pitchVariation = variation; }
 
     /**
@@ -128,6 +129,8 @@ private:
     int _clipVolumeShift {0};
     /** The gain the clip on show was started with, to scale it from. */
     float _playedGain {0.0f};
+    /** The pitch a script gave a sound that plays as a loop, though it is no looping sound object. */
+    std::optional<float> _loopPitch;
 
     struct Fade {
         float duration {0.0f};

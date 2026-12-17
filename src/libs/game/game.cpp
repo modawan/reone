@@ -1179,7 +1179,7 @@ void Game::registerConsoleCommand(std::string name, std::string description, Con
         "professionaltools", "killroom", "setability", "setskill",
         "addfeat", "removefeat", "addspell", "removespell",
         "castspellatobject", "opendoor", "closedoor",
-        "giveitem", "heal", "invulnerability", "whereami"};
+        "giveitem", "heal", "invulnerability", "whereami", "dancedancemalak"};
     bool marksCheatUsed = cheatCommands.count(name) != 0;
     _console.registerCommand(
         name, description,
@@ -1223,6 +1223,9 @@ void Game::initConsole() {
     registerConsoleCommand("heal", "fully heal and revive the party leader", &Game::consoleHeal);
     registerConsoleCommand("invulnerability", "toggle god mode for the party", &Game::consoleInvulnerability);
     registerConsoleCommand("whereami", "print the module and the party leader's position", &Game::consoleWhereAmI);
+    if (!isTSL()) {
+        registerConsoleCommand("dancedancemalak", "turn on the cheat that GetCheatCode(0) answers", &Game::consoleDanceDanceMalak);
+    }
     registerConsoleCommand("explain", "list the sources holding a resource, the one in use first: explain <resref.ext>", &Game::consoleExplain);
     registerConsoleCommand("logsev", "print the log levels, or replace them from a spec: logsev [info,script=debug]", &Game::consoleLogSeverity);
     registerConsoleCommand("showaabb", "toggle rendering AABB", &Game::consoleShowAABB);
@@ -12965,6 +12968,12 @@ void Game::consoleInvulnerability(const ConsoleArgs &args) {
         }
     }
     _console.printLine(invulnerable ? "invulnerability on" : "invulnerability off");
+}
+
+void Game::consoleDanceDanceMalak(const ConsoleArgs &args) {
+    consoleCheckUsage(args, 0, 0, "");
+    _danceDanceMalak = true;
+    _console.printLine("dancedancemalak on");
 }
 
 void Game::consoleWhereAmI(const ConsoleArgs &args) {

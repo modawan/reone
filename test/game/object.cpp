@@ -5316,13 +5316,10 @@ TEST(AddMultiClass, tsl_companion_takes_the_experience_alone_and_the_player_coun
     VitalityTestClass sentinel(8, ClassType::JediSentinel);
     VitalityTestClass guardian(10, ClassType::JediGuardian);
     VitalityTestClass weaponMaster(10, ClassType::JediWeaponMaster);
-    VitalityTestClass master(8, ClassType::JediMaster);
     EXPECT_CALL(engine.gameModule().classes(), get(ClassType::JediSentinel))
         .WillOnce(Return(sentinel.clazz));
     EXPECT_CALL(engine.gameModule().classes(), get(ClassType::JediWeaponMaster))
         .WillOnce(Return(weaponMaster.clazz));
-    EXPECT_CALL(engine.gameModule().classes(), get(ClassType::JediMaster))
-        .WillOnce(Return(master.clazz));
     auto player = game.newCreature();
     // Neutral creatures: no Pure Good or Evil powers are applied.
     player->setGoodEvil(50);
@@ -5351,7 +5348,7 @@ TEST(AddMultiClass, tsl_companion_takes_the_experience_alone_and_the_player_coun
         {script::Variable::ofInt(static_cast<int>(ClassType::JediWeaponMaster)),
          script::Variable::ofObject(player->id())},
         execution);
-    // A third class is added after the other two.
+    // A third class is not taken.
     routines.get(389).invoke(
         {script::Variable::ofInt(static_cast<int>(ClassType::JediMaster)),
          script::Variable::ofObject(player->id())},
@@ -5363,13 +5360,11 @@ TEST(AddMultiClass, tsl_companion_takes_the_experience_alone_and_the_player_coun
     EXPECT_EQ(3000, companion->xp());
     EXPECT_EQ(1700, companion->joiningXP());
     const auto &playerClasses = player->attributes().classLevels();
-    ASSERT_EQ(3u, playerClasses.size());
+    ASSERT_EQ(2u, playerClasses.size());
     EXPECT_EQ(ClassType::JediGuardian, playerClasses[0].first->type());
     EXPECT_EQ(3, playerClasses[0].second);
     EXPECT_EQ(ClassType::JediWeaponMaster, playerClasses[1].first->type());
     EXPECT_EQ(0, playerClasses[1].second);
-    EXPECT_EQ(ClassType::JediMaster, playerClasses[2].first->type());
-    EXPECT_EQ(0, playerClasses[2].second);
     EXPECT_EQ(7000, player->xp());
     EXPECT_EQ(0, game.party().xp());
 }

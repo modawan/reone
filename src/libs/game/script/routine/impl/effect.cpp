@@ -377,12 +377,13 @@ static Variable EffectSpellImmunity(const std::vector<Variable> &args, const Rou
 
 static Variable EffectForceJump(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oTarget = getObject(args, 0, ctx);
+    auto oTarget = getObjectOrNull(args, 0, ctx);
     auto nAdvanced = getIntOrElse(args, 1, 0);
 
     // Transform
 
-    // Execute
+    // Execute: the effect is made for a target that is gone too, and leaps
+    // nowhere.
     auto effect = ctx.game.newEffect<ForceJumpEffect>(oTarget, nAdvanced);
     return Variable::ofEffect(std::move(effect));
 }
@@ -495,7 +496,7 @@ static Variable EffectLinkEffects(const std::vector<Variable> &args, const Routi
 static Variable EffectBeam(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto nBeamVisualEffect = getInt(args, 0);
-    auto oEffector = getObject(args, 1, ctx);
+    auto oEffector = getObjectOrNull(args, 1, ctx);
     auto nBodyPart = getInt(args, 2);
     auto bMissEffect = getIntOrElse(args, 3, 0);
 
@@ -503,9 +504,14 @@ static Variable EffectBeam(const std::vector<Variable> &args, const RoutineConte
     auto bodyPart = static_cast<BodyNode>(nBodyPart);
     bool missEffect = static_cast<bool>(bMissEffect);
 
-    // Execute: a visual that is not a beam makes an effect of no type.
+    // Execute: a visual that is not a beam makes an effect of no type. With
+    // no effector the beam comes from the caller; an effector that is gone
+    // makes a beam that shows nothing.
     if (!isBeamVisual(ctx.game.isTSL(), nBeamVisualEffect)) {
         return invalidEffect(ctx);
+    }
+    if (args[1].objectId == kObjectInvalid) {
+        oEffector = getCaller(ctx);
     }
     auto effect = ctx.game.newEffect<BeamEffect>(nBeamVisualEffect, std::move(oEffector), bodyPart, missEffect);
     return Variable::ofEffect(std::move(effect));
@@ -672,11 +678,11 @@ static Variable EffectForcePushed(const std::vector<Variable> &args, const Routi
 
 static Variable EffectForceResisted(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oSource = getObject(args, 0, ctx);
+    auto oSource = getObjectOrNull(args, 0, ctx);
 
     // Transform
 
-    // Execute
+    // Execute: the effect is made whether or not its source is there.
     auto effect = ctx.game.newEffect<ForceResistedEffect>(oSource);
     return Variable::ofEffect(std::move(effect));
 }

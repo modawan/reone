@@ -740,9 +740,9 @@ void Module::onCreatureClick(const std::shared_ptr<Creature> &creature, bool sou
     if (sound) {
         playActionAccepted();
     }
-    if (!creature->conversation().empty() && !creature->isInCombat()) {
-        // A creature in combat does not answer a click to talk, and nobody
-        // does while clicks are shut off.
+    if (!creature->conversation().empty() && !creature->isInCombat() && !creature->isConfused()) {
+        // A creature in combat or confused does not answer a click to talk,
+        // and nobody does while clicks are shut off.
         if (!_game.canClick()) {
             return;
         }
