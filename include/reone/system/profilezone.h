@@ -28,6 +28,10 @@
 // a string literal.
 #define R_PROFILE_ZONE(name) ZoneScopedN(name)
 
+// Shows this run of the enclosing scope's zone under name, a std::string that
+// Tracy copies. Statistics still group it under the zone's own name.
+#define R_PROFILE_ZONE_NAME(name) ZoneName((name).data(), (name).size())
+
 // Ends the current frame.
 #define R_PROFILE_FRAME_MARK() FrameMark
 
@@ -39,6 +43,7 @@
 #else
 
 #define R_PROFILE_ZONE(name)
+#define R_PROFILE_ZONE_NAME(name)
 #define R_PROFILE_FRAME_MARK()
 #define R_PROFILE_THREAD_NAME(name)
 
