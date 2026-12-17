@@ -887,6 +887,11 @@ static int getDebugFaction(const std::shared_ptr<Object> &object) {
 }
 
 Game::~Game() {
+    // A transition that waits, or a load between two of its steps, ends by
+    // writing to the game. It is let go here, while all of the game is
+    // still there.
+    _transition.reset();
+    _load.reset();
     _services.audio.mixer.setObstructionTest({});
 }
 
@@ -1454,6 +1459,24 @@ void Game::update(float frameTime) {
 }
 
 void Game::updateFrame(float frameTime) {
+    // A transition waiting for its destination, or loading it a step a
+    // frame, holds the world as a load does: none of the frame below runs.
+    // The GUIs' clock runs on. The frame the wait ends in goes on, in the
+    // module the load arrived in or the one it could not leave, and gives the
+    // world none of the time the wait took.
+    const float guiTime = frameTime;
+    // The world's clock takes no step in a frame that does not get as far as
+    // the world.
+    _worldClockStep = 0.0f;
+    if (_transition || _load) {
+        if (continueTransition()) {
+            // The area's music fades go on, as in a load's own frames.
+            _areaMusic.updateMusicFade();
+            _services.gui.guis.updateClock(guiTime * _deathTimeScale);
+            return;
+        }
+        frameTime = 0.0f;
+    }
     updateMouseLookPointer();
     // What the pointer is over is picked once a frame, after the frame's
     // mouse moves, and also while paused; not while play is off the screen
@@ -1468,7 +1491,7 @@ void Game::updateFrame(float frameTime) {
     // The GUIs' clock, their pulses and cycling art, runs through pauses,
     // whatever the screen, and slows with the world under the sequel's
     // gameover panel.
-    _services.gui.guis.updateClock(frameTime * _deathTimeScale);
+    _services.gui.guis.updateClock(guiTime * _deathTimeScale);
     if (_endGamePending) {
         if (_endGameDelay <= 0.0f) {
             if (!_gameOver) {
@@ -1566,7 +1589,12 @@ void Game::updateFrame(float frameTime) {
     float worldTime = _worldWasHeld ? 0.0f : frameTime;
     if (!_nextModule.empty()) {
         const std::weak_ptr<Module> source = _module;
-        loadNextModule();
+        if (beginTransition()) {
+            // The module waits with this frame not yet lived through. It
+            // does so once it goes on, if the transition leaves it there.
+            _worldTimeOwed += worldTime;
+            return;
+        }
         // The frame's time passed before the module it arrives in was there.
         if (source.lock() != _module) {
             dt = 0.0f;
@@ -1791,9 +1819,37 @@ void Game::updateFrame(float frameTime) {
 }
 
 void Game::render() {
+    _renderBegun = std::chrono::steady_clock::now();
     _pointer->beginFrame();
     if (_movie) {
         _movie->render();
+    } else if (_transition) {
+        // The loading picture alone, as a load's own frames draw it. A
+        // picture that cannot be drawn gives the transition up, as one that
+        // cannot be shown gives up a load, with the module still whole.
+        try {
+            if (!_transition->source.expired()) {
+                renderLoadingPicture();
+            }
+            renderGamma();
+            _transition->pictureShown = true;
+        } catch (const std::exception &e) {
+            error("Failed showing the loading picture for module '" + _transition->module + "': " + e.what(), LogChannel::Loading);
+            dropScheduledTransition();
+            endTransition();
+        }
+        return;
+    } else if (isLoadBetweenSteps()) {
+        // A load between two of its steps draws what its own frames do. Its
+        // source is gone: a frame that cannot be drawn ends it where a step
+        // that failed would, at the main menu.
+        try {
+            renderLoadingPicture();
+            renderGamma();
+        } catch (const std::exception &e) {
+            failLoadBetweenSteps(e.what());
+        }
+        return;
     } else {
         renderScene();
         renderGUI();
@@ -1808,14 +1864,18 @@ void Game::renderLoadFrame() {
     if (_movie) {
         _movie->render();
     } else if (_loadPictureUp) {
-        if (_loadScreen) {
-            setGUIProjection();
-            _loadScreen->render();
-        }
+        renderLoadingPicture();
     } else {
         renderGUI();
     }
     renderGamma();
+}
+
+void Game::renderLoadingPicture() {
+    if (_loadScreen) {
+        setGUIProjection();
+        _loadScreen->render();
+    }
 }
 
 // How often a frame is shown during a load: about thirty a second, enough for
@@ -1835,8 +1895,14 @@ public:
 
 } // namespace
 
+// A frame is shown once the step that just ran, were it to run again, would
+// take the load past the interval: each step is measured against what is left
+// of it, so a run of small steps does not overshoot by all but one of them.
 void Game::loadYield() {
-    if (std::chrono::steady_clock::now() - _lastLoadFrame < kLoadFrameInterval) {
+    const auto now = std::chrono::steady_clock::now();
+    const auto step = now - std::max(_lastLoadYield, _lastLoadFrame);
+    _lastLoadYield = now;
+    if (now - _lastLoadFrame + step < kLoadFrameInterval) {
         return;
     }
     presentLoadFrame();
@@ -1856,20 +1922,32 @@ void Game::presentLoadFrame() {
     }
     // The fades the area left behind go on while the next one loads.
     _areaMusic.updateMusicFade();
-    const auto before = std::chrono::steady_clock::now();
-    if (_loadFrames > 0) {
-        _longestLoadGap = std::max(_longestLoadGap, before - _lastLoadFrame);
+    const auto begun = std::chrono::steady_clock::now();
+    if (_loadFramePump()) {
+        countLoadFrame(begun);
+        return;
     }
-    const bool carryOn = _loadFramePump();
+    // Only a module load is given up. Character generation's screen has no
+    // load to end: the engine quits once the frame that asked is over.
+    if (_transitionInProgress) {
+        throw LoadAbandonedException();
+    }
+}
+
+void Game::framePresented() {
+    if (isLoadBetweenSteps()) {
+        countLoadFrame(_renderBegun);
+    }
+}
+
+void Game::countLoadFrame(std::chrono::steady_clock::time_point begun) {
+    if (_loadFrames > 0) {
+        _longestLoadGap = std::max(_longestLoadGap, begun - _lastLoadFrame);
+    }
     ++_loadFrames;
     // Counted from the end of the frame, so drawing it is not part of the
     // interval and a slow frame cannot crowd out the load.
     _lastLoadFrame = std::chrono::steady_clock::now();
-    // Only a module load is given up. Character generation's screen has no
-    // load to end: the engine quits once the frame that asked is over.
-    if (!carryOn && _transitionInProgress) {
-        throw LoadAbandonedException();
-    }
 }
 
 // The finished frame is drawn over itself with each colour channel raised to
@@ -2056,9 +2134,18 @@ Game::PreparedDestinationModule Game::prepareDestinationModule(
     bool initialSaveRestore,
     std::shared_ptr<const resource::SaveWorkingState> workingState) {
     const auto start = std::chrono::steady_clock::now();
+    auto prepared = validateDestination(
+        _services.resource.director.prepareModuleLoad(name, std::move(workingState)),
+        initialSaveRestore);
+    debug(LogChannel::Loading, "Module '%s' prepared in %d ms", prepared.name, toMillis(std::chrono::steady_clock::now() - start));
+    return prepared;
+}
+
+Game::PreparedDestinationModule Game::validateDestination(
+    std::unique_ptr<resource::PreparedModuleLoad> resources,
+    bool initialSaveRestore) {
     PreparedDestinationModule prepared;
-    prepared.resources = _services.resource.director.prepareModuleLoad(
-        name, std::move(workingState));
+    prepared.resources = std::move(resources);
     if (!prepared.resources || !prepared.resources->structurallyValidated()) {
         throw ValidationException("Destination module was not structurally validated");
     }
@@ -2075,7 +2162,6 @@ Game::PreparedDestinationModule Game::prepareDestinationModule(
     prepared.context = resolveModuleLoadContext(
         initialSaveRestore, authoritativeSavedWorld);
     validatePreparedDestination(prepared);
-    debug(LogChannel::Loading, "Module '%s' prepared in %d ms", prepared.name, toMillis(std::chrono::steady_clock::now() - start));
     return prepared;
 }
 
@@ -2156,18 +2242,23 @@ struct LoadEpochGuard {
 
 } // namespace
 
-bool Game::loadModule(
-    const std::string &name,
-    std::string entry,
-    bool initialSaveRestore) {
-    info("Preparing module '" + name + "'", LogChannel::Loading);
-    LoadEpochGuard loadEpochGuard {_timingDiscontinuity};
-    // Every module the sequel loads but 950COR opens the music list's songs
-    // of its planet, the leading digit of its name.
+// Every module the sequel loads but 950COR opens the music list's songs of its
+// planet, the leading digit of its name.
+void Game::unlockPlanetSongsOf(const std::string &name) {
     if (isTSL() && !name.empty() && std::isdigit(static_cast<unsigned char>(name.front())) &&
         !boost::iequals(name, "950cor")) {
         unlockPlanetSongs(1 << (name.front() - '0'));
     }
+}
+
+bool Game::loadModule(
+    const std::string &name,
+    std::string entry,
+    bool initialSaveRestore) {
+    assert(!isTransitionPending() && "a module loaded while a transition is under way");
+    info("Preparing module '" + name + "'", LogChannel::Loading);
+    LoadEpochGuard loadEpochGuard {_timingDiscontinuity};
+    unlockPlanetSongsOf(name);
     PreparedDestinationModule prepared;
     try {
         prepared = prepareDestinationModule(
@@ -2394,378 +2485,524 @@ void Game::retireTravellingCompanions(std::vector<TravellingCompanion> &companio
 // The TSL globals that count a human, beast or droid confusion power as at work.
 static constexpr std::array<const char *, 3> kConfusionActiveGlobals {"000_Human_Conf_Active", "000_Beast_Conf_Active", "000_Droid_Conf_Active"};
 
+// A module load under way, from the leaving of the source module to the
+// arrival in the destination: what its stages share, so that a stage can end
+// in one update and the next begin in another. Its end, however it ends, lets
+// go of everything that lasts only as long as the load.
+struct Game::ModuleLoad {
+    enum class Stage {
+        /** The source module is still whole and the load can be given up. */
+        Leaving,
+        /** The source is gone, and the destination's rooms are being read. */
+        Rooms,
+        Building
+    };
+
+    Game &game;
+    PreparedDestinationModule prepared;
+    std::string name;
+    std::string entry;
+    bool initialSaveRestore {false};
+    bool resourcesCommitted {false};
+    std::shared_ptr<const resource::SaveWorkingState> sourceWorkingState;
+    std::vector<PartyTransitionState> partyTransitionState;
+    std::vector<TravellingCompanion> travellingCompanions;
+    std::chrono::steady_clock::time_point loadStart {std::chrono::steady_clock::now()};
+    std::chrono::steady_clock::time_point phaseStart {loadStart};
+    Stage stage {Stage::Leaving};
+    Screen sourceScreen {Screen::None};
+    // A restored save has committed before it gets here: resetGame ended the
+    // session it came from, so there is no world to go back to.
+    bool commitStarted {false};
+    /** The loading screen is up and a failure retires the destination. */
+    bool screenUp {false};
+    // The party comes from the module being left, rather than from a save or
+    // a new game.
+    bool partyCarriedOver {false};
+    bool loaded {false};
+    /** The scheduled transition the load answers, if it answers one. */
+    std::unique_ptr<TransitionRequest> request;
+    /** The session the source was left in: the load is that session's alone. */
+    uint64_t session {0};
+    /** The room models the destination's layout names, and how many are read. */
+    std::vector<std::string> rooms;
+    size_t roomsRead {0};
+
+    explicit ModuleLoad(Game &game) :
+        game(game) {
+    }
+
+    ~ModuleLoad() {
+        game._transitionInProgress = false;
+        // Equipment read during the load waits for its place in it; none of
+        // it outlives the load.
+        game._equippedOnLoad.clear();
+        // Restoring a save is the only load an authored script may see as
+        // such, and only while it runs: the flag falls away on completion, on
+        // failure and on the way out of any exception.
+        game._loadingFromSaveGame = false;
+        // The loading picture goes with the load, however it ends.
+        game._loadPictureUp = false;
+        // None of the load was time the world lived through.
+        game._timingDiscontinuity = true;
+    }
+
+    void endPhase(const char *phase) {
+        const auto now = std::chrono::steady_clock::now();
+        debug(LogChannel::Loading, "Module '%s' %s took %d ms", name, phase, toMillis(now - phaseStart));
+        phaseStart = now;
+    }
+};
+
+bool Game::isLoadBetweenSteps() const {
+    return _load && _load->stage == ModuleLoad::Stage::Rooms;
+}
+
+std::shared_ptr<Game::ModuleLoad> Game::beginLoad(
+    PreparedDestinationModule prepared,
+    std::string entry,
+    bool initialSaveRestore,
+    bool resourcesCommitted,
+    std::shared_ptr<const resource::SaveWorkingState> sourceWorkingState) {
+    auto load = std::make_shared<ModuleLoad>(*this);
+    load->name = prepared.name;
+    load->prepared = std::move(prepared);
+    load->entry = std::move(entry);
+    load->initialSaveRestore = initialSaveRestore;
+    load->resourcesCommitted = resourcesCommitted;
+    load->commitStarted = resourcesCommitted;
+    load->sourceWorkingState = std::move(sourceWorkingState);
+    info("Loading module '" + load->name + "'", LogChannel::Loading);
+    _transitionInProgress = true;
+    _loadFrames = 0;
+    _longestLoadGap = {};
+    _loadingFromSaveGame = initialSaveRestore;
+    _load = load;
+    return load;
+}
+
 bool Game::loadPreparedModule(
     PreparedDestinationModule prepared,
     std::string entry,
     bool initialSaveRestore,
     bool resourcesCommitted,
     std::shared_ptr<const resource::SaveWorkingState> sourceWorkingState) {
-    const std::string name = prepared.name;
-    info("Loading module '" + name + "'", LogChannel::Loading);
-    const auto loadStart = std::chrono::steady_clock::now();
-    auto phaseStart = loadStart;
-    const auto endPhase = [&name, &phaseStart](const char *phase) {
-        const auto now = std::chrono::steady_clock::now();
-        debug(LogChannel::Loading, "Module '%s' %s took %d ms", name, phase, toMillis(now - phaseStart));
-        phaseStart = now;
-    };
-    _transitionInProgress = true;
-    _loadFrames = 0;
-    _longestLoadGap = {};
-    struct TransitionGuard {
-        bool &value;
-        ~TransitionGuard() { value = false; }
-    } transitionGuard {_transitionInProgress};
-    // Equipment read during the load waits for its place in it; none of it
-    // outlives the load.
-    struct EquippedOnLoadGuard {
-        std::vector<EquippedOnLoad> &kept;
-        ~EquippedOnLoadGuard() { kept.clear(); }
-    } equippedOnLoadGuard {_equippedOnLoad};
-
-    // Restoring a save is the only load an authored script may see as such,
-    // and only while it runs: the flag falls away on completion, on failure
-    // and on the way out of any exception.
-    _loadingFromSaveGame = initialSaveRestore;
-    struct LoadFromSaveGuard {
-        bool &value;
-        ~LoadFromSaveGuard() { value = false; }
-    } loadFromSaveGuard {_loadingFromSaveGame};
-
-    std::vector<PartyTransitionState> partyTransitionState;
-    std::vector<TravellingCompanion> travellingCompanions;
-
-    // The loading picture goes with the load, however it ends.
-    struct LoadPictureGuard {
-        bool &value;
-        ~LoadPictureGuard() { value = false; }
-    } loadPictureGuard {_loadPictureUp};
-
-    // Exit scripts are part of the source module's last observable state. The
-    // resulting working state remains a candidate until the resource/runtime
-    // commit below; a capture failure leaves the source graph authoritative.
-    if (_module) {
-        // The loading picture comes up before the leaving work, which would
-        // otherwise hold the last frame of the module being left. Only the
-        // picture: the module keeps its screen and its sounds until it has
-        // been left, so its exit script finds them as it always has, and a
-        // load given up here has changed nothing.
-        try {
-            showLoadingPicture(name);
-        } catch (const LoadAbandonedException &) {
-            info(LogChannel::Loading, "Module '%s' was given up before it started: the application is quitting", name);
-            return false;
-        } catch (const std::exception &e) {
-            error("Failed showing the loading picture for module '" + name + "': " + e.what(), LogChannel::Loading);
-            return false;
-        }
-        // In TSL leaving a module counts no confusion as still at work, so
-        // each confusion power is offered again.
-        if (isTSL()) {
-            for (const auto &global : kConfusionActiveGlobals) {
-                setGlobalNumber(global, 0);
-            }
-        }
-        try {
-            _module->area()->runOnExitScript();
-        } catch (const std::exception &e) {
-            error("Source module exit script failed: " + std::string(e.what()), LogChannel::Loading);
-            return false;
-        }
-        clearDepartingActions();
-        sourceWorkingState = prepareCurrentModuleWorkingState(name);
-        if (!sourceWorkingState) {
-            return false;
-        }
-
-        try {
-            partyTransitionState = captureResidentPartyActions();
-            travellingCompanions = captureTravellingCompanions();
-        } catch (const std::exception &e) {
-            error(
-                "Unable to snapshot Party transition state: " +
-                    std::string(e.what()),
-                LogChannel::Loading);
-            return false;
-        }
-
-        // Re-entering the same module must inspect the snapshot just captured,
-        // not the previously committed visit, and a module that discards its
-        // own saved state on entry is built afresh. Other destinations are
-        // unaffected because the candidate changed only the source archive
-        // and the discarded group. The director is asked all the same, now
-        // that the state the game enters with is settled: a destination
-        // prepared from anything else is prepared again here, with the exit
-        // script already run and the module being left still whole.
-        //
-        // A candidate whose resources are already committed has nothing left
-        // to inspect: restoreSaveLoad moved them into its commit, and only
-        // reaches here with no module to leave. This check is also the last
-        // point before the commit where the mounted sources may change. The
-        // entry autosave below publishes without adopting, which keeps it
-        // that way: if anything mounted after it, the commit's own refusal
-        // would fire with the source session already ended, and the catch
-        // would retire to the main menu even though the director kept the
-        // module being left whole.
-        if (boost::iequals(_module->name(), name) ||
-            modulesDiscardedOnEntering(name).count(boost::to_lower_copy(name)) > 0 ||
-            (!resourcesCommitted &&
-             _services.resource.director.isPreparationStale(
-                 *prepared.resources, sourceWorkingState))) {
-            try {
-                prepared = prepareDestinationModule(
-                    name, initialSaveRestore, sourceWorkingState);
-            } catch (const std::exception &e) {
-                error("Failed preparing snapshotted module '" + name +
-                          "': " + e.what(),
-                      LogChannel::Loading);
-                return false;
-            }
-        }
-
-        // Entering a module can write the autosave first, from the state the
-        // game is leaving and before the destination exists, so loading it
-        // enters the module again.
-        if (autosavesOnEntering(name)) {
-            writeEntryAutosave(prepared, entry, sourceWorkingState);
-        }
-        endPhase("leaving the source module");
+    auto load = beginLoad(
+        std::move(prepared), std::move(entry), initialSaveRestore, resourcesCommitted, std::move(sourceWorkingState));
+    while (stepLoad(std::nullopt)) {
     }
+    return load->loaded;
+}
 
-    bool loaded = false;
-
-    // The party comes from the module being left, rather than from a save or
-    // a new game.
-    const bool partyCarriedOver = _module && !initialSaveRestore;
-
-    const auto sourceScreen = _screen;
-    // A restored save has committed before it gets here: resetGame ended the
-    // session it came from, so there is no world to go back to.
-    bool commitStarted = resourcesCommitted;
+// The step's failures end the load where the stage it failed in leaves the
+// game: with the source module whole, back in it; with the source gone, at
+// the main menu.
+bool Game::stepLoad(std::optional<std::chrono::steady_clock::time_point> until) {
+    // Retiring a failed destination must not take the load from under its
+    // own step.
+    auto load = _load;
+    const std::string &name = load->name;
+    bool more = false;
     try {
-        withLoadingScreen(name, [this,
-                                 &prepared,
-                                 &name,
-                                 &entry,
-                                 initialSaveRestore,
-                                 resourcesCommitted,
-                                 &sourceWorkingState,
-                                 &partyTransitionState,
-                                 &travellingCompanions,
-                                 &commitStarted,
-                                 &loaded,
-                                 partyCarriedOver,
-                                 &endPhase,
-                                 loadStart]() {
-            try {
-                commitStarted = true;
-                _globalFade.request(GlobalFade::Direction::Out);
-                endSourceSession(name);
-                // No conversation speaks from a module start, a transition's
-                // or a save's, until the player arrives.
-                closeDialogGate();
-
-                if (!resourcesCommitted) {
-                    _services.resource.director.commitModuleLoad(
-                        std::move(prepared.resources));
-                }
-
-                // Resource publication is the only fallible destination commit.
-                // Adopt the frozen source snapshot only after it succeeds, so a
-                // destination that never publishes does not alter working state.
-                if (sourceWorkingState) {
-                    _services.resource.director.adoptSaveWorkingState(
-                        std::move(sourceWorkingState));
-                }
-
-                loadInGameMenus();
-                endPhase("loading screen, resources and menus");
-
-                if (_loadScreen) {
-                    _loadScreen->setProgress(50);
-                }
-                render();
-                presentLoadFrame();
-
-                _services.scene.graphs.get(kSceneMain).clear();
-                // A module starts with no conversation under way or asked for.
-                setDialogUnderWay(false);
-                dropConversationRequest();
-                _conversationRequestAdmitted = false;
-                if (isTSL()) {
-                    _mouseLookHeld = false;
-                }
-
-                const auto &ifo = prepared.ifo;
-                ModuleLoadContext context = prepared.context;
-                bool restoringSavedWorld = restoresSavedWorld(context);
-
-                // Every module start takes its hour length from the module. A
-                // restored save has already set the calendar day and time of day
-                // from its own module record; any other start (a new game or a
-                // transition) keeps the day and time of day the world had and
-                // counts them in the destination's hours.
-                if (!initialSaveRestore) {
-                    restoreWorldTime(*ifo, worldTimeDay(), worldTimeOfDay());
-                }
-
-                publishDestinationModule(name, *ifo, restoringSavedWorld);
-                _fadeArrival = _globalFade.beginArrival();
-                _fadeArrivalModule = _module;
-                auto destination = _module;
-                auto arrival = _fadeArrival;
-                auto stillCurrent = [&]() {
-                    return destination == _module && arrival == _fadeArrival;
-                };
-                destination->load(
-                    name,
-                    *ifo,
-                    *prepared.are,
-                    *prepared.git,
-                    restoringSavedWorld);
-                if (!stillCurrent()) {
-                    return;
-                }
-                _loadedModules.insert(std::make_pair(name, destination));
-                endPhase("building the area");
-
-                // Structural construction is complete and the destination module
-                // is now the authoritative script caller. Authored gameplay begins
-                // here; failures from this point are terminal rather than rolled
-                // back as if arbitrary NWScript mutation were transactional. The
-                // creatures run their creation scripts on the area's first update,
-                // after the events the load has queued.
-
-                // Only a session without a player character gets the default
-                // party; one whose controlled companion was taken out keeps its
-                // parked player character.
-                if (_party.isEmpty() && !_party.actualPlayer()) {
-                    loadDefaultParty();
-                }
-                // A companion or puppet that followed the party here is
-                // made again from the record it left with. A follower whose
-                // creature was destroyed is still listed with the party, and
-                // comes back from its roster record. The party's puppets are
-                // made again here too, before the area places the party.
-                retireTravellingCompanions(travellingCompanions);
-                _party.respawnVacantFollowers();
-                for (int puppet : _party.persistedState().puppetIds) {
-                    _party.getAvailablePuppet(puppet, true);
-                }
-
-                // The game makes restored effects, actions and events visible before
-                // authored OnLoad/OnEnter scripts inspect or mutate them. Binding
-                // remains explicit and graph-local; only publication moves ahead
-                // of the entry hooks.
-                //
-                // A restored world names the party's representations by party
-                // identity. The roster is bound on every path by now - rebuilt
-                // from the save on a disk load, carried over on a revisit - so
-                // each one claims its identity before saved values bind
-                // through it.
-                if (restoringSavedWorld) {
-                    registerSavedPartyIdentities(
-                        *ifo, SerializedIdentityContext::moduleGraph(name));
-                }
-                bindSavedRuntimeState();
-
-                restorePartyTransitionState(partyTransitionState);
-                publishSavedRuntimeState();
-
-                // Whether the world came from persisted state decides what gets
-                // restored, not whether the module's authored entry hook runs.
-                // Content relies on that hook every time it is entered, including
-                // when revisiting a module whose world state is restored. It runs
-                // as an event after the area's creature entries.
-                destination->signalLoaded();
-
-                // The party is formed anew in the destination: a place that names
-                // no one does not come along, the first member there leads, and
-                // a party carried over is formed again from its members. The
-                // creature under control takes the party's items, each
-                // announced once; only then do the other members' carried
-                // items join, and a companion leading the party takes the
-                // shared inventory.
-                _party.removeVacantMembers();
-                _party.takeItemsOnModuleLoad();
-                signalPartyEquipment();
-                if (partyCarriedOver) {
-                    _party.formAgainOnModuleLoad();
-                }
-                if (_party.player() && _party.getLeader() != _party.player()) {
-                    _party.passItemsToLeader();
-                }
-                destination->loadParty(
-                    entry,
-                    preservesSavedPlacement(context) && !prepared.placesPartyAtEntry);
-                if (!stillCurrent()) {
-                    return;
-                }
-                signalKeptEquippedOnLoad();
-                endPhase("party and saved state");
-
-                info(LogChannel::Loading, "Module '%s' loaded in %d ms", name, toMillis(std::chrono::steady_clock::now() - loadStart));
-
-                if (_loadScreen) {
-                    _loadScreen->setProgress(100);
-                }
-                render();
-                presentLoadFrame();
-                debug(LogChannel::Loading, "Module '%s' showed %d frames while loading, the longest gap %d ms",
-                      name, _loadFrames, toMillis(_longestLoadGap));
-
-                // The area's music replaces any menu music. It starts on arrival.
-                playMusic("");
-                _areaMusic.load(_module->area());
-
-                _globalFade.finishLoading(arrival);
-                if (!isConversationActive()) {
-                    openInGame();
-                }
-                loaded = true;
-                // A module whose area declares a swoop race starts it. Its
-                // scripts run the race, and end it by leaving the module.
-                startSwoopRace();
-            } catch (const LoadAbandonedException &) {
-                info(LogChannel::Loading, "Module '%s' was given up part-way: the application is quitting", name);
-                retireToMainMenu();
-            } catch (const std::exception &e) {
-                error("Failed loading module '" + name + "': " + std::string(e.what()), LogChannel::Loading);
-                // Source retirement is the commit boundary for an ordinary
-                // transition, just as resetGame is for a disk load. Authored or
-                // otherwise post-commit failure cannot resurrect the old world;
-                // retire the partial destination and land somewhere deliberate.
-                retireToMainMenu();
+        try {
+            more = runLoadStage(*load, until);
+        } catch (const LoadAbandonedException &) {
+            if (!load->screenUp) {
+                throw;
             }
-        });
+            info(LogChannel::Loading, "Module '%s' was given up part-way: the application is quitting", name);
+            retireToMainMenu();
+        } catch (const std::exception &e) {
+            if (!load->screenUp) {
+                throw;
+            }
+            error("Failed loading module '" + name + "': " + std::string(e.what()), LogChannel::Loading);
+            // Source retirement is the commit boundary for an ordinary
+            // transition, just as resetGame is for a disk load. Authored or
+            // otherwise post-commit failure cannot resurrect the old world;
+            // retire the partial destination and land somewhere deliberate.
+            retireToMainMenu();
+        }
+        if (!more && load->screenUp) {
+            endLoadingScreen();
+        }
     } catch (const LoadAbandonedException &) {
-        // Only the loading screen's first frame comes before the block. A
+        // Only the loading screen's first frame comes before the commit. A
         // module load has committed nothing yet and stays where it was; a
         // restored save is retired as after a failed load.
         info(LogChannel::Loading, "Module '%s' was given up before it started: the application is quitting", name);
-        if (!commitStarted) {
-            _screen = sourceScreen;
+        if (!load->commitStarted) {
+            _screen = load->sourceScreen;
         } else {
             retireToMainMenu();
         }
-        return false;
+        load->loaded = false;
+        more = false;
     } catch (const std::exception &e) {
         error("Module load escaped its failure boundary for '" + name +
                   "': " + e.what(),
               LogChannel::Loading);
-        if (!commitStarted) {
+        if (!load->commitStarted) {
             // Loading-screen preparation precedes runtime/resource commit. Its
             // presentation work is reversible without a parallel scene: the
             // authoritative source world remains the current session.
-            _screen = sourceScreen;
+            _screen = load->sourceScreen;
         } else {
             // A terminal-path dependency failed while retiring the published
             // destination. Do not expose a blank or resurrected old world.
             retireToMainMenu();
         }
+        load->loaded = false;
+        more = false;
+    }
+    if (!more && _load == load) {
+        _load.reset();
+    }
+    return more;
+}
+
+// How long a step that gives its frames back to the main loop reads rooms
+// for: a frame is then drawn at about the rate a load's own frames are.
+static constexpr std::chrono::milliseconds kLoadStepBudget {25};
+
+bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_clock::time_point> until) {
+    if (load.stage == ModuleLoad::Stage::Leaving) {
+        if (_module && !leaveSourceModule(load)) {
+            return false;
+        }
+        // The last point the load can be given up at with nothing changed.
+        // The transition it answers must still be the one the game stands
+        // by: the leaving work ran authored script.
+        if (load.request && (load.request->session != _runtimeSessionGeneration || !isCurrentModule(load.request->source))) {
+            debug(LogChannel::Loading, "Transition to '%s' was let go after its leaving work", load.name);
+            return false;
+        }
+        load.partyCarriedOver = _module && !load.initialSaveRestore;
+        load.sourceScreen = _screen;
+        beginLoadingScreen(load.name);
+        load.screenUp = true;
+        commitDestination(load);
+        load.session = _runtimeSessionGeneration;
+        load.stage = ModuleLoad::Stage::Rooms;
+    }
+    if (load.stage == ModuleLoad::Stage::Rooms) {
+        // Each room's model and walkmesh is read here, with no module and no
+        // scene yet to put it in: what a step leaves behind is held by the
+        // resource caches alone, and building the area finds it there.
+        while (load.roomsRead < load.rooms.size()) {
+            if (until && std::chrono::steady_clock::now() >= *until) {
+                return true;
+            }
+            const std::string &room = load.rooms[load.roomsRead++];
+            _services.resource.models.get(room);
+            _services.resource.walkmeshes.get(room, ResType::Wok);
+            if (!until) {
+                loadYield();
+            }
+        }
+        load.endPhase("reading the rooms");
+        load.stage = ModuleLoad::Stage::Building;
+    }
+    buildDestination(load);
+    return false;
+}
+
+// Exit scripts are part of the source module's last observable state. The
+// resulting working state remains a candidate until the resource/runtime
+// commit; a capture failure leaves the source graph authoritative.
+bool Game::leaveSourceModule(ModuleLoad &load) {
+    auto &prepared = load.prepared;
+    const std::string &name = load.name;
+    auto &entry = load.entry;
+    const bool initialSaveRestore = load.initialSaveRestore;
+    const bool resourcesCommitted = load.resourcesCommitted;
+    auto &sourceWorkingState = load.sourceWorkingState;
+    auto &partyTransitionState = load.partyTransitionState;
+    auto &travellingCompanions = load.travellingCompanions;
+    const auto endPhase = [&load](const char *phase) { load.endPhase(phase); };
+    // The loading picture comes up before the leaving work, which would
+    // otherwise hold the last frame of the module being left. Only the
+    // picture: the module keeps its screen and its sounds until it has
+    // been left, so its exit script finds them as it always has, and a
+    // load given up here has changed nothing.
+    try {
+        if (!_loadPictureUp) {
+            showLoadingPicture(name);
+        }
+    } catch (const LoadAbandonedException &) {
+        info(LogChannel::Loading, "Module '%s' was given up before it started: the application is quitting", name);
+        return false;
+    } catch (const std::exception &e) {
+        error("Failed showing the loading picture for module '" + name + "': " + e.what(), LogChannel::Loading);
         return false;
     }
-    return loaded;
+    // In TSL leaving a module counts no confusion as still at work, so
+    // each confusion power is offered again.
+    if (isTSL()) {
+        for (const auto &global : kConfusionActiveGlobals) {
+            setGlobalNumber(global, 0);
+        }
+    }
+    try {
+        _module->area()->runOnExitScript();
+    } catch (const std::exception &e) {
+        error("Source module exit script failed: " + std::string(e.what()), LogChannel::Loading);
+        return false;
+    }
+    clearDepartingActions();
+    sourceWorkingState = prepareCurrentModuleWorkingState(name);
+    if (!sourceWorkingState) {
+        return false;
+    }
+
+    try {
+        partyTransitionState = captureResidentPartyActions();
+        travellingCompanions = captureTravellingCompanions();
+    } catch (const std::exception &e) {
+        error(
+            "Unable to snapshot Party transition state: " +
+                std::string(e.what()),
+            LogChannel::Loading);
+        return false;
+    }
+
+    // Re-entering the same module must inspect the snapshot just captured,
+    // not the previously committed visit, and a module that discards its
+    // own saved state on entry is built afresh. Other destinations are
+    // unaffected because the candidate changed only the source archive
+    // and the discarded group. The director is asked all the same, now
+    // that the state the game enters with is settled: a destination
+    // prepared from anything else is prepared again here, with the exit
+    // script already run and the module being left still whole.
+    //
+    // A candidate whose resources are already committed has nothing left
+    // to inspect: restoreSaveLoad moved them into its commit, and only
+    // reaches here with no module to leave. This check is also the last
+    // point before the commit where the mounted sources may change. The
+    // entry autosave below publishes without adopting, which keeps it
+    // that way: if anything mounted after it, the commit's own refusal
+    // would fire with the source session already ended, and the catch
+    // would retire to the main menu even though the director kept the
+    // module being left whole.
+    if (boost::iequals(_module->name(), name) ||
+        modulesDiscardedOnEntering(name).count(boost::to_lower_copy(name)) > 0 ||
+        (!resourcesCommitted &&
+         _services.resource.director.isPreparationStale(
+             *prepared.resources, sourceWorkingState))) {
+        try {
+            prepared = prepareDestinationModule(
+                name, initialSaveRestore, sourceWorkingState);
+        } catch (const std::exception &e) {
+            error("Failed preparing snapshotted module '" + name +
+                      "': " + e.what(),
+                  LogChannel::Loading);
+            return false;
+        }
+    }
+
+    // Entering a module can write the autosave first, from the state the
+    // game is leaving and before the destination exists, so loading it
+    // enters the module again.
+    if (autosavesOnEntering(name)) {
+        writeEntryAutosave(prepared, entry, sourceWorkingState);
+    }
+    endPhase("leaving the source module");
+    return true;
+}
+
+void Game::commitDestination(ModuleLoad &load) {
+    auto &prepared = load.prepared;
+    const std::string &name = load.name;
+    const bool resourcesCommitted = load.resourcesCommitted;
+    auto &sourceWorkingState = load.sourceWorkingState;
+    const auto endPhase = [&load](const char *phase) { load.endPhase(phase); };
+    bool &commitStarted = load.commitStarted;
+    commitStarted = true;
+    _globalFade.request(GlobalFade::Direction::Out);
+    endSourceSession(name);
+    // No conversation speaks from a module start, a transition's
+    // or a save's, until the player arrives.
+    closeDialogGate();
+
+    if (!resourcesCommitted) {
+        _services.resource.director.commitModuleLoad(
+            std::move(prepared.resources));
+    }
+
+    // Resource publication is the only fallible destination commit.
+    // Adopt the frozen source snapshot only after it succeeds, so a
+    // destination that never publishes does not alter working state.
+    if (sourceWorkingState) {
+        _services.resource.director.adoptSaveWorkingState(
+            std::move(sourceWorkingState));
+    }
+
+    loadInGameMenus();
+    endPhase("loading screen, resources and menus");
+
+    if (_loadScreen) {
+        _loadScreen->setProgress(50);
+    }
+    render();
+    presentLoadFrame();
+
+    if (auto layout = _services.resource.layouts.get(resource::generated::parseIFO(*prepared.ifo).Mod_Entry_Area)) {
+        for (const auto &room : layout->rooms) {
+            load.rooms.push_back(room.name);
+        }
+    }
+}
+
+void Game::buildDestination(ModuleLoad &load) {
+    auto &prepared = load.prepared;
+    const std::string &name = load.name;
+    auto &entry = load.entry;
+    const bool initialSaveRestore = load.initialSaveRestore;
+    auto &partyTransitionState = load.partyTransitionState;
+    auto &travellingCompanions = load.travellingCompanions;
+    const auto endPhase = [&load](const char *phase) { load.endPhase(phase); };
+    const bool partyCarriedOver = load.partyCarriedOver;
+    bool &loaded = load.loaded;
+    const auto loadStart = load.loadStart;
+    _services.scene.graphs.get(kSceneMain).clear();
+    // A module starts with no conversation under way or asked for.
+    setDialogUnderWay(false);
+    dropConversationRequest();
+    _conversationRequestAdmitted = false;
+    if (isTSL()) {
+        _mouseLookHeld = false;
+    }
+
+    const auto &ifo = prepared.ifo;
+    ModuleLoadContext context = prepared.context;
+    bool restoringSavedWorld = restoresSavedWorld(context);
+
+    // Every module start takes its hour length from the module. A
+    // restored save has already set the calendar day and time of day
+    // from its own module record; any other start (a new game or a
+    // transition) keeps the day and time of day the world had and
+    // counts them in the destination's hours.
+    if (!initialSaveRestore) {
+        restoreWorldTime(*ifo, worldTimeDay(), worldTimeOfDay());
+    }
+
+    publishDestinationModule(name, *ifo, restoringSavedWorld);
+    _fadeArrival = _globalFade.beginArrival();
+    _fadeArrivalModule = _module;
+    auto destination = _module;
+    auto arrival = _fadeArrival;
+    auto stillCurrent = [&]() {
+        return destination == _module && arrival == _fadeArrival;
+    };
+    destination->load(
+        name,
+        *ifo,
+        *prepared.are,
+        *prepared.git,
+        restoringSavedWorld);
+    if (!stillCurrent()) {
+        return;
+    }
+    _loadedModules.insert(std::make_pair(name, destination));
+    endPhase("building the area");
+
+    // Structural construction is complete and the destination module
+    // is now the authoritative script caller. Authored gameplay begins
+    // here; failures from this point are terminal rather than rolled
+    // back as if arbitrary NWScript mutation were transactional. The
+    // creatures run their creation scripts on the area's first update,
+    // after the events the load has queued.
+
+    // Only a session without a player character gets the default
+    // party; one whose controlled companion was taken out keeps its
+    // parked player character.
+    if (_party.isEmpty() && !_party.actualPlayer()) {
+        loadDefaultParty();
+    }
+    // A companion or puppet that followed the party here is
+    // made again from the record it left with. A follower whose
+    // creature was destroyed is still listed with the party, and
+    // comes back from its roster record. The party's puppets are
+    // made again here too, before the area places the party.
+    retireTravellingCompanions(travellingCompanions);
+    _party.respawnVacantFollowers();
+    for (int puppet : _party.persistedState().puppetIds) {
+        _party.getAvailablePuppet(puppet, true);
+    }
+
+    // The game makes restored effects, actions and events visible before
+    // authored OnLoad/OnEnter scripts inspect or mutate them. Binding
+    // remains explicit and graph-local; only publication moves ahead
+    // of the entry hooks.
+    //
+    // A restored world names the party's representations by party
+    // identity. The roster is bound on every path by now - rebuilt
+    // from the save on a disk load, carried over on a revisit - so
+    // each one claims its identity before saved values bind
+    // through it.
+    if (restoringSavedWorld) {
+        registerSavedPartyIdentities(
+            *ifo, SerializedIdentityContext::moduleGraph(name));
+    }
+    bindSavedRuntimeState();
+
+    restorePartyTransitionState(partyTransitionState);
+    publishSavedRuntimeState();
+
+    // Whether the world came from persisted state decides what gets
+    // restored, not whether the module's authored entry hook runs.
+    // Content relies on that hook every time it is entered, including
+    // when revisiting a module whose world state is restored. It runs
+    // as an event after the area's creature entries.
+    destination->signalLoaded();
+
+    // The party is formed anew in the destination: a place that names
+    // no one does not come along, the first member there leads, and
+    // a party carried over is formed again from its members. The
+    // creature under control takes the party's items, each
+    // announced once; only then do the other members' carried
+    // items join, and a companion leading the party takes the
+    // shared inventory.
+    _party.removeVacantMembers();
+    _party.takeItemsOnModuleLoad();
+    signalPartyEquipment();
+    if (partyCarriedOver) {
+        _party.formAgainOnModuleLoad();
+    }
+    if (_party.player() && _party.getLeader() != _party.player()) {
+        _party.passItemsToLeader();
+    }
+    destination->loadParty(
+        entry,
+        preservesSavedPlacement(context) && !prepared.placesPartyAtEntry);
+    if (!stillCurrent()) {
+        return;
+    }
+    signalKeptEquippedOnLoad();
+    endPhase("party and saved state");
+
+    info(LogChannel::Loading, "Module '%s' loaded in %d ms", name, toMillis(std::chrono::steady_clock::now() - loadStart));
+
+    if (_loadScreen) {
+        _loadScreen->setProgress(100);
+    }
+    render();
+    presentLoadFrame();
+    debug(LogChannel::Loading, "Module '%s' showed %d frames while loading, the longest gap %d ms",
+          name, _loadFrames, toMillis(_longestLoadGap));
+
+    // The area's music replaces any menu music. It starts on arrival.
+    playMusic("");
+    _areaMusic.load(_module->area());
+
+    _globalFade.finishLoading(arrival);
+    if (!isConversationActive()) {
+        openInGame();
+    }
+    loaded = true;
+    // A module whose area declares a swoop race starts it. Its
+    // scripts run the race, and end it by leaving the module.
+    startSwoopRace();
 }
 
 void Game::retireActiveModuleRuntime() {
@@ -2971,8 +3208,7 @@ void Game::retireRuntimeSession() {
     _minutesPerHour = kDefaultMinutesPerHour;
     _worldTimeFraction = 0.0;
 
-    _nextModule.clear();
-    _nextEntry.clear();
+    dropScheduledTransition();
     _atStableSavePoint = false;
 }
 
@@ -3099,6 +3335,7 @@ Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor 
 }
 
 bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
+    assert(!isTransitionPending() && "a save restored while a transition is under way");
     info(LogChannel::Loading, "Loading savegame '%s'", slot.directory.filename().string());
     LoadEpochGuard loadEpochGuard {_timingDiscontinuity};
 
@@ -6118,33 +6355,148 @@ void Game::releaseInputOnModuleEntry() {
     _alternateActionsHeld = false;
 }
 
-void Game::loadNextModule() {
-    std::string target(_nextModule);
+bool Game::beginTransition() {
+    auto request = std::make_unique<TransitionRequest>();
+    request->asked = _transitionsAsked;
+    request->session = _runtimeSessionGeneration;
+    request->source = _module;
+    request->module = _nextModule;
+    request->entry = _nextEntry;
 
     // Capture the origin (current module + leader location) before the deferred
     // transition runs, so a turret module entered from a script can return here.
-    std::string originModule;
-    glm::vec3 originPosition(0.0f);
-    float originFacing = 0.0f;
-    bool haveOrigin = false;
     if (_module) {
-        originModule = _module->name();
+        request->originModule = _module->name();
         if (auto leader = _party.getLeader()) {
-            originPosition = leader->position();
-            originFacing = leader->getFacing();
-            haveOrigin = true;
+            request->originPosition = leader->position();
+            request->originFacing = leader->getFacing();
+            request->haveOrigin = true;
         }
     }
-    bool wasLifecycleActive = _turretLifecycle.active;
+    request->wasLifecycleActive = _turretLifecycle.active;
 
     releaseInputOnModuleEntry();
-    bool loaded = loadModule(_nextModule, _nextEntry);
+    const std::string &name = request->module;
+    info("Preparing module '" + name + "'", LogChannel::Loading);
+    unlockPlanetSongsOf(name);
+    try {
+        request->preparation = _services.resource.director.beginModulePreparation(
+            name, _services.resource.director.committedSaveWorkingState());
+        // The frames that wait for the destination show its loading picture.
+        if (_module) {
+            readyLoadingPicture(name);
+        }
+    } catch (const std::exception &e) {
+        error("Failed preparing module '" + name + "': " + e.what(), LogChannel::Loading);
+        dropScheduledTransition();
+        _timingDiscontinuity = true;
+        return false;
+    }
+    _transition = std::move(request);
+    return continueTransition();
+}
 
+bool Game::continueTransition() {
+    if (_load) {
+        return continueLoad();
+    }
+    // Only the request the game still stands by goes on: one a later
+    // scheduling superseded, one whose scheduling was taken back, and one
+    // asked in a session or a module that is no longer there are let go,
+    // and their preparation with them.
+    if (_transition->asked != _transitionsAsked || _nextModule.empty() ||
+        _transition->session != _runtimeSessionGeneration || !isCurrentModule(_transition->source)) {
+        debug(LogChannel::Loading, "Transition to '%s' was let go before its destination was ready", _transition->module);
+        endTransition();
+        return !_nextModule.empty() && beginTransition();
+    }
+    std::unique_ptr<resource::PreparedModuleLoad> resources;
+    PreparedDestinationModule prepared;
+    try {
+        resources = _transition->preparation->poll();
+        if (!resources) {
+            return true;
+        }
+        prepared = validateDestination(std::move(resources), /*initialSaveRestore=*/false);
+    } catch (const std::exception &e) {
+        error("Failed preparing module '" + _transition->module + "': " + e.what(), LogChannel::Loading);
+        dropScheduledTransition();
+        endTransition();
+        return false;
+    }
+
+    auto request = std::move(_transition);
+    // A picture a frame has already shown is not shown a second time.
+    _loadPictureUp = request->pictureShown;
+    auto load = beginLoad(
+        std::move(prepared),
+        request->entry,
+        /*initialSaveRestore=*/false,
+        /*resourcesCommitted=*/false,
+        nullptr);
+    load->request = std::move(request);
+    return continueLoad();
+}
+
+// Once the source module is left the load answers to nothing that was asked
+// before: it is the session's own, and goes on while that session lasts and
+// no other module has been made in it. A transition scheduled while it goes
+// on is dropped when it ends, as one scheduled during a load always was.
+bool Game::continueLoad() {
+    auto load = _load;
+    if (load->stage != ModuleLoad::Stage::Leaving && (load->session != _runtimeSessionGeneration || _module)) {
+        debug(LogChannel::Loading, "The load of '%s' was let go: its session ended", load->name);
+        _load.reset();
+        return false;
+    }
+    if (stepLoad(std::chrono::steady_clock::now() + kLoadStepBudget)) {
+        return true;
+    }
+    dropScheduledTransition();
+    if (load->loaded) {
+        enterScheduledMinigame(*load->request);
+    }
+    // The frame goes on in the module the load arrived in, as it does after
+    // a load that never waited.
+    return false;
+}
+
+// The load's source is gone, so it ends as a step that failed after the
+// commit ends it: at the main menu, with its scheduling dropped.
+void Game::failLoadBetweenSteps(const std::string &what) {
+    auto load = _load;
+    error("Failed showing the loading screen for module '" + load->name + "': " + what, LogChannel::Loading);
+    retireToMainMenu();
+    endLoadingScreen();
+    dropScheduledTransition();
+    if (_load == load) {
+        _load.reset();
+    }
+}
+
+// By owner, so that a module since let go is not taken for none, and a
+// request made with no module still answers to none.
+bool Game::isCurrentModule(const std::weak_ptr<Module> &module) const {
+    return !module.owner_before(_module) && !_module.owner_before(module);
+}
+
+void Game::dropScheduledTransition() {
     _nextModule.clear();
     _nextEntry.clear();
-    if (!loaded) {
-        return;
-    }
+}
+
+void Game::endTransition() {
+    _transition.reset();
+    _timingDiscontinuity = true;
+}
+
+void Game::enterScheduledMinigame(const TransitionRequest &request) {
+    const std::string &target = request.module;
+    std::string originModule = request.originModule;
+    glm::vec3 originPosition = request.originPosition;
+    float originFacing = request.originFacing;
+    bool haveOrigin = request.haveOrigin;
+    const bool wasLifecycleActive = request.wasLifecycleActive;
 
     // A transition into an area declaring a minigame enters its minigame session
     // automatically. A session scheduled by startturretgame carries the origin
@@ -6217,12 +6569,14 @@ void Game::resetDriveAcceleration() {
 }
 
 void Game::scheduleModuleTransition(const std::string &moduleName, const std::string &entry) {
+    ++_transitionsAsked;
     _nextModule = moduleName;
     _nextEntry = entry;
     _moduleTransitionMovies = std::queue<std::string>();
 }
 
 void Game::scheduleModuleTransitionWithMovies(const std::string &moduleName, const std::string &entry, std::vector<std::string> movies) {
+    ++_transitionsAsked;
     _nextModule = moduleName;
     _nextEntry = entry;
     _moduleTransitionMovies = std::queue<std::string>();
@@ -7106,7 +7460,7 @@ glm::ivec2 Game::movePointerForOpening(glm::ivec2 position) {
     return back;
 }
 
-void Game::showLoadingPicture(const std::string &moduleName) {
+void Game::readyLoadingPicture(const std::string &moduleName) {
     if (!_loadScreen) {
         _loadScreen = tryLoadGUI<LoadingScreen>();
     }
@@ -7114,15 +7468,15 @@ void Game::showLoadingPicture(const std::string &moduleName) {
         _loadScreen->setModuleImage(moduleName);
         _loadScreen->setProgress(0);
     }
+}
+
+void Game::showLoadingPicture(const std::string &moduleName) {
+    readyLoadingPicture(moduleName);
     _loadPictureUp = true;
     presentLoadFrame();
 }
 
-void Game::withLoadingScreen(const std::string &moduleName, const std::function<void()> &block) {
-    struct LoadPictureGuard {
-        bool &value;
-        ~LoadPictureGuard() { value = false; }
-    } loadPictureGuard {_loadPictureUp};
+void Game::beginLoadingScreen(const std::string &moduleName) {
     // The picture is up before the work starts, and before the loading music
     // is decoded.
     if (!_loadPictureUp) {
@@ -7132,7 +7486,9 @@ void Game::withLoadingScreen(const std::string &moduleName, const std::function<
     applySoundMode();
     render();
     startLoadMusic();
-    block();
+}
+
+void Game::endLoadingScreen() {
     // KotOR's loading screen takes its music with it; TSL's plays on until
     // the area's sounds start. The transition list is cleared at the load's
     // end.
@@ -7142,6 +7498,16 @@ void Game::withLoadingScreen(const std::string &moduleName, const std::function<
     _loadComesWithMovies = false;
     // Player input returns once a load is done.
     _playerInputBlocked = false;
+}
+
+void Game::withLoadingScreen(const std::string &moduleName, const std::function<void()> &block) {
+    struct LoadPictureGuard {
+        bool &value;
+        ~LoadPictureGuard() { value = false; }
+    } loadPictureGuard {_loadPictureUp};
+    beginLoadingScreen(moduleName);
+    block();
+    endLoadingScreen();
 }
 
 /**
@@ -12657,8 +13023,8 @@ void Game::consoleStartTurretGame(const ConsoleArgs &args) {
         _pendingTurret.haveOrigin = true;
     }
 
-    // Go through the normal deferred transition so the Type 2 detection in
-    // loadNextModule starts the minigame, exactly as a script entry would.
+    // Go through the normal deferred transition, which starts the minigame
+    // exactly as a script entry would.
     scheduleModuleTransition(target, "");
 
     _console.printLine(str(boost::format("turret: lifecycle scheduled origin=%s target=%s")

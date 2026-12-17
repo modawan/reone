@@ -302,7 +302,7 @@ int Engine::run() {
         if (quit || _quitDuringLoad) {
             break;
         }
-        if (_exitQueryAfterLoad) {
+        if (_exitQueryAfterLoad && !_game->isTransitionPending()) {
             _exitQueryAfterLoad = false;
             _game->queryExit();
         }
@@ -311,8 +311,10 @@ int Engine::run() {
         if (!_options.graphics.headless) {
             _services->audio.mixer.setFocusLost(unfocused);
         }
-        // Time spent without focus is not charged to the next frame.
-        if (unfocused) {
+        // Time spent without focus is not charged to the next frame. A
+        // transition under way goes on to its end, as a load asked for at
+        // once does, and holds the world meanwhile.
+        if (unfocused && !_game->isTransitionPending()) {
             std::this_thread::sleep_for(std::chrono::milliseconds {100});
             _ticks = clock.micros();
             continue;
@@ -325,7 +327,9 @@ int Engine::run() {
             // A handler can start a load. Once the application has quit
             // during one, what is left in the queue reaches nothing: the game
             // it was meant for has been given up.
-            while (!_events.empty() && !_quitDuringLoad) {
+            // What is typed or clicked while a transition waits for its
+            // destination waits too, as it does through a load's frames.
+            while (!_events.empty() && !_quitDuringLoad && !_game->isTransitionPending()) {
                 auto event = _events.front();
                 _events.pop();
                 if (_profiler->handle(event)) {
@@ -399,15 +403,28 @@ int Engine::run() {
                 _services->graphics.pbrTextures.refresh();
             }
             _services->graphics.context.clearColorDepth();
+            // Asked before the frame is drawn: a picture that cannot be drawn
+            // ends the transition.
+            const bool transitionFrame = _game->isTransitionPending();
             _game->render();
             _profiler->render();
             _console->render();
             imguiRender();
             if (_options.graphics.systemCursor) {
-                updateSystemCursor();
+                // A frame that waits for a load shows no pointer, as the
+                // load's own frames show none.
+                if (_game->isTransitionPending()) {
+                    showCursor(false);
+                } else {
+                    updateSystemCursor();
+                }
             }
-            captureIfRequested(quit);
+            // A capture waits for the first frame after the transition.
+            if (!transitionFrame) {
+                captureIfRequested(quit);
+            }
             _window->swap();
+            _game->framePresented();
         });
         _profiler->measure(kMainThreadName, kProfilerRenderAudioTimeIndex, [this]() {
             _services->audio.mixer.render();
@@ -456,6 +473,12 @@ void Engine::initAutomationCommands() {
 void Engine::processScriptedCommands(bool &quit) {
     if (_scriptQuitRequested) {
         quit = true;
+        return;
+    }
+    // A command file waits for a transition as what is typed does, and a
+    // pause does not count the frames it holds: how many there are depends on
+    // how long the destination takes.
+    if (_game->isTransitionPending()) {
         return;
     }
     if (_captureRequest) {
@@ -534,7 +557,7 @@ void Engine::processEvents(bool &quit) {
         }
         if (sdlEvent.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && _window->isAssociatedWith(sdlEvent)) {
             // Asked once the load is done: the question needs a game to pause.
-            if (_inLoadFrame) {
+            if (_inLoadFrame || _game->isTransitionPending()) {
                 _exitQueryAfterLoad = true;
             } else {
                 _game->queryExit();

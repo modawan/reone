@@ -85,6 +85,7 @@ class Texture;
 
 namespace resource {
 
+class IModulePreparation;
 class PreparedModuleLoad;
 class SaveWorkingState;
 
@@ -289,6 +290,11 @@ public:
     void setLoadFramePump(LoadFramePump pump) { _loadFramePump = std::move(pump); }
     /** Draws what a loading frame shows: the loading screen or a movie, never the world being built. */
     void renderLoadFrame();
+    /**
+     * The frame last drawn with render has been presented. One drawn between
+     * two steps of a load counts as a frame of the load.
+     */
+    void framePresented();
     /**
      * A point in a module load between two pieces of work. When a frame is
      * due one is shown; otherwise this costs a clock read.
@@ -1091,6 +1097,10 @@ public:
     // Module loading
 
     /**
+     * Loads a module before returning. Not while a transition is pending
+     * (isTransitionPending()): the engine holds input and command files back
+     * until it ends. A transition only scheduled stays scheduled.
+     *
      * @param entry waypoint tag to spawn at, or empty string to spawn at default location
      */
     bool loadModule(
@@ -1101,10 +1111,20 @@ public:
     void scheduleModuleTransition(const std::string &moduleName, const std::string &entry);
     void scheduleModuleTransitionWithMovies(const std::string &moduleName, const std::string &entry, std::vector<std::string> movies);
     bool isModuleTransitionScheduled() const { return !_nextModule.empty(); }
+    /**
+     * Whether a scheduled transition has been taken up and waits for its
+     * destination, or a load is under way: one reading its rooms over several
+     * frames, or one that runs in one go. A transition only scheduled does not
+     * count. The world and its clock are held meanwhile and the frames show
+     * the loading picture; input and command files wait for the load's end.
+     */
+    bool isTransitionPending() const { return _transition || _load; }
 
     // Load a savegame. The slot is the durable identity discovered by
     // discoverSavedGames(); it is mounted verbatim rather than re-resolved, so
-    // the slot the player picked is the slot that gets loaded.
+    // the slot the player picked is the slot that gets loaded. Not while a
+    // transition is pending, as with loadModule. A transition only scheduled
+    // ends with the session, unless the save cannot be prepared.
     bool loadGame(const resource::SaveSlotDescriptor &slot);
 
     struct PreparedDestinationModule {
@@ -2081,6 +2101,11 @@ public:
         const std::string &name,
         bool initialSaveRestore,
         std::shared_ptr<const resource::SaveWorkingState> workingState);
+    void unlockPlanetSongsOf(const std::string &name);
+    /** Checks what the director prepared and makes it a destination to load. */
+    PreparedDestinationModule validateDestination(
+        std::unique_ptr<resource::PreparedModuleLoad> resources,
+        bool initialSaveRestore);
     bool restoreSaveLoad(PreparedSaveLoad prepared);
     bool loadPreparedModule(
         PreparedDestinationModule prepared,
@@ -2088,6 +2113,32 @@ public:
         bool initialSaveRestore,
         bool resourcesCommitted,
         std::shared_ptr<const resource::SaveWorkingState> sourceWorkingState = nullptr);
+    struct ModuleLoad;
+    /** The load under way, from the leaving of its source to its arrival. */
+    std::shared_ptr<ModuleLoad> _load;
+    std::shared_ptr<ModuleLoad> beginLoad(
+        PreparedDestinationModule prepared,
+        std::string entry,
+        bool initialSaveRestore,
+        bool resourcesCommitted,
+        std::shared_ptr<const resource::SaveWorkingState> sourceWorkingState);
+    /**
+     * Takes the load under way a step further, and ends it when it is done
+     * or has failed.
+     *
+     * @param until when a step that reads rooms stops, to give the frame
+     *        back; none for a load that runs to its end, showing its own
+     *        frames
+     * @return whether the load has more to do
+     */
+    bool stepLoad(std::optional<std::chrono::steady_clock::time_point> until);
+    bool runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_clock::time_point> until);
+    /** Whether the load under way has given its frame back between two steps. */
+    bool isLoadBetweenSteps() const;
+    /** @return whether the source module was left; it is whole if not */
+    bool leaveSourceModule(ModuleLoad &load);
+    void commitDestination(ModuleLoad &load);
+    void buildDestination(ModuleLoad &load);
     void validatePreparedDestination(
         const PreparedDestinationModule &prepared) const;
     void validatePartyLoad(const resource::Gff *partyTable) const;
@@ -2643,9 +2694,23 @@ private:
     bool _loadPictureUp {false};
 
     LoadFramePump _loadFramePump;
+    /** When the last frame of a load had been presented. */
     std::chrono::steady_clock::time_point _lastLoadFrame;
+    std::chrono::steady_clock::time_point _lastLoadYield;
+    /** When render last began to draw. */
+    std::chrono::steady_clock::time_point _renderBegun;
+    /**
+     * The frames presented since the load began, the ones it presents itself
+     * and the main loop's between its steps, and the longest time from the
+     * end of one to the drawing of the next. Those that waited for the
+     * destination came before it began.
+     */
     int _loadFrames {0};
     std::chrono::steady_clock::duration _longestLoadGap {};
+    /** Counts a frame of the load, presented just now and begun at \p begun. */
+    void countLoadFrame(std::chrono::steady_clock::time_point begun);
+    /** Draws the loading screen, if it loaded. */
+    void renderLoadingPicture();
     /** Shows a loading frame now, whether or not one is due. */
     void presentLoadFrame();
     bool _atStableSavePoint {false};
@@ -3041,7 +3106,65 @@ private:
     bool loadParty();
     /** Entering a module lets go of the left button and the alternate actions key. */
     void releaseInputOnModuleEntry();
-    void loadNextModule();
+
+    /**
+     * A scheduled transition taken up: the one request that may leave the
+     * module it was asked in and publish its destination. It holds the
+     * world's clocks from the frame it is taken up to the frame it ends,
+     * however it ends.
+     */
+    struct TransitionRequest {
+        /** The scheduling it answers; a later one supersedes it. */
+        uint64_t asked {0};
+        /**
+         * The session and the module it was asked in. The game owns the
+         * module: leaving it frees it, though the load it answers goes on.
+         */
+        uint64_t session {0};
+        std::weak_ptr<Module> source;
+        std::string module;
+        std::string entry;
+        std::unique_ptr<resource::IModulePreparation> preparation;
+        /** A frame has shown the loading picture while it waited. */
+        bool pictureShown {false};
+        /** Where a turret module entered by it returns to. */
+        std::string originModule;
+        glm::vec3 originPosition {0.0f};
+        float originFacing {0.0f};
+        bool haveOrigin {false};
+        bool wasLifecycleActive {false};
+    };
+    std::unique_ptr<TransitionRequest> _transition;
+    uint64_t _transitionsAsked {0};
+    /**
+     * Takes up the scheduled transition and starts preparing its destination.
+     * @return whether the frame is given to waiting for it
+     */
+    bool beginTransition();
+    /**
+     * Asks the transition taken up for its destination and starts loading it
+     * once it is there, if the request is still the one the game stands by.
+     * @return whether the frame is given to waiting for it or to loading it
+     */
+    bool continueTransition();
+    /**
+     * Whether \p module is the current module, or neither is any. A module
+     * since let go is neither.
+     */
+    bool isCurrentModule(const std::weak_ptr<Module> &module) const;
+    /** Takes back the scheduling of a transition. One taken up, and its movies, are not touched. */
+    void dropScheduledTransition();
+    /** Ends the transition taken up and starts the world's clocks afresh. */
+    void endTransition();
+    /** Ends a load between two of its steps whose frame could not be drawn. */
+    void failLoadBetweenSteps(const std::string &what);
+    /**
+     * Steps the load a scheduled transition began, in the frames the main
+     * loop gives it.
+     * @return whether the frame is given to it
+     */
+    bool continueLoad();
+    void enterScheduledMinigame(const TransitionRequest &request);
     /**
      * Pauses the world's sounds for the sound mode the game is in now, and
      * resumes them when it leaves it.
@@ -3219,11 +3342,17 @@ private:
      * sounds are left as they are.
      */
     void showLoadingPicture(const std::string &moduleName);
+    /** Readies the loading picture of the module named \p moduleName without showing a frame. */
+    void readyLoadingPicture(const std::string &moduleName);
     /**
      * Runs \p block behind the loading screen, showing the loading picture of
      * the module named \p moduleName unless it is up already.
      */
     void withLoadingScreen(const std::string &moduleName, const std::function<void()> &block);
+    /** Puts the loading screen up, as withLoadingScreen does before its block. */
+    void beginLoadingScreen(const std::string &moduleName);
+    /** Ends what the loading screen began, as withLoadingScreen does after its block. */
+    void endLoadingScreen();
 
     template <class T>
     std::unique_ptr<T> tryLoadGUI() {

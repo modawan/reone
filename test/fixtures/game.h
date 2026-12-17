@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <gmock/gmock.h>
 
 #include "reone/game/animations.h"
@@ -331,6 +332,10 @@ public:
     static void letConversationsSpeak(Game &game);
     static void setDialogGUI(Game &game, std::unique_ptr<DialogGUI> dialog);
     static void raiseTimingDiscontinuity(Game &game);
+    static int loadFrames(const Game &game);
+    /** Retires the active module alone, as a load does once its source is left. */
+    static void retireActiveModule(Game &game);
+    static std::chrono::steady_clock::duration longestLoadGap(const Game &game);
     static void initConsole(Game &game);
     static void setActiveModule(Game &game, bool active);
     static void setActiveModuleArea(Game &game, std::shared_ptr<Area> area);
