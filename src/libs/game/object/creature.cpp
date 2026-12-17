@@ -10295,6 +10295,11 @@ void Creature::onEventSignalled(const std::string &name) {
     if (!sounds) {
         return;
     }
+    // A footstep type with a rumble pattern shakes the controller when the
+    // step is near enough to the party leader, on any surface.
+    if (sounds->rumble) {
+        _game.playRumbleNear(*sounds->rumble, _position);
+    }
     // A step sounds one of three variants of the sound of the surface under
     // the creature, named by the surface; a surface without a name is silent.
     const int material = area->get().getSurfaceMaterial(_position);

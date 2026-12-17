@@ -17,6 +17,10 @@
 
 #pragma once
 
+#include <map>
+
+#include <glm/gtc/type_precision.hpp>
+
 #include "reone/audio/di/module.h"
 #include "reone/game/di/module.h"
 #include "reone/game/game.h"
@@ -108,6 +112,12 @@ private:
     std::unordered_map<int, SDL_Cursor *> _overlayCursors;
     /** The mouse buttons pressed over a black bar, by bit, whose releases are not passed on. */
     uint32_t _barPresses {0};
+    /** The controllers attached, opened as they come. */
+    std::map<SDL_JoystickID, SDL_Gamepad *> _gamepads;
+    /** The motor strengths last sent to the controllers, low and high frequency. */
+    glm::u16vec2 _rumbleSent {0};
+    /** When the motor strengths were last sent, in milliseconds. */
+    uint64_t _rumbleSentAt {0};
     bool _inLoadFrame {false};
     bool _quitDuringLoad {false};
     bool _exitQueryAfterLoad {false};
@@ -124,6 +134,7 @@ private:
     void showCursor(bool show);
     void updateSystemCursor();
     void setRelativeMouseMode(bool relative);
+    void rumbleGamepads(const glm::vec2 &strength);
 
     std::optional<input::Event> eventFromSDLEvent(const SDL_Event &sdlEvent) const;
     glm::ivec2 screenFromWindow(float x, float y) const;

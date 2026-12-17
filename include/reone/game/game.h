@@ -47,6 +47,7 @@
 #include "effect.h"
 #include "event.h"
 #include "floatingtext.h"
+#include "gamepadrumble.h"
 #include "globalfade.h"
 #include "gui/conversationautoskip.h"
 #include "gui/popupcolors.h"
@@ -313,6 +314,14 @@ public:
     std::optional<glm::ivec2> consumePointerWarp();
 
     /**
+     * @return the strength of a controller's left and right motors, 0 to 1 and
+     * by the option for it; none while a movie plays, while a pause, a menu or
+     * a transition holds the world, while a fade covers it, or on a screen with
+     * no world behind it
+     */
+    glm::vec2 rumbleStrength() const;
+
+    /**
      * Play a movie whose file is found, recording it as seen; a movie not
      * found plays nothing. The queued movies not yet played play first, the
      * movie after them unless it is one of them, and the queue is emptied;
@@ -501,6 +510,13 @@ public:
     void setInventoryFilter(InventoryFilter filter) { _inventoryFilter = filter; }
     MessageLog &messageLog() { return _messageLog; }
     FloatingText &floatingText() { return _floatingText; }
+    GamepadRumble &rumble() { return _rumble; }
+    /**
+     * Plays the pattern of \p cue for something at \p position, when the party
+     * leader is within its cutoff, or in a conversation the point sounds are
+     * heard from. It fades over the farther half of that.
+     */
+    void playRumbleNear(const RumbleCue &cue, const glm::vec3 &position);
     ScriptRunner &scriptRunner() { return *_scriptRunner; }
     /** The script runner, or null until the game is initialised. */
     ScriptRunner *scriptRunnerOrNull() { return _scriptRunner.get(); }
@@ -3177,6 +3193,8 @@ private:
     InventoryFilter _inventoryFilter {};
     MessageLog _messageLog;
     FloatingText _floatingText;
+    GamepadRumble _rumble;
+    bool fadeHoldsRumble() const;
     /** Skills, the first view, until another is chosen. */
     AbilitiesView _abilitiesView {};
     StatusSummaryAccumulator _statusSummary;

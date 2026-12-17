@@ -35,6 +35,8 @@ struct GameOptions {
     /** The mouse wheel moves the follow camera in and out. */
     bool wheelZoom {false};
     FeedbackOptions feedback;
+    /** How strongly controllers rumble, from 0, for not at all, to 100. */
+    int rumble {100};
     int clientDifficulty {1}; /**< Easy=0, Normal=1, Difficult=2, Default=3 */
     /** The graphics page's brightness, from 0 to kMaxBrightness; the renderer's gamma follows it. */
     int brightness {kDefaultBrightness};

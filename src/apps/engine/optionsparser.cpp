@@ -73,6 +73,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
         ("wheelzoom", value<bool>()->default_value(options->game.wheelZoom), "zoom the follow camera with the mouse wheel")     //
         ("grass", value<bool>()->default_value(options->graphics.grass), "enable grass")                                        //
         ("brightness", value<int>()->default_value(options->game.brightness), "brightness, from 0 to 100")                      //
+        ("rumble", value<int>()->default_value(options->game.rumble), "how strongly controllers rumble, from 0 to 100")         //
         ("forcespeed", value<bool>()->default_value(options->game.forceSpeed), "draw the speed blur (TSL)")                     //
         ("shadows", value<bool>()->default_value(options->graphics.shadows), "enable shadows")                                  //
         ("softshadows", value<bool>()->default_value(options->graphics.softShadows), "enable soft shadows")                     //
@@ -155,6 +156,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
     options->graphics.debugOutput = options->game.developer;
     options->graphics.systemCursor = vars["syscursor"].as<bool>();
     options->graphics.grass = vars["grass"].as<bool>();
+    options->game.rumble = glm::clamp(vars["rumble"].as<int>(), 0, 100);
     options->graphics.shadows = vars["shadows"].as<bool>();
     options->graphics.softShadows = vars["softshadows"].as<bool>();
     options->graphics.particles = vars["particles"].as<bool>();

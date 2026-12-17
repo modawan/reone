@@ -19,8 +19,11 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
+
+#include "gamepadrumble.h"
 
 namespace reone {
 
@@ -44,6 +47,8 @@ struct FootstepTypeSounds {
      * much. Zero leaves it to the step's priority group.
      */
     float pitchOffset {0.0f};
+    /** What a step rumbles with, if it does. */
+    std::optional<RumbleCue> rumble;
 };
 
 class IFootstepSounds {

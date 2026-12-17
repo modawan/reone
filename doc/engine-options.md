@@ -16,6 +16,7 @@ stretch | stretch the screen to the window's shape, see below | 0
 syscursor | show the cursor as the system's own cursor, see below | 0
 wheelzoom | zoom the follow camera with the mouse wheel | 0
 grass | enable grass | 1
+rumble | how strongly controllers rumble, from 0 for not at all to 100 | 100
 shadows | enable shadows | 1
 particles | enable emitter particles | 1
 pbr | enable physically-based rendering | 0

@@ -99,6 +99,13 @@ LauncherFrame::LauncherFrame() :
     _checkBoxWheelZoom = new wxCheckBox(this, wxID_ANY, "Zoom the Camera with the Mouse Wheel", wxDefaultPosition, wxDefaultSize);
     _checkBoxWheelZoom->SetValue(_config.wheelZoom);
 
+    auto labelRumble = new wxStaticText(this, wxID_ANY, "Controller Rumble", wxDefaultPosition, wxDefaultSize);
+    _sliderRumble = new wxSlider(this, wxID_ANY, _config.rumble, 0, 100, wxDefaultPosition, wxDefaultSize);
+
+    auto rumbleSizer = new wxBoxSizer(wxVERTICAL);
+    rumbleSizer->Add(labelRumble, wxSizerFlags(0).Expand());
+    rumbleSizer->Add(_sliderRumble, wxSizerFlags(0).Expand());
+
     // END Setup controls
 
     // Graphics
@@ -492,6 +499,7 @@ LauncherFrame::LauncherFrame() :
     topSizer2->Add(gameSizer, wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(_checkBoxDev, wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(_checkBoxWheelZoom, wxSizerFlags(0).Expand().Border(wxALL, 3));
+    topSizer2->Add(rumbleSizer, wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(topSizer, wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(new wxButton(this, WindowID::launch, "Launch"), wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(new wxButton(this, WindowID::saveConfig, "Save Configuration"), wxSizerFlags(0).Expand().Border(wxALL, 3));
@@ -523,6 +531,7 @@ void LauncherFrame::LoadConfiguration() {
         ("sharpen", value<bool>()->default_value(_config.sharpen))        //
         ("fullresworld", value<bool>()->default_value(_config.fullRes))   //
         ("stretch", value<bool>()->default_value(_config.stretch))        //
+        ("rumble", value<int>()->default_value(_config.rumble))           //
         ("texquality", value<int>()->default_value(_config.texQuality))   //
         ("anisofilter", value<int>()->default_value(_config.anisofilter)) //
         ("shadowres", value<int>()->default_value(_config.shadowres))     //
@@ -561,6 +570,7 @@ void LauncherFrame::LoadConfiguration() {
     _config.sharpen = vars["sharpen"].as<bool>();
     _config.fullRes = vars["fullresworld"].as<bool>();
     _config.stretch = vars["stretch"].as<bool>();
+    _config.rumble = vars["rumble"].as<int>();
     _config.texQuality = vars["texquality"].as<int>();
     _config.shadowres = vars["shadowres"].as<int>();
     _config.anisofilter = vars["anisofilter"].as<int>();
@@ -606,6 +616,7 @@ void LauncherFrame::SaveConfiguration() {
         "sharpen=",
         "fullresworld=",
         "stretch=",
+        "rumble=",
         "texquality=",
         "anisofilter=",
         "shadowres=",
@@ -650,6 +661,7 @@ void LauncherFrame::SaveConfiguration() {
     _config.sharpen = _checkBoxSharpen->IsChecked();
     _config.fullRes = _checkBoxFullRes->IsChecked();
     _config.stretch = _checkBoxStretch->IsChecked();
+    _config.rumble = _sliderRumble->GetValue();
     _config.texQuality = _choiceTextureQuality->GetSelection();
     _config.shadowres = _choiceShadowResolution->GetSelection();
     _config.anisofilter = _choiceAnisoFilter->GetSelection();
@@ -704,6 +716,7 @@ void LauncherFrame::SaveConfiguration() {
     config << "sharpen=" << (_config.sharpen ? 1 : 0) << std::endl;
     config << "fullresworld=" << (_config.fullRes ? 1 : 0) << std::endl;
     config << "stretch=" << (_config.stretch ? 1 : 0) << std::endl;
+    config << "rumble=" << _config.rumble << std::endl;
     config << "texquality=" << _config.texQuality << std::endl;
     config << "shadowres=" << _config.shadowres << std::endl;
     config << "anisofilter=" << _config.anisofilter << std::endl;
