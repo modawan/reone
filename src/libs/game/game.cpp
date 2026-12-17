@@ -1465,6 +1465,7 @@ void Game::update(float frameTime) {
     updateFrame(frameTime);
     applyPauseRequest();
     _worldWasHeld = holdsWorld();
+    R_PROFILE_PLOT("creatures", _module && _module->area() ? _module->area()->getObjectsByType(ObjectType::Creature).size() : 0);
 }
 
 void Game::updateFrame(float frameTime) {

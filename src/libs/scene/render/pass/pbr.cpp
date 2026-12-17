@@ -24,6 +24,7 @@
 #include "reone/graphics/meshregistry.h"
 #include "reone/graphics/pbrtextures.h"
 #include "reone/graphics/shaderregistry.h"
+#include "reone/graphics/statistic.h"
 #include "reone/graphics/texture.h"
 #include "reone/graphics/uniforms.h"
 #include "reone/system/logutil.h"
@@ -209,6 +210,7 @@ void PBRRenderPass::drawParticles(Texture &texture,
         _context.pushFaceCullMode(faceCulling);
     }
     _meshRegistry.get(MeshName::billboard).drawInstanced(particles.size(), _statistic);
+    _statistic.addParticles(static_cast<int>(particles.size()));
     if (faceCulling != prevFaceCulling) {
         _context.popFaceCullMode();
     }
