@@ -226,6 +226,18 @@ ModelNodeSceneNode *ModelSceneNode::getNodeByName(const std::string &name) {
     return it != _nodeByName.end() ? it->second : nullptr;
 }
 
+void ModelSceneNode::forEachLinkedNode(const std::function<void(const SceneNode *)> &visit) const {
+    for (const auto &[number, node] : _nodeByNumber) {
+        visit(node);
+    }
+    for (const auto &[name, node] : _nodeByName) {
+        visit(node);
+    }
+    for (const auto &[name, node] : _attachments) {
+        visit(node);
+    }
+}
+
 std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, const glm::vec3 &to, bool opaqueOnly, bool frontFacesOnly) const {
     std::optional<float> nearest;
     for (const auto &[number, node] : _nodeByNumber) {

@@ -97,6 +97,124 @@ void SceneGraph::clear() {
     _shadowStrength = 0.0f;
 }
 
+void SceneGraph::releaseUnheldNodes() {
+    // Nodes point to one another only by pointer, so the graph cannot tell a
+    // node another needs from one nothing needs. It lets nodes go a group at
+    // a time instead: nodes joined by any pointer form a group, and a group
+    // goes only when nothing outside the graph holds any node of it.
+    std::unordered_map<const SceneNode *, size_t> indices;
+    indices.reserve(_nodes.size());
+    for (auto &node : _nodes) {
+        indices.emplace(node.get(), indices.size());
+    }
+    std::vector<size_t> groups(indices.size());
+    for (size_t i = 0; i < groups.size(); ++i) {
+        groups[i] = i;
+    }
+    auto groupOf = [&groups](size_t i) {
+        while (groups[i] != i) {
+            groups[i] = groups[groups[i]];
+            i = groups[i];
+        }
+        return i;
+    };
+    std::vector<bool> held(indices.size(), false);
+    // A pointer is only looked up, never followed: it may name a node of
+    // another graph, or one already gone, and either keeps the group.
+    auto join = [&](size_t index, const SceneNode *other) {
+        if (!other) {
+            return;
+        }
+        auto it = indices.find(other);
+        if (it == indices.end()) {
+            held[index] = true;
+            return;
+        }
+        groups[groupOf(index)] = groupOf(it->second);
+    };
+    auto keep = [&](const SceneNode *node) {
+        if (auto it = indices.find(node); it != indices.end()) {
+            held[it->second] = true;
+        }
+    };
+    size_t index = 0;
+    for (auto &node : _nodes) {
+        if (node.use_count() > 1) {
+            held[index] = true;
+        }
+        join(index, node->parent());
+        for (auto *child : node->children()) {
+            join(index, child);
+        }
+        switch (node->type()) {
+        case SceneNodeType::Model:
+            static_cast<const ModelSceneNode &>(*node).forEachLinkedNode([&](const SceneNode *linked) {
+                join(index, linked);
+            });
+            break;
+        case SceneNodeType::Mesh: {
+            auto &mesh = static_cast<const MeshSceneNode &>(*node);
+            join(index, &mesh.model());
+            join(index, mesh.projectedBeamTarget());
+            break;
+        }
+        case SceneNodeType::Light:
+            join(index, &static_cast<const LightSceneNode &>(*node).model());
+            break;
+        default:
+            break;
+        }
+        if (auto maker = _makers.find(node.get()); maker != _makers.end()) {
+            join(index, maker->second);
+        }
+        ++index;
+    }
+    // What the graph itself still points to stays. After clear, that is at
+    // most the camera.
+    keep(_activeCamera);
+    keep(_shadowLight);
+    for (auto *light : _flareLights) {
+        keep(light);
+    }
+    for (auto *light : _activeLights) {
+        keep(light);
+    }
+    for (auto *light : _lights) {
+        keep(light);
+    }
+    for (auto *emitter : _emitters) {
+        keep(emitter);
+    }
+    for (auto *meshes : {&_opaqueMeshes, &_transparentMeshes, &_blendedDepthMeshes, &_shellMeshes, &_shadowMeshes}) {
+        for (auto *mesh : *meshes) {
+            keep(mesh);
+        }
+    }
+    for (auto *leafs : {&_opaqueLeafs, &_transparentLeafs}) {
+        for (auto &[parent, children] : *leafs) {
+            keep(parent);
+            for (auto *child : children) {
+                keep(child);
+            }
+        }
+    }
+    std::vector<bool> groupHeld(held.size(), false);
+    for (size_t i = 0; i < held.size(); ++i) {
+        if (held[i]) {
+            groupHeld[groupOf(i)] = true;
+        }
+    }
+    index = 0;
+    for (auto it = _nodes.begin(); it != _nodes.end(); ++index) {
+        if (groupHeld[groupOf(index)]) {
+            ++it;
+            continue;
+        }
+        _makers.erase(it->get());
+        it = _nodes.erase(it);
+    }
+}
+
 void SceneGraph::addRoot(std::shared_ptr<ModelSceneNode> node) {
     _modelRoots.push_back(std::move(node));
 }
@@ -1627,6 +1745,7 @@ std::shared_ptr<EmitterSceneNode> SceneGraph::newEmitter(ModelNode &modelNode) {
 
 std::shared_ptr<ParticleSceneNode> SceneGraph::newParticle(EmitterSceneNode &emitter) {
     auto node = newSceneNode<ParticleSceneNode, EmitterSceneNode &>(emitter);
+    _makers.emplace(node.get(), &emitter);
     return std::move(node);
 }
 
@@ -1638,6 +1757,7 @@ std::shared_ptr<GrassSceneNode> SceneGraph::newGrass(GrassProperties properties,
 
 std::shared_ptr<GrassClusterSceneNode> SceneGraph::newGrassCluster(GrassSceneNode &grass) {
     auto node = newSceneNode<GrassClusterSceneNode>();
+    _makers.emplace(node.get(), &grass);
     return std::move(node);
 }
 

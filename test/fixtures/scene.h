@@ -38,6 +38,7 @@ public:
     MOCK_METHOD(graphics::Texture &, render, (const glm::ivec2 &dim), (override));
 
     MOCK_METHOD(void, clear, (), (override));
+    MOCK_METHOD(void, releaseUnheldNodes, (), (override));
 
     MOCK_METHOD(void, setSpeedBlur, (bool enabled), (override));
     MOCK_METHOD(void, setSpeedBlurRatio, (float ratio), (override));

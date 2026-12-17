@@ -91,6 +91,10 @@ public:
     void setProjectedBeamTarget(const SceneNode &target);
     /** Leaves the beam without a target; it is not drawn until it has one. */
     void clearProjectedBeamTarget();
+    /** The node this mesh's beam is cast from, if it has one. */
+    const SceneNode *projectedBeamTarget() const {
+        return _projectedBeam && _projectedBeam->target ? &_projectedBeam->target->get() : nullptr;
+    }
 
 private:
     /** A beam's target and the geometry it is rebuilt in each frame. */
