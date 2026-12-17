@@ -2786,7 +2786,8 @@ static Variable AdjustReputation(const std::vector<Variable> &args, const Routin
     return Variable::ofNull();
 }
 
-// The module's resource name, where GetModuleName gives its Mod_Name.
+// The module's resource name in both games. GetModuleName gives its Mod_Name in
+// KotOR, and in TSL the name it was asked for under.
 static Variable GetModuleFileName(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
     auto module = ctx.game.module();
@@ -3090,10 +3091,11 @@ static Variable GetIsNeutral(const std::vector<Variable> &args, const RoutineCon
     return Variable::ofInt(regard && isNeutralReputation(*regard) ? 1 : 0);
 }
 
+// The player character in KotOR, and the party leader in TSL.
 static Variable GetPCSpeaker(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    auto player = ctx.game.party().player();
-    return Variable::ofObject(getObjectIdOrInvalid(player));
+    auto speaker = ctx.game.isTSL() ? ctx.game.party().getLeader() : ctx.game.party().player();
+    return Variable::ofObject(getObjectIdOrInvalid(speaker));
 }
 
 static Variable GetStringByStrRef(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -4398,7 +4400,7 @@ static Variable AddJournalQuestEntry(const std::vector<Variable> &args, const Ro
     }
 
     // Execute
-    ctx.game.journal().addEntry(szPlotID, nState, allowOverrideHigher);
+    ctx.game.journal().addEntry(szPlotID, nState, allowOverrideHigher, true);
     return Variable::ofNull();
 }
 
@@ -5640,7 +5642,6 @@ static Variable StartNewModule(const std::vector<Variable> &args, const RoutineC
     auto sMovie6 = getStringOrElse(args, 7, "");
 
     // Transform
-    auto moduleName = boost::to_lower_copy(sModuleName);
     auto waypoint = boost::to_lower_copy(sWayPoint);
     std::vector<std::string> movies;
     auto addMovie = [&movies](const std::string &movie) {
@@ -5655,11 +5656,11 @@ static Variable StartNewModule(const std::vector<Variable> &args, const RoutineC
     addMovie(sMovie5);
     addMovie(sMovie6);
 
-    // Execute
+    // Execute: the module keeps its name as the script wrote it.
     if (movies.empty()) {
-        ctx.game.scheduleModuleTransition(moduleName, waypoint);
+        ctx.game.scheduleModuleTransition(sModuleName, waypoint);
     } else {
-        ctx.game.scheduleModuleTransitionWithMovies(moduleName, waypoint, std::move(movies));
+        ctx.game.scheduleModuleTransitionWithMovies(sModuleName, waypoint, std::move(movies));
     }
     // During a conversation or the galaxy map's travel script the screen goes
     // black at once.
@@ -6008,13 +6009,19 @@ static Variable DoPlaceableObjectAction(const std::vector<Variable> &args, const
 
 static Variable GetFirstPC(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
+    ctx.game.party().startPCWalk();
     auto player = ctx.game.party().player();
     return Variable::ofObject(getObjectIdOrInvalid(player));
 }
 
+// KotOR has one player and no other. TSL goes on through the two companions
+// in the party.
 static Variable GetNextPC(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    return Variable::ofObject(kObjectInvalid);
+    if (!ctx.game.isTSL()) {
+        return Variable::ofObject(kObjectInvalid);
+    }
+    return Variable::ofObject(getObjectIdOrInvalid(ctx.game.party().nextPC()));
 }
 
 static Variable SetTrapDetectedBy(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -6166,11 +6173,15 @@ static Variable WriteTimestampedLogEntry(const std::vector<Variable> &args, cons
 
 static Variable GetModuleName(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    // The module's authored Mod_Name, not its resource name: shipped scripts
-    // compare the result case-sensitively and take substrings of it. Scripts do
-    // not run without a module, so the empty string here is only defensive.
+    // In KotOR the module's authored Mod_Name, and in TSL the name it was
+    // asked for under: shipped scripts compare the result and take substrings
+    // of it. Scripts do not run without a module, so the empty string here is
+    // only defensive.
     auto module = ctx.game.module();
-    return Variable::ofString(module ? module->localizedName() : "");
+    if (!module) {
+        return Variable::ofString("");
+    }
+    return Variable::ofString(ctx.game.isTSL() ? module->requestedName() : module->localizedName());
 }
 
 // The leader of an NPC faction is its member of the highest challenge rating

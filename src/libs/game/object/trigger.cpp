@@ -116,7 +116,7 @@ void Trigger::deserialize(
         deserializeAll(*utt, SerializedIdentityContext::templateResource(templateRes));
         captureAuthoredRecord(*utt, gff, kEntryFields);
         _linkedToModule.clear();
-        gff.readResRef(_linkedToModule, "LinkedToModule");
+        gff.readString(_linkedToModule, "LinkedToModule");
         gff.readLocString(_transitionDestin, "TransitionDestin", _services.resource.strings);
         _linkedTo = boost::to_lower_copy(gff.getString("LinkedTo"));
         _linkedToFlags = 0;
@@ -147,7 +147,7 @@ void Trigger::deserializeAll(
         boost::to_lower(_linkedTo);
     }
     gff.readByte(_linkedToFlags, "LinkedToFlags");
-    gff.readResRef(_linkedToModule, "LinkedToModule");
+    gff.readString(_linkedToModule, "LinkedToModule");
     gff.readBool(_autoRemoveKey, "AutoRemoveKey");
     if (gff.readString(_tag, "Tag")) {
         boost::to_lower(_tag);

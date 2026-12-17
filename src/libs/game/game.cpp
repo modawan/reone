@@ -1160,9 +1160,10 @@ void Game::initJournalNotifications() {
         _statusSummary.submitQuestSound(change.end);
         // A quest's experience is rounded to the nearest point and kept within
         // int range; anything below one point, NaN included, gives nothing.
+        // In KotOR a quest a script sets gives it with no status summary line.
         const float xp = _journal.plotXP(change.plotIndex) * change.xpPercentage + 0.5f;
         if (xp >= 1.0f) {
-            _party.awardXP(experienceInRange(xp), XPSource::Plot);
+            _party.awardXP(experienceInRange(xp), !isTSL() && change.fromScript ? XPSource::Script : XPSource::Plot);
         }
         // Messages' feedback names the quest.
         _messageLog.add(MessageLog::kFeedbackMessageType, MessageLog::Style::Normal,
@@ -2478,6 +2479,7 @@ Game::PreparedDestinationModule Game::prepareDestinationModule(
     std::shared_ptr<const resource::SaveWorkingState> workingState) {
     const auto start = std::chrono::steady_clock::now();
     auto prepared = validateDestination(
+        name,
         _services.resource.director.prepareModuleLoad(name, std::move(workingState)),
         initialSaveRestore);
     debug(LogChannel::Loading, "Module '%s' prepared in %d ms", prepared.name, toMillis(std::chrono::steady_clock::now() - start));
@@ -2485,6 +2487,7 @@ Game::PreparedDestinationModule Game::prepareDestinationModule(
 }
 
 Game::PreparedDestinationModule Game::validateDestination(
+    const std::string &name,
     std::unique_ptr<resource::PreparedModuleLoad> resources,
     bool initialSaveRestore) {
     PreparedDestinationModule prepared;
@@ -2496,6 +2499,8 @@ Game::PreparedDestinationModule Game::validateDestination(
     prepared.are = prepared.resources->areaAre();
     prepared.git = prepared.resources->areaGit();
     prepared.name = prepared.resources->moduleName();
+    // Spaces around the name or an extension after it are no part of it.
+    prepared.requestedName = boost::iequals(name, prepared.name) ? name : prepared.name;
     // GIT.UseTemplates is the world-representation discriminator.
     // Mod_IsSaveGame describes the surrounding IFO but cannot turn a
     // template GIT into an authoritative instance graph (or vice versa).
@@ -3231,10 +3236,11 @@ bool Game::leaveSourceModule(ModuleLoad &load) {
         // rooms' models: what is queued is called off and what was read is
         // given back, so the two readings never share the budget. A job
         // already reading keeps what it holds until it ends.
+        const std::string requestedName = prepared.requestedName;
         prepared = {};
         try {
             prepared = prepareDestinationModule(
-                name, initialSaveRestore, sourceWorkingState);
+                requestedName, initialSaveRestore, sourceWorkingState);
         } catch (const std::exception &e) {
             error("Failed preparing snapshotted module '" + name +
                       "': " + e.what(),
@@ -3340,6 +3346,7 @@ void Game::buildDestination(ModuleLoad &load) {
     }
 
     publishDestinationModule(name, *ifo, restoringSavedWorld);
+    _module->setRequestedName(prepared.requestedName);
     _fadeArrival = _globalFade.beginArrival();
     _fadeArrivalModule = _module;
     auto destination = _module;
@@ -4659,6 +4666,12 @@ void Game::deserializePartyMembers(resource::Gff &ptGff) {
             addMember(*savedMember);
         }
     }
+    // The leader joins first, but the companions keep the order they were saved in.
+    std::vector<int> joinOrder;
+    for (const auto &savedMember : savedMembers) {
+        joinOrder.push_back(savedMember->getInt("PT_MEMBER_ID", -1));
+    }
+    _party.setJoinOrder(joinOrder);
 }
 
 // A saved sort the journal's screen offers is taken; without one, the sort
@@ -7215,7 +7228,7 @@ bool Game::continueTransition() {
         if (!resources) {
             return true;
         }
-        prepared = validateDestination(std::move(resources), /*initialSaveRestore=*/false);
+        prepared = validateDestination(_transition->module, std::move(resources), /*initialSaveRestore=*/false);
     } catch (const std::exception &e) {
         error("Failed preparing module '" + _transition->module + "': " + e.what(), LogChannel::Loading);
         dropScheduledTransition();

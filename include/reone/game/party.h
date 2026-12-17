@@ -57,7 +57,7 @@ enum class XPSource {
     Stealth, /**< an area's pool; its payer shows the status summary */
     Console,
     Skill, /**< disarming and recovering mines */
-    Script /**< a script award naming a creature outside the party, or a class gained */
+    Script /**< a script award naming a creature outside the party, a class gained, or in KotOR a quest a script sets */
 };
 
 /**
@@ -177,6 +177,8 @@ public:
         RuntimeObjectRef<Object> lastTarget;
         /** The member's last combat-mode line; none is the idle line. */
         std::optional<int> combatMessage;
+        /** When the member joined: later members count higher. */
+        uint32_t joinOrder {0};
     };
 
     Party(Game &game) :
@@ -421,6 +423,21 @@ public:
     bool isRetainedRuntimeRepresentation(const Creature &creature) const;
 
     std::shared_ptr<Creature> getMemberByNPC(int npc) const;
+    /** TSL: GetFirstPC starts the walk of the companions in the party that GetNextPC takes. */
+    void startPCWalk() {
+        _nextPC = 0;
+        _pcWalk.clear();
+    }
+    /**
+     * The next companion in the party, in the order they joined, of at most
+     * two; none after them. One who leaves the party during the walk keeps its
+     * place in it.
+     */
+    std::shared_ptr<Creature> nextPC();
+    /** The companions in the party, the player character and a companion under control left out, in the order they joined. */
+    std::vector<int> companionsInJoinOrder() const;
+    /** The companions in \p npcs, in the party, joined in that order, before any other member. */
+    void setJoinOrder(const std::vector<int> &npcs);
     std::shared_ptr<Creature> getMember(int index) const;
     int getNPCByMemberIndex(int index) const;
 
@@ -926,6 +943,12 @@ private:
     std::shared_ptr<Creature> _player;
     std::shared_ptr<Creature> _actualPlayer;
     std::map<int, std::shared_ptr<Creature>> _npcBindings;
+    /** How far GetNextPC has walked the companions in the party. */
+    int _nextPC {0};
+    /** The companions of the walk under way, those who left the party since included. */
+    std::vector<int> _pcWalk;
+    /** The join order the next member to join takes. */
+    uint32_t _nextJoinOrder {0};
     std::vector<Member> _members;
     /** Whether the current module browses the roster (KotOR) or pages through it (TSL); see enterModule. */
     bool _rosterBrowsed {false};
