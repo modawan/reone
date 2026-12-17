@@ -164,6 +164,7 @@
 #include "reone/system/logger.h"
 #include "reone/system/logspec.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/randomutil.h"
 #include "reone/system/smallset.h"
 #include "reone/system/stream/memoryinput.h"
@@ -1771,6 +1772,7 @@ void Game::updateFrame(float frameTime) {
     // A conversation that waited under a menu goes on with the world.
     auto gui = getScreenGUI();
     if (gui) {
+        R_PROFILE_ZONE("GUI update");
         gui->update(_screen == Screen::Conversation && !_paused ? worldDt : dt);
     }
     if ((_screen == Screen::Turret || _screen == Screen::SwoopRace) && _hud) {
@@ -2661,6 +2663,7 @@ bool Game::stepLoad(std::optional<std::chrono::steady_clock::time_point> until) 
 static constexpr std::chrono::milliseconds kLoadStepBudget {25};
 
 bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_clock::time_point> until) {
+    R_PROFILE_ZONE("Game::runLoadStage");
     if (load.stage == ModuleLoad::Stage::Leaving) {
         if (_module && !leaveSourceModule(load)) {
             return false;
@@ -6662,6 +6665,7 @@ void Game::updateMovie(float dt) {
 static constexpr float kThirdPersonListenerShare = 0.75f;
 
 void Game::updateCamera(float dt, float worldDt) {
+    R_PROFILE_ZONE("Game::updateCamera");
     // The world cameras belong to a module's area: the main menu and character
     // generation have none.
     if (!_module) {
@@ -9006,6 +9010,7 @@ void Game::presentPassTarget(const TargetPass &pass) {
 // pause play. A target that stays listed and in view, or out of view for less
 // than a second, is kept; otherwise one is picked from what lies ahead.
 void Game::updatePassiveSelection(float dt) {
+    R_PROFILE_ZONE("Game::updatePassiveSelection");
     releaseTargetOnMove(dt);
     TargetPass pass;
     pass.target = _lastTarget.resolve();

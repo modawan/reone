@@ -94,6 +94,7 @@
 #include "reone/scene/types.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/randomutil.h"
 
 using namespace reone::audio;
@@ -3258,6 +3259,7 @@ bool Area::handleKeyDown(const input::KeyEvent &event) {
 }
 
 void Area::update(float dt) {
+    R_PROFILE_ZONE("Area::update");
     // Grass turned on for the first time in the area grows from here on.
     if (!_grassBuilt && _game.options().graphics.grass) {
         buildGrass();
@@ -3341,6 +3343,7 @@ bool Area::moveCreature(const std::shared_ptr<Creature> &creature, const glm::ve
 
 bool Area::moveCreatureByDistance(const std::shared_ptr<Creature> &creature,
                                   const glm::vec2 &dir, float speedDt, MoveFacing facing) {
+    R_PROFILE_ZONE("Area::moveCreatureByDistance");
     static glm::vec3 up {0.0f, 0.0f, 1.0f};
     static glm::vec3 zOffset {0.0f, 0.0f, 0.1f};
 
@@ -3446,6 +3449,7 @@ bool Area::findCreatureCollision(
     const glm::vec3 &destination,
     CreatureCollision &outCollision,
     std::optional<std::reference_wrapper<const Creature>> ignoredCreature) const {
+    R_PROFILE_ZONE("Area::findCreatureCollision");
     bool found = false;
     outCollision.time = 1.0f;
     // Where floors lie over others, a creature counts only across the heights
@@ -3516,6 +3520,7 @@ bool Area::isObjectSeen(const Creature &subject, const Object &object) const {
 }
 
 void Area::runSpawnScripts() {
+    R_PROFILE_ZONE("Area::runSpawnScripts");
     // Creation scripts can create creatures, so iterate with indices. A movie
     // started by one holds the rest until it ends.
     auto &creatures = _objectsByType[ObjectType::Creature];
@@ -3615,6 +3620,7 @@ void Area::onPartyLeaderMoved(bool roomChanged) {
 }
 
 void Area::updateRoomVisibility() {
+    R_PROFILE_ZONE("Area::updateRoomVisibility");
     if (_visibilityGraph) {
         if (auto position = roomViewPosition()) {
             auto walkmesh = _services.scene.graphs.get(_sceneName).findRoomWalkmesh(*position);
@@ -3710,6 +3716,7 @@ void Area::update3rdPersonCameraTarget() {
 }
 
 void Area::checkTriggersIntersection(const std::shared_ptr<Object> &triggerrer, bool fireTransitions, std::optional<glm::vec3> from) {
+    R_PROFILE_ZONE("Area::checkTriggersIntersection");
     // An area transition is entered only by a creature moving into it. Every
     // creature that does is announced to it; only one that moves the party
     // between modules sets it off.
@@ -4279,6 +4286,7 @@ bool Area::matchesCriterias(const Creature &creature, const SearchCriteriaList &
 }
 
 void Area::updatePerception(float dt) {
+    R_PROFILE_ZONE("Area::updatePerception");
     updatePerceptionPasses(dt, false);
 }
 

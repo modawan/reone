@@ -68,6 +68,7 @@
 #include "reone/game/debug.h"
 #include "reone/game/shaperules.h"
 #include "reone/scene/drawdebug.h"
+#include "reone/system/profilezone.h"
 
 namespace reone {
 
@@ -684,6 +685,7 @@ bool pathExists(const Pathfinder &pf, const glm::vec3 &from, const glm::vec3 &to
 }
 
 std::optional<Path> createPath(Pathfinder &pf, const glm::vec3 &from, const glm::vec3 &to) {
+    R_PROFILE_ZONE("createPath");
     for (int32_t i = 0; i < pf.paths.size(); ++i) {
         AStarPath &path = pf.paths[i];
         if (path.active) {

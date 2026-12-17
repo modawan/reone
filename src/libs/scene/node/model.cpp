@@ -41,6 +41,7 @@
 #include "reone/scene/types.h"
 #include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 
 using namespace reone::audio;
 using namespace reone::graphics;
@@ -122,6 +123,7 @@ void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
 }
 
 void ModelSceneNode::update(float dt) {
+    R_PROFILE_ZONE("ModelSceneNode::update");
     // A model outside the scene is not animated. A clip played after this
     // update blends in as usual.
     if (!_enabled) {
@@ -657,6 +659,7 @@ ModelSceneNode::AnimationBlendMode ModelSceneNode::getAnimationBlendMode(int fla
 }
 
 void ModelSceneNode::updateAnimations(float dt) {
+    R_PROFILE_ZONE("ModelSceneNode::updateAnimations");
     // Erase finished layers once they have blended out, whether they finished
     // or were faded out: a layer never holds its last pose.
     const auto layersEnd = _animChannels.begin() + static_cast<std::ptrdiff_t>(layerCount());
@@ -758,6 +761,7 @@ void ModelSceneNode::endLookAt() {
 // each held within its arc. The bone closes the gap over a quarter-second
 // time constant, so it turns at the same pace at any frame rate.
 void ModelSceneNode::applyLookAt(float dt) {
+    R_PROFILE_ZONE("ModelSceneNode::applyLookAt");
     if (!_lookAt) {
         return;
     }

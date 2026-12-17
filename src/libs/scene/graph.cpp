@@ -43,6 +43,7 @@
 #include "reone/scene/node/walkmesh.h"
 #include "reone/scene/render/pipeline.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 
 using namespace reone::graphics;
 
@@ -167,6 +168,7 @@ void SceneGraph::removeRoot(SoundSceneNode &node) {
 static constexpr float kForceSightPulsePeriod = 2.048f;
 
 void SceneGraph::update(float dt, std::optional<float> rootsDt) {
+    R_PROFILE_ZONE("SceneGraph::update");
     updateWalkmeshRevision();
     _forceSightPhase = std::fmod(_forceSightPhase + dt, kForceSightPulsePeriod);
     _textureTime += dt;
@@ -204,6 +206,7 @@ float SceneGraph::forceSightPulse() const {
 }
 
 void SceneGraph::cullRoots() {
+    R_PROFILE_ZONE("SceneGraph::cullRoots");
     const auto roomTest = _roomTest.lock();
     for (auto &root : _modelRoots) {
         if (!root->isEnabled() || !root->isRendered() || (roomTest && root->usage() != ModelUsage::Room && !roomTest->model(*root))) {
@@ -244,6 +247,7 @@ void SceneGraph::updateWalkmeshRevision() {
 }
 
 void SceneGraph::updateLighting() {
+    R_PROFILE_ZONE("SceneGraph::updateLighting");
     // Find closest lights and create a lookup
     auto closestLights = computeClosestLights(kMaxLights, [](auto &light, float distance2) {
         float radius = light.radius() + kLightRadiusBias;
@@ -330,6 +334,7 @@ void SceneGraph::updateSounds() {
 }
 
 void SceneGraph::refresh() {
+    R_PROFILE_ZONE("SceneGraph::refresh");
     _opaqueMeshes.clear();
     _transparentMeshes.clear();
     _blendedDepthMeshes.clear();
@@ -416,6 +421,7 @@ void SceneGraph::refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool
 }
 
 void SceneGraph::prepareOpaqueLeafs() {
+    R_PROFILE_ZONE("SceneGraph::prepareOpaqueLeafs");
     _opaqueLeafs.clear();
 
     std::vector<SceneNode *> bucket;
@@ -453,6 +459,7 @@ bool SceneGraph::hasShadowLight() const {
 }
 
 void SceneGraph::prepareTransparentLeafs() {
+    R_PROFILE_ZONE("SceneGraph::prepareTransparentLeafs");
     _transparentLeafs.clear();
 
     auto camera = _activeCamera->camera();
@@ -926,6 +933,7 @@ static glm::vec3 inverseDirection(const glm::vec3 &dir) {
 }
 
 bool SceneGraph::testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const {
+    R_PROFILE_ZONE("SceneGraph::testWalk");
     glm::vec3 originToDest(dest - origin);
     glm::vec3 dir(glm::normalize(originToDest));
     float maxDistance = glm::length(originToDest);
@@ -1262,6 +1270,7 @@ static std::optional<Walkmesh::Standing> standingRoomFace(const WalkmeshSceneNod
 }
 
 std::shared_ptr<WalkmeshSceneNode> SceneGraph::findRoomWalkmesh(const glm::vec3 &position) const {
+    R_PROFILE_ZONE("SceneGraph::findRoomWalkmesh");
     // The first room met; where floors lie over others, the first whose floor
     // under the point is at its level comes before it.
     const bool stacked = hasStackedFloors();
@@ -1291,6 +1300,7 @@ std::shared_ptr<WalkmeshSceneNode> SceneGraph::findRoomWalkmesh(const glm::vec3 
 }
 
 std::optional<RoomFace> SceneGraph::findRoomFace(const WalkmeshSceneNode &room, const glm::vec3 &position, RoomFaceProbe probe) const {
+    R_PROFILE_ZONE("SceneGraph::findRoomFace");
     static const std::set<uint32_t> kAllSurfaces = [] {
         std::set<uint32_t> all;
         for (uint32_t material = 0; material < Walkmesh::kSurfaceMaterialCount; ++material) {

@@ -141,6 +141,7 @@
 #include "reone/system/exception/validation.h"
 #include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/randomutil.h"
 #include "reone/system/timer.h"
 
@@ -2701,6 +2702,7 @@ void Creature::updateExcitement() {
 }
 
 void Creature::update(float dt) {
+    R_PROFILE_ZONE("Creature::update");
     // The update covers the creature's own time since the last one, whole,
     // so what counts it loses nothing at any frame rate; a clock that went
     // back, as one leaving a time stop does, covers none.
@@ -2804,6 +2806,7 @@ void Creature::runActions() {
 }
 
 void Creature::standOnGround() {
+    R_PROFILE_ZONE("Creature::standOnGround");
     if (auto area = spatialArea()) {
         area->get().groundCreature(*this);
     }
@@ -3348,6 +3351,7 @@ static std::optional<std::reference_wrapper<const StatePose>> findStatePose(int 
 }
 
 void Creature::updateModelAnimation() {
+    R_PROFILE_ZONE("Creature::updateModelAnimation");
     // A world-space animation of an animated cutscene holds the creature.
     if (holdsCutsceneAnimation()) {
         return;
@@ -10136,6 +10140,7 @@ static float remainingPathLength(const std::vector<glm::vec3> &points, uint32_t 
 bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float dt,
                           std::optional<std::reference_wrapper<const Object>> pathTarget,
                           bool straight) {
+    R_PROFILE_ZONE("Creature::navigateTo");
     _navigationFailed = false;
     _walkEndedShort = false;
     if (isMovementRestricted()) {
