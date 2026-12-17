@@ -4055,6 +4055,12 @@ static Variable DoDoorAction(const std::vector<Variable> &args, const RoutineCon
 
     // Execute
     auto caller = std::dynamic_pointer_cast<Creature>(getCaller(ctx));
+    // An ignore of any object, a door or not, lets the creature walk through
+    // it from then on, until it is told to ignore another.
+    if (caller && targetDoor && static_cast<DoorAction>(nDoorAction) == DoorAction::Ignore) {
+        caller->setIgnoredObject(targetDoor->id());
+        return Variable::ofNull();
+    }
     if (caller && targetDoor) {
         // Only a door opens.
         auto openDoor = [&]() -> std::shared_ptr<Action> {
