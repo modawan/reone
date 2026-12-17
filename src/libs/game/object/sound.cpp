@@ -185,11 +185,27 @@ bool Sound::loops() const {
     return _looping || (_sounds.size() == 1 && _continuous && !_randomPosition && _interval == 0);
 }
 
+static bool isFixedPitch(float variance) {
+    return variance >= 0.5f && variance <= 2.0f;
+}
+
+void Sound::setFixedVariance(float variance) {
+    const bool retune = !_looping && variance != _fixedVariance && isFixedPitch(variance);
+    _fixedVariance = variance;
+    if (!retune) {
+        return;
+    }
+    _loopPitch = variance;
+    if (_sceneNode) {
+        static_cast<SoundSceneNode &>(*_sceneNode).setPitch(variance);
+    }
+}
+
 // A fixed variance from 0.5 to 2 is the pitch, and the pitch variation is
 // then not used; otherwise the variation strays the pitch at random, up by up
 // to the variation or down by up to half of it.
 float Sound::nextPitch() const {
-    if (_fixedVariance >= 0.5f && _fixedVariance <= 2.0f) {
+    if (isFixedPitch(_fixedVariance)) {
         return _fixedVariance;
     }
     return audio::randomPitch(_pitchVariation);
@@ -230,10 +246,11 @@ void Sound::update(float dt) {
                 setActive(false);
                 return;
             }
-            // A loop plays at the sound's volume, unvaried.
+            // A loop plays at the sound's volume, unvaried, and at the
+            // pitch a script gave it.
             _clipVolumeShift = 0;
             _playedGain = currentGain();
-            sceneNode.playSound(_sounds.front(), _playedGain, _positional, true);
+            sceneNode.playSound(_sounds.front(), _playedGain, _positional, true, _loopPitch);
         }
         return;
     }

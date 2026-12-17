@@ -181,9 +181,9 @@ TEST(ItemPossession, the_returned_item_reports_and_spends_the_shared_stack) {
     EXPECT_EQ(1, harness.call("GetItemStackSize", {spike}).intValue);
 }
 
-// The object's own inventory still wins, so a companion carrying its own copy
-// of a tag is answered with that copy and not the party's.
-TEST(ItemPossession, an_objects_own_item_takes_precedence_over_the_shared_inventory) {
+// A party member's items are the party's, so one that also carries a copy of
+// its own is answered with the party's.
+TEST(ItemPossession, a_party_member_is_answered_from_the_shared_inventory_alone) {
     TestEngine &engine = testEngine();
     expectItemTables(engine);
     PossessionHarness harness;
@@ -195,24 +195,25 @@ TEST(ItemPossession, an_objects_own_item_takes_precedence_over_the_shared_invent
     party.companion->addItem(own);
 
     auto pc = harness.call("GetFirstPC", {});
-    EXPECT_EQ(own->id(), harness.possessedBy(pc, "K_COMPUTER_SPIKE"));
-    EXPECT_NE(shared->id(), harness.possessedBy(pc, "K_COMPUTER_SPIKE"));
+    EXPECT_EQ(shared->id(), harness.possessedBy(pc, "K_COMPUTER_SPIKE"));
 }
 
-// Equipment is still consulted before the shared inventory.
-TEST(ItemPossession, equipped_items_take_precedence_over_the_shared_inventory) {
+// What a party member wears is looked at after the shared inventory.
+TEST(ItemPossession, the_shared_inventory_takes_precedence_over_equipped_items) {
     TestEngine &engine = testEngine();
     expectItemTables(engine);
     PossessionHarness harness;
     auto party = makeControlledCompanionParty(harness.game());
 
-    auto shared = makeItem(harness.game(), kSpikeTag, 1, 5);
-    party.actualPlayer->addItem(shared);
     auto equipped = makeItem(harness.game(), kSpikeTag, kMeleeWeaponBaseItem, 1);
     ASSERT_TRUE(party.companion->equip(InventorySlots::rightWeapon, equipped));
 
     auto pc = harness.call("GetFirstPC", {});
     EXPECT_EQ(equipped->id(), harness.possessedBy(pc, "K_COMPUTER_SPIKE"));
+
+    auto shared = makeItem(harness.game(), kSpikeTag, 1, 5);
+    party.actualPlayer->addItem(shared);
+    EXPECT_EQ(shared->id(), harness.possessedBy(pc, "K_COMPUTER_SPIKE"));
 }
 
 // A creature outside the party keeps looking no further than itself: it finds

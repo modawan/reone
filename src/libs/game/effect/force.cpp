@@ -233,6 +233,12 @@ EffectApplicationResult BeamEffect::onApply(Object &object, EffectInstance &inst
     if (!showsBeam) {
         return EffectApplicationResult::Retained;
     }
+    // A beam whose effector is gone shows nothing, and isn't restored on a
+    // load, where a record with no effector shows from its creator.
+    if (!instance.restoring && !instance.boundObjectParameter(0)) {
+        instance.skipOnLoad = true;
+        return EffectApplicationResult::Retained;
+    }
     auto visual = std::make_shared<VisualEffect>(instance.integerParameter(0), instance.integerParameter(2) != 0, object.services());
     auto child = instance.linkedChild(visual);
     child.setIntegerParameter(1, instance.integerParameter(1));

@@ -961,6 +961,7 @@ void Effect::captureSaveFacingScriptArguments(
     const Game &game) {
     switch (_type) {
     case EffectType::Invalid:
+    case EffectType::Beam:
     case EffectType::Regenerate:
     case EffectType::Damage:
     case EffectType::DamageResistance:
