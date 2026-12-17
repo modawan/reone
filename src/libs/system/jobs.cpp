@@ -220,6 +220,7 @@ void JobService::wait(const std::shared_ptr<Job> &job) {
     if (t_onWorker) {
         throw std::logic_error("A job must not wait for another job: " + job->name());
     }
+    R_PROFILE_ZONE("JobService::wait");
     std::unique_lock<std::mutex> lock(_mutex);
     if (job->_ticket == 0) {
         throw std::logic_error("Job was never submitted");
@@ -374,6 +375,8 @@ void JobService::workerLoop() {
         auto outcome = JobState::Done;
         std::exception_ptr failure;
         try {
+            R_PROFILE_ZONE("job");
+            R_PROFILE_ZONE_NAME(job->name());
             JobContext context(job->_cancelRequested);
             run(context);
         } catch (...) {
