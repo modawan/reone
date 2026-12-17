@@ -697,6 +697,11 @@ ModuleObjectIdContext ModuleSnapshotBuilder::buildObjectIdContext(
     return ids;
 }
 
+uint8_t savedFlagByte(int value) {
+    const auto low = static_cast<uint8_t>(value);
+    return low == 0 && value != 0 ? 1 : low;
+}
+
 std::optional<SerializedScriptSituation> exportScriptSituation(
     const SavedScriptContinuation &continuation, std::string &error) {
     if (auto original = continuation.originalSavedSituation()) {
@@ -2072,7 +2077,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::buildGit(
     // or off.
     const auto &audio = area._ambientAudio;
     auto properties = Gff::Builder().type(kAreaPropertiesStructType).field(Gff::Field::newInt("MusicDelay", audio.musicDelay)).field(Gff::Field::newInt("MusicDay", audio.musicDay)).field(Gff::Field::newInt("MusicNight", audio.musicNight)).field(Gff::Field::newInt("MusicBattle", audio.musicBattle)).field(Gff::Field::newInt("AmbientSndDay", audio.ambientSoundDay)).field(Gff::Field::newInt("AmbientSndNight", audio.ambientSoundNight)).field(Gff::Field::newInt("AmbientSndDayVol", audio.ambientSoundDayVolume)).field(Gff::Field::newInt("AmbientSndNitVol", audio.ambientSoundNightVolume)).field(Gff::Field::newDword("StealthXPMax", area._maxStealthXP)).field(Gff::Field::newDword("StealthXPCurrent", area._currentStealthXP)).field(Gff::Field::newDword("StealthXPLoss", area._stealthXPDecrement)).field(Gff::Field::newByte("StealthXPEnabled", area.isStealthXPEnabled() ? 1 : 0)).build();
-    put(*properties, Gff::Field::newByte("Unescapable", area._unescapable));
+    put(*properties, Gff::Field::newByte("Unescapable", savedFlagByte(area._unescapable)));
     if (_game.isTSL()) {
         put(*properties, Gff::Field::newByte("DisableTransit", area._transitDisabled));
     }

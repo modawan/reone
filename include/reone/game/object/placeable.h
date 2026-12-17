@@ -93,6 +93,8 @@ public:
     bool isLocked() const { return _lock.isLocked(); }
     /** Whether nothing can be done with the placeable by a script's object action: its Static byte is not 0. */
     bool isStatic() const { return _static != 0; }
+    /** Whether the placeable stands in its open state. */
+    bool standsOpen() const;
     /** Whether the placeable shows its closed state. */
     bool isClosed() const;
     bool isNotBlastable() const { return _notBlastable; }
