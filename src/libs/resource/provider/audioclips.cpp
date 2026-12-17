@@ -24,6 +24,7 @@
 #include "reone/system/clock.h"
 #include "reone/system/jobs.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/stream/memoryinput.h"
 
 using namespace reone::audio;
@@ -138,6 +139,8 @@ public:
         _stage = Stage::Done;
     }
 
+    bool ended() const { return _stage == Stage::Done; }
+
     /** The clip once the lookup has ended; null when there is none. */
     const std::shared_ptr<AudioClip> &clip() const { return _clip; }
 
@@ -234,9 +237,13 @@ public:
             }
             _bytes.reset();
         }
-        if (auto bytes = _lookup.next(_lookups)) {
-            decode(std::move(*bytes));
-            return std::nullopt;
+        if (!_lookup.ended()) {
+            R_PROFILE_ZONE("read audio clip");
+            R_PROFILE_ZONE_NAME(_key);
+            if (auto bytes = _lookup.next(_lookups)) {
+                decode(std::move(*bytes));
+                return std::nullopt;
+            }
         }
         _ended = true;
         if (auto cache = _cache.lock()) {
@@ -323,6 +330,8 @@ std::shared_ptr<IPendingClip> AudioClips::request(const std::string &key) {
 }
 
 std::shared_ptr<AudioClip> AudioClips::doGet(const std::string &resRef, ResourceReads &reads) {
+    R_PROFILE_ZONE("read audio clip");
+    R_PROFILE_ZONE_NAME(resRef);
     ClipLookup lookup(resRef, _resources, _streamResources);
     while (auto bytes = lookup.next(reads)) {
         lookup.decoded(decodeClip(std::move(*bytes)));

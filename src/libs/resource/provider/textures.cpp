@@ -29,6 +29,7 @@
 #include "reone/system/exception/endofstream.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/threadutil.h"
 
@@ -198,6 +199,8 @@ static bool isDrawnAsOneImage(TextureUsage usage, const Texture &texture) {
 }
 
 std::shared_ptr<Texture> Textures::doGet(const std::string &resRef, TextureUsage usage, ResourceReads &reads) {
+    R_PROFILE_ZONE("read texture");
+    R_PROFILE_ZONE_NAME(resRef);
     std::optional<Texture::Features> features;
     const auto tgaSource = reads.locate(_resources, ResourceId(resRef, ResType::Tga));
     const auto tpcSource = reads.locate(_resources, ResourceId(resRef, ResType::Tpc));
