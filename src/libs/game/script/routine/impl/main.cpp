@@ -2611,13 +2611,9 @@ static Variable GetObjectByTag(const std::vector<Variable> &args, const RoutineC
     // Transform
     auto tag = boost::to_lower_copy(sTag);
 
-    // Execute
-    std::shared_ptr<Object> object;
-    if (!tag.empty()) {
-        object = ctx.game.module()->area()->getObjectByTag(tag, nNth);
-    } else {
-        object = ctx.game.party().player();
-    }
+    // Execute: the empty tag is looked up as any other, in the order objects
+    // with it came into the area.
+    auto object = ctx.game.module()->area()->getObjectByTag(tag, nNth);
     return Variable::ofObject(getObjectIdOrInvalid(object));
 }
 
@@ -5236,8 +5232,11 @@ static Variable TakeGoldFromCreature(const std::vector<Variable> &args, const Ro
 static Variable GetIsInConversation(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto oObject = getObject(args, 0, ctx);
-    // Execute
-    return Variable::ofInt(oObject->isInConversation());
+    // Execute: an object is in a conversation while the conversation it was
+    // drawn into still runs. A participant shown only in an animated
+    // cutscene's stunts is not.
+    const auto owner = oObject->dialogOwner();
+    return Variable::ofInt(owner && owner->dialogOwner() == owner);
 }
 
 static Variable GetPlotFlag(const std::vector<Variable> &args, const RoutineContext &ctx) {

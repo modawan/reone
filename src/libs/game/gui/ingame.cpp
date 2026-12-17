@@ -418,13 +418,13 @@ int subScreenId(InGameMenuTab tab) {
         return 3;
     case InGameMenuTab::Abilities:
         return 4;
-    case InGameMenuTab::Map:
+    case InGameMenuTab::Messages:
         return 5;
     case InGameMenuTab::Journal:
         return 6;
-    case InGameMenuTab::Options:
+    case InGameMenuTab::Map:
         return 7;
-    case InGameMenuTab::Messages:
+    case InGameMenuTab::Options:
         return 8;
     default:
         return 0;

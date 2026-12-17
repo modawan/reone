@@ -869,7 +869,7 @@ public:
     void onInGameMenuPageChanged();
     /** The roster index whose inventory the menu shows, or -1 when it is closed. */
     int inventoryMenuCharacter() const;
-    /** The SUBSCREEN_ID_* of the open in-game menu tab; 0 when the menu is closed. */
+    /** The sub-screen id of the open in-game menu tab (see game::subScreenId); 0 when the menu is closed. */
     int subScreenId() const;
     /** Control returns to this party member, who led as the conversation was handed on, when it ends. */
     void setPostDialogCharacterSwitch(const std::shared_ptr<Creature> &creature);

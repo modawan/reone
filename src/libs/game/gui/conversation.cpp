@@ -286,6 +286,13 @@ void Conversation::attachDialogParticipant(const std::shared_ptr<Object> &object
     }
 }
 
+void Conversation::attachListener(const std::string &listener) {
+    if (listener.empty() || boost::iequals(listener, kParticipantPlayer)) {
+        return;
+    }
+    attachDialogParticipant(resolveParticipantObject(listener, ParticipantSite::Listener));
+}
+
 void Conversation::releaseDialogParticipants(const std::shared_ptr<Object> &dialogOwner) {
     auto participants = std::move(_dialogParticipants);
     _dialogParticipants.clear();
@@ -490,6 +497,12 @@ int Conversation::indexOfFirstActive(const std::vector<Dialog::EntryReplyLink> &
     for (auto &link : links) {
         if (!isEntrySpeakerPresent(link.index)) {
             continue;
+        }
+        // The speaker of each entry tried joins the conversation, whether or
+        // not the entry is taken.
+        if (_dialog && link.index >= 0 && link.index < static_cast<int>(_dialog->entries.size()) &&
+            !_dialog->entries[link.index].speaker.empty()) {
+            attachDialogParticipant(resolveParticipantObject(_dialog->entries[link.index].speaker, ParticipantSite::Speaker));
         }
         bool active = isLinkActive(link);
         if (!isCurrent(generation)) {
@@ -756,8 +769,12 @@ void Conversation::loadEntry(int index, bool start) {
         attachDialogParticipant(resolveParticipantObject(_currentEntry->speaker, ParticipantSite::Speaker));
     }
 
-    // A one-liner is barked instead of opened: it lists no replies.
+    // A one-liner is barked instead of opened: it lists no replies, and its
+    // listener doesn't join the conversation.
     const bool oneLiner = start && isOneLiner(*_currentEntry);
+    if (!oneLiner) {
+        attachListener(_currentEntry->listener);
+    }
 
     // An entry's replies are listed when it ends.
     _replies.clear();
@@ -1348,6 +1365,10 @@ void Conversation::loadReplies() {
     // reply with a holding condition leads nowhere.
     _endReached = _replies.empty() || (activeCount == 1ll && _replies.front()->entries.empty());
 
+    // The listener of each reply listed joins the conversation.
+    for (const auto *reply : _replies) {
+        attachListener(reply->listener);
+    }
     unequipReplyParticipants();
     refreshReplies();
 }

@@ -595,9 +595,11 @@ void CastSpellAction::releaseItemDependency() {
 
 bool CastSpellAction::cancel(std::shared_ptr<Action>, Object &actor) {
     auto *creature = dyn_cast<Creature>(&actor);
-    // A cleared cast or item use leaves its caster attempting no spell.
+    // A cleared cast or item use leaves its caster aiming at nothing and
+    // attempting no spell.
     if (creature) {
         _game.combat().transferEquipment(*creature);
+        actor.spellScriptContext().clearActiveTarget();
         creature->setAttemptedSpellTarget(script::kObjectInvalid);
     }
     _services.game.projectiles.cancelSpell(_presentationId);
@@ -661,15 +663,15 @@ void CastSpellAction::finish(Object &caster, bool keepCastHold) {
         debug(LogChannel::GameCombat, "Spell finished: actor=%u spell=%d committed=%d released=%d", caster.id(), static_cast<int>(_spell->type), _committed, _dispatched);
     }
     auto *creature = dyn_cast<Creature>(&caster);
-    // The cast lets go of the spell target it set; a finished item use also
-    // leaves its user attempting no spell and aiming at nothing.
-    if (_ownsSpellTarget || (creature && _item)) {
-        caster.spellScriptContext().clearActiveTarget();
-        _ownsSpellTarget = false;
-    }
+    // A finished item use leaves its user aiming at nothing and attempting no
+    // spell. A finished spell or power leaves its target to scripts until the
+    // caster's queue is empty, its combat ends, the target falls, or another
+    // cast begins.
     if (creature && _item) {
+        caster.spellScriptContext().clearActiveTarget();
         creature->setAttemptedSpellTarget(script::kObjectInvalid);
     }
+    _ownsSpellTarget = false;
     releaseMovementRestriction(caster);
     _services.game.projectiles.cancelSpell(_presentationId);
     if (creature && !keepCastHold) {
