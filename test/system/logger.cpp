@@ -249,6 +249,36 @@ static std::ostream &operator<<(std::ostream &out, const CountedArgument &argume
     return out << "counted";
 }
 
+// Every line the listener below was given since the list was last cleared.
+static std::vector<std::tuple<LogChannel, LogSeverity, std::string>> g_heard;
+
+static void hear(LogChannel channel, LogSeverity severity, const std::string &message) {
+    g_heard.emplace_back(channel, severity, message);
+}
+
+TEST(Logger, should_pass_a_written_line_to_its_listener_without_time_or_backtrace) {
+    g_heard.clear();
+    Logger logger;
+    logger.init(LogSpec {}, std::make_unique<std::ostringstream>());
+    logger.setListener(hear);
+
+    logger.append("broken", LogChannel::Graphics, LogSeverity::Error);
+
+    ASSERT_EQ(1u, g_heard.size());
+    EXPECT_EQ(std::make_tuple(LogChannel::Graphics, LogSeverity::Error, std::string("broken")), g_heard.front());
+}
+
+TEST(Logger, should_not_pass_a_dropped_line_to_its_listener) {
+    g_heard.clear();
+    Logger logger;
+    logger.init(LogSpec {LogSeverity::Warn, {}}, std::make_unique<std::ostringstream>());
+    logger.setListener(hear);
+
+    logger.append("quiet", LogChannel::Global, LogSeverity::Info);
+
+    EXPECT_TRUE(g_heard.empty());
+}
+
 TEST(Logger, should_format_a_line_that_is_written) {
     std::stringbuf output;
     Logger logger;

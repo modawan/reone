@@ -24,6 +24,9 @@ namespace reone {
 
 class Logger : boost::noncopyable {
 public:
+    /** Takes a line's channel, severity and message, on the thread that logged it. */
+    using Listener = void (*)(LogChannel channel, LogSeverity severity, const std::string &message);
+
     static Logger instance;
 
     ~Logger() {
@@ -60,6 +63,13 @@ public:
      * meanwhile.
      */
     void setBacktraceSeverity(LogSeverity severity);
+
+    /**
+     * Passes every line written from here on to the listener as well, without
+     * its time or backtrace. The listener must not log. Call it before other
+     * threads log, since they read it without a lock.
+     */
+    void setListener(Listener listener) { _listener = listener; }
 
     void append(std::string message,
                 LogChannel channel,
@@ -111,6 +121,7 @@ private:
     // setBacktraceSeverity stores it and append loads it, both relaxed, as
     // the levels are.
     std::atomic<LogSeverity> _backtraceSeverity {LogSeverity::Error};
+    Listener _listener {nullptr};
     std::unique_ptr<std::ostream> _stream;
     std::optional<std::string> _filename;
     bool _inited {false};
