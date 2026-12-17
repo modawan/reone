@@ -125,9 +125,11 @@ public:
     MockStatistic();
     ~MockStatistic() override;
 
-    MOCK_METHOD(void, resetDrawCalls, (), (override));
+    MOCK_METHOD(void, reset, (), (override));
     MOCK_METHOD(void, incrementDrawCalls, (), (override));
+    MOCK_METHOD(void, addParticles, (int), (override));
     MOCK_METHOD(int, numDrawCalls, (), (const override));
+    MOCK_METHOD(int, numParticles, (), (const, override));
 };
 
 class MockTextureRegistry : public ITextureRegistry,

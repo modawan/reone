@@ -40,13 +40,13 @@ Inside the update step, zones named after their functions cover what takes a mea
 
 A module load can span frames, so it is also a section: a stretch marked across the timeline, from the start of leaving the old module until the new one has loaded. A door's load first waits for its files to be prepared, which shows as a job before the section. Loading a savegame does its own work before the section starts, and `Game::loadGame` times the whole of it.
 
-The lines the engine logs while a profiler is connected are on the timeline too, as messages, without their backtraces. What gets logged follows [logsev](logging.md#log-levels).
+The lines the engine logs while a profiler is connected are on the timeline too, as messages, without their backtraces. What gets logged follows [logsev](logging.md#log-levels). The plots count draw calls, particles drawn and the area's creatures, in each frame of the main loop. The frames a load draws on its own aren't counted.
 
 To time more of the engine, include `reone/system/profilezone.h` and put `R_PROFILE_ZONE("name")` at the start of a scope. It times the rest of that scope, which can hold one zone, and the name must be a string literal.
 
 `R_PROFILE_ZONE_NAME(name)` after it shows that one run of the zone under another name, built at run time. The statistics still count it under the zone's own name.
 
-A `ProfileSection` marks a stretch that spans frames, for as long as the object lives.
+`R_PROFILE_PLOT("name", value)` adds a point to a plot. A `ProfileSection` marks a stretch that spans frames, for as long as the object lives.
 
 A zone costs a few nanoseconds while Tracy records. Put one on work that takes a microsecond or more, and leave out functions called thousands of times a frame.
 

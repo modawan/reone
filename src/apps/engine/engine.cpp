@@ -405,7 +405,7 @@ int Engine::run() {
         });
         _profiler->measure(kMainThreadName, kProfilerRenderGraphicsTimeIndex, [this, &quit]() {
             R_PROFILE_ZONE("graphics");
-            _services->graphics.statistic.resetDrawCalls();
+            _services->graphics.statistic.reset();
             if (_options.graphics.pbr) {
                 _services->graphics.pbrTextures.refresh();
             }
@@ -417,6 +417,8 @@ int Engine::run() {
             _profiler->render();
             _console->render();
             imguiRender();
+            R_PROFILE_PLOT("draw calls", _services->graphics.statistic.numDrawCalls());
+            R_PROFILE_PLOT("particles", _services->graphics.statistic.numParticles());
             if (_options.graphics.systemCursor) {
                 // A frame that waits for a load shows no pointer, as the
                 // load's own frames show none.

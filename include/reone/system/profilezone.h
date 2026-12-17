@@ -35,6 +35,10 @@
 // Ends the current frame.
 #define R_PROFILE_FRAME_MARK() FrameMark
 
+// Adds value, a whole number, to the plot called name, which must be a string
+// literal.
+#define R_PROFILE_PLOT(name, value) TracyPlot(name, static_cast<int64_t>(value))
+
 // Names the calling thread, which Tracy does for the system's tools as well.
 // The main thread goes without: Tracy already knows it, and on Linux its name
 // is also the process's.
@@ -45,6 +49,7 @@
 #define R_PROFILE_ZONE(name)
 #define R_PROFILE_ZONE_NAME(name)
 #define R_PROFILE_FRAME_MARK()
+#define R_PROFILE_PLOT(name, value)
 #define R_PROFILE_THREAD_NAME(name)
 
 #endif
