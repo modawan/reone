@@ -4850,7 +4850,7 @@ std::vector<TransitionPortal> Area::transitionPresentationPortals() const {
     if (auto triggers = _objectsByType.find(ObjectType::Trigger); triggers != _objectsByType.end()) {
         for (auto &object : triggers->second) {
             const auto &trigger = static_cast<const Trigger &>(*object);
-            if (!trigger.linkedToModule().empty()) {
+            if (trigger.isAreaTransition()) {
                 addPortal(trigger, trigger.transitionDestin(), trigger.geometry());
             }
         }
