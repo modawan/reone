@@ -6529,6 +6529,11 @@ static Variable SetJournalQuestEntryPicture(const std::vector<Variable> &args, c
     return Variable::ofNull();
 }
 
+// An object has 96 local booleans in KotOR and 160 in TSL.
+static bool isLocalBooleanIndex(int index, const RoutineContext &ctx) {
+    return index >= 0 && index < (ctx.game.isTSL() ? 160 : 96);
+}
+
 static Variable GetLocalBoolean(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto oObject = getObject(args, 0, ctx);
@@ -6536,8 +6541,8 @@ static Variable GetLocalBoolean(const std::vector<Variable> &args, const Routine
 
     // Transform
 
-    // Execute
-    bool value = oObject->getLocalBoolean(nIndex);
+    // Execute: an index past the object's booleans reads FALSE.
+    bool value = isLocalBooleanIndex(nIndex, ctx) && oObject->getLocalBoolean(nIndex);
     return Variable::ofInt(static_cast<int>(value));
 }
 
@@ -6549,8 +6554,10 @@ static Variable SetLocalBoolean(const std::vector<Variable> &args, const Routine
 
     // Transform
 
-    // Execute
-    oObject->setLocalBoolean(nIndex, nValue);
+    // Execute: an index past the object's booleans is not set.
+    if (isLocalBooleanIndex(nIndex, ctx)) {
+        oObject->setLocalBoolean(nIndex, nValue);
+    }
     return Variable::ofNull();
 }
 
@@ -7632,23 +7639,15 @@ static Variable GetRacialSubType(const std::vector<Variable> &args, const Routin
     return Variable::ofInt(creature ? static_cast<int>(creature->subrace()) : -1);
 }
 
-// Add a signed delta to a named number global. IncrementGlobalNumber and
-// DecrementGlobalNumber are documented as failing with a warning when the
-// result would leave a global number's range, so a rejected call leaves the
-// stored value alone: it neither wraps nor clamps to the bound. Widened to
-// 64-bit so that an extreme amount cannot overflow before the bounds check
-// decides the call.
+// A number global changed by an amount stops at the ends of its range,
+// whichever way the amount goes.
 static void applyGlobalNumberDelta(
     const RoutineContext &ctx,
     const std::string &identifier,
     int64_t delta) {
 
-    int64_t result = static_cast<int64_t>(ctx.game.getGlobalNumber(identifier)) + delta;
-    if (result < Game::kMinGlobalNumber || result > Game::kMaxGlobalNumber) {
-        debug(LogChannel::ScriptActions, "Global number out of range: %s %d", identifier, result);
-        return;
-    }
-    ctx.game.setGlobalNumber(identifier, static_cast<int>(result));
+    const int64_t result = static_cast<int64_t>(ctx.game.getGlobalNumber(identifier)) + delta;
+    ctx.game.setGlobalNumber(identifier, static_cast<int>(std::clamp<int64_t>(result, Game::kMinGlobalNumber, Game::kMaxGlobalNumber)));
 }
 
 static Variable IncrementGlobalNumber(const std::vector<Variable> &args, const RoutineContext &ctx) {
