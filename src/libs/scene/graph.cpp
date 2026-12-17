@@ -1300,7 +1300,6 @@ std::shared_ptr<WalkmeshSceneNode> SceneGraph::findRoomWalkmesh(const glm::vec3 
 }
 
 std::optional<RoomFace> SceneGraph::findRoomFace(const WalkmeshSceneNode &room, const glm::vec3 &position, RoomFaceProbe probe) const {
-    R_PROFILE_ZONE("SceneGraph::findRoomFace");
     static const std::set<uint32_t> kAllSurfaces = [] {
         std::set<uint32_t> all;
         for (uint32_t material = 0; material < Walkmesh::kSurfaceMaterialCount; ++material) {
