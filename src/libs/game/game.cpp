@@ -897,6 +897,7 @@ Game::~Game() {
 }
 
 void Game::init() {
+    R_PROFILE_ZONE("Game::init");
     _options.game.activeKeybindsIndex = loadActiveKeybinds(_options.game.configurationPath, _options.game.activeKeybindsIndex);
     for (int i = 0; i < _options.game.keybinds.size(); ++i) {
         _options.game.keybinds.at(i) = KeybindOptions::load(_options.game.configurationPath, i);
@@ -2519,6 +2520,7 @@ struct Game::ModuleLoad {
     bool loaded {false};
     /** The scheduled transition the load answers, if it answers one. */
     std::unique_ptr<TransitionRequest> request;
+    std::optional<ProfileSection> profileSection;
     /** The session the source was left in: the load is that session's alone. */
     uint64_t session {0};
     /** The room models the destination's layout names, and how many are read. */
@@ -2563,6 +2565,7 @@ std::shared_ptr<Game::ModuleLoad> Game::beginLoad(
     std::shared_ptr<const resource::SaveWorkingState> sourceWorkingState) {
     auto load = std::make_shared<ModuleLoad>(*this);
     load->name = prepared.name;
+    load->profileSection.emplace("Load " + load->name);
     load->prepared = std::move(prepared);
     load->entry = std::move(entry);
     load->initialSaveRestore = initialSaveRestore;
@@ -2709,6 +2712,7 @@ bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_cloc
 // resulting working state remains a candidate until the resource/runtime
 // commit; a capture failure leaves the source graph authoritative.
 bool Game::leaveSourceModule(ModuleLoad &load) {
+    R_PROFILE_ZONE("Game::leaveSourceModule");
     auto &prepared = load.prepared;
     const std::string &name = load.name;
     auto &entry = load.entry;
@@ -2809,6 +2813,7 @@ bool Game::leaveSourceModule(ModuleLoad &load) {
 }
 
 void Game::commitDestination(ModuleLoad &load) {
+    R_PROFILE_ZONE("Game::commitDestination");
     auto &prepared = load.prepared;
     const std::string &name = load.name;
     const bool resourcesCommitted = load.resourcesCommitted;
@@ -2852,6 +2857,7 @@ void Game::commitDestination(ModuleLoad &load) {
 }
 
 void Game::buildDestination(ModuleLoad &load) {
+    R_PROFILE_ZONE("Game::buildDestination");
     auto &prepared = load.prepared;
     const std::string &name = load.name;
     auto &entry = load.entry;
@@ -3273,6 +3279,7 @@ void Game::resetGame() {
  * half-torn-down session are raised while the old one is still authoritative.
  */
 Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor &slot) {
+    R_PROFILE_ZONE("Game::prepareSaveLoad");
     PreparedSaveLoad prepared;
     prepared.session = _services.resource.director.prepareGameLoad(slot);
 
@@ -3337,6 +3344,7 @@ Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor 
 }
 
 bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
+    R_PROFILE_ZONE("Game::loadGame");
     assert(!isTransitionPending() && "a save restored while a transition is under way");
     info(LogChannel::Loading, "Loading savegame '%s'", slot.directory.filename().string());
     LoadEpochGuard loadEpochGuard {_timingDiscontinuity};
@@ -3373,6 +3381,7 @@ bool Game::loadGame(const resource::SaveSlotDescriptor &slot) {
 }
 
 bool Game::restoreSaveLoad(PreparedSaveLoad prepared) {
+    R_PROFILE_ZONE("Game::restoreSaveLoad");
     const NFO &nfo = prepared.nfo;
     _cheatUsed = nfo.cheatUsed;
     captureSaveResourceShadow({SaveResourceKind::Nfo, {}}, *prepared.saveInfo);

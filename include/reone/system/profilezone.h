@@ -17,8 +17,8 @@
 
 #pragma once
 
-// Marks for the Tracy profiler's timeline. In a build without ENABLE_TRACY
-// they compile to nothing.
+// Marks for the Tracy profiler's timeline. In a build without ENABLE_TRACY the
+// macros compile to nothing and ProfileSection does nothing.
 
 #ifdef TRACY_ENABLE
 
@@ -48,3 +48,28 @@
 #define R_PROFILE_THREAD_NAME(name)
 
 #endif
+
+namespace reone {
+
+// Marks a stretch of the profiler's timeline while it lives. Unlike a zone, it
+// can span frames. One that begins before a profiler connects isn't shown.
+class ProfileSection : boost::noncopyable {
+public:
+#ifdef TRACY_ENABLE
+    explicit ProfileSection(const std::string &name) :
+        _id(TracySectionEnter("%s", name.c_str())) {
+    }
+
+    ~ProfileSection() {
+        TracySectionLeave(_id);
+    }
+
+private:
+    uint32_t _id;
+#else
+    explicit ProfileSection(const std::string &) {
+    }
+#endif
+};
+
+} // namespace reone
