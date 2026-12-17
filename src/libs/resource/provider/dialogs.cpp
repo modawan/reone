@@ -22,6 +22,7 @@
 #include "reone/resource/provider/gffs.h"
 #include "reone/resource/resref.h"
 #include "reone/resource/strings.h"
+#include "reone/system/profilezone.h"
 
 namespace reone {
 
@@ -38,6 +39,8 @@ static constexpr int kSoundTakesVariation = 2;
 static constexpr int kSoundVariationAdded = 4;
 
 std::shared_ptr<Dialog> Dialogs::doGet(const std::string &resRef, ResourceReads &reads) {
+    R_PROFILE_ZONE("read dialog");
+    R_PROFILE_ZONE_NAME(resRef);
     auto &dlg = _gffs.entry(resRef, ResType::Dlg);
     reads.add(dlg.reads);
     if (!dlg.value) {
