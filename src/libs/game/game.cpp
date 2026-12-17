@@ -4328,7 +4328,7 @@ Game::PartyTable Game::parsePartyTable(const resource::Gff &ptGff) const {
         availableNpcs.size(), isTSL() ? Party::kK2NpcCount : Party::kK1NpcCount);
     for (size_t npc = 0; npc < npcCount; ++npc) {
         state.npcAvailable[npc] = availableNpcs[npc]->getBool("PT_NPC_AVAIL");
-        state.npcSelectable[npc] = availableNpcs[npc]->getBool("PT_NPC_SELECT", true);
+        state.npcSelectable[npc] = static_cast<int>(availableNpcs[npc]->getUint("PT_NPC_SELECT", 1));
     }
 
     const auto influences = ptGff.getList("PT_INFLUENCE");
@@ -4343,7 +4343,7 @@ Game::PartyTable Game::parsePartyTable(const resource::Gff &ptGff) const {
         state.puppetAvailable[puppet] =
             availablePuppets[puppet]->getBool("PT_PUP_AVAIL");
         state.puppetSelectable[puppet] =
-            availablePuppets[puppet]->getBool("PT_PUP_SELECT", true);
+            static_cast<int>(availablePuppets[puppet]->getUint("PT_PUP_SELECT", 1));
     }
 
     state.aiState = ptGff.getInt("PT_AISTATE");
@@ -11129,8 +11129,8 @@ std::shared_ptr<Creature> Game::spawnPuppet(int puppet, const glm::vec3 &positio
     if (!creature || !area) {
         return nullptr;
     }
-    creature->setPuppet(true);
-    // A spawned puppet drops its actions, commandable or not.
+    // A spawned puppet drops its actions, commandable or not. It counts as a
+    // puppet only once it joins the party.
     creature->clearAllActions(true, true);
     creature->setPosition(area->partySpawnPosition(position, *creature));
     creature->setFacing(facing);

@@ -114,6 +114,8 @@ public:
     static constexpr size_t kK2NpcCount = 12;
     static constexpr size_t kMaxNpcCount = kK2NpcCount;
     static constexpr size_t kMaxPuppetCount = 3;
+    /** The selectability answered for a slot that is not available. */
+    static constexpr int kUnavailableSelectability = 255;
     static constexpr size_t kGalaxyPlanetCount = 16;
     /** PT_TUT_WND_SHOWN holds one bit per tutorial window: six bytes in KotOR, 33 in TSL. */
     static constexpr size_t kK1TutorialShownBytes = 6;
@@ -142,10 +144,11 @@ public:
         int leader {-1};
         std::vector<int> puppetIds;
         std::array<bool, kMaxNpcCount> npcAvailable {};
-        std::array<bool, kMaxNpcCount> npcSelectable {};
+        /** Each slot's selectability, as a script last set it. */
+        std::array<int, kMaxNpcCount> npcSelectable {};
         std::array<int, kMaxNpcCount> influence {};
         std::array<bool, kMaxPuppetCount> puppetAvailable {};
-        std::array<bool, kMaxPuppetCount> puppetSelectable {};
+        std::array<int, kMaxPuppetCount> puppetSelectable {};
         int aiState {0};
         int followState {0};
         uint32_t galaxyPointCount {0};
@@ -165,9 +168,9 @@ public:
         std::vector<float> baseItemCostMultipliers;
 
         PersistedState() {
-            npcSelectable.fill(true);
+            npcSelectable.fill(1);
             influence.fill(kInfluenceNeverSet);
-            puppetSelectable.fill(true);
+            puppetSelectable.fill(1);
         }
     };
 
@@ -457,19 +460,22 @@ public:
 
     /** Persistent PartyTable selection policy for an available slot. */
     bool isRosterSelectable(const RosterIdentity &identity) const;
+    /** The selectability last set for an available slot, as it was given; 255 for a slot not available. */
+    int rosterSelectability(const RosterIdentity &identity) const;
     bool setRosterSelectable(
         const RosterIdentity &identity,
-        bool selectable);
+        int selectability);
 
     /**
-     * Add or replace the detached persistent record from a live creature.
-     * This does not implicitly bind the supplied module object.
+     * Make a slot available with a detached persistent record of a live
+     * creature. A slot already available keeps its record, and false is
+     * returned. This does not implicitly bind the supplied module object.
      */
     bool addAvailableRosterRecord(
         const RosterIdentity &identity,
         const std::shared_ptr<Creature> &creature);
 
-    /** Copy an authored UTC into a detached persistent roster record. */
+    /** As above, with the record copied from an authored UTC. */
     bool addAvailableRosterRecord(
         const RosterIdentity &identity,
         const std::string &blueprint);

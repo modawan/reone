@@ -6814,7 +6814,7 @@ static Variable SetNPCSelectability(const std::vector<Variable> &args, const Rou
 
     // Execute
     ctx.game.party().setRosterSelectable(
-        {RosterKind::Npc, nNPC}, nSelectability != 0);
+        {RosterKind::Npc, nNPC}, nSelectability);
     return Variable::ofNull();
 }
 
@@ -6823,11 +6823,12 @@ static Variable GetNPCSelectability(const std::vector<Variable> &args, const Rou
     auto nNPC = getInt(args, 0);
 
     // Execute
-    const RosterIdentity identity {RosterKind::Npc, nNPC};
-    if (!ctx.game.party().isRosterAvailable(identity)) {
-        return Variable::ofInt(-1);
+    // As it was set, or 255 for a slot not available; TSL answers -1 for 255.
+    int selectability = ctx.game.party().rosterSelectability({RosterKind::Npc, nNPC});
+    if (ctx.game.isTSL() && selectability == Party::kUnavailableSelectability) {
+        selectability = -1;
     }
-    return Variable::ofInt(ctx.game.party().isRosterSelectable(identity));
+    return Variable::ofInt(selectability);
 }
 
 static Variable ClearAllEffects(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -8408,9 +8409,13 @@ static Variable SaveNPCByObject(const std::vector<Variable> &args, const Routine
 
     auto creature = checkCreature(oidCharacter);
 
-    // Execute
-    creature->clearAllActions();
-    ctx.game.saveRosterState({RosterKind::Npc, nNPC}, *creature);
+    // Execute: a slot out of range saves nothing and leaves the creature be.
+    const RosterIdentity identity {RosterKind::Npc, nNPC};
+    if (!ctx.game.party().isRosterIdentityValid(identity)) {
+        return Variable::ofNull();
+    }
+    creature->clearAllActions(true);
+    ctx.game.saveRosterState(identity, *creature);
     return Variable::ofNull();
 }
 
@@ -8421,9 +8426,13 @@ static Variable SavePUPByObject(const std::vector<Variable> &args, const Routine
 
     auto creature = checkCreature(oidPuppet);
 
-    // Execute
-    creature->clearAllActions();
-    ctx.game.saveRosterState({RosterKind::Puppet, nPUP}, *creature);
+    // Execute: a slot out of range saves nothing and leaves the puppet be.
+    const RosterIdentity identity {RosterKind::Puppet, nPUP};
+    if (!ctx.game.party().isRosterIdentityValid(identity)) {
+        return Variable::ofNull();
+    }
+    creature->clearAllActions(true);
+    ctx.game.saveRosterState(identity, *creature);
     return Variable::ofNull();
 }
 
