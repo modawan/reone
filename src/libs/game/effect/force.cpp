@@ -51,10 +51,8 @@ namespace reone {
 
 namespace game {
 
-// The Force jump's leap starts this long after the jump, and comes down this
-// far short of the target.
+// The Force jump's leap starts this long after the jump.
 static constexpr uint32_t kForceJumpLeapDelayMilliseconds = 300;
-static constexpr float kForceJumpLandingRange = 1.4f;
 
 // Visual effects (visualeffects.2da rows).
 static constexpr int kForceJumpVisual = 1002;
@@ -176,7 +174,9 @@ EffectApplicationResult ForceJumpDelayedEffect::onApply(Object &object, EffectIn
     jumper->setOrientationLock(target->id());
     auto area = object.game().module()->area();
     const auto direction = unitDirection(target->position() - jumper->position());
-    auto destination = target->position() - direction * kForceJumpLandingRange;
+    // It comes down short of the target by the reach of a choreographed
+    // attack, which in KotOR grows with the two creatures' sizes.
+    auto destination = target->position() - direction * jumper->desiredAttackRange(*target, true);
     if (!area->isSafeLocationPoint(destination, *target)) {
         // With no room for the target there, the jumper comes down where the
         // target stands. The target is ordered off its spot, which lets go of
@@ -246,7 +246,6 @@ EffectApplicationResult BeamEffect::onApply(Object &object, EffectInstance &inst
     child.markGeneratedForLoad();
     child.objectParameters = instance.objectParameters;
     child.objectParameterObjects = instance.objectParameterObjects;
-    child.setCategory(EffectCategory::Magical);
     object.applyEffect(std::move(child));
     return EffectApplicationResult::Retained;
 }

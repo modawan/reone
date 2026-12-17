@@ -16,6 +16,7 @@
  */
 
 #include <algorithm>
+#include <limits>
 #include <optional>
 #include <set>
 
@@ -535,7 +536,7 @@ EffectApplicationResult RegenerateEffect::onApply(Object &object, EffectInstance
     return EffectApplicationResult::Retained;
 }
 
-void RegenerateEffect::onUpdate(Object &object, const EffectInstance &instance, float) {
+void RegenerateEffect::onUpdate(Object &object, const EffectInstance &instance, float dt) {
     auto *creature = dyn_cast<Creature>(&object);
     auto &game = object.game();
     if (object.isDead()) {
@@ -556,12 +557,16 @@ void RegenerateEffect::onUpdate(Object &object, const EffectInstance &instance, 
     }
 
     // Regeneration runs on the creature's own time, which a time stop may
-    // leave running. With no interval it never heals; otherwise the time
-    // since the last heal must exceed integer 1. A last heal ahead of now
-    // counts from now.
-    const int interval = instance.integerParameter(1);
-    if (interval <= 0) {
+    // leave running. The time since the last heal must exceed the interval,
+    // which is short and fixed for an interval of 0, whatever the frame rate.
+    // With an interval below 0 it never heals. A last heal ahead of now counts
+    // from now.
+    int interval = instance.integerParameter(1);
+    if (interval < 0) {
         return;
+    }
+    if (interval == 0) {
+        interval = kShortestIntervalMilliseconds;
     }
     const uint64_t now = game.activeTimeMilliseconds(object);
     uint32_t healDay = static_cast<uint32_t>(instance.integerParameter(2));
@@ -572,13 +577,34 @@ void RegenerateEffect::onUpdate(Object &object, const EffectInstance &instance, 
             record->get().setIntegerParameter(3, static_cast<int>(healTime));
         }
     }
-    if (game.millisecondsSince(now, healDay, healTime) <= static_cast<uint64_t>(interval)) {
+    const uint64_t elapsed = game.millisecondsSince(now, healDay, healTime);
+    const uint64_t step = static_cast<uint64_t>(interval);
+    if (elapsed <= step) {
         return;
     }
-    // The next interval is timed from when this heal was due.
-    game.advanceStamp(healDay, healTime, static_cast<uint64_t>(interval), now);
+    // A frame longer than the interval gives a heal for each whole interval
+    // gone by, so a slow frame heals as a fast one would; the next interval is
+    // timed from when the last of them was due. The clock, which counts whole
+    // milliseconds, may move one more than the frame has. A longer gap missed
+    // no heals and gives one: a pool that was full, a party member that was
+    // down, a time skip. Nothing is due past the end of a temporary effect,
+    // which the frame may reach beyond.
+    const bool frameLong = elapsed <= step + getWholeMilliseconds(dt) + 1;
+    uint64_t heals = 1;
+    if (isWorldTimeStamped(healDay, healTime) && frameLong) {
+        const uint64_t last = instance.durationType() == DurationType::Temporary
+                                  ? std::min(now, game.toWorldMilliseconds(instance.expiryDay, instance.expiryTime))
+                                  : now;
+        heals = game.millisecondsSince(last, healDay, healTime) / step;
+        if (heals == 0) {
+            return;
+        }
+    }
+    game.advanceStamp(healDay, healTime, heals * step, now);
+    const int64_t amount = static_cast<int64_t>(instance.integerParameter(0)) * static_cast<int64_t>(heals);
 
-    auto heal = std::make_shared<HealEffect>(instance.integerParameter(0));
+    auto heal = std::make_shared<HealEffect>(static_cast<int>(std::clamp<int64_t>(
+        amount, std::numeric_limits<int>::min(), std::numeric_limits<int>::max())));
     auto child = heal->saveFacingInstance();
     child.effect = heal;
     child.setDuration(DurationType::Instant, 0.0f);
@@ -595,7 +621,6 @@ void RegenerateEffect::onUpdate(Object &object, const EffectInstance &instance, 
     }
     // The heal can change the effect list, which \p instance is part of, so
     // the regeneration is found again before the time of the heal is kept.
-    // One heal is given however long the interval was.
     const uint64_t order = instance.applicationOrder;
     object.applyEffect(std::move(child));
     if (auto record = object.findEffectApplication(order)) {

@@ -25,14 +25,19 @@ namespace game {
 
 /**
  * Heals the creature by integer 0 each time more than integer 1 milliseconds
- * have passed since the last heal (integers 2 and 3).
+ * have passed since the last heal (integers 2 and 3): an interval of 0 heals
+ * every kShortestIntervalMilliseconds, and one below 0 never.
  * Integer 4 selects the resource it restores, as for a heal.
  */
 class RegenerateEffect : public CopyableEffect<RegenerateEffect> {
 public:
+    /** The time between heals of an effect with an interval of 0: a frame at 30 frames a second. */
+    static constexpr int kShortestIntervalMilliseconds = 1000 / 30;
+
     /**
-     * An interval in seconds, taken in whole milliseconds: one below zero is
-     * none, and one past what an int holds, or not a number, is the longest.
+     * An interval in seconds, taken in whole milliseconds: one a millisecond
+     * or more below zero never heals, and one past what an int holds, or not
+     * a number, is the longest.
      */
     RegenerateEffect(int amount, float intervalSeconds) :
         RegenerateEffect(amount, wholeMilliseconds(intervalSeconds), 0) {
@@ -50,6 +55,10 @@ public:
 
 private:
     static int wholeMilliseconds(float seconds) {
+        // Under a millisecond below zero is taken as 0.
+        if (seconds * 1000.0f <= -1.0f) {
+            return -1;
+        }
         const uint64_t milliseconds = getWholeMilliseconds(seconds);
         return static_cast<int>(std::min<uint64_t>(milliseconds, std::numeric_limits<int>::max()));
     }
