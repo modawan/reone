@@ -667,6 +667,7 @@ bool Party::addMember(int npc, std::shared_ptr<Creature> creature) {
     Member member;
     member.npc = npc;
     member.creature = creature;
+    member.joinOrder = _nextJoinOrder++;
     _members.push_back(std::move(member));
     creature->onPartyMembershipChanged();
     // A companion's carried items join the party's; then a member whose body
@@ -740,6 +741,7 @@ void Party::reset() {
     _pazaakCardCounts.fill(0);
     _pazaakSideDeck.fill(-1);
     _persistedState = PersistedState();
+    _nextPC = 0;
     _retreatScriptTimer = 0.0f;
     _influenceCharisma.reset();
     resetFollowSlots();
@@ -1454,6 +1456,51 @@ std::shared_ptr<Creature> Party::getAvailableMember(
 
 std::shared_ptr<Creature> Party::getMember(int index) const {
     return _members.size() > index ? _members[index].creature : nullptr;
+}
+
+std::shared_ptr<Creature> Party::nextPC() {
+    static constexpr int kPCWalkLength = 2;
+    const auto companions = companionsInJoinOrder();
+    if (_nextPC < kPCWalkLength && _nextPC < static_cast<int>(companions.size())) {
+        return getMemberByNPC(companions[_nextPC++]);
+    }
+    _nextPC = kPCWalkLength;
+    return nullptr;
+}
+
+std::vector<int> Party::companionsInJoinOrder() const {
+    std::vector<const Member *> companions;
+    for (const auto &member : _members) {
+        if (isCompanion(member)) {
+            companions.push_back(&member);
+        }
+    }
+    std::stable_sort(companions.begin(), companions.end(), [](const Member *left, const Member *right) {
+        return left->joinOrder < right->joinOrder;
+    });
+    std::vector<int> result;
+    for (const auto *member : companions) {
+        result.push_back(member->npc);
+    }
+    return result;
+}
+
+void Party::setJoinOrder(const std::vector<int> &npcs) {
+    const auto rank = [&npcs](int npc) {
+        const auto found = std::find(npcs.begin(), npcs.end(), npc);
+        return found != npcs.end() ? static_cast<uint32_t>(found - npcs.begin()) : static_cast<uint32_t>(npcs.size());
+    };
+    std::vector<Member *> ordered;
+    for (auto &member : _members) {
+        ordered.push_back(&member);
+    }
+    std::stable_sort(ordered.begin(), ordered.end(), [&rank](const Member *left, const Member *right) {
+        return rank(left->npc) < rank(right->npc);
+    });
+    _nextJoinOrder = 0;
+    for (auto *member : ordered) {
+        member->joinOrder = _nextJoinOrder++;
+    }
 }
 
 std::shared_ptr<Creature> Party::getMemberByNPC(int npc) const {

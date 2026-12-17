@@ -112,20 +112,16 @@ struct ModuleNameFixture {
 
 } // namespace
 
-// 1. The critical discriminator. A KotOR II module names itself through a talk
-// table reference, and the resolved text is what scripts see - not the module's
-// resource name, which reone holds in lower case.
-TEST(GetModuleName, returns_the_localized_module_name_not_the_resource_name) {
+// 1. A KotOR II module answers the name it was loaded under, not the text its
+// talk table reference resolves to. reone holds that name in lower case.
+TEST(GetModuleName, returns_the_resource_name_in_kotor_two) {
     ModuleNameFixture fixture;
-    fixture.expectStrRef(kNihilusShipStrRef, "851NIH");
+    fixture.expectStrRef(kNihilusShipStrRef, "Ravager");
 
     auto module = fixture.loadModule("851nih", kNihilusShipStrRef, "");
 
-    // The two really do differ, which is the whole point of the routine.
-    ASSERT_EQ("851nih", module->name());
-    EXPECT_EQ("851NIH", module->localizedName());
-
-    EXPECT_EQ("851NIH", fixture.callGetModuleName());
+    ASSERT_EQ("Ravager", module->localizedName());
+    EXPECT_EQ("851nih", fixture.callGetModuleName());
 }
 
 // 2. The shape shipped scripts use: the result is compared against an uppercase

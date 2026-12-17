@@ -106,13 +106,12 @@ std::set<ResourceId> managedOuterResourceIds() {
 
 std::vector<int> currentSavedMembers(const Party &party) {
     std::vector<int> result;
-    const int controlled = party.persistedState().controlledNpc;
-    for (const auto &member : party.members()) {
-        if (member.npc == kNpcPlayer || member.npc == controlled) continue;
-        if (std::find(result.begin(), result.end(), member.npc) != result.end()) {
+    // Companions are saved in the order they joined.
+    for (int npc : party.companionsInJoinOrder()) {
+        if (std::find(result.begin(), result.end(), npc) != result.end()) {
             throw ValidationException("party contains a duplicate companion member");
         }
-        result.push_back(member.npc);
+        result.push_back(npc);
     }
     if (result.size() > 2) {
         throw ValidationException("party has more than two saved companion members");
@@ -638,7 +637,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildNfo() const {
     put(*result, Gff::Field::newCExoString("AREANAME", areaName));
     put(*result, Gff::Field::newCExoString(
                      "LASTMODULE",
-                     templateWorld ? templateWorld->moduleName : _game._module->name()));
+                     templateWorld ? templateWorld->moduleName : _game._module->requestedName()));
     put(*result, Gff::Field::newCExoString("SAVEGAMENAME", _metadata.displayName));
     putSessionNfoFields(*result);
     putPortraits(*result);
@@ -769,7 +768,7 @@ SaveWideSnapshotResult SaveWideSnapshotBuilder::build() const noexcept {
         snapshot.gameId = _game._gameId;
         snapshot.moduleName = _metadata.templateWorld
                                   ? _metadata.templateWorld->moduleName
-                                  : _game._module->name();
+                                  : _game._module->requestedName();
         snapshot.areaName = _metadata.templateWorld
                                 ? _metadata.templateWorld->areaName
                                 : _game._module->area()->name();

@@ -654,7 +654,7 @@ SaveResult Game::executeSave(const SaveRequest &request, std::shared_ptr<const r
     if (!templateWorld && !_services.resource.director.moduleSaveRules(_module->name()).includeInSave) {
         const auto &area = *_module->area();
         TemplateWorldSave world;
-        world.moduleName = _module->name();
+        world.moduleName = _module->requestedName();
         world.areaName = area.name();
         world.areaDisplayName = area.localizedName();
         world.pauseDay = worldTimeDay();
@@ -960,7 +960,8 @@ void Game::writeEntryAutosave(
     auto ifo = resource::generated::parseIFO(*destination.ifo);
     TemplateWorldSave world;
     world.enteringModule = true;
-    world.moduleName = destination.name;
+    // The save is made under the name the module was asked for.
+    world.moduleName = destination.requestedName;
     world.areaName = ifo.Mod_Entry_Area;
     // The module save table names the module entered; a module without a name
     // there has none.
