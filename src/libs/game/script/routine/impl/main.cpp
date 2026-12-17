@@ -451,17 +451,15 @@ static Variable SetAreaUnescapable(const std::vector<Variable> &args, const Rout
     auto bUnescapable = getInt(args, 0);
 
     // Transform
-    auto unescapable = static_cast<bool>(bUnescapable);
 
-    // Execute
-    ctx.game.module()->area()->setUnescapable(unescapable);
+    // Execute: the value is kept as given, and answered so.
+    ctx.game.module()->area()->setUnescapable(bUnescapable);
     return Variable::ofNull();
 }
 
 static Variable GetAreaUnescapable(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    bool unescapable = ctx.game.module()->area()->isUnescapable();
-    return Variable::ofInt(static_cast<int>(unescapable));
+    return Variable::ofInt(ctx.game.module()->area()->unescapable());
 }
 
 static Variable GetTimeHour(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -490,9 +488,13 @@ static Variable GetArea(const std::vector<Variable> &args, const RoutineContext 
 
     // Transform
 
-    // Execute
-    auto area = ctx.game.module()->area();
-    return Variable::ofObject(getObjectIdOrInvalid(area));
+    // Execute: an area is its own; the module, and an object in no area such
+    // as an item carried, have none.
+    if (oTarget->type() == ObjectType::Area) {
+        return Variable::ofObject(oTarget->id());
+    }
+    const auto area = oTarget->spatialArea();
+    return Variable::ofObject(area ? area->get().id() : kObjectInvalid);
 }
 
 static Variable GetEnteringObject(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -685,6 +687,12 @@ static Variable GetNearestCreature(const std::vector<Variable> &args, const Rout
     return Variable::ofObject(getObjectIdOrInvalid(creature));
 }
 
+// Whether \p object is in the area \p caller is in. An area, the module and
+// an object in no area, such as an item carried, are in none.
+static bool isInCallersArea(const Object &caller, const Object &object) {
+    return object.spatialArea() && caller.sharesSpatialArea(object);
+}
+
 static Variable GetDistanceToObject(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto oObject = getObject(args, 0, ctx);
@@ -693,6 +701,9 @@ static Variable GetDistanceToObject(const std::vector<Variable> &args, const Rou
 
     // Execute
     auto caller = getCaller(ctx);
+    if (!isInCallersArea(*caller, *oObject)) {
+        return Variable::ofFloat(-1.0f);
+    }
     return Variable::ofFloat(caller->getDistanceTo(*oObject));
 }
 
@@ -1149,41 +1160,56 @@ static Variable IntToString(const std::vector<Variable> &args, const RoutineCont
     return Variable::ofString(std::to_string(nInteger));
 }
 
-struct ObjectsInArea : public EngineType {
-    std::vector<uint32_t> objects;
-    uint32_t area {script::kObjectInvalid};
-    int objectFilter {0};
-};
-
 // An invalid area makes an area routine do nothing.
 static std::shared_ptr<Area> getAreaOrNull(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
     auto object = getObjectOrNull(args, index, ctx);
     return object ? dyn_cast<Area>(object) : nullptr;
 }
 
-static std::shared_ptr<Area> getAreaOrCurrent(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
-    auto module = ctx.game.module();
-    auto currentArea = module ? module->area() : nullptr;
-    if (index < 0 || index >= args.size()) {
-        return currentArea;
+// The area given, or when what is given is not an area, the area the caller
+// is in: none for the module, or for an object in no area.
+static std::shared_ptr<Area> getAreaOrCallers(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
+    if (auto area = getAreaOrNull(args, index, ctx)) {
+        return area;
     }
-    if (args[index].type != VariableType::Object) {
-        throw RoutineArgumentException("Expected object argument");
+    auto caller = getCallerOrNull(ctx);
+    if (!caller) {
+        return nullptr;
     }
-    if (args[index].objectId == script::kObjectInvalid) {
-        return currentArea;
+    if (caller->type() == ObjectType::Area) {
+        return std::static_pointer_cast<Area>(caller);
     }
-
-    return dyn_cast<Area>(getObject(args, index, ctx));
+    const auto area = caller->spatialArea();
+    return area ? std::static_pointer_cast<Area>(ctx.game.getObjectById(area->get().id())) : nullptr;
 }
 
+// An object of the engine's own, such as a placed camera, passes no filter.
 static bool matchesObjectFilter(const Object &object, int objectFilter) {
-    return static_cast<int>(object.type()) & objectFilter;
+    const int type = static_cast<int>(object.type());
+    return type < static_cast<int>(ObjectType::Module) && (type & objectFilter) != 0;
 }
 
+// The next object of the area's walk that is still in the area and passes the
+// filter.
+static uint32_t nextObjectInArea(Area &area, int objectFilter, const RoutineContext &ctx) {
+    auto &walk = area.scriptObjectWalk();
+    while (!walk.empty()) {
+        const uint32_t id = walk.back();
+        walk.pop_back();
+        auto object = ctx.game.getObjectById(id);
+        if (object && area.isObjectResident(*object) && matchesObjectFilter(*object, objectFilter)) {
+            return id;
+        }
+    }
+    return script::kObjectInvalid;
+}
+
+// The objects of an area are walked in order of their X position. An area has
+// one walk, which every script shares: a GetFirstObjectInArea starts it again,
+// and each call takes its own filter.
 static Variable GetFirstObjectInArea(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oArea = getAreaOrCurrent(args, 0, ctx);
+    auto oArea = getAreaOrCallers(args, 0, ctx);
     auto nObjectFilter = getIntOrElse(args, 1, 1);
 
     // Transform
@@ -1193,42 +1219,17 @@ static Variable GetFirstObjectInArea(const std::vector<Variable> &args, const Ro
         return Variable::ofObject(script::kObjectInvalid);
     }
 
-    SmallVector<uint32_t, 16> foundObjects;
-    for (auto it = oArea->objects().rbegin(), end = oArea->objects().rend(); it != end; ++it) {
-        const std::shared_ptr<Object> &object = *it;
-        if (!matchesObjectFilter(*object, nObjectFilter)) {
-            continue;
-        }
-        foundObjects.push_back(object->id());
-    }
-
-    if (foundObjects.empty()) {
-        return Variable::ofObject(script::kObjectInvalid);
-    }
-
-    uint32_t firstObject = foundObjects.back();
-    foundObjects.resize(foundObjects.size() - 1);
-    if (foundObjects.empty()) {
-        return Variable::ofObject(firstObject);
-    }
-
-    auto objectsArg = std::make_shared<ObjectsInArea>();
-    objectsArg->objects.reserve(foundObjects.size());
-    for (uint32_t object : foundObjects) {
-        objectsArg->objects.push_back(object);
-    }
-    objectsArg->area = oArea->id();
-    objectsArg->objectFilter = nObjectFilter;
-
-    ctx.execution.args.push_back(
-        Argument(ArgKind::ObjectsInArea, Variable::ofCustom(objectsArg)));
-
-    return Variable::ofObject(firstObject);
+    auto &walk = oArea->scriptObjectWalk();
+    walk.clear();
+    oArea->forEachObjectInXRange(-std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(),
+                                 [&](const Object &object) { walk.push_back(object.id()); });
+    std::reverse(walk.begin(), walk.end());
+    return Variable::ofObject(nextObjectInArea(*oArea, nObjectFilter, ctx));
 }
 
 static Variable GetNextObjectInArea(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oArea = getAreaOrCurrent(args, 0, ctx);
+    auto oArea = getAreaOrCallers(args, 0, ctx);
     auto nObjectFilter = getIntOrElse(args, 1, 1);
 
     // Transform
@@ -1237,29 +1238,7 @@ static Variable GetNextObjectInArea(const std::vector<Variable> &args, const Rou
     if (!oArea) {
         return Variable::ofObject(script::kObjectInvalid);
     }
-
-    auto &scriptArgs = ctx.execution.args;
-    for (auto it = scriptArgs.rbegin(), end = scriptArgs.rend(); it != end; ++it) {
-        if (it->kind != ArgKind::ObjectsInArea) {
-            continue;
-        }
-        assert(it->var.type == VariableType::Custom);
-
-        auto objects = std::static_pointer_cast<ObjectsInArea>(it->var.engineType);
-        if (objects->area != oArea->id() || objects->objectFilter != nObjectFilter) {
-            continue;
-        }
-
-        if (objects->objects.empty()) {
-            return Variable::ofObject(script::kObjectInvalid);
-        }
-
-        uint32_t nextObject = objects->objects.back();
-        objects->objects.pop_back();
-        return Variable::ofObject(nextObject);
-    }
-
-    return Variable::ofObject(script::kObjectInvalid);
+    return Variable::ofObject(nextObjectInArea(*oArea, nObjectFilter, ctx));
 }
 
 static Variable d2(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -1419,8 +1398,17 @@ static Variable GetObjectType(const std::vector<Variable> &args, const RoutineCo
 
     // Transform
 
-    // Execute
-    return Variable::ofInt(static_cast<int>(oTarget->type()));
+    // Execute: the module and areas are of no type a script tests for, and
+    // other objects of the engine's own are of every type.
+    switch (oTarget->type()) {
+    case ObjectType::Module:
+    case ObjectType::Area:
+        return Variable::ofInt(0);
+    default:
+        return Variable::ofInt(static_cast<int>(oTarget->type()) < static_cast<int>(ObjectType::Module)
+                                   ? static_cast<int>(oTarget->type())
+                                   : static_cast<int>(ObjectType::All));
+    }
 }
 
 static Variable GetRacialType(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -2793,11 +2781,14 @@ static Variable GetGoingToBeAttackedBy(const std::vector<Variable> &args, const 
 
 static Variable GetLocation(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oObject = getObject(args, 0, ctx);
+    auto oObject = getObjectOrNull(args, 0, ctx);
 
     // Transform
 
-    // Execute
+    // Execute: no object, an area or the module gives the origin, facing 0.
+    if (!oObject || oObject->type() == ObjectType::Area || oObject->type() == ObjectType::Module) {
+        return Variable::ofLocation(ctx.game.newLocation(glm::vec3(0.0f), 0.0f));
+    }
     return Variable::ofLocation(ctx.game.newLocation(oObject->position(), scriptFacingFromObject(oObject->getFacing())));
 }
 
@@ -2902,11 +2893,17 @@ static Variable SpeakString(const std::vector<Variable> &args, const RoutineCont
     return Variable::ofNull();
 }
 
+// Always a location: for a creature or placeable, where its power lands,
+// facing as the caller faces now; the origin for anything else, or before any
+// power lands at a point.
 static Variable GetSpellTargetLocation(const std::vector<Variable> &, const RoutineContext &ctx) {
     const auto caller = getCallerOrNull(ctx);
-    return Variable::ofLocation(caller && (isa<Creature>(caller) || isa<Placeable>(caller))
-                                    ? caller->spellScriptContext().location()
-                                    : nullptr);
+    if (!caller || !(isa<Creature>(caller) || isa<Placeable>(caller))) {
+        return Variable::ofLocation(ctx.game.newLocation(glm::vec3(0.0f), 0.0f));
+    }
+    const auto landing = caller->spellScriptContext().location();
+    return Variable::ofLocation(ctx.game.newLocation(landing ? landing->position() : glm::vec3(0.0f),
+                                                     scriptFacingFromObject(caller->getFacing())));
 }
 
 static Variable GetPositionFromLocation(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -3228,7 +3225,10 @@ static Variable GetName(const std::vector<Variable> &args, const RoutineContext 
 
     // Transform
 
-    // Execute
+    // Execute: the module and areas answer no name.
+    if (oObject->type() == ObjectType::Area || oObject->type() == ObjectType::Module) {
+        return Variable::ofString("");
+    }
     return Variable::ofString(oObject->name());
 }
 
@@ -3368,25 +3368,40 @@ static Variable GiveItem(const std::vector<Variable> &args, const RoutineContext
     auto item = checkItem(oItem);
 
     // Execute: the item is announced lost by the one it leaves, told when a
-    // creature takes it, and acquired, untold, by a creature that does.
+    // creature takes it, and acquired, untold, by a creature that does. Only
+    // a creature, a placeable or a container item takes it; anything else
+    // leaves it where it is.
     if (auto placeable = dyn_cast<Placeable>(oGiveTo)) {
         placeable->receiveItem(item, nullptr, false);
     } else if (oGiveTo->type() == ObjectType::Creature) {
         giveItemToCreature(ctx.game, item, *oGiveTo, *oGiveTo, false);
-    } else {
+    } else if (auto container = dyn_cast<Item>(oGiveTo); container && container->isContainer()) {
         transferItemTo(ctx.game, item, *oGiveTo, ItemLossNotice::Event);
     }
     return Variable::ofNull();
 }
 
+// The object id an argument names, unresolved: OBJECT_SELF names the caller,
+// and a missing argument names no object.
+static uint32_t getObjectIdArgument(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
+    if (index >= static_cast<int>(args.size()) || args[index].type != VariableType::Object) {
+        return kObjectInvalid;
+    }
+    uint32_t id = args[index].objectId;
+    if (id == kObjectSelf) {
+        const Variable *caller = ctx.execution.findArg(ArgKind::Caller);
+        id = caller ? caller->objectId : kObjectInvalid;
+    }
+    return id;
+}
+
+// The id written for no object.
+static constexpr uint32_t kWrittenObjectInvalid = 0x7f000000;
+
 static Variable ObjectToString(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Load
-    auto oObject = getObject(args, 0, ctx);
-
-    // Transform
-
-    // Execute
-    return Variable::ofString(str(boost::format("%x") % oObject->id()));
+    // Execute: the id as given, whether or not it names an object.
+    const uint32_t id = getObjectIdArgument(args, 0, ctx);
+    return Variable::ofString(str(boost::format("%x") % (id == kObjectInvalid ? kWrittenObjectInvalid : id)));
 }
 
 static Variable GetIsImmune(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -3918,6 +3933,9 @@ static Variable GetDistanceToObject2D(const std::vector<Variable> &args, const R
 
     // Execute
     auto caller = getCaller(ctx);
+    if (!isInCallersArea(*caller, *oObject)) {
+        return Variable::ofFloat(-1.0f);
+    }
     float result = caller->getDistanceTo(glm::vec2(oObject->position()));
     return Variable::ofFloat(result);
 }
@@ -4544,9 +4562,9 @@ static Variable SetMapPinEnabled(const std::vector<Variable> &args, const Routin
     auto mapPin = oMapPin ? dyn_cast<Waypoint>(oMapPin) : nullptr;
     auto enabled = static_cast<bool>(nEnabled);
 
-    // Execute: only a waypoint carries a map pin; anything else is left as
-    // it is.
-    if (mapPin) {
+    // Execute: only a waypoint with a map note carries a map pin; anything
+    // else is left as it is.
+    if (mapPin && mapPin->hasMapNote()) {
         mapPin->setMapNoteEnabled(enabled);
     }
     return Variable::ofNull();
@@ -5143,7 +5161,10 @@ static Variable GetIsOpen(const std::vector<Variable> &args, const RoutineContex
 
     // Transform
 
-    // Execute
+    // Execute: a placeable is open while it stands in its open state.
+    if (auto placeable = dyn_cast<Placeable>(oObject)) {
+        return Variable::ofInt(static_cast<int>(placeable->standsOpen()));
+    }
     return Variable::ofInt(static_cast<int>(oObject->isOpen()));
 }
 
@@ -5341,20 +5362,6 @@ static Variable SetStealthXPEnabled(const std::vector<Variable> &args, const Rou
         area->get().setStealthXPEnabled(bEnabled);
     }
     return Variable::ofNull();
-}
-
-// The object id an argument names, unresolved: OBJECT_SELF names the caller,
-// and a missing argument names no object.
-static uint32_t getObjectIdArgument(const std::vector<Variable> &args, int index, const RoutineContext &ctx) {
-    if (index >= static_cast<int>(args.size()) || args[index].type != VariableType::Object) {
-        return kObjectInvalid;
-    }
-    uint32_t id = args[index].objectId;
-    if (id == kObjectSelf) {
-        const Variable *caller = ctx.execution.findArg(ArgKind::Caller);
-        id = caller ? caller->objectId : kObjectInvalid;
-    }
-    return id;
 }
 
 static Variable GetLastTrapDetected(const std::vector<Variable> &args, const RoutineContext &ctx) {

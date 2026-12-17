@@ -688,6 +688,10 @@ static constexpr uint32_t kRancorCorpseAppearance = 217;
 static const std::string kBodyBagPortrait {"po_plc_b04_"};
 static const std::string kCorpseReticleNode {"rootdummy"};
 
+bool Placeable::standsOpen() const {
+    return _animation == kOpenAnimationId;
+}
+
 bool Placeable::isBodyBagHidden() const {
     return _isBodyBag && !_isBodyBagVisible && _spatialArea && _spatialArea->hasCorpseWithBodyBag(_id);
 }

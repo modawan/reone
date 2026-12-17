@@ -217,6 +217,8 @@ public:
     void applyEffectAtLocation(EffectInstance effect, const Location &location);
     /** The creature jumped: every area of effect it carries jumps with it. */
     void jumpCarriedAreaEffects(const Creature &carrier);
+    /** The one walk of the area's objects that every script shares, the next one last. */
+    std::vector<uint32_t> &scriptObjectWalk() { return _scriptObjectWalk; }
     /** Visit the objects whose world X lies in the range, in X order. */
     template <class Visit>
     void forEachObjectInXRange(float minX, float maxX, Visit &&visit) const {
@@ -641,7 +643,9 @@ public:
      */
     bool testRoomSurface(const glm::vec2 &point, scene::Collision &outCollision) const;
 
-    bool isUnescapable() const { return _unescapable; }
+    bool isUnescapable() const { return _unescapable != 0; }
+    /** The value a script last set, or the area file's, as it was given. */
+    int unescapable() const { return _unescapable; }
 
     bool hasMinigame() const { return _miniGameSpec.has_value(); }
     const MinigameSpec &miniGame() const { return *_miniGameSpec; }
@@ -712,7 +716,7 @@ public:
 
     Pathfinder &pathfinder() { return _pathfinder; }
 
-    void setUnescapable(bool value);
+    void setUnescapable(int value);
     /** Whether the map's transit button is disabled; the area saves it. */
     bool isTransitDisabled() const { return _transitDisabled; }
     void setTransitDisabled(bool disabled) { _transitDisabled = disabled; }
@@ -1066,7 +1070,7 @@ private:
     /** The ids of the pending transition's next and current steps. */
     uint8_t _transitionPendingNextId {0};
     uint8_t _transitionPendingCurrentId {0};
-    bool _unescapable {false};
+    int _unescapable {0};
     /** TSL: whether transit out of the area is disabled, as the area file says. */
     bool _transitDisabled {false};
     scene::GrassProperties _grass;
@@ -1115,6 +1119,8 @@ private:
     size_t _nextObject {0};
     /** Every object in the area, in X order. */
     std::vector<Object *> _objectsByX;
+    /** The objects GetFirstObjectInArea and GetNextObjectInArea have still to walk, the next one last. */
+    std::vector<uint32_t> _scriptObjectWalk;
     /** A script run's search of a shape, and the place in X order it goes on from. */
     struct ShapeSearch {
         const script::ExecutionContext *run {nullptr};

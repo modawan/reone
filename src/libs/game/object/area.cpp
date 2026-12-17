@@ -286,7 +286,7 @@ void Area::load(
     // The area's locals are kept in its GIT.
     deserializeRuntimeState(git, identityContext);
 
-    _unescapable = areParsed.Unescapable != 0;
+    _unescapable = areParsed.Unescapable;
     _transitDisabled = areParsed.DisableTransit != 0;
     // The area file's restrict mode goes through the setter, so a change ends
     // the party's stealth.
@@ -637,7 +637,9 @@ void Area::loadProperties(const resource::Gff &git) {
         return properties->getUint(name);
     };
     loadStealthXP(field("StealthXPMax"), field("StealthXPCurrent"), field("StealthXPLoss"), field("StealthXPEnabled"));
-    properties->readBool(_unescapable, "Unescapable");
+    if (properties->has("Unescapable")) {
+        _unescapable = properties->getUint("Unescapable");
+    }
     properties->readBool(_transitionPending, "TransPending");
     properties->readByte(_transitionPendingNextId, "TransPendNextID");
     properties->readByte(_transitionPendingCurrentId, "TransPendCurrID");
@@ -3964,7 +3966,7 @@ void Area::awardStealthXP() {
     setStealthXPEnabled(0);
 }
 
-void Area::setUnescapable(bool value) {
+void Area::setUnescapable(int value) {
     _unescapable = value;
 }
 
