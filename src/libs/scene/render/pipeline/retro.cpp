@@ -26,6 +26,7 @@
 #include "reone/graphics/uniforms.h"
 #include "reone/scene/render/pass/retro.h"
 #include "reone/system/checkutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/threadutil.h"
 
 using namespace reone::graphics;
@@ -37,6 +38,7 @@ namespace scene {
 static constexpr float kSharpenAmount = 0.25f;
 
 void RetroRenderPipeline::init() {
+    R_PROFILE_ZONE("RetroRenderPipeline::init");
     checkThat(!_inited, "Pipeline already initialized");
     checkMainThread();
 

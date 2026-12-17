@@ -5915,6 +5915,7 @@ void Game::setGUIProjection() {
 }
 
 void Game::renderGUI() {
+    R_PROFILE_ZONE("Game::renderGUI");
     setGUIProjection();
     bool gameplayHUD = _screen == Screen::InGame || _screen == Screen::SwoopRace || _screen == Screen::Turret;
     if (_screen == Screen::InGame) {

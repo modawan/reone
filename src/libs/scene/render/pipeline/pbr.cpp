@@ -26,6 +26,7 @@
 #include "reone/graphics/uniforms.h"
 #include "reone/scene/render/pass/pbr.h"
 #include "reone/system/checkutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/threadutil.h"
 
 using namespace reone::graphics;
@@ -44,6 +45,7 @@ static constexpr float kSSRMaxSteps = 64.0f;
 static constexpr float kSharpenAmount = 0.25f;
 
 void PBRRenderPipeline::init() {
+    R_PROFILE_ZONE("PBRRenderPipeline::init");
     checkThat(!_inited, "Pipeline already initialized");
     checkMainThread();
 

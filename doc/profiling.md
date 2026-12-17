@@ -38,6 +38,10 @@ A frame on the timeline ends right after the window shows it, and so does each f
 
 Inside the update step, zones named after their functions cover what takes a measurable part of it: creatures, perception, models, walkmesh tests and the like. Each script run is a "script" zone, and each background job a "job" zone on its worker's row, both shown under the script's or the job's name. `JobService::wait` is the game waiting for a job to finish. A model, texture, sound, script or dialogue read from the game's files is a zone as well, shown under the file's name, so a read that holds up play stands out.
 
+Inside the graphics step, each scene drawn is a zone shown under the scene's name, `main` for the game's world. In it are zones for the shadows, the opaque meshes with the grass, the depth of blended meshes, the transparent meshes and particles, the lens flares, and setting up a render pipeline when the scene needs a new one. The GUI has its own zone, with a scene inside it wherever a screen shows a 3D model, and so has `Window::present`, which swaps the buffers. Most frames a load draws itself show only `Window::present`, since drawing the loading picture has no zone.
+
+These zones time the CPU only: preparing what to draw and handing it to the driver. The full-screen effects have no zones, and neither do the PBR renderer's lighting, SSAO and SSR, since they take the GPU's time and little of the CPU's.
+
 A module load can span frames, so it is also a section: a stretch marked across the timeline, from the start of leaving the old module until the new one has loaded. A door's load first waits for its files to be prepared, which shows as a job before the section. Loading a savegame does its own work before the section starts, and `Game::loadGame` times the whole of it.
 
 The lines the engine logs while a profiler is connected are on the timeline too, as messages, without their backtraces. What gets logged follows [logsev](logging.md#log-levels). The plots count draw calls, particles drawn and the area's creatures, in each frame of the main loop. The frames a load draws on its own aren't counted.
