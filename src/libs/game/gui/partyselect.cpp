@@ -20,10 +20,8 @@
 #include <array>
 #include <utility>
 
-#include "reone/game/d20/class.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
-#include "reone/game/gui/sounds.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
 #include "reone/game/party.h"
@@ -66,10 +64,6 @@ static constexpr int kTSLStrRefUnableToLeaveParty = 108425;
 static constexpr float kUnselectablePortraitAlpha = 0.25f;
 
 static constexpr int kStrRefAvailableSlots = 1564;
-/** The caption before a companion's level. */
-static constexpr int kStrRefLevel = 32154;
-/** At or below this good/evil, KotOR shows a companion's dark picture where there is one. */
-static constexpr int kDarkPictureGoodEvil = 49;
 
 static glm::vec3 g_kotorColorOn = {0.984314f, 1.0f, 0};
 // KotOR's layout specifies no in-party colour. It uses green for an active
@@ -133,13 +127,11 @@ void PartySelection::bindEventHandlers() {
         releaseMaterialized();
         _game.openInGame();
         runExitScript(true);
-        endScriptOpened();
     });
     _controls.BTN_BACK->setOnClick([this]() {
         releaseMaterialized();
         _game.openInGame();
         runExitScript(false);
-        endScriptOpened();
     });
     _controls.BTN_NPC0->setOnClick([this]() {
         onNpcButtonClick(0);
@@ -180,16 +172,6 @@ void PartySelection::bindEventHandlers() {
             onNpcButtonClick(11);
         });
     }
-
-    // A portrait the pointer or the keyboard comes onto is chosen, and stays
-    // chosen as they leave it.
-    for (int npc = 0; npc < npcCount(); ++npc) {
-        getNpcButton(npc).setOnSelectionChanged([this, npc](bool selected) {
-            if (selected) {
-                chooseNpc(npc);
-            }
-        });
-    }
 }
 
 void PartySelection::prepare(const PartySelectionContext &ctx) {
@@ -204,6 +186,7 @@ void PartySelection::prepare(const PartySelectionContext &ctx) {
     _context = ctx;
     _availableCount = kMaxFollowerCount;
     _selectedNpc = -1;
+    _controls.BTN_ACCEPT->setTextColor(_acceptTextColor);
 
     for (int i = 0; i < kMaxNpcCount; ++i) {
         _added[i] = false;
@@ -271,16 +254,15 @@ void PartySelection::prepare(const PartySelectionContext &ctx) {
         const bool existed = static_cast<bool>(party.getAvailableMember(i));
         auto member = party.getAvailableMember(i, true);
         _materialized[i] = !existed && member;
-        // An empty slot can be pointed at and clicked too: it chooses no one,
-        // and a click says no companion can join from it.
-        BTN_NPC.setDisabled(false);
         if (member) {
+            BTN_NPC.setDisabled(false);
             BTN_NPC.setVisible(true);
             // TSL shows the portrait for the companion's good/evil.
             LBL_CHAR.setBorderFill(_game.isTSL() ? member->portraitResRefForGoodEvil() : member->basePortraitResRef());
             LBL_CHAR.setBorderAlpha(party.isRosterSelectable({RosterKind::Npc, i}) ? 1.0f : kUnselectablePortraitAlpha);
             LBL_NA.setVisible(false);
         } else {
+            BTN_NPC.setDisabled(true);
             BTN_NPC.setVisible(true);
             LBL_CHAR.setBorderFill(std::shared_ptr<Texture>(nullptr));
             LBL_CHAR.setBorderAlpha(1.0f);
@@ -306,9 +288,6 @@ void PartySelection::prepare(const PartySelectionContext &ctx) {
         }
     }
     refreshAvailableCount();
-    // The screen opens with no companion chosen: no details.
-    showMemberDetails(std::nullopt);
-    refreshAcceptButton();
 }
 
 void PartySelection::addNpc(int npc) {
@@ -422,21 +401,10 @@ void PartySelection::refreshAvailableCount() {
 }
 
 void PartySelection::refreshAcceptButton() {
-    const bool chosen = _selectedNpc != -1;
-    const bool remove = chosen && _added[_selectedNpc];
-    std::string text(_services.resource.strings.getText(remove ? g_strRefRemove : g_strRefAdd));
+    std::string text(_services.resource.strings.getText(_added[_selectedNpc] ? g_strRefRemove : g_strRefAdd));
     _controls.BTN_ACCEPT->setTextMessage(text);
-    // The caption is greyed when it would add with no place left, and in TSL
-    // while the party cannot change; a companion that has to stay or cannot
-    // join is refused by a click instead. Its text and frame grey together.
-    const bool disabled = (!remove && _availableCount <= 0) || partyLockStrRef().has_value();
-    if (_game.isTSL()) {
-        _controls.BTN_ACCEPT->setTextColor(disabled ? kTSLColorNewGreen : _acceptTextColor);
-        _controls.BTN_ACCEPT->setBorderColor(disabled ? kTSLColorDisabledText : kTSLColorNewGreen);
-    } else {
-        _controls.BTN_ACCEPT->setTextColor(disabled ? kK1ColorDisabledText : _acceptTextColor);
-        _controls.BTN_ACCEPT->setBorderColor(disabled ? kK1ColorDisabledIcon : kK1ColorEnabledIcon);
-    }
+    // The caption is greyed for a companion that cannot be changed.
+    _controls.BTN_ACCEPT->setTextColor(companionLockStrRef(_selectedNpc) ? _disabledColor : _acceptTextColor);
 }
 
 void PartySelection::removeNpc(int npc) {
@@ -458,106 +426,14 @@ void PartySelection::runExitScript(bool accepted) {
     _game.scriptRunner().run(_context.exitScript);
 }
 
-// A selection a script opened lifts the player's pause as it closes, and
-// closes with the sound of the party accepted.
-void PartySelection::endScriptOpened() {
-    if (!_context.openedByScript) {
-        return;
-    }
-    if (_game.isPausedAtFrameEnd()) {
-        _game.setPaused(false, PauseReason::Player);
-    }
-    _services.game.guiSounds.play(_services.game.guiSounds.getPanelRemoved());
-}
-
-// A portrait adds or takes out its companion on a double click, or on Return;
-// a single click only chooses it, as the pointer coming onto it does.
 void PartySelection::onNpcButtonClick(int npc) {
     if (!isSupportedNpc(npc)) {
         return;
     }
-    chooseNpc(npc);
-    if (isSingleClick()) {
-        return;
-    }
-    // An empty slot's click is refused as the party's is, or as one that
-    // cannot join.
-    if (_selectedNpc == -1) {
-        const int strRef = partyLockStrRef().value_or(kStrRefUnableToJoinParty);
-        _game.showMessagePopup(_services.resource.strings.getText(strRef));
-        return;
-    }
-    onAcceptButtonClick();
-}
 
-// A single click on a portrait makes no sound.
-void PartySelection::onClick(const std::string &control) {
-    if (isSingleClick()) {
-        for (int npc = 0; npc < npcCount(); ++npc) {
-            if (getNpcButton(npc).tag() == control) {
-                return;
-            }
-        }
-    }
-    GameGUI::onClick(control);
-}
-
-// A release keeps its count of clicks while it is handled, for the click it
-// gives.
-bool PartySelection::handle(const input::Event &event) {
-    if (event.type != input::EventType::MouseButtonUp) {
-        return GameGUI::handle(event);
-    }
-    _releaseClicks = event.button.clicks;
-    const bool handled = GameGUI::handle(event);
-    _releaseClicks = 0;
-    return handled;
-}
-
-void PartySelection::chooseNpc(int npc) {
-    if (!isSupportedNpc(npc)) {
-        return;
-    }
-    Party &party = _game.party();
-    auto member = party.isMemberAvailable(npc) ? party.getAvailableMember(npc) : nullptr;
-    _selectedNpc = member ? npc : -1;
-    showMemberDetails(member ? std::make_optional(std::cref(*member)) : std::nullopt);
+    _selectedNpc = npc;
     refreshNpcButtons();
     refreshAcceptButton();
-}
-
-void PartySelection::showMemberDetails(std::optional<std::reference_wrapper<const Creature>> member) {
-    const bool tsl = _game.isTSL();
-    const bool shown = member.has_value();
-    _controls.LBL_NPC_NAME->setVisible(shown);
-    _controls.LBL_NPC_LEVEL->setVisible(shown);
-    if (!tsl) {
-        _controls.LBL_3D->setVisible(shown);
-    }
-    if (!member) {
-        return;
-    }
-    const Creature &creature = *member;
-    _controls.LBL_NPC_NAME->setTextMessage(creature.name());
-    const auto &classLevels = creature.attributes().classLevels();
-    const std::string className = classLevels.empty() ? std::string() : classLevels.back().first->name();
-    _controls.LBL_NPC_LEVEL->setTextMessage(_services.resource.strings.getText(kStrRefLevel) + " " +
-                                            std::to_string(creature.attributes().getAggregateLevel()) + " " +
-                                            className);
-    if (!tsl) {
-        _controls.LBL_3D->setBorderFill(memberPicture(creature));
-    }
-}
-
-std::string PartySelection::memberPicture(const Creature &member) const {
-    const std::string picture = member.basePortraitResRef() + "3";
-    const std::string dark = picture + "e";
-    auto &resources = _services.resource.resources;
-    if (member.goodEvil() <= kDarkPictureGoodEvil &&
-        (resources.locate(ResourceId(dark, ResType::Tga)) || resources.locate(ResourceId(dark, ResType::Tpc)))) {
-        return dark;
-    }
-    return picture;
 }
 
 void PartySelection::refreshNpcButtons() {
