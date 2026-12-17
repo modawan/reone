@@ -24,6 +24,7 @@
 #include "reone/script/variable.h"
 #include "reone/system/stream/memoryinput.h"
 
+#include <limits>
 #include <map>
 #include <set>
 
@@ -472,6 +473,32 @@ TEST(PazaakRetailData, InvalidOrMalformedAuthoredSelectorFailsSafely) {
     EXPECT_EQ(nullptr, fixture.game.pazaakSession());
     EXPECT_FALSE(fixture.game.playPazaak(2, "", 0, false, fixture.opponent));
     EXPECT_EQ(nullptr, fixture.game.pazaakSession());
+}
+
+// Cards added to a count stop at the largest an int holds; a count above a
+// byte is an ordinary count.
+TEST(PazaakRetailData, AddedCardsStopAtTheLargestCount) {
+    GameFixture fixture;
+    constexpr int kLargest = std::numeric_limits<int>::max();
+    Party::PazaakCardCounts counts {};
+    counts[0] = kLargest;
+    counts[1] = kLargest - 1;
+    counts[2] = kLargest - 2;
+    counts[3] = 300;
+    Party::PazaakSideDeck sideDeck;
+    sideDeck.fill(-1);
+    fixture.game.party().setPazaakData(counts, sideDeck);
+
+    fixture.game.party().addPazaakCards(0, 1);
+    fixture.game.party().addPazaakCards(1, 1);
+    fixture.game.party().addPazaakCards(2, 65535);
+    fixture.game.party().addPazaakCards(3, 5);
+
+    const auto &owned = fixture.game.party().pazaakCardCounts();
+    EXPECT_EQ(kLargest, owned[0]);
+    EXPECT_EQ(kLargest, owned[1]);
+    EXPECT_EQ(kLargest, owned[2]);
+    EXPECT_EQ(305, owned[3]);
 }
 
 TEST(PazaakRetailData, UsesOnlyOwnedQuantitiesAndPreloadsSavedTen) {

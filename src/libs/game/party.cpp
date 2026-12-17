@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include <boost/algorithm/string/case_conv.hpp>
@@ -114,7 +115,14 @@ void Party::removePazaakCards(int card, int count) {
 }
 
 void Party::addPazaakCards(int card, int count) {
-    _pazaakCardCounts[static_cast<size_t>(card)] += count;
+    // A count stops at the largest an int holds. Counts are never negative,
+    // so the room left below it is always representable.
+    auto &owned = _pazaakCardCounts[static_cast<size_t>(card)];
+    if (count > std::numeric_limits<int>::max() - owned) {
+        owned = std::numeric_limits<int>::max();
+    } else {
+        owned += count;
+    }
 }
 
 void Party::initializeNewGameState() {
