@@ -48,8 +48,10 @@ void Mesh::init() {
 
     glGenVertexArrays(1, &_vaoId);
     glBindVertexArray(_vaoId);
+    // The attributes below point into whatever buffer is bound, so an empty
+    // mesh binds its own too.
+    glBindBuffer(GL_ARRAY_BUFFER, _vboId);
     if (!_vertexData.empty()) {
-        glBindBuffer(GL_ARRAY_BUFFER, _vboId);
         glBufferData(GL_ARRAY_BUFFER, _vertexData.size() * sizeof(float), &_vertexData[0], GL_STATIC_DRAW);
     }
     if (!indices.empty()) {
