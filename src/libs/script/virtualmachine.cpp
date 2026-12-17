@@ -27,6 +27,7 @@
 #include "reone/script/variable.h"
 #include "reone/system/logger.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 
 namespace reone {
 
@@ -257,6 +258,8 @@ int VirtualMachine::resume() {
 }
 
 int VirtualMachine::execute(uint32_t insOff) {
+    R_PROFILE_ZONE("script");
+    R_PROFILE_ZONE_NAME(_program->name());
     // A run started while the runs it shares its context's yield with wait
     // runs nothing, and waits with them from where it would have started.
     if (_context->yield && *_context->yield) {
