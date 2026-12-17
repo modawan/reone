@@ -761,10 +761,10 @@ void ModelSceneNode::endLookAt() {
 // each held within its arc. The bone closes the gap over a quarter-second
 // time constant, so it turns at the same pace at any frame rate.
 void ModelSceneNode::applyLookAt(float dt) {
-    R_PROFILE_ZONE("ModelSceneNode::applyLookAt");
     if (!_lookAt) {
         return;
     }
+    R_PROFILE_ZONE("ModelSceneNode::applyLookAt");
     // A model without the bone ends the look.
     auto node = _nodeByName.find(_lookAt->bone);
     if (node == _nodeByName.end()) {

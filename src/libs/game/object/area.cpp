@@ -3449,7 +3449,6 @@ bool Area::findCreatureCollision(
     const glm::vec3 &destination,
     CreatureCollision &outCollision,
     std::optional<std::reference_wrapper<const Creature>> ignoredCreature) const {
-    R_PROFILE_ZONE("Area::findCreatureCollision");
     bool found = false;
     outCollision.time = 1.0f;
     // Where floors lie over others, a creature counts only across the heights
