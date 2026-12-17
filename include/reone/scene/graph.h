@@ -209,6 +209,8 @@ public:
      */
     virtual bool testSceneHit(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, const std::string &excludedHook, Collision &outCollision) const = 0;
     virtual bool testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const = 0;
+    /** As testWalk, passing over the walkmeshes of every user in \p excluded. */
+    virtual bool testWalkExcluding(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, Collision &outCollision) const = 0;
     /**
      * Where the line first meets what stops a camera: a face of a room
      * model's AABB mesh, in any room, shown or not, of a camera surface
@@ -518,6 +520,7 @@ public:
     uint32_t walkmeshRevision() const override { return _walkmeshRevision; }
     bool testSceneHit(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, const std::string &excludedHook, Collision &outCollision) const override;
     bool testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const override;
+    bool testWalkExcluding(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, Collision &outCollision) const override;
     bool testCameraLine(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const override;
     std::optional<glm::vec3> findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const override;
     void setCameraSurfaces(std::set<uint32_t> surfaces) override { _cameraSurfaces = std::move(surfaces); }

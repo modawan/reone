@@ -287,6 +287,8 @@ public:
      * heights.
      */
     bool hasDoorWallAlong(const glm::vec3 &from, const glm::vec3 &to, const Creature &creature, float minZ, float maxZ) const;
+    /** What a creature's walk passes through: the creature itself, and the object it ignores. */
+    std::vector<const scene::IUser *> walkExcluded(const Creature &creature) const;
     /**
      * The door or placeable with a wall, as it stands, within the creature's
      * personal space of the level line between two points, between two

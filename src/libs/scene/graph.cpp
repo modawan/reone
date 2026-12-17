@@ -1197,13 +1197,17 @@ bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest,
 
 bool SceneGraph::testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const {
     R_PROFILE_ZONE("SceneGraph::testWalk");
+    return testWalkExcluding(origin, dest, {excludeUser}, outCollision);
+}
+
+bool SceneGraph::testWalkExcluding(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, Collision &outCollision) const {
     glm::vec3 originToDest(dest - origin);
     glm::vec3 dir(glm::normalize(originToDest));
     float maxDistance = glm::length(originToDest);
     float minDistance = std::numeric_limits<float>::max();
 
     for (auto &root : _walkmeshRoots) {
-        if (!root->isEnabled() || root->user() == excludeUser) {
+        if (!root->isEnabled() || std::find(excluded.begin(), excluded.end(), root->user()) != excluded.end()) {
             continue;
         }
         glm::vec3 objSpaceOrigin(root->absoluteTransformInverse() * glm::vec4(origin, 1.0f));

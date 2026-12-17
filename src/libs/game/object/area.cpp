@@ -2387,10 +2387,21 @@ static bool hasDoorWallWithin(const Door &door, const std::set<uint32_t> &blocki
     return false;
 }
 
+std::vector<const scene::IUser *> Area::walkExcluded(const Creature &creature) const {
+    std::vector<const scene::IUser *> excluded {&creature};
+    if (auto ignored = _game.getObjectById(creature.ignoredObject())) {
+        excluded.push_back(ignored.get());
+    }
+    return excluded;
+}
+
 bool Area::hasDoorWallAlong(const glm::vec3 &from, const glm::vec3 &to, const Creature &creature, float minZ, float maxZ) const {
     const auto blocking = blockingSurfaces(_services.game.surfaces);
     const float radius = creature.personalSpace();
     for (const auto &object : _objectsByType.at(ObjectType::Door)) {
+        if (object->id() == creature.ignoredObject()) {
+            continue;
+        }
         if (hasDoorWallWithin(static_cast<const Door &>(*object), blocking, from, to, radius, minZ, maxZ)) {
             return true;
         }
@@ -2412,12 +2423,14 @@ std::optional<std::reference_wrapper<const Object>> Area::findStaticWallAlong(
     const auto blocking = blockingSurfaces(_services.game.surfaces);
     const float radius = creature.personalSpace();
     for (const auto &object : _objectsByType.at(ObjectType::Door)) {
-        if (hasDoorWallWithin(static_cast<const Door &>(*object), blocking, from, to, radius, minZ, maxZ)) {
+        if (object->id() != creature.ignoredObject() &&
+            hasDoorWallWithin(static_cast<const Door &>(*object), blocking, from, to, radius, minZ, maxZ)) {
             return std::cref(*object);
         }
     }
     for (const auto &object : _objectsByType.at(ObjectType::Placeable)) {
-        if (hasBlockingFaceWithin(static_cast<const Placeable &>(*object).walkmesh(), blocking, from, to, radius, minZ, maxZ)) {
+        if (object->id() != creature.ignoredObject() &&
+            hasBlockingFaceWithin(static_cast<const Placeable &>(*object).walkmesh(), blocking, from, to, radius, minZ, maxZ)) {
             return std::cref(*object);
         }
     }
@@ -2436,13 +2449,18 @@ std::optional<Area::StaticWallContact> Area::findStaticWallContact(
         }
     };
     for (const auto &object : _objectsByType.at(ObjectType::Door)) {
+        if (object->id() == creature.ignoredObject()) {
+            continue;
+        }
         const auto &door = static_cast<const Door &>(*object);
         for (const auto &node : {door.walkmeshOpen1(), door.walkmeshOpen2(), door.walkmeshClosed()}) {
             consider(door, node);
         }
     }
     for (const auto &object : _objectsByType.at(ObjectType::Placeable)) {
-        consider(*object, static_cast<const Placeable &>(*object).walkmesh());
+        if (object->id() != creature.ignoredObject()) {
+            consider(*object, static_cast<const Placeable &>(*object).walkmesh());
+        }
     }
     return nearest;
 }
@@ -2940,7 +2958,7 @@ bool Area::findWalkLineWall(const Creature &mover, const glm::vec3 &from, const 
     // Walls are tested just above the ground, as walking tests them.
     const glm::vec3 lift {0.0f, 0.0f, 0.1f};
     auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-    if (!sceneGraph.testWalk(from + lift, to + lift, &mover, outCollision)) {
+    if (!sceneGraph.testWalkExcluding(from + lift, to + lift, walkExcluded(mover), outCollision)) {
         return false;
     }
     outCollision.intersection -= lift;
@@ -3457,7 +3475,7 @@ bool Area::moveCreatureByDistance(const std::shared_ptr<Creature> &creature,
     dest.x += dir.x * speedDt;
     dest.y += dir.y * speedDt;
 
-    bool obstructed = sceneGraph.testWalk(origin, dest, creature.get(), collision);
+    bool obstructed = sceneGraph.testWalkExcluding(origin, dest, walkExcluded(*creature), collision);
 
     if (obstructed) {
         // Try moving along the surface
@@ -3468,7 +3486,7 @@ bool Area::moveCreatureByDistance(const std::shared_ptr<Creature> &creature,
         dest.x += newDir.x * speedDt;
         dest.y += newDir.y * speedDt;
 
-        if (sceneGraph.testWalk(origin, dest, creature.get(), collision)) {
+        if (sceneGraph.testWalkExcluding(origin, dest, walkExcluded(*creature), collision)) {
             return false;
         }
     }
@@ -3490,7 +3508,7 @@ bool Area::moveCreatureByDistance(const std::shared_ptr<Creature> &creature,
         if (glm::dot(remaining, remaining) > 0.0f) {
             glm::vec3 slideDest(slideOrigin.x + remaining.x, slideOrigin.y + remaining.y, slideOrigin.z);
             CreatureCollision slideCollision;
-            if (!sceneGraph.testWalk(slideOrigin, slideDest, creature.get(), collision) &&
+            if (!sceneGraph.testWalkExcluding(slideOrigin, slideDest, walkExcluded(*creature), collision) &&
                 !findCreatureCollision(*creature, slideOrigin, slideDest, slideCollision, creatureCollision.creature)) {
                 dest = slideDest;
             }

@@ -678,13 +678,13 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
                     engine.services().audio,
                     engine.services().resource);
             }));
-        ON_CALL(graph, testWalk(_, _, _, _))
+        ON_CALL(graph, testWalkExcluding(_, _, _, _))
             .WillByDefault(Invoke([](const glm::vec3 &origin,
                                      const glm::vec3 &dest,
-                                     const scene::IUser *excludeUser,
+                                     const std::vector<const scene::IUser *> &excluded,
                                      scene::Collision &collision) {
                 auto *obstruction = walkObstruction();
-                if (!obstruction || obstruction == excludeUser) {
+                if (!obstruction || std::find(excluded.begin(), excluded.end(), obstruction) != excluded.end()) {
                     return false;
                 }
                 collision.user = obstruction;
@@ -692,6 +692,13 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
                 collision.normal = glm::vec3(0.0f, -1.0f, 0.0f);
                 collision.material = 0;
                 return true;
+            }));
+        ON_CALL(graph, testWalk(_, _, _, _))
+            .WillByDefault(Invoke([](const glm::vec3 &origin,
+                                     const glm::vec3 &dest,
+                                     const scene::IUser *excludeUser,
+                                     scene::Collision &collision) {
+                return graph.testWalkExcluding(origin, dest, {excludeUser}, collision);
             }));
         // The ground is one room's walkable surface, material 0, at height 0.
         static std::shared_ptr<graphics::Walkmesh> roomWalkmesh {std::make_shared<graphics::Walkmesh>()};
