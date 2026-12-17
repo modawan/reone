@@ -227,5 +227,11 @@ std::optional<SerializedScriptSituation> exportScriptSituation(
     const SavedScriptContinuation &continuation,
     std::string &error);
 
+/**
+ * A value kept as a script gave it, as a save's byte holds it: its low byte,
+ * or 1 when that is 0 and the value is not, so a value that is set stays set.
+ */
+uint8_t savedFlagByte(int value);
+
 } // namespace game
 } // namespace reone

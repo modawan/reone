@@ -301,7 +301,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
                                 .field(Gff::Field::newByte(
                                     "PT_NPC_AVAIL", state.npcAvailable[npc]))
                                 .field(Gff::Field::newByte(
-                                    "PT_NPC_SELECT", state.npcSelectable[npc]))
+                                    "PT_NPC_SELECT", savedFlagByte(state.npcSelectable[npc])))
                                 .build());
     }
     put(*result, Gff::Field::newList("PT_AVAIL_NPCS", std::move(available)));
@@ -333,7 +333,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
                                            .field(Gff::Field::newByte(
                                                "PT_PUP_AVAIL", state.puppetAvailable[puppet]))
                                            .field(Gff::Field::newByte(
-                                               "PT_PUP_SELECT", state.puppetSelectable[puppet]))
+                                               "PT_PUP_SELECT", savedFlagByte(state.puppetSelectable[puppet])))
                                            .build());
         }
         put(*result, Gff::Field::newList(
