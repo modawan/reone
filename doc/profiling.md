@@ -30,13 +30,15 @@ For timings worth comparing, close other programs, run the engine without a debu
 
 Disconnect the profiler before you quit the engine. While one is connected, the engine stays open until Tracy has sent every function name the profiler asked for, which can take minutes.
 
-A trace holds your account name, your full name and the computer's name. Keep that in mind before posting one in public.
+A trace holds your account name, your full name, the computer's name and the engine's log lines, which can name folders and savegames. Keep that in mind before posting one in public.
 
 ## Zones
 
 A frame on the timeline ends right after the window shows it, and so does each frame the loading screen draws. The main loop times its input, update, graphics and audio steps as zones of those names. They are the same four steps as the frame time graph that F5 shows.
 
 Inside the update step, zones named after their functions cover what takes a measurable part of it: creatures, perception, models, walkmesh tests and the like. Each script run is a "script" zone, and each background job a "job" zone on its worker's row, both shown under the script's or the job's name. `JobService::wait` is the game waiting for a job to finish.
+
+The lines the engine logs while a profiler is connected are on the timeline too, as messages, without their backtraces. What gets logged follows [logsev](logging.md#log-levels).
 
 To time more of the engine, include `reone/system/profilezone.h` and put `R_PROFILE_ZONE("name")` at the start of a scope. It times the rest of that scope, which can hold one zone, and the name must be a string literal.
 

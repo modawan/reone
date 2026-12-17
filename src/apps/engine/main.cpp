@@ -23,7 +23,9 @@
 
 #include "reone/system/crashreport.h"
 #include "reone/system/logger.h"
+#include "reone/system/lognames.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/threadutil.h"
 
 #include "engine.h"
@@ -34,6 +36,40 @@ using namespace reone::graphics;
 
 static constexpr char kLogFilename[] = "engine.log";
 static constexpr char kEngineStartupMessage[] = "reone smoke signal: engine startup";
+
+#ifdef TRACY_ENABLE
+
+static tracy::MessageSeverity tracySeverity(LogSeverity severity) {
+    switch (severity) {
+    case LogSeverity::Trace:
+        return tracy::MessageSeverity::Trace;
+    case LogSeverity::Debug:
+        return tracy::MessageSeverity::Debug;
+    case LogSeverity::Warn:
+        return tracy::MessageSeverity::Warning;
+    case LogSeverity::Error:
+        return tracy::MessageSeverity::Error;
+    case LogSeverity::Info:
+    case LogSeverity::Off: // no line is logged at this level
+        break;
+    }
+    return tracy::MessageSeverity::Info;
+}
+
+// Puts a log line on Tracy's timeline.
+static void sendLineToTracy(LogChannel channel, LogSeverity severity, const std::string &message) {
+    if (!TracyIsConnected) {
+        return;
+    }
+    const std::string line = "[" + std::string(logChannelName(channel)) + "] " + message;
+    // Tracy takes messages shorter than the most 16 bits can count.
+    const size_t length = std::min<size_t>(line.size(), std::numeric_limits<uint16_t>::max() - 1);
+    constexpr uint32_t kNoColour = 0;
+    constexpr int kNoCallStack = 0;
+    TracyLogString(tracySeverity(severity), kNoColour, kNoCallStack, length, line.data());
+}
+
+#endif
 
 int main(int argc, char **argv) {
 #ifdef _WIN32
@@ -52,6 +88,9 @@ int main(int argc, char **argv) {
     try {
         Logger::instance.init(options->logging.spec, kLogFilename);
         Logger::instance.setBacktraceSeverity(options->logging.backtraceSeverity);
+#ifdef TRACY_ENABLE
+        Logger::instance.setListener(sendLineToTracy);
+#endif
         installCrashReport(Logger::instance);
         info(kEngineStartupMessage);
         // A spec quieter than warn on the global channel would hide these, so

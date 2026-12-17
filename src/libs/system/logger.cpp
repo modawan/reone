@@ -96,6 +96,9 @@ void Logger::append(std::string message,
     if (!isEnabled(channel, severity)) {
         return;
     }
+    if (_listener) {
+        _listener(channel, severity, message);
+    }
     if (severity >= _backtraceSeverity.load(std::memory_order_relaxed)) {
         message += backtraceForLine();
     }
