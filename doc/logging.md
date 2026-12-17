@@ -67,7 +67,7 @@ Log an exception once, in the catch block that handles it, so its [backtrace](#b
 
 A line goes on the channel of what it is about, which isn't always where the code sits. A model that no resource provider has is a `resources` line, even though graphics asked for it.
 
-The table says where lines go. Older lines are being moved to their channels an area at a time, as [#724](https://github.com/modawan/reone/issues/724) tracks, so some still sit on `global` or on another channel.
+The table says where lines go. A few lines about the game's screens still sit on `global`.
 
 | Channel | What goes on it |
 |---|---|

@@ -57,9 +57,9 @@ static void logCurrentException() {
     try {
         throw;
     } catch (const std::exception &ex) {
-        error(std::string("Toolkit failure: ") + ex.what());
+        error(std::string("Toolkit failure: ") + ex.what(), LogChannel::Tools);
     } catch (...) {
-        error("Toolkit failure: unknown exception");
+        error("Toolkit failure: unknown exception", LogChannel::Tools);
     }
 }
 

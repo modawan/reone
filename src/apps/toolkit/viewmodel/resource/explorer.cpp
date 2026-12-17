@@ -128,13 +128,13 @@ void ResourceExplorerViewModel::openFile(const ResourcesItem &item) {
         try {
             openResource(*item.id.resId, res);
         } catch (const std::exception &e) {
-            error(str(boost::format("Error opening resource '%s': %s") % item.id.resId->string() % std::string(e.what())));
+            error(LogChannel::Tools, "Error opening resource '%s': %s", item.id.resId->string(), e.what());
         }
     });
 }
 
 void ResourceExplorerViewModel::openResource(const ResourceId &id, IInputStream &data) {
-    info(LogChannel::Global, "Opening resource '%s'", id.string());
+    info(LogChannel::Tools, "Opening resource '%s'", id.string());
 
     PageType pageType;
     try {
@@ -423,7 +423,7 @@ void ResourceExplorerViewModel::loadEngine() {
     if (_engineLoaded || _resourcesPath.empty()) {
         return;
     }
-    info("Loading engine");
+    info("Loading engine", LogChannel::Tools);
 
     _systemModule->init();
     _graphicsModule->init();
