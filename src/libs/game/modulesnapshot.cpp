@@ -584,14 +584,37 @@ void ModuleSnapshotBuilder::putPartyIdentity(
     put(record, Gff::Field::newInt("PartyIdSlot", identity ? identity->slot : -1));
 }
 
-ModuleObjectIdContext ModuleSnapshotBuilder::buildObjectIdContext(
-    const Module &module, const Area &area) const {
+// The module and its area take their identities before anything they hold,
+// so the area's does not depend on what else the graph names.
+ModuleObjectIdContext ModuleSnapshotBuilder::structuralObjectIdContext(
+    const Module &module, const Area &area, const std::string &saveGroup) const {
     ModuleObjectIdContext ids(
-        SerializedIdentityContext::moduleGraph(_saveGroup));
+        SerializedIdentityContext::moduleGraph(saveGroup));
     // A load creates the structural Module before the owned IFO/GIT graph.
     // Slot 0 is consequently a contextual reference target, not an
     // ObjectId persisted by an owned Module record.
     ids.assignContextObject(module, kSavedRuntimeModuleObjectId);
+    ids.retainObject(area);
+    ids.allocateObject(area);
+    return ids;
+}
+
+uint32_t ModuleSnapshotBuilder::creatureAreaId(
+    const Creature &creature, const ModuleObjectIdContext &ids) const {
+    // A roster record can be written while no module is loaded.
+    const auto &module = _game._module;
+    const auto area = module ? module->area() : nullptr;
+    if (!area || !area->isObjectResident(creature)) {
+        return kSavedRuntimeInvalidObjectId;
+    }
+    return ids.contains(*area)
+               ? ids.objectId(*area)
+               : structuralObjectIdContext(*module, *area, module->name()).objectId(*area);
+}
+
+ModuleObjectIdContext ModuleSnapshotBuilder::buildObjectIdContext(
+    const Module &module, const Area &area) const {
+    ModuleObjectIdContext ids = structuralObjectIdContext(module, area, _saveGroup);
     std::vector<std::pair<const Object *, bool>> objects;
     std::set<const Object *> seen;
     auto addObject = [&](const Object &object, bool partyIdentity = false) {
@@ -871,8 +894,8 @@ void ModuleSnapshotBuilder::writeObjectState(
         put(record, Gff::Field::newStruct("SpellContext", std::move(spell)));
     }
 
-    static const std::array<std::string, 8> references {
-        "AreaId", "CreatorId", "LastAttacker",
+    static const std::array<std::string, 7> references {
+        "CreatorId", "LastAttacker",
         "LastHostileActor", "LastPerceived", "MasterID", "OwnerId", "TargetId"};
     for (const auto &field : references) {
         if (object._savedReferenceIds.count(field) != 0 ||
@@ -930,7 +953,12 @@ void ModuleSnapshotBuilder::writeCombatRound(
     // The creature's rounds that no queued command carries are kept here.
     auto rounds = _game.combat().saveRounds(object);
     if (scheduled.empty() && !weaponIneffectiveReported && !roundMaster && !hold && scheduledTime == 0.0f && rounds.empty()) {
-        removeSaveField(record, "CombatRoundData");
+        // A creature's record always carries its round, empty outside one.
+        if (creature) {
+            put(record, Gff::Field::newStruct("CombatRoundData", emptyRecord(kCombatRoundStructType)));
+        } else {
+            removeSaveField(record, "CombatRoundData");
+        }
         return;
     }
     std::vector<std::shared_ptr<Gff>> entries;
@@ -1252,6 +1280,10 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeCreature(
     } else {
         removeSaveField(*result, "ObjectId");
     }
+    // Every creature record names the area the creature stands in, by the
+    // identity the module's saved graph gives that area. A creature that
+    // stands in no area, as one held in limbo, names the invalid object.
+    put(*result, Gff::Field::newDword("AreaId", creatureAreaId(creature, ids)));
     writeCreatureState(*result, creature);
     writeCreatureAttributes(*result, creature);
     writeCreatureScripts(*result, creature);
@@ -1290,12 +1322,24 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
     removeSaveField(record, "PartyIdKind");
     removeSaveField(record, "PartyIdSlot");
     // A party member's follow state: whether it was within 5 m of the leader.
+    // What else a kept record holds of it stays.
     if (_game.party().isMember(creature)) {
-        auto followInfo = Gff::Builder().field(Gff::Field::newByte("InSafetyRange", creature._withinSafetyRange)).build();
+        auto followInfo = record.findStruct("FollowInfo");
+        if (!followInfo) {
+            followInfo = emptyRecord(0);
+        }
+        put(*followInfo, Gff::Field::newByte("InSafetyRange", creature._withinSafetyRange));
         put(record, Gff::Field::newStruct("FollowInfo", std::move(followInfo)));
     }
     put(record, Gff::Field::newInt("PlayerCreated", creature._playerCreated));
     put(record, Gff::Field::newByte("StealthMode", creature._stealthMode));
+    // Every creature searches for mines at all times.
+    put(record, Gff::Field::newByte("DetectMode", 1));
+    // The size its appearance gives it now, over any a kept record has. One
+    // whose appearance names no size keeps what its record has.
+    if (creature._hasSizeCategory) {
+        put(record, Gff::Field::newInt("CreatureSize", static_cast<int>(creature._size)));
+    }
     if (_game.isTSL()) {
         put(record, Gff::Field::newInt(
                         "AssignedPup", creature._assignedPuppet));
@@ -1334,9 +1378,16 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
     // up.
     if (creature._isPC &&
         (_game.party().controlledNpc() == kNpcPlayer || &creature == _game.party().actualPlayer().get())) {
+        // A level a kept record describes keeps what else the record holds
+        // of it: the class, abilities, skills, feats and powers it gave.
+        const auto kept = record.getList("LvlStatList");
         std::vector<std::shared_ptr<Gff>> levels;
-        for (const auto &level : creature._levelStats) {
-            levels.push_back(Gff::Builder().type(0).field(Gff::Field::newByte("LvlStatHitDie", level.hitDie)).field(Gff::Field::newByte("LvlStatForce", level.forcePoints)).build());
+        for (size_t index = 0; index < creature._levelStats.size(); ++index) {
+            const auto &level = creature._levelStats[index];
+            auto entry = index < kept.size() ? kept[index]->deepCopy() : emptyRecord(0);
+            put(*entry, Gff::Field::newByte("LvlStatHitDie", level.hitDie));
+            put(*entry, Gff::Field::newByte("LvlStatForce", level.forcePoints));
+            levels.push_back(std::move(entry));
         }
         put(record, Gff::Field::newList("LvlStatList", std::move(levels)));
     } else {
@@ -1540,6 +1591,18 @@ void ModuleSnapshotBuilder::writeCreatureItems(
     }
     put(record, Gff::Field::newList("Equip_ItemList", std::move(equipList)));
     put(record, Gff::Field::newList("ItemList", std::move(inventory)));
+    // A record carrying combat information names the weapons its creature
+    // wields by their identities as this record writes them.
+    if (auto combat = record.findStruct("CombatInfo")) {
+        auto wielded = [&](int slot) {
+            const auto item = creature._equipment.find(slot);
+            return item != creature._equipment.end() && item->second
+                       ? ids.objectId(*item->second)
+                       : kSavedRuntimeInvalidObjectId;
+        };
+        put(*combat, Gff::Field::newDword("RightEquip", wielded(InventorySlots::rightWeapon)));
+        put(*combat, Gff::Field::newDword("LeftEquip", wielded(InventorySlots::leftWeapon)));
+    }
 }
 
 void ModuleSnapshotBuilder::writeCreaturePerception(
@@ -2101,6 +2164,15 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::buildIfo(
     // therefore always normalized: Mod_PauseTime is below one day length.
     put(*result, Gff::Field::newDword("Mod_PauseDay", _game.worldTimeDay()));
     put(*result, Gff::Field::newDword("Mod_PauseTime", _game.worldTimeOfDay()));
+    // The calendar reads the same clock: the date the day falls on and the
+    // time of day in the module's hours.
+    put(*result, Gff::Field::newDword("Mod_StartYear", _game.worldTimeYear()));
+    put(*result, Gff::Field::newByte("Mod_StartMonth", _game.worldTimeMonth()));
+    put(*result, Gff::Field::newByte("Mod_StartDay", _game.worldTimeDayOfMonth()));
+    put(*result, Gff::Field::newByte("Mod_StartHour", _game.worldTimeHour()));
+    put(*result, Gff::Field::newWord("Mod_StartMinute", _game.worldTimeMinute()));
+    put(*result, Gff::Field::newWord("Mod_StartSecond", _game.worldTimeSecond()));
+    put(*result, Gff::Field::newWord("Mod_StartMiliSec", _game.worldTimeMillisecondOfSecond()));
     put(*result, Gff::Field::newByte("Mod_MinPerHour", _game._minutesPerHour));
     put(*result, Gff::Field::newDword64("Mod_Effect_NxtId", _game._effectIds.nextId()));
     put(*result, Gff::Field::newStruct("SWVarTable", writeLocals(module)));

@@ -114,8 +114,18 @@ private:
     const Game &_game;
     std::string _saveGroup;
 
+    /** The identities of the module and its area in the graph named \p saveGroup. */
+    ModuleObjectIdContext structuralObjectIdContext(
+        const Module &module, const Area &area, const std::string &saveGroup) const;
     ModuleObjectIdContext buildObjectIdContext(
         const Module &module, const Area &area) const;
+    /**
+     * The identity of the area \p creature stands in, as the module's saved
+     * graph names it; the invalid object for a creature that stands in none.
+     * A record written outside that graph names the area the same way.
+     */
+    uint32_t creatureAreaId(
+        const Creature &creature, const ModuleObjectIdContext &ids) const;
     std::shared_ptr<resource::Gff> buildIfo(
         const Module &module, const ModuleObjectIdContext &ids) const;
     std::shared_ptr<resource::Gff> buildAre(const Area &area) const;
@@ -130,7 +140,8 @@ private:
         const ModuleObjectIdContext &ids) const;
     /**
      * Writes the object's combat round (CombatRoundData): its scheduled entries,
-     * its clock and its pause. An object with no round state has none.
+     * its clock and its pause. A creature with no round state has an empty one;
+     * any other object has none.
      */
     void writeCombatRound(
         resource::Gff &record,

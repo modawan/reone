@@ -586,8 +586,7 @@ void Object::deserializeRuntimeState(
     if (gff.readDword(lastDamagerId, "LastDamager")) {
         _savedLastDamagerId = lastDamagerId;
     }
-    static const std::array<std::string_view, 8> referenceFields {
-        "AreaId",
+    static const std::array<std::string_view, 7> referenceFields {
         "CreatorId",
         "LastAttacker",
         "LastHostileActor",

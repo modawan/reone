@@ -3546,10 +3546,18 @@ Game::PartyTable Game::parsePartyTable(const resource::Gff &ptGff) const {
         }
         state.selectedPlanet = galaxy->getInt("GlxyMapSelPnt", -1);
     }
-    state.mapDisabled = ptGff.getBool("PT_DISABLEMAP");
-    state.regenerationDisabled = ptGff.getBool("PT_DISABLEREGEN");
-    state.forfeitViolation = ptGff.getInt("FORFEITVIOL");
-    state.forfeitConditions = ptGff.getInt("FORFEITCONDS");
+    // TSL keeps whether the map and regeneration are disabled in the last
+    // entry of the base items' cost multipliers.
+    if (const auto multipliers = ptGff.getList("PT_COST_MULT_LIS"); !multipliers.empty()) {
+        state.mapDisabled = multipliers.back()->getBool("PT_DISABLEMAP");
+        state.regenerationDisabled = multipliers.back()->getBool("PT_DISABLEREGEN");
+    }
+    // TSL keeps the party's forfeit conditions, and the one last broken, in
+    // the side deck's last entry.
+    if (const auto sideDeck = ptGff.getList("PT_PAZSIDELIST"); !sideDeck.empty()) {
+        state.forfeitViolation = sideDeck.back()->getInt("FORFEITVIOL");
+        state.forfeitConditions = sideDeck.back()->getInt("FORFEITCONDS");
+    }
 
     for (const auto &entry : ptGff.getList("PT_DLG_MSG_LIST")) {
         table.dialogMessages.push_back(
@@ -3614,19 +3622,17 @@ void Game::deserializeGalaxyMap(resource::Gff &ptGff) {
 void Game::deserializePazaakPartyTable(resource::Gff &ptGff) {
     const auto &pazaakCards = ptGff.getList("PT_PAZAAKCARDS");
     const auto &pazaakSide = ptGff.getList("PT_PAZSIDELIST");
-    // Each title stores its own number of ownership entries, so the saved table
-    // is accepted at either authored length and the card-type ID range follows
-    // from it.
-    size_t expectedCards = isTSL() ? Party::kK2PazaakCardCount : Party::kK1PazaakCardCount;
-    size_t cardTypes = expectedCards - 1;
-    if (pazaakCards.size() == expectedCards &&
+    // The saved list holds a count of each of the title's card types, then
+    // one more entry that is not a card and stays out of the collection.
+    const size_t cardTypes = isTSL() ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
+    if (pazaakCards.size() == cardTypes + 1 &&
         pazaakSide.size() == Party::kK1PazaakSideDeckSize) {
         Party::PazaakCardCounts counts {};
         Party::PazaakSideDeck sideDeck;
         bool valid = true;
-        for (size_t i = 0; i < expectedCards; ++i) {
+        for (size_t i = 0; i < cardTypes; ++i) {
             counts[i] = pazaakCards[i]->getInt("PT_PAZAAKCOUNT", -1);
-            valid = valid && counts[i] >= 0 && counts[i] <= 255;
+            valid = valid && counts[i] >= 0;
         }
         bool allEmpty = true;
         bool allSelected = true;
@@ -3647,7 +3653,7 @@ void Game::deserializePazaakPartyTable(resource::Gff &ptGff) {
             }
         }
         if (valid) {
-            _party.setPazaakData(std::move(counts), std::move(sideDeck), expectedCards);
+            _party.setPazaakData(std::move(counts), std::move(sideDeck), cardTypes);
         } else {
             warn("Game: invalid Pazaak state in PARTYTABLE.res", LogChannel::Loading);
         }
@@ -9651,56 +9657,6 @@ bool Game::holdsConversation() const {
     return pausesWorld(_screen);
 }
 
-void Game::serializePazaakPartyTable(resource::Gff &ptGff) const {
-    auto replaceField = [&ptGff](resource::Gff::Field replacement) {
-        auto &fields = ptGff.fields();
-        auto found = std::find_if(fields.begin(), fields.end(), [&replacement](const auto &field) {
-            return field.label == replacement.label;
-        });
-        if (found == fields.end()) {
-            fields.push_back(std::move(replacement));
-        } else {
-            *found = std::move(replacement);
-        }
-    };
-
-    replaceField(resource::Gff::Field::newDword(
-        "PT_GOLD",
-        static_cast<uint32_t>(std::max(0, _party.gold()))));
-    if (!_party.hasValidPazaakData()) {
-        return;
-    }
-
-    // Only the entries the running title actually stores are written back.
-    std::vector<std::shared_ptr<resource::Gff>> cardEntries;
-    const auto &savedCounts = _party.pazaakCardCounts();
-    for (size_t i = 0; i < _party.pazaakCardCount(); ++i) {
-        int count = savedCounts[i];
-        cardEntries.push_back(
-            resource::Gff::Builder()
-                .field(resource::Gff::Field::newByte(
-                    "PT_PAZAAKCOUNT",
-                    static_cast<uint32_t>(count)))
-                .build());
-    }
-    replaceField(resource::Gff::Field::newList(
-        "PT_PAZAAKCARDS",
-        std::move(cardEntries)));
-
-    std::vector<std::shared_ptr<resource::Gff>> sideEntries;
-    for (int cardId : _party.pazaakSideDeck()) {
-        sideEntries.push_back(
-            resource::Gff::Builder()
-                .field(resource::Gff::Field::newInt(
-                    "PT_PAZSIDECARD",
-                    cardId))
-                .build());
-    }
-    replaceField(resource::Gff::Field::newList(
-        "PT_PAZSIDELIST",
-        std::move(sideEntries)));
-}
-
 bool Game::playPazaak(
     int opponentDeck,
     std::string continuationScript,
@@ -9731,9 +9687,8 @@ bool Game::playPazaak(
         error("Unable to start Pazaak: PARTYTABLE.res has no valid Pazaak data", LogChannel::Game);
         return false;
     }
-    int cardTypes = static_cast<int>(
-        (isTSL() ? Party::kK2PazaakCardCount : Party::kK1PazaakCardCount) - 1);
-    std::array<std::optional<size_t>, Party::kMaxPazaakCardCount> collectionIndex;
+    const int cardTypes = static_cast<int>(isTSL() ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes);
+    std::array<std::optional<size_t>, Party::kMaxPazaakCardTypes> collectionIndex;
     const auto &counts = _party.pazaakCardCounts();
     size_t ownedCards = 0;
     for (int cardId = 0; cardId < cardTypes; ++cardId) {

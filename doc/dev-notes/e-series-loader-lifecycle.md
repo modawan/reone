@@ -661,6 +661,29 @@ The following are intentionally separate from E correctness:
 - Source `OnExit` mutation is not rolled back if later snapshot or same-module repreparation fails.
 - Actual async execution, replication/network identity, and deeper multiplayer authority remain later architectures.
 
+### Open save-compatibility observations
+
+Found by comparing saves the game wrote with saves written here (a game started here, and a game's save loaded and saved again), for both titles. None of the saves written here has been loaded in the game yet; that is what would settle the open ones.
+
+Differences that need no change:
+
+- A record with no earlier save record is written from its template plus the modelled state, so it lacks fields the game's saves always carry. For these the absence changes nothing, because the game's saves hold the value a missing field takes, or the field is a derived value that is worked out again on load. On creatures: `Age`, `Appearance_Head`, `ArmorClass`, `Color_Hair`, `Color_Skin`, `Color_Tattoo1`, `Color_Tattoo2`, `CombatInfo`, `DuplicatingHead`, `FortSaveThrow`, `RefSaveThrow`, `WillSaveThrow`, `MClassLevUpIn`, `PregameCurrent`, `StartingPackage`, `Tail`, `Wings`. On items: `DELETING`, and position and orientation on an item that is carried. On a placeable that is not a body bag: `DieWhenEmpty`, `GroundPile`, `IsBodyBag`, `IsBodyBagVisible`, `IsCorpse`, `OnDialog`. On doors: `OnDialog`, `SecretDoorDC`. On every kind of record: `VarTable`, which is empty in every save of the game's checked. In the module IFO: `Mod_IsNWMFile`, `Mod_Transition`. In the party table: `PT_LAST_GUI_PNL`. In K2's `pc.utc`: `ItemList`, which is always empty there (the shared inventory is in `inventory.res`).
+- A roster creature that is not standing in the area is written with the invalid object as its `AreaId`. The game writes the same for a creature taken out of its area, and gives a creature its area again when it places it.
+- A roster slot with no live creature keeps its earlier record byte for byte, so after a module change that record's `AreaId` can name an area that is gone. The game also leaves the file of a companion it has no live creature for untouched, and a companion is given its area when it is placed.
+- A detached record is written only for a roster slot the party table marks available. The game's saves usually still hold the `availnpc` file of a slot that is no longer available, but that file is left over: the game does not place a companion from a slot that is not available, and making the companion available again writes the file anew. Loading and saving such a save here drops the leftover file.
+
+Still open:
+
+- A kept `CombatInfo` is the game's own derived summary (attack counts, modifiers, the attack list). Only its wielded-weapon identities are rewritten; the rest stays as loaded and may no longer match the creature until it next equips something.
+- The saved area takes its running identity, so its `ObjectId` is not the constant 1 of the game's saves. The records that refer to it do so consistently.
+- The world clock is restored from `Mod_PauseDay` and `Mod_PauseTime`. In 3 of the 771 saves checked, two of them autosaves, the calendar fields of the module the party is in are ahead of that pair, by up to about a minute.
+- A queued action that is not modelled is not written back, so a creature's saved `ActionList` can come back shorter.
+- Fields written here that the game's saves do not have, among them `TemplateResRef`, `Comment`, `PaletteID`, `UseTemplates` as 0, `Mod_PartyObjIds` and `ProjectileState`, rely on the game ignoring labels it does not read.
+- K2 keeps whether the map and regeneration are disabled in the last entry of `PT_COST_MULT_LIS`, and the forfeit conditions in the last entry of `PT_PAZSIDELIST`, never on the party table itself. A loaded multiplier list is written back as it was, apart from the two switches; the multipliers `ChangeItemCost` sets while playing are not loaded from it or saved into it. A list for a game started here has a multiplier of 1.0 for each base item and only the two switches in its last entry; the game's saves also carry about twenty status fields there (`DISPLAYSPENDING`, `CREDITS`, `XP`, `LEVELUPSOUND` and the like), nearly always 0.
+- A save written here before the switches and forfeits moved held them on the party table. Loading it reads them from the lists, so forfeit conditions kept only on the table are lost; such saves are not migrated.
+- A level the player character gains here is written into `LvlStatList` with only its hit die and Force points. The game's entries also carry the class, the skill points left, the skills and feats gained and, in K2, the powers gained and any ability raised. Levels that came from a loaded save keep those.
+- A save written here before creature records carried `AreaId` gets it per module, the next time that module is entered and saved, and per roster slot, the next time that companion is in the party when saving.
+
 These are bounded roadmap items, not reasons to enlarge E into a component refactor, immutable content store, or whole-world transaction.
 
 ## Current runtime continuation records

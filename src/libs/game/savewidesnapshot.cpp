@@ -18,6 +18,7 @@
 #include "reone/game/party.h"
 #include "reone/game/reputes.h"
 #include "reone/game/saveprovenance.h"
+#include "reone/game/twodautil.h"
 #include "reone/resource/format/gffreader.h"
 #include "reone/resource/format/gffwriter.h"
 #include "reone/resource/gff.h"
@@ -213,13 +214,17 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     const auto &state = party.persistedState();
     const bool tsl = _game.isTSL();
     const size_t npcCount = tsl ? Party::kK2NpcCount : Party::kK1NpcCount;
-    const size_t cardCount = tsl ? Party::kK2PazaakCardCount
-                                 : Party::kK1PazaakCardCount;
-    if (!party.hasValidPazaakData() || party.pazaakCardCount() != cardCount) {
+    const size_t cardTypes = tsl ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
+    if (!party.hasValidPazaakData() || party.pazaakCardTypes() != cardTypes) {
         throw ValidationException("party has no valid title-specific Pazaak state");
     }
 
     auto result = rootFromShadow(_game, SaveResourceKind::PartyTable);
+    // The map and regeneration switches and the forfeit conditions are kept
+    // in the lists below, never on the table itself.
+    for (const char *field : {"PT_DISABLEMAP", "PT_DISABLEREGEN", "FORFEITVIOL", "FORFEITCONDS"}) {
+        removeSaveField(*result, field);
+    }
     if (tsl) {
         put(*result, Gff::Field::newCExoString("PT_PCNAME", state.pcName));
         put(*result, Gff::Field::newDword("PT_ITEM_COMPONEN", state.itemComponent));
@@ -236,8 +241,6 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
         for (const char *field : k2Only) removeSaveField(*result, field);
         removeSaveField(*result, "PT_INFLUENCE");
         removeSaveField(*result, "PT_COM_MSG_LIST");
-        removeSaveField(*result, "PT_DISABLEMAP");
-        removeSaveField(*result, "PT_DISABLEREGEN");
     }
 
     put(*result, Gff::Field::newDword(
@@ -317,11 +320,23 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
                                     .build());
         }
         put(*result, Gff::Field::newList("PT_INFLUENCE", std::move(influence)));
-        put(*result, Gff::Field::newInt("PT_DISABLEMAP", state.mapDisabled));
-        put(*result, Gff::Field::newInt(
-            "PT_DISABLEREGEN", state.regenerationDisabled));
-        put(*result, Gff::Field::newInt("FORFEITVIOL", state.forfeitViolation));
-        put(*result, Gff::Field::newInt("FORFEITCONDS", state.forfeitConditions));
+
+        // The base items' cost multipliers, kept as they were loaded, carry
+        // the map and regeneration switches in their last entry. A table
+        // without them starts with a neutral multiplier for each base item.
+        auto multipliers = result->getList("PT_COST_MULT_LIS");
+        if (multipliers.empty()) {
+            const int baseItems = getRequiredTwoDA(_game._services.resource.twoDas, "baseitems")->getRowCount();
+            for (int row = 0; row < baseItems; ++row) {
+                multipliers.push_back(Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 1.0f)).build());
+            }
+        }
+        if (multipliers.empty()) {
+            throw ValidationException("no base item cost multiplier to carry the map and regeneration switches");
+        }
+        put(*multipliers.back(), Gff::Field::newInt("PT_DISABLEMAP", state.mapDisabled));
+        put(*multipliers.back(), Gff::Field::newInt("PT_DISABLEREGEN", state.regenerationDisabled));
+        put(*result, Gff::Field::newList("PT_COST_MULT_LIS", std::move(multipliers)));
     }
 
     const size_t tutorialBytes = tsl ? Party::kTutorialShownBytes : Party::kK1TutorialShownBytes;
@@ -351,15 +366,16 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     put(*result, Gff::Field::newStruct("GlxyMap", std::move(galaxy)));
 
     std::vector<std::shared_ptr<Gff>> cards;
-    for (size_t card = 0; card < cardCount; ++card) {
+    for (size_t card = 0; card < cardTypes; ++card) {
         int count = party.pazaakCardCounts()[card];
-        if (count < 0 || count > 255) {
-            throw ValidationException("Pazaak ownership count is outside byte range");
+        if (count < 0) {
+            throw ValidationException("Pazaak ownership count is negative");
         }
-        cards.push_back(Gff::Builder().type(0)
-                            .field(Gff::Field::newByte("PT_PAZAAKCOUNT", count))
-                            .build());
+        cards.push_back(Gff::Builder().type(0).field(Gff::Field::newInt("PT_PAZAAKCOUNT", count)).build());
     }
+    // After the counts, one entry that is not a card: a byte under the same
+    // label, whether a cheat was used, as PT_CHEAT_USED says.
+    cards.push_back(Gff::Builder().type(0).field(Gff::Field::newByte("PT_PAZAAKCOUNT", _metadata.cheatUsed)).build());
     put(*result, Gff::Field::newList("PT_PAZAAKCARDS", std::move(cards)));
     std::vector<std::shared_ptr<Gff>> sideDeck;
     bool allEmpty = true;
@@ -367,7 +383,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     Party::PazaakCardCounts selectedCounts {};
     for (int card : party.pazaakSideDeck()) {
         allEmpty = allEmpty && card == -1;
-        bool selected = card >= 0 && static_cast<size_t>(card) < cardCount - 1;
+        bool selected = card >= 0 && static_cast<size_t>(card) < cardTypes;
         allSelected = allSelected && selected;
         if (selected) ++selectedCounts[static_cast<size_t>(card)];
         sideDeck.push_back(Gff::Builder().type(0)
@@ -378,11 +394,17 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
         throw ValidationException("Pazaak side deck is partially or invalidly selected");
     }
     if (allSelected) {
-        for (size_t card = 0; card < cardCount - 1; ++card) {
+        for (size_t card = 0; card < cardTypes; ++card) {
             if (selectedCounts[card] > party.pazaakCardCounts()[card]) {
                 throw ValidationException("Pazaak side deck exceeds owned card counts");
             }
         }
+    }
+    // TSL keeps the party's forfeit conditions, and the one last broken, in
+    // the side deck's last entry.
+    if (tsl && !sideDeck.empty()) {
+        put(*sideDeck.back(), Gff::Field::newInt("FORFEITVIOL", state.forfeitViolation));
+        put(*sideDeck.back(), Gff::Field::newInt("FORFEITCONDS", state.forfeitConditions));
     }
     put(*result, Gff::Field::newList("PT_PAZSIDELIST", std::move(sideDeck)));
 
@@ -831,10 +853,9 @@ void SaveWideSnapshotBuilder::validate(const SaveWideSnapshot &snapshot) const {
     auto party = readGff(snapshot.looseSlotResources.at({"partytable", ResType::Res}));
     const size_t npcCount = _game.isTSL() ? Party::kK2NpcCount
                                           : Party::kK1NpcCount;
-    const size_t cardCount = _game.isTSL() ? Party::kK2PazaakCardCount
-                                           : Party::kK1PazaakCardCount;
+    const size_t cardTypes = _game.isTSL() ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
     if (party->getList("PT_AVAIL_NPCS").size() != npcCount ||
-        party->getList("PT_PAZAAKCARDS").size() != cardCount ||
+        party->getList("PT_PAZAAKCARDS").size() != cardTypes + 1 ||
         party->getList("PT_PAZSIDELIST").size() != Party::kK1PazaakSideDeckSize) {
         throw ValidationException("generated PARTYTABLE title topology is invalid");
     }

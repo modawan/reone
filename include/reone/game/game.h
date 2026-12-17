@@ -2128,7 +2128,6 @@ public:
     void deserializePazaakPartyTable(resource::Gff &ptGff);
     void deserializeGalaxyMap(resource::Gff &ptGff);
     void resetGalaxyMap();
-    void serializePazaakPartyTable(resource::Gff &ptGff) const;
     void deserializePartyMembers(resource::Gff &ptGff);
     void deserializeJournal(const resource::Gff &ptGff);
     void deserializeInventory(resource::Gff &inventoryGff);

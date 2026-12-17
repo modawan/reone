@@ -102,11 +102,11 @@ void Party::loadPersistedState(PersistedState state) {
 void Party::setPazaakData(
     PazaakCardCounts counts,
     PazaakSideDeck sideDeck,
-    size_t cardCount) {
+    size_t cardTypes) {
 
     _pazaakCardCounts = std::move(counts);
     _pazaakSideDeck = std::move(sideDeck);
-    _pazaakCardCount = std::min(cardCount, kMaxPazaakCardCount);
+    _pazaakCardTypes = std::min(cardTypes, kMaxPazaakCardTypes);
     _pazaakDataValid = true;
 }
 
@@ -116,7 +116,7 @@ void Party::setPazaakSideDeck(PazaakSideDeck sideDeck) {
 
 void Party::removePazaakCards(int card, int count) {
     // A card outside the collection takes nothing from it.
-    if (card < 0 || static_cast<size_t>(card) >= _pazaakCardCount) {
+    if (card < 0 || static_cast<size_t>(card) >= _pazaakCardTypes) {
         return;
     }
     auto &owned = _pazaakCardCounts[static_cast<size_t>(card)];
@@ -124,12 +124,19 @@ void Party::removePazaakCards(int card, int count) {
 }
 
 void Party::addPazaakCards(int card, int count) {
-    _pazaakCardCounts[static_cast<size_t>(card)] += count;
+    // A count stops at the largest an int holds. Counts are never negative,
+    // so the room left below it is always representable.
+    auto &owned = _pazaakCardCounts[static_cast<size_t>(card)];
+    if (count > std::numeric_limits<int>::max() - owned) {
+        owned = std::numeric_limits<int>::max();
+    } else {
+        owned += count;
+    }
 }
 
 void Party::initializeNewGameState() {
     // Both titles start with two copies each of +1 through +5 and an empty
-    // side deck, but their PARTYTABLE ownership arrays have different sizes.
+    // side deck, but their collections count different numbers of card types.
     PazaakCardCounts counts {};
     counts[0] = counts[1] = counts[2] = counts[3] = counts[4] = 2;
     PazaakSideDeck sideDeck;
@@ -137,7 +144,7 @@ void Party::initializeNewGameState() {
     setPazaakData(
         std::move(counts),
         std::move(sideDeck),
-        _game.isTSL() ? kK2PazaakCardCount : kK1PazaakCardCount);
+        _game.isTSL() ? kK2PazaakCardTypes : kK1PazaakCardTypes);
 }
 
 bool Party::handle(const input::Event &event) {

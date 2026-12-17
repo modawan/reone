@@ -15,12 +15,16 @@
 #include "reone/game/game.h"
 #include "reone/game/gui/pazaak.h"
 #include "reone/game/object/creature.h"
+#include "reone/game/savewidesnapshot.h"
 #include "reone/game/script/routines.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
+#include "reone/resource/format/gffreader.h"
 #include "reone/script/executioncontext.h"
 #include "reone/script/variable.h"
+#include "reone/system/stream/memoryinput.h"
 
+#include <limits>
 #include <map>
 #include <set>
 
@@ -45,16 +49,16 @@ void reone::game::TestGameModule::configurePazaak(
     game._pazaakPaceAutomaticDraws = false;
     game._pazaakContinuationOverride = std::move(continuation);
     game._pazaakOpponentDeckOverride = PazaakSession::makeDebugOpponentSideDeck(false);
-    // Own two of every card type the running title stores; entries beyond the
-    // title's table stay zero so a save round trip is byte-for-byte stable.
-    size_t cardCount = game.isTSL() ? Party::kK2PazaakCardCount : Party::kK1PazaakCardCount;
+    // Own two of every card type the running title has; entries beyond its
+    // card types stay zero so a save round trip is byte-for-byte stable.
+    size_t cardTypes = game.isTSL() ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
     Party::PazaakCardCounts counts {};
-    for (size_t i = 0; i < cardCount; ++i) {
+    for (size_t i = 0; i < cardTypes; ++i) {
         counts[i] = 2;
     }
     Party::PazaakSideDeck sideDeck;
     sideDeck.fill(-1);
-    game._party.setPazaakData(std::move(counts), std::move(sideDeck), cardCount);
+    game._party.setPazaakData(std::move(counts), std::move(sideDeck), cardTypes);
 }
 
 void reone::game::TestGameModule::setCurrentScreen(Game &game, int screen) {
@@ -103,13 +107,6 @@ void reone::game::TestGameModule::finishPazaak(
     PazaakCompletedResult result) {
 
     game.finishPazaak(result);
-}
-
-void reone::game::TestGameModule::serializePazaakPartyTable(
-    const Game &game,
-    resource::Gff &gff) {
-
-    game.serializePazaakPartyTable(gff);
 }
 
 void reone::game::TestGameModule::deserializePartyTable(
@@ -380,7 +377,7 @@ TEST(PazaakGameLifecycle, KotorTwoMatchOffersOnlyTheCardsTheSaveOwns) {
     }
     Party::PazaakSideDeck saved;
     saved.fill(-1);
-    game.party().setPazaakData(counts, saved, Party::kK2PazaakCardCount);
+    game.party().setPazaakData(counts, saved, Party::kK2PazaakCardTypes);
 
     ASSERT_TRUE(game.playPazaak(0, "", 0, false, opponent));
     const auto *session = game.pazaakSession();
@@ -411,7 +408,7 @@ TEST(PazaakGameLifecycle, KotorTwoMatchUsesTheSavedSideDeckIncludingSpecials) {
     counts[4] = 1;
     counts[18] = 1;
     Party::PazaakSideDeck saved {0, 0, 1, 1, 2, 2, 3, 3, 4, 18};
-    game.party().setPazaakData(counts, saved, Party::kK2PazaakCardCount);
+    game.party().setPazaakData(counts, saved, Party::kK2PazaakCardTypes);
 
     ASSERT_TRUE(game.playPazaak(0, "", 0, false, opponent));
     const auto *session = game.pazaakSession();
@@ -476,6 +473,32 @@ TEST(PazaakRetailData, InvalidOrMalformedAuthoredSelectorFailsSafely) {
     EXPECT_EQ(nullptr, fixture.game.pazaakSession());
     EXPECT_FALSE(fixture.game.playPazaak(2, "", 0, false, fixture.opponent));
     EXPECT_EQ(nullptr, fixture.game.pazaakSession());
+}
+
+// Cards added to a count stop at the largest an int holds; a count above a
+// byte is an ordinary count.
+TEST(PazaakRetailData, AddedCardsStopAtTheLargestCount) {
+    GameFixture fixture;
+    constexpr int kLargest = std::numeric_limits<int>::max();
+    Party::PazaakCardCounts counts {};
+    counts[0] = kLargest;
+    counts[1] = kLargest - 1;
+    counts[2] = kLargest - 2;
+    counts[3] = 300;
+    Party::PazaakSideDeck sideDeck;
+    sideDeck.fill(-1);
+    fixture.game.party().setPazaakData(counts, sideDeck);
+
+    fixture.game.party().addPazaakCards(0, 1);
+    fixture.game.party().addPazaakCards(1, 1);
+    fixture.game.party().addPazaakCards(2, 65535);
+    fixture.game.party().addPazaakCards(3, 5);
+
+    const auto &owned = fixture.game.party().pazaakCardCounts();
+    EXPECT_EQ(kLargest, owned[0]);
+    EXPECT_EQ(kLargest, owned[1]);
+    EXPECT_EQ(kLargest, owned[2]);
+    EXPECT_EQ(305, owned[3]);
 }
 
 TEST(PazaakRetailData, UsesOnlyOwnedQuantitiesAndPreloadsSavedTen) {
@@ -886,11 +909,16 @@ TEST(PazaakRetailData, CompletedSettlementAndChosenDeckRoundTripPartyTable) {
         fixture.game,
         PazaakCompletedResult::PlayerWon);
 
-    auto partyTable = Gff::Builder().build();
-    TestGameModule::serializePazaakPartyTable(fixture.game, *partyTable);
-    uint32_t savedGold = 0;
-    ASSERT_TRUE(partyTable->readDword(savedGold, "PT_GOLD"));
-    EXPECT_EQ(20u, savedGold);
+    auto player = fixture.game.newCreature();
+    TestGameModule::configureModuleSnapshot(fixture.game, fixture.game.newArea(), player, "end_m01aa", "end_m01aa");
+    auto saved = SaveWideSnapshotBuilder(fixture.game, SaveMetadataInput()).build();
+    ASSERT_TRUE(saved) << saved.message;
+    ByteBuffer bytes(saved.snapshot->looseSlotResources.at({"partytable", ResType::Res}));
+    MemoryInputStream stream(bytes);
+    GffReader reader(stream);
+    reader.load();
+    auto partyTable = reader.root();
+    EXPECT_EQ(20u, partyTable->getUint("PT_GOLD"));
 
     GameFixture loaded;
     TestGameModule::deserializePartyTable(loaded.game, *partyTable);
