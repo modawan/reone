@@ -170,6 +170,7 @@ public:
     bool isMinOneHP() const { return _minOneHP; }
     virtual bool isDead() const { return _dead; }
     bool isDestroyable() const { return _destroyable; }
+    void setRaiseable(bool raiseable) { _raiseable = raiseable; }
     /** Sets whether the object can be destroyed, raised, and selected while dead. */
     void setDestroyability(bool destroyable, bool raiseable, bool selectableWhenDead);
 
@@ -332,8 +333,12 @@ public:
      */
     std::vector<HandedOverItem> moveAllItemsTo(Object &other);
 
-    std::shared_ptr<Item> getFirstItem();
-    std::shared_ptr<Item> getNextItem();
+    /**
+     * The first, then the next, of the items holder keeps for this object,
+     * the place in the walk kept on this object.
+     */
+    std::shared_ptr<Item> getFirstItem(const Object &holder);
+    std::shared_ptr<Item> getNextItem(const Object &holder);
     /** The first item with the tag, each item's own items searched right after it; none when no item has it. */
     std::shared_ptr<Item> getItemByTag(const std::string &tag);
     /** The first item of the type, each item's own items searched before it; none when no item is of it. */

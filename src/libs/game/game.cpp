@@ -10959,14 +10959,14 @@ void Game::closeContainer(const Object &container) {
     }
 }
 
-void Game::openStore(const std::shared_ptr<Store> &store) {
+void Game::openStore(const std::shared_ptr<Store> &store, const std::shared_ptr<Creature> &shopper) {
     if (!_module || _screen == Screen::InGameMenu || _dialogUnderWay || !_storeGUI) {
         return;
     }
     stopMovement();
     setRelativeMouseMode(false);
     setCursorType(CursorType::Default);
-    _storeGUI->open(store);
+    _storeGUI->open(store, shopper);
     if (_screen != Screen::Store) {
         _storeUnderneath = _screen;
     }
@@ -11129,8 +11129,8 @@ bool Game::reconcilePartySelection(
                 leadHandedBack = true;
             }
             // A deselected companion leaves the party as any removed member
-            // does: its effects are cleared, its record saved and its puppet
-            // dismissed. Its creature stays where it stands.
+            // does: its effects are cleared, its puppet dismissed and its
+            // record saved. Its creature goes with the screen.
             _party.removeMember(member.npc, true);
         }
     }
@@ -11152,6 +11152,8 @@ bool Game::reconcilePartySelection(
             if (!kept) {
                 member->clearAllActions(true, true);
             }
+            // A companion brought in catches up with the party's experience.
+            _party.catchUpExperience(npc, *member);
         }
         if (!member || !_party.addMember(npc, member)) {
             warn("Party selection: could not realize NPC: " +
@@ -11169,6 +11171,7 @@ bool Game::reconcilePartySelection(
 }
 
 std::shared_ptr<Creature> Game::spawnPuppet(int puppet, const glm::vec3 &position, float facing) {
+    const bool loaded = !_party.getAvailablePuppet(puppet);
     auto creature = _party.getAvailablePuppet(puppet, true);
     auto area = _module ? _module->area() : nullptr;
     if (!creature || !area) {
@@ -11179,6 +11182,12 @@ std::shared_ptr<Creature> Game::spawnPuppet(int puppet, const glm::vec3 &positio
     creature->clearAllActions(true, true);
     creature->setPosition(area->partySpawnPosition(position, *creature));
     creature->setFacing(facing);
+    // A puppet made from its record with no hit points left stands up, and
+    // can be raised.
+    if (loaded && creature->currentHitPoints() <= 0) {
+        creature->setRaiseable(true);
+        creature->applyEffect(newEffect<ResurrectionEffect>(0), DurationType::Instant);
+    }
     area->landObject(*creature);
     const bool alreadyResident = std::find(
         area->objects().begin(), area->objects().end(), creature) !=
@@ -11225,6 +11234,10 @@ bool Game::canPanelTakeScreenFrom(Screen screen) {
 
 bool Game::isTravelScriptRunning() const {
     return _runningReturnScript || (_galaxyMap && _galaxyMap->isRunningTravelScript());
+}
+
+bool Game::isTransitionScriptRunning() const {
+    return isTravelScriptRunning() || (_partySelect && _partySelect->isRunningExitScript());
 }
 
 static constexpr char kReturnToBaseScript[] = "k_sup_gohawk";
@@ -12269,7 +12282,9 @@ bool Game::beginConversation(const std::shared_ptr<Object> &self, std::string re
         // Once the conversation opens, each of the two stops what it was
         // doing, unless it is the player's, and shows its pause; a one-liner
         // leaves both as they were. Each faces as it did should nothing start.
-        const auto player = _party.getLeader();
+        // The player is the player character, or the companion put in its
+        // place, whoever leads the party.
+        const auto player = _party.player();
         std::vector<std::pair<std::shared_ptr<Creature>, float>> facings;
         for (const auto &object : {target, self}) {
             if (auto creature = std::dynamic_pointer_cast<Creature>(object)) {
@@ -13753,6 +13768,7 @@ void Game::consoleSpawnCompanion(const ConsoleArgs &args) {
     area->landObject(*companion);
     area->add(companion);
     _party.addAvailableMember(npc, companion);
+    _party.catchUpExperience(npc, *companion);
     _party.addMember(npc, companion);
 }
 

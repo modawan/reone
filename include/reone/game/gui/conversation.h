@@ -395,7 +395,8 @@ private:
     void attachListener(const std::string &listener);
     /**
      * Release the participants that \p owner's conversation still holds, and
-     * give back the items it put away.
+     * give back the items it put away. In TSL the owner returns to the AI
+     * level it kept before a conversation lifted it.
      */
     void releaseDialogParticipants(const std::shared_ptr<Object> &owner);
     /**

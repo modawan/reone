@@ -52,6 +52,8 @@ public:
     bool isCurrentDialog(const DialogTicket &dialog) const;
     void revealDialog(const DialogTicket &dialog);
     void finishDialog(const DialogTicket &dialog);
+    /** A world held black for a dialog fades in over a second, whatever dialog is admitted. */
+    void consumeHold();
 
     /** New game/disk-load retirement, deliberately stronger than locked stop. */
     void resetSession();
@@ -84,7 +86,6 @@ private:
     bool _arrivalConsumed {false};
 
     void evaluate();
-    void consumeHold();
 };
 
 } // namespace reone::game

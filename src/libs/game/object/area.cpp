@@ -3272,8 +3272,7 @@ void Area::loadParty(const glm::vec3 &position, float facing, bool preserveSaved
 
     // A party brought into the world anew, not restored from a saved game,
     // spawns each companion the player does not control: one that lay dying
-    // gets up, and each joins the player's faction and, once placed, catches
-    // up with the party's experience. A puppet only gets up.
+    // gets up, and each joins the player's faction. A puppet only gets up.
     const bool spawnsAnew = !_game.isLoadingFromSaveGame();
     const auto spawnsCompanion = [&](const Party::Member &member) {
         return spawnsAnew && member.creature && party.isCompanion(member);
@@ -3327,8 +3326,10 @@ void Area::loadParty(const glm::vec3 &position, float facing, bool preserveSaved
         }
         loadPartyMember(member.creature, i, preserveSavedPlacement);
     }
+    // Once placed, each of these companions catches up with the party's
+    // experience, one restored from a saved game too.
     for (const auto &member : party.members()) {
-        if (spawnsCompanion(member)) {
+        if (member.creature && party.isCompanion(member)) {
             party.catchUpExperience(member.npc, *member.creature);
         }
     }

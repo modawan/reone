@@ -912,9 +912,10 @@ public:
     /**
      * Shows the store, pausing play, over whatever is shown, which comes back
      * when it closes; over the in-game menu, or while a conversation is under
-     * way, nothing is shown. The store takes the menus' input class.
+     * way, nothing is shown. It deals in the shopper's items and credits, and
+     * takes the menus' input class.
      */
-    void openStore(const std::shared_ptr<Store> &store);
+    void openStore(const std::shared_ptr<Store> &store, const std::shared_ptr<Creature> &shopper);
     /** The store closes, the screen it was opened over comes back and play, or a running minigame, has the keys. */
     void closeStore();
     /** KotOR's examine box: a message box dismissed with Close. */
@@ -960,6 +961,8 @@ public:
     void openGalaxyMap(int initialPlanet);
     /** Whether a map's travel script is running: the galaxy map's, or the return to base. */
     bool isTravelScriptRunning() const;
+    /** Whether a script moving the party on is running: a map's travel script, or a party selection's exit script. */
+    bool isTransitionScriptRunning() const;
     /** KotOR: the map's return to base closes the menu and runs its script. */
     void returnToBase();
     /** Whether the galaxy map may take the screen over from the given one: play's, or none. */
@@ -1297,6 +1300,7 @@ public:
 
     /** The module keeps its name as it is given here for scripts. */
     void scheduleModuleTransition(const std::string &moduleName, const std::string &entry);
+    /** As scheduleModuleTransition; each movie not yet named for the change joins its list. */
     void scheduleModuleTransitionWithMovies(const std::string &moduleName, const std::string &entry, std::vector<std::string> movies);
     bool isModuleTransitionScheduled() const { return !_nextModule.empty(); }
     /**

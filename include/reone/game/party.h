@@ -751,9 +751,9 @@ public:
     /** Set the pool; current members take it as their experience. */
     void setXP(int xp);
     /**
-     * A roster companion brought into the world is paid up to its joining
-     * experience plus its share of the pool. When it is paid, it then levels
-     * up by itself as levelUpByItself rules.
+     * A roster companion brought into the world, or in TSL joining the party,
+     * is paid up to its joining experience plus its share of the pool. When it
+     * is paid, it then levels up by itself as levelUpByItself rules.
      */
     void catchUpExperience(int npc, Creature &creature);
     /**

@@ -386,10 +386,9 @@ static Variable SwitchPlayerCharacter(const std::vector<Variable> &args, const R
     }
 
     // An actor not yet in the world arrives where the one giving up control
-    // stands; one already there stays where it is.
-    auto currentLeader = party.getLeader();
-    glm::vec3 position(currentLeader ? currentLeader->position() : creature->position());
-    float facing = currentLeader ? currentLeader->getFacing() : creature->getFacing();
+    // stands, whoever leads the party; one already there stays where it is.
+    glm::vec3 position(previous ? previous->position() : creature->position());
+    float facing = previous ? previous->getFacing() : creature->getFacing();
 
     auto module = ctx.game.module();
     auto area = module ? module->area() : nullptr;
@@ -833,8 +832,10 @@ static Variable PauseGame(const std::vector<Variable> &args, const RoutineContex
 
     // Execute: play pauses with no pause indicator. A pause is refused while
     // a conversation is under way; an unpause is always taken. Neither does
-    // anything when play already is so, or is about to be.
-    if (bPause != ctx.game.isPausedAtFrameEnd() && (!bPause || !ctx.game.isDialogUnderWay())) {
+    // anything when play already is so, nor while a pause or an unpause, a
+    // script's, the player's or an automatic one, waits for the frame's end.
+    const bool pending = ctx.game.isPausedAtFrameEnd() != ctx.game.isPaused();
+    if (!pending && bPause != ctx.game.isPaused() && (!bPause || !ctx.game.isDialogUnderWay())) {
         ctx.game.setPaused(bPause);
     }
     return Variable::ofNull();
@@ -4112,7 +4113,8 @@ static Variable GetFirstItemInInventory(const std::vector<Variable> &args, const
     // Transform
 
     // Execute
-    auto item = oTarget->getFirstItem();
+    // A party member walks the party's items.
+    auto item = oTarget->getFirstItem(*ctx.game.party().sharedInventoryReceiver(oTarget));
     return Variable::ofObject(getObjectIdOrInvalid(item));
 }
 
@@ -4123,7 +4125,8 @@ static Variable GetNextItemInInventory(const std::vector<Variable> &args, const 
     // Transform
 
     // Execute
-    auto item = oTarget->getNextItem();
+    // A party member walks the party's items.
+    auto item = oTarget->getNextItem(*ctx.game.party().sharedInventoryReceiver(oTarget));
     return Variable::ofObject(getObjectIdOrInvalid(item));
 }
 
@@ -4522,17 +4525,19 @@ static Variable GetHasSpell(const std::vector<Variable> &args, const RoutineCont
 static Variable OpenStore(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto oStore = getObjectOrNull(args, 0, ctx);
+    auto oPC = getCreatureOrNull(args, 1, ctx);
     auto nBonusMarkUp = getIntOrElse(args, 2, 0);
     auto nBonusMarkDown = getIntOrElse(args, 3, 0);
 
-    // Execute
+    // Execute: the store deals in oPC's items and credits, or the party
+    // leader's when oPC is no creature.
     auto store = oStore ? dyn_cast<Store>(oStore) : nullptr;
     if (!store) {
         return Variable::ofNull();
     }
     store->setBonusMarks(nBonusMarkUp, nBonusMarkDown);
-    ctx.game.openStore(store);
     auto opener = ctx.game.party().getLeader();
+    ctx.game.openStore(store, oPC ? oPC : opener);
     ctx.game.queueScriptEvent(
         *store,
         opener ? std::optional<std::reference_wrapper<const Object>>(*opener) : std::nullopt,
@@ -4550,7 +4555,7 @@ static Variable stepFactionMembers(const std::vector<Variable> &args, const Rout
         return Variable::ofObject(kObjectInvalid);
     }
     auto faction = getObjectFaction(*memberOfFaction);
-    if (!faction || !isKnownFaction(*faction, ctx)) {
+    if (!faction || static_cast<int>(*faction) < 0) {
         return Variable::ofObject(kObjectInvalid);
     }
 
@@ -5695,9 +5700,9 @@ static Variable StartNewModule(const std::vector<Variable> &args, const RoutineC
     } else {
         ctx.game.scheduleModuleTransitionWithMovies(sModuleName, waypoint, std::move(movies));
     }
-    // During a conversation or the galaxy map's travel script the screen goes
-    // black at once.
-    if (ctx.game.isDialogUnderWay() || ctx.game.isTravelScriptRunning()) {
+    // During a conversation, a map's travel script or a party selection's
+    // exit script the screen goes black at once.
+    if (ctx.game.isDialogUnderWay() || ctx.game.isTransitionScriptRunning()) {
         ctx.game.globalFade().request(GlobalFade::Direction::Out);
     }
     return Variable::ofNull();
@@ -6241,11 +6246,13 @@ static Variable GetFactionLeader(const std::vector<Variable> &args, const Routin
         return Variable::ofObject(kObjectInvalid);
     }
     const Faction faction = memberOfFaction->faction();
-    if (!isKnownFaction(faction, ctx)) {
+    if (static_cast<int>(faction) < 0) {
         return Variable::ofObject(kObjectInvalid);
     }
 
-    const bool npcFaction = faction != Faction::Player;
+    // The player faction, and a faction of its own a player character took
+    // past the others, is led by the player character.
+    const bool npcFaction = faction != Faction::Player && isKnownFaction(faction, ctx);
     std::shared_ptr<Creature> leader;
     float bestRating = 0.0f;
     for (const auto &member : ctx.game.module()->area()->getFactionMembers(faction)) {
@@ -6363,9 +6370,19 @@ static Variable AddToParty(const std::vector<Variable> &args, const RoutineConte
     return Variable::ofNull();
 }
 
-// The player character keeps its faction.
+// A player character leaves its faction for a new one of its own, numbered
+// past every faction there is, which no reputation is kept for. The faction
+// it leaves is gone once no one holds it.
 static Variable RemoveFromParty(const std::vector<Variable> &args, const RoutineContext &ctx) {
+    // Load
+    auto oPC = getCreatureOrNull(args, 0, ctx);
+
     // Execute
+    if (!oPC || !oPC->isPC()) {
+        return Variable::ofNull();
+    }
+    const int factionCount = static_cast<int>(ctx.services.game.reputes.state().factions.size());
+    oPC->setFaction(static_cast<Faction>(std::max(factionCount, static_cast<int>(oPC->faction()) + 1)));
     return Variable::ofNull();
 }
 
@@ -6378,10 +6395,15 @@ static Variable AddPartyMember(const std::vector<Variable> &args, const RoutineC
     auto creature = checkCreature(oCreature);
 
     // Execute
+    // Only a companion's slot takes a member, and in KotOR none joins while
+    // a companion stands in for the player character.
+    if (nNPC < 0 || (!ctx.game.isTSL() && ctx.game.party().controlledNpc() != kNpcPlayer)) {
+        return Variable::ofInt(0);
+    }
     bool added = ctx.game.party().addMember(nNPC, creature);
     // A companion joining the party takes up the alignment its influence
     // gives, and in TSL brings its assigned puppet to where it stands.
-    if (added && nNPC >= 0) {
+    if (added) {
         creature->recomputeInfluenceAlignment();
         const int puppet = creature->assignedPuppet();
         if (ctx.game.isTSL() && puppet >= 0 && ctx.game.party().isPuppet(puppet)) {
@@ -7286,9 +7308,11 @@ static Variable GetIsLiveContentAvailable(const std::vector<Variable> &args, con
 // No conversation counts as under way any longer, whether or not one is, and
 // a request no script answered lets go of its admission.
 static Variable ResetDialogState(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
+    // Execute: a world held black for a dialog fades in, whether or not a
+    // conversation was asked for.
     ctx.game.dropConversationRequest();
     ctx.game.setDialogUnderWay(false);
+    ctx.game.globalFade().consumeHold();
     return Variable::ofNull();
 }
 
@@ -7423,14 +7447,25 @@ static Variable SetAvailableNPCId(const std::vector<Variable> &args, const Routi
     auto oidNPC = getObjectOrNull(args, 1, ctx);
 
     // Execute
+    // OBJECT_INVALID blanks the slot's creature; a companion in the party
+    // keeps its place, naming no one, until it is brought back from its
+    // record. One that leads hands the lead to the player character first, and
+    // one under the player's control in the player character's place stays.
     const RosterIdentity identity {RosterKind::Npc, nNPC};
+    auto &party = ctx.game.party();
     if (!oidNPC) {
-        if (args[1].objectId == kObjectInvalid &&
-            ctx.game.party().isRosterAvailable(identity)) {
-            ctx.game.party().clearRosterCreature(identity);
+        auto bound = args[1].objectId == kObjectInvalid && party.isRosterAvailable(identity)
+                         ? party.rosterCreature(identity)
+                         : nullptr;
+        if (bound && bound != party.player()) {
+            if (party.getLeader() == bound) {
+                party.leadWithPlayerCharacter();
+            }
+            party.vacateMemberEntries(*bound);
+            party.releaseRosterSlot(*bound);
         }
     } else {
-        ctx.game.party().bindRosterCreature(identity, checkCreature(oidNPC));
+        party.bindRosterCreature(identity, checkCreature(oidNPC));
     }
     return Variable::ofNull();
 }

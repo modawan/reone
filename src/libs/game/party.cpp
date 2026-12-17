@@ -666,7 +666,9 @@ bool Party::addMember(int npc, std::shared_ptr<Creature> creature) {
             return false;
         }
     }
-    if (npc != kNpcPlayer) {
+    // In TSL a companion is paid as it joins; in KotOR it waits until it is
+    // brought into the world.
+    if (_game.isTSL() && npc != kNpcPlayer) {
         catchUpExperience(npc, *creature);
     }
     // A first companion joining a stealthed leader puts the party in solo mode.

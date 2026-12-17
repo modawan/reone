@@ -83,13 +83,14 @@ TEST(SoundObject, fade_and_stop_lowers_the_volume_then_stops) {
     sound->fadeAndStop(2.0f);
     ASSERT_TRUE(sound->isFading());
     EXPECT_FLOAT_EQ(1.0f, sound->fadeScale());
+    // The object is inactive at once, as a save during the fade keeps it.
+    EXPECT_FALSE(sound->isActive());
 
     sound->advanceFade(0.5f);
-    EXPECT_TRUE(sound->isActive());
     EXPECT_FLOAT_EQ(0.75f, sound->fadeScale());
 
     sound->advanceFade(1.0f);
-    EXPECT_TRUE(sound->isActive());
+    EXPECT_TRUE(sound->isFading());
     EXPECT_FLOAT_EQ(0.25f, sound->fadeScale());
 
     sound->advanceFade(0.5f);

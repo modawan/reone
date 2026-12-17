@@ -64,6 +64,9 @@ public:
     /** Escape does what Back does. */
     bool handle(const input::Event &event) override;
 
+    /** Whether the exit script a script gave is running. */
+    bool isRunningExitScript() const { return _runningExitScript; }
+
 private:
     friend class PartySelectionTestAccess;
 
@@ -155,6 +158,7 @@ private:
     /** Companions this opening of the screen brought into being to show them. */
     PerNpc<bool> _materialized {};
     int _availableCount {0};
+    bool _runningExitScript {false};
 
     void onGUILoaded() override;
 
