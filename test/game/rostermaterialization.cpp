@@ -477,6 +477,7 @@ TEST(RosterBinding, set_available_npc_id_can_explicitly_clear_binding) {
     RosterHarness harness;
     auto creature = harness.creature("companion");
     ASSERT_TRUE(harness.game.party().addAvailableMember(4, creature));
+    ASSERT_TRUE(harness.game.party().addMember(4, creature));
 
     harness.call(
         "SetAvailableNPCId",
@@ -485,6 +486,8 @@ TEST(RosterBinding, set_available_npc_id_can_explicitly_clear_binding) {
     EXPECT_TRUE(harness.game.party().isMemberAvailable(4));
     EXPECT_FALSE(harness.game.party().getAvailableMember(4));
     EXPECT_FALSE(harness.game.party().rosterIdentity(*creature));
+    // The companion keeps its place in the party, naming no one.
+    EXPECT_TRUE(harness.game.party().isFollower(4));
 }
 
 TEST(RosterBinding, one_runtime_creature_cannot_bind_two_logical_slots) {

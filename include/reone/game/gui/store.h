@@ -32,6 +32,7 @@ namespace reone {
 
 namespace game {
 
+class Creature;
 class Item;
 class Store;
 
@@ -42,8 +43,11 @@ public:
         _resRef = guiResRef("store");
     }
 
-    /** Shows the store's lists, its buy list first unless it only buys. */
-    void open(const std::shared_ptr<Store> &store);
+    /**
+     * Shows the store's lists, its buy list first unless it only buys. The
+     * shopper's items are the ones offered for sale, and its credits pay.
+     */
+    void open(const std::shared_ptr<Store> &store, const std::shared_ptr<Creature> &shopper);
 
     bool handle(const input::Event &event) override;
     void update(float dt) override;
@@ -79,9 +83,11 @@ private:
 
     Controls _controls;
     RuntimeObjectRef<Store> _store;
+    /** The creature whose items and credits the store deals in. */
+    RuntimeObjectRef<Creature> _shopper;
     bool _selling {false};
     Filter _filter {Filter::All};
-    /** The credits the screen shows, kept to the party's as they change. */
+    /** The credits the screen shows, kept to the shopper's as they change. */
     std::optional<int> _shownCredits;
 
     void onGUILoaded() override;

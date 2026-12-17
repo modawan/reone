@@ -2179,15 +2179,16 @@ void Object::setInScene(bool inScene) {
     updateSceneNodeEnabled();
 }
 
-std::shared_ptr<Item> Object::getFirstItem() {
+std::shared_ptr<Item> Object::getFirstItem(const Object &holder) {
     _itemIndex = 0;
-    return getNextItem();
+    return getNextItem(holder);
 }
 
-std::shared_ptr<Item> Object::getNextItem() {
-    int itemCount = static_cast<int>(_items.size());
+std::shared_ptr<Item> Object::getNextItem(const Object &holder) {
+    const auto &items = holder.items();
+    int itemCount = static_cast<int>(items.size());
     if (itemCount > _itemIndex) {
-        return _items[_itemIndex++];
+        return items[_itemIndex++];
     }
     return nullptr;
 }

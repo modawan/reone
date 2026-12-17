@@ -213,12 +213,13 @@ float Sound::nextPitch() const {
 
 void Sound::update(float dt) {
     Object::update(dt);
-    if (!_active) {
+    // A fading sound plays on, though the object is already inactive.
+    if (!_active && !_fade) {
         return;
     }
     if (_fade) {
         advanceFade(dt);
-        if (!_active) {
+        if (!_fade) {
             return;
         }
     }
@@ -329,12 +330,15 @@ float Sound::fadeScale() const {
     return std::clamp(_fade->remaining / _fade->duration, 0.0f, 1.0f);
 }
 
+// The object is inactive at once, and saved so; what it plays fades out over
+// the time and then stops.
 void Sound::fadeAndStop(float seconds) {
-    if (!_active || !(seconds > 0.0f)) {
+    if ((!_active && !_fade) || !(seconds > 0.0f)) {
         setActive(false);
         return;
     }
     _fade = Fade {seconds, seconds};
+    _active = false;
 }
 
 void Sound::advanceFade(float dt) {
@@ -381,7 +385,9 @@ void Sound::setActive(bool active) {
     // Stopping ends a fade, and so does playing again: a SoundObjectPlay
     // during a fade brings the sound back to its volume and keeps it playing.
     if (_fade) {
+        // The object was marked inactive as the fade began, but still plays.
         _fade.reset();
+        _active = true;
         if (active) {
             applyGainToPlayingClip();
         }

@@ -5199,8 +5199,10 @@ TEST(Party, should_restore_saved_pool_after_reset_and_sync_late_member) {
     game.party().setPlayer(player);
     game.party().setXP(750);
 
+    // A companion brought into the world catches up before it joins.
     auto lateCompanion = game.newCreature();
     game.party().addAvailableMember(0, lateCompanion);
+    game.party().catchUpExperience(0, *lateCompanion);
     game.party().addMember(0, lateCompanion);
 
     EXPECT_EQ(game.party().xp(), 750);
@@ -5223,6 +5225,9 @@ TEST(Party, should_sync_member_added_after_xp_gain) {
     auto latecomer = game.newCreature();
     game.party().addAvailableMember(0, latecomer);
     game.party().addMember(0, latecomer);
+    // Joining alone gives no experience; being brought into the world does.
+    EXPECT_EQ(latecomer->xp(), 0);
+    game.party().catchUpExperience(0, *latecomer);
 
     EXPECT_EQ(latecomer->xp(), 100);
     EXPECT_EQ(game.party().xp(), 100);

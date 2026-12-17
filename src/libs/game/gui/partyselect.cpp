@@ -681,7 +681,9 @@ void PartySelection::runExitScript(bool scriptOpenedAccepted) {
     if (_game.isTSL()) {
         _game.scriptRunner().setRunScriptVar(scriptOpenedAccepted ? 1 : 0);
     }
+    _runningExitScript = true;
     _game.scriptRunner().run(_context.exitScript);
+    _runningExitScript = false;
 }
 
 // A selection a script opened lifts the player's pause as it closes, and

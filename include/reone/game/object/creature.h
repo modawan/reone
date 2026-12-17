@@ -1782,6 +1782,16 @@ public:
     void setScriptAILevel(int level);
     /** Returns to the priority the script changed. */
     void resetScriptAILevel();
+    /**
+     * Lifted for a conversation it starts: in KotOR from 0 to 1; in TSL from
+     * below 3 to 3, the priority it had kept as the one a reset returns to.
+     */
+    void liftAILevelForConversation();
+    /**
+     * TSL: at the end of a conversation it owns, back to the kept priority,
+     * which is then forgotten.
+     */
+    void restoreAILevelAfterConversation();
     /** Seconds a priority-0 creature waits past the interval before a full perception pass. */
     float perceptionDelay() const { return _aiLevel == 0 ? _perceptionDelay : 0.0f; }
     /** Draws a priority-0 creature's wait for its next full perception pass. */

@@ -257,11 +257,12 @@ static Variable ActionPutDownItem(const std::vector<Variable> &args, const Routi
 
 static Variable ActionAttack(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oAttackee = getObject(args, 0, ctx);
+    auto oAttackee = getObjectOrNull(args, 0, ctx);
 
     // Execute
     // The attack is an entry on the caller's round, as the player's attack
     // order is, but not a user action. The passive flag does not reach it.
+    // With no target there is no entry, but the rest of the order stands.
     auto caller = checkCreature(getCaller(ctx));
     ctx.game.combat().scheduleAttack(*caller, oAttackee);
     return Variable::ofNull();
@@ -597,6 +598,10 @@ static Variable ActionStartConversation(const std::vector<Variable> &args, const
             member->applyEffect(std::move(revive), DurationType::Instant);
         }
     }
+    // A caller at a low AI level is lifted for the conversation.
+    if (auto creature = dyn_cast<Creature>(caller.get())) {
+        creature->liftAILevelForConversation();
+    }
     // The conversation is under way from now on. In TSL, unless told not to,
     // the caller drops what it was doing first.
     ctx.game.setDialogUnderWay(true);
@@ -711,7 +716,8 @@ static Variable ActionSpeakStringByStrRef(const std::vector<Variable> &args, con
 static Variable ActionUseFeat(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto nFeat = getInt(args, 0);
-    auto oTarget = getObject(args, 1, ctx);
+    // With no target the feat is still used, but makes no attack.
+    auto oTarget = getObjectOrNull(args, 1, ctx);
 
     // Transform
     auto feat = static_cast<FeatType>(nFeat);
@@ -912,9 +918,13 @@ static Variable ActionForceMoveToLocation(const std::vector<Variable> &args, con
     // Transform
     auto run = static_cast<bool>(bRun);
 
-    // Execute
+    // Execute: only a creature is given the move.
+    auto caller = getCaller(ctx);
+    if (!isa<Creature>(caller.get())) {
+        return Variable::ofNull();
+    }
     auto action = ctx.game.newAction<MoveToLocationAction>(std::move(lDestination), run, true, fTimeout);
-    getCaller(ctx)->addAction(std::move(action));
+    caller->addAction(std::move(action));
     return Variable::ofNull();
 }
 
@@ -973,11 +983,12 @@ static Variable ActionEquipMostEffectiveArmor(const std::vector<Variable> &args,
 
 static Variable ActionUnlockObject(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oTarget = getObject(args, 0, ctx);
+    auto oTarget = getObjectOrNull(args, 0, ctx);
 
     // Transform
 
-    // Execute
+    // Execute: the order is checked and queued even with nothing to work at;
+    // it then ends as it begins.
     if (!UnlockObjectAction::admits(*getCaller(ctx))) {
         return Variable::ofNull();
     }
@@ -988,11 +999,12 @@ static Variable ActionUnlockObject(const std::vector<Variable> &args, const Rout
 
 static Variable ActionLockObject(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oTarget = getObject(args, 0, ctx);
+    auto oTarget = getObjectOrNull(args, 0, ctx);
 
     // Transform
 
-    // Execute
+    // Execute: the order is checked and queued even with nothing to work at;
+    // it then ends as it begins.
     if (!LockObjectAction::admits(*getCaller(ctx))) {
         return Variable::ofNull();
     }

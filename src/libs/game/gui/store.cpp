@@ -118,8 +118,9 @@ void StoreGUI::configureItemList(ListBox &list) {
     });
 }
 
-void StoreGUI::open(const std::shared_ptr<Store> &store) {
+void StoreGUI::open(const std::shared_ptr<Store> &store, const std::shared_ptr<Creature> &shopper) {
     _store = store;
+    _shopper = shopper;
     _filter = Filter::All;
     _shownCredits.reset();
     showCredits();
@@ -223,13 +224,13 @@ void StoreGUI::listShopItems() {
     }
 }
 
-// TSL lists the leader's equipped items first, those of the creature slots
+// TSL lists the shopper's equipped items first, those of the creature slots
 // left out.
 void StoreGUI::listInventoryItems() {
     auto &list = *_controls.LB_INVITEMS;
     list.clearItems();
-    auto leader = _game.party().getLeader();
-    if (!leader) {
+    auto shopper = _shopper.resolve();
+    if (!shopper) {
         return;
     }
     if (isTSL()) {
@@ -237,13 +238,13 @@ void StoreGUI::listInventoryItems() {
             if (slot >= InventorySlots::cWeaponL && slot <= InventorySlots::cArmour) {
                 continue;
             }
-            auto item = leader->getEquippedItem(slot);
+            auto item = shopper->getEquippedItem(slot);
             if (item && !item->plotFlag() && passesFilter(*item)) {
                 addRow(list, *item, true);
             }
         }
     }
-    addSortedRows(list, _game.party().sharedInventoryReceiver(leader)->items());
+    addSortedRows(list, _game.party().sharedInventoryReceiver(shopper)->items());
     if (list.isVisible()) {
         selectFirstRow(list);
     }
@@ -331,8 +332,8 @@ static int matchingEquippedCount(const Party &party, const Item &item) {
 void StoreGUI::showRow(ListBox &list) {
     auto item = selectedItem(list);
     auto store = _store.resolve();
-    auto leader = _game.party().getLeader();
-    if (!item || !store || !leader) {
+    auto shopper = _shopper.resolve();
+    if (!item || !store || !shopper) {
         return;
     }
     const auto countText = [this](std::optional<int> count) {
@@ -345,7 +346,7 @@ void StoreGUI::showRow(ListBox &list) {
         _controls.LBL_STOCK_VALUE->setTextMessage(countText(ownCount));
     } else {
         const auto &party = _game.party();
-        const auto &inventory = party.sharedInventoryReceiver(leader)->items();
+        const auto &inventory = party.sharedInventoryReceiver(shopper)->items();
         const int equipped = matchingEquippedCount(party, *item);
         std::optional<int> onHand;
         if (_selling) {
@@ -397,12 +398,13 @@ static int leaderLevel(const Party &party) {
 // credits a level of the leader, or 50 with no leader, is confirmed first.
 void StoreGUI::offerToBuy(const std::shared_ptr<Item> &item) {
     auto store = _store.resolve();
-    if (!store) {
+    auto shopper = _shopper.resolve();
+    if (!store || !shopper) {
         return;
     }
     const int price = store->buyPrice(*item);
     // KotOR says so in its examine box.
-    if (_game.party().gold() < price) {
+    if (_game.party().creatureCount(*shopper, HeldCount::Credits) < price) {
         if (isTSL()) {
             _game.showMessagePopup(_game.getInterfaceText(kNotEnoughCreditsStrRef), "", {}, popupColors());
         } else {
@@ -445,9 +447,9 @@ void StoreGUI::offerToSell(const std::shared_ptr<Item> &item) {
         }
     };
     if (isTSL() && item->isEquipped()) {
-        if (auto leader = _game.party().getLeader()) {
-            for (const auto &[slot, equipped] : leader->equipment()) {
-                if (equipped == item && (leader->equipSlotsLocked() & equipmentSlotMask(slot)) != 0) {
+        if (auto shopper = _shopper.resolve()) {
+            for (const auto &[slot, equipped] : shopper->equipment()) {
+                if (equipped == item && (shopper->equipSlotsLocked() & equipmentSlotMask(slot)) != 0) {
                     _game.showMessagePopup(_game.getInterfaceText(kCannotBeSoldStrRef), "", {}, popupColors());
                     return;
                 }
@@ -469,14 +471,15 @@ void StoreGUI::offerToSell(const std::shared_ptr<Item> &item) {
 
 void StoreGUI::buy(const std::shared_ptr<Item> &item) {
     auto store = _store.resolve();
-    auto leader = _game.party().getLeader();
-    if (!store || !leader) {
+    auto shopper = _shopper.resolve();
+    if (!store || !shopper) {
         return;
     }
     _presentation.sounds.play(_presentation.sounds.getInventoryAdd());
     const int price = store->buyPrice(*item);
-    _game.party().takeGold(price);
-    store->sellItem(item, leader);
+    auto &party = _game.party();
+    party.setCreatureCount(*shopper, HeldCount::Credits, std::max(party.creatureCount(*shopper, HeldCount::Credits) - price, 0));
+    store->sellItem(item, shopper);
     relist(*_controls.LB_SHOPITEMS);
     showCredits();
 }
@@ -485,19 +488,21 @@ void StoreGUI::buy(const std::shared_ptr<Item> &item) {
 // whole item, which is announced lost, told.
 void StoreGUI::sell(const std::shared_ptr<Item> &item) {
     auto store = _store.resolve();
-    auto leader = _game.party().getLeader();
-    if (!store || !leader) {
+    auto shopper = _shopper.resolve();
+    if (!store || !shopper) {
         return;
     }
-    auto inventory = _game.party().sharedInventoryReceiver(leader);
+    auto &party = _game.party();
+    auto inventory = party.sharedInventoryReceiver(shopper);
     // The item comes off into a stack of its own; an unequip that is refused
     // sells nothing.
-    if (item->isEquipped() && !runUnequip(_game, *leader, item, nullptr, ItemStacking::Own, true)) {
+    if (item->isEquipped() && !runUnequip(_game, *shopper, item, nullptr, ItemStacking::Own, true)) {
         return;
     }
     _presentation.sounds.play(_presentation.sounds.getInventoryDrop());
     const int price = store->sellPrice(*item);
-    _game.party().giveGold(price);
+    const int64_t credits = static_cast<int64_t>(party.creatureCount(*shopper, HeldCount::Credits)) + price;
+    party.setCreatureCount(*shopper, HeldCount::Credits, static_cast<int>(std::min<int64_t>(credits, kMaxHeldCount)));
     std::shared_ptr<Item> sold = item;
     if (item->stackSize() > 1) {
         sold = _game.newItemClone(*item);
@@ -529,10 +534,11 @@ void StoreGUI::relist(ListBox &list) {
     }
 }
 
-// The screen shows the party's credits, and follows them when anything else,
-// such as the store's open script, changes them while it is up.
+// The screen shows the shopper's credits, and follows them when anything
+// else, such as the store's open script, changes them while it is up.
 void StoreGUI::showCredits() {
-    const int credits = _game.party().gold();
+    auto shopper = _shopper.resolve();
+    const int credits = shopper ? _game.party().creatureCount(*shopper, HeldCount::Credits) : 0;
     if (_shownCredits == credits) {
         return;
     }

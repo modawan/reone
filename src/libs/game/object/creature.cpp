@@ -5437,6 +5437,23 @@ void Creature::resetScriptAILevel() {
     }
 }
 
+void Creature::liftAILevelForConversation() {
+    if (!_game.isTSL()) {
+        if (_aiLevel == 0) {
+            _aiLevel = 1;
+        }
+    } else if (_aiLevel < 3) {
+        setScriptAILevel(3);
+    }
+}
+
+void Creature::restoreAILevelAfterConversation() {
+    if (_game.isTSL() && _savedAILevel >= 0 && _savedAILevel <= 4) {
+        _aiLevel = _savedAILevel;
+        _savedAILevel = -1;
+    }
+}
+
 void Creature::drawPerceptionDelay() {
     if (_aiLevel == 0) {
         _perceptionDelay = randomInt(100, 149) * kPerceptionDelayTick;
@@ -14504,7 +14521,9 @@ FeatType Creature::useFeat(FeatType feat) {
     if (feat == FeatType::GuardStance || feat == FeatType::AdvancedGuardStance || feat == FeatType::MasterGuardStance) {
         _guardStanceFeat = inGuardStance() ? FeatType::Invalid : feat;
     }
-    return isPhysicalAttackFeat(feat) ? feat : FeatType::Invalid;
+    // Shield Breaker makes an attack only in TSL.
+    const bool attack = isPhysicalAttackFeat(feat) && (feat != FeatType::ShieldBreaker || _game.isTSL());
+    return attack ? feat : FeatType::Invalid;
 }
 
 bool Creature::hasAffordableSpell(const Spell &spell) const {

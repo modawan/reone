@@ -144,8 +144,10 @@ bool speakOneLiner(Game &game, ServicesView &services, Object &speaker, const st
         if (!holds || !entry.replies.empty()) {
             continue;
         }
-        // The line is heard only; no text shows.
-        game.playBarkSound(speaker, entry.voResRef.empty() ? services.resource.strings.getSound(entry.textStrRef) : entry.voResRef);
+        // The line is heard only; no text shows. It plays the node's own
+        // sound, else its voice-over, else the sound of its text.
+        const std::string &nodeSound = entry.sound.empty() ? entry.voResRef : entry.sound;
+        game.playBarkSound(speaker, nodeSound.empty() ? services.resource.strings.getSound(entry.textStrRef) : nodeSound);
         if (!entry.script.empty()) {
             game.scriptRunner().run(entry.script, speaker.id());
         }
@@ -300,6 +302,11 @@ void Conversation::releaseDialogParticipants(const std::shared_ptr<Object> &dial
         if (const auto object = reference.resolve(); object && object->dialogOwner() == dialogOwner) {
             object->setDialogOwner(nullptr);
             object->setIsInConversation(false);
+            // Only an owner still held returns to its AI level: one released
+            // before may have been lifted anew for the conversation starting.
+            if (auto *owner = object == dialogOwner ? dyn_cast<Creature>(object.get()) : nullptr) {
+                owner->restoreAILevelAfterConversation();
+            }
         }
     }
     auto unequipped = std::move(_unequippedCreatures);
