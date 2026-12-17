@@ -18,6 +18,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -330,6 +331,12 @@ public:
     void detach(SceneNode &node);
 
     SceneNode *getAttachment(const std::string &parentName);
+
+    /**
+     * Calls \p visit with each node this model points to without holding it:
+     * the nodes built from its model and the nodes attached to it.
+     */
+    void forEachLinkedNode(const std::function<void(const SceneNode *)> &visit) const;
 
     /** A whole-object fade applied over every mesh alpha, attachments included. */
     float fadeAlpha() const { return _fadeAlpha; }

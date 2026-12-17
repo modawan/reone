@@ -4,9 +4,14 @@
 
 #include "reone/graphics/options.h"
 #include "reone/graphics/texture.h"
+#include "reone/graphics/model.h"
 #include "reone/graphics/walkmesh.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/node/camera.h"
+#include "reone/scene/node/emitter.h"
+#include "reone/scene/node/model.h"
+#include "reone/scene/node/particle.h"
 #include "reone/scene/node/walkmesh.h"
 #include "reone/system/threadutil.h"
 
@@ -49,6 +54,23 @@ struct GraphFixture {
                                              audioModule.services(),
                                              resourceModule.services());
     }
+
+    // A model of a root with a mesh, a light and an emitter under it.
+    std::shared_ptr<ModelSceneNode> newModel(const std::string &name) {
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        auto mesh = std::make_shared<ModelNode>(1, "mesh_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
+        mesh->setMesh(std::make_shared<ModelNode::TriangleMesh>());
+        root->addChild(mesh);
+        auto light = std::make_shared<ModelNode>(2, "light_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
+        light->setLight(std::make_shared<ModelNode::Light>());
+        root->addChild(light);
+        auto emitter = std::make_shared<ModelNode>(3, "emitter_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
+        emitter->setEmitter(std::make_shared<ModelNode::Emitter>());
+        root->addChild(emitter);
+        models.push_back(root);
+        return scene->newModel(std::make_shared<Model>(name, 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Placeable);
+    }
+    std::vector<std::shared_ptr<ModelNode>> models;
 
     // The revision after an update, which is when the graph looks again.
     uint32_t revisionAfterUpdate() {
@@ -104,4 +126,80 @@ TEST(SceneGraphs, a_renewed_graph_renders_with_the_pipeline_of_the_graph_it_repl
     graphs.get("view").render(glm::ivec2(64, 48));
     graphs.renew("view");
     EXPECT_EQ(&target, &graphs.get("view").render(glm::ivec2(64, 48)));
+}
+
+TEST(SceneGraph, a_cleared_graph_lets_go_of_the_models_nothing_holds_and_keeps_those_something_does) {
+    GraphFixture fixture;
+    auto kept = fixture.newModel("kept");
+    std::weak_ptr<ModelSceneNode> released = fixture.newModel("released");
+    fixture.scene->addRoot(kept);
+    fixture.scene->addRoot(released.lock());
+    std::weak_ptr<ModelSceneNode> rootHeld = fixture.newModel("root");
+    fixture.scene->addRoot(rootHeld.lock());
+
+    fixture.scene->releaseUnheldNodes();
+    EXPECT_FALSE(released.expired());
+    EXPECT_FALSE(rootHeld.expired());
+
+    fixture.scene->clear();
+    fixture.scene->releaseUnheldNodes();
+    EXPECT_TRUE(released.expired());
+    EXPECT_TRUE(rootHeld.expired());
+    EXPECT_EQ(static_cast<int>(SceneNodeType::Mesh), static_cast<int>(kept->getNodeByName("mesh_node")->type()));
+}
+
+TEST(SceneGraph, nodes_joined_to_one_something_holds_stay) {
+    GraphFixture fixture;
+    // A model attached to one that is held, and one that a held node is
+    // attached to, each stay; so do the parts of both.
+    auto body = fixture.newModel("body");
+    std::weak_ptr<ModelSceneNode> head = fixture.newModel("head");
+    body->attach("root_node", *head.lock());
+    std::weak_ptr<ModelSceneNode> mount = fixture.newModel("mount");
+    auto gun = fixture.newModel("gun");
+    mount.lock()->attach("root_node", *gun);
+    // A particle hangs on its emitter by pointer only.
+    auto &emitter = static_cast<EmitterSceneNode &>(*body->getNodeByName("emitter_node"));
+    std::weak_ptr<ParticleSceneNode> particle = fixture.scene->newParticle(emitter);
+    // The graph's camera stays while it is the camera.
+    std::weak_ptr<CameraSceneNode> camera = fixture.scene->newCamera();
+    fixture.scene->setActiveCamera(camera.lock().get());
+    std::weak_ptr<CameraSceneNode> unused = fixture.scene->newCamera();
+
+    fixture.scene->clear();
+    fixture.scene->releaseUnheldNodes();
+    EXPECT_FALSE(head.expired());
+    EXPECT_EQ(head.lock().get(), body->getAttachment("root_node"));
+    EXPECT_FALSE(mount.expired());
+    EXPECT_FALSE(particle.expired());
+    EXPECT_FALSE(camera.expired());
+    EXPECT_TRUE(unused.expired());
+
+    // Once nothing holds them, they go together.
+    body.reset();
+    gun.reset();
+    fixture.scene->setActiveCamera(nullptr);
+    fixture.scene->releaseUnheldNodes();
+    EXPECT_TRUE(head.expired());
+    EXPECT_TRUE(mount.expired());
+    EXPECT_TRUE(particle.expired());
+    EXPECT_TRUE(camera.expired());
+}
+
+TEST(SceneGraph, a_node_under_one_of_another_graph_stays) {
+    GraphFixture fixture;
+    SceneGraph view("view", fixture.pipelineFactory, fixture.graphicsOpt,
+                    fixture.graphicsModule.services(),
+                    fixture.audioModule.services(),
+                    fixture.resourceModule.services());
+    auto light = view.newCamera();
+    std::weak_ptr<ModelSceneNode> shown = fixture.newModel("shown");
+    light->addChild(*shown.lock());
+
+    fixture.scene->releaseUnheldNodes();
+    EXPECT_FALSE(shown.expired());
+
+    light->removeChild(*shown.lock());
+    fixture.scene->releaseUnheldNodes();
+    EXPECT_TRUE(shown.expired());
 }
