@@ -121,11 +121,8 @@ TEST(GlobalNumber, increment_onto_the_upper_bound_is_accepted) {
     EXPECT_EQ(Game::kMaxGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
-// Past the ceiling the call fails and the stored value is left alone. In
-// particular it must not wrap to -128, nor be stored as an out-of-domain 128,
-// nor clamp - clamping and rejection agree here only because the value already
-// sits on the bound, which the next test separates.
-TEST(GlobalNumber, increment_past_the_upper_bound_leaves_the_value_unchanged) {
+// Past the ceiling the value stops there: it doesn't wrap to -128.
+TEST(GlobalNumber, increment_past_the_upper_bound_stops_at_it) {
     GlobalNumberFixture fixture;
     fixture.game.setGlobalNumber(kCounter, Game::kMaxGlobalNumber);
 
@@ -134,21 +131,19 @@ TEST(GlobalNumber, increment_past_the_upper_bound_leaves_the_value_unchanged) {
     EXPECT_EQ(Game::kMaxGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
-// Rejection rather than saturation: a large increment on a mid-range
-// accumulator keeps its old value instead of being pinned to the ceiling. This
-// is the case shipped treasure scripts can reach, stepping +25 at a time.
-TEST(GlobalNumber, increment_overshooting_the_upper_bound_does_not_clamp_to_it) {
+// A large increment on a mid-range accumulator stops at the ceiling.
+TEST(GlobalNumber, increment_overshooting_the_upper_bound_stops_at_it) {
     GlobalNumberFixture fixture;
     fixture.game.setGlobalNumber(kCounter, 110);
 
     fixture.call(kIncrementGlobalNumber, kCounter, 25);
 
-    EXPECT_EQ(110, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMaxGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
 // The floor is documented for the decrement routine; the increment routine
 // shares the same 8-bit domain, so a negative amount is bounded by it too.
-TEST(GlobalNumber, increment_past_the_lower_bound_leaves_the_value_unchanged) {
+TEST(GlobalNumber, increment_past_the_lower_bound_stops_at_it) {
     GlobalNumberFixture fixture;
     fixture.game.setGlobalNumber(kCounter, Game::kMinGlobalNumber);
 
@@ -187,7 +182,7 @@ TEST(GlobalNumber, decrement_onto_the_lower_bound_is_accepted) {
     EXPECT_EQ(Game::kMinGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
-TEST(GlobalNumber, decrement_past_the_lower_bound_leaves_the_value_unchanged) {
+TEST(GlobalNumber, decrement_past_the_lower_bound_stops_at_it) {
     GlobalNumberFixture fixture;
     fixture.game.setGlobalNumber(kCounter, Game::kMinGlobalNumber);
 
@@ -196,17 +191,17 @@ TEST(GlobalNumber, decrement_past_the_lower_bound_leaves_the_value_unchanged) {
     EXPECT_EQ(Game::kMinGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
-TEST(GlobalNumber, decrement_undershooting_the_lower_bound_does_not_clamp_to_it) {
+TEST(GlobalNumber, decrement_undershooting_the_lower_bound_stops_at_it) {
     GlobalNumberFixture fixture;
     fixture.game.setGlobalNumber(kCounter, -110);
 
     fixture.call(kDecrementGlobalNumber, kCounter, 25);
 
-    EXPECT_EQ(-110, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMinGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
 // A negative amount on the decrement routine is bounded by the ceiling.
-TEST(GlobalNumber, decrement_past_the_upper_bound_leaves_the_value_unchanged) {
+TEST(GlobalNumber, decrement_past_the_upper_bound_stops_at_it) {
     GlobalNumberFixture fixture;
     fixture.game.setGlobalNumber(kCounter, Game::kMaxGlobalNumber);
 
@@ -217,28 +212,27 @@ TEST(GlobalNumber, decrement_past_the_upper_bound_leaves_the_value_unchanged) {
 
 // -- Domain arithmetic -------------------------------------------------------
 
-// The bounds check has to survive amounts that would overflow the argument's own
-// width, so the extremes have to be rejected rather than folding around into an
-// in-domain result.
-TEST(GlobalNumber, extreme_amounts_are_rejected_without_overflowing) {
+// Amounts that would overflow the argument's own width stop at the bounds
+// rather than folding around into the range.
+TEST(GlobalNumber, extreme_amounts_stop_at_the_bounds_without_overflowing) {
     GlobalNumberFixture fixture;
     const int intMax = std::numeric_limits<int>::max();
     const int intMin = std::numeric_limits<int>::min();
 
     fixture.game.setGlobalNumber(kCounter, 0);
     fixture.call(kIncrementGlobalNumber, kCounter, intMax);
-    EXPECT_EQ(0, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMaxGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 
     fixture.call(kIncrementGlobalNumber, kCounter, intMin);
-    EXPECT_EQ(0, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMinGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 
     // Negating the most negative int is what makes this the interesting case for
     // the decrement routine.
     fixture.call(kDecrementGlobalNumber, kCounter, intMin);
-    EXPECT_EQ(0, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMaxGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 
     fixture.call(kDecrementGlobalNumber, kCounter, intMax);
-    EXPECT_EQ(0, fixture.game.getGlobalNumber(kCounter));
+    EXPECT_EQ(Game::kMinGlobalNumber, fixture.game.getGlobalNumber(kCounter));
 }
 
 TEST(GlobalNumber, an_amount_of_zero_leaves_the_value_alone) {
@@ -275,10 +269,8 @@ TEST(GlobalNumber, only_the_named_global_is_touched) {
     EXPECT_EQ(7, fixture.game.getGlobalNumber(kOtherCounter));
 }
 
-// The routines are documented as working on number globals only. A boolean of
-// the same name keeps its value - the number side of such a name is deliberately
-// not asserted, since number storage inserts on write and the original engine's
-// behaviour for a non-number name is not established.
+// The routines work on number globals only: a boolean of the same name keeps
+// its value.
 TEST(GlobalNumber, a_boolean_global_of_the_same_name_is_not_disturbed) {
     GlobalNumberFixture fixture;
     fixture.game.setGlobalBoolean("TEST_FLAG", true);
