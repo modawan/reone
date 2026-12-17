@@ -643,6 +643,8 @@ void SceneGraph::takeRenderPipeline(SceneGraph &other) {
 }
 
 Texture &SceneGraph::render(const glm::ivec2 &dim) {
+    R_PROFILE_ZONE("SceneGraph::render");
+    R_PROFILE_ZONE_NAME(_name);
     // A pipeline's targets have one size, so another size takes a new one.
     if (!_renderPipeline || dim != _renderPipelineSize) {
         auto rendererType = _graphicsOpt.pbr ? RendererType::PBR : RendererType::Retro;
@@ -727,6 +729,7 @@ Texture &SceneGraph::render(const glm::ivec2 &dim) {
             renderOpaque(pass);
         });
         pipeline.inRenderPass(RenderPassName::BlendedGeometryDepth, [this](auto &pass) {
+            R_PROFILE_ZONE("blended depth");
             for (auto &mesh : _blendedDepthMeshes) {
                 mesh->renderBlendedDepth(pass);
             }
@@ -754,6 +757,7 @@ Texture &SceneGraph::render(const glm::ivec2 &dim) {
 }
 
 void SceneGraph::renderShadows(IRenderPass &pass) {
+    R_PROFILE_ZONE("SceneGraph::renderShadows");
     if (!_activeCamera) {
         return;
     }
@@ -765,6 +769,7 @@ void SceneGraph::renderShadows(IRenderPass &pass) {
 }
 
 void SceneGraph::renderOpaque(IRenderPass &pass) {
+    R_PROFILE_ZONE("SceneGraph::renderOpaque");
     if (!_activeCamera) {
         return;
     }
@@ -810,6 +815,7 @@ void SceneGraph::renderOpaque(IRenderPass &pass) {
 }
 
 void SceneGraph::renderTransparent(IRenderPass &pass) {
+    R_PROFILE_ZONE("SceneGraph::renderTransparent");
     if (!_activeCamera || _renderWalkmeshes) {
         return;
     }
@@ -824,6 +830,7 @@ void SceneGraph::renderTransparent(IRenderPass &pass) {
 }
 
 void SceneGraph::renderLensFlares(IRenderPass &pass) {
+    R_PROFILE_ZONE("SceneGraph::renderLensFlares");
     // Draw lens flares
     if (_flareLights.empty() || _renderWalkmeshes) {
         return;

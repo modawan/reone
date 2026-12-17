@@ -196,6 +196,7 @@ void Window::swapNow() {
 }
 
 void Window::present(bool vsync) {
+    R_PROFILE_ZONE("Window::present");
     if (_vsync != vsync) {
         _vsync = vsync;
         SDL_GL_SetSwapInterval(_vsync ? 1 : 0);
