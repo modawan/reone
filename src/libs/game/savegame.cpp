@@ -22,6 +22,7 @@
 #include "reone/system/fileutil.h"
 #include "reone/system/logger.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 
 namespace reone {
 namespace game {
@@ -293,6 +294,7 @@ SaveResult Game::requestAutoSave() {
 
 void Game::processPendingSave() {
     if (!_pendingSave) return;
+    R_PROFILE_ZONE("Game::processPendingSave");
     auto request = std::move(*_pendingSave);
     _pendingSave.reset();
     _atStableSavePoint = true;

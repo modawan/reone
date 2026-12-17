@@ -22,6 +22,7 @@
 #include "SDL3/SDL.h"
 
 #include "reone/system/checkutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/threadutil.h"
 
 namespace reone {
@@ -51,6 +52,7 @@ DisplayMode Window::desktopMode() {
 }
 
 void Window::init() {
+    R_PROFILE_ZONE("Window::init");
     checkThat(!_inited, "Must not be initialized");
     checkMainThread();
 

@@ -18,6 +18,7 @@
 #include "reone/resource/di/module.h"
 
 #include "reone/system/di/module.h"
+#include "reone/system/profilezone.h"
 
 #include "reone/resource/replacementresources.h"
 #include "reone/resource/replacements.h"
@@ -30,6 +31,7 @@ namespace reone {
 namespace resource {
 
 void ResourceModule::init() {
+    R_PROFILE_ZONE("ResourceModule::init");
     _replacements = std::make_unique<ResourceReplacements>();
     _resources = std::make_unique<ReplacementResources>(std::make_unique<Resources>(), *_replacements);
     // Auxiliary sources are read through the same replacement store, so a

@@ -259,6 +259,7 @@ void Module::load(
     const Gff &are,
     const Gff &git,
     bool restoreSavedWorld) {
+    R_PROFILE_ZONE("Module::load");
     _name = std::move(name);
     if (restoreSavedWorld) {
         _game.captureSaveResourceShadow(

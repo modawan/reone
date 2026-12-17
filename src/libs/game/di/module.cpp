@@ -17,11 +17,14 @@
 
 #include "reone/game/di/module.h"
 
+#include "reone/system/profilezone.h"
+
 namespace reone {
 
 namespace game {
 
 void GameModule::init() {
+    R_PROFILE_ZONE("GameModule::init");
     _races = std::make_unique<Races>();
     _cameraStyles = std::make_unique<CameraStyles>(_resource.twoDas());
     _classes = std::make_unique<Classes>(_resource.strings(), _resource.twoDas());
