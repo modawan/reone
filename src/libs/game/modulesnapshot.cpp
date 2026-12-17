@@ -1488,7 +1488,7 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
     }
     put(record, Gff::Field::newByte(
                     "MovementRate", static_cast<uint8_t>(std::clamp(creature._walkRate, 0, 255))));
-    put(record, Gff::Field::newByte("Listening", creature._listening));
+    put(record, Gff::Field::newByte("Listening", savedFlagByte(creature._listening)));
     if (creature._listenExpressions.empty()) {
         removeSaveField(record, "ExpressionList");
     } else {
@@ -1697,7 +1697,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeDoor(
     // pose the finished swing leaves it in.
     put(*result, Gff::Field::newByte(
                      "OpenState", static_cast<uint8_t>(door.actionState())));
-    put(*result, Gff::Field::newByte("Locked", door.lock().isLocked()));
+    put(*result, Gff::Field::newByte("Locked", savedFlagByte(door.lock().locked())));
     put(*result, Gff::Field::newByte("Lockable", door.lock().isLockable()));
     put(*result, Gff::Field::newShort("HP", door._hitPoints));
     put(*result, Gff::Field::newShort("CurrentHP", currentPointsField(door._currentHitPoints)));
@@ -1738,7 +1738,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writePlaceable(
     put(*result, Gff::Field::newInt("Animation", placeable._animation));
     put(*result, Gff::Field::newByte("Open", placeable._open));
     put(*result, Gff::Field::newDword("Faction", static_cast<uint32_t>(placeable._faction)));
-    put(*result, Gff::Field::newByte("Locked", placeable.lock().isLocked()));
+    put(*result, Gff::Field::newByte("Locked", savedFlagByte(placeable.lock().locked())));
     put(*result, Gff::Field::newByte("Lockable", placeable.lock().isLockable()));
     put(*result, Gff::Field::newShort("HP", placeable._hitPoints));
     put(*result, Gff::Field::newShort("CurrentHP", currentPointsField(placeable._currentHitPoints)));
@@ -1766,7 +1766,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writePlaceable(
     } else {
         put(*result, Gff::Field::newResRef("Portrait", placeable._portrait));
     }
-    put(*result, Gff::Field::newByte("LightState", static_cast<uint8_t>(placeable.lightState())));
+    put(*result, Gff::Field::newByte("LightState", savedFlagByte(placeable.lightState())));
     // A body bag is made at runtime with no blueprint, so it carries all of
     // its own fields.
     if (placeable._isBodyBag) {
@@ -1839,7 +1839,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeEncounter(
     auto result = objectBase(encounter, ResType::Ute, 7);
     writeObjectState(*result, encounter, ids);
     putTransform(*result, encounter);
-    put(*result, Gff::Field::newByte("Active", encounter._active));
+    put(*result, Gff::Field::newByte("Active", savedFlagByte(encounter._active)));
     put(*result, Gff::Field::newByte("Reset", encounter._reset));
     put(*result, Gff::Field::newInt("ResetTime", encounter._resetTime));
     put(*result, Gff::Field::newInt("Respawns", encounter._respawns));
@@ -2187,7 +2187,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::buildIfo(
     const Area &area = *module._area;
     put(*result, Gff::Field::newByte("Mod_IsSaveGame", 1));
     put(*result, Gff::Field::newResRef("Mod_ResRef", module._name));
-    put(*result, Gff::Field::newCExoString("Mod_Tag", module._tag.empty() ? module._name : module._tag));
+    put(*result, Gff::Field::newCExoString("Mod_Tag", module._tag));
     put(*result, Gff::Field::newResRef("Mod_Entry_Area", area._name));
     put(*result, Gff::Field::newDword("Mod_Area", ids.objectId(area)));
     put(*result, Gff::Field::newFloat("Mod_Entry_X", module._info.entryPosition.x));

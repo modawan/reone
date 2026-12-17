@@ -178,8 +178,8 @@ public:
     /** The name of the placeable's appearance, shown for a placeable that has none of its own. */
     int appearanceNameStrRef() const { return _appearanceNameStrRef; }
     /**
-     * Whether the placeable's light is on, 0 for one whose appearance has no
-     * light colour in placeables.2da.
+     * Whether the placeable's light is on, as the value last set (any but 0 is
+     * on); 0 for one whose appearance has no light colour in placeables.2da.
      */
     int lightState() const;
     /** Turns the light on or off, and shows it so; one whose appearance has no light is left as it is. */
@@ -389,7 +389,7 @@ private:
     std::string _portrait;
     uint8_t _bodyBagId {0xFF};
     bool _dieWhenEmpty {false};
-    uint8_t _lightState {1};
+    int _lightState {1};
     resource::LocString _description;
 
     std::string _onClosed;

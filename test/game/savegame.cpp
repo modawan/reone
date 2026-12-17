@@ -2982,7 +2982,7 @@ TEST_P(LoadTransactionFixture, retailShapedTemplateAutosaveRestoresAPlayableFres
     EXPECT_EQ("jolee", game->party().player()->tag());
     EXPECT_FALSE(game->party().player()->serializedObjectIdentity());
     EXPECT_EQ(game->party().player(),
-              game->module()->area()->getObjectByTag("jolee"));
+              game->module()->area()->getTaggedObject("jolee"));
     EXPECT_EQ(7u, game->worldTimeDay());
     EXPECT_EQ(4321u, game->worldTimeOfDay());
     EXPECT_FLOAT_EQ(33.0f, game->party().player()->position().x);
@@ -2990,7 +2990,7 @@ TEST_P(LoadTransactionFixture, retailShapedTemplateAutosaveRestoresAPlayableFres
     EXPECT_EQ(0, spawnScriptLookups);
     game->module()->area()->runSpawnScripts();
     EXPECT_EQ(1, spawnScriptLookups);
-    auto fresh = game->module()->area()->getObjectByTag("fresh_spawn");
+    auto fresh = game->module()->area()->getTaggedObject("fresh_spawn");
     ASSERT_TRUE(fresh);
     EXPECT_FALSE(fresh->serializedObjectIdentity());
 }

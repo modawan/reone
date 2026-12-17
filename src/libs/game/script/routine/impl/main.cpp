@@ -1156,13 +1156,21 @@ static Variable GetEffectDurationType(const std::vector<Variable> &args, const R
     return Variable::ofInt(static_cast<int>(record.durationType()));
 }
 
+// An effect of no type has a subtype and a creator too.
 static Variable GetEffectSubType(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    const auto record = getEffect(args, 0)->saveFacingInstance();
-    return Variable::ofInt(static_cast<int>(record.category()));
+    const auto effect = getAnyEffectOrNull(args, 0);
+    if (!effect) {
+        return Variable::ofInt(0);
+    }
+    return Variable::ofInt(static_cast<int>(effect->saveFacingInstance().category()));
 }
 
 static Variable GetEffectCreator(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    const auto record = getEffect(args, 0)->saveFacingInstance();
+    const auto effect = getAnyEffectOrNull(args, 0);
+    if (!effect) {
+        return Variable::ofObject(kObjectInvalid);
+    }
+    const auto record = effect->saveFacingInstance();
     // An effect with no creator has none; one whose creator is gone keeps its id.
     if (record.creatorId == kSavedEffectInvalidObjectId) {
         return Variable::ofObject(kObjectInvalid);
@@ -1497,9 +1505,12 @@ static Variable GetSpellSaveDC(const std::vector<Variable> &args, const RoutineC
         creature ? creature->getSpellSaveDC(spellId) : kInvalidCasterDC);
 }
 
+// An effect of no type takes the subtype too, and keeps its creator and spell.
 static Variable withEffectCategory(const std::vector<Variable> &args, EffectCategory category) {
-    auto effect = getEffect(args, 0);
-    effect->setCategory(category);
+    auto effect = getAnyEffectOrNull(args, 0);
+    if (effect) {
+        effect->setCategory(category);
+    }
     return Variable::ofEffect(std::move(effect));
 }
 
@@ -1856,8 +1867,12 @@ static Variable SetFacingPoint(const std::vector<Variable> &args, const RoutineC
 
     // Transform
 
-    // Execute: a creature gives up any object it kept turning toward.
+    // Execute: a creature gives up any object it kept turning toward. A point
+    // at the caller's own position changes nothing.
     auto caller = getCaller(ctx);
+    if (vTarget == caller->position()) {
+        return Variable::ofNull();
+    }
     if (auto creature = dyn_cast<Creature>(caller)) {
         creature->dropOrientationLock();
         creature->turnToward(vTarget);
@@ -2106,8 +2121,10 @@ static Variable SetCommandable(const std::vector<Variable> &args, const RoutineC
     // Transform
     bool commandable = static_cast<bool>(bCommandable);
 
-    // Execute
-    oTarget->setCommandable(commandable);
+    // Execute: the module and areas are left as they are.
+    if (oTarget->type() != ObjectType::Module && oTarget->type() != ObjectType::Area) {
+        oTarget->setCommandable(commandable);
+    }
     return Variable::ofNull();
 }
 
@@ -2129,7 +2146,9 @@ static Variable GetHitDice(const std::vector<Variable> &args, const RoutineConte
     auto creature = checkCreature(oCreature);
 
     // Execute
-    return Variable::ofInt(creature->attributes().getAggregateLevel());
+    // Negative levels don't lower the level; in TSL it is balanced for a
+    // creature outside the party.
+    return Variable::ofInt(creature->getSpellLevel(false));
 }
 
 static Variable GetTag(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -2282,7 +2301,7 @@ static Variable GetIsListening(const std::vector<Variable> &args, const RoutineC
     auto oObject = getObjectOrNull(args, 0, ctx);
 
     // Execute
-    return Variable::ofInt(oObject && oObject->isListening() ? 1 : 0);
+    return Variable::ofInt(oObject ? oObject->listening() : 0);
 }
 
 static Variable SetListening(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -2292,7 +2311,7 @@ static Variable SetListening(const std::vector<Variable> &args, const RoutineCon
 
     // Execute
     if (oObject) {
-        oObject->setListening(bValue != 0);
+        oObject->setListening(bValue);
     }
     return Variable::ofNull();
 }
@@ -2576,16 +2595,16 @@ static Variable GetTransitionTarget(const std::vector<Variable> &args, const Rou
 
     // Execute
     // A trigger leads to the waypoint it links to when its link names one, and
-    // otherwise to the first object of the linked tag; a door leads to the
-    // first object of its linked tag when it links to a door or a waypoint.
+    // otherwise to the first object of the module with the linked tag; a door
+    // leads to that object when it links to a door or a waypoint.
     if (!oTransition) {
         return Variable::ofObject(kObjectInvalid);
     }
     std::shared_ptr<Object> target;
     auto area = ctx.game.module()->area();
     if (auto trigger = dyn_cast<Trigger>(oTransition)) {
-        const auto &tag = trigger->linkedTo();
         if (trigger->linkedToFlags() == 2) {
+            const auto &tag = trigger->linkedTo();
             for (auto &waypoint : area->getObjectsByType(ObjectType::Waypoint)) {
                 if (waypoint->tag() == tag) {
                     target = waypoint;
@@ -2593,11 +2612,11 @@ static Variable GetTransitionTarget(const std::vector<Variable> &args, const Rou
                 }
             }
         } else {
-            target = area->getObjectByTag(tag, 0);
+            target = area->getTaggedObject(trigger->linkedTo(), 0);
         }
     } else if (auto door = dyn_cast<Door>(oTransition)) {
         if (door->linkedToFlags() == 1 || door->linkedToFlags() == 2) {
-            target = area->getObjectByTag(boost::to_lower_copy(door->linkedTo()), 0);
+            target = area->getTaggedObject(boost::to_lower_copy(door->linkedTo()), 0);
         }
     }
     return Variable::ofObject(getObjectIdOrInvalid(target));
@@ -2611,9 +2630,9 @@ static Variable GetObjectByTag(const std::vector<Variable> &args, const RoutineC
     // Transform
     auto tag = boost::to_lower_copy(sTag);
 
-    // Execute: the empty tag is looked up as any other, in the order objects
-    // with it came into the area.
-    auto object = ctx.game.module()->area()->getObjectByTag(tag, nNth);
+    // Execute: items wherever they are held and the area count too. The empty
+    // tag finds those without a tag and the player character.
+    auto object = ctx.game.module()->area()->getTaggedObject(tag, nNth);
     return Variable::ofObject(getObjectIdOrInvalid(object));
 }
 
@@ -3038,10 +3057,11 @@ static Variable StringToFloat(const std::vector<Variable> &args, const RoutineCo
 }
 
 // How oTarget regards oSource, by default the caller. An invalid source is
-// regarded as neutral (kNeutralReputation); an invalid target answers nothing.
+// regarded as neutral (kNeutralReputation); an invalid target, an area or the
+// module answers nothing.
 static std::optional<int> getTargetRegardForSource(const std::vector<Variable> &args, const RoutineContext &ctx) {
     auto target = getObjectOrNull(args, 0, ctx);
-    if (!target) {
+    if (!target || target->type() == ObjectType::Area || target->type() == ObjectType::Module) {
         return std::nullopt;
     }
     auto source = args.size() > 1 ? getObjectOrNull(args, 1, ctx) : getCallerOrNull(ctx);
@@ -3425,7 +3445,7 @@ static Variable GetEncounterActive(const std::vector<Variable> &args, const Rout
     auto encounter = dyn_cast<Encounter>(getObjectOrCaller(args, 0, ctx));
 
     // Execute
-    return Variable::ofInt(encounter && encounter->isActive() ? 1 : 0);
+    return Variable::ofInt(encounter ? encounter->active() : 0);
 }
 
 static Variable SetEncounterActive(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -3435,7 +3455,7 @@ static Variable SetEncounterActive(const std::vector<Variable> &args, const Rout
 
     // Execute
     if (encounter) {
-        encounter->setActive(nNewValue != 0);
+        encounter->setActive(nNewValue);
     }
     return Variable::ofNull();
 }
@@ -3836,13 +3856,10 @@ static Variable SetLocked(const std::vector<Variable> &args, const RoutineContex
     auto oTarget = getObject(args, 0, ctx);
     auto bLocked = getInt(args, 1);
 
-    // Transform
-    bool locked = static_cast<bool>(bLocked);
-
     // Execute
-    // Only a door or placeable takes the flag, and nothing is told of it.
+    // Only a door or placeable takes the value, as given, and nothing is told of it.
     if (auto lock = oTarget->findLock()) {
-        lock->get().setLocked(locked);
+        lock->get().setLocked(bLocked);
     }
     return Variable::ofNull();
 }
@@ -3854,7 +3871,7 @@ static Variable GetLocked(const std::vector<Variable> &args, const RoutineContex
     // Execute
     // Anything but a door or placeable is never locked.
     const auto lock = oTarget->findLock();
-    return Variable::ofInt(lock && lock->get().isLocked() ? 1 : 0);
+    return Variable::ofInt(lock ? lock->get().locked() : 0);
 }
 
 static Variable SetAssociateListenPatterns(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -6086,7 +6103,19 @@ static Variable FaceObjectAwayFromObject(const std::vector<Variable> &args, cons
 
     // Transform
 
-    // Execute
+    // Execute: the facer turns only from an object of its own area more than
+    // a centimetre away; the module and areas take no part.
+    auto isAreaOrModule = [](const Object &object) {
+        return object.type() == ObjectType::Area || object.type() == ObjectType::Module;
+    };
+    if (isAreaOrModule(*oFacer) || isAreaOrModule(*oObjectToFaceAwayFrom) ||
+        !oFacer->sharesSpatialArea(*oObjectToFaceAwayFrom)) {
+        return Variable::ofNull();
+    }
+    const glm::vec3 offset {oFacer->position() - oObjectToFaceAwayFrom->position()};
+    if (glm::dot(offset, offset) <= 0.0001f) {
+        return Variable::ofNull();
+    }
     if (auto creature = dyn_cast<Creature>(oFacer)) {
         creature->turnAwayFrom(*oObjectToFaceAwayFrom);
     } else {
@@ -7158,7 +7187,7 @@ static Variable SetPlanetSelectable(const std::vector<Variable> &args, const Rou
     // Transform
 
     // Execute
-    ctx.game.party().galaxyMap().setSelectable(nPlanet, bSelectable != 0);
+    ctx.game.party().galaxyMap().setSelectable(nPlanet, bSelectable);
     return {};
 }
 
@@ -7169,7 +7198,7 @@ static Variable GetPlanetSelectable(const std::vector<Variable> &args, const Rou
     // Transform
 
     // Execute
-    return Variable::ofInt(ctx.game.party().galaxyMap().selectable(nPlanet) ? 1 : 0);
+    return Variable::ofInt(ctx.game.party().galaxyMap().selectable(nPlanet));
 }
 
 static Variable SetPlanetAvailable(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -7180,7 +7209,7 @@ static Variable SetPlanetAvailable(const std::vector<Variable> &args, const Rout
     // Transform
 
     // Execute
-    ctx.game.party().galaxyMap().setAvailable(nPlanet, bAvailable != 0);
+    ctx.game.party().galaxyMap().setAvailable(nPlanet, bAvailable);
     return {};
 }
 
@@ -7191,7 +7220,7 @@ static Variable GetPlanetAvailable(const std::vector<Variable> &args, const Rout
     // Transform
 
     // Execute
-    return Variable::ofInt(ctx.game.party().galaxyMap().available(nPlanet) ? 1 : 0);
+    return Variable::ofInt(ctx.game.party().galaxyMap().available(nPlanet));
 }
 
 static Variable GetSelectedPlanet(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -7368,8 +7397,8 @@ static Variable SetMusicVolume(const std::vector<Variable> &args, const RoutineC
 
     // Transform
 
-    // Execute
-    ctx.game.setMusicVolume(std::clamp(fVolume, 0.0f, 1.0f));
+    // Execute: a volume that is not a number is full.
+    ctx.game.setMusicVolume(std::isnan(fVolume) ? 1.0f : std::clamp(fVolume, 0.0f, 1.0f));
     return Variable::ofNull();
 }
 

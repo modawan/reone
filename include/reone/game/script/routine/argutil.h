@@ -58,6 +58,8 @@ std::shared_ptr<Effect> getEffectOrNull(const std::vector<script::Variable> &arg
 script::Variable invalidEffect(const RoutineContext &ctx);
 std::shared_ptr<Event> getEvent(const std::vector<script::Variable> &args, int index);
 std::shared_ptr<Location> getLocationArgument(const std::vector<script::Variable> &args, int index);
+/** An effect argument of any type, no type included, copied; none for an effect never set. */
+std::shared_ptr<Effect> getAnyEffectOrNull(const std::vector<script::Variable> &args, int index);
 std::shared_ptr<Talent> getTalent(const std::vector<script::Variable> &args, int index);
 std::shared_ptr<script::ExecutionContext> getAction(const std::vector<script::Variable> &args, int index);
 

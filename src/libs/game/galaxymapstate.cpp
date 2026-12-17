@@ -27,41 +27,41 @@ void GalaxyMapState::reset(resource::GameID gameId, int contentRowCount) {
     int rowCount = gameId == resource::GameID::TSL
                        ? kTSLRowCount
                        : std::max(0, contentRowCount);
-    _available.assign(rowCount, false);
-    _selectable.assign(rowCount, false);
+    _available.assign(rowCount, 0);
+    _selectable.assign(rowCount, 0);
     _selected = -1;
 }
 
 void GalaxyMapState::clear() {
-    _available.assign(_available.size(), false);
-    _selectable.assign(_selectable.size(), false);
+    _available.assign(_available.size(), 0);
+    _selectable.assign(_selectable.size(), 0);
     _selected = -1;
 }
 
-void GalaxyMapState::setAvailable(int row, bool value) {
+void GalaxyMapState::setAvailable(int row, int value) {
     if (!isValidRow(row)) {
         return;
     }
     _available[row] = value;
 }
 
-bool GalaxyMapState::available(int row) const {
-    return isValidRow(row) && _available[row];
+int GalaxyMapState::available(int row) const {
+    return isValidRow(row) ? _available[row] : 0;
 }
 
-void GalaxyMapState::setSelectable(int row, bool value) {
+void GalaxyMapState::setSelectable(int row, int value) {
     if (!isValidRow(row)) {
         return;
     }
     _selectable[row] = value;
 }
 
-bool GalaxyMapState::selectable(int row) const {
-    return isValidRow(row) && _selectable[row];
+int GalaxyMapState::selectable(int row) const {
+    return isValidRow(row) ? _selectable[row] : 0;
 }
 
 bool GalaxyMapState::trySelectPlanet(int row) {
-    if (!available(row)) {
+    if (available(row) == 0) {
         return false;
     }
     _selected = row;
@@ -86,8 +86,8 @@ void GalaxyMapState::loadFromPartyTable(const resource::Gff &ptGff) {
     uint32_t mask = 0;
     galaxyMap->readDword(mask, "GlxyMapPlntMsk");
     for (int row = 0; row < std::min(maskBits, rowCount()); ++row) {
-        setAvailable(row, (mask & (1u << row)) != 0);
-        setSelectable(row, (mask & (1u << (row + kPlanetMaskBits))) != 0);
+        setAvailable(row, (mask & (1u << row)) != 0 ? 1 : 0);
+        setSelectable(row, (mask & (1u << (row + kPlanetMaskBits))) != 0 ? 1 : 0);
     }
 
     int32_t selected = -1;

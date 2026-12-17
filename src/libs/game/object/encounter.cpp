@@ -92,7 +92,7 @@ void Encounter::deserializeAll(
         _name = _locName.str();
     }
 
-    gff.readBool(_active, "Active");
+    _active = static_cast<int>(gff.getUint("Active", _active));
     gff.readBool(_reset, "Reset");
     gff.readInt(_resetTime, "ResetTime");
     gff.readInt(_respawns, "Respawns");
@@ -287,9 +287,9 @@ bool Encounter::isAtLevel(const glm::vec3 &point) const {
     return !area || area->get().isAtLevelOf(point, _position.z);
 }
 
-void Encounter::setActive(bool active) {
+void Encounter::setActive(int active) {
     _active = active;
-    if (active) {
+    if (active != 0) {
         spawnIfAppropriate(script::kObjectInvalid);
     }
 }
@@ -580,7 +580,7 @@ void Encounter::updateRespawn() {
     ++state.currentSpawns;
     state.lastSpawnDay = 0;
     state.lastSpawnTime = 0;
-    _active = true;
+    _active = 1;
     spawnIfAppropriate(script::kObjectInvalid);
 }
 
@@ -634,7 +634,7 @@ void Encounter::exhaust() {
         creature._used = false;
         creature._tried = false;
     }
-    _active = false;
+    _active = 0;
     state.started = false;
 }
 

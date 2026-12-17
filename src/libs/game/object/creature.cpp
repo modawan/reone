@@ -5153,7 +5153,7 @@ bool Creature::applyDeathEffect(const std::shared_ptr<Object> &damager, bool spe
     }
     // The dead stop listening, lose every AI capability and put out the
     // lightsabers in their hands.
-    _listening = false;
+    _listening = 0;
     _effectAIStateMask = kAIStateNone;
     setLightsabersPowered(false, true);
     _currentHitPoints = std::min(-11, static_cast<int>(_currentHitPoints));
@@ -5285,7 +5285,7 @@ bool Creature::applyResurrectionEffect(int hpPercent) {
     _combatState.attackAction = ActionType::QueueEmpty;
     _combatState.combatFeat = FeatType::Invalid;
     // The raised listen again, take commands and regain their AI capabilities.
-    _listening = true;
+    _listening = 1;
     _effectAIStateMask = kAIStateUnrestricted;
     setCommandable(true);
     resumeStateDrivenAnimation();
@@ -12480,7 +12480,7 @@ void Creature::deserializeAll(
     // The default rate is the appearance's, which the record has just named.
     loadAppearanceMoveRate(*getRequiredTwoDA(_services.resource.twoDas, "appearance"));
     setMovementRate(_walkRate);
-    gff.readBool(_listening, "Listening");
+    _listening = static_cast<int>(gff.getUint("Listening", _listening));
     // A saved pattern that does not parse is set as any other: it matches
     // nothing, and a new entry is saved again with the empty pattern.
     for (const auto &expression : gff.getList("ExpressionList")) {

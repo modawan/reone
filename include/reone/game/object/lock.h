@@ -109,7 +109,9 @@ public:
     void onUnlocked(Object &owner, uint32_t unlockerId);
 
     /** Whether the lock is locked. */
-    bool isLocked() const { return _locked; }
+    bool isLocked() const { return _locked != 0; }
+    /** The value last set, as given; any but 0 is locked. */
+    int locked() const { return _locked; }
     /** Whether the object can be locked. */
     bool isLockable() const { return _lockable; }
     /** Whether only the lock's key opens it. */
@@ -136,7 +138,7 @@ public:
     const std::string &lockedSound() const { return _lockedSound; }
 
     /** Lock or unlock the lock, without its scripts or reports. */
-    void setLocked(bool locked) { _locked = locked; }
+    void setLocked(int locked) { _locked = locked; }
     /** The sound the object's look plays when it is found locked (placeableobjsnds.2da); none when blank. */
     void setLockedSound(std::string sound) { _lockedSound = std::move(sound); }
     /** Set the DC to open the lock and how TSL counts it. */
@@ -150,7 +152,7 @@ private:
     // Serializable
 
     /** Whether the lock is locked. */
-    bool _locked {false};
+    int _locked {0};
     /** Whether the object can be locked. */
     bool _lockable {false};
     /** Whether only the key opens the lock. */
