@@ -36,7 +36,7 @@ A trace holds your account name, your full name and the computer's name. Keep th
 
 A frame on the timeline ends right after the window shows it, and so does each frame the loading screen draws. The main loop times its input, update, graphics and audio steps as zones of those names. They are the same four steps as the frame time graph that F5 shows.
 
-Each background job is a "job" zone on its worker's row, shown under the job's name. `JobService::wait` is the game waiting for a job to finish.
+Each script run is a "script" zone, and each background job a "job" zone on its worker's row, both shown under the script's or the job's name. `JobService::wait` is the game waiting for a job to finish.
 
 To time more of the engine, include `reone/system/profilezone.h` and put `R_PROFILE_ZONE("name")` at the start of a scope. It times the rest of that scope, which can hold one zone, and the name must be a string literal.
 
