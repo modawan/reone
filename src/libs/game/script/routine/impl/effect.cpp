@@ -1009,7 +1009,8 @@ static Variable EffectPsychicStatic(const std::vector<Variable> &args, const Rou
 
 static Variable EffectLightsaberThrow(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oTarget1 = getObject(args, 0, ctx);
+    // Any target may be invalid: the effect is made all the same.
+    auto oTarget1 = getObjectOrNull(args, 0, ctx);
     auto oTarget2 = getObjectOrNull(args, 1, ctx);
     auto oTarget3 = getObjectOrNull(args, 2, ctx);
     auto nAdvancedDamage = getIntOrElse(args, 3, 0);

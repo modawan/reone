@@ -97,14 +97,14 @@ TEST_P(GalaxyMapRoutines, set_and_get_planet_selectable_round_trip) {
     EXPECT_EQ(0, callGetInt(harness, "GetPlanetSelectable", 3));
 }
 
-TEST_P(GalaxyMapRoutines, boolean_setters_canonicalize_any_non_zero_value) {
+TEST_P(GalaxyMapRoutines, setters_keep_the_value_given) {
     RoutineHarness harness(GetParam(), 16);
 
     callSet(harness, "SetPlanetAvailable", 2, 7);
     callSet(harness, "SetPlanetSelectable", 2, -3);
 
-    EXPECT_EQ(1, callGetInt(harness, "GetPlanetAvailable", 2));
-    EXPECT_EQ(1, callGetInt(harness, "GetPlanetSelectable", 2));
+    EXPECT_EQ(7, callGetInt(harness, "GetPlanetAvailable", 2));
+    EXPECT_EQ(-3, callGetInt(harness, "GetPlanetSelectable", 2));
 }
 
 TEST_P(GalaxyMapRoutines, availability_and_selectability_are_set_independently) {

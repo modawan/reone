@@ -315,6 +315,7 @@ void Module::loadInfo(const resource::generated::IFO &ifo) {
     // The name is a talk-table number, the module's own text, or both; with
     // neither it is empty.
     _localizedName = resource::Gff::toLocString(ifo.Mod_Name, _services.resource.strings).str();
+    setTag(boost::to_lower_copy(ifo.Mod_Tag));
 
     // Entry location
 

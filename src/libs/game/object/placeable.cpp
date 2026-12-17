@@ -206,7 +206,7 @@ void Placeable::deserializeAll(
     gff.readResRef(_conversation, "Conversation");
     gff.readByte(_bodyBagId, "BodyBag");
     gff.readBool(_dieWhenEmpty, "DieWhenEmpty");
-    gff.readByte(_lightState, "LightState");
+    _lightState = static_cast<int>(gff.getUint("LightState", _lightState));
     gff.readLocString(_description, "Description", _services.resource.strings);
     gff.readResRef(_onClosed, "OnClosed");
     gff.readResRef(_onDamaged, "OnDamaged");
@@ -555,7 +555,7 @@ int Placeable::lightState() const {
 
 void Placeable::setLightState(int state) {
     if (_lightState != state && hasLight(_services.resource.twoDas, _appearance)) {
-        _lightState = static_cast<uint8_t>(state);
+        _lightState = state;
         showLight();
     }
 }

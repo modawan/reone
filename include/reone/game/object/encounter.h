@@ -98,9 +98,11 @@ public:
     /** The templates of the creatures that a wave may be chosen from. */
     std::set<std::string> creatureTemplates() const;
 
-    bool isActive() const { return _active; }
+    bool isActive() const { return _active != 0; }
+    /** The value last set, as given; any but 0 is active. */
+    int active() const { return _active; }
     /** Activating the encounter spawns at once when a hostile creature is already inside. */
-    void setActive(bool active);
+    void setActive(int active);
     int respawns() const { return _respawns; }
     void setRespawns(int respawns) { _respawns = respawns; }
     int currentSpawns() const { return _savedRuntimeState.currentSpawns; }
@@ -149,7 +151,7 @@ public:
     void receiveHeartbeatSignal();
 
 protected:
-    bool canExecuteActions() const override { return _active; }
+    bool canExecuteActions() const override { return _active != 0; }
 
 private:
     friend class ModuleSnapshotBuilder;
@@ -182,7 +184,7 @@ private:
 
     // Serializable
     resource::LocString _locName;
-    bool _active {false};
+    int _active {0};
     bool _reset {false};
     int32_t _resetTime {0};
     int32_t _respawns {0};

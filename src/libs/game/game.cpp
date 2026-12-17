@@ -9739,7 +9739,7 @@ void Game::sendAttack(Creature &attacker, const std::shared_ptr<Object> &target,
     }
     // TSL ignores attacks on Nihilus while his local boolean 52 is set.
     if (isTSL()) {
-        auto nihilus = _module->area()->getObjectByTag(kNihilusTag);
+        auto nihilus = _module->area()->getTaggedObject(kNihilusTag);
         if (nihilus && nihilus == target && nihilus->getLocalBoolean(kNihilusUnassailableBoolean)) {
             return;
         }

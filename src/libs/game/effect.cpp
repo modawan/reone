@@ -1034,13 +1034,10 @@ void Effect::captureSaveFacingScriptArguments(
             }
             break;
         case script::VariableType::Location: {
+            // A location never set is the origin.
             auto location = std::dynamic_pointer_cast<Location>(
                 argument.engineType);
-            if (!location) {
-                _saveFacingRepresentable = false;
-                break;
-            }
-            const auto &position = location->position();
+            const glm::vec3 position = location ? location->position() : glm::vec3(0.0f);
             for (float value : {position.x, position.y, position.z}) {
                 if (floatIndex < _saveFacingFloats.size()) {
                     setSaveFacingFloat(floatIndex++, value);

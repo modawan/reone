@@ -99,12 +99,6 @@ static inline void throwIfInvalidEvent(const std::shared_ptr<Event> &event) {
     }
 }
 
-static inline void throwIfInvalidLocation(const std::shared_ptr<Location> &location) {
-    if (!location) {
-        throw RoutineArgumentException("Invalid location");
-    }
-}
-
 static inline void throwIfInvalidTalent(const std::shared_ptr<Talent> &talent) {
     if (!talent || talent->type() == TalentType::Invalid) {
         throw RoutineArgumentException("Invalid talent");
@@ -198,8 +192,18 @@ std::shared_ptr<Location> getLocationArgument(const std::vector<Variable> &args,
     throwIfMissing(args, index);
     throwIfUnexpectedType(VariableType::Location, args[index].type);
     auto location = std::static_pointer_cast<Location>(args[index].engineType);
-    throwIfInvalidLocation(location);
+    // A location never set is the origin, facing 0.
+    if (!location) {
+        return std::make_shared<Location>(glm::vec3(0.0f), 0.0f);
+    }
     return location;
+}
+
+std::shared_ptr<Effect> getAnyEffectOrNull(const std::vector<Variable> &args, int index) {
+    throwIfMissing(args, index);
+    throwIfUnexpectedType(VariableType::Effect, args[index].type);
+    auto effect = std::static_pointer_cast<Effect>(args[index].engineType);
+    return effect ? effect->cloneEffect() : nullptr;
 }
 
 std::shared_ptr<Talent> getTalent(const std::vector<Variable> &args, int index) {

@@ -526,7 +526,7 @@ std::shared_ptr<Door> Door::linkedDoor() {
         return linked;
     }
     auto linked = std::dynamic_pointer_cast<Door>(
-        spatialArea()->get().getObjectByTag(boost::to_lower_copy(_linkedTo)));
+        spatialArea()->get().getTaggedObject(boost::to_lower_copy(_linkedTo)));
     _linkedDoor = linked;
     return linked;
 }

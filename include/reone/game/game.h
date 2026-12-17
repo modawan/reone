@@ -2212,6 +2212,9 @@ public:
         return std::dynamic_pointer_cast<T>(getObjectById(id));
     }
 
+    /** The incarnation the next object made takes: objects take them in the order they are made. */
+    uint64_t nextRuntimeIncarnation() const { return _nextRuntimeIncarnation; }
+
     template <class T, class... Args>
     inline std::shared_ptr<T> newObject(Args &&...args) {
         while (_objectById.count(_nextObjectId) ||
@@ -2301,6 +2304,7 @@ public:
 
     bool getGlobalBoolean(const std::string &name) const;
     int getGlobalNumber(const std::string &name) const;
+    /** None for a location never set, which scripts read as the origin, facing 0. */
     std::shared_ptr<Location> getGlobalLocation(const std::string &name) const;
     std::string getGlobalString(const std::string &name) const;
 
