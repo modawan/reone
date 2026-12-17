@@ -88,11 +88,11 @@ public:
     std::shared_ptr<Object> item() const;
     /** A copy of the location the impact lands at, if it has one. */
     std::shared_ptr<Location> location() const;
-    /** The target of the cast under way, if it still exists. */
+    /** The target of the cast under way or last finished, if it still exists and was not forgotten. */
     std::shared_ptr<Object> activeTarget() const;
     /** Sets the target of the cast under way. */
     void setActiveTarget(const std::shared_ptr<Object> &target);
-    /** Forgets the target of the cast under way. */
+    /** Forgets the target of the cast under way or last finished. */
     void clearActiveTarget();
 
     bool restored() const { return _restored; }

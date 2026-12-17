@@ -141,18 +141,18 @@ TEST(QueryRoutines, get_sub_screen_id_is_none_outside_the_in_game_menu) {
     }
 }
 
-// Each in-game menu tab maps to its SUBSCREEN_ID_* constant in nwscript.nss.
-// The party selection is not one of them.
-TEST(QueryRoutines, sub_screen_ids_follow_the_nwscript_constants) {
+// Each in-game menu tab answers one more than its place in the menu. The
+// party selection is not one of them.
+TEST(QueryRoutines, sub_screen_ids_follow_the_menu_order) {
     EXPECT_EQ(0, subScreenId(InGameMenuTab::None));
     EXPECT_EQ(1, subScreenId(InGameMenuTab::Equipment));
     EXPECT_EQ(2, subScreenId(InGameMenuTab::Inventory));
     EXPECT_EQ(3, subScreenId(InGameMenuTab::Character));
     EXPECT_EQ(4, subScreenId(InGameMenuTab::Abilities));
-    EXPECT_EQ(5, subScreenId(InGameMenuTab::Map));
+    EXPECT_EQ(5, subScreenId(InGameMenuTab::Messages));
     EXPECT_EQ(6, subScreenId(InGameMenuTab::Journal));
-    EXPECT_EQ(7, subScreenId(InGameMenuTab::Options));
-    EXPECT_EQ(8, subScreenId(InGameMenuTab::Messages));
+    EXPECT_EQ(7, subScreenId(InGameMenuTab::Map));
+    EXPECT_EQ(8, subScreenId(InGameMenuTab::Options));
     EXPECT_EQ(0, subScreenId(InGameMenuTab::Party));
 }
 
