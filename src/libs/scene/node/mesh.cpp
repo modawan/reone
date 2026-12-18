@@ -26,6 +26,7 @@
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/shaderregistry.h"
 #include "reone/graphics/texture.h"
+#include "reone/graphics/textureregistry.h"
 #include "reone/graphics/textureutil.h"
 #include "reone/graphics/uniforms.h"
 #include "reone/resource/di/services.h"
@@ -73,6 +74,10 @@ void MeshSceneNode::initTextures() {
     }
     if (!mesh->diffuseMap.empty()) {
         _nodeTextures.diffuse = _resourceSvc.textures.get(mesh->diffuseMap, TextureUsage::MainTex);
+    } else if (_model.usage() == ModelUsage::Room) {
+        // A room's mesh that names no texture shows in its own colour, lit as
+        // any other. An object's may be waiting for its skin.
+        _nodeTextures.diffuse = _graphicsSvc.textureRegistry.get(TextureName::white2dRgb);
     }
     if (!mesh->lightmap.empty()) {
         _nodeTextures.lightmap = _resourceSvc.textures.get(mesh->lightmap, TextureUsage::Lightmap);

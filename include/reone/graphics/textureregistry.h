@@ -25,6 +25,8 @@ namespace graphics {
 
 struct TextureName {
     static constexpr char default2dRgb[] = "default_2d_rgb";
+    /** One white pixel: what a surface without a texture of its own is drawn with. */
+    static constexpr char white2dRgb[] = "white_2d_rgb";
     static constexpr char defaultArrayDepth[] = "default_array_depth";
     static constexpr char defaultCubemapRgb[] = "default_cubemap_rgb";
     static constexpr char defaultCubemapDepth[] = "default_cubemap_depth";

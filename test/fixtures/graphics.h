@@ -186,6 +186,10 @@ public:
         return *_shaderRegistry;
     }
 
+    MockTextureRegistry &textureRegistry() {
+        return *_textureRegistry;
+    }
+
     MockUniforms &uniforms() {
         return *_uniforms;
     }

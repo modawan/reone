@@ -36,6 +36,17 @@ void TextureRegistry::init() {
     default2DRGB->init();
     add(TextureName::default2dRgb, std::move(default2DRGB));
 
+    auto whitePixels = std::make_shared<ByteBuffer>();
+    whitePixels->resize(3, static_cast<char>(0xff));
+    auto whiteLayer = Texture::Layer {std::move(whitePixels)};
+    auto white2DRGB = std::make_shared<Texture>(
+        "white_2d_rgb",
+        TextureType::TwoDim,
+        getTextureProperties(TextureUsage::Default));
+    white2DRGB->setPixels(1, 1, PixelFormat::RGB8, std::move(whiteLayer));
+    white2DRGB->init();
+    add(TextureName::white2dRgb, std::move(white2DRGB));
+
     auto defaultCubemapRGB = std::make_shared<Texture>(
         "default_cubemap_rgb",
         TextureType::CubeMap,
