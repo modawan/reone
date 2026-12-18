@@ -89,10 +89,10 @@ struct MeshFixture {
         return mesh;
     }
 
-    void build() {
+    void build(ModelUsage usage = ModelUsage::Creature) {
         model = std::make_shared<Model>("some_model", 0, rootNode,
                                         std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
-        node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, *scene,
+        node = std::make_shared<ModelSceneNode>(model, usage, *scene,
                                                 graphicsModule.services(),
                                                 audioModule.services(),
                                                 resourceModule.services());
@@ -155,6 +155,23 @@ TEST(MeshSceneNode, should_cull_mesh_without_any_diffuse_texture) {
 
     // then
     EXPECT_FALSE(mesh.shouldRender());
+}
+
+// The arch over a swoop track's finish line is room geometry that names no
+// texture: it shows in its material's colour.
+TEST(MeshSceneNode, should_render_a_rooms_mesh_without_a_diffuse_texture_in_white) {
+    // given
+    MeshFixture fixture;
+    auto white = std::make_shared<Texture>("white", TextureType::TwoDim, Texture::Properties());
+    EXPECT_CALL(fixture.graphicsModule.textureRegistry(), get(TextureName::white2dRgb)).WillRepeatedly(Return(white));
+    fixture.addMesh(1, "arch", "");
+    fixture.build(ModelUsage::Room);
+
+    // when
+    auto &mesh = fixture.meshNode("arch");
+
+    // then
+    EXPECT_TRUE(mesh.shouldRender());
 }
 
 TEST(MeshSceneNode, should_render_mesh_whose_diffuse_texture_is_supplied_at_runtime) {
