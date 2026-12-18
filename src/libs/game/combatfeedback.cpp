@@ -402,12 +402,12 @@ void addDispelFeedback(Game &game, ServicesView &services, const Object &target,
 }
 
 void addDeathExperienceFeedback(Game &game, const std::string &recipientName, const std::string &victimName,
-                                int reportedExperience) {
+                                int experience) {
     game.messageLog().add(
         MessageLog::kFeedbackMessageType,
         MessageLog::Style::Normal,
         game.getFeedbackText(kStrRefDeathExperience,
-                             {{0, recipientName}, {1, victimName}, {2, std::to_string(reportedExperience)}}),
+                             {{0, recipientName}, {1, victimName}, {2, std::to_string(experience)}}),
         MessageLog::Buffer::Combat);
 }
 

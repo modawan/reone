@@ -3958,9 +3958,8 @@ void Area::awardStealthXP() {
     if (!isStealthXPEnabled() || _currentStealthXP == 0) {
         return;
     }
-    const auto pool = static_cast<int>(_currentStealthXP);
-    _game.party().awardXP(pool, XPSource::Stealth);
-    _game.submitStatusSummary(StatusSummaryCategory::StealthXP, pool);
+    const int paid = _game.party().awardXP(static_cast<int>(_currentStealthXP), XPSource::Stealth);
+    _game.submitStatusSummary(StatusSummaryCategory::StealthXP, paid);
     setCurrentStealthXP(0);
     setStealthXPEnabled(0);
 }

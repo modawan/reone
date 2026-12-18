@@ -4566,14 +4566,14 @@ static Variable AddMultiClass(const std::vector<Variable> &args, const RoutineCo
     auto *creature = dyn_cast<Creature>(oSource.get());
 
     // Execute: the creature gains the class at level 0 and the experience it
-    // lacks for its next level, which is the new class's first. The party
-    // shares that award, except that a TSL companion takes it alone and adds
-    // it to its joining experience; it then levels up by itself as the Auto
-    // Level Up NPCs option rules.
+    // lacks, if any, for its next level, which is the new class's first. The
+    // party shares that award, except that a TSL companion takes it alone and
+    // adds it to its joining experience; it then levels up by itself as the
+    // Auto Level Up NPCs option rules.
     if (!creature) {
         return Variable::ofNull();
     }
-    const int needed = creature->experienceToNextLevel();
+    const int needed = std::max(0, creature->experienceToNextLevel());
     creature->addClass(*ctx.services.game.classes.get(static_cast<ClassType>(nClassType & 0xff)));
     if (!ctx.game.isTSL() || creature->isPlayerCreated()) {
         ctx.game.party().awardXP(needed, XPSource::Script);

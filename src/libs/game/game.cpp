@@ -1928,9 +1928,8 @@ void Game::updateFrame(float frameTime) {
     if (isContainerOverConversation()) {
         _conversation->update(dt);
     }
-    // While the main interface shows, in play or over a conversation, a TSL
-    // follower that can level up does so by itself rather than showing a
-    // mark.
+    // While the main interface shows, in play or over a conversation, a
+    // follower that can level up does so by itself rather than showing a mark.
     if (_screen == Screen::InGame) {
         _party.levelUpFollowersByThemselves();
     }

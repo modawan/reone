@@ -602,10 +602,7 @@ public:
     void switchImplantMode(int mode);
     /** Whether the creature can pay the cost of \p spell now. */
     bool canPaySpellForcePointCost(const Spell &spell) const;
-    /**
-     * A class of the creature knows the power, and its Force point cost is
-     * within the creature's reach as a query of the power counts it.
-     */
+    /** Whether a class of the creature knows \p spell and the creature can pay its cost now. */
     bool hasAffordableSpell(const Spell &spell) const;
     /**
      * Pays the cost of \p spell, temporary points first, whatever the
@@ -1879,11 +1876,16 @@ public:
     bool isDebilitated(bool meditating = false) const;
     bool isTemporarilyDead() const;
     /**
-     * Whether the creature is dead follows its vitality anew, as it must
-     * once it has joined or left the party: a member never is, anyone else
-     * is at the death threshold.
+     * What depends on being in the party follows once the creature has joined
+     * or left it: the level its vitality and Force points count, which is not
+     * balanced for a member, and whether it is dead, which a member never is.
      */
-    void refreshDeath();
+    void onPartyMembershipChanged();
+    /**
+     * The creature is no longer balanced to the player character's level: its
+     * vitality goes back to what it was before balancing scaled it.
+     */
+    void endBalancing();
     /**
      * The creature lies in a dead pose: from its death, a downed party
      * member's included, until it is raised.
@@ -2128,9 +2130,9 @@ public:
     /** The factor TSL's autobalance applies to the creature's physical damage, 1 without it. */
     int getPhysicalDamageAutoBalanceFactor() const;
     /**
-     * The caster level spells use: the class levels, less negative levels,
-     * balanced in TSL for a creature neither flagged as a player character
-     * nor in the party. The level is a byte.
+     * The level the creature counts as: the class levels, less negative
+     * levels, balanced in TSL for a creature neither flagged as a player
+     * character nor in the party. The level is a byte.
      */
     int getSpellLevel(bool applyNegativeLevels = true) const;
     ForceResistanceState &forceResistance() { return _forceResistance; }
@@ -2708,6 +2710,8 @@ private:
      * admitted or removed.
      */
     int _vitalityConstitutionModifier {0};
+    /** The levels balancing adds to the creature's own in its vitality and Force points, as last counted. */
+    int _poolBalancedLevels {0};
     int _refBonus {0};
     int _willBonus {0};
     int _fortBonus {0};
@@ -3619,6 +3623,16 @@ private:
      * at -10 or less for a player character, else at 0 or less.
      */
     bool hitPointsAtDeathThreshold() const;
+    /** Whether the creature is dead follows its vitality anew. */
+    void refreshDeath();
+    /** Counts the levels balancing now adds to the creature's own. */
+    int countBalancedLevels() const;
+    /**
+     * Counts the creature's vitality and Force points at the level it has now,
+     * keeping what it has lost of each; a creature still standing stays so,
+     * and one that is down keeps its vitality.
+     */
+    void recountPoolLevel();
     /**
      * The pools and their maxima as a loaded creature has them before it wears
      * what its record lists. The hit points are those the record gives, which
@@ -3631,8 +3645,12 @@ private:
         int maxForce {0};
     };
     LoadedPools loadedPools() const;
-    /** Rebuilds the pools from the record, and returns them as rebuilt. */
-    LoadedPools restoreSerializedVitality();
+    /**
+     * Rebuilds the pools from the record, and returns them as rebuilt.
+     *
+     * @param partyMember whether the record is a party member's, who is not balanced
+     */
+    LoadedPools restoreSerializedVitality(bool partyMember);
     /**
      * Takes the pools up by all that wearing the record's items raised their
      * maxima. A worn ability score moves a pool as it is put on; a feat an
@@ -3641,6 +3659,14 @@ private:
      * back short by the feat's share on every load.
      */
     void followWornMaxima(const LoadedPools &before);
+    /**
+     * Moves current vitality and Force points by the change in their maxima
+     * since \p before. Either may be below zero while a creature loads, until
+     * the effects that raise its maximum are back.
+     */
+    void followPoolMaxima(const LoadedPools &before);
+    /** Counts the pools as recountPoolLevel() does, from the maxima of \p before. */
+    void recountPoolLevel(const LoadedPools &before);
     /** The pools as loaded, until followLiveMaxima is done with them. */
     std::optional<LoadedPools> _poolsAwaitingEffects;
     /** Takes \p amount from the creature's vitality. */

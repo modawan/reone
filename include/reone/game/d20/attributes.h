@@ -121,10 +121,10 @@ public:
 
     /**
      * Derive maximum vitality from the base maximum and a Constitution
-     * modifier. hasVitalityFeat answers for the Toughness, War Veteran and
-     * Wookiee endurance feats.
+     * modifier, at a level which balancing may have raised. hasVitalityFeat
+     * answers for the Toughness, War Veteran and Wookiee endurance feats.
      */
-    int getMaxHitPoints(int baseHitPoints, int constitutionModifier,
+    int getMaxHitPoints(int level, int baseHitPoints, int constitutionModifier,
                         const std::function<bool(FeatType)> &hasVitalityFeat) const;
 
     /**
@@ -187,19 +187,12 @@ public:
     void setSkillRank(SkillType skill, int rank);
 
     /**
-     * @param effectFeats the feats the creature's effects give it
-     * @return whether \p clazz makes the skill a class skill: it lists the
-     *         skill or, on TSL, the creature has the skill's class-skill
-     *         feat, held or given by an effect
-     */
-    bool isClassSkillIn(const CreatureClass &clazz, SkillType skill, const std::set<FeatType> &effectFeats, bool tsl) const;
-
-    /**
-     * Only the creature's classes with a skills table count (isClassSkillIn).
+     * Only the creature's classes with a skills table count.
      *
      * @param effectFeats the feats the creature's effects give it
      * @return whether one of the creature's classes makes the skill a class
-     *         skill
+     *         skill: it lists the skill or, on TSL, the creature has the
+     *         skill's class-skill feat, held or given by an effect
      */
     bool isClassSkill(SkillType skill, const std::set<FeatType> &effectFeats, bool tsl) const;
 
@@ -359,12 +352,6 @@ struct AutoLevelUpCreature : LevellingCreature {
     std::set<FeatType> effectFeats;
     /** Whether the creature can learn the power in the class. */
     std::function<bool(SpellType, ClassType)> canLearnPower;
-    /**
-     * Whether the creature, as it is before the level, knows the power and
-     * can pay its Force point cost now: what a master power or prerequisite
-     * of a chosen power needs, unless granted or chosen at this level.
-     */
-    std::function<bool(SpellType)> knowsAffordablePower;
 };
 
 /**
@@ -379,13 +366,13 @@ struct AutoLevelUpCreature : LevellingCreature {
  * levels and the powers' levels are measured by it.
  * The skill points are those left unspent plus the level's, from the
  * Intelligence the creature had; they go on the recommended skills
- * (addAutoLevelUpSkills), and what is left stays unspent. The feats the level
+ * (addRecommendedSkills), and what is left stays unspent. The feats the level
  * grants are added, though never the race's first-level feats, then the
  * recommended feats for the class level's normal and bonus picks, chosen on
  * the creature as it was before the level, a pick no ranked feat can take
  * filled by the lowest row (recommendFeats). A spell-casting class then adds
  * the powers the level grants and the powers chosen for the level
- * (ISpells::getAutoLevelUpPowers), each only when the creature can learn it.
+ * (recommendPowers), each only when the creature can learn it.
  */
 void chooseAutoLevelUp(
     CreatureAttributes &attributes,
