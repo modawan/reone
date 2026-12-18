@@ -1393,10 +1393,13 @@ void Object::removeCompletedActions() {
 // Runs the action at the front of the queue; true when it has ended and the
 // next may run now.
 bool Object::executeActions(float dt) {
+    // An object with nothing to do forgets its targets, the creature it last
+    // attacked included.
     if (_actions.nodes.empty()) {
         _spellScriptContext.clearActiveTarget();
         if (auto *creature = dyn_cast<Creature>(this)) {
             creature->setAttemptedAttackTarget(script::kObjectInvalid);
+            creature->clearCurrentAttackTarget();
             creature->setAttemptedSpellTarget(script::kObjectInvalid);
             creature->resetAttemptedMovementTarget();
             creature->resetBlockingCreature();
