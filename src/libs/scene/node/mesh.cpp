@@ -251,6 +251,10 @@ bool MeshSceneNode::shouldCastShadows() const {
         return mesh->shadow && !_modelNode.isSkinMesh();
     } else if (_model.usage() == ModelUsage::Placeable) {
         return mesh->render;
+    } else if (_model.usage() == ModelUsage::Minigame) {
+        // Only what is marked to: a bike's body is, the cockpit that rides on
+        // the camera and the blob shadow under the bike are not.
+        return mesh->render && mesh->shadow;
     } else {
         return false;
     }
