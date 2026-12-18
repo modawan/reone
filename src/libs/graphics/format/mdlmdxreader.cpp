@@ -34,6 +34,24 @@ static constexpr int kFlagBezier = 16;
 static constexpr int kNumSaberPieceFaces = 6;
 static constexpr int kNumSaberPieceVertices = 8;
 
+// What reading a model holds against the memory it was given, for the parts
+// whose size no count in the file gives: a node's name, its light, emitter or
+// reference and the nodes its tracks are kept in; the bookkeeping of one
+// controller's track; and, for an object allocated shared, its count block
+// and what the allocator keeps with the block.
+static constexpr std::uint64_t kNodeAttachmentBytes = 1024;
+static constexpr std::uint64_t kControllerTrackBytes = 128;
+static constexpr std::uint64_t kSharedBlockBytes = 48;
+
+// A box keeps its eight corners in a block of their own, made the first time
+// it grows. Every node of an AABB tree has a box, as does every mesh, and the
+// model has two.
+static constexpr std::uint64_t kBoxCornersBytes = heapBytes(8 * sizeof(glm::vec3));
+
+// The model finds a node by name and by number: an entry in each of two
+// tables, a block of links, key and node each.
+static constexpr std::uint64_t kNodeLookupBytes = 2 * heapBytes(4 * sizeof(void *) + sizeof(std::string) + sizeof(std::shared_ptr<ModelNode>));
+
 struct EmitterFlags {
     static constexpr int p2p = 1;
     static constexpr int p2pBezier = 2;
@@ -97,6 +115,7 @@ void MdlMdxReader::load() {
     _offAnimRoot = offAnimRoot;
 
     // Read node names
+    hold(std::uint64_t {nameArrayDef.count} * (sizeof(uint32_t) + sizeof(std::string) + 64));
     std::vector<uint32_t> nameOffsets(_mdl.readUint32ArrayAt(kMdlDataOffset + nameArrayDef.offset, nameArrayDef.count));
     readNodeNames(nameOffsets);
 
@@ -105,9 +124,12 @@ void MdlMdxReader::load() {
     prepareSkinMeshes();
 
     // Read animations
+    hold(std::uint64_t {animationArrayDef.count} * (sizeof(uint32_t) + sizeof(std::shared_ptr<Animation>)));
     std::vector<uint32_t> animOffsets(_mdl.readUint32ArrayAt(kMdlDataOffset + animationArrayDef.offset, animationArrayDef.count));
     std::vector<std::shared_ptr<Animation>> animations(readAnimations(animOffsets));
 
+    // The model, its two boxes, and the tables it finds its nodes by.
+    hold(sizeof(Model) + 2 * kBoxCornersBytes + std::uint64_t {_nodes.size()} * kNodeLookupBytes);
     _model = std::make_unique<Model>(
         name,
         classification,
@@ -156,6 +178,12 @@ std::shared_ptr<ModelNode> MdlMdxReader::readNodes(uint32_t offset, ModelNode *p
     if (flags & 0xf408) {
         throw ValidationException("Unsupported MDL node flags: " + std::to_string(flags));
     }
+    // The node with what hangs off it, its controller values as they are read
+    // and as the keyframes made of them, and its list of children.
+    hold(sizeof(ModelNode) + kNodeAttachmentBytes +
+         std::uint64_t {controllerDataArrayDef.count} * 4 * sizeof(float) +
+         std::uint64_t {controllerArrayDef.count} * kControllerTrackBytes +
+         std::uint64_t {childArrayDef.count} * (sizeof(uint32_t) + sizeof(std::shared_ptr<ModelNode>)));
     std::string name(_nodeNames[nameIndex]);
     glm::vec3 restPosition(glm::make_vec3(&positionValues[0]));
     glm::quat restOrientation(orientationValues[0], orientationValues[1], orientationValues[2], orientationValues[3]);
@@ -253,6 +281,18 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
     uint32_t offMdxData = _mdl.readUint32();
     uint32_t offVertices = _mdl.readUint32();
 
+    // The mesh and the node's hold on it, each made alone and shared after,
+    // so with a count block apiece; the mesh's box; its vertices as they are
+    // read, as the mesh keeps them packed and as it keeps them apart, its
+    // faces, and its indices as they are read. A saber's vertices are made
+    // here, eight floats to a vertex, from three arrays read first.
+    const std::uint64_t vertexBytes = (flags & MdlNodeFlags::saber) ? 16 * sizeof(float) : std::uint64_t {mdxVertexSize};
+    hold(sizeof(ModelNode::TriangleMesh) + sizeof(Mesh) + 2 * kSharedBlockBytes + kBoxCornersBytes +
+         heapBytes(std::uint64_t {numVertices} * vertexBytes) +
+         heapBytes(std::uint64_t {numVertices} * sizeof(Mesh::Vertex)) +
+         heapBytes(std::uint64_t {faceArrayDef.count} * sizeof(Mesh::Face)) +
+         heapBytes(std::uint64_t {faceArrayDef.count} * 3 * sizeof(uint16_t)));
+
     std::vector<float> vertices;
     std::vector<uint16_t> indices;
     std::shared_ptr<ModelNode::Skin> skin;
@@ -279,6 +319,9 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
         _mdl.skipBytes(3 * 4); // unknown
         std::vector<uint16_t> boneNodeSerial(_mdl.readUint16Array(16));
         _mdl.skipBytes(4); // padding
+        // Each bone's map entry, rotation and translation as read, its matrix,
+        // and its two entries in the lists filled once the nodes are known.
+        hold(sizeof(ModelNode::Skin) + std::uint64_t {numBones} * ((1 + 4 + 3) * sizeof(float) + sizeof(glm::mat4) + 2 * sizeof(uint16_t)));
 
         std::vector<float> boneMap(_mdl.readFloatArrayAt(kMdlDataOffset + offBones, numBones));
         std::vector<float> qBoneValues(_mdl.readFloatArrayAt(kMdlDataOffset + qBoneArrayDef.offset, 4 * numBones));
@@ -309,6 +352,7 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
         float period = _mdl.readFloat();
         uint32_t offDanglyVertices = _mdl.readUint32();
 
+        hold(sizeof(ModelNode::Danglymesh) + std::uint64_t {constraintArrayDef.count} * (sizeof(float) + sizeof(glm::vec3)));
         danglymesh = std::make_shared<ModelNode::Danglymesh>();
         danglymesh->displacement = displacement; // 1/2 meters per unit
         danglymesh->tightness = tightness;
@@ -504,6 +548,7 @@ std::shared_ptr<ModelNode::AABBTree> MdlMdxReader::readAABBTree(uint32_t offset)
     int faceIndex = _mdl.readInt32();
     uint32_t mostSignificantPlane = _mdl.readUint32();
 
+    hold(sizeof(ModelNode::AABBTree) + kSharedBlockBytes + kBoxCornersBytes);
     auto node = std::make_shared<ModelNode::AABBTree>();
     node->faceIndex = faceIndex;
     node->mostSignificantPlane = static_cast<ModelNode::AABBTree::Plane>(mostSignificantPlane);
@@ -544,6 +589,9 @@ std::shared_ptr<ModelNode::Light> MdlMdxReader::readLight() {
 
     int numFlares = static_cast<int>(flareTexturesArrayDef.count);
     if (numFlares > 0) {
+        hold(std::uint64_t {flareSizesArrayDef.count} * sizeof(float) +
+             std::uint64_t {flarePositionsArrayDef.count} * sizeof(float) +
+             std::uint64_t {flareTexturesArrayDef.count} * (sizeof(uint32_t) + sizeof(glm::vec3) + sizeof(std::string) + sizeof(ModelNode::LensFlare)));
         std::vector<float> flareSizes(_mdl.readFloatArrayAt(kMdlDataOffset + flareSizesArrayDef.offset, flareSizesArrayDef.count));
         std::vector<float> flarePositions(_mdl.readFloatArrayAt(kMdlDataOffset + flarePositionsArrayDef.offset, flarePositionsArrayDef.count));
         std::vector<uint32_t> texNameOffsets(_mdl.readUint32ArrayAt(kMdlDataOffset + flareTexturesArrayDef.offset, flareTexturesArrayDef.count));
@@ -765,6 +813,7 @@ std::unique_ptr<Animation> MdlMdxReader::readAnimation(uint32_t offset) {
     std::string root(boost::to_lower_copy(_mdl.readString(32)));
     ArrayDefinition eventArrayDef(readArrayDefinition());
     _mdl.skipBytes(4); // unknown
+    hold(sizeof(Animation) + kSharedBlockBytes + std::uint64_t {eventArrayDef.count} * 2 * sizeof(Animation::Event));
 
     std::shared_ptr<ModelNode> rootNode(readNodes(offRootNode, nullptr, false, true));
 

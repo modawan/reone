@@ -19,6 +19,7 @@
 
 #include "reone/graphics/modelnode.h"
 #include "reone/system/binaryreader.h"
+#include "reone/system/memorybudget.h"
 #include "reone/system/stream/input.h"
 
 namespace reone {
@@ -28,19 +29,32 @@ class IInputStream;
 namespace graphics {
 
 class Animation;
-class IStatistic;
 class Model;
 
+/**
+ * Reads a model from its MDL and MDX. It makes the model and nothing else: no
+ * graphics object is made or touched, so a model can be read on any thread
+ * and set up later on the one that draws.
+ */
 class MdlMdxReader : boost::noncopyable {
 public:
+    /**
+     * @param memory when given, what the model is read into is held against
+     *        it: each part of the model is added to it, at the size the file
+     *        declares, before that part is allocated
+     */
     MdlMdxReader(IInputStream &mdl,
                  IInputStream &mdx,
-                 IStatistic &statistic) :
+                 MemoryReservation *memory = nullptr) :
         _mdl(BinaryReader(mdl)),
         _mdx(BinaryReader(mdx)),
-        _statistic(statistic) {
+        _memory(memory) {
     }
 
+    /**
+     * @throws MemoryBudgetExceededException when the memory given has no
+     *         room for the model; what was read of it is let go
+     */
     void load();
 
     std::shared_ptr<Model> model() const { return _model; }
@@ -64,7 +78,7 @@ private:
 
     BinaryReader _mdl;
     BinaryReader _mdx;
-    IStatistic &_statistic;
+    MemoryReservation *_memory;
 
     bool _tsl {false};
     std::vector<std::string> _nodeNames;
@@ -72,6 +86,13 @@ private:
     std::shared_ptr<Model> _model;
     std::string _modelName;
     uint32_t _offAnimRoot {0};
+
+    /** Holds the bytes about to be allocated, where the reader was given something to hold them against. */
+    void hold(std::uint64_t bytes) {
+        if (_memory) {
+            _memory->grow(bytes);
+        }
+    }
 
     ArrayDefinition readArrayDefinition();
     void readNodeNames(const std::vector<uint32_t> &offsets);

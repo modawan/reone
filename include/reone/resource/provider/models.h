@@ -24,7 +24,6 @@ namespace reone {
 
 namespace graphics {
 
-class IStatistic;
 class Model;
 
 } // namespace graphics
@@ -44,11 +43,9 @@ public:
 class Models : public IModels, boost::noncopyable {
 public:
     Models(Textures &textures,
-           IResources &resources,
-           graphics::IStatistic &statistic) :
+           IResources &resources) :
         _textures(textures),
-        _resources(resources),
-        _statistic(statistic) {
+        _resources(resources) {
     }
 
     void clear();
@@ -60,7 +57,6 @@ private:
 
     Textures &_textures;
     IResources &_resources;
-    graphics::IStatistic &_statistic;
 
     ModelCache _cache;
 

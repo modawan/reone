@@ -27,6 +27,7 @@
 #include "reone/system/threadutil.h"
 
 #include "../../fixtures/graphics.h"
+#include "../../fixtures/modelfiles.h"
 
 using namespace reone;
 using namespace reone::graphics;
@@ -104,8 +105,7 @@ TEST(MdlReader, should_load_mdl) {
     auto mdl = MemoryInputStream(mdlBytes);
     auto mdxBytes = StringBuilder().string();
     auto mdx = MemoryInputStream(mdxBytes);
-    Statistic statistic;
-    auto reader = MdlMdxReader(mdl, mdx, statistic);
+    auto reader = MdlMdxReader(mdl, mdx);
 
     // when
     reader.load();
@@ -208,8 +208,7 @@ TEST(MdlReader, should_map_only_skin_bone_map_entries_that_are_bones) {
     auto mdl = MemoryInputStream(mdlBytes);
     auto mdxBytes = ByteBuffer();
     auto mdx = MemoryInputStream(mdxBytes);
-    Statistic statistic;
-    auto reader = MdlMdxReader(mdl, mdx, statistic);
+    auto reader = MdlMdxReader(mdl, mdx);
 
     // when
     reader.load();
@@ -287,8 +286,7 @@ std::shared_ptr<ModelNode::Emitter> readEmitter(const std::string &blend) {
     auto mdl = MemoryInputStream(mdlBytes);
     auto mdxBytes = ByteBuffer();
     auto mdx = MemoryInputStream(mdxBytes);
-    Statistic statistic;
-    auto reader = MdlMdxReader(mdl, mdx, statistic);
+    auto reader = MdlMdxReader(mdl, mdx);
     reader.load();
     auto emitterNode = reader.model()->getNodeByName("emitter");
     return emitterNode ? emitterNode->emitter() : nullptr;
@@ -372,8 +370,7 @@ TEST(MdlReader, should_read_compressed_orientation_keys) {
     auto mdl = MemoryInputStream(mdlBytes);
     auto mdxBytes = ByteBuffer();
     auto mdx = MemoryInputStream(mdxBytes);
-    Statistic statistic;
-    auto reader = MdlMdxReader(mdl, mdx, statistic);
+    auto reader = MdlMdxReader(mdl, mdx);
 
     // when
     reader.load();
@@ -502,8 +499,7 @@ TEST(MdlReader, should_set_up_a_mesh_with_no_vertices_without_a_negative_stride)
     auto mdl = MemoryInputStream(mdlBytes);
     auto mdxBytes = ByteBuffer();
     auto mdx = MemoryInputStream(mdxBytes);
-    Statistic statistic;
-    auto reader = MdlMdxReader(mdl, mdx, statistic);
+    auto reader = MdlMdxReader(mdl, mdx);
     reader.load();
     auto model = reader.model();
     auto meshNode = model->getNodeByName("mesh");
@@ -514,4 +510,30 @@ TEST(MdlReader, should_set_up_a_mesh_with_no_vertices_without_a_negative_stride)
 
     // then
     EXPECT_EQ(0, VertexSetupGL::negativeStrides);
+}
+
+// The model's root holds 4096 controller values, which are read as floats
+// and made into keyframes.
+TEST(MdlReader, should_hold_what_a_model_is_read_into_and_give_up_when_there_is_no_room) {
+    auto files = test::modelFiles("room", "NULL", 4096);
+
+    MemoryReservation held(std::make_shared<MemoryBudget>(1024 * 1024));
+    {
+        auto mdl = MemoryInputStream(files.mdl);
+        auto mdx = MemoryInputStream(files.mdx);
+        auto reader = MdlMdxReader(mdl, mdx, &held);
+        reader.load();
+        EXPECT_TRUE(reader.model());
+    }
+    EXPECT_GE(held.bytes(), 4096 * sizeof(float));
+
+    auto tight = std::make_shared<MemoryBudget>(held.bytes() - 1);
+    MemoryReservation refused(tight);
+    auto mdl = MemoryInputStream(files.mdl);
+    auto mdx = MemoryInputStream(files.mdx);
+    auto reader = MdlMdxReader(mdl, mdx, &refused);
+
+    EXPECT_THROW(reader.load(), MemoryBudgetExceededException);
+    EXPECT_FALSE(reader.model());
+    EXPECT_LE(tight->reserved(), tight->limit());
 }

@@ -40,6 +40,7 @@ set(SYSTEM_HEADERS
     ${SYSTEM_INCLUDE_DIR}/lognames.h
     ${SYSTEM_INCLUDE_DIR}/logspec.h
     ${SYSTEM_INCLUDE_DIR}/logutil.h
+    ${SYSTEM_INCLUDE_DIR}/memorybudget.h
     ${SYSTEM_INCLUDE_DIR}/profilezone.h
     ${SYSTEM_INCLUDE_DIR}/randomutil.h
     ${SYSTEM_INCLUDE_DIR}/smallset.h
