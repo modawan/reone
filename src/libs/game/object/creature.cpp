@@ -3564,6 +3564,18 @@ void Creature::animateFireAndForget(float dt) {
     }
 }
 
+// Keeps the lip sync of a line still being spoken on top of a newly started layer.
+static void keepHeadTalkOnTop(ModelSceneNode &model, const std::string &headTalk) {
+    const auto &channels = model.animationChannels();
+    auto speaking = std::find_if(channels.begin(), channels.end(), [&headTalk](const ModelSceneNode::AnimationChannel &channel) {
+        return channel.lipAnim && !channel.finished && channel.anim->name() == headTalk;
+    });
+    if (speaking != channels.end()) {
+        auto lipAnim = speaking->lipAnim;
+        model.playAnimation(headTalk, std::move(lipAnim), AnimationProperties::fromFlags(kHeadTalkFlags));
+    }
+}
+
 // The first queued clip starts. One that waited is sped up to end on time,
 // and runs for at least 50 ms; one given no speed plays at its natural speed.
 // A layer plays at its natural speed over the loop, so its time only paces
@@ -3601,7 +3613,11 @@ void Creature::playTopFireForgetAnimation() {
             properties.speed = -properties.speed;
         }
     }
-    std::static_pointer_cast<ModelSceneNode>(_sceneNode)->playAnimation(entry.clip, nullptr, properties);
+    auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
+    model->playAnimation(entry.clip, nullptr, properties);
+    if (layered) {
+        keepHeadTalkOnTop(*model, getHeadTalkAnimation());
+    }
     presentEquippedItems(entry.clip);
     _oneShot = RunningOneShot {entry.clip, entry.source.id, layered, overlayRow, static_cast<float>(length)};
     setAnimationSource(entry.source);
@@ -3672,15 +3688,7 @@ void Creature::showWaitingOverlayLoop() {
     _overlayLoop->shown = true;
     setAnimationSource(_overlayLoop->source);
     // The lip sync of a line still being spoken stays on top of it.
-    const std::string headTalk = getHeadTalkAnimation();
-    const auto &channels = model->animationChannels();
-    auto speaking = std::find_if(channels.begin(), channels.end(), [&headTalk](const ModelSceneNode::AnimationChannel &channel) {
-        return channel.lipAnim && !channel.finished && channel.anim->name() == headTalk;
-    });
-    if (speaking != channels.end()) {
-        auto lipAnim = speaking->lipAnim;
-        model->playAnimation(headTalk, std::move(lipAnim), AnimationProperties::fromFlags(kHeadTalkFlags));
-    }
+    keepHeadTalkOnTop(*model, getHeadTalkAnimation());
 }
 
 void Creature::stopOverlayLoop() {
@@ -5384,6 +5392,7 @@ void Creature::playOverlayAnimation(const std::string &clip) {
             AnimationFlags::layer |
             AnimationFlags::fireForget |
             AnimationFlags::propagate));
+    keepHeadTalkOnTop(*model, getHeadTalkAnimation());
 }
 
 // Any clip replaces what the creature was last given.
