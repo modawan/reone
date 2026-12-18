@@ -559,6 +559,11 @@ void SceneGraph::refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool
             propagate = model.isRendered();
             lightsOnly = true;
         }
+        // A distortion model bends what is seen through it and shows nothing
+        // of its own. No pass bends the picture yet, so it is not drawn.
+        if ((model.model().classification() & MdlClassification::distortion) != 0) {
+            lightsOnly = true;
+        }
         break;
     }
     case SceneNodeType::Mesh: {
