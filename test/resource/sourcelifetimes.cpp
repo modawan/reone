@@ -340,6 +340,124 @@ TEST_F(SourceOwnerTest, the_mount_sequence_never_rewinds) {
     EXPECT_EQ(1u, _count());
 }
 
+// Adopting what a module's preparation mounted.
+
+/// A module prepared as the director prepares one: in a list detached from
+/// the game's without the module owners, its archive over a global copy.
+class AdoptedMountTest : public SourceOwnerTest {
+protected:
+    void SetUp() override {
+        SourceOwnerTest::SetUp();
+        _resources->addMemERF(erfBytes(ErfWriter::FileType::ERF, {{"room", ResType::Mdl, "global"}}),
+                              ResourceOwner::Global,
+                              ResourceSourceBucket::EncapsulatedClass2);
+        writeRim(_dir.path / "module.rim",
+                 {{"room", ResType::Mdl, "module"}, {"module_only", ResType::Txt, "module"}});
+
+        _prepared = _resources->detached({ResourceOwner::ActiveModule, ResourceOwner::ActiveModuleState});
+        auto firstMount = _prepared->mountToken();
+        _prepared->addRIM(_dir.path / "module.rim", ResourceOwner::ActiveModule, ResourceSourceBucket::ResourceImage);
+        _mounts = _prepared->mountsSince(firstMount);
+        _preparedRoom = _prepared->locate(room());
+    }
+
+    static ResourceId room() { return ResourceId("room", ResType::Mdl); }
+
+    void adopt(std::vector<ResourceContainerPair> mounts) {
+        ResourceMountTransaction transaction(*_resources);
+        for (auto &mount : mounts) {
+            _resources->adopt(std::move(mount));
+        }
+        transaction.commit();
+    }
+
+    TmpDir _dir {"reone_test_adopted_mounts"};
+    std::unique_ptr<IResources> _prepared;
+    std::vector<ResourceContainerPair> _mounts;
+    std::optional<ResourceSourceRef> _preparedRoom;
+};
+
+TEST_F(AdoptedMountTest, an_adopted_mount_answers_as_the_mount_it_was_prepared_in) {
+    ASSERT_TRUE(_preparedRoom);
+    ASSERT_EQ(ResourceOwner::ActiveModule, _preparedRoom->owner);
+
+    adopt(_mounts);
+
+    EXPECT_EQ(_preparedRoom, _resources->locate(room()))
+        << "what preparation read through the module's archive is read through the same mount now";
+    EXPECT_EQ("module", dataOf(_resources->find(room()))) << "and it still shadows the global copy";
+}
+
+TEST_F(AdoptedMountTest, a_changed_archive_mounted_again_is_not_the_mount_that_was_prepared) {
+    adopt(_mounts);
+
+    // The module is left, then entered again with its archive changed on disk.
+    _resources->clearOwner(ResourceOwner::ActiveModule);
+    writeRim(_dir.path / "module.rim", {{"room", ResType::Mdl, "changed"}});
+    _resources->addRIM(_dir.path / "module.rim", ResourceOwner::ActiveModule, ResourceSourceBucket::ResourceImage);
+
+    auto now = _resources->locate(room());
+    ASSERT_TRUE(now);
+    EXPECT_EQ(_preparedRoom->path, now->path);
+    EXPECT_NE(_preparedRoom, now) << "a new mount of the same file is a source of its own";
+    EXPECT_EQ("changed", dataOf(_resources->find(room())));
+}
+
+TEST_F(AdoptedMountTest, mounts_adopted_out_of_order_rank_and_roll_back_as_they_entered) {
+    // Preparation mounts a second archive in the module's bucket, over the first.
+    writeRim(_dir.path / "second.rim", {{"room", ResType::Mdl, "second"}});
+    auto secondMount = _prepared->mountToken();
+    _prepared->addRIM(_dir.path / "second.rim", ResourceOwner::ActiveModule, ResourceSourceBucket::ResourceImage);
+    auto second = _prepared->mountsSince(secondMount);
+    ASSERT_EQ(1u, second.size());
+    auto preparedSecond = _prepared->locate(room());
+    ASSERT_EQ("second", dataOf(_prepared->find(room())));
+
+    // The game takes them in the other way round: the newer mount first.
+    auto firstAdoption = _resources->mountToken();
+    _resources->adopt(second.front());
+    auto secondAdoption = _resources->mountToken();
+    _resources->adopt(_mounts.front());
+
+    EXPECT_EQ(_preparedRoom, _resources->locate(room()))
+        << "the mount taken in last ranks first in its bucket, and is still the mount it was";
+    auto entered = _resources->mountsSince(firstAdoption);
+    ASSERT_EQ(2u, entered.size());
+    EXPECT_EQ(preparedSecond->sequence, entered[0].sequence);
+    EXPECT_EQ(_preparedRoom->sequence, entered[1].sequence) << "listed as they entered, the older mount last";
+    EXPECT_LT(entered[1].sequence, entered[0].sequence);
+
+    _resources->rollbackTo(secondAdoption);
+
+    EXPECT_EQ(preparedSecond, _resources->locate(room()))
+        << "a rollback takes back what entered since its token, which here is the older mount";
+}
+
+TEST_F(AdoptedMountTest, a_failed_adoption_takes_back_only_what_it_adopted) {
+    // The game mounts a source of its own after the module was prepared, so it
+    // entered the game's list after every mount the preparation made.
+    _resources->addMemERF(erfBytes(ErfWriter::FileType::ERF, {{"late", ResType::Txt, "late"}}),
+                          ResourceOwner::SaveSlot,
+                          ResourceSourceBucket::EncapsulatedClass1);
+    auto before = _count();
+    // A mount the game's list cannot take: one from a list without buckets.
+    Resources unplaced;
+    auto unplacedFirst = unplaced.mountToken();
+    unplaced.addMemERF(erfBytes(ErfWriter::FileType::ERF, {{"unplaced", ResType::Txt, "unplaced"}}),
+                       ResourceOwner::ActiveModule);
+    auto mounts = _mounts;
+    for (auto &mount : unplaced.mountsSince(unplacedFirst)) {
+        mounts.push_back(std::move(mount));
+    }
+
+    EXPECT_THROW(adopt(std::move(mounts)), ValidationException);
+
+    EXPECT_FALSE(has("module_only")) << "the transaction takes back the mount it adopted";
+    EXPECT_EQ("late", find("late")) << "a source mounted since the preparation began is not the transaction's";
+    EXPECT_EQ("global", dataOf(_resources->find(room())));
+    EXPECT_EQ(before, _count());
+}
+
 /**
  * Test-only backend decorator that turns one otherwise valid disk mount into a
  * non-validation failure. ModuleMountExecutor catches std::exception from a

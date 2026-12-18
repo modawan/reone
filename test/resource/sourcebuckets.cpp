@@ -46,6 +46,7 @@ struct TestSource {
     std::optional<ResourceSourceBucket> bucket;
     ResourceMountToken sequence {0};
     std::string name;
+    ResourceMountToken entered {0};
 };
 
 std::vector<std::string> names(const ResourceSourceList<TestSource> &list) {

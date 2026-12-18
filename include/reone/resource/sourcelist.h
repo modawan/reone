@@ -38,16 +38,17 @@ namespace resource {
 /**
  * A point in the mount sequence.
  *
- * Every mount takes the next value, so a token read before an operation names
- * exactly the sources that operation went on to add. This is what makes a
- * failed operation removable without knowing what it tried to mount.
+ * Every mount, and every adoption of a mount into another list, takes the
+ * next value, so a token read before an operation names exactly the sources
+ * that operation went on to add or adopt. This is what makes a failed
+ * operation removable without knowing what it tried to mount.
  */
 using ResourceMountToken = std::uint64_t;
 
 /**
  * One mount sequence for the process: every mount in every list takes the
- * next value, so a token names one mount in one list, and a list copied from
- * another mounts above everything it inherited.
+ * next value, so a token names one mount however many lists come to hold it,
+ * and a list copied from another mounts above everything it inherited.
  */
 inline std::atomic<ResourceMountToken> &resourceMountSequence() {
     static std::atomic<ResourceMountToken> next {0};
@@ -72,9 +73,11 @@ enum class ResourceSourceForm {
  *
  * The mount sequence identifies a mounted source. A list never reuses one, so
  * a reference names a single mount of a single source even when the same file
- * is mounted again later. The rest describes that mount: what it reads from
- * (the path is empty for an archive mounted from memory), the bucket that
- * placed it in the lookup order, and the owner whose retirement removes it.
+ * is mounted again later. A detached copy or an adopting list holds the same
+ * mount, so it keeps the sequence. The rest describes that mount: what it
+ * reads from (the path is empty for an archive mounted from memory), the
+ * bucket that placed it in the lookup order, and the owner whose retirement
+ * removes it.
  *
  * The replacement revision is the looked-up id's revision in the runtime
  * replacement store at the time of the lookup, whichever source answered. A
@@ -172,11 +175,12 @@ constexpr std::size_t bucketRank(ResourceSourceBucket bucket) {
  *
  * Entry must expose a ResourceOwner owner, an
  * std::optional<ResourceSourceBucket> bucket, a ResourceSourceForm form, a
- * std::filesystem::path path, and a ResourceMountToken sequence this list
- * assigns. Everything else about an entry, including how the source is
- * actually read, belongs to its owner: what is decided here is which source
- * wins and when a source goes away. Resolving a lookup is therefore done here
- * too, given only whether each source holds the resource.
+ * std::filesystem::path path, a ResourceMountToken sequence that names the
+ * mount, and a ResourceMountToken entered this list assigns. Everything else
+ * about an entry, including how the source is actually read, belongs to its
+ * owner: what is decided here is which source wins and when a source goes
+ * away. Resolving a lookup is therefore done here too, given only whether
+ * each source holds the resource.
  *
  * Owner and bucket answer different questions and are never derived from each
  * other. The bucket says where a source is searched; the owner says what makes
@@ -219,37 +223,26 @@ public:
 
     /**
      * Mount a source at the front of its rank, or at the front of the list in
-     * insertion mode.
+     * insertion mode. It takes the next token, both to be named by and to
+     * have entered at.
      *
      * Throws ValidationException when the source does not match the mode the
      * list is already in.
      */
     void add(Entry entry) {
-        auto required = entry.bucket ? ResourceSourceOrder::Bucketed
-                                     : ResourceSourceOrder::Insertion;
-        auto current = order();
-        // The mode is checked before the sequence is spent, so a rejected mount
-        // leaves the list exactly as it was, token included.
-        if (current != ResourceSourceOrder::Empty && current != required) {
-            throw ValidationException(
-                required == ResourceSourceOrder::Bucketed
-                    ? "Cannot mount a bucketed source into an insertion-ordered resource source list"
-                    : "Cannot mount an unbucketed source into a bucketed resource source list");
-        }
-        entry.sequence = ++resourceMountSequence();
-        ++_generation;
-        if (current == ResourceSourceOrder::Empty ||
-            current == ResourceSourceOrder::Insertion) {
-            _entries.push_front(std::move(entry));
-            return;
-        }
-        // Every entry carries a bucket in this mode, which is what the check
-        // above maintains, so neither dereference here needs a guard.
-        auto rank = bucketRank(*entry.bucket);
-        auto position = std::find_if(_entries.begin(), _entries.end(), [rank](const Entry &other) {
-            return bucketRank(*other.bucket) >= rank;
-        });
-        _entries.insert(position, std::move(entry));
+        enter(std::move(entry), true);
+    }
+
+    /**
+     * Take in a source another list has already opened, placed as add would
+     * place it. It keeps the sequence that names it, so a lookup it answers
+     * reports the source it reported there, and enters at the next token, so
+     * a rollback to a token read before it was taken in removes it.
+     *
+     * Throws ValidationException as add does.
+     */
+    void adopt(Entry entry) {
+        enter(std::move(entry), false);
     }
 
     /**
@@ -276,7 +269,7 @@ public:
     ResourceMountToken mountToken() const { return resourceMountSequence() + 1; }
 
     /**
-     * Drop every source mounted at or after the token, whatever its owner.
+     * Drop every source that entered at or after the token, whatever its owner.
      *
      * This undoes an operation rather than retiring a lifetime, which is why it
      * is expressed in mount order and not in ownership: a failed operation has
@@ -285,7 +278,7 @@ public:
      */
     void rollbackTo(ResourceMountToken token) {
         removeIf([token](const Entry &entry) {
-            return entry.sequence >= token;
+            return entry.entered >= token;
         });
     }
 
@@ -382,6 +375,37 @@ private:
     Entries _entries;
     std::uint64_t _catalogue {nextResourceCatalogue()};
     std::uint64_t _generation {0};
+
+    void enter(Entry entry, bool mountedAfresh) {
+        auto required = entry.bucket ? ResourceSourceOrder::Bucketed
+                                     : ResourceSourceOrder::Insertion;
+        auto current = order();
+        // The mode is checked before the sequence is spent, so a rejected mount
+        // leaves the list exactly as it was, token included.
+        if (current != ResourceSourceOrder::Empty && current != required) {
+            throw ValidationException(
+                required == ResourceSourceOrder::Bucketed
+                    ? "Cannot mount a bucketed source into an insertion-ordered resource source list"
+                    : "Cannot mount an unbucketed source into a bucketed resource source list");
+        }
+        entry.entered = ++resourceMountSequence();
+        if (mountedAfresh) {
+            entry.sequence = entry.entered;
+        }
+        ++_generation;
+        if (current == ResourceSourceOrder::Empty ||
+            current == ResourceSourceOrder::Insertion) {
+            _entries.push_front(std::move(entry));
+            return;
+        }
+        // Every entry carries a bucket in this mode, which is what the check
+        // above maintains, so neither dereference here needs a guard.
+        auto rank = bucketRank(*entry.bucket);
+        auto position = std::find_if(_entries.begin(), _entries.end(), [rank](const Entry &other) {
+            return bucketRank(*other.bucket) >= rank;
+        });
+        _entries.insert(position, std::move(entry));
+    }
 
     template <class Predicate>
     void removeIf(Predicate predicate) {
