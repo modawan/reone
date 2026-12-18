@@ -112,6 +112,12 @@ public:
     virtual Resource get(const ResourceId &id) = 0;
     virtual std::optional<Resource> find(const ResourceId &id) = 0;
 
+    /**
+     * How many bytes find would give for id, without reading them; none when
+     * no source holds it. For reserving room before a resource is read.
+     */
+    virtual std::optional<std::uint64_t> size(const ResourceId &id) const = 0;
+
     /// The source a lookup of id would be answered by, without reading it.
     virtual std::optional<ResourceSourceRef> locate(const ResourceId &id) const = 0;
 
@@ -218,6 +224,7 @@ public:
 
     Resource get(const ResourceId &id) override;
     std::optional<Resource> find(const ResourceId &id) override;
+    std::optional<std::uint64_t> size(const ResourceId &id) const override;
     std::unique_ptr<IResources> detached(const std::set<ResourceOwner> &excludedOwners) const override;
     std::optional<ResourceSourceRef> locate(const ResourceId &id) const override;
     std::vector<ResourceSourceRef> explain(const ResourceId &id) const override;

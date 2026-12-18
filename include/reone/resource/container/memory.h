@@ -45,6 +45,11 @@ public:
         return it->second;
     }
 
+    std::optional<std::uint64_t> resourceSize(const ResourceId &id) const override {
+        auto it = _idToResource.find(id);
+        return it != _idToResource.end() ? std::make_optional<std::uint64_t>(it->second.size()) : std::nullopt;
+    }
+
     const std::unordered_set<ResourceId> &resourceIds() const override { return _resourceIds; }
 
     // END IResourceContainer

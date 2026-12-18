@@ -33,6 +33,13 @@ public:
     /** Safe to call from any number of threads at once. */
     virtual std::optional<ByteBuffer> findResourceData(const ResourceId &id) const = 0;
 
+    /**
+     * How many bytes findResourceData would give for the resource, without
+     * reading it; none when the container does not hold it. Safe to call
+     * from any number of threads at once.
+     */
+    virtual std::optional<std::uint64_t> resourceSize(const ResourceId &id) const = 0;
+
     virtual const std::unordered_set<ResourceId> &resourceIds() const = 0;
 };
 

@@ -93,6 +93,13 @@ std::optional<Resource> ReplacementResources::find(const ResourceId &id) {
     return resource;
 }
 
+std::optional<std::uint64_t> ReplacementResources::size(const ResourceId &id) const {
+    if (auto size = _replacements.replacementSize(id)) {
+        return size;
+    }
+    return _backend->size(id);
+}
+
 std::optional<ResourceSourceRef> ReplacementResources::locate(const ResourceId &id) const {
     auto replacement = _replacements.findResourceReplacement(id);
     if (replacement) {

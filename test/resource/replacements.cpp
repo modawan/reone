@@ -116,6 +116,15 @@ TEST_F(ReplacementResourcesTest, detached_list_keeps_the_replacements_as_they_st
     EXPECT_EQ("replacement", dataOf(detached->find(id("removed"))));
 }
 
+TEST_F(ReplacementResourcesTest, a_replaced_resource_has_the_size_of_its_replacement) {
+    addMounted("mounted", "mounted");
+    addMounted("shared", "mounted");
+    _replacements.replaceResource(id("shared"), bytes("a longer replacement"));
+
+    EXPECT_EQ(std::optional<std::uint64_t>(7), _resources->size(id("mounted")));
+    EXPECT_EQ(std::optional<std::uint64_t>(20), _resources->size(id("shared")));
+}
+
 TEST_F(ReplacementResourcesTest, setting_or_removing_a_replacement_changes_what_lookups_rest_on) {
     addMounted("shared", "mounted");
     auto mounted = _resources->viewIdentity({});

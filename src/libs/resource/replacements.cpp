@@ -55,6 +55,14 @@ uint64_t ResourceReplacements::revision(const ResourceId &id) const {
     return it == _revisions.end() ? 0 : it->second;
 }
 
+std::optional<std::uint64_t> ResourceReplacements::replacementSize(const ResourceId &id) const {
+    auto it = _resources.find(id);
+    if (it == _resources.end()) {
+        return std::nullopt;
+    }
+    return it->second->size();
+}
+
 std::shared_ptr<const IResourceReplacements> ResourceReplacements::snapshot() const {
     // The payloads are shared, never changed, so only the tables are copied.
     auto copy = std::make_shared<ResourceReplacements>();
