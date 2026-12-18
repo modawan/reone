@@ -60,6 +60,30 @@ TEST(VirtualMachine, complements_an_integer) {
     EXPECT_EQ(-6, result);
 }
 
+TEST(VirtualMachine, integer_sums_and_shifts_wrap_round) {
+    // given
+    auto program = std::make_shared<ScriptProgram>("some_program");
+    program->add(Instruction::newCONSTI(std::numeric_limits<int>::max()));
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction(InstructionType::ADDII));
+    program->add(Instruction::newCONSTI(std::numeric_limits<int>::min()));
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction(InstructionType::SHRIGHTII));
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction::newCONSTI(33));
+    program->add(Instruction(InstructionType::SHLEFTII));
+    auto machine = VirtualMachine(program, std::make_unique<ExecutionContext>());
+
+    // when
+    machine.run();
+
+    // then
+    ASSERT_EQ(3, machine.getStackSize());
+    EXPECT_EQ(std::numeric_limits<int>::min(), machine.getStackVariable(0).intValue);
+    EXPECT_EQ(std::numeric_limits<int>::min() / 2, machine.getStackVariable(1).intValue);
+    EXPECT_EQ(2, machine.getStackVariable(2).intValue);
+}
+
 TEST(VirtualMachine, should_run_script_program__boolean_logic) {
     // given
     auto program = std::make_shared<ScriptProgram>("some_program");
