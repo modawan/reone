@@ -1525,7 +1525,7 @@ EffectApplicationResult DispelMagicAllEffect::onApply(Object &object, EffectInst
     if (!caster) {
         return EffectApplicationResult::Applied;
     }
-    const int casterLevel = instance.integerParameter(0);
+    const int64_t casterLevel = instance.integerParameter(0);
     // Each group is judged once, by its first dispellable member.
     std::vector<EffectId> judged;
     std::vector<uint32_t> dispelledSpells;
@@ -1552,7 +1552,7 @@ EffectApplicationResult DispelMagicBestEffect::onApply(Object &object, EffectIns
     if (!caster) {
         return EffectApplicationResult::Applied;
     }
-    const int casterLevel = instance.integerParameter(0);
+    const int64_t casterLevel = instance.integerParameter(0);
     // The group of the highest level is tried first. One that resists is set
     // aside and the search starts over, until one group is dispelled or none is
     // left.

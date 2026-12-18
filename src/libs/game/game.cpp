@@ -5554,7 +5554,9 @@ int Game::scaleDamageForDifficulty(
 
     const DifficultyOption &difficulty =
         _services.game.difficultyOptions.get(_options.game.clientDifficulty);
-    return std::max(1, static_cast<int>(static_cast<float>(damage) * difficulty.damageMultiplier));
+    const float scaled = static_cast<float>(damage) * difficulty.damageMultiplier;
+    static constexpr int kMaxDamage = std::numeric_limits<int>::max();
+    return scaled < static_cast<float>(kMaxDamage) ? std::max(1, static_cast<int>(scaled)) : kMaxDamage;
 }
 
 // The difficulty settings that shift TSL trap DCs.
