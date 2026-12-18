@@ -164,6 +164,11 @@ std::optional<Resource> Resources::find(const ResourceId &id) {
     return Resource {std::move(*data), std::move(source)};
 }
 
+std::optional<std::uint64_t> Resources::size(const ResourceId &id) const {
+    auto container = _containers.resolve(holds(id));
+    return container ? container->provider->resourceSize(id) : std::nullopt;
+}
+
 std::unique_ptr<IResources> Resources::detached(const std::set<ResourceOwner> &excludedOwners) const {
     auto copy = std::make_unique<Resources>();
     copy->_containers = _containers.detached(excludedOwners);

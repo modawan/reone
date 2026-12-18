@@ -514,6 +514,7 @@ public:
 
     Resource get(const ResourceId &id) override { return _backend->get(id); }
     std::optional<Resource> find(const ResourceId &id) override { return _backend->find(id); }
+    std::optional<std::uint64_t> size(const ResourceId &id) const override { return _backend->size(id); }
     // A detached list rejects the same file, so a module prepared in one
     // fails where it failed mounted here.
     std::unique_ptr<IResources> detached(const std::set<ResourceOwner> &excludedOwners) const override {

@@ -74,6 +74,18 @@ std::optional<ByteBuffer> FolderResourceContainer::findResourceData(const Resour
     return buf;
 }
 
+// A file that cannot be asked its size is given none to hold: reading it is
+// what reports that it cannot be read.
+std::optional<std::uint64_t> FolderResourceContainer::resourceSize(const ResourceId &id) const {
+    auto it = _idToResource.find(id);
+    if (it == _idToResource.end()) {
+        return std::nullopt;
+    }
+    std::error_code error;
+    auto size = std::filesystem::file_size(it->second.path, error);
+    return error ? 0 : static_cast<std::uint64_t>(size);
+}
+
 } // namespace resource
 
 } // namespace reone

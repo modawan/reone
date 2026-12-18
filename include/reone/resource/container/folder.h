@@ -37,6 +37,7 @@ public:
     // IResourceContainer
 
     std::optional<ByteBuffer> findResourceData(const ResourceId &id) const override;
+    std::optional<std::uint64_t> resourceSize(const ResourceId &id) const override;
 
     const std::unordered_set<ResourceId> &resourceIds() const override { return _resourceIds; }
 

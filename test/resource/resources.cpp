@@ -237,6 +237,22 @@ TEST(Resources, fails_a_lookup_whose_winning_loose_file_is_gone_and_does_not_fal
     }
 }
 
+TEST(Resources, tells_a_resources_size_without_reading_it) {
+    TmpDir folder("reone_test_resources_size");
+    detail::writeFile(folder.path / "loose.txt", "from the folder");
+    detail::writeFile(folder.path / "both.txt", "from the folder too");
+    Resources resources;
+    resources.addMemERF(memErfOf("packed", ResType::Txt, "packed"), ResourceOwner::Global);
+    resources.addMemERF(memErfOf("both", ResType::Txt, "packed"), ResourceOwner::Global);
+    resources.addFolder(folder.path, ResourceOwner::Global);
+
+    EXPECT_EQ(std::optional<std::uint64_t>(6), resources.size(ResourceId("packed", ResType::Txt)));
+    EXPECT_EQ(std::optional<std::uint64_t>(15), resources.size(ResourceId("loose", ResType::Txt)));
+    EXPECT_FALSE(resources.size(ResourceId("missing", ResType::Txt)));
+    // Of the source a read would be answered from, where several hold it.
+    EXPECT_EQ(resources.find(ResourceId("both", ResType::Txt))->data.size(), resources.size(ResourceId("both", ResType::Txt)));
+}
+
 // What a provider is told of a lookup.
 
 TEST(ResourceReads, tells_a_missing_resource_from_one_that_cannot_be_read) {
