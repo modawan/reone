@@ -764,8 +764,6 @@ struct MinigameActor {
     glm::vec3 position {0.0f};
     /** Where it was when the collisions were last checked. */
     glm::vec3 previousPosition {0.0f};
-    /** The player is crossing this trigger. */
-    bool crossed {false};
 
     uint32_t lastFollowerHit {0};
     uint32_t lastObstacleHit {0};
@@ -1038,6 +1036,13 @@ private:
  * other from \p q0 to \p q1.
  */
 float minigameClosestApproach(const glm::vec3 &p0, const glm::vec3 &p1, const glm::vec3 &q0, const glm::vec3 &q1);
+
+/**
+ * How far apart two paths come, one from \p p0 to \p p1 and the other from
+ * \p q0 to \p q1: the gap between their closest points along its widest axis.
+ * A second path that goes nowhere is measured from the start of the first.
+ */
+float minigamePathSeparation(const glm::vec3 &p0, const glm::vec3 &p1, const glm::vec3 &q0, const glm::vec3 &q1);
 
 /** How much of a movement is done when it goes through a face from its front, 0 to 1; none if it does not. */
 std::optional<float> minigameFaceHit(const glm::vec3 &from, const glm::vec3 &to, const MinigameFace &face);
