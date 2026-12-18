@@ -18,11 +18,13 @@
 #include <gtest/gtest.h>
 
 #include "reone/graphics/format/mdlmdxreader.h"
+#include "reone/graphics/mesh.h"
 #include "reone/graphics/model.h"
 #include "reone/system/binarywriter.h"
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/stream/memoryoutput.h"
 #include "reone/system/stringbuilder.h"
+#include "reone/system/threadutil.h"
 
 #include "../../fixtures/graphics.h"
 
@@ -392,4 +394,124 @@ TEST(MdlReader, should_read_compressed_orientation_keys) {
     EXPECT_NEAR(0.5f, keyframes[1].value.x, tolerance);
     EXPECT_NEAR(-0.5f, keyframes[1].value.y, tolerance);
     EXPECT_NEAR(0.25f, keyframes[1].value.z, tolerance);
+}
+
+namespace {
+
+// A fake driver that counts vertex attributes given a negative stride, which
+// GL refuses.
+struct VertexSetupGL {
+    static int negativeStrides;
+
+    decltype(glad_glGenBuffers) genBuffers {glad_glGenBuffers};
+    decltype(glad_glGenVertexArrays) genVertexArrays {glad_glGenVertexArrays};
+    decltype(glad_glBindVertexArray) bindVertexArray {glad_glBindVertexArray};
+    decltype(glad_glBindBuffer) bindBuffer {glad_glBindBuffer};
+    decltype(glad_glBufferData) bufferData {glad_glBufferData};
+    decltype(glad_glEnableVertexAttribArray) enableAttribute {glad_glEnableVertexAttribArray};
+    decltype(glad_glVertexAttribPointer) attributePointer {glad_glVertexAttribPointer};
+    decltype(glad_glDeleteVertexArrays) deleteVertexArrays {glad_glDeleteVertexArrays};
+    decltype(glad_glDeleteBuffers) deleteBuffers {glad_glDeleteBuffers};
+
+    VertexSetupGL() {
+        negativeStrides = 0;
+        glad_glGenBuffers = [](GLsizei, GLuint *names) { *names = 1; };
+        glad_glGenVertexArrays = [](GLsizei, GLuint *names) { *names = 1; };
+        glad_glBindVertexArray = [](GLuint) {};
+        glad_glBindBuffer = [](GLenum, GLuint) {};
+        glad_glBufferData = [](GLenum, GLsizeiptr, const void *, GLenum) {};
+        glad_glEnableVertexAttribArray = [](GLuint) {};
+        glad_glVertexAttribPointer = [](GLuint, GLint, GLenum, GLboolean, GLsizei stride, const void *) {
+            if (stride < 0) {
+                ++negativeStrides;
+            }
+        };
+        glad_glDeleteVertexArrays = [](GLsizei, const GLuint *) {};
+        glad_glDeleteBuffers = [](GLsizei, const GLuint *) {};
+    }
+
+    ~VertexSetupGL() {
+        glad_glGenBuffers = genBuffers;
+        glad_glGenVertexArrays = genVertexArrays;
+        glad_glBindVertexArray = bindVertexArray;
+        glad_glBindBuffer = bindBuffer;
+        glad_glBufferData = bufferData;
+        glad_glEnableVertexAttribArray = enableAttribute;
+        glad_glVertexAttribPointer = attributePointer;
+        glad_glDeleteVertexArrays = deleteVertexArrays;
+        glad_glDeleteBuffers = deleteBuffers;
+    }
+};
+
+int VertexSetupGL::negativeStrides = 0;
+
+} // namespace
+
+// Some room models have a mesh with no vertices or faces, which gives its MDX
+// vertex size and every MDX offset as -1.
+TEST(MdlReader, should_set_up_a_mesh_with_no_vertices_without_a_negative_stride) {
+    // given
+    VertexSetupGL gl;
+    markMainThread(); // GL objects are made on the main thread
+    ByteBuffer mdlBytes;
+    MemoryOutputStream mdlStream(mdlBytes);
+    BinaryWriter writer(mdlStream);
+    // File Header
+    writer.write(12, 0);
+    // Geometry Header (0)
+    writer.write(2 * 4, 0); // model function pointers
+    writer.writeString(std::string("room_model").append(32 - 10, '\0'));
+    writer.writeUint32(214);        // offset to root node
+    writer.writeUint32(2);          // number of nodes
+    writer.write(6 * 4 + 4 + 4, 0); // unknown, reference counter, model type
+    // Model Header (80)
+    writer.write(4 + 4, 0);             // classification, fog, number of child models
+    writeArrayDefinition(writer, 0, 0); // animations
+    writer.write(4 + 6 * 4 + 4 + 4, 0); // supermodel reference, bounding box, radius, animation scale
+    writer.writeString(std::string("NULL").append(32 - 4, '\0'));
+    writer.write(4 * 4, 0);               // animation root, unknown, MDX size, MDX offset
+    writeArrayDefinition(writer, 196, 2); // names
+    // Name Offsets (196)
+    writer.writeUint32(204);
+    writer.writeUint32(209);
+    // Names (204)
+    writer.writeCString("root");
+    writer.writeCString("mesh");
+    // Root Node (214)
+    writeNodeHeader(writer, 0x1, 0, 294, 1);
+    // Root Node Children (294)
+    writer.writeUint32(298);
+    // Mesh Node (298)
+    writeNodeHeader(writer, 0x21, 1, 0, 0);
+    // Mesh Header (378)
+    writer.write(2 * 4, 0);                     // mesh function pointers
+    writeArrayDefinition(writer, 0, 0);         // faces
+    writer.write(6 * 4 + 4 + 3 * 3 * 4 + 4, 0); // bounding box, radius, average, diffuse, ambient, transparency
+    writer.write(32 + 32 + 12 + 12, 0);         // textures
+    writeArrayDefinition(writer, 0, 0);         // indices count
+    writeArrayDefinition(writer, 0, 0);         // indices offset
+    writeArrayDefinition(writer, 0, 0);         // inverted counter
+    writer.write(3 * 4 + 8 + 5 * 4, 0);         // unknown, UV animation
+    writer.writeInt32(-1);                      // MDX vertex size
+    writer.writeUint32(0);                      // MDX data flags
+    for (int i = 0; i < 8; ++i) {
+        writer.writeInt32(-1); // MDX offsets to vertices, normals, colors, texture coordinates and tangent space
+    }
+    writer.write(3 * 4 + 2 + 2 + 6 + 2 + 4 + 4 + 4 + 4, 0); // unknown, vertex and texture counts, flags, area, MDX and vertex offsets
+
+    auto mdl = MemoryInputStream(mdlBytes);
+    auto mdxBytes = ByteBuffer();
+    auto mdx = MemoryInputStream(mdxBytes);
+    Statistic statistic;
+    auto reader = MdlMdxReader(mdl, mdx, statistic);
+    reader.load();
+    auto model = reader.model();
+    auto meshNode = model->getNodeByName("mesh");
+    ASSERT_TRUE(static_cast<bool>(meshNode));
+
+    // when
+    meshNode->mesh()->mesh->init();
+
+    // then
+    EXPECT_EQ(0, VertexSetupGL::negativeStrides);
 }
