@@ -364,6 +364,13 @@ void CreatureAIStateEffect::onRemove(Object &object, const EffectInstance &insta
         if (creature->effectAIStateMask() != 0) {
             creature->recomputeAIStateEffects(Creature::kAIStateUnrestricted, instance.applicationOrder);
         }
+        // A fighter the hold leaves free, with no state on it and nothing to
+        // do, decides again: a decision taken while the hold refused its
+        // attacks was lost, as after a Force push the creature withstood.
+        if (creature->isRuntimeLive() && !creature->isDead() && creature->effectState() == 0 &&
+            creature->isInCombat() && creature->canAttack() && !creature->hasOrdinaryActionsPending()) {
+            creature->runEndRoundScript();
+        }
     }
 }
 
