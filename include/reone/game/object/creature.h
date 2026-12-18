@@ -491,16 +491,11 @@ public:
     void onStateRootApplied(const EffectInstance &pending);
     /**
      * Lays the strongest of the creature's state effects, with \p pending applied or the
-     * effect applied as \p removingOrder going; none restores movement.
+     * effect applied as \p removingOrder going.
      */
     void rebuildStateEffects(std::optional<std::reference_wrapper<const EffectInstance>> pending = std::nullopt, uint64_t removingOrder = 0);
-    /** A holding state stops the creature, remembering how it moved. */
+    /** A holding state stops the creature where it stands. */
     void beginStateImmobilization();
-    /**
-     * A holding state ended: the creature moves again as it did, unless dead or held by
-     * another.
-     */
-    void restoreMovementAfterState();
     /**
      * Lays \p state with its ambient animation state, through the record
      * \p id; the creature's heartbeat becomes due at once.
@@ -2856,7 +2851,6 @@ private:
     bool _movementRestricted {false};
     float _movementRate {1.0f};
     bool _runLimited {false};
-    std::optional<MovementType> _movementTypeBeforeStateImmobilization;
     int _effectState {0};
     int _effectAmbientState {0};
     /**
