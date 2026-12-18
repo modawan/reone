@@ -3210,7 +3210,9 @@ void Game::retireRuntimeSession() {
     // allocated, but every exact runtime incarnation becomes semantically dead
     // before the registry is emptied and numeric IDs may restart.
     while (!_objectById.empty()) {
-        unregisterRuntimeObject(_objectById.begin()->second);
+        // A copy: unregistering erases the entry, then still uses the object.
+        auto object = _objectById.begin()->second;
+        unregisterRuntimeObject(object);
     }
     retireSavedObjectGraph();
     // The session's nodes go with it, but for any something still holds.
