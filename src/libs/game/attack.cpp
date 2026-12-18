@@ -328,13 +328,12 @@ static int getResolvedCriticalMultiplier(
 }
 
 /**
- * Rolls the damage of a hit with \p weapon. \p handType names the kind of
- * hand-specific modifiers an extra attack takes; \p handDiceMultiplier
- * multiplies their dice.
+ * Rolls the damage of a hit with \p weapon. \p handDiceMultiplier multiplies
+ * the dice of its hand-specific modifiers.
  */
 static void computeWeaponDamage(
     const Creature &attacker, const Object &target, const std::shared_ptr<Item> &weapon,
-    AttackBuffer::Source source, bool creatureWeapon, std::optional<AttackBonus> handType, AttackResultType result,
+    AttackBuffer::Source source, bool creatureWeapon, AttackResultType result,
     bool criticalConfirmed, int criticalMultiplier, int handDiceMultiplier, int damageBonus, int sneakDice,
     DamagePacket &damage, DamageBreakdown &breakdown) {
 
@@ -395,14 +394,8 @@ static void computeWeaponDamage(
         targetCreature,
         weapon,
         offHand,
-        handDiceMultiplier,
-        DamageDiceRoll::Rolled,
-        handType);
-    damage.setPower(attacker.calculateDamagePower(
-        targetCreature,
-        weapon,
-        offHand,
-        handType));
+        handDiceMultiplier);
+    damage.setPower(attacker.calculateDamagePower(targetCreature, weapon, offHand));
     damage.setCutsDoors(weapon->cutsDoors());
 
     debug(LogChannel::GameCombat, "computeWeaponDamage: %s -> %s (%d)", attacker.tag(), target.tag(), damage.total());
@@ -418,7 +411,7 @@ static bool isPartyHitInConversation(const Creature &attacker) {
 }
 
 static void computeUnarmedDamage(
-    const Creature &attacker, const Object &target, PhysicalAttackKind kind, std::optional<AttackBonus> handType,
+    const Creature &attacker, const Object &target, PhysicalAttackKind kind,
     int damageFlags, const std::shared_ptr<Item> &unarmedGloves, AttackResultType result, bool criticalConfirmed, int criticalMultiplier,
     int damageBonus, int sneakDice, DamagePacket &damage, DamageBreakdown &breakdown) {
 
@@ -431,7 +424,7 @@ static void computeUnarmedDamage(
         unarmedGloves);
     // The unarmed feat dice belong to unarmed attacks only, not to an empty
     // left creature slot.
-    if (kind != PhysicalAttackKind::Unarmed && kind != PhysicalAttackKind::ExtraUnarmed) {
+    if (kind != PhysicalAttackKind::Unarmed) {
         physicalBonus.unarmedDice209 = 0;
         physicalBonus.unarmedDice212 = 0;
     }
@@ -485,14 +478,8 @@ static void computeUnarmedDamage(
         targetCreature,
         nullptr,
         false,
-        multiplier,
-        DamageDiceRoll::Rolled,
-        handType);
-    damage.setPower(attacker.calculateDamagePower(
-        targetCreature,
-        nullptr,
-        false,
-        handType));
+        multiplier);
+    damage.setPower(attacker.calculateDamagePower(targetCreature, nullptr, false));
 
     debug(LogChannel::GameCombat, "computeUnarmedDamage: %s -> %s (%d)", attacker.tag(), target.tag(), damage.total());
 }
@@ -564,25 +551,18 @@ static FeatType getRoundAttackFeat(const Creature &attacker, FeatType feat) {
 namespace {
 
 /**
- * A round's attack counts. The round's count of attacks and its on-hand count
- * are each kept in a byte: the first attacks up to the on-hand count are
- * on-hand attacks, the rest off-hand ones. While the on-hand count is below
- * zero, the on-hand attacks are extra attacks.
+ * A round's attack counts: the first attacks up to the on-hand count are
+ * on-hand attacks, the rest off-hand ones.
  */
 struct RoundAttackCounts {
     int total {0};
     int onHand {0};
-    bool extra {false};
 };
 
 } // namespace
 
 static RoundAttackCounts getRoundAttackCounts(int onHandAttacks, int offHandAttacks) {
-    RoundAttackCounts counts;
-    counts.total = (onHandAttacks + offHandAttacks) & 0xff;
-    counts.onHand = std::min(counts.total, onHandAttacks & 0xff);
-    counts.extra = onHandAttacks < 0;
-    return counts;
+    return {onHandAttacks + offHandAttacks, onHandAttacks};
 }
 
 bool AttackBuffer::addPhysicalAttacks(Creature &attacker, Object &target,
@@ -602,9 +582,10 @@ bool AttackBuffer::addPhysicalAttacks(Creature &attacker, Object &target,
 
     const bool tsl = attacker.game().isTSL();
     _cutsceneHitsAtRelease = _cutscene && tsl;
-    // At most two extra attacks count. K1 counts none below zero; TSL has no
-    // floor, so its on-hand count can fall below zero.
-    const int bonusAttacks = std::clamp(attacker.modifiedAttacks(), tsl ? std::numeric_limits<int>::min() : 0, 2);
+    // The extra attacks of effects (Creature::modifiedAttacks), with no limit,
+    // and attacks taken away count as none. A feat's or form's own extra
+    // attack comes on top.
+    const int bonusAttacks = std::max(0, attacker.modifiedAttacks());
     int mainHandAttacks = 1 + bonusAttacks;
     if (grantsExtraMainHandAttack(feat)) {
         ++mainHandAttacks;
@@ -656,8 +637,7 @@ bool AttackBuffer::addPhysicalAttacks(Creature &attacker, Object &target,
                 return false;
             continue;
         }
-        const auto kind = main ? (counts.extra ? PhysicalAttackKind::ExtraMainHand : PhysicalAttackKind::MainHand)
-                               : (counts.extra ? PhysicalAttackKind::ExtraUnarmed : PhysicalAttackKind::Unarmed);
+        const auto kind = main ? PhysicalAttackKind::MainHand : PhysicalAttackKind::Unarmed;
         if (!addPhysicalAttack(attacker, target, main, Source::Main, kind,
                                logicalIndex++, selectedFeat(), main))
             return false;
@@ -680,8 +660,7 @@ void AttackBuffer::appendTargetEffect(Attack &attack, std::shared_ptr<Effect> ef
 }
 
 void AttackBuffer::resolveUnarmedPassive(Attack &attack, Creature &attacker, Creature &target) {
-    if (attack.kind != PhysicalAttackKind::Unarmed &&
-        attack.kind != PhysicalAttackKind::ExtraUnarmed)
+    if (attack.kind != PhysicalAttackKind::Unarmed)
         return;
 
     // This family (221-223) is distinct from the base-damage feat families.
@@ -748,7 +727,7 @@ SavingThrowResult AttackBuffer::rollDeferredSave(Attack &attack, const Creature 
 // chance.
 void AttackBuffer::resolveEchaniKnockdown(Attack &attack, Creature &attacker, Creature &target, bool special) {
     if (!isAttackSuccessful(attack.result) || special ||
-        (attack.kind != PhysicalAttackKind::Unarmed && attack.kind != PhysicalAttackKind::ExtraUnarmed))
+        attack.kind != PhysicalAttackKind::Unarmed)
         return;
     int chance = 0;
     if (attacker.hasEffectiveFeat(static_cast<FeatType>(kEchaniStrikeFeat + 2))) {
@@ -1174,17 +1153,11 @@ bool AttackBuffer::addPhysicalAttack(
     const auto gloves = handWeapon ? std::shared_ptr<Item>() : attacker.getEquippedItem(InventorySlots::hands);
     const auto criticalWeapon = handWeapon ? handWeapon : gloves;
     // An unarmed attack takes its Weapon Focus and Specialization from the gloves.
-    const auto unarmedGloves = kind == PhysicalAttackKind::Unarmed || kind == PhysicalAttackKind::ExtraUnarmed
-                                   ? gloves
-                                   : std::shared_ptr<Item>();
+    const auto unarmedGloves = kind == PhysicalAttackKind::Unarmed ? gloves : std::shared_ptr<Item>();
     // With only the right or bite creature slot filled, no item attacks.
     const auto attackItem = kind == PhysicalAttackKind::None ? std::shared_ptr<Item>() : weapon ? weapon
                                                                                                 : gloves;
-    // An extra attack names its own kind of hand-specific modifiers.
-    const auto handType = kind == PhysicalAttackKind::ExtraMainHand  ? std::optional<AttackBonus>(AttackBonus::ExtraOnhand)
-                          : kind == PhysicalAttackKind::ExtraUnarmed ? std::optional<AttackBonus>(AttackBonus::ExtraUnarmed)
-                                                                     : std::nullopt;
-    AttackBonusBreakdown bonus = attacker.getAttackBonusBreakdown(targetCreature, weapon, offHand, handType, unarmedGloves);
+    AttackBonusBreakdown bonus = attacker.getAttackBonusBreakdown(targetCreature, weapon, offHand, unarmedGloves);
     attacker.addPartyLeadershipTerms(bonus, targetCreature);
     // The feat's attack bonus, which the attacking item's Rapid Shot and
     // Sniper Shot properties change.
@@ -1290,11 +1263,11 @@ bool AttackBuffer::addPhysicalAttack(
                 attack.result == AttackResultType::CriticalHit
                     ? getResolvedCriticalMultiplier(attacker, attacker.getEquippedItem(InventorySlots::rightWeapon), resolvedFeat)
                     : 1;
-            computeWeaponDamage(attacker, target, weapon, source, creatureWeapon, handType, attack.result,
+            computeWeaponDamage(attacker, target, weapon, source, creatureWeapon, attack.result,
                                 resolution.criticalConfirmed, attack.criticalThreat.multiplier, handDiceMultiplier,
                                 damageBonus, sneakDice, attack.damage, attack.damageBreakdown);
         } else {
-            computeUnarmedDamage(attacker, target, kind, handType, damageFlags, unarmedGloves, attack.result, resolution.criticalConfirmed,
+            computeUnarmedDamage(attacker, target, kind, damageFlags, unarmedGloves, attack.result, resolution.criticalConfirmed,
                                  attack.criticalThreat.multiplier, damageBonus, sneakDice, attack.damage, attack.damageBreakdown);
         }
     }
@@ -1445,9 +1418,7 @@ bool AttackBuffer::addRangedAttacks(
                     target,
                     off ? offhand : main,
                     off ? Source::Offhand : Source::Main,
-                    off            ? PhysicalAttackKind::Offhand
-                    : counts.extra ? PhysicalAttackKind::ExtraMainHand
-                                   : PhysicalAttackKind::MainHand,
+                    off ? PhysicalAttackKind::Offhand : PhysicalAttackKind::MainHand,
                     logicalIndex,
                     feat,
                     handWeapon)) {

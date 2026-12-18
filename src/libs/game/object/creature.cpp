@@ -686,16 +686,9 @@ static int getEquipabilitySlot(int slot) {
     }
 }
 
-/**
- * Whether an attack modifier is for every attack or for attacks of
- * \p attackType. An extra on-hand attack also takes the on-hand and creature
- * weapon modifiers, an extra unarmed attack the unarmed ones.
- */
+/** Whether an attack modifier is for every attack or for attacks of \p attackType. */
 static bool attackModifierApplies(AttackBonus modifierType, AttackBonus attackType) {
-    return modifierType == AttackBonus::Misc || modifierType == attackType ||
-           (attackType == AttackBonus::ExtraOnhand &&
-            (modifierType == AttackBonus::Onhand || modifierType == AttackBonus::CreatureWeapon)) ||
-           (attackType == AttackBonus::ExtraUnarmed && modifierType == AttackBonus::Unarmed);
+    return modifierType == AttackBonus::Misc || modifierType == attackType;
 }
 
 static bool racialTypeMatches(int racialType, const Creature &target) {
@@ -919,24 +912,15 @@ enum class DamageBonusHand {
     MainHand = 1,
     OffHand = 2,
     CreatureWeapon = 3,
-    /** An on-hand attack with a weapon while the on-hand attack count is below zero. */
-    ExtraMainHand = 6,
     Unarmed = 7,
-    /** An unarmed attack while the on-hand attack count is below zero. */
-    ExtraUnarmed = 8,
 };
 
 /**
  * Whether a damage modifier for \p modifierHand counts for an attack of
- * \p attackHand: a miscellaneous one always, a hand's for its attacks; an
- * extra on-hand attack also takes the main-hand and creature weapon ones, an
- * extra unarmed attack the unarmed ones.
+ * \p attackHand: a miscellaneous one always, a hand's for its attacks.
  */
 static bool damageHandApplies(DamageBonusHand modifierHand, DamageBonusHand attackHand) {
-    return modifierHand == DamageBonusHand::Misc || modifierHand == attackHand ||
-           (attackHand == DamageBonusHand::ExtraMainHand &&
-            (modifierHand == DamageBonusHand::MainHand || modifierHand == DamageBonusHand::CreatureWeapon)) ||
-           (attackHand == DamageBonusHand::ExtraUnarmed && modifierHand == DamageBonusHand::Unarmed);
+    return modifierHand == DamageBonusHand::Misc || modifierHand == attackHand;
 }
 
 struct DamageModifier {
@@ -1877,7 +1861,7 @@ void Creature::playHitSound(const Object &target, bool parried) {
 // The main hand swings the right weapon, as both hands of a double-bladed
 // wield do; the off hand swings the left one.
 std::shared_ptr<Item> Creature::weaponForHitSound(PhysicalAttackKind kind) const {
-    if (kind == PhysicalAttackKind::MainHand || kind == PhysicalAttackKind::ExtraMainHand ||
+    if (kind == PhysicalAttackKind::MainHand ||
         getWieldType() == CreatureWieldType::DoubleBladedSword) {
         return getEquippedItem(InventorySlots::rightWeapon);
     }
@@ -8525,7 +8509,6 @@ AttackBonusBreakdown Creature::getAttackBonusBreakdown(
     std::optional<std::reference_wrapper<const Creature>> target,
     const std::shared_ptr<Item> &weapon,
     bool offHand,
-    std::optional<AttackBonus> handType,
     const std::shared_ptr<Item> &unarmedGloves) const {
 
     AttackBonusBreakdown result;
@@ -8554,8 +8537,7 @@ AttackBonusBreakdown Creature::getAttackBonusBreakdown(
 
     const bool creatureWeapon = isCreatureWeaponAttack(*this, weapon);
     // The kind of attack hand-specific modifiers must be for.
-    const auto attackType = handType                                                       ? *handType
-                            : creatureWeapon                                               ? AttackBonus::CreatureWeapon
+    const auto attackType = creatureWeapon                                                 ? AttackBonus::CreatureWeapon
                             : weapon                                                       ? (offHand ? AttackBonus::Offhand : AttackBonus::Onhand)
                             : !_game.isTSL() && isEmptyCreatureWeaponAttack(*this, weapon) ? AttackBonus::Onhand
                                                                                            : AttackBonus::Unarmed;
@@ -8950,7 +8932,7 @@ int Creature::getAttackBonus(bool offHand) const {
 
 AttackBonusBreakdown Creature::getShownAttackBonus(const std::shared_ptr<Item> &weapon, bool offHand) const {
     AttackBonusBreakdown result = getAttackBonusBreakdown(
-        std::nullopt, weapon, offHand, std::nullopt, weapon ? nullptr : getEquippedItem(InventorySlots::hands));
+        std::nullopt, weapon, offHand, weapon ? nullptr : getEquippedItem(InventorySlots::hands));
     addPartyLeadershipTerms(result, std::nullopt);
     return result;
 }
@@ -9562,11 +9544,9 @@ int Creature::addPhysicalDamageModifiers(
     const std::shared_ptr<Item> &weapon,
     bool offHand,
     int criticalMultiplier,
-    DamageDiceRoll dice,
-    std::optional<AttackBonus> handType) const {
+    DamageDiceRoll dice) const {
 
-    const auto attackHand = handType ? static_cast<DamageBonusHand>(*handType) : getDamageBonusHand(*this, weapon, offHand);
-    const auto rolled = rollDamageModifiers(*this, target, attackHand, criticalMultiplier, dice);
+    const auto rolled = rollDamageModifiers(*this, target, getDamageBonusHand(*this, weapon, offHand), criticalMultiplier, dice);
 
     // The hand-specific amounts join the hit by type, and the miscellaneous
     // ones its base damage.
@@ -12780,15 +12760,9 @@ int Creature::getDefense(std::optional<std::reference_wrapper<const Creature>> a
 DamagePower Creature::calculateDamagePower(
     std::optional<std::reference_wrapper<const Creature>> target,
     const std::shared_ptr<Item> &weapon,
-    bool offHand,
-    std::optional<AttackBonus> handType) const {
+    bool offHand) const {
 
-    int effectBonus = getAttackBonusBreakdown(
-                          target,
-                          weapon,
-                          offHand,
-                          handType)
-                          .effectBonus;
+    const int effectBonus = getAttackBonusBreakdown(target, weapon, offHand).effectBonus;
     // A net penalty gives no power.
     return static_cast<DamagePower>(std::max(0, effectBonus));
 }
