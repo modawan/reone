@@ -441,8 +441,9 @@ void EmitterSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNod
         particles[i].color = glm::clamp(glm::vec4(particle->color(), particle->alpha()), 0.0f, 1.0f);
         switch (emitter->renderMode) {
         case ModelNode::Emitter::RenderMode::BillboardToLocalZ:
-            particles[i].right = glm::vec4(emitterUp, 0.0f);
-            particles[i].up = glm::vec4(emitterRight, 0.0f);
+            // Flat across the emitter's Z axis, its front the way the axis points.
+            particles[i].right = glm::vec4(emitterRight, 0.0f);
+            particles[i].up = glm::vec4(emitterUp, 0.0f);
             break;
         case ModelNode::Emitter::RenderMode::MotionBlur: {
             auto basis = particleutil::buildMotionBlurBasis(
@@ -459,8 +460,9 @@ void EmitterSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNod
             break;
         }
         case ModelNode::Emitter::RenderMode::BillboardToWorldZ:
-            particles[i].right = glm::vec4(0.0f, 1.0f, 0.0, 0.0f);
-            particles[i].up = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+            // Flat on the ground, its front up.
+            particles[i].right = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+            particles[i].up = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
             break;
         case ModelNode::Emitter::RenderMode::AlignedToParticleDir:
             particles[i].right = glm::vec4(emitterRight, 0.0f);
