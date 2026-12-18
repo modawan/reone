@@ -1016,7 +1016,10 @@ void SceneGraph::computeLightSpaceMatrices() {
         float fovy = camera->fovy();
         float aspect = camera->aspect();
         float cameraNear = camera->zNear();
-        float cameraFar = camera->zFar();
+        // The cascades divide the distance a camera sees in ordinary play. A
+        // camera that sees farther, as a swoop race's does, would spread each
+        // cascade's texels over as many times more ground.
+        float cameraFar = glm::min(camera->zFar(), kDefaultClipPlaneFar);
         for (int i = 0; i < kNumShadowCascades; ++i) {
             float far = cameraFar * g_shadowCascadeDivisors[i];
             float near = cameraNear;
