@@ -543,6 +543,15 @@ bool Combat::hasScheduled(const Object &actor) const {
     return owner && !owner->actions.empty();
 }
 
+// The creature has a round dispatcher queued that has not finished.
+static bool hasLiveDispatcher(const Object &actor) {
+    const auto &nodes = actor.actions().nodes;
+    return std::any_of(nodes.begin(), nodes.end(), [](const auto &node) {
+        return node->type() == SavedActionType::CombatDispatch && node->action && !node->action->isCompleted() &&
+               !node->action->isCancelled();
+    });
+}
+
 bool Combat::hasPlayerOrder(const Object &actor) const {
     // An order the round has handed on counts until it is done.
     const auto &nodes = actor.actions().nodes;
@@ -554,8 +563,10 @@ bool Combat::hasPlayerOrder(const Object &actor) const {
     if (underWay) {
         return true;
     }
+    // Entries left waiting once the dispatcher is cleared are no order: nothing
+    // hands them on until a new order brings a dispatcher back.
     const auto *owner = findScheduled(actor);
-    if (!owner) {
+    if (!owner || !hasLiveDispatcher(actor)) {
         return false;
     }
     return std::any_of(owner->actions.begin(), owner->actions.end(), [](const auto &entry) {
@@ -634,10 +645,9 @@ void Combat::releaseHandedOn(const Creature &actor) {
 }
 
 void Combat::ensureDispatcher(Creature &actor, bool toFront) {
-    for (const auto &node : actor.actions().nodes)
-        if (node->type() == SavedActionType::CombatDispatch && node->action && !node->action->isCompleted() && !node->action->isCancelled()) {
-            return;
-        }
+    if (hasLiveDispatcher(actor)) {
+        return;
+    }
     if (!toFront) {
         actor.addAction(_game.newAction<CombatDispatchAction>());
         return;
@@ -2929,12 +2939,8 @@ void Combat::scheduleContinuation(Creature &actor, const std::shared_ptr<Object>
         return;
     }
     if (Logger::instance.isEnabled(LogChannel::GameCombat, LogSeverity::Debug)) {
-        const bool dispatcher = std::any_of(actor.actions().nodes.begin(), actor.actions().nodes.end(), [](const auto &node) {
-            return node->type() == SavedActionType::CombatDispatch && node->action && !node->action->isCompleted() &&
-                   !node->action->isCancelled();
-        });
         debug(LogChannel::GameCombat, "Next attack: %s -> %s: queued, %s", actor.tag(), target->tag(),
-              dispatcher ? "dispatcher waiting" : "no dispatcher to take it");
+              hasLiveDispatcher(actor) ? "dispatcher waiting" : "no dispatcher to take it");
     }
     if (auto *attack = dyn_cast<AttackObjectAction>(action.get())) {
         attack->markRoundContinuation();
