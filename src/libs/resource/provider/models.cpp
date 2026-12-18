@@ -62,7 +62,7 @@ std::shared_ptr<Model> Models::doGet(const std::string &resRef, ResourceReads &r
     if (mdlRes && mdxRes) {
         auto mdl = MemoryInputStream(mdlRes->data);
         auto mdx = MemoryInputStream(mdxRes->data);
-        auto reader = MdlMdxReader(mdl, mdx, _statistic);
+        auto reader = MdlMdxReader(mdl, mdx);
         try {
             reader.load();
             model = reader.model();

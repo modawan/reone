@@ -21,7 +21,6 @@
 #include "reone/graphics/format/mdlmdxreader.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/options.h"
-#include "reone/graphics/statistic.h"
 #include "reone/resource/provider/models.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/container.h"
@@ -289,8 +288,7 @@ static ModelStats analyzeModels(const std::filesystem::path &gameDir) {
             }
             auto mdl = MemoryInputStream(*mdlData);
             auto mdx = MemoryInputStream(*mdxData);
-            Statistic statistic;
-            auto reader = MdlMdxReader(mdl, mdx, statistic);
+            auto reader = MdlMdxReader(mdl, mdx);
             reader.load();
             auto model = reader.model();
             stats.extend(analyzeModel(*model));
