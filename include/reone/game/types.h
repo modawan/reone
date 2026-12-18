@@ -1476,7 +1476,7 @@ enum class Alignment {
 
     // TSL
 
-    /** Item limits only: a good-evil score of exactly 0 or 100. */
+    /** A good-evil score of exactly 0 or 100. */
     PureDarkSide = 4,
     PureLightSide = 5
 

@@ -7837,6 +7837,23 @@ Alignment Creature::alignment() const {
     return Alignment::Neutral;
 }
 
+bool Creature::isInAlignmentGroup(int group) const {
+    switch (static_cast<Alignment>(group)) {
+    case Alignment::All:
+        return true;
+    case Alignment::Neutral:
+    case Alignment::LightSide:
+    case Alignment::DarkSide:
+        return static_cast<Alignment>(group) == alignment();
+    case Alignment::PureDarkSide:
+        return _goodEvil == kMinGoodEvil;
+    case Alignment::PureLightSide:
+        return _goodEvil == kMaxGoodEvil;
+    default:
+        return false;
+    }
+}
+
 namespace {
 
 constexpr char kPlayerAlignmentGlobal[] = "G_PC_Align_Val";
