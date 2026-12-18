@@ -629,7 +629,8 @@ struct ParticleDrawScene {
 
     ParticleDrawScene(ModelNode::Emitter::BlendMode blendMode, glm::vec3 color, float alpha,
                       ModelNode::Emitter::RenderMode renderMode = ModelNode::Emitter::RenderMode::Normal,
-                      glm::quat orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) {
+                      glm::quat orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+                      int classification = MdlClassification::other) {
         graphicsModule.init();
         audioModule.init();
         resourceModule.init();
@@ -662,7 +663,7 @@ struct ParticleDrawScene {
         emitterNode->vectorTracks()[ControllerTypes::colorMid].add(0.0f, color);
         emitterNode->vectorTracks()[ControllerTypes::colorEnd].add(0.0f, color);
         rootNode->addChild(emitterNode);
-        auto modelData = std::make_shared<Model>("particle_draw", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
+        auto modelData = std::make_shared<Model>("particle_draw", classification, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
         modelData->init();
 
         model = graph->newModel(modelData, ModelUsage::GUI);
@@ -678,6 +679,18 @@ struct ParticleDrawScene {
         ParticleDrawRecorder pass;
         std::vector<SceneNode *> leafs(emitter->children().begin(), emitter->children().end());
         emitter->renderLeafs(pass, leafs);
+        return pass;
+    }
+
+    /** What the scene draws of it among its see-through things. */
+    ParticleDrawRecorder drawScene() {
+        // The particle is at the camera: a projection with it well inside,
+        // and the model kept in whatever its bounds.
+        model->setCullingEnabled(false);
+        camera->setOrthographicProjection(-1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f);
+        graph->update(0.0f);
+        ParticleDrawRecorder pass;
+        graph->renderTransparent(pass);
         return pass;
     }
 };
@@ -797,4 +810,16 @@ TEST(EmitterParticleDraw, a_quad_flat_on_the_ground_faces_up) {
     ASSERT_EQ(1, pass.particles.size());
     auto front = glm::cross(glm::vec3(pass.particles[0].right), glm::vec3(pass.particles[0].up));
     EXPECT_EQ(glm::vec3(0.0f, 0.0f, 1.0f), front);
+}
+
+// The heat behind a swoop bike's engines and the ring of a Force Push are
+// distortion models. Their textures steer the bending and are not pictures.
+TEST(EmitterParticleDraw, a_distortion_models_particles_are_not_drawn_as_sprites) {
+    auto drawn = [](int classification) {
+        ParticleDrawScene scene(ModelNode::Emitter::BlendMode::PunchThrough, glm::vec3(1.0f), 1.0f,
+                                ModelNode::Emitter::RenderMode::Normal, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), classification);
+        return scene.drawScene().drawn;
+    };
+    EXPECT_TRUE(drawn(MdlClassification::effect));
+    EXPECT_FALSE(drawn(MdlClassification::distortion));
 }

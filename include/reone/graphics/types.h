@@ -230,7 +230,8 @@ constexpr uint32_t kMdlMeshFuncPtr2TslXbox = 4216592;
 struct MdlClassification {
     static constexpr int other = 0;
     static constexpr int effect = 1;
-    static constexpr int tile = 2;
+    /** Shows nothing of its own: it bends what is seen through it, as heat or a shock wave does. */
+    static constexpr int distortion = 2;
     static constexpr int character = 4;
     static constexpr int door = 8;
     static constexpr int lightsaber = 0x10;

@@ -307,7 +307,7 @@ std::optional<float> ModelSceneNode::intersectWithAttachments(const glm::vec3 &f
 bool ModelSceneNode::takesSceneHits(HitTest test) const {
     // A model faded this far or further is passed through.
     static constexpr float kMostFadedHit = 0.25f;
-    static constexpr int kNoPointerHits = graphics::MdlClassification::tile | graphics::MdlClassification::sceneHitExcluded;
+    static constexpr int kNoPointerHits = graphics::MdlClassification::distortion | graphics::MdlClassification::sceneHitExcluded;
     static constexpr int kNoSceneHits = kNoPointerHits | graphics::MdlClassification::effect;
     const int excluded = test == HitTest::Pointer ? kNoPointerHits : kNoSceneHits;
     return (_model->classification() & excluded) == 0 &&
