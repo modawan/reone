@@ -566,6 +566,8 @@ std::shared_ptr<Gff> vitalityCreatureRecord(
             "CurrentHitPoints", serializedCurrentHitPoints))
         .field(Gff::Field::newShort("MaxHitPoints", cachedMaxHitPoints))
         .field(Gff::Field::newByte("IsPC", isPC))
+        // Not balanced to the player's level, which TSL does by default.
+        .field(Gff::Field::newByte("MultiplierSet", 0))
         .field(Gff::Field::newByte("Con", constitution))
         .field(Gff::Field::newList("ClassList", {classRecord}))
         .field(Gff::Field::newList("FeatList", std::move(featRecords)))
@@ -4920,6 +4922,64 @@ TEST(Party, should_keep_non_party_creature_xp_local) {
     EXPECT_EQ(player->xp(), 100);
     EXPECT_EQ(game.party().xp(), 100);
     EXPECT_TRUE(game.statusSummary().pending().empty());
+}
+
+// A KotOR save does not mark the player character as player-created.
+TEST(Party, player_character_following_a_companion_does_not_level_up_by_itself) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    // Game::init reads npc.2da's experience shares; these tests skip it.
+    game.party().init();
+    game.setAutoLevelUpNPCs(true);
+    VitalityTestClass soldier(10);
+    auto player = game.newCreature();
+    player->attributes().addClassLevels(soldier.clazz.get(), 1);
+    auto companion = game.newCreature();
+    game.party().setPlayer(player);
+    // The first to join leads.
+    game.party().addAvailableMember(0, companion);
+    game.party().addMember(0, companion);
+    game.party().addMember(kNpcPlayer, player);
+    player->setCurrentHitPoints(10);
+    player->setXP(1000);
+    ASSERT_EQ(companion, game.party().getLeader());
+    ASSERT_FALSE(player->isPlayerCreated());
+    ASSERT_TRUE(player->isLevelUpPending());
+
+    game.party().levelUpFollowersByThemselves();
+
+    EXPECT_EQ(1, player->attributes().getAggregateLevel());
+}
+
+TEST(Party, tsl_companion_starts_at_its_levels_experience_and_gets_the_mentors_bonus) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    // Game::init reads npc.2da's experience shares; these tests skip it.
+    game.party().init();
+    VitalityTestClass soldier(10);
+    auto player = game.newCreature();
+    auto companion = game.newCreature();
+    companion->attributes().addClassLevels(soldier.clazz.get(), 6);
+    companion->attributes().addFeat(FeatType::Mentor);
+    game.party().addMember(kNpcPlayer, player);
+    game.party().setPlayer(player);
+    game.party().setXP(10000);
+
+    game.party().addAvailableMember(0, companion);
+    game.party().addMember(0, companion);
+    EXPECT_EQ(15000, companion->xp());
+
+    // A mentor of level 6 adds 3%.
+    EXPECT_EQ(103, game.party().awardXP(100, XPSource::Plot));
+    // The pool takes the award with the bonus.
+    EXPECT_EQ(10103, game.party().xp());
+    EXPECT_EQ(10103, player->xp());
+    EXPECT_EQ(15103, companion->xp());
+    EXPECT_EQ(103, game.statusSummary().pending().entry(StatusSummaryCategory::PlotXP).amount);
 }
 
 TEST(XPStatusSummary, should_accumulate_each_positive_party_award_once) {

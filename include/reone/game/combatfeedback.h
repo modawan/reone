@@ -439,10 +439,10 @@ void addDamageFeedback(Game &game, const std::shared_ptr<Object> &creator, const
  * @param game the game
  * @param recipientName the name of the creature awarded the experience
  * @param victimName the name of the creature that died
- * @param reportedExperience the award as reported
+ * @param experience the experience paid
  */
 void addDeathExperienceFeedback(Game &game, const std::string &recipientName, const std::string &victimName,
-                                int reportedExperience);
+                                int experience);
 
 } // namespace game
 

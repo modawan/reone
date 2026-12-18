@@ -707,22 +707,23 @@ public:
 
     // Experience
     //
-    // The party pool records every award at its face value. Each award pays
-    // the companions travelling with the party and the creature under the
-    // player's control their own share (npc.2da PercentXP); roster companions
-    // who were away catch up with the pool when they are brought into the
-    // world.
+    // The party pool records every award as paid. Each award pays the
+    // companions travelling with the party and the creature under the player's
+    // control their own share (npc.2da PercentXP); roster companions who were
+    // away catch up with the pool when they are brought into the world.
 
     int xp() const { return _xp; }
 
     /**
-     * Record an award in the pool and pay it, with the TSL companion bonus,
-     * to the travelling companions and the creature under the player's
-     * control; feedback and the Status Summary follow the award source. A
-     * companion paid then levels up by itself as levelUpByItself rules.
+     * Record an award, with the TSL companion bonus, in the pool and pay it to
+     * the travelling companions and the creature under the player's control;
+     * feedback and the Status Summary follow the award source. A companion
+     * paid then levels up by itself as levelUpByItself rules.
+     *
+     * @return the award with the bonus; 0 when nothing is awarded
      */
-    void awardXP(int amount, XPSource source);
-    /** The TSL mentor's bonus on an award, paid to the recipients but not recorded in the pool. */
+    int awardXP(int amount, XPSource source);
+    /** The TSL mentor's bonus on an award. */
     int companionXPBonus(int amount) const;
     /** Set the pool; current members take it as their experience. */
     void setXP(int xp);
@@ -741,20 +742,20 @@ public:
      * follower an award pays, to a companion caught up as it is brought into
      * the world, to a TSL companion gaining a class by script, and to every
      * companion when the option is turned on (levelUpCompanionsByThemselves).
-     * On TSL it also holds for the followers while play shows the main
-     * interface (levelUpFollowersByThemselves).
+     * It also holds for the followers while play shows the main interface
+     * (levelUpFollowersByThemselves), as for one knocked out when it was paid.
      */
     void levelUpByItself(Creature &creature);
     /**
-     * The player character's new level moves every companion with a creature
-     * through its influence (Creature::recomputeInfluenceAlignment).
+     * The player character's new level or alignment moves every companion with
+     * a creature through its influence (Creature::recomputeInfluenceAlignment).
      */
     void recomputeCompanionInfluence();
     /** Every companion travelling with the party levels up by itself (levelUpByItself). */
     void levelUpCompanionsByThemselves();
     /**
-     * On TSL, every party member standing that is neither under the player's
-     * control nor player-created levels up by itself (levelUpByItself).
+     * Every party member standing that is neither under the player's control
+     * nor the player character levels up by itself (levelUpByItself).
      */
     void levelUpFollowersByThemselves();
 
@@ -977,7 +978,11 @@ private:
     void syncMembersXP();
     /** Pay a creature its share of an award. */
     void receiveExperience(Creature &creature, int amount);
-    /** A companion added to the roster starts from the pool. */
+    /**
+     * A companion added to the roster counts as its own level, no longer
+     * balanced, and starts from the pool, and from at least its level's
+     * experience.
+     */
     void applyJoiningExperience(int npc, Creature &creature);
     /**
      * A companion added to the roster joins the player character's faction;

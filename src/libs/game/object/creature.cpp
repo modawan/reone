@@ -295,25 +295,21 @@ bool isAttackWeapon(const std::shared_ptr<Item> &weapon, const Item &item) {
     return weapon.get() == &item;
 }
 
-struct DeathExperience {
-    int row {-1};
-    int column {-1};
-    float amount {0.0f};
-    int awarded {0};  // ceilf: party award and world floaty
-    int reported {0}; // truncate: death feedback packet
-};
-
+// The kill experience table's row for the player's experience: the level it
+// reaches less one.
 inline int getDeathExperienceRow(
     const ICombatTables &tables, std::uint32_t experience, bool tsl) {
     const int top = tsl ? 50 : 20;
     for (int row = top; row >= 0; --row) {
         if (experience >= tables.experienceThreshold(row)) {
-            return tsl ? std::min(row, 30) : row;
+            return row;
         }
     }
     return -1;
 }
 
+// The kill experience table's column for a challenge rating, after the level
+// column. A rating past the table's highest counts as the highest.
 inline int getDeathExperienceColumn(bool tsl, float challengeRating,
                                     bool autoBalance, int spawnLevel, int challengeModifier) {
     int challenge = static_cast<int>(challengeRating);
@@ -324,35 +320,27 @@ inline int getDeathExperienceColumn(bool tsl, float challengeRating,
         }
         challenge = std::max(0, level + challengeModifier);
     }
-    if (tsl && challenge > 30) {
-        return 31;
-    }
-    return challenge + 1;
+    return std::min(challenge, tsl ? 50 : 20) + 1;
 }
 
 // The kill's share is the npc.2da general share row; each companion adds the
-// bonus row's share.
-inline DeathExperience resolveDeathExperience(
+// bonus row's share. The award is rounded up.
+inline int resolveDeathExperience(
     const ICombatTables &tables, const Party &party, int row, int column, bool tsl, int companionCount) {
-    DeathExperience result;
-    result.row = row;
-    result.column = column;
     const float base = tables.killExperience(row, column);
     const float percent = party.percentXPFraction(tsl ? 13 : 9);
-    result.amount = (percent / 100.0f) * base;
+    float amount = (percent / 100.0f) * base;
     const int bonus = party.percentXP(tsl ? 14 : 10);
     if (bonus > 0) {
         const float perCompanion = static_cast<float>(bonus) / 100.0f;
         const float factor = static_cast<float>(companionCount) * perCompanion + 1.0f;
-        result.amount *= factor;
+        amount *= factor;
     }
-    result.awarded = static_cast<int>(std::ceil(result.amount));
-    result.reported = static_cast<int>(result.amount);
-    return result;
+    return static_cast<int>(std::ceil(amount));
 }
 
-inline int calculateSpellLevel(int classLevels, bool autoBalance, int spawnLevel,
-                               int globalPlayerLevel, float multiplier) {
+inline int calculateBalancedLevel(int classLevels, bool autoBalance, int spawnLevel,
+                                  int globalPlayerLevel, float multiplier) {
     if (autoBalance) {
         int level = spawnLevel == 0 ? globalPlayerLevel : spawnLevel;
         if (level <= 0) {
@@ -1257,14 +1245,12 @@ static void applyDeathExperience(
     const int row = getDeathExperienceRow(tables, std::uint32_t(player->xp()), game.isTSL());
     const int column = getDeathExperienceColumn(game.isTSL(), victim.challengeRating(),
                                                 autoBalance, context.playerLevelAtSpawn, challengeModifier);
-    const auto xp = resolveDeathExperience(tables, game.party(), row, column, game.isTSL(),
-                                           game.party().companionCount());
+    const int award = resolveDeathExperience(tables, game.party(), row, column, game.isTSL(),
+                                             game.party().companionCount());
 
     // Kill experience goes to the party without the experience-gained line.
     // The killer is only credited in the death message.
-    if (xp.awarded > 0) {
-        game.party().awardXP(xp.awarded, XPSource::Combat);
-    }
+    const int paid = game.party().awardXP(award, XPSource::Combat);
 
     // A trap's kill is credited to its creator; without a creature to credit,
     // the controlled creature takes it.
@@ -1284,9 +1270,9 @@ static void applyDeathExperience(
     const auto leader = game.party().getLeader();
     if (recipient && leader && leader->faction() == recipient->faction() &&
         leader->getSquareDistanceTo(*recipient) <= 900.0f) {
-        addDeathExperienceFeedback(game, recipient->name(), victimName, xp.reported);
+        addDeathExperienceFeedback(game, recipient->name(), victimName, paid);
     }
-    game.floatingText().addExperience(victim, xp.awarded);
+    game.floatingText().addExperience(victim, paid);
 }
 
 Creature::Creature(
@@ -1468,7 +1454,7 @@ bool Creature::loadFromBlueprint(const std::string &blueprintResRef) {
     // deserialize the same data twice, doubling accumulated class levels.
     deserializeAll(*utc, SerializedIdentityContext::templateResource(resRef));
     captureAuthoredRecord(*utc, *Gff::Builder().build());
-    const auto pools = restoreSerializedVitality();
+    const auto pools = restoreSerializedVitality(false);
     deserializeHeldCounts(*utc);
     deserializeOwnedItemsAndEquipment(*utc, SerializedIdentityContext::templateResource(resRef), false);
     followWornMaxima(pools);
@@ -2849,6 +2835,12 @@ void Creature::update(float dt) {
     updateGroundTilt();
     updateLookAt();
     updateCombat(dt);
+    // A balanced creature that appeared before the player character's level
+    // was set counts that level as it changes.
+    if (_autoBalancePlayerLevelAtSpawnSet && _autoBalanceContext.playerLevelAtSpawn == 0 &&
+        _autoBalanceContext.multiplierSet != 0 && !_isPC) {
+        recountPoolLevel();
+    }
     updateRegeneration(dt);
     updateLightsaberSoundPositions();
     updateRollingFootstep();
@@ -4079,7 +4071,49 @@ int Creature::maxHitPointsWith(const CreatureAttributes &attributes, int addedHi
             },
             constitutionModifier, hasVitalityFeat);
     }
-    return attributes.getMaxHitPoints(_hitPoints + addedHitDie, constitutionModifier, hasVitalityFeat);
+    return attributes.getMaxHitPoints(attributes.getAggregateLevel() + _poolBalancedLevels, _hitPoints + addedHitDie,
+                                      constitutionModifier, hasVitalityFeat);
+}
+
+int Creature::countBalancedLevels() const {
+    return getSpellLevel(false) - _attributes.getAggregateLevel();
+}
+
+void Creature::recountPoolLevel() {
+    if (countBalancedLevels() != _poolBalancedLevels) {
+        recountPoolLevel(loadedPools());
+    }
+}
+
+void Creature::recountPoolLevel(const LoadedPools &before) {
+    _poolBalancedLevels = countBalancedLevels();
+    followPoolMaxima(before);
+    _currentForce = std::max(0, _currentForce);
+    // A creature still standing stays so, and one that is down stays down.
+    if (before.hitPoints <= 0) {
+        Object::setCurrentHitPoints(before.hitPoints);
+    } else if (currentHitPointsWithoutTemporary() < 1) {
+        Object::setCurrentHitPoints(1);
+    }
+}
+
+void Creature::endBalancing() {
+    if (_autoBalanceContext.multiplierSet == 0) {
+        return;
+    }
+    const auto before = loadedPools();
+    if (_autoBalancePlayerLevelAtSpawnSet) {
+        const AutoBalanceRow row = _services.game.combatTables.autoBalance(_autoBalanceContext.multiplierSet);
+        _hitPoints /= getAutoBalanceVitalityFactor(_autoBalanceContext.playerLevelAtSpawn, row.vitalityMultiplier);
+    }
+    _autoBalanceContext = AutoBalanceContext {};
+    _autoBalancePlayerLevelAtSpawnSet = false;
+    recountPoolLevel(before);
+}
+
+void Creature::onPartyMembershipChanged() {
+    recountPoolLevel();
+    refreshDeath();
 }
 
 void Creature::refreshVitalityConstitution() {
@@ -4168,10 +4202,11 @@ void Creature::adjustBaseAbilityScore(Ability ability, int amount) {
     followMaximumHitPoints(previousMaximum);
 }
 
-Creature::LoadedPools Creature::restoreSerializedVitality() {
+Creature::LoadedPools Creature::restoreSerializedVitality(bool partyMember) {
     // Current vitality and Force points are serialized relative to their
     // maxima (current - maximum + base). Rebuild them once attributes,
     // levels and feats are known and before equipment and effects apply.
+    _poolBalancedLevels = partyMember ? 0 : countBalancedLevels();
     refreshVitalityConstitution();
     const int savedHitPoints = currentHitPointsWithoutTemporary();
     const int savedForce = _currentForce;
@@ -4185,9 +4220,9 @@ Creature::LoadedPools Creature::restoreSerializedVitality() {
         // pool. The record leaves out the whole maximum, so a pool rebuilt
         // from the ability terms alone would come back short by the rest on
         // every load.
-        const int level = _attributes.getAggregateLevel();
+        const int level = _attributes.getAggregateLevel() + _poolBalancedLevels;
         const auto beyondAbilityTerms = [level](int maximum, int base, int modifier) {
-            return level > 0 ? maximum - std::max(level, base + modifier * level) : 0;
+            return maximum - std::max(level, base + modifier * level);
         };
         hitPoints = rebuildSavedPool(savedHitPoints, _hitPoints, _vitalityConstitutionModifier, level) +
                     beyondAbilityTerms(maxHitPoints(), _hitPoints, _vitalityConstitutionModifier);
@@ -4220,11 +4255,15 @@ Creature::LoadedPools Creature::loadedPools() const {
     return {currentHitPointsWithoutTemporary(), maxHitPoints(), _currentForce, maxForcePoints()};
 }
 
+void Creature::followPoolMaxima(const LoadedPools &before) {
+    Object::setCurrentHitPoints(before.hitPoints + maxHitPoints() - before.maxHitPoints);
+    _currentForce = before.force + maxForcePoints() - before.maxForce;
+}
+
 void Creature::followWornMaxima(const LoadedPools &before) {
     refreshVitalityConstitution();
     const int hitPoints = before.hitPoints + maxHitPoints() - before.maxHitPoints;
-    Object::setCurrentHitPoints(hitPoints);
-    _currentForce = before.force + maxForcePoints() - before.maxForce;
+    followPoolMaxima(before);
     updateDeathFromCurrentHitPoints();
     // Constitution or a feat an item grants counts only once the item is live,
     // and a saved effect is back only once the creature's state is published:
@@ -4609,10 +4648,6 @@ void Creature::autoLevelUp(bool showLevel) {
     creature.effectFeats = effectFeats();
     creature.canLearnPower = [this](SpellType power, ClassType clazz) {
         return canLearnPower(power, clazz);
-    };
-    creature.knowsAffordablePower = [this](SpellType power) {
-        const auto spell = _services.game.spells.get(power);
-        return spell && hasAffordableSpell(*spell);
     };
     int levels = 0;
     while (isLevelUpPending()) {
@@ -6538,14 +6573,15 @@ void Creature::runSpawnScript() {
     _spawnScriptFired = true;
     // Just before its creation script, a balanced creature outside the party
     // records the player character's level and scales its hit points to it,
-    // then heals to the new maximum. The scaled total is what gets saved, so a
-    // restored creature is never scaled twice.
+    // up to the most a record holds, then heals to the new maximum. The scaled
+    // total is what gets saved, so a restored creature is never scaled twice.
     if (isAutoBalanceEligible(_game.isTSL(), isPartyMember(), _autoBalanceContext.multiplierSet)) {
         _autoBalanceContext.playerLevelAtSpawn = _game.getGlobalNumber("G_PC_LEVEL");
         _autoBalancePlayerLevelAtSpawnSet = true;
         const AutoBalanceRow row = _services.game.combatTables.autoBalance(_autoBalanceContext.multiplierSet);
         const int factor = getAutoBalanceVitalityFactor(_autoBalanceContext.playerLevelAtSpawn, row.vitalityMultiplier);
-        _hitPoints = static_cast<int16_t>(factor * hitPoints());
+        _hitPoints = std::min<int>(factor * hitPoints(), std::numeric_limits<int16_t>::max());
+        recountPoolLevel();
         setCurrentHitPoints(maxHitPoints());
     }
     if (!_onSpawn.empty()) {
@@ -12250,7 +12286,7 @@ void Creature::deserializeRecord(
 
     // Vitality is rebuilt from the record before equipment is worn, so worn
     // Constitution, Wisdom and Charisma move the rebuilt pools.
-    const auto pools = restoreSerializedVitality();
+    const auto pools = restoreSerializedVitality(partyMember);
     if (utc) {
         deserializeOwnedItemsAndEquipment(
             *utc, SerializedIdentityContext::templateResource(templateRes), true);
@@ -12285,6 +12321,9 @@ void Creature::deserializeRecord(
     }
 }
 
+/** The autobalance.2da row of a creature whose record names none. */
+static constexpr uint8_t kDefaultMultiplierSet = 3;
+
 void Creature::deserializeAll(
     const resource::Gff &gff,
     const SerializedIdentityContext &identityContext) {
@@ -12292,11 +12331,11 @@ void Creature::deserializeAll(
         if (gff.has("CurrentForm")) {
             _currentForm = static_cast<CombatForm>(gff.getUint("CurrentForm"));
         }
-        // Both are saved as byte fields.
-        uint8_t value {0};
-        if (gff.readByte(value, "MultiplierSet")) {
-            _autoBalanceContext.multiplierSet = value;
-        }
+        // Both are saved as byte fields. A record that names no multiplier set
+        // takes the middle one.
+        uint8_t value {kDefaultMultiplierSet};
+        gff.readByte(value, "MultiplierSet");
+        _autoBalanceContext.multiplierSet = value;
         if (gff.readByte(value, "PCLevelAtSpawn")) {
             _autoBalanceContext.playerLevelAtSpawn = value;
             _autoBalancePlayerLevelAtSpawnSet = true;
@@ -13140,7 +13179,7 @@ int Creature::maxForcePoints() const {
         mastery |= lastClass == ClassType::JediConsular ||
                    (tsl && (lastClass == ClassType::JediMaster || lastClass == ClassType::SithLord));
     }
-    const int level = _attributes.getAggregateLevel();
+    const int level = _attributes.getAggregateLevel() + _poolBalancedLevels;
     int bonuses = hasEffectiveFeat(FeatType::ForceSensitive) ? 40 : 0;
     if (tsl) {
         bonuses += _bonusForcePoints;
@@ -14048,7 +14087,7 @@ int Creature::getSpellLevel(bool applyNegativeLevels) const {
     const int globalLevel = balanced && spawnLevel == 0
                                 ? static_cast<int8_t>(_game.getGlobalNumber("G_PC_LEVEL"))
                                 : 0;
-    return calculateSpellLevel(level, balanced, spawnLevel, globalLevel, multiplier) & 0xff;
+    return calculateBalancedLevel(level, balanced, spawnLevel, globalLevel, multiplier) & 0xff;
 }
 
 int Creature::getSpellSaveDC(int spellId) const {

@@ -625,7 +625,7 @@ void Party::respawnVacantFollowers() {
             creature->setPerceptionRangeRow(&member == &_members.front() ? kPlayerPerceptionRangeRow
                                                                          : kPartyPerceptionRangeRow);
             member.creature = std::move(creature);
-            member.creature->refreshDeath();
+            member.creature->onPartyMembershipChanged();
         }
     }
 }
@@ -668,7 +668,7 @@ bool Party::addMember(int npc, std::shared_ptr<Creature> creature) {
     member.npc = npc;
     member.creature = creature;
     _members.push_back(std::move(member));
-    creature->refreshDeath();
+    creature->onPartyMembershipChanged();
     // A companion's carried items join the party's; then a member whose body
     // armour was refused on load joins in the party's clothing.
     if (npc != kNpcPlayer) {
@@ -991,15 +991,16 @@ int Party::companionXPBonus(int amount) const {
     return 0;
 }
 
-void Party::awardXP(int amount, XPSource source) {
+int Party::awardXP(int amount, XPSource source) {
     // Only positive awards are distributed.
     if (amount <= 0) {
-        return;
+        return 0;
     }
-    // The pool takes the award at face value; the companion bonus is paid to
-    // the recipients only. Both stop at the largest int.
-    _xp = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(_xp) + amount, std::numeric_limits<int>::max()));
+    // The pool takes the award as paid, with the companion bonus, so that
+    // companions away from the party catch up with it too. Both stop at the
+    // largest int.
     const int paid = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(amount) + companionXPBonus(amount), std::numeric_limits<int>::max()));
+    _xp = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(_xp) + paid, std::numeric_limits<int>::max()));
     // The followers are paid, then the creature under the player's control:
     // a companion controlled in the player character's place is paid in its
     // stead. A follower levels up by itself as soon as it is paid.
@@ -1020,7 +1021,7 @@ void Party::awardXP(int amount, XPSource source) {
     switch (source) {
     case XPSource::Plot:
     case XPSource::Console:
-        _game.submitStatusSummary(StatusSummaryCategory::PlotXP, amount);
+        _game.submitStatusSummary(StatusSummaryCategory::PlotXP, paid);
         break;
     case XPSource::Stealth:
     case XPSource::Combat:
@@ -1028,6 +1029,7 @@ void Party::awardXP(int amount, XPSource source) {
     case XPSource::Script:
         break;
     }
+    return paid;
 }
 
 void Party::setXP(int xp) {
@@ -1116,6 +1118,7 @@ static int rosterPercent(int percent) {
 static constexpr int kLevelXPStep = 500;
 
 void Party::applyJoiningExperience(int npc, Creature &creature) {
+    creature.endBalancing();
     const int percent = rosterPercent(percentXP(npc));
     const int share = experienceInRange(percent / 100.0f * static_cast<float>(_xp));
     const int level = creature.attributes().getAggregateLevel();
@@ -1123,12 +1126,10 @@ void Party::applyJoiningExperience(int npc, Creature &creature) {
     const int levelXP = kLevelXPStep * level * (level - 1);
     // How far the share falls short of it, up to the largest int.
     const int missing = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(levelXP) - share, std::numeric_limits<int>::max()));
-    if (_game.isTSL()) {
-        creature.setJoiningXP(0);
-        receiveExperience(creature, missing > 0 ? missing : share);
-    } else {
-        creature.setJoiningXP(missing > 0 ? missing : 0);
-    }
+    // The shortfall is joining experience, which the catch-up adds to the
+    // share, so the companion reaches its level's experience however often it
+    // joins.
+    creature.setJoiningXP(std::max(0, missing));
 }
 
 // A creature joining the party, or made available to it, hands its credits,
@@ -1284,12 +1285,10 @@ void Party::levelUpCompanionsByThemselves() {
 }
 
 void Party::levelUpFollowersByThemselves() {
-    if (!_game.isTSL()) {
-        return;
-    }
     const auto leader = getLeader();
     for (const auto &member : _members) {
-        if (member.creature && member.creature != leader) {
+        // Saves without PlayerCreated leave the player character unmarked.
+        if (member.creature && member.creature != leader && member.npc != kNpcPlayer) {
             levelUpByItself(*member.creature);
         }
     }
@@ -1799,16 +1798,18 @@ void Party::setControlledMember(int npc, const std::shared_ptr<Creature> &creatu
     member.npc = npc;
     member.creature = creature;
     _members.insert(_members.begin(), std::move(member));
-    creature->refreshDeath();
+    creature->onPartyMembershipChanged();
 
-    // The controlled creature is a player character.
+    // The controlled creature is a player character. Whether it is the
+    // player's own is settled first, as its vitality and Force points are
+    // counted by that.
+    _persistedState.controlledNpc = npc;
     creature->setPC(true);
     _player = creature;
     // The controlled creature perceives at the player range.
     creature->setPerceptionRangeRow(kPlayerPerceptionRangeRow);
     // A control transfer creates a new member entry, not a leader rotation.
     _game.setLastTarget(script::kObjectInvalid);
-    _persistedState.controlledNpc = npc;
 }
 
 bool Party::removeMember(int npc, bool handOverLead) {
@@ -1853,7 +1854,7 @@ bool Party::removeMember(int npc, bool handOverLead) {
         const auto removed = maybeMember->creature;
         _members.erase(maybeMember);
         if (removed) {
-            removed->refreshDeath();
+            removed->onPartyMembershipChanged();
         }
     }
     // Solo mode ends with the last companion.

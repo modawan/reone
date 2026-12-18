@@ -245,7 +245,6 @@ public:
     MOCK_METHOD(std::vector<PowerChartRow>, getKnownPowerChart, ((const std::function<bool(const Spell &)> &known), bool secretPowers), (const override));
     MOCK_METHOD(bool, isLevelUpCandidate, (SpellType type, const CreatureAttributes &attributes, const CreatureClass &clazz, const std::set<SpellType> &chosen), (const override));
     MOCK_METHOD(std::vector<SpellType>, getLevelUpCandidates, (const CreatureAttributes &attributes, const CreatureClass &clazz, const std::set<SpellType> &chosen), (const override));
-    MOCK_METHOD(std::vector<SpellType>, getAutoLevelUpPowers, (const CreatureAttributes &attributes, const CreatureClass &clazz, Alignment alignment, int count, bool playerCharacter, const std::set<SpellType> &granted, const std::function<bool(SpellType)> &knownAndAffordable), (const override));
     MOCK_METHOD(std::vector<SpellType>, addGrantedPowers, (CreatureAttributes & attributes), (const override));
 
 private:

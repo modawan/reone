@@ -167,8 +167,7 @@ int CreatureAttributes::getAggregateHitDie() const {
     return result;
 }
 
-// War Veteran's vitality, which counts once for the level history and for
-// every level otherwise.
+// War Veteran's vitality, which counts once whatever the level.
 static constexpr int kWarVeteranHitPoints = 25;
 
 int conditioningSavingThrowBonus(const std::function<bool(FeatType)> &hasFeat) {
@@ -188,6 +187,10 @@ static int toughnessHitPointsPerLevel(const std::function<bool(FeatType)> &hasVi
     return hasVitalityFeat(FeatType::Toughness) ? 1 : 0;
 }
 
+static int warVeteranHitPoints(const std::function<bool(FeatType)> &hasVitalityFeat) {
+    return hasVitalityFeat(FeatType::WarVeteran) ? kWarVeteranHitPoints : 0;
+}
+
 int CreatureAttributes::getLevelHistoryMaxHitPoints(const std::function<int(int)> &levelHitDie,
                                                     int constitutionModifier,
                                                     const std::function<bool(FeatType)> &hasVitalityFeat) const {
@@ -197,12 +200,11 @@ int CreatureAttributes::getLevelHistoryMaxHitPoints(const std::function<int(int)
     for (int i = 0; i < level; ++i) {
         result += std::max(1, levelHitDie(i) + constitutionModifier) + toughness;
     }
-    return result + (hasVitalityFeat(FeatType::WarVeteran) ? kWarVeteranHitPoints : 0);
+    return result + warVeteranHitPoints(hasVitalityFeat);
 }
 
-int CreatureAttributes::getMaxHitPoints(int baseHitPoints, int constitutionModifier,
+int CreatureAttributes::getMaxHitPoints(int level, int baseHitPoints, int constitutionModifier,
                                         const std::function<bool(FeatType)> &hasVitalityFeat) const {
-    const int level = getAggregateLevel();
     if (level <= 0) {
         return std::max(0, baseHitPoints);
     }
@@ -210,10 +212,6 @@ int CreatureAttributes::getMaxHitPoints(int baseHitPoints, int constitutionModif
     int featHitPointsPerLevel = toughnessHitPointsPerLevel(hasVitalityFeat);
     const int maximum = std::max(level, baseHitPoints + constitutionModifier * level);
 
-    // War Veteran counts for every level.
-    if (hasVitalityFeat(FeatType::WarVeteran)) {
-        featHitPointsPerLevel += kWarVeteranHitPoints;
-    }
     if (hasVitalityFeat(FeatType::MasterWookieEndurance)) {
         featHitPointsPerLevel += 4;
     } else if (hasVitalityFeat(FeatType::ImprovedWookieEndurance)) {
@@ -221,7 +219,7 @@ int CreatureAttributes::getMaxHitPoints(int baseHitPoints, int constitutionModif
     } else if (hasVitalityFeat(FeatType::WookieEndurance)) {
         featHitPointsPerLevel += 2;
     }
-    return maximum + featHitPointsPerLevel * level;
+    return maximum + featHitPointsPerLevel * level + warVeteranHitPoints(hasVitalityFeat);
 }
 
 int CreatureAttributes::getAggregateLevel() const {
@@ -341,13 +339,9 @@ static std::optional<FeatType> getClassSkillFeat(SkillType skill) {
     }
 }
 
-bool CreatureAttributes::isClassSkillIn(const CreatureClass &clazz, SkillType skill, const std::set<FeatType> &effectFeats, bool tsl) const {
-    return clazz.isClassSkill(skill) || (tsl && hasClassSkillFeat(skill, effectFeats));
-}
-
 bool CreatureAttributes::isClassSkill(SkillType skill, const std::set<FeatType> &effectFeats, bool tsl) const {
     return std::any_of(_classLevels.begin(), _classLevels.end(), [&](const auto &pair) {
-        return pair.first->hasSkills() && isClassSkillIn(*pair.first, skill, effectFeats, tsl);
+        return pair.first->hasSkills() && (pair.first->isClassSkill(skill) || (tsl && hasClassSkillFeat(skill, effectFeats)));
     });
 }
 
@@ -449,7 +443,7 @@ void chooseAutoLevelUp(
 
     const int intelligenceModifier = attributes.getAbilityModifier(Ability::Intelligence);
     int points = attributes.unspentSkillPoints() + clazz.skillPointsForLevel(intelligenceModifier, level == 1, tsl);
-    addAutoLevelUpSkills(skills, attributes, clazz, points, level, creature, creature.effectFeats, tsl);
+    addRecommendedSkills(skills, attributes, clazz, points, level, creature, creature.effectFeats, tsl);
     attributes.setUnspentSkillPoints(points);
 
     addLevelGrantedFeats(attributes, feats, std::nullopt, 0, creature.tag);
@@ -478,16 +472,12 @@ void chooseAutoLevelUp(
     // those chosen for it; a power the creature cannot learn in the class is
     // not added.
     if (clazz.isSpellCaster()) {
-        const auto grantedPowers = addLevelGrantedPowers(attributes, spells, creature.canLearnPower);
-        const std::set<SpellType> granted {grantedPowers.begin(), grantedPowers.end()};
-        const auto chosen = spells.getAutoLevelUpPowers(
-            attributes,
-            clazz,
-            creature.alignment,
-            clazz.getPowerGain(newClassLevel),
-            creature.pcRules,
-            granted,
-            creature.knowsAffordablePower);
+        addLevelGrantedPowers(attributes, spells, creature.canLearnPower);
+        // A character other than the player character never takes a power it
+        // cannot pick.
+        const auto chosen = recommendPowers(
+            spells, attributes, clazz, clazz.getPowerGain(newClassLevel), creature.alignment, true,
+            [&creature](SpellType power) { return ISpells::isPickDenied(power, creature.pcRules); });
         for (SpellType power : chosen) {
             if (creature.canLearnPower(power, clazz.type())) {
                 attributes.addSpell(power, clazz.type());
