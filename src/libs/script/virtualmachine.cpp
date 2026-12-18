@@ -67,6 +67,33 @@ static bool equalEngineValues(const std::shared_ptr<EngineType> &left, const std
     return true;
 }
 
+// Integer sums, differences, products and negations wrap round: what does not
+// fit in 32 bits is dropped.
+static int wrapped(uint32_t value) {
+    return static_cast<int>(value);
+}
+
+static int addInts(int left, int right) {
+    return wrapped(static_cast<uint32_t>(left) + static_cast<uint32_t>(right));
+}
+
+static int subtractInts(int left, int right) {
+    return wrapped(static_cast<uint32_t>(left) - static_cast<uint32_t>(right));
+}
+
+static int multiplyInts(int left, int right) {
+    return wrapped(static_cast<uint32_t>(left) * static_cast<uint32_t>(right));
+}
+
+static int negateInt(int value) {
+    return wrapped(0u - static_cast<uint32_t>(value));
+}
+
+// A shift uses its count's low five bits, so it stays within an integer.
+static int shiftCount(int count) {
+    return count & 31;
+}
+
 // The fields of two structures are compared one by one, as above.
 static bool equalFields(const Variable &left, const Variable &right) {
     if (left.type != right.type) {
@@ -826,20 +853,18 @@ void VirtualMachine::executeLEQFF(const Instruction &ins) {
 void VirtualMachine::executeSHLEFTII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left << right));
+        _stack.push_back(Variable::ofInt(wrapped(static_cast<uint32_t>(left) << shiftCount(right))));
     });
     logResults(1);
 }
 
 void VirtualMachine::executeSHRIGHTII(const Instruction &ins) {
     logOperands(2);
+    // A negative number shifts as its size does and keeps its sign, so -5 >> 1
+    // is -2 and the lowest integer stays negative.
     withIntsFromStack([this](int left, int right) {
-        int result = left;
-        if (result < 0) {
-            result = -((-result) >> right);
-        } else {
-            result >>= right;
-        }
+        const int count = shiftCount(right);
+        const int result = left < 0 ? static_cast<int>(-(-static_cast<int64_t>(left) >> count)) : left >> count;
         _stack.push_back(Variable::ofInt(result));
     });
     logResults(1);
@@ -848,7 +873,7 @@ void VirtualMachine::executeSHRIGHTII(const Instruction &ins) {
 void VirtualMachine::executeUSHRIGHTII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(static_cast<unsigned int>(left) >> right));
+        _stack.push_back(Variable::ofInt(wrapped(static_cast<uint32_t>(left) >> shiftCount(right))));
     });
     logResults(1);
 }
@@ -856,7 +881,7 @@ void VirtualMachine::executeUSHRIGHTII(const Instruction &ins) {
 void VirtualMachine::executeADDII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left + right));
+        _stack.push_back(Variable::ofInt(addInts(left, right)));
     });
     logResults(1);
 }
@@ -907,7 +932,7 @@ void VirtualMachine::executeADDVV(const Instruction &ins) {
 void VirtualMachine::executeSUBII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left - right));
+        _stack.push_back(Variable::ofInt(subtractInts(left, right)));
     });
     logResults(1);
 }
@@ -950,7 +975,7 @@ void VirtualMachine::executeSUBVV(const Instruction &ins) {
 void VirtualMachine::executeMULII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left * right));
+        _stack.push_back(Variable::ofInt(multiplyInts(left, right)));
     });
     logResults(1);
 }
@@ -1072,14 +1097,16 @@ void VirtualMachine::executeMODII(const Instruction &ins) {
 
 void VirtualMachine::executeNEGI(const Instruction &ins) {
     logOperands(1);
-    Variable neg = Variable::ofInt(-_stack.back().intValue);
+    Variable neg = Variable::ofInt(negateInt(_stack.back().intValue));
     _stack.back() = neg;
+    logResults(1);
 }
 
 void VirtualMachine::executeNEGF(const Instruction &ins) {
     logOperands(1);
     Variable neg = Variable::ofFloat(-_stack.back().floatValue);
     _stack.back() = neg;
+    logResults(1);
 }
 
 void VirtualMachine::executeMOVSP(const Instruction &ins) {
@@ -1133,7 +1160,7 @@ void VirtualMachine::executeDECISP(const Instruction &ins) {
     int dstIdx = static_cast<int>(_stack.size()) + ins.stackOffset / 4;
     auto it = _stack.rbegin() + (static_cast<int>(_stack.size()) - dstIdx - 1);
     logOperandsIt(it, it + 1);
-    _stack[dstIdx] = Variable::ofInt(_stack[dstIdx].intValue - 1);
+    _stack[dstIdx] = Variable::ofInt(subtractInts(_stack[dstIdx].intValue, 1));
     logResultsIt(it, it + 1);
 }
 
@@ -1141,7 +1168,7 @@ void VirtualMachine::executeINCISP(const Instruction &ins) {
     int dstIdx = static_cast<int>(_stack.size()) + ins.stackOffset / 4;
     auto it = _stack.rbegin() + (static_cast<int>(_stack.size()) - dstIdx - 1);
     logOperandsIt(it, it + 1);
-    _stack[dstIdx] = Variable::ofInt(_stack[dstIdx].intValue + 1);
+    _stack[dstIdx] = Variable::ofInt(addInts(_stack[dstIdx].intValue, 1));
     logResultsIt(it, it + 1);
 }
 
@@ -1194,7 +1221,7 @@ void VirtualMachine::executeDECIBP(const Instruction &ins) {
 
     auto it = _stack.rbegin() + (static_cast<int>(_stack.size()) - dstIdx - 1);
     logOperandsIt(it, it + 1);
-    _stack[dstIdx] = Variable::ofInt(_stack[dstIdx].intValue - 1);
+    _stack[dstIdx] = Variable::ofInt(subtractInts(_stack[dstIdx].intValue, 1));
     logResultsIt(it, it + 1);
 }
 
@@ -1203,7 +1230,7 @@ void VirtualMachine::executeINCIBP(const Instruction &ins) {
 
     auto it = _stack.rbegin() + (static_cast<int>(_stack.size()) - dstIdx - 1);
     logOperandsIt(it, it + 1);
-    _stack[dstIdx] = Variable::ofInt(_stack[dstIdx].intValue + 1);
+    _stack[dstIdx] = Variable::ofInt(addInts(_stack[dstIdx].intValue, 1));
     logResultsIt(it, it + 1);
 }
 
