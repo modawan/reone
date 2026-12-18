@@ -1971,9 +1971,8 @@ public:
     FeatType getLastCombatFeat() const { return _lastCombatFeat; }
     AttackResultType getLastAttackResult() const { return _lastAttackResult; }
     /**
-     * The extra attacks the creature's effects give, of which a round counts at
-     * most two. Bonuses do not add up: the highest counts, less every
-     * reduction.
+     * The extra attacks the creature's effects give. Bonuses do not add up:
+     * the highest counts, less every reduction.
      */
     int modifiedAttacks() const;
     bool hasAssuredHit() const { return _assuredHit; }
@@ -1982,8 +1981,6 @@ public:
     /**
      * The attack bonus of an attack with \p weapon on \p target.
      *
-     * @param handType the kind of attack whose hand-specific modifiers count;
-     *        by default that of an attack with \p weapon in the given hand
      * @param unarmedGloves the gloves an unarmed attack is made with, whose
      *        base item names the Weapon Focus feat when \p weapon is empty
      */
@@ -1991,7 +1988,6 @@ public:
         std::optional<std::reference_wrapper<const Creature>> target,
         const std::shared_ptr<Item> &weapon,
         bool offHand,
-        std::optional<AttackBonus> handType = std::nullopt,
         const std::shared_ptr<Item> &unarmedGloves = nullptr) const;
     int getAttackBonus(bool offHand = false) const;
     /** The touch-attack bonus: a right-hand weapon of the other kind is left out. */
@@ -2085,18 +2081,11 @@ public:
     void getDamageResistanceFeatBonuses(
         int damage,
         DamageResolution &resolution) const;
-    /**
-     * The damage power of an attack: its effect attack bonus, none for a net
-     * penalty.
-     *
-     * @param handType the kind of attack whose hand-specific modifiers count;
-     *        by default that of an attack with \p weapon in the given hand
-     */
+    /** The damage power of an attack: its effect attack bonus, none for a net penalty. */
     DamagePower calculateDamagePower(
         std::optional<std::reference_wrapper<const Creature>> target,
         const std::shared_ptr<Item> &weapon,
-        bool offHand,
-        std::optional<AttackBonus> handType = std::nullopt) const;
+        bool offHand) const;
     /**
      * Adds the item and effect damage modifiers of one hit and returns the
      * miscellaneous amount added to its base damage.
@@ -2105,8 +2094,6 @@ public:
      * weapon's multiplier, whichever hand attacks, else 1.
      * \p dice chooses whether the modifier dice are rolled or taken at a
      * fixed face; the lowest face applies to the dice of the increases.
-     * \p handType is the kind of attack whose hand-specific modifiers count;
-     * by default that of an attack with \p weapon in the given hand.
      */
     int addPhysicalDamageModifiers(
         DamagePacket &damage,
@@ -2115,8 +2102,7 @@ public:
         const std::shared_ptr<Item> &weapon,
         bool offHand,
         int criticalMultiplier,
-        DamageDiceRoll dice = DamageDiceRoll::Rolled,
-        std::optional<AttackBonus> handType = std::nullopt) const;
+        DamageDiceRoll dice = DamageDiceRoll::Rolled) const;
     /**
      * Whether the weapon in the given hand would damage \p versus: its highest
      * damage after the target's immunity, resistance and reduction, plus its
