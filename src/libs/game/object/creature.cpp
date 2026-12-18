@@ -12303,6 +12303,9 @@ void Creature::deserializeAll(
     // Only the value 1 is stealth. It shows once the model is built.
     setStealthMode(gff.getUint("StealthMode", _stealthMode ? 1 : 0) == 1, true);
     gff.readInt(_assignedPuppet, "AssignedPup");
+    if (_game.isTSL()) {
+        setForceAlwaysUpdate(gff.getUint("ForceAlwaysUpdat", forceAlwaysUpdate()) != 0);
+    }
 
     // index into racialtypes.2da
     gff.readEnum(_race, "Race");
