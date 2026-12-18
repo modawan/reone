@@ -185,22 +185,8 @@ static bool meetsAlignmentLimits(const Creature &creature, const Item &item, boo
             return static_cast<Alignment>(property.subtype) == alignment;
         });
     }
-    const int goodEvil = creature.goodEvil();
-    return anyActiveProperty(item, ItemProperty::UseLimitationAlignmentGroup, [&](const Item::PropertyEntry &property) {
-        switch (static_cast<Alignment>(property.subtype)) {
-        case Alignment::All:
-            return true;
-        case Alignment::Neutral:
-        case Alignment::LightSide:
-        case Alignment::DarkSide:
-            return static_cast<Alignment>(property.subtype) == alignment;
-        case Alignment::PureDarkSide:
-            return goodEvil == kMinGoodEvil;
-        case Alignment::PureLightSide:
-            return goodEvil == kMaxGoodEvil;
-        default:
-            return false;
-        }
+    return anyActiveProperty(item, ItemProperty::UseLimitationAlignmentGroup, [&creature](const Item::PropertyEntry &property) {
+        return creature.isInAlignmentGroup(property.subtype);
     });
 }
 

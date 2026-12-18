@@ -1169,6 +1169,11 @@ public:
     void followAbilityPool(const EffectInstance &effect, int previousMaximum);
 
     Alignment alignment() const;
+    /**
+     * Whether the creature is in an alignment group (iprp_aligngrp.2da) of an
+     * item property or effect; see Alignment.
+     */
+    bool isInAlignmentGroup(int group) const;
     RacialType racialType() const { return _race; }
     /** The creature's race: its names, ability adjustments and favoured class. */
     const Race &race() const;
