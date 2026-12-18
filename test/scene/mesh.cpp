@@ -174,6 +174,18 @@ TEST(MeshSceneNode, should_render_a_rooms_mesh_without_a_diffuse_texture_in_whit
     EXPECT_TRUE(mesh.shouldRender());
 }
 
+TEST(MeshSceneNode, should_cast_a_shadow_from_a_minigame_models_mesh_only_if_it_is_marked_to) {
+    // given
+    MeshFixture fixture;
+    fixture.addMesh(1, "body", "v_superbike")->shadow = true;
+    fixture.addMesh(2, "cockpit", "lmg_hud01")->shadow = false;
+    fixture.build(ModelUsage::Minigame);
+
+    // then
+    EXPECT_TRUE(fixture.meshNode("body").shouldCastShadows());
+    EXPECT_FALSE(fixture.meshNode("cockpit").shouldCastShadows());
+}
+
 TEST(MeshSceneNode, should_render_mesh_whose_diffuse_texture_is_supplied_at_runtime) {
     // given
     MeshFixture fixture;

@@ -44,7 +44,9 @@ enum class ModelUsage {
     Door,
     Equipment,
     Projectile,
-    Camera
+    Camera,
+    /** What a swoop race puts in the scene: a bike, its cockpit, a pad, an obstacle. */
+    Minigame
 };
 
 struct AnimationFlags {
