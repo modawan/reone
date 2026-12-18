@@ -2965,6 +2965,19 @@ bool Area::findWalkLineWall(const Creature &mover, const glm::vec3 &from, const 
     return true;
 }
 
+// A blocked bearing turns a quarter either way, keeping only its level part, or
+// straight back.
+static glm::vec3 turnedAside(const glm::vec3 &direction) {
+    switch (randomInt(0, 2)) {
+    case 1:
+        return glm::vec3(-direction.y, direction.x, 0.0f);
+    case 2:
+        return glm::vec3(direction.y, -direction.x, 0.0f);
+    default:
+        return -direction;
+    }
+}
+
 glm::vec3 Area::randomDestination(const Creature &mover, int range) const {
     static constexpr int kTries = 22;
     static constexpr float kShrink = 0.75f;
@@ -2992,19 +3005,8 @@ glm::vec3 Area::randomDestination(const Creature &mover, int range) const {
         if (kShrink * distance >= kShortestShrunk) {
             distance *= kShrink;
         } else {
-            // The new direction is a quarter turn either way, keeping only its
-            // level part, or straight back; the distance starts over.
-            switch (randomInt(0, kRandMax) % 3) {
-            case 1:
-                direction = glm::vec3(-direction.y, direction.x, 0.0f);
-                break;
-            case 2:
-                direction = glm::vec3(direction.y, -direction.x, 0.0f);
-                break;
-            default:
-                direction = -direction;
-                break;
-            }
+            // The distance starts over in the new direction.
+            direction = turnedAside(direction);
             distance = fullDistance;
         }
         target = origin + direction * distance;
@@ -3044,8 +3046,8 @@ std::optional<glm::vec3> Area::randomWalkPoint(const Creature &walker, const glm
         if (kShrink * distance >= shortestShrunk) {
             distance *= kShrink;
         } else {
-            // The level part of the same bearing, with the distance started over.
-            direction.z = 0.0f;
+            // The distance starts over in the new direction.
+            direction = turnedAside(direction);
             distance = fullDistance;
         }
         target = origin + direction * distance;
