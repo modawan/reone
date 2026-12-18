@@ -3698,9 +3698,13 @@ private:
     void renewPureAlignmentPowers(const LoadedPools &before);
     /** The pools as loaded, until followLiveMaxima is done with them. */
     std::optional<LoadedPools> _poolsAwaitingEffects;
-    /** Takes \p amount from the creature's vitality. */
+    /**
+     * Takes \p amount from the creature's vitality. A \p kill takes all of it,
+     * whatever the difficulty settings; a min-1-HP creature is still left at
+     * 1 hit point.
+     */
     void applyHitPointDamage(int amount, const std::shared_ptr<Object> &damager,
-                             std::optional<DamageReaction> reaction = std::nullopt);
+                             std::optional<DamageReaction> reaction = std::nullopt, bool kill = false);
     /**
      * Whether the difficulty settings keep this creature at 1 hit point: they
      * may for a player character.

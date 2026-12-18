@@ -626,7 +626,7 @@ bool CastSpellAction::breaksConcentration(const Creature &caster, int damage) co
     }
     // A power without a level for its caster always loses its concentration.
     const auto level = castPowerLevel(caster, *_spell, caster.spellCastContext().castingClass);
-    return !level || randomInt(1, 20) < damage + *level + 10;
+    return !level || randomInt(1, 20) < static_cast<int64_t>(damage) + *level + 10;
 }
 
 void CastSpellAction::drop(Object &caster) {

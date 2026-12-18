@@ -4690,13 +4690,14 @@ void Creature::damage(
         setLastDamager(damager);
         setLastDamageAmounts(amounts);
     }
-    applyHitPointDamage(amount, damager);
+    applyHitPointDamage(amount, damager, std::nullopt, amount == std::numeric_limits<int>::max());
 }
 
 void Creature::applyHitPointDamage(
     int amount,
     const std::shared_ptr<Object> &damager,
-    std::optional<DamageReaction> reaction) {
+    std::optional<DamageReaction> reaction,
+    bool kill) {
     if (_dead) {
         return;
     }
@@ -4709,16 +4710,15 @@ void Creature::applyHitPointDamage(
         return;
     }
 
-    bool deathEffect = amount == std::numeric_limits<int>::max();
     // Attribution belongs to this application, even when a nested hit has
     // replaced the public last-damage observation.
     const uint32_t damagerId = damager ? damager->id() : script::kObjectInvalid;
-    if (deathEffect) {
+    if (kill) {
         consumeTemporaryHitPoints(_temporaryHitPoints);
         if (_dead) {
             return; // A removal callback may already have killed us.
         }
-        _currentHitPoints = 0; // special case for Death effect
+        _currentHitPoints = 0;
     } else {
         const int hitPointDamage = consumeTemporaryHitPoints(amount);
         if (_dead) {
@@ -4727,12 +4727,15 @@ void Creature::applyHitPointDamage(
         // The difficulty settings may set a floor of 1 hit point under the
         // player character; what the floor holds back is not shown as damage
         // taken.
-        int hitPoints = _currentHitPoints - hitPointDamage;
+        int64_t hitPoints = static_cast<int64_t>(_currentHitPoints) - hitPointDamage;
         if (difficultyKeepsAtOneHitPoint()) {
-            hitPoints = std::max(hitPoints, std::min(1, _currentHitPoints));
+            hitPoints = std::max<int64_t>(hitPoints, std::min(1, _currentHitPoints));
         }
-        const int remainingDamage = _currentHitPoints - hitPoints;
-        _currentHitPoints = hitPoints;
+        const int remainingDamage = static_cast<int>(_currentHitPoints - hitPoints);
+        // Vitality stops far enough above the least int that a falling maximum,
+        // or a save, which leaves the maximum out, can still take from it.
+        static constexpr int64_t kLowestHitPoints = std::numeric_limits<int>::min() / 2;
+        _currentHitPoints = static_cast<int>(std::max(hitPoints, kLowestHitPoints));
         // A min-1-HP creature stops at 1 hit point once temporary hit points
         // have taken their share; the damage shown is not reduced for it.
         if (isMinOneHP()) {
@@ -9132,16 +9135,20 @@ AttackResultType Creature::resolveRangedDefense(const Creature &shooter, int dam
         }
     }
     record.baseAttackBonus = getAttackBonusBreakdown(std::nullopt, weapon, false).baseAttackBonus;
-    record.effects = 0;
+    int64_t effectBonus = 0;
     for (const auto &effect : effects()) {
         // The deflection amount is the effect's second integer.
         if (effect.serializedType == SavedEffectTypes::blasterDeflectionIncrease) {
-            record.effects += effect.integerParameter(1);
+            effectBonus += effect.integerParameter(1);
         } else if (effect.serializedType == SavedEffectTypes::blasterDeflectionDecrease) {
-            record.effects -= effect.integerParameter(1);
+            effectBonus -= effect.integerParameter(1);
         }
     }
-    const int total = record.roll + bonuses + record.baseAttackBonus + record.effects;
+    const auto toInt = [](int64_t value) {
+        return static_cast<int>(std::clamp<int64_t>(value, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+    };
+    record.effects = toInt(effectBonus);
+    const int total = toInt(effectBonus + record.roll + bonuses + record.baseAttackBonus);
     record.total = total;
     record.attackTotal = attackTotal;
     if (total < attackTotal) {
@@ -14070,8 +14077,10 @@ void Creature::resolveDamageShields(Creature &attacker) {
         if (shield.type() != EffectType::DamageShield || !shield.hasLiveRuntimeSource()) {
             continue;
         }
-        const int amount = shield.integerParameter(0) +
-                           rollDamageShieldContribution(_services, shield.integerParameter(1));
+        const int amount = static_cast<int>(std::min<int64_t>(
+            static_cast<int64_t>(shield.integerParameter(0)) +
+                rollDamageShieldContribution(_services, shield.integerParameter(1)),
+            std::numeric_limits<int>::max()));
         const int flags = shield.integerParameter(2);
         // A shield with no damage type deals nothing.
         if (flags <= 0) {

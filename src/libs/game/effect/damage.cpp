@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 
@@ -272,9 +274,9 @@ static int applyDamageImmunity(
     resolution.immunityPercent = immunity;
 
     int result;
+    const int64_t change = static_cast<int64_t>(damage) * immunity / 100;
     if (immunity > 0) {
-        int prevented = std::max(1, damage * immunity / 100);
-        result = std::max(0, damage - prevented);
+        result = damage - static_cast<int>(std::clamp<int64_t>(change, 1, damage));
         resolution.immunityPrevented = damage - result;
         resolution.mitigationFeedback.push_back({
             MitigationFeedbackType::DamageImmunity,
@@ -283,7 +285,7 @@ static int applyDamageImmunity(
             static_cast<int>(damageType),
         });
     } else {
-        result = damage - damage * immunity / 100;
+        result = static_cast<int>(std::min<int64_t>(damage - change, std::numeric_limits<int>::max()));
         resolution.vulnerabilityAdded = result - damage;
     }
 
@@ -367,7 +369,8 @@ static int applyDamageResistance(
             break;
         }
     }
-    int consumptionDamage = damage * consumptionFactor;
+    const int consumptionDamage = static_cast<int>(
+        std::min<int64_t>(static_cast<int64_t>(damage) * consumptionFactor, std::numeric_limits<int>::max()));
     const auto preHitPool = selectedEffect ? remainingPool(*selectedEffect) : std::nullopt;
     int effectiveResistance = resistance;
     if (preHitPool && *preHitPool <= consumptionDamage) {

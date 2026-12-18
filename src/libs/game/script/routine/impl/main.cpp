@@ -2177,9 +2177,6 @@ static void addForceResistedFeedback(const Object &caster, const Creature &targe
     }
 }
 
-// The power the "immune to" line names.
-static constexpr auto kSpellImmunityLinePower = static_cast<SpellType>(0);
-
 static Variable ResistForce(const std::vector<Variable> &args, const RoutineContext &ctx) {
     auto sourceObject = getObjectOrNull(args, 0, ctx);
     auto targetObject = getObjectOrNull(args, 1, ctx);
@@ -2198,13 +2195,12 @@ static Variable ResistForce(const std::vector<Variable> &args, const RoutineCont
         return Variable::ofInt(0);
     }
     // Spell immunity is selected by spell ID without source or versus
-    // qualification. Whichever power was resisted, the line names the power
-    // of the table's first row.
+    // qualification. The line names the power resisted.
     for (const EffectInstance &effect : target->effects()) {
         if (effect.type() == EffectType::SpellImmunity &&
             (effect.integerParameter(0) == static_cast<int>(SpellType::All) ||
              effect.integerParameter(0) == spellId)) {
-            addSpellImmunityFeedback(ctx.game, *target, *sourceObject, ctx.services.game.spells.get(kSpellImmunityLinePower)->name);
+            addSpellImmunityFeedback(ctx.game, *target, *sourceObject, spell->name);
             return Variable::ofInt(2);
         }
     }
@@ -2772,16 +2768,9 @@ static Variable AdjustReputation(const std::vector<Variable> &args, const Routin
         return Variable::ofNull();
     }
 
-    const auto receiverFaction = target->faction();
-    auto &reputes = ctx.services.game.reputes;
-    // Read the other faction's attitude, but write the receiver's attitude.
-    // Player relationships use the player-source cell for both operations.
-    const int previous = receiverFaction == Faction::Player
-                             ? reputes.getReputation(receiverFaction, *otherFaction)
-                             : reputes.getReputation(*otherFaction, receiverFaction);
-    const int updated = std::clamp(previous + adjustment, 0, 100);
-    const int current = reputes.getReputation(receiverFaction, *otherFaction);
-    reputes.adjustReputation(receiverFaction, *otherFaction, updated - current);
+    // The standing that GetReputation answers for the faction member and the
+    // target.
+    ctx.services.game.reputes.adjustReputation(target->faction(), *otherFaction, adjustment);
     return Variable::ofNull();
 }
 
@@ -3785,7 +3774,7 @@ static Variable GetLastAttackType(const std::vector<Variable> &args, const Routi
 
 static Variable GetLastAttackMode(const std::vector<Variable> &args, const RoutineContext &ctx) {
     auto creature = getCreatureOrNull(args, 0, ctx);
-    return Variable::ofInt(creature ? creature->getLastAttackMode() : AttackHistory::kScriptModeNone);
+    return Variable::ofInt(creature ? creature->getLastAttackMode() : 0);
 }
 
 static Variable GetDistanceBetween2D(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -4166,9 +4155,8 @@ static Variable GetLevelByClass(const std::vector<Variable> &args, const Routine
 }
 
 // The damage types the last damage can be asked for are the positive flags
-// below sonic in KotOR and below the base-damage flag in TSL.
-static constexpr int kDamageDealtTypeBoundK1 = 1024;
-static constexpr int kDamageDealtTypeBoundTSL = 16384;
+// below the base-damage flag.
+static constexpr int kDamageDealtTypeBound = 16384;
 
 static Variable GetDamageDealtByType(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
@@ -4177,7 +4165,7 @@ static Variable GetDamageDealtByType(const std::vector<Variable> &args, const Ro
     auto object = getCaller(ctx);
 
     // Execute
-    if (nDamageType <= 0 || nDamageType >= (ctx.game.isTSL() ? kDamageDealtTypeBoundTSL : kDamageDealtTypeBoundK1)) {
+    if (nDamageType <= 0 || nDamageType >= kDamageDealtTypeBound) {
         return Variable::ofInt(0);
     }
     switch (object->type()) {

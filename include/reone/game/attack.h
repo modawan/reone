@@ -66,9 +66,6 @@ struct AttackHistory {
     /** The last attack mode scripts read for each combat mode from 1 to 6. */
     static constexpr std::array<int, 6> kScriptAttackModes {1, 2, 3, 0, 4, 5};
 
-    /** The script attack mode of an object not fighting, or not a creature: the invalid object id. */
-    static constexpr int kScriptModeNone = static_cast<int>(kSavedEffectInvalidObjectId);
-
     /** The feat the attack uses, or zero for an ordinary attack. */
     int type {0};
     /** The attacker's combat mode. */
@@ -93,15 +90,11 @@ struct AttackHistory {
     }
 
     /**
-     * The last attack mode as scripts read it. A target out of combat reads
-     * the invalid object id; a mode the table names reads as its entry, and
-     * any other mode as zero.
+     * The last attack mode as scripts read it. A mode the table names reads as
+     * its entry; any other mode, or a target out of combat, reads zero.
      */
     int scriptMode(bool inCombat) const {
-        if (!inCombat) {
-            return kScriptModeNone;
-        }
-        if (mode < 1 || mode > static_cast<int>(kScriptAttackModes.size())) {
+        if (!inCombat || mode < 1 || mode > static_cast<int>(kScriptAttackModes.size())) {
             return 0;
         }
         return kScriptAttackModes[mode - 1];

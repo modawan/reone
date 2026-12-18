@@ -169,8 +169,6 @@ static Variable EffectHeal(const std::vector<Variable> &args, const RoutineConte
 
 /** The highest damage type a script can name, DAMAGE_TYPE_POISON. */
 static constexpr int kMaxScriptDamageType = static_cast<int>(DamageType::Poison);
-/** The largest damage amount a script can give. */
-static constexpr int kMaxScriptDamageAmount = 10000;
 
 /** A damage type: zero and combined types are kept; a negative type or one past DAMAGE_TYPE_POISON is universal. */
 static DamageType getScriptDamageType(int value) {
@@ -182,9 +180,9 @@ static DamagePower getScriptDamagePower(int value) {
     return value < 0 || value > static_cast<int>(DamagePower::Energy) ? DamagePower::Normal : static_cast<DamagePower>(value);
 }
 
-/** A damage amount: a negative amount or one past the largest is 1. */
+/** A damage amount: a negative amount is 1, and any other is kept as given. */
 static int getScriptDamageAmount(int value) {
-    return value < 0 || value > kMaxScriptDamageAmount ? 1 : value;
+    return value < 0 ? 1 : value;
 }
 
 /** A damage bonus code: one that iprp_damagecost has no row for, or below 1, is no bonus. */
