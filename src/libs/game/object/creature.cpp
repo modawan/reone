@@ -14183,8 +14183,9 @@ std::shared_ptr<Talent> Creature::selectTalent(int category, int crMax, int incl
         return pool.choose(_game);
     };
 
-    bool powersExhausted = false;
-    bool featsExhausted = false;
+    // An invalid excluded ID leaves out every talent of the excluded type.
+    bool powersExhausted = excludeType == 0 && excludeId == kInvalidTalentId;
+    bool featsExhausted = excludeType == 1 && excludeId == kInvalidTalentId;
     while (!powersExhausted || !featsExhausted) {
         if (randomInt(0, 1) == 0) {
             if (powersExhausted) {
@@ -14203,11 +14204,6 @@ std::shared_ptr<Talent> Creature::selectTalent(int category, int crMax, int incl
         } else {
             if (featsExhausted) {
                 continue;
-            }
-            // Excluding every feat marks the powers exhausted, yet the feats
-            // are still drawn from.
-            if (excludeType == 1 && excludeId == -1) {
-                powersExhausted = true;
             }
             if (auto selected = feat()) {
                 return selected;
