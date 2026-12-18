@@ -72,8 +72,8 @@ std::vector<uint32_t> Event::objects() const {
 
 bool Event::equalForScript(const script::EngineType &other) const {
     const auto &event = static_cast<const Event &>(other);
-    return _integers == event._integers && _floats == event._floats && _strings == event._strings &&
-           _objectIds == event._objectIds;
+    return _number == event._number && _integers == event._integers && _floats == event._floats &&
+           _strings == event._strings && _objectIds == event._objectIds;
 }
 
 bool Event::equalsUnsetForScript() const {

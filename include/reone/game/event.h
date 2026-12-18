@@ -62,9 +62,10 @@ public:
     std::vector<uint32_t> objects() const;
 
     /**
-     * Two events are equal with the same values, whatever their numbers:
+     * Two events are equal with the same number and the same values:
      * strings by their case too, and objects by the ids they were given. An
-     * event without values equals an event variable that was never set.
+     * event variable that was never set has no number, and equals any event
+     * without values.
      */
     bool equalForScript(const script::EngineType &other) const override;
     bool equalsUnsetForScript() const override;
