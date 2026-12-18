@@ -443,6 +443,10 @@ void Area::passTransition(const std::shared_ptr<Object> &traveller, std::optiona
                           const std::function<void(const Creature &traveller, int transition, uint32_t delayMilliseconds)> &sendAgain) {
     auto creature = traveller ? dyn_cast<Creature>(traveller) : nullptr;
     if (!creature || _game.isDialogUnderWay()) {
+        // A transition given up takes its fade with it.
+        if (_transitionPending) {
+            _game.globalFade().stop();
+        }
         setTransitionPending(false, 0);
         return;
     }
