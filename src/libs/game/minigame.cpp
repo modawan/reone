@@ -394,6 +394,10 @@ constexpr float kBumpCentreTolerance = 0.001f;
 // over the edge.
 constexpr float kFaceEdgeTolerance = 0.0001f;
 
+// Below this two paths count as parallel, and a closest point as at the start
+// of its path.
+constexpr float kPathTolerance = 1e-8f;
+
 } // namespace
 
 // Geometry
@@ -404,6 +408,61 @@ float minigameClosestApproach(const glm::vec3 &p0, const glm::vec3 &p1, const gl
     const float length2 = glm::dot(movement, movement);
     const float time = length2 > 0.0f ? glm::clamp(-glm::dot(from, movement) / length2, 0.0f, 1.0f) : 0.0f;
     return glm::length(from + time * movement);
+}
+
+float minigamePathSeparation(const glm::vec3 &p0, const glm::vec3 &p1, const glm::vec3 &q0, const glm::vec3 &q1) {
+    const glm::vec3 u = p1 - p0;
+    const glm::vec3 v = q1 - q0;
+    const glm::vec3 w = p0 - q0;
+    const float uu = glm::dot(u, u);
+    const float uv = glm::dot(u, v);
+    const float vv = glm::dot(v, v);
+    const float uw = glm::dot(u, w);
+    const float vw = glm::dot(v, w);
+    const float det = uu * vv - uv * uv;
+
+    // The closest points are sNum / sDen of the way along the first path and
+    // tNum / tDen along the second. Parallel paths start from the first one's
+    // start.
+    float sNum = 0.0f;
+    float sDen = 1.0f;
+    float tNum = vw;
+    float tDen = vv;
+    if (det >= kPathTolerance) {
+        sNum = uv * vw - vv * uw;
+        sDen = det;
+        if (sNum < 0.0f) {
+            sNum = 0.0f;
+        } else if (sNum > sDen) {
+            sNum = sDen;
+            tNum = vw + uv;
+        } else {
+            tNum = uu * vw - uv * uw;
+            tDen = det;
+        }
+    }
+    // Past an end of the second path, the first path's point closest to that end.
+    auto closestTo = [&](float along) {
+        if (along < 0.0f) {
+            sNum = 0.0f;
+        } else if (along > uu) {
+            sNum = sDen;
+        } else {
+            sNum = along;
+            sDen = uu;
+        }
+    };
+    if (tNum < 0.0f) {
+        tNum = 0.0f;
+        closestTo(-uw);
+    } else if (tNum > tDen) {
+        tNum = tDen;
+        closestTo(uv - uw);
+    }
+    const float s = glm::abs(sNum) < kPathTolerance ? 0.0f : sNum / sDen;
+    const float t = glm::abs(tNum) < kPathTolerance ? 0.0f : tNum / tDen;
+    const glm::vec3 gap = glm::abs(w + s * u - t * v);
+    return glm::max(gap.x, glm::max(gap.y, gap.z));
 }
 
 std::optional<float> minigameFaceHit(const glm::vec3 &from, const glm::vec3 &to, const MinigameFace &face) {
@@ -1139,15 +1198,17 @@ void MinigameSession::collideFollowers() {
         if (!e.listed || !(e.trigger || _doBumping)) {
             continue;
         }
-        float distance = minigameClosestApproach(p.previousPosition, p.position, e.previousPosition, e.position);
+        // KotOR takes how close the two come over the step. TSL takes the gap
+        // between their paths along its widest axis.
+        float distance = isTSL()
+                             ? minigamePathSeparation(p.previousPosition, p.position, e.previousPosition, e.position)
+                             : minigameClosestApproach(p.previousPosition, p.position, e.previousPosition, e.position);
         float reach = p.sphereRadius + e.sphereRadius;
-        // Crossing a trigger, as an accelerator pad, only runs the scripts, and
-        // once however long the crossing takes.
-        bool crossing = e.trigger && distance < reach;
-        bool wasCrossing = std::exchange(e.crossed, crossing);
-        if (distance >= reach || (crossing && wasCrossing)) {
+        if (distance >= reach) {
             continue;
         }
+        // A trigger, as an accelerator pad, only runs the scripts, at each check
+        // it is in reach. A pad is crossed once because its script destroys it.
         if (!e.trigger) {
             // Away from the racer, in the bump plane through the bike. From right
             // behind it that is to the side.

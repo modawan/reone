@@ -676,8 +676,30 @@ TEST(MinigameSession, accelerate_and_brake_run_the_players_slots_once_per_press)
     EXPECT_EQ(host.count("onaccelerate"), 1u);
 }
 
-TEST(MinigameSession, crossing_a_trigger_runs_its_script_once_at_any_frame_rate) {
-    for (int framesPerSecond : {20, 60, 144}) {
+// An accelerator pad is crossed once: its script destroys it at the first check
+// that finds the bike in reach.
+TEST(MinigameSession, a_pad_its_script_destroys_is_crossed_once_at_any_frame_rate) {
+    for (int framesPerSecond : {20, 30, 60, 120, 144}) {
+        ScriptedHost host;
+        auto session = makeSwoop(host, 1, {{100.0f, 30.0f, 2.0f}});
+        SwoopScripts scripts;
+        scripts.session = session.get();
+        scripts.gear = 1;
+        scripts.install(host);
+        session->motion().setSpeed(100.0f);
+        session->motion().setMaxSpeed(100.0f);
+        for (int i = 0; i < framesPerSecond; ++i) {
+            session->update(1.0f / framesPerSecond, MinigameInput());
+        }
+        EXPECT_EQ(host.count("accelpad"), 1u) << framesPerSecond;
+        EXPECT_EQ(scripts.boosts, 1) << framesPerSecond;
+    }
+}
+
+// A trigger that stays in play runs the scripts at each check that finds the
+// bike in reach: here 12 units at 100 units per second, seven checks.
+TEST(MinigameSession, a_trigger_left_in_play_runs_its_script_at_each_check_in_reach) {
+    auto runs = [](int framesPerSecond) {
         ScriptedHost host;
         auto session = makeSwoop(host, 1, {{100.0f, 30.0f, 2.0f}});
         session->motion().setSpeed(100.0f);
@@ -685,8 +707,34 @@ TEST(MinigameSession, crossing_a_trigger_runs_its_script_once_at_any_frame_rate)
         for (int i = 0; i < framesPerSecond; ++i) {
             session->update(1.0f / framesPerSecond, MinigameInput());
         }
-        EXPECT_EQ(host.count("accelpad"), 1u) << framesPerSecond;
+        return static_cast<int>(host.count("accelpad"));
+    };
+    EXPECT_NEAR(runs(60), 7, 1);
+    for (int framesPerSecond : {20, 30, 120, 144}) {
+        EXPECT_NEAR(runs(framesPerSecond), runs(60), 1) << framesPerSecond;
     }
+}
+
+// A Telos pad lies 3.8 under the bike's line, and the two radii add up to 4. A
+// bike 2 to its side is in reach along every axis, though 4.3 away.
+TEST(MinigameSession, a_tsl_follower_is_in_reach_along_each_axis) {
+    auto runs = [](bool tsl) {
+        ScriptedHost host;
+        auto spec = swoopSpec(1);
+        spec.player.sphereRadius = 2.0f;
+        spec.enemies.front().sphereRadius = 2.0f;
+        MinigameSession session(host);
+        session.setTSL(tsl);
+        session.load(spec, tarisTrack(), {MinigameTrack::fixed(glm::vec3(102.0f, 30.0f, -1.8f))}, {});
+        session.motion().setSpeed(100.0f);
+        session.motion().setMaxSpeed(100.0f);
+        for (int i = 0; i < 60; ++i) {
+            session.update(1.0f / 60.0f, MinigameInput());
+        }
+        return host.count("accelpad");
+    };
+    EXPECT_GT(runs(true), 0u);
+    EXPECT_EQ(runs(false), 0u);
 }
 
 // The bike rides through a racer it cannot be pushed clear of: the scripts of
@@ -1221,6 +1269,22 @@ TEST(MinigameSession, a_segment_that_passes_a_follower_still_touches_it) {
     EXPECT_NEAR(minigameClosestApproach(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 10.0f, 0.0f),
                                         glm::vec3(0.0f, 8.0f, 0.0f), glm::vec3(0.0f, 18.0f, 0.0f)),
                 8.0f, 1e-5f);
+}
+
+TEST(MinigameSession, the_separation_of_two_paths_is_the_gap_along_its_widest_axis) {
+    // Two paths that cross one above the other.
+    EXPECT_NEAR(minigamePathSeparation(glm::vec3(0.0f, -10.0f, 0.0f), glm::vec3(0.0f, 10.0f, 0.0f),
+                                       glm::vec3(-10.0f, 0.0f, 1.0f), glm::vec3(10.0f, 0.0f, 1.0f)),
+                1.0f, 1e-5f);
+    // Side by side, 3 across and 2 up: 3, not the 3.6 between them.
+    EXPECT_NEAR(minigamePathSeparation(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 10.0f, 0.0f),
+                                       glm::vec3(3.0f, 0.0f, 2.0f), glm::vec3(3.0f, 10.0f, 2.0f)),
+                3.0f, 1e-5f);
+    // What stands still is measured from where the other set out, not from
+    // where it passes.
+    EXPECT_NEAR(minigamePathSeparation(glm::vec3(0.0f, -10.0f, 0.0f), glm::vec3(0.0f, 10.0f, 0.0f),
+                                       glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f)),
+                10.0f, 1e-5f);
 }
 
 TEST(MinigameSession, an_infinite_tunnel_axis_is_not_held) {
