@@ -41,3 +41,18 @@ TEST(MemoryOutputStream, should_write_to_byte_buffer) {
     EXPECT_EQ(13ll, position);
     EXPECT_EQ(expectedOutput, bytes) << notEqualMessage(expectedOutput, bytes);
 }
+
+TEST(MemoryOutputStream, should_leave_byte_buffer_as_is_when_writing_nothing) {
+    // given
+    auto bytes = ByteBuffer {'H', 'i'};
+    auto stream = MemoryOutputStream(bytes);
+    auto nothing = ByteBuffer();
+    auto expectedOutput = ByteBuffer {'H', 'i'};
+
+    // when
+    stream.write(nothing.data(), 0);
+
+    // then
+    EXPECT_EQ(2ll, stream.position());
+    EXPECT_EQ(expectedOutput, bytes) << notEqualMessage(expectedOutput, bytes);
+}
