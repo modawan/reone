@@ -13480,25 +13480,10 @@ void Creature::recomputeMovementRate(uint64_t removingId) {
     _movementRate = rate;
 }
 
+// The state clears the creature's actions too, so it takes up no movement
+// once the state ends: its next action sets how it moves.
 void Creature::beginStateImmobilization() {
-    if (!_movementTypeBeforeStateImmobilization) {
-        _movementTypeBeforeStateImmobilization = _movementType;
-    }
     setMovementType(MovementType::None);
-}
-
-void Creature::restoreMovementAfterState() {
-    if (!_movementTypeBeforeStateImmobilization) {
-        return;
-    }
-
-    MovementType previous = *_movementTypeBeforeStateImmobilization;
-    _movementTypeBeforeStateImmobilization.reset();
-    if (liesDead() || isImmobilizingState(static_cast<CreatureState>(_effectState))) {
-        setMovementType(MovementType::None);
-        return;
-    }
-    setMovementType(previous);
 }
 
 void Creature::setInternalStateEffect(
@@ -13523,7 +13508,6 @@ void Creature::clearInternalStateEffect(uint64_t effectId) {
     _effectAmbientState = 0;
     _activeStateRootId = 0;
     resumeStateDrivenAnimation();
-    restoreMovementAfterState();
 }
 
 // A new icon goes before the first with a higher priority.
@@ -13605,7 +13589,6 @@ void Creature::rebuildStateEffects(std::optional<std::reference_wrapper<const Ef
         }
     }
     if (!winner) {
-        restoreMovementAfterState();
         return;
     }
     // The state that remains after a removal takes command back at once,
