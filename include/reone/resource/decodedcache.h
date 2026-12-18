@@ -92,10 +92,56 @@ public:
         _reads.insert(_reads.end(), other._reads.begin(), other._reads.end());
     }
 
+    /// A lookup and the source that answered it, apart from the collection
+    /// it was made through.
+    struct Record {
+        ResourceId id;
+        std::optional<ResourceSourceRef> source;
+    };
+
+    /// The lookups as records: what a value decoded through one collection
+    /// carries to another, and all of them that outlasts the first.
+    std::vector<Record> records() const {
+        std::vector<Record> records;
+        records.reserve(_reads.size());
+        for (const auto &read : _reads) {
+            records.push_back(Record {read.id, read.source});
+        }
+        return records;
+    }
+
+    /// Take on lookups made through another collection as lookups through
+    /// this one, when this one would answer each of them from the same
+    /// source: the same mount of it, under the same replacement revision.
+    /// Decoding through this collection would then have read the same bytes.
+    /// When one would be answered differently, or was answered and now is
+    /// not, or the other way round, none is taken on.
+    ///
+    /// @return whether the lookups were taken on
+    bool adopt(IResources &resources, const std::vector<Record> &records) {
+        for (const auto &record : records) {
+            if (resources.locate(record.id) != record.source) {
+                return false;
+            }
+        }
+        for (const auto &record : records) {
+            _reads.push_back(Read {&resources, record.id, record.source});
+        }
+        return true;
+    }
+
     /// Whether every lookup would still be answered by the source that answered it.
     bool current() const {
         return std::all_of(_reads.begin(), _reads.end(), [](const Read &read) {
             return read.resources->locate(read.id) == read.source;
+        });
+    }
+
+    /// Whether another collection would answer every lookup from the source
+    /// that answered it: decoding through it would read the same bytes.
+    bool currentIn(const IResources &resources) const {
+        return std::all_of(_reads.begin(), _reads.end(), [&resources](const Read &read) {
+            return resources.locate(read.id) == read.source;
         });
     }
 

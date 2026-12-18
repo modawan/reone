@@ -285,6 +285,41 @@ TEST(ResourceReads, tells_a_missing_resource_from_one_that_cannot_be_read) {
     EXPECT_FALSE(static_cast<bool>(reads.find(resources, ResourceId("cut", ResType::Txt))));
 }
 
+TEST(ResourceReads, are_taken_on_by_another_list_only_where_it_answers_from_the_same_sources) {
+    Resources game;
+    game.addMemERF(memErfOf("shared", ResType::Txt, "shared"), ResourceOwner::Global);
+    auto view = game.detached({});
+    ResourceReads readThere;
+    readThere.read(*view, ResourceId("shared", ResType::Txt));
+    readThere.read(*view, ResourceId("missing", ResType::Txt));
+    auto records = readThere.records();
+    view.reset();
+
+    ResourceReads readHere;
+    ASSERT_TRUE(readHere.adopt(game, records)) << "the list it was detached from answers each as it did";
+    EXPECT_TRUE(readHere.current()) << "and the reads rest on nothing of the list they were made through";
+
+    // What was missing there is found here now.
+    game.addMemERF(memErfOf("missing", ResType::Txt, "now here"), ResourceOwner::Global);
+    ResourceReads readLater;
+    EXPECT_FALSE(readLater.adopt(game, records));
+    EXPECT_TRUE(readLater.records().empty()) << "none is taken on";
+}
+
+TEST(ResourceReads, are_current_in_another_list_only_where_it_answers_from_the_same_sources) {
+    Resources game;
+    game.addMemERF(memErfOf("shared", ResType::Txt, "shared"), ResourceOwner::Global);
+    ResourceReads reads;
+    reads.read(game, ResourceId("shared", ResType::Txt));
+    reads.read(game, ResourceId("missing", ResType::Txt));
+    auto destination = game.detached({});
+    EXPECT_TRUE(reads.currentIn(*destination));
+
+    destination->addMemERF(memErfOf("missing", ResType::Txt, "there"), ResourceOwner::Global);
+    EXPECT_FALSE(reads.currentIn(*destination)) << "it answers a lookup the game did not";
+    EXPECT_TRUE(reads.current()) << "while the game answers each as it did";
+}
+
 TEST(ResourceReads, stays_current_after_an_unreadable_resource_until_another_source_answers) {
     TmpDir dir("reone_test_resources_reads_current");
     auto erfPath = dir.path / "winner.erf";
