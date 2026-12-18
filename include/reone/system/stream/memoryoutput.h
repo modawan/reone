@@ -32,9 +32,7 @@ public:
     }
 
     void write(const char *buf, int len) override {
-        size_t pos = _buffer.size();
-        _buffer.resize(pos + static_cast<size_t>(len));
-        std::memcpy(&_buffer[pos], buf, len);
+        _buffer.insert(_buffer.end(), buf, buf + len);
     }
 
     size_t position() override {
