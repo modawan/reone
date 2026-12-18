@@ -909,8 +909,8 @@ TEST(MinigameSession, a_swoop_obstacle_runs_on_hit_obstacle_once_per_crossing) {
     buoy.name = "m03mg_mgo22";
     buoy.position = glm::vec3(100.0f, 60.0f, 0.0f);
     // Its near and its far side.
-    buoy.hitbump = {MinigameFace {glm::vec3(97.0f, 58.0f, -1.0f), glm::vec3(103.0f, 58.0f, -1.0f), glm::vec3(100.0f, 58.0f, 1.0f)},
-                    MinigameFace {glm::vec3(103.0f, 62.0f, -1.0f), glm::vec3(97.0f, 62.0f, -1.0f), glm::vec3(100.0f, 62.0f, 1.0f)}};
+    buoy.hitbump = {MinigameFace {glm::vec3(97.0f, 58.0f, -1.0f), glm::vec3(103.0f, 58.0f, -1.0f), glm::vec3(100.0f, 58.0f, 5.0f)},
+                    MinigameFace {glm::vec3(103.0f, 62.0f, -1.0f), glm::vec3(97.0f, 62.0f, -1.0f), glm::vec3(100.0f, 62.0f, 5.0f)}};
     session->load(swoopSpec(0), tarisTrack(), {}, {buoy});
     session->setObjectId(0, 1);
     session->setObjectId(1, 2);
@@ -942,7 +942,7 @@ std::unique_ptr<MinigameSession> swoopWithObstacle(ScriptedHost &host,
     MinigameSession::ObstaclePlacement placement;
     placement.name = "mgo01";
     placement.position = glm::vec3(100.0f, 60.0f, 0.0f);
-    placement.hitbump = {MinigameFace {glm::vec3(97.0f, 58.0f, -1.0f), glm::vec3(103.0f, 58.0f, -1.0f), glm::vec3(100.0f, 58.0f, 1.0f)}};
+    placement.hitbump = {MinigameFace {glm::vec3(97.0f, 58.0f, -1.0f), glm::vec3(103.0f, 58.0f, -1.0f), glm::vec3(100.0f, 58.0f, 5.0f)}};
     auto session = std::make_unique<MinigameSession>(host);
     session->setTSL(tsl);
     session->load(spec, tarisTrack(), {}, {placement});
@@ -1034,6 +1034,35 @@ TEST(MinigameSession, a_slanted_obstacle_is_hit_where_it_is) {
         session->update(kTick, MinigameInput());
     }
     EXPECT_EQ(host.count("obstacle"), 1u);
+}
+
+// A hitbump the bike rides over, however near, is not hit.
+TEST(MinigameSession, a_hitbump_below_the_bike_is_passed_over) {
+    ScriptedHost host;
+    auto session = std::make_unique<MinigameSession>(host);
+    MinigameSession::ObstaclePlacement ramp;
+    ramp.name = "mgo01";
+    ramp.position = glm::vec3(100.0f, 60.0f, 0.0f);
+    // Its top is a unit under the bike, a third of the bike's radius.
+    ramp.hitbump = {MinigameFace {glm::vec3(90.0f, 58.0f, -1.0f), glm::vec3(110.0f, 58.0f, -1.0f), glm::vec3(100.0f, 58.0f, 1.0f)}};
+    session->load(swoopSpec(0), tarisTrack(), {}, {ramp});
+    session->setObjectId(0, 1);
+    session->setObjectId(1, 2);
+    session->motion().setSpeed(100.0f);
+    session->motion().setMaxSpeed(100.0f);
+    for (int i = 0; i < 60; ++i) {
+        session->update(kTick, MinigameInput());
+    }
+    EXPECT_EQ(host.count("obstacle"), 0u);
+}
+
+TEST(MinigameSession, a_movement_from_a_faces_plane_through_it_hits_it) {
+    MinigameFace face {glm::vec3(-1.0f, 0.0f, -1.0f), glm::vec3(1.0f, 0.0f, -1.0f), glm::vec3(0.0f, 0.0f, 1.0f)};
+    // The face's front is toward -Y.
+    EXPECT_TRUE(minigameFaceHit(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), face).has_value());
+    EXPECT_TRUE(minigameFaceHit(glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.0f), face).has_value());
+    EXPECT_FALSE(minigameFaceHit(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.5f), face).has_value());
+    EXPECT_FALSE(minigameFaceHit(glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), face).has_value());
 }
 
 // The TSL courses put arches over the track. Their hitbump starts above the

@@ -19,7 +19,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <utility>
 
 #include <boost/algorithm/string.hpp>
@@ -411,7 +410,8 @@ std::optional<float> minigameFaceHit(const glm::vec3 &from, const glm::vec3 &to,
     const glm::vec3 normal = glm::cross(face[1] - face[0], face[2] - face[0]);
     const float start = glm::dot(normal, from - face[0]);
     const float end = glm::dot(normal, to - face[0]);
-    if (start <= 0.0f || end > 0.0f) {
+    // From on the face's plane counts, along it does not.
+    if (start < 0.0f || end > 0.0f || start == end) {
         return std::nullopt;
     }
     const float done = start / (start - end);
@@ -1078,25 +1078,11 @@ void MinigameSession::gunFired(MinigameActor &actor, size_t bankIndex) {
 }
 
 // A hit is the bike's movement since the last check going into the hitbump. The
-// bike passes under an arch, and one in the air passes over what is below it. On
-// the ground a bike also hits what ends below its origin, within its radius.
+// bike is a point, whatever its sphere: it passes under an arch, and over what
+// is below it.
 bool MinigameSession::hitsHitbump(const MinigameActor &bike, const MinigameActor &obstacle) const {
-    float lowest = std::numeric_limits<float>::max();
-    float highest = std::numeric_limits<float>::lowest();
-    for (const auto &face : obstacle.hitbump) {
-        for (const auto &corner : face) {
-            lowest = glm::min(lowest, corner.z);
-            highest = glm::max(highest, corner.z);
-        }
-    }
-    glm::vec3 drop(0.0f);
-    const bool grounded = !isTSL() || _motion.isGrounded();
-    const float above = bike.position.z - highest;
-    if (grounded && above > 0.0f && above <= bike.sphereRadius) {
-        drop.z = bike.position.z - 0.5f * (lowest + highest);
-    }
     return std::any_of(obstacle.hitbump.begin(), obstacle.hitbump.end(), [&](const MinigameFace &face) {
-        return minigameFaceHit(bike.previousPosition - drop, bike.position - drop, face).has_value();
+        return minigameFaceHit(bike.previousPosition, bike.position, face).has_value();
     });
 }
 
