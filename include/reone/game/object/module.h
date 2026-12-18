@@ -57,6 +57,8 @@ struct ModuleInfo {
     std::string onPlayerDeath;
     /** The script run when the player's character enters the module. */
     std::string onClientEnter;
+    /** The script run when the player's character leaves the module. */
+    std::string onClientLeave;
     /** The script run when a player character levels up. */
     std::string onPlayerLevelUp;
     /** The hours the day starts and ends at; the hours outside them are night. */
@@ -189,6 +191,10 @@ public:
     uint32_t lastPlayerDied() const { return _lastPlayerDied; }
     /** The player's character as it last entered the module. */
     uint32_t lastEnteredId() const { return _lastEnteredId; }
+    /** The player's character as it last left the module. */
+    uint32_t lastLeftId() const { return _lastLeftId; }
+    /** The player's character leaves for another module: it is kept as the one that left and the client-leave script runs. */
+    void runOnClientLeaveScript();
     /** The player character whose level-up last reached the module's level-up script. */
     uint32_t pcLevellingUp() const { return _pcLevellingUp; }
 
@@ -257,6 +263,7 @@ private:
     std::vector<WorldJournalEntry> _worldJournal;
     uint32_t _lastPlayerDied {script::kObjectInvalid};
     uint32_t _lastEnteredId {script::kObjectInvalid};
+    uint32_t _lastLeftId {script::kObjectInvalid};
     uint32_t _pcLevellingUp {script::kObjectInvalid};
     std::shared_ptr<Area> _area;
     std::unique_ptr<Player> _player;

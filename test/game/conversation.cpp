@@ -669,6 +669,19 @@ TEST_F(ConversationTest, one_liner_presents_its_entry_and_completes_without_open
     EXPECT_EQ(0, _conversation->entryLoadCount());
 }
 
+TEST_F(ConversationTest, one_liner_adds_the_journal_entries_of_its_entry_and_reply) {
+    auto dialog = makeOneLinerDialog("", "");
+    dialog->entries[0].quest = "entry_plot";
+    dialog->entries[0].questEntry = 10;
+    dialog->replies[0].quest = "reply_plot";
+    dialog->replies[0].questEntry = 20;
+
+    _conversation->start(dialog, nullptr);
+
+    EXPECT_EQ(10, _game->journal().getEntryState("entry_plot"));
+    EXPECT_EQ(20, _game->journal().getEntryState("reply_plot"));
+}
+
 TEST_F(ConversationTest, completed_one_liner_does_not_run_its_actions_a_second_time) {
     auto &scripts = _engine.resourceModule().scripts();
     EXPECT_CALL(scripts, get("one_entry")).WillOnce(Return(nullptr));

@@ -562,9 +562,15 @@ void Conversation::runScripts(const Dialog::EntryReply &node, std::function<void
     });
 }
 
-void Conversation::applyStatusSummaryEntries(const Dialog::EntryReply &node) {
+void Conversation::applyStatusSummaryEntries(const Dialog::EntryReply &node, bool oneLiner) {
     if (!node.quest.empty()) {
-        _game.journal().addEntry(node.quest, static_cast<int>(node.questEntry));
+        const int state = static_cast<int>(node.questEntry);
+        // A one-liner can be heard before its quest has come that far. A quest
+        // doesn't go back, so one that gives no experience and would pass over
+        // an entry that does leaves it where it is.
+        if (!oneLiner || !_game.journal().losesExperience(node.quest, state)) {
+            _game.journal().addEntry(node.quest, state);
+        }
     }
     _game.awardPlotXPByIndex(node.plotIndex, node.plotXPPercentage);
 }
@@ -708,8 +714,7 @@ void Conversation::loadEntry(int index, bool start) {
         attachDialogParticipant(resolveParticipantObject(_currentEntry->speaker, ParticipantSite::Speaker));
     }
 
-    // A one-liner is barked instead of opened: it lists no replies, and
-    // neither its entry nor its reply adds a journal entry or plot experience.
+    // A one-liner is barked instead of opened: it lists no replies.
     const bool oneLiner = start && isOneLiner(*_currentEntry);
 
     // An entry's replies are listed when it ends.
@@ -724,10 +729,11 @@ void Conversation::loadEntry(int index, bool start) {
         // text is barked, and the conversation's end script runs then, with
         // the owner's own end-dialogue script but no other's; a line without
         // text shows and plays nothing and runs no end script. The entry's
-        // actions follow, then the sole reply's, whether or not its condition
-        // holds, all with the owner as the caller. An action can start another
-        // conversation, which then stands. Ending the entry first stops the
-        // update timer from ending it again.
+        // journal entry, plot experience and actions follow, then the sole
+        // reply's, whether or not its condition holds, all with the owner as
+        // the caller. An action can start another conversation, which then
+        // stands. Ending the entry first stops the update timer from ending
+        // it again.
         _endReached = true;
         _game.globalFade().revealDialog(_fadeDialog);
         _entryEnded = true;
@@ -769,12 +775,15 @@ void Conversation::loadEntry(int index, bool start) {
             }
         }
         const Dialog::EntryReply *entry = _currentEntry;
+        applyStatusSummaryEntries(*entry, /*oneLiner=*/true);
         runScripts(*entry, [this, entry]() {
             if (entry->replies.empty()) {
                 finish(/*runsEndScript=*/false);
                 return;
             }
-            runScripts(_dialog->getReply(entry->replies.front().index), [this]() {
+            const auto &reply = _dialog->getReply(entry->replies.front().index);
+            applyStatusSummaryEntries(reply, /*oneLiner=*/true);
+            runScripts(reply, [this]() {
                 finish(/*runsEndScript=*/false);
             });
         });

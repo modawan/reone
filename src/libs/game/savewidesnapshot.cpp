@@ -410,12 +410,17 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
 
     std::vector<std::shared_ptr<Gff>> journal;
     for (const auto &quest : _game._journal.quests()) {
-        journal.push_back(Gff::Builder().type(0)
-                              .field(Gff::Field::newCExoString("JNL_PlotID", quest.plotId))
-                              .field(Gff::Field::newInt("JNL_State", quest.state))
-                              .field(Gff::Field::newDword("JNL_Date", quest.date))
-                              .field(Gff::Field::newDword("JNL_Time", quest.time))
-                              .build());
+        auto record = Gff::Builder()
+                          .type(0)
+                          .field(Gff::Field::newCExoString("JNL_PlotID", quest.plotId))
+                          .field(Gff::Field::newInt("JNL_State", quest.state))
+                          .field(Gff::Field::newDword("JNL_Date", quest.date))
+                          .field(Gff::Field::newDword("JNL_Time", quest.time))
+                          .build();
+        if (quest.shownEntry != quest.state) {
+            put(*record, Gff::Field::newInt("JNL_ShownEntry", quest.shownEntry));
+        }
+        journal.push_back(std::move(record));
     }
     put(*result, Gff::Field::newInt("JNL_SortOrder", _game._journal.sortOrder()));
     put(*result, Gff::Field::newList("JNL_Entries", std::move(journal)));
