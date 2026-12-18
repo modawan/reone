@@ -959,12 +959,12 @@ std::shared_ptr<resource::TwoDA> retailImpactAnimations() {
 
 std::shared_ptr<resource::TwoDA> retailImpactTimes() {
     resource::TwoDA::Builder builder;
-    builder.columns({"hits", "hit1", "hit2", "hit3"});
-    builder.row("87", {"1", "500", "", ""});
-    builder.row("114", {"1", "767", "", ""});
-    builder.row("122", {"1", "500", "", ""});
-    builder.row("204", {"1", "500", "", ""});
-    builder.row("247", {"1", "500", "", ""});
+    builder.columns({"hits", "hit1", "hit2", "hit3", "parry0"});
+    builder.row("87", {"1", "500", "", "", ""});
+    builder.row("114", {"1", "767", "", "", ""});
+    builder.row("122", {"1", "500", "", "", "200"});
+    builder.row("204", {"1", "500", "", "", ""});
+    builder.row("247", {"1", "500", "", "", ""});
     return builder.build();
 }
 
@@ -1086,6 +1086,8 @@ TEST(AttackImpactTiming, missing_rows_and_shots_use_retail_zero_fallback) {
 
     EXPECT_EQ(0, animations.getMeleeImpactTime("not_authored", 0));
     EXPECT_EQ(0, animations.getMeleeImpactTime("g2a1", 1));
+    // An attack past the hit columns has no time, whatever the next column holds.
+    EXPECT_EQ(0, animations.getMeleeImpactTime("g2a1", 3));
 }
 
 TEST(AttackImpactTiming, melee_damage_waits_for_the_authored_impact) {
