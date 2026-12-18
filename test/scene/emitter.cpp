@@ -627,7 +627,9 @@ struct ParticleDrawScene {
     std::shared_ptr<ModelSceneNode> model;
     EmitterSceneNode *emitter {nullptr};
 
-    ParticleDrawScene(ModelNode::Emitter::BlendMode blendMode, glm::vec3 color, float alpha) {
+    ParticleDrawScene(ModelNode::Emitter::BlendMode blendMode, glm::vec3 color, float alpha,
+                      ModelNode::Emitter::RenderMode renderMode = ModelNode::Emitter::RenderMode::Normal,
+                      glm::quat orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) {
         graphicsModule.init();
         audioModule.init();
         resourceModule.init();
@@ -647,10 +649,10 @@ struct ParticleDrawScene {
         auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         auto emitterData = std::make_shared<ModelNode::Emitter>();
         emitterData->updateMode = ModelNode::Emitter::UpdateMode::Single;
-        emitterData->renderMode = ModelNode::Emitter::RenderMode::Normal;
+        emitterData->renderMode = renderMode;
         emitterData->blendMode = blendMode;
         emitterData->textureName = "fx_spark";
-        auto emitterNode = std::make_shared<ModelNode>(1, "emitter", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
+        auto emitterNode = std::make_shared<ModelNode>(1, "emitter", glm::vec3(0.0f), orientation, true, rootNode.get());
         emitterNode->setEmitter(emitterData);
         emitterNode->floatTracks()[ControllerTypes::lifeExp].add(0.0f, 1.0f);
         emitterNode->floatTracks()[ControllerTypes::alphaStart].add(0.0f, alpha);
@@ -764,4 +766,35 @@ TEST(EmitterSceneNode, wind_carries_particles_of_emitters_it_affects) {
     EXPECT_GT(particlePosition("windy").x, 0.0f);
     EXPECT_LT(particlePosition("windy").x, 2.0f);
     EXPECT_FLOAT_EQ(0.0f, particlePosition("still").x);
+}
+
+// An emitter that is not two-sided shows a quad from its front only, so the
+// way a quad faces decides whether it is seen at all.
+TEST(EmitterParticleDraw, a_quad_flat_across_the_emitters_z_axis_faces_the_way_the_axis_points) {
+    // The emitter's Z axis points down the world's -Y, as a thruster's points back.
+    auto back = glm::angleAxis(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
+    ParticleDrawScene scene(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(1.0f), 1.0f,
+                            ModelNode::Emitter::RenderMode::BillboardToLocalZ, back);
+    ASSERT_TRUE(scene.emitter);
+
+    auto pass = scene.draw();
+
+    ASSERT_EQ(1, pass.particles.size());
+    auto front = glm::cross(glm::vec3(pass.particles[0].right), glm::vec3(pass.particles[0].up));
+    EXPECT_NEAR(0.0f, front.x, 1e-5f);
+    EXPECT_NEAR(-1.0f, front.y, 1e-5f);
+    EXPECT_NEAR(0.0f, front.z, 1e-5f);
+}
+
+TEST(EmitterParticleDraw, a_quad_flat_on_the_ground_faces_up) {
+    auto back = glm::angleAxis(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
+    ParticleDrawScene scene(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(1.0f), 1.0f,
+                            ModelNode::Emitter::RenderMode::BillboardToWorldZ, back);
+    ASSERT_TRUE(scene.emitter);
+
+    auto pass = scene.draw();
+
+    ASSERT_EQ(1, pass.particles.size());
+    auto front = glm::cross(glm::vec3(pass.particles[0].right), glm::vec3(pass.particles[0].up));
+    EXPECT_EQ(glm::vec3(0.0f, 0.0f, 1.0f), front);
 }
