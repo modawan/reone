@@ -18,6 +18,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <utility>
 
 #include "reone/resource/parser/gff/jrl.h"
@@ -57,6 +58,8 @@ public:
         uint32_t time {0};
         /** The quest arrived or moved on, and the player has not read it in the journal since. Not saved. */
         bool unread {false};
+        /** The entry the journal shows: the state's own, or the last shown before it when the quest has none for it. */
+        int shownEntry {0};
     };
 
     Journal(resource::IGffs &gffs, resource::IStrings &strings, resource::ITwoDAs &twoDas) :
@@ -75,18 +78,30 @@ public:
      * Add a quest, or advance an existing one to a higher state. A quest not
      * yet given counts as at state 0, and a negative state is never given. A
      * lower or equal state is only applied when allowOverrideHigher is true;
-     * the quest is then stamped, announced and gives its experience again.
+     * the quest is then stamped, announced and gives its experience again. A
+     * state the quest has no entry for leaves the entry shown as it was.
      *
      * @param state ID of a journal entry within the quest category
      * @return true if the quest was given the state
      */
     bool addEntry(const std::string &plotId, int state, bool allowOverrideHigher = false);
 
+    /**
+     * Whether giving a quest the state would only lose experience: the
+     * state's own entry gives none, and one between the state the quest has
+     * and \p state does.
+     */
+    bool losesExperience(const std::string &plotId, int state);
+
     /** @return true if a quest with the given plot ID was removed */
     bool removeEntry(const std::string &plotId);
 
-    /** Set quest state verbatim, e.g. when restoring from a savegame. */
-    void restoreEntry(std::string plotId, int state, uint32_t date, uint32_t time);
+    /**
+     * Set quest state verbatim, e.g. when restoring from a savegame.
+     *
+     * @param shownEntry ID of the entry shown, the state's own when none
+     */
+    void restoreEntry(std::string plotId, int state, uint32_t date, uint32_t time, std::optional<int> shownEntry = std::nullopt);
 
     /** The player has read the quest with the given plot ID in the journal. */
     void markRead(const std::string &plotId);
@@ -94,7 +109,7 @@ public:
     /** @return state of the quest with the given plot ID, or 0 if not present */
     int getEntryState(const std::string &plotId) const;
 
-    /** @return true if the current entry of the quest ends it */
+    /** @return true if the entry shown of the quest ends it */
     bool isCompleted(const std::string &plotId);
 
     /** @return true if a quest still under way has not been read since it arrived or moved on */
@@ -119,6 +134,8 @@ public:
 
     std::string getQuestName(const std::string &plotId);
     std::string getEntryText(const std::string &plotId, int state);
+    /** @return text of the entry shown of the quest, or none if not present */
+    std::string getShownText(const std::string &plotId);
 
     /** Quests in the order they were received. */
     const std::vector<Quest> &quests() const { return _quests; }

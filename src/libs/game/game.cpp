@@ -2866,6 +2866,11 @@ bool Game::leaveSourceModule(ModuleLoad &load) {
         error("Source module exit script failed: " + std::string(e.what()), LogChannel::Loading);
         return false;
     }
+    try {
+        _module->runOnClientLeaveScript();
+    } catch (const std::exception &e) {
+        error("Source module leave script failed: " + std::string(e.what()), LogChannel::Loading);
+    }
     clearDepartingActions();
     sourceWorkingState = prepareCurrentModuleWorkingState(name);
     if (!sourceWorkingState) {
@@ -4295,7 +4300,9 @@ void Game::deserializeJournal(const resource::Gff &ptGff) {
         int state = jnlEntry->getInt("JNL_State");
         uint32_t date = jnlEntry->getUint("JNL_Date");
         uint32_t time = jnlEntry->getUint("JNL_Time");
-        _journal.restoreEntry(std::move(plotId), state, date, time);
+        int shownEntry = state;
+        jnlEntry->readInt(shownEntry, "JNL_ShownEntry");
+        _journal.restoreEntry(std::move(plotId), state, date, time, shownEntry);
     }
 }
 

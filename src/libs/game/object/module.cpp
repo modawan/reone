@@ -345,6 +345,7 @@ void Module::loadInfo(const resource::generated::IFO &ifo) {
     _info.onEquipItem = boost::to_lower_copy(ifo.Mod_OnEquipItem);
     _info.onPlayerDeath = boost::to_lower_copy(ifo.Mod_OnPlrDeath);
     _info.onClientEnter = boost::to_lower_copy(ifo.Mod_OnClientEntr);
+    _info.onClientLeave = boost::to_lower_copy(ifo.Mod_OnClientLeav);
     _info.onPlayerLevelUp = boost::to_lower_copy(ifo.Mod_OnPlrLvlUp);
     _onHeartbeat = boost::to_lower_copy(ifo.Mod_OnHeartbeat);
 
@@ -476,6 +477,17 @@ void Module::receiveClientEntered(const Creature &player) {
     _lastEnteredId = player.id();
     if (!_info.onClientEnter.empty()) {
         _game.scriptRunner().run(_info.onClientEnter, id());
+    }
+}
+
+void Module::runOnClientLeaveScript() {
+    auto player = _game.party().player();
+    if (!player) {
+        return;
+    }
+    _lastLeftId = player->id();
+    if (!_info.onClientLeave.empty()) {
+        _game.scriptRunner().run(_info.onClientLeave, id());
     }
 }
 

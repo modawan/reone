@@ -144,18 +144,38 @@ bool Journal::addEntry(const std::string &plotId, int state, bool allowOverrideH
     const auto [date, time] = _clock ? _clock() : std::pair<uint32_t, uint32_t>(0, 0);
     if (quest) {
         quest->state = state;
+        if (entry) {
+            quest->shownEntry = state;
+        }
         quest->date = date;
         quest->time = time;
         quest->unread = true;
     } else {
-        _quests.push_back({plotId, state, date, time, true});
+        _quests.push_back({plotId, state, date, time, true, state});
     }
     // A quest the global journal does not name is listed unannounced. One
-    // given the state it has is announced again, with its experience.
+    // given the state it has is announced again, with its experience. The
+    // notice says the quest is finished when the entry shown ends it.
     if (category) {
-        notifyQuestChanged(category, entry && entry->end, entry ? entry->xpPercentage : 0.0f);
+        notifyQuestChanged(category, isCompleted(plotId), entry ? entry->xpPercentage : 0.0f);
     }
     return true;
+}
+
+bool Journal::losesExperience(const std::string &plotId, int state) {
+    const JRL::Category *category = findCategory(plotId);
+    if (!category || plotXP(category->plotIndex) <= 0) {
+        return false;
+    }
+    const JRL::Entry *own = findEntry(plotId, state);
+    if (own && own->xpPercentage > 0.0f) {
+        return false;
+    }
+    const int current = getEntryState(plotId);
+    return std::any_of(category->entries.begin(), category->entries.end(), [current, state](const JRL::Entry &entry) {
+        const int id = static_cast<int>(entry.id);
+        return id > current && id < state && entry.xpPercentage > 0.0f;
+    });
 }
 
 bool Journal::hasNewEntries() {
@@ -206,15 +226,16 @@ bool Journal::removeEntry(const std::string &plotId) {
     return false;
 }
 
-void Journal::restoreEntry(std::string plotId, int state, uint32_t date, uint32_t time) {
+void Journal::restoreEntry(std::string plotId, int state, uint32_t date, uint32_t time, std::optional<int> shownEntry) {
     Quest *quest = findQuest(plotId);
     if (quest) {
         quest->state = state;
+        quest->shownEntry = shownEntry.value_or(state);
         quest->date = date;
         quest->time = time;
         return;
     }
-    _quests.push_back({std::move(plotId), state, date, time});
+    _quests.push_back({std::move(plotId), state, date, time, false, shownEntry.value_or(state)});
 }
 
 int Journal::getEntryState(const std::string &plotId) const {
@@ -231,7 +252,7 @@ bool Journal::isCompleted(const std::string &plotId) {
     if (!quest) {
         return false;
     }
-    const JRL::Entry *entry = findEntry(plotId, quest->state);
+    const JRL::Entry *entry = findEntry(plotId, quest->shownEntry);
     return entry && entry->end;
 }
 
@@ -256,6 +277,11 @@ std::string Journal::getEntryText(const std::string &plotId, int state) {
         return "";
     }
     return resolveLocText(entry->text);
+}
+
+std::string Journal::getShownText(const std::string &plotId) {
+    const Quest *quest = findQuest(plotId);
+    return quest ? getEntryText(plotId, quest->shownEntry) : "";
 }
 
 } // namespace game

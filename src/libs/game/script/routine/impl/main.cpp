@@ -525,14 +525,16 @@ static Variable GetEnteringObject(const std::vector<Variable> &args, const Routi
 }
 
 static Variable GetExitingObject(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute: the object that last left the caller; only areas, triggers,
-    // encounters and areas of effect keep one.
+    // Execute: the object that last left the caller; only the module, areas,
+    // triggers, encounters and areas of effect keep one.
     const Variable *callerArg = ctx.execution.findArg(ArgKind::Caller);
     auto caller = callerArg ? ctx.game.getObjectById(callerArg->objectId) : nullptr;
     if (!caller) {
         return Variable::ofObject(kObjectInvalid);
     }
     switch (caller->type()) {
+    case ObjectType::Module:
+        return Variable::ofObject(static_cast<const Module &>(*caller).lastLeftId());
     case ObjectType::Area:
         return Variable::ofObject(static_cast<const Area &>(*caller).lastLeftId());
     case ObjectType::Trigger:

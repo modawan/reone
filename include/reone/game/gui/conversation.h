@@ -414,7 +414,7 @@ private:
      * the call.
      */
     void runScripts(const resource::Dialog::EntryReply &node, std::function<void()> rest = nullptr);
-    void applyStatusSummaryEntries(const resource::Dialog::EntryReply &node);
+    void applyStatusSummaryEntries(const resource::Dialog::EntryReply &node, bool oneLiner = false);
     /** Set or clear the video effect for the current entry's camera shot. */
     void applyShotVideoEffect();
 

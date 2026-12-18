@@ -20,6 +20,7 @@
 
 #include "reone/game/gui/ingame/journal.h"
 #include "reone/game/journal.h"
+#include "reone/resource/2da.h"
 #include "reone/resource/gff.h"
 
 #include "../fixtures/resource.h"
@@ -214,6 +215,46 @@ TEST_F(JournalTest, should_derive_completion_from_current_entry_end_flag) {
 
     _journal->addEntry("test_plot", 20);
     EXPECT_TRUE(_journal->isCompleted("test_plot"));
+}
+
+TEST_F(JournalTest, should_keep_showing_last_entry_at_state_without_one) {
+    EXPECT_FALSE(_journal->addEntry("test_plot", 0));
+    EXPECT_TRUE(_journal->quests().empty());
+
+    EXPECT_CALL(_strings, getText(123)).WillRepeatedly(Return("all done"));
+    // The notice of a change names the quest.
+    EXPECT_CALL(_strings, getText(42)).WillRepeatedly(Return("Test Quest"));
+    _journal->addEntry("test_plot", 20);
+    bool noticeEnds = false;
+    _journal->setOnQuestChanged([&noticeEnds](const Journal::EntryChange &change) { noticeEnds = change.end; });
+    EXPECT_TRUE(_journal->addEntry("test_plot", 33, true));
+
+    EXPECT_EQ(33, _journal->getEntryState("test_plot"));
+    EXPECT_EQ("all done", _journal->getShownText("test_plot"));
+    EXPECT_TRUE(_journal->isCompleted("test_plot"));
+    EXPECT_TRUE(noticeEnds);
+}
+
+TEST_F(JournalTest, should_tell_when_a_state_only_loses_experience) {
+    // The quest's plot, 4, gives nothing until the plots are read.
+    EXPECT_FALSE(_journal->losesExperience("test_plot", 30));
+
+    TwoDA::Builder plots;
+    plots.columns({"label", "xp"});
+    for (int plot = 0; plot < 5; ++plot) {
+        plots.row({"plot", "1000"});
+    }
+    EXPECT_CALL(_twoDas, get("plot")).WillOnce(Return(std::shared_ptr<TwoDA>(plots.build())));
+    _journal->init();
+
+    // State 30 gives nothing and passes over 10 and 20. State 20 passes over
+    // 10, but gives experience itself.
+    EXPECT_TRUE(_journal->losesExperience("test_plot", 30));
+    EXPECT_FALSE(_journal->losesExperience("test_plot", 20));
+    EXPECT_FALSE(_journal->losesExperience("unknown_plot", 30));
+
+    _journal->addEntry("test_plot", 20);
+    EXPECT_FALSE(_journal->losesExperience("test_plot", 30));
 }
 
 TEST_F(JournalTest, should_resolve_quest_name_and_entry_text) {
