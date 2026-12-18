@@ -1349,6 +1349,10 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
         put(record, Gff::Field::newInt(
                         "AssignedPup", creature._assignedPuppet));
     }
+    if (_game.isTSL()) {
+        // A field label holds sixteen characters, so this one is cut short.
+        put(record, Gff::Field::newByte("ForceAlwaysUpdat", creature.forceAlwaysUpdate() != 0));
+    }
     put(record, Gff::Field::newWord("FactionID", static_cast<uint16_t>(creature._faction)));
     put(record, Gff::Field::newWord("Appearance_Type", creature._appearance));
     put(record, Gff::Field::newByte("UseBackupHead", creature._useBackupHead));
