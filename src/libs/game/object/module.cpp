@@ -505,11 +505,15 @@ void Module::getEntryPoint(const std::string &waypoint, glm::vec3 &position, flo
     facing = _info.entryFacing;
 
     if (!waypoint.empty()) {
-        std::shared_ptr<Object> object(
-            _area->getObjectByTag(boost::to_lower_copy(waypoint)));
-        if (object) {
-            position = object->position();
-            facing = object->getFacing();
+        // Only a waypoint of the tag is an entry.
+        const std::string tag(boost::to_lower_copy(waypoint));
+        const auto &waypoints = _area->getObjectsByType(ObjectType::Waypoint);
+        const auto found = std::find_if(waypoints.begin(), waypoints.end(), [&tag](const auto &object) {
+            return object->tag() == tag;
+        });
+        if (found != waypoints.end()) {
+            position = (*found)->position();
+            facing = (*found)->getFacing();
         } else {
             debug(LogChannel::Loading, "Module entry '%s' not found; using default entry", waypoint);
         }

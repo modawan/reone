@@ -4222,12 +4222,25 @@ TEST(TransitionEntryResolution, matches_odyssey_entry_tags_case_insensitively) {
     EXPECT_EQ(absent.first, defaultPosition);
     EXPECT_FLOAT_EQ(absent.second, defaultFacing);
 
+    // Another kind of object with the tag, though first, is no entry.
+    auto namesake = game.newPlaceable();
+    namesake->setTag("entryfoo");
+    namesake->setPosition(glm::vec3(7.0f, 8.0f, 9.0f));
+    area->add(namesake);
     addEntryWaypoint(game, area, "EntryFoo", {1.0f, 2.0f, 3.0f});
     addEntryWaypoint(game, area, "entryfoo", {4.0f, 5.0f, 6.0f});
 
     auto resolved = TestGameModule::resolveModuleEntry(
         *module, "ENTRYFOO", defaultPosition, defaultFacing);
     EXPECT_EQ(resolved.first, glm::vec3(1.0f, 2.0f, 3.0f));
+
+    // An object of the tag with no waypoint of it is no entry either.
+    auto lone = game.newPlaceable();
+    lone->setTag("loneplaceable");
+    lone->setPosition(glm::vec3(7.0f, 8.0f, 9.0f));
+    area->add(lone);
+    EXPECT_EQ(TestGameModule::resolveModuleEntry(*module, "loneplaceable", defaultPosition, defaultFacing).first,
+              defaultPosition);
 }
 
 TEST(LinkedDoorTransition, should_reject_unlinked_unsupported_or_incomplete_metadata) {
