@@ -1641,6 +1641,8 @@ public:
      * the point, when there is no walkmesh or when the creature is off it.
      */
     std::optional<glm::vec3> walkablePointBeside(const Object &target, const glm::vec3 &point) const;
+    /** Ends the walk an action gave the creature; a push or leap carrying it goes on. */
+    void stopWalking();
     void clearPath();
     /** Gives the path back to \p pathfinder, the area's pool it was planned from. */
     void clearPath(Pathfinder &pathfinder);

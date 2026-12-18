@@ -1439,6 +1439,10 @@ bool Object::executeActions(float dt) {
         if (!action->isCompleted()) {
             action->complete();
         }
+        // A dropped action takes its walk with it.
+        if (creature) {
+            creature->stopWalking();
+        }
         return true;
     }
     const glm::vec3 position {_position};

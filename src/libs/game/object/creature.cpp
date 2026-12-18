@@ -10185,10 +10185,11 @@ bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float
     }
 
     if (_path && !updatePath(pf, *_path, position())) {
-        // Lost the path and cannot recalculate.
+        // Lost the path and cannot recalculate: the walk stops.
         releasePath(pf, *_path);
         _path = std::nullopt;
         _navigationFailed = true;
+        setMovementType(MovementType::None);
         return false;
     }
 
@@ -10323,9 +10324,12 @@ bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float
     _path = createPath(pf, position(), dest);
     if (!_path) {
         // No path is found either when none reaches the destination or when
-        // every path slot is taken. Only the first is a failure: the second
-        // plans again next frame.
+        // every path slot is taken. Only the first is a failure, and the walk
+        // stops: the second plans again next frame.
         _navigationFailed = !pathExists(pf, position(), dest);
+        if (_navigationFailed) {
+            setMovementType(MovementType::None);
+        }
         return false;
     }
     _pathNode = walkingNode();
@@ -10913,6 +10917,12 @@ void Creature::clearPath() {
         return;
     }
     clearPath(_game.module()->area()->pathfinder());
+}
+
+void Creature::stopWalking() {
+    if (!_forcedMove) {
+        setMovementType(MovementType::None);
+    }
 }
 
 void Creature::clearPath(Pathfinder &pathfinder) {
