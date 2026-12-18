@@ -38,7 +38,10 @@ struct ResourceContainerPair {
     std::optional<ResourceSourceBucket> bucket;
     ResourceSourceForm form;
     std::filesystem::path path;
+    /// Names the mount, in every list that holds it.
     ResourceMountToken sequence {0};
+    /// When this list took it in.
+    ResourceMountToken entered {0};
 };
 
 using ResourceContainerList = ResourceSourceList<ResourceContainerPair>;
@@ -82,7 +85,8 @@ public:
     /// rollbackTo by hand.
     virtual ResourceMountToken mountToken() const = 0;
 
-    /// Retire every source mounted at or after the token, whatever its owner.
+    /// Retire every source that entered this list at or after the token,
+    /// whatever its owner.
     virtual void rollbackTo(ResourceMountToken token) = 0;
 
     virtual void addEXE(const std::filesystem::path &path,
@@ -151,16 +155,18 @@ public:
     virtual ResourceViewIdentity viewIdentity(const std::set<ResourceOwner> &excludedOwners) const = 0;
 
     /**
-     * The sources mounted at or after the token, in the order they were
-     * mounted, each with the container it reads through.
+     * The sources that entered this list at or after the token, in the order
+     * they entered, each with the container it reads through.
      */
     virtual std::vector<ResourceContainerPair> mountsSince(ResourceMountToken token) const = 0;
     /**
      * Mounts a source another list has already opened, under the owner and in
-     * the bucket it has there. It is mounted as any other source is, and
-     * takes a token of this list; the container is shared, not opened again.
-     * Adopting what mountsSince gave, in that order, leaves the sources
-     * ranked as they were in the list they came from.
+     * the bucket it has there; the container is shared, not opened again. It
+     * is the same mount, so lookups it answers report the source they
+     * reported there. It enters this list at the next token, so a rollback to
+     * a token read before it was adopted takes it back out. Adopting what
+     * mountsSince gave, in that order, leaves the sources ranked as they were
+     * in the list they came from.
      */
     virtual void adopt(ResourceContainerPair mount) = 0;
 };
@@ -222,7 +228,7 @@ public:
 
     std::vector<ResourceContainerPair> mountsSince(ResourceMountToken token) const override;
     void adopt(ResourceContainerPair mount) override {
-        _containers.add(std::move(mount));
+        _containers.adopt(std::move(mount));
     }
 
     const ResourceContainerList &containers() const { return _containers; }

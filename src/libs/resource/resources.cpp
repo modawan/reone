@@ -173,12 +173,12 @@ std::unique_ptr<IResources> Resources::detached(const std::set<ResourceOwner> &e
 std::vector<ResourceContainerPair> Resources::mountsSince(ResourceMountToken token) const {
     std::vector<ResourceContainerPair> mounts;
     for (const auto &container : _containers) {
-        if (container.sequence >= token) {
+        if (container.entered >= token) {
             mounts.push_back(container);
         }
     }
     std::sort(mounts.begin(), mounts.end(), [](const auto &left, const auto &right) {
-        return left.sequence < right.sequence;
+        return left.entered < right.entered;
     });
     return mounts;
 }
