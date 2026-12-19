@@ -1597,6 +1597,8 @@ void Creature::loadHeadProperties(const TwoDA &appearances) {
     for (size_t band = 0; band < kHeadAlignmentTextureColumns.size(); ++band) {
         _headAlignmentTextures[band] = heads ? boost::to_lower_copy(heads->getString(head, kHeadAlignmentTextureColumns[band])) : std::string();
     }
+    // Only TSL's heads have an alternate texture.
+    _headAlternateTexture = heads && _game.isTSL() ? boost::to_lower_copy(heads->getString(head, "alttexture")) : std::string();
 }
 
 std::string Creature::portraitResRefForGoodEvil() const {
@@ -11626,7 +11628,12 @@ void Creature::finalizeModel(ModelSceneNode &body) {
             std::shared_ptr<ModelSceneNode> headSceneNode(sceneGraph.newModel(headModel, ModelUsage::Creature));
             body.attach(g_headHookNode, *headSceneNode);
             _headAlignmentTexture.clear();
-            applyHeadAlignment(*headSceneNode);
+            applyHeadTexture(*headSceneNode, getHeadAlignmentTextureName());
+            // A new head whose good/evil texture doesn't exist shows its
+            // alternate one.
+            if (_headAlignmentTexture.empty()) {
+                applyHeadTexture(*headSceneNode, _headAlternateTexture);
+            }
             if (maskModel) {
                 auto maskSceneNode = sceneGraph.newModel(maskModel, ModelUsage::Equipment);
                 headSceneNode->attach(g_maskHookNode, *maskSceneNode);
@@ -11832,22 +11839,23 @@ void Creature::wearBackupHead() {
 }
 
 // A head has a texture for each dark side band and, in TSL, for good/evil of
-// 70 and above and of 90 and above; between them it shows its own.
+// 70 and above and of 90 and above. Between them, and in a band without one, it
+// shows its alternate texture, or its own when it has none.
 std::string Creature::getHeadAlignmentTextureName() const {
     if (_modelType != Creature::ModelType::Character) {
         return "";
     }
+    std::string name;
     if (_goodEvil <= kEvilMaxGoodEvil) {
         const size_t band = _goodEvil <= kVeryVeryVeryEvilMaxGoodEvil ? 0
                             : _goodEvil <= kVeryVeryEvilMaxGoodEvil   ? 1
                             : _goodEvil <= kVeryEvilMaxGoodEvil       ? 2
                                                                       : 3;
-        return _headAlignmentTextures[band];
+        name = _headAlignmentTextures[band];
+    } else if (_game.isTSL() && _goodEvil >= kGoodMinGoodEvil) {
+        name = _headAlignmentTextures[_goodEvil >= kVeryGoodMinGoodEvil ? 5 : 4];
     }
-    if (_game.isTSL() && _goodEvil >= kGoodMinGoodEvil) {
-        return _headAlignmentTextures[_goodEvil >= kVeryGoodMinGoodEvil ? 5 : 4];
-    }
-    return "";
+    return name.empty() ? _headAlternateTexture : name;
 }
 
 // TSL's evil body texture column for armour of a body variation, 0 for A:
@@ -11899,8 +11907,7 @@ std::string Creature::getEvilBodyTextureName() const {
     return texture->second + "01";
 }
 
-void Creature::applyHeadAlignment(ModelSceneNode &head) {
-    auto name = getHeadAlignmentTextureName();
+void Creature::applyHeadTexture(ModelSceneNode &head, std::string name) {
     if (name.empty() || name == _headAlignmentTexture) {
         return;
     }
@@ -11949,7 +11956,7 @@ void Creature::updateAlignmentTextures() {
         updateModel();
         return;
     }
-    applyHeadAlignment(*head);
+    applyHeadTexture(*head, getHeadAlignmentTextureName());
 }
 
 std::string Creature::getMaskModelName() const {

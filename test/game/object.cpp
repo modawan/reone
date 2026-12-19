@@ -71,8 +71,11 @@
 #include "reone/graphics/animation.h"
 #include "reone/graphics/camera/perspective.h"
 #include "reone/graphics/font.h"
+#include "reone/graphics/material.h"
+#include "reone/graphics/mesh.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
+#include "reone/graphics/texture.h"
 #include "reone/graphics/walkmesh.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
@@ -84,10 +87,12 @@
 #include "reone/scene/collision.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/dummy.h"
+#include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/sound.h"
 #include "reone/scene/node/trigger.h"
 #include "reone/scene/node/walkmesh.h"
+#include "reone/scene/render/pass.h"
 #include "reone/script/executioncontext.h"
 #include "reone/script/program.h"
 #include "reone/system/exception/validation.h"
@@ -1003,6 +1008,59 @@ std::shared_ptr<graphics::Model> makeModel(
         1.0f);
 }
 
+// Records the main texture of each mesh drawn.
+class MainTextureRecorder : public scene::IRenderPass {
+public:
+    std::vector<std::string> names;
+
+    void draw(graphics::Mesh &, graphics::Material &material, const glm::mat4 &, const glm::mat4 &) override {
+        names.push_back(material.mainTexture()->get().name());
+    }
+
+    void drawSkinned(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &) override {}
+    void drawDangly(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
+    void drawSaber(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
+    void drawBillboard(graphics::Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
+    void drawParticles(graphics::Texture &, graphics::FaceCullMode, bool, const glm::ivec2 &, const std::vector<scene::ParticleInstance> &) override {}
+    void drawProjectedBeam(graphics::Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
+    void drawGrass(float, float, const glm::vec3 &, bool, graphics::Texture &, std::optional<std::reference_wrapper<graphics::Texture>> &, const std::vector<scene::GrassInstance> &) override {}
+    void drawAABB(const std::vector<glm::vec4> &) override {}
+    void drawImage(graphics::Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4, scene::ImageAlphaMode, int) override {}
+    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
+    void drawImages(graphics::Texture *, const std::vector<graphics::ImageQuad> &, glm::vec4, scene::ImageAlphaMode, int) override {}
+};
+
+// A model of a mesh for each of \p textures, named mesh0 and on, with a hook.
+std::shared_ptr<graphics::Model> makeTexturedModel(std::string name, const std::string &hook, const std::vector<std::string> &textures) {
+    const glm::quat unrotated(1.0f, 0.0f, 0.0f, 0.0f);
+    auto root = std::make_shared<graphics::ModelNode>(0, "root_node", glm::vec3(0.0f), unrotated, true, nullptr);
+    root->addChild(std::make_shared<graphics::ModelNode>(1, hook, glm::vec3(0.0f), unrotated, true, root.get()));
+    for (size_t i = 0; i < textures.size(); ++i) {
+        graphics::Mesh::VertexLayout layout;
+        layout.stride = 3 * sizeof(float);
+        layout.offPosition = 0;
+        auto mesh = std::make_shared<graphics::ModelNode::TriangleMesh>();
+        mesh->mesh = std::make_shared<graphics::Mesh>(std::vector<float> {0.0f, 0.0f, 0.0f}, layout, std::vector<graphics::Mesh::Face>());
+        mesh->render = true;
+        mesh->diffuseMap = textures[i];
+        auto node = std::make_shared<graphics::ModelNode>(static_cast<uint16_t>(2 + i), "mesh" + std::to_string(i), glm::vec3(0.0f), unrotated, true, root.get());
+        node->setMesh(std::move(mesh));
+        root->addChild(std::move(node));
+    }
+    return std::make_shared<graphics::Model>(
+        std::move(name), graphics::MdlClassification::character, std::move(root),
+        std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f);
+}
+
+// The main textures a model's meshes are drawn in, in the order of their names.
+std::vector<std::string> drawnTextures(scene::ModelSceneNode &model, int meshCount) {
+    MainTextureRecorder pass;
+    for (int i = 0; i < meshCount; ++i) {
+        static_cast<scene::MeshSceneNode *>(model.getNodeByName("mesh" + std::to_string(i)))->render(pass);
+    }
+    return pass.names;
+}
+
 std::shared_ptr<Dialog> makeRoutingDialog() {
     auto dialog = std::make_shared<Dialog>();
     dialog->startEntries.push_back(Dialog::EntryReplyLink {0});
@@ -1328,6 +1386,86 @@ TEST(EquipmentStack, equips_a_restored_stun_baton_stack_on_an_empty_party_member
     EXPECT_FALSE(bastila->getEquippedItem(InventorySlots::leftWeapon));
     EXPECT_EQ(bastila->id(), candidate->owner());
     EXPECT_EQ(sharedInventory->id(), batonStack->owner());
+}
+
+// A TSL head wears the alternate texture its row names wherever none of its
+// good/evil textures applies. A good/evil texture that doesn't exist leaves a
+// head already shown as it is, and a new one in its alternate texture.
+TEST(Creature, should_show_a_tsl_heads_alternate_texture_where_no_good_evil_texture_applies) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    // Creatures update in the active module.
+    TestGameModule::setActiveModuleArea(game, game.newArea());
+    graphics::GraphicsOptions graphicsOptions;
+    scene::SceneGraph graph(
+        "test",
+        engine.sceneModule().renderPipelineFactory(),
+        graphicsOptions,
+        engine.services().graphics,
+        engine.services().audio,
+        engine.services().resource);
+    EXPECT_CALL(engine.sceneModule().graphs(), get(_)).WillRepeatedly(ReturnRef(graph));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get(_)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder()
+                .columns({"modeltype", "modela", "normalhead"})
+                .row({"B", "body", "0"})
+                .build())));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("heads"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder()
+                .columns({"head", "alttexture", "headtexvvve", "headtexvve", "headtexve", "headtexe"})
+                .row({"head", "Alternate", "dark", "", "absent", "darker"})
+                .row({"head", "", "dark", "", "", ""})
+                .build())));
+    EXPECT_CALL(engine.resourceModule().models(), get("body"))
+        .WillRepeatedly(Return(makeTexturedModel("body", Creature::kHeadHookNode, {})));
+    EXPECT_CALL(engine.resourceModule().models(), get("head"))
+        .WillRepeatedly(Return(makeTexturedModel("head", "gogglehook", {"skin", "teeth"})));
+    EXPECT_CALL(engine.resourceModule().textures(), get(_, _))
+        .WillRepeatedly(Invoke([](const std::string &name, graphics::TextureUsage) {
+            return name == "absent" ? nullptr : std::make_shared<graphics::Texture>(name, graphics::TextureType::TwoDim, graphics::Texture::Properties());
+        }));
+
+    auto creature = game.newCreature();
+    creature->setAppearance(0);
+    creature->setGoodEvil(50);
+    creature->loadAppearance();
+    const auto head = [&creature]() {
+        auto body = std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode());
+        return static_cast<scene::ModelSceneNode *>(body->getAttachment(Creature::kHeadHookNode));
+    };
+    const auto turnTo = [&creature](int goodEvil) {
+        creature->setGoodEvil(goodEvil);
+        creature->update(0.0f);
+    };
+    const std::vector<std::string> own {"skin", "teeth"};
+    const std::vector<std::string> alternate {"alternate", "alternate"};
+    const std::vector<std::string> dark {"dark", "dark"};
+    ASSERT_TRUE(head());
+
+    EXPECT_EQ(alternate, drawnTextures(*head(), 2)) << "new, neutral";
+    const auto *shown = head();
+    turnTo(10);
+    EXPECT_EQ(dark, drawnTextures(*head(), 2)) << "in a band with a texture";
+    turnTo(20);
+    EXPECT_EQ(alternate, drawnTextures(*head(), 2)) << "in a band without one";
+    turnTo(10);
+    turnTo(30);
+    EXPECT_EQ(dark, drawnTextures(*head(), 2)) << "moved to a band whose texture doesn't exist";
+    EXPECT_EQ(shown, head()) << "the same head throughout";
+    creature->changeAppearance(0);
+    EXPECT_EQ(alternate, drawnTextures(*head(), 2)) << "new, in a band whose texture doesn't exist";
+
+    creature->duplicateHead(1);
+    EXPECT_EQ(own, drawnTextures(*head(), 2)) << "a head without an alternate texture";
+    turnTo(10);
+    EXPECT_EQ(dark, drawnTextures(*head(), 2));
+    turnTo(50);
+    EXPECT_EQ(own, drawnTextures(*head(), 2)) << "back to the model's own";
 }
 
 TEST(Creature, should_activate_and_deactivate_lightsabers_in_both_hands_with_combat) {
