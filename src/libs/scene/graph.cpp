@@ -1046,10 +1046,19 @@ std::vector<LightSceneNode *> SceneGraph::computeClosestLights(int count, bool o
         distances.push_back(std::make_pair(light, distance2));
     }
 
-    // Sort lights by that distance to the camera. Directional lights are prioritizied
-    sort(distances.begin(), distances.end(), [](auto &a, auto &b) {
+    // Sort lights by that distance to the camera. Lights measured across the
+    // ground go by their priority first, the lowest number first. Directional
+    // lights are prioritizied
+    sort(distances.begin(), distances.end(), [onGround](auto &a, auto &b) {
         auto aLight = a.first;
         auto bLight = b.first;
+        if (onGround) {
+            const int aPriority = aLight->modelNode().light()->priority;
+            const int bPriority = bLight->modelNode().light()->priority;
+            if (aPriority != bPriority) {
+                return aPriority < bPriority;
+            }
+        }
         if (aLight->isDirectional() && !bLight->isDirectional()) {
             return true;
         }
