@@ -33,6 +33,7 @@
 #include "reone/game/reputes.h"
 #include "reone/game/script/runner.h"
 #include "reone/game/shaperules.h"
+#include "reone/game/transitioncandidate.h"
 #include "reone/game/twodautil.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/di/services.h"
@@ -675,8 +676,7 @@ bool Trigger::isIn(const glm::vec3 &point) const {
         const float radius = trapRadius();
         return glm::dot(offset, offset) <= radius * radius;
     }
-    auto sceneNode = std::static_pointer_cast<TriggerSceneNode>(_sceneNode);
-    return sceneNode && sceneNode->isIn(glm::vec2(point)) && isAtLevel(point);
+    return isInPolygon2D(glm::vec2(point - _position), _geometry) && isAtLevel(point);
 }
 
 bool Trigger::crosses(const glm::vec3 &from, const glm::vec3 &to) const {

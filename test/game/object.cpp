@@ -3592,6 +3592,42 @@ TEST(LinkedDoorTransition, should_reject_unlinked_unsupported_or_incomplete_meta
     EXPECT_TRUE(area->getObjectsByType(ObjectType::Trigger).empty());
 }
 
+// The Dune Sea's border triggers wrap two edges of the map in one outline, and
+// the ground between the arms is no part of them.
+TEST(TriggerOutline, the_ground_between_the_arms_of_a_bent_trigger_is_outside_it) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    testSceneGraph(engine);
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("traps"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().build())));
+    std::vector<std::shared_ptr<Gff>> geometry;
+    for (const auto &point : std::vector<glm::vec2> {
+             {0.0f, 0.0f}, {10.0f, 0.0f}, {10.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 10.0f}, {0.0f, 10.0f}}) {
+        geometry.push_back(Gff::Builder()
+                               .field(Gff::Field::newFloat("PointX", point.x))
+                               .field(Gff::Field::newFloat("PointY", point.y))
+                               .field(Gff::Field::newFloat("PointZ", 0.0f))
+                               .build());
+    }
+    auto trigger = game.newTrigger();
+    trigger->deserialize(*Gff::Builder()
+                              .field(Gff::Field::newInt("Type", 0))
+                              .field(Gff::Field::newList("Geometry", std::move(geometry)))
+                              .build(),
+                         SerializedIdentityContext::templateResource());
+    const glm::vec3 origin {100.0f, 50.0f, 0.0f};
+    trigger->setPosition(origin);
+
+    EXPECT_TRUE(trigger->isIn(origin + glm::vec3(8.0f, 0.5f, 0.0f)));
+    EXPECT_TRUE(trigger->isIn(origin + glm::vec3(0.5f, 8.0f, 0.0f)));
+    EXPECT_TRUE(trigger->isIn(origin + glm::vec3(0.5f, 0.5f, 0.0f)));
+    EXPECT_FALSE(trigger->isIn(origin + glm::vec3(2.0f, 2.0f, 0.0f)));
+    EXPECT_FALSE(trigger->isIn(origin + glm::vec3(3.0f, 3.0f, 0.0f)));
+    EXPECT_FALSE(trigger->isIn(origin + glm::vec3(-0.5f, 0.5f, 0.0f)));
+}
+
 TEST(LinkedDoorTransition, should_preserve_reusable_authored_type1_trigger_lifecycle) {
     TestEngine &engine = testEngine();
     StubConsole console;
