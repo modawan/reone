@@ -46,6 +46,13 @@ TEST(OITModelShader, transparent_material_keeps_authored_alpha_and_lighting) {
     // An additive surface's light no longer counts as coverage in the
     // weighted layer, which hid what was behind it.
     EXPECT_EQ(std::string::npos, shader.find("objectAlpha = clamp(rgbToLuma(objectColor), 0.0, 1.0);"));
+    // A surface that blends to nothing is not discarded. With a discard where
+    // the alpha is worked out, Apple's driver loses solid surfaces; with one in
+    // the additive branch, it draws the Force Sight glow wrong.
+    auto glow = shader.find("if (uForceSight != 0 && isFeatureEnabled(FEATURE_FORCEGLOW)) {");
+    ASSERT_NE(std::string::npos, glow);
+    EXPECT_GT(applyTextureAlpha, shader.rfind("discard;", glow));
+    EXPECT_EQ(std::string::npos, shader.find("discard;", addedColor));
 }
 
 TEST(OITParticleShader, lightening_particle_adds_its_colour_weighted_by_its_texture_alpha) {

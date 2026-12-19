@@ -68,12 +68,12 @@ void main() {
 
     vec3 normal = getNormal(uv);
 
+    // Where its alpha is zero, a surface blends to nothing, and this pass writes
+    // no depth, so there is nothing to discard. With a discard here, Apple's
+    // driver loses solid surfaces too.
     float objectAlpha = uColor.a;
     if (!isFeatureEnabled(FEATURE_ENVMAP)) {
         objectAlpha *= diffuseAlpha;
-    }
-    if (objectAlpha == 0.0) {
-        discard;
     }
 
     vec3 ambient = vec3(0.0);
@@ -148,9 +148,6 @@ void main() {
         // covers nothing. In fog it adds less, and nothing past the fog's far
         // distance.
         vec3 added = objectColor * objectAlpha * (1.0 - fog);
-        if (added == vec3(0.0)) {
-            discard;
-        }
         fragColor1 = vec4(0.0);
         fragColor2 = vec4(0.0);
         fragAdditive = vec4(added, 0.0);
