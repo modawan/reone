@@ -8441,42 +8441,30 @@ void Creature::addPartyLeadershipTerms(AttackBonusBreakdown &result, std::option
     if (!_game.isTSL()) {
         return;
     }
-    // Party leadership: a light side holder of Inspire Followers lifts
-    // the party's attacks, the player character's Charisma lifts its
-    // followers' attacks, and a dark side holder of Crush Opposition
-    // lowers attacks on the party. The holders are the creature in
-    // question when it is the player character, and the party's NPCs.
-    const auto leadership = [this](const Creature &subject, SpellType high, SpellType low, bool lightSide) {
-        const auto aligned = [lightSide](const Creature &holder) {
-            return holder.alignment() == (lightSide ? Alignment::LightSide : Alignment::DarkSide);
-        };
+    // Party leadership: a light side member with Inspire Followers lifts the
+    // whole party's attacks, the player character's Charisma lifts its
+    // followers' attacks, and a dark side member with Crush Opposition lowers
+    // attacks on the whole party. The strongest member's rank counts.
+    const auto leadership = [this](SpellType high, SpellType low, Alignment side) {
         int value = 0;
-        const auto consider = [&](const Creature &holder) {
-            if (!aligned(holder)) {
-                return false;
-            }
-            if (holder.attributes().hasSpell(high)) {
-                value = 2;
-                return true;
-            }
-            if (holder.attributes().hasSpell(low)) {
-                value = 1;
-            }
-            return false;
-        };
-        if (subject.isPC() && consider(subject)) {
-            return value;
-        }
         for (const auto &member : _game.party().members()) {
-            if (member.creature && !member.creature->isPC() && consider(*member.creature)) {
-                return value;
+            if (!member.creature || member.creature->alignment() != side) {
+                continue;
+            }
+            const auto &attributes = member.creature->attributes();
+            if (attributes.hasSpell(high)) {
+                return 2;
+            }
+            if (attributes.hasSpell(low)) {
+                value = 1;
             }
         }
         return value;
     };
-    if (isPartyMember())
+    if (isPartyMember()) {
         result.inspireFollowersBonus =
-            leadership(*this, SpellType::InspireFollowersVI, SpellType::InspireFollowersIII, true);
+            leadership(SpellType::InspireFollowersVI, SpellType::InspireFollowersIII, Alignment::LightSide);
+    }
     if (isPartyMember() && !isPC()) {
         for (const auto &member : _game.party().members()) {
             if (member.creature && member.creature->isPC()) {
@@ -8487,7 +8475,7 @@ void Creature::addPartyLeadershipTerms(AttackBonusBreakdown &result, std::option
     }
     if (target && target->get().isPartyMember())
         result.crushOppositionPenalty =
-            -leadership(target->get(), SpellType::CrushOppositionVI, SpellType::CrushOppositionIII, false);
+            -leadership(SpellType::CrushOppositionVI, SpellType::CrushOppositionIII, Alignment::DarkSide);
 }
 
 AttackBonusBreakdown Creature::getAttackBonusBreakdown(
