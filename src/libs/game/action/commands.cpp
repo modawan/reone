@@ -16,6 +16,7 @@
  */
 
 #include <cmath>
+#include <optional>
 
 #include "reone/audio/di/services.h"
 #include "reone/audio/mixer.h"
@@ -81,6 +82,11 @@ void runCommandAsActor(const ExecutionContext &command, Object &actor) {
     }
 
     std::shared_ptr<ScriptProgram> program(command.savedState->program);
+    // The command runs as part of the script it came from, which the log names.
+    std::optional<ScriptRunner::NamedRun> named;
+    if (auto *runner = actor.game().scriptRunnerOrNull()) {
+        named.emplace(*runner, program->name());
+    }
     VirtualMachine(program, std::move(executionCtx)).run();
 }
 

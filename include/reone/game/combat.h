@@ -498,6 +498,8 @@ public:
     void removeAllScheduled(Creature &actor);
     /** The creature has scheduled round entries. */
     bool hasScheduled(const Object &actor) const;
+    /** The creature's scheduled round entries, as the log shows them. */
+    std::string describeScheduled(const Object &actor) const;
     /**
      * An attack, power or item use the player ordered waits among them with
      * its target, if any, alive, or one they handed on is still under way.
@@ -693,6 +695,8 @@ private:
     std::shared_ptr<ScheduledOwner> scheduledOwner(Creature &actor);
     /** The scheduled entries of \p actor, if it has a schedule of its own. */
     const ScheduledOwner *findScheduled(const Object &actor) const;
+    /** The owner's scheduled entries but \p except, as the log shows them; "none" when there are none. */
+    std::string describeScheduled(const ScheduledOwner &owner, const ScheduledEntry *except) const;
     /**
      * Adds \p entry to the creature's round and queues the round dispatcher,
      * at the front with \p dispatcherToFront; false when the round is full.
