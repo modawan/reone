@@ -244,7 +244,7 @@ protected:
         _conversation->start(makeDialog(delay), nullptr);
     }
 
-    void startVoiced() {
+    void startVoiced(bool markedVoiced = true) {
         auto clip = makeOneSecondClip();
         auto source = std::make_shared<AudioSource>(clip);
 
@@ -255,7 +255,9 @@ protected:
         EXPECT_CALL(static_cast<audio::MockAudioMixer &>(_engine.services().audio.mixer), play(_, AudioType::Voice, _, _, _, _, _, _))
             .WillOnce(Return(source));
 
-        _conversation->start(makeDialog(-1, true), nullptr);
+        auto dialog = makeDialog(-1, true);
+        dialog->entries[0].soundExists = markedVoiced;
+        _conversation->start(dialog, nullptr);
     }
 
     // Plays a run of entries through and returns what every entry shown so
@@ -435,6 +437,31 @@ TEST_F(ConversationTest, unpaused_voiced_entry_retains_completion_progression) {
     EXPECT_EQ("second", _conversation->currentText());
     EXPECT_EQ(2, _conversation->entryLoadCount());
     EXPECT_EQ(1, _conversation->entryEndCount());
+}
+
+TEST_F(ConversationTest, an_entry_not_marked_as_voiced_ends_with_the_voice_it_plays) {
+    startVoiced(/*markedVoiced=*/false);
+
+    _conversation->update(0.1f);
+
+    EXPECT_EQ("second", _conversation->currentText());
+    EXPECT_EQ(1, _conversation->entryEndCount());
+}
+
+TEST_F(ConversationTest, an_entry_whose_sound_is_missing_stays_for_the_time_its_text_takes) {
+    EXPECT_CALL(static_cast<resource::MockLips &>(_engine.services().resource.lips), get("test_voice"))
+        .WillOnce(Return(nullptr));
+    EXPECT_CALL(_engine.resourceModule().audioClips(), get("test_voice"))
+        .WillOnce(Return(nullptr));
+    auto dialog = makeDialog(-1, true);
+    dialog->entries[0].soundExists = false;
+    _conversation->start(dialog, nullptr);
+
+    _conversation->update(0.1f);
+    EXPECT_EQ("first", _conversation->currentText());
+
+    _conversation->update(1.0f);
+    EXPECT_EQ("second", _conversation->currentText());
 }
 
 TEST_F(ConversationTest, repeated_updates_while_paused_do_not_advance_or_duplicate_events) {
