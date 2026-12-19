@@ -2812,6 +2812,55 @@ TEST_F(SnapshotFixture, creature_record_names_the_size_its_appearance_gives_it) 
     EXPECT_EQ(5, unsizedRecord->getInt("CreatureSize"));
 }
 
+// A mod's template can name another resource in its own TemplateResRef. What
+// only the template gives is kept all the same.
+TEST_F(SnapshotFixture, creature_record_keeps_the_template_it_was_made_from) {
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().columns({"modeltype"}).row({"S"}).build())));
+    EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
+    auto &gffs = engine.resourceModule().gffs();
+    auto blueprint = std::shared_ptr<Gff>(Gff::Builder()
+                                              .field(Gff::Field::newResRef("TemplateResRef", "slem_bogga"))
+                                              .field(Gff::Field::newCExoString("Tag", "bogga"))
+                                              .field(Gff::Field::newResRef("Conversation", "bogga_dlg"))
+                                              .field(Gff::Field::newByte("PerceptionRange", 11))
+                                              .field(Gff::Field::newByte("Interruptable", 1))
+                                              .field(Gff::Field::newFloat("BlindSpot", 120.0f))
+                                              .field(Gff::Field::newByte("IsPC", 0))
+                                              .build());
+    EXPECT_CALL(gffs, get(_, _)).Times(AnyNumber()).WillRepeatedly(Return(nullptr));
+    EXPECT_CALL(gffs, get("slem03_bogga", ResType::Utc)).Times(AnyNumber()).WillRepeatedly(Return(blueprint));
+    auto entry = Gff::Builder()
+                     .field(Gff::Field::newResRef("TemplateResRef", "slem03_bogga"))
+                     .field(Gff::Field::newFloat("XPosition", 4.0f))
+                     .field(Gff::Field::newFloat("YPosition", 5.0f))
+                     .field(Gff::Field::newFloat("ZPosition", 0.0f))
+                     .field(Gff::Field::newFloat("XOrientation", 0.0f))
+                     .field(Gff::Field::newFloat("YOrientation", 1.0f))
+                     .build();
+    auto placed = game.newCreature();
+    placed->deserialize(*entry, SerializedIdentityContext::templateResource());
+    auto spawned = game.newCreature();
+    ASSERT_TRUE(spawned->loadFromBlueprint("slem03_bogga"));
+    TestGameModule::addSnapshotObject(*area, placed);
+    TestGameModule::addSnapshotObject(*area, spawned);
+
+    auto saved = ModuleSnapshotBuilder(game, "tat_m17ab").build();
+
+    ASSERT_TRUE(saved) << saved.message;
+    for (const auto &creature : {placed, spawned}) {
+        auto record = recordById(*saved.snapshot->git, "Creature List", creature->id());
+        ASSERT_TRUE(record);
+        EXPECT_EQ("bogga_dlg", record->getString("Conversation"));
+        EXPECT_EQ(11u, record->getUint("PerceptionRange"));
+        EXPECT_EQ(1u, record->getUint("Interruptable"));
+        EXPECT_EQ(120.0f, record->getFloat("BlindSpot"));
+    }
+    auto record = recordById(*saved.snapshot->git, "Creature List", placed->id());
+    EXPECT_EQ(4.0f, record->getFloat("XPosition"));
+}
+
 TEST_F(SnapshotFixture, creature_record_out_of_combat_carries_an_empty_round) {
     auto door = addDoorWithShadow();
 
