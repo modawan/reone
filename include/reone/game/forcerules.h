@@ -18,7 +18,6 @@
 #pragma once
 
 #include <algorithm>
-#include <cstdint>
 #include <optional>
 
 #include "d20/spell.h"
@@ -30,74 +29,34 @@ namespace reone {
 namespace game {
 
 /**
- * A creature's Force resistance: the strongest increase less the penalty of
- * the decreases, at least zero. Both parts, and their difference, are signed
- * bytes, so a large penalty wraps. Removing an increase takes the last
- * decrease off the new strongest increase while the penalty stays, so that
- * decrease then counts twice.
+ * A creature's Force resistance: the strongest increase less the strongest
+ * decrease, at least zero.
  */
 struct ForceResistanceState {
-    int8_t base {0};
-    int8_t penalty {0};
+    int increase {0};
+    int decrease {0};
 
     /** The resistance a Force power is tested against. */
-    int value() const {
-        return std::max(0, static_cast<int>(static_cast<int8_t>(base - penalty)));
-    }
+    int value() const { return std::max(0, increase - decrease); }
 
-    /** Applies an increase of \p amount, kept if it raises the resistance. */
-    void applyIncrease(int amount) {
-        int candidate = std::min(amount, 128);
-        if (candidate > value()) {
-            base = static_cast<int8_t>(candidate);
-        }
-    }
+    void applyIncrease(int amount) { increase = std::max(increase, amount); }
+    void applyDecrease(int amount) { decrease = std::max(decrease, amount); }
 
-    /** Applies a decrease of \p amount, kept if it is at least the penalty. */
-    void applyDecrease(int amount) {
-        int candidate = std::min(amount, 128);
-        if (penalty <= candidate) {
-            penalty = static_cast<int8_t>(candidate);
-        }
-    }
-
-    /** Recomputes the base from the effects left once \p removed, an increase, goes. */
+    /** Takes the strongest of each from the effects left once \p removed goes. */
     template <class Records>
-    void removeIncrease(const Records &records, const EffectInstance &removed) {
-        int highest = 0;
-        int lastPenalty = 0;
+    void rebuildWithout(const Records &records, const EffectInstance &removed) {
+        increase = 0;
+        decrease = 0;
         for (const auto &record : records) {
-            if (record.id == removed.id) {
-                continue;
-            }
-            if (record.serializedType > SavedEffectTypes::forceResistanceDecrease) {
-                break;
-            }
-            if (record.serializedType == SavedEffectTypes::forceResistanceIncrease) {
-                highest = std::max(highest, record.integerParameter(0));
-            } else if (record.serializedType == SavedEffectTypes::forceResistanceDecrease) {
-                lastPenalty = record.integerParameter(0);
-            }
-        }
-        base = static_cast<int8_t>(highest - lastPenalty);
-    }
-
-    /** Recomputes the penalty from the effects left once \p removed, a decrease, goes. */
-    template <class Records>
-    void removeDecrease(const Records &records, const EffectInstance &removed) {
-        int highest = 0;
-        for (const auto &record : records) {
-            if (record.serializedType > SavedEffectTypes::forceResistanceDecrease) {
-                break;
-            }
             if (record.applicationOrder == removed.applicationOrder) {
                 continue;
             }
             if (record.serializedType == SavedEffectTypes::forceResistanceIncrease) {
-                highest = std::max(highest, record.integerParameter(0));
+                applyIncrease(record.integerParameter(0));
+            } else if (record.serializedType == SavedEffectTypes::forceResistanceDecrease) {
+                applyDecrease(record.integerParameter(0));
             }
         }
-        penalty = static_cast<int8_t>(highest);
     }
 };
 
@@ -146,25 +105,6 @@ inline int rebuildSavedPool(int saved, int base, int modifier, int level) {
 inline int forcePointMaximum(int base, int level, int wisdomModifier, int charismaModifier, bool tsl, int bonuses) {
     int modifier = wisdomModifier + (tsl ? 0 : charismaModifier);
     return std::max(level, base + level * modifier + bonuses);
-}
-
-/**
- * The ordinary Force points after healing \p amount: the healing is measured
- * against the whole pool, temporary points included, up to the maximum, and
- * written to the ordinary points, leaving the temporary ones as they were. A
- * negative amount can leave the points below zero.
- */
-inline int healedForcePointPool(int base, int temporary, int amount, int maximum) {
-    return std::min(maximum, base + temporary + amount);
-}
-
-/**
- * The ordinary Force points after taking \p amount of damage: the damage is
- * taken from the whole pool and written to the ordinary points, leaving the
- * temporary ones as they were.
- */
-inline int damagedForcePointPool(int base, int temporary, int amount) {
-    return std::max(0, base + temporary - amount);
 }
 
 /** Spends \p amount from \p temporary first, and returns what is left to spend. */
@@ -265,33 +205,38 @@ inline std::optional<float> unrangedPowerMinimumRange(const ForcePointCostTerms 
     return effectiveAlignmentCostMultiplier(terms);
 }
 
-/** What a Force power costs a creature, in Force points and, under Force Body, vitality. */
+/** What a Force power costs a creature, in Force points and, under Force Body or Body Fuel, vitality. */
 struct ForcePointCharge {
-    int requiredForce {0};
     int spentForce {0};
     int spentHitPoints {0};
-    bool usesHitPoints {false};
 };
 
 /**
- * The charge for a power of \p cost. Under Force Body of level 0 to 2, half,
- * two fifths or three tenths of the cost is paid in vitality instead; the
- * creature needs the Force points for the rest. Any other Force Body level
- * pays nothing in vitality but still requires vitality to spare.
+ * The charge for a power of \p cost. Force Body of level 0 to 2 takes half,
+ * two fifths or three tenths of the cost from Force points and as much from
+ * vitality, so the higher levels pay less in all. Without it, Force points pay
+ * the whole cost.
  */
 inline ForcePointCharge forcePointCharge(int cost, int forceBodyLevel) {
     cost = std::max(0, cost);
-    if (forceBodyLevel == -1) {
-        return {cost, cost, 0, false};
+    if (forceBodyLevel < 0 || forceBodyLevel > 2) {
+        return {cost, 0};
     }
-    int percentage = forceBodyLevel >= 0 && forceBodyLevel <= 2 ? 50 - 10 * forceBodyLevel : 0;
-    int share = cost * percentage / 100;
-    return {cost - share, share, share, true};
+    const int share = cost * (50 - 10 * forceBodyLevel) / 100;
+    return {share, share};
 }
 
-/** Whether a creature with \p force Force points and \p hp vitality can pay \p charge. */
+/** The charge for a power of \p cost under Body Fuel, which is paid in vitality alone. */
+inline ForcePointCharge bodyFuelCharge(int cost) {
+    return {0, std::max(0, cost)};
+}
+
+/**
+ * Whether a creature with \p force Force points and \p hp vitality can pay
+ * \p charge. Paying in vitality must leave at least one point.
+ */
 inline bool canPayForcePointCharge(const ForcePointCharge &charge, int force, int hp) {
-    return force >= charge.requiredForce && (!charge.usesHitPoints || hp > charge.spentHitPoints);
+    return force >= charge.spentForce && (charge.spentHitPoints == 0 || hp > charge.spentHitPoints);
 }
 
 /** A creature's Force points and vitality, each with its temporary part. */
@@ -304,17 +249,14 @@ struct ForcePointPools {
 
 /**
  * Pays \p charge from \p pools, temporary points first, each pool stopping
- * at zero: the payment never fails. When temporary Force points cover the
- * whole Force share, the vitality share is not paid.
+ * at zero: the payment never fails.
  */
 inline void payForcePointCharge(ForcePointPools &pools, const ForcePointCharge &charge) {
-    int remainder = consumeTemporaryResource(pools.temporaryForce, charge.spentForce);
-    if (remainder > 0) {
+    if (int remainder = consumeTemporaryResource(pools.temporaryForce, charge.spentForce); remainder > 0) {
         pools.force = std::max(0, pools.force - remainder);
     }
-    if (remainder > 0 && charge.spentHitPoints > 0) {
-        int hpRemainder = consumeTemporaryResource(pools.temporaryHitPoints, charge.spentHitPoints);
-        pools.hitPoints = std::max(0, pools.hitPoints - hpRemainder);
+    if (int remainder = consumeTemporaryResource(pools.temporaryHitPoints, charge.spentHitPoints); remainder > 0) {
+        pools.hitPoints = std::max(0, pools.hitPoints - remainder);
     }
 }
 

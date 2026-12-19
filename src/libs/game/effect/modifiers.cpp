@@ -17,8 +17,10 @@
 
 #include <algorithm>
 #include <optional>
+#include <set>
 
 #include "reone/game/combatfeedback.h"
+#include "reone/game/combattables.h"
 #include "reone/game/d20/class.h"
 #include "reone/game/effect/abilitydecrease.h"
 #include "reone/game/effect/abilityincrease.h"
@@ -63,15 +65,11 @@
 #include "reone/game/object/door.h"
 #include "reone/game/object/placeable.h"
 #include "reone/game/object/trigger.h"
-#include "reone/game/party.h"
 #include "reone/game/reputes.h"
 
 namespace reone {
 
 namespace game {
-
-// In KotOR, a creature with more extra attacks than this gains no more.
-static constexpr int kMaxModifiedAttacks = 2;
 
 // The most a creature's speed can be lowered, in percent.
 static constexpr int kMaxMovementSpeedDecrease = 99;
@@ -130,9 +128,6 @@ constexpr int kPureEvilForcePoints = 50;
 constexpr int kPureEvilDamageBonus = 8;
 constexpr int kPureEvilDamageType = 3;
 constexpr int kAllRacesSelector = 28;
-constexpr int kPureGoodIcon = 60;
-constexpr int kPureEvilIcon = 62;
-constexpr int kKotorPureEvilIcon = 61;
 
 } // namespace
 
@@ -205,7 +200,7 @@ EffectApplicationResult PureAlignmentPowersEffect::onApply(Object &object, Effec
         }
     }
 
-    const int icon = good ? kPureGoodIcon : (tsl ? kPureEvilIcon : kKotorPureEvilIcon);
+    const int icon = good ? kPureGoodEffectIcon : (tsl ? kPureEvilEffectIcon : kKotorPureEvilEffectIcon);
     object.applyEffect(child(std::make_shared<EffectIconMarkerEffect>(icon)));
     return EffectApplicationResult::Retained;
 }
@@ -316,18 +311,13 @@ EffectApplicationResult DamageDecreaseEffect::onApply(Object &object, EffectInst
     return EffectApplicationResult::Retained;
 }
 
-// Damage immunity is a signed byte, changed before it is limited: a change
-// that takes it past 127 or below -128 wraps around.
-static int wrapImmunity(int value) {
-    return static_cast<int8_t>(static_cast<uint8_t>(value));
-}
-
-// Removing an immunity change rebuilds the value from every change with the
-// same damage types, the one being removed included, less its own amount.
-static void restoreImmunityWithout(Object &object, int flags, int amount) {
+// Damage immunity is the sum of every change with the same damage types, the
+// increases less the decreases.
+static int sumImmunityChangesWithout(const Object &object, const EffectInstance &instance) {
     int sum = 0;
     for (const EffectInstance &applied : object.effects()) {
-        if (applied.integerParameter(0) != flags) {
+        if (applied.applicationOrder == instance.applicationOrder ||
+            applied.integerParameter(0) != instance.integerParameter(0)) {
             continue;
         }
         if (applied.type() == EffectType::DamageImmunityIncrease) {
@@ -336,7 +326,7 @@ static void restoreImmunityWithout(Object &object, int flags, int amount) {
             sum -= applied.integerParameter(1);
         }
     }
-    object.setDamageImmunity(flags, wrapImmunity(sum - amount));
+    return sum;
 }
 
 EffectApplicationResult DamageImmunityIncreaseEffect::onApply(
@@ -345,13 +335,12 @@ EffectApplicationResult DamageImmunityIncreaseEffect::onApply(
     if (percentImmunity < 0) {
         return EffectApplicationResult::Rejected;
     }
-    const int flags = instance.integerParameter(0);
-    object.setDamageImmunity(flags, wrapImmunity(object.damageImmunity(flags) + percentImmunity));
+    object.setDamageImmunity(instance.integerParameter(0), sumImmunityChangesWithout(object, instance) + percentImmunity);
     return EffectApplicationResult::Retained;
 }
 
 void DamageImmunityIncreaseEffect::onRemove(Object &object, const EffectInstance &instance) {
-    restoreImmunityWithout(object, instance.integerParameter(0), instance.integerParameter(1));
+    object.setDamageImmunity(instance.integerParameter(0), sumImmunityChangesWithout(object, instance));
 }
 
 EffectApplicationResult DamageImmunityDecreaseEffect::onApply(
@@ -368,14 +357,12 @@ EffectApplicationResult DamageImmunityDecreaseEffect::onApply(
             return EffectApplicationResult::Rejected;
         }
     }
-    const int flags = instance.integerParameter(0);
-    object.setDamageImmunity(flags, wrapImmunity(object.damageImmunity(flags) - percentImmunity));
+    object.setDamageImmunity(instance.integerParameter(0), sumImmunityChangesWithout(object, instance) - percentImmunity);
     return EffectApplicationResult::Retained;
 }
 
-// The decrease is still counted when it is taken out, so it is subtracted twice.
 void DamageImmunityDecreaseEffect::onRemove(Object &object, const EffectInstance &instance) {
-    restoreImmunityWithout(object, instance.integerParameter(0), instance.integerParameter(1));
+    object.setDamageImmunity(instance.integerParameter(0), sumImmunityChangesWithout(object, instance));
 }
 
 EffectApplicationResult DamageResistanceEffect::onApply(Object &, EffectInstance &) {
@@ -402,7 +389,7 @@ EffectApplicationResult ForceResistanceIncreaseEffect::onApply(Object &object, E
 
 void ForceResistanceIncreaseEffect::onRemove(Object &object, const EffectInstance &instance) {
     if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->forceResistance().removeIncrease(object.effects(), instance);
+        creature->forceResistance().rebuildWithout(object.effects(), instance);
     }
 }
 
@@ -425,29 +412,13 @@ EffectApplicationResult ForceResistanceDecreaseEffect::onApply(Object &object, E
 
 void ForceResistanceDecreaseEffect::onRemove(Object &object, const EffectInstance &instance) {
     if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->forceResistance().removeDecrease(object.effects(), instance);
+        creature->forceResistance().rebuildWithout(object.effects(), instance);
     }
 }
 
-EffectApplicationResult ModifyAttacksEffect::onApply(Object &object, EffectInstance &instance) {
-    auto *creature = dyn_cast<Creature>(&object);
-    if (!creature) {
-        return EffectApplicationResult::Retained;
-    }
-    // In KotOR, a creature that already has more than two extra attacks
-    // gains no more.
-    if (!creature->game().isTSL() && creature->modifiedAttacks() > kMaxModifiedAttacks) {
-        return EffectApplicationResult::Rejected;
-    }
-
-    creature->adjustModifiedAttacks(instance.integerParameter(0));
+EffectApplicationResult ModifyAttacksEffect::onApply(Object &, EffectInstance &) {
+    // A marker: a round counts the attacks it gives (Creature::modifiedAttacks).
     return EffectApplicationResult::Retained;
-}
-
-void ModifyAttacksEffect::onRemove(Object &object, const EffectInstance &instance) {
-    if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->adjustModifiedAttacks(-instance.integerParameter(0));
-    }
 }
 
 EffectApplicationResult MovementSpeedIncreaseEffect::onApply(Object &object, EffectInstance &instance) {
@@ -794,6 +765,19 @@ void changeFaction(Object &object, Faction faction) {
     }
 }
 
+// The newest faction change in force other than \p instance.
+std::optional<std::reference_wrapper<const EffectInstance>> otherFactionChange(const Object &object, const EffectInstance &instance) {
+    std::optional<std::reference_wrapper<const EffectInstance>> newest;
+    for (const auto &record : object.effects()) {
+        if (record.serializedType == SavedEffectTypes::factionModifier && record.hasLiveRuntimeSource() &&
+            record.applicationOrder != instance.applicationOrder &&
+            (!newest || record.applicationOrder > newest->get().applicationOrder)) {
+            newest = std::cref(record);
+        }
+    }
+    return newest;
+}
+
 bool isNpcFaction(const Object &object, int faction) {
     if (faction <= static_cast<int>(Faction::Player)) {
         return false;
@@ -816,14 +800,18 @@ EffectApplicationResult FactionModifierEffect::onApply(Object &object, EffectIns
         return EffectApplicationResult::Rejected;
     }
 
-    instance.setIntegerParameter(1, static_cast<int>(*oldFaction));
+    const auto other = otherFactionChange(object, instance);
+    instance.setIntegerParameter(1, other ? other->get().integerParameter(1) : static_cast<int>(*oldFaction));
     changeFaction(object, static_cast<Faction>(newFaction));
     return EffectApplicationResult::Retained;
 }
 
 void FactionModifierEffect::onRemove(Object &object, const EffectInstance &instance) {
-    // The end of a confusion power clears the global its script set.
-    switch (static_cast<SpellType>(instance.spellId)) {
+    const auto other = otherFactionChange(object, instance);
+    // The end of a confusion power clears the global its script set, unless
+    // the same power is still at work on the object.
+    const bool powerAtWork = other && other->get().spellId == instance.spellId;
+    switch (powerAtWork ? SpellType::All : static_cast<SpellType>(instance.spellId)) {
     case SpellType::BeastConfusion:
         object.game().setGlobalNumber("000_Beast_Conf_Active", 0);
         break;
@@ -836,7 +824,11 @@ void FactionModifierEffect::onRemove(Object &object, const EffectInstance &insta
     default:
         break;
     }
-    changeFaction(object, static_cast<Faction>(instance.integerParameter(1)));
+    // While another change is in force, the object keeps to that one.
+    const auto faction = static_cast<Faction>(other ? other->get().integerParameter(0) : instance.integerParameter(1));
+    if (!other || factionOf(object) != faction) {
+        changeFaction(object, faction);
+    }
 }
 
 } // namespace game

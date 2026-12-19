@@ -330,9 +330,8 @@ void addStateImmunityFeedback(Game &game, const std::shared_ptr<Object> &creator
  * The target's immunity to an effect, found by a link-immunity check: a line
  * naming the target, chosen by the immunity type, told to a creator that is a
  * creature and to the target, whichever is the controlled creature. A
- * creature that is both is told twice. Blindness, deafness, silence, curses,
- * dazing and death magic have StrRef 0; the other immunity types without a
- * line of their own report nothing.
+ * creature that is both is told twice. Immunity types without a line of
+ * their own report nothing.
  *
  * @param game the game
  * @param creator the creator of the effect, if it still exists
@@ -383,17 +382,6 @@ void addHitPointHealingFeedback(Game &game, const std::shared_ptr<Object> &creat
                                 int amount);
 
 /**
- * The target's immunity to blindness, told to the creator and to the target,
- * whichever is the controlled creature. A creature that is both is told
- * twice. The line is StrRef 0, not one about blindness.
- *
- * @param game the game
- * @param creator the creator of the blinding effect, if it still exists
- * @param target the immune creature
- */
-void addBlindnessImmunityFeedback(Game &game, const std::shared_ptr<Object> &creator, const Creature &target);
-
-/**
  * The Force point healing line, shown only to the player controlling the
  * healed creature.
  *
@@ -415,7 +403,7 @@ void addForceHealingFeedback(Game &game, const Creature &target, int amount);
 void addPoisonedFeedback(Game &game, Creature &target, int poisonNameStrRef);
 
 /**
- * The dispel line: StrRef 0, the target and the names of the powers dispelled
+ * The dispel line: the target and the names of the powers dispelled
  * from it, told to the target and to a different caster, whichever is the
  * controlled creature.
  *

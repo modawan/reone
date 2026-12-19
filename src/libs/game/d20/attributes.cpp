@@ -242,7 +242,7 @@ int CreatureAttributes::getJediLevel() const {
     return result;
 }
 
-// A class without levels yet adds no attack or saving throw bonus.
+// A class without levels yet adds no attack, defense or saving throw bonus.
 int CreatureAttributes::getAggregateAttackBonus() const {
     int result = 0;
     for (auto &pair : _classLevels) {
@@ -257,10 +257,7 @@ int CreatureAttributes::getAggregateAttackBonus() const {
 int CreatureAttributes::getAggregateDefenseBonus(bool tsl) const {
     int result = 0;
     for (auto &pair : _classLevels) {
-        if (pair.second == 0 && tsl) {
-            continue;
-        }
-        result += pair.first->getDefenseBonus(pair.second);
+        result += pair.first->getDefenseBonus(pair.second, tsl);
     }
     return result;
 }

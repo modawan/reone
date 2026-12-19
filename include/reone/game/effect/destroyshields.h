@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <vector>
+
 #include "../effect.h"
 #include "../object.h"
 
@@ -27,8 +29,7 @@ namespace game {
 /**
  * Strips every Force shield from the object: each damage resistance a Force
  * shield generated (marked in its fifth integer) takes its whole shield with
- * it. The walk is not rewound after a removal, so a record that slides into
- * the removed one's place is passed over. The effect itself is not kept.
+ * it. The effect itself is not kept.
  */
 class DestroyShieldsEffect : public CopyableEffect<DestroyShieldsEffect> {
 public:
@@ -37,19 +38,14 @@ public:
     }
 
     EffectApplicationResult onApply(Object &object, EffectInstance &) override {
-        const auto &effects = object.effects();
-        size_t index = 0;
-        while (index < effects.size() && effects[index].serializedType < SavedEffectTypes::damageResistance) {
-            ++index;
+        std::vector<EffectId> shields;
+        for (const auto &effect : object.effects()) {
+            if (effect.serializedType == SavedEffectTypes::damageResistance && effect.integerParameter(4) == 1) {
+                shields.push_back(effect.id);
+            }
         }
-        for (; index < effects.size(); ++index) {
-            if (effects[index].serializedType > SavedEffectTypes::damageResistance) {
-                break;
-            }
-            if (effects[index].integerParameter(4) == 1) {
-                const auto id = effects[index].id;
-                object.removeEffectsById(id);
-            }
+        for (const auto id : shields) {
+            object.removeEffectsById(id);
         }
         return EffectApplicationResult::Applied;
     }

@@ -4566,7 +4566,7 @@ TEST(AddMultiClass, tsl_companion_takes_the_experience_alone_and_the_player_coun
     EXPECT_EQ(0, game.party().xp());
 }
 
-TEST(AddMultiClass, classes_without_levels_add_no_bonus_but_k1_defense) {
+TEST(AddMultiClass, classes_without_levels_add_no_bonus) {
     VitalityTestClass soldier(10);
     VitalityTestClass scout(8, ClassType::Scout);
     VitalityTestClass guardian(10, ClassType::JediGuardian);
@@ -4579,8 +4579,7 @@ TEST(AddMultiClass, classes_without_levels_add_no_bonus_but_k1_defense) {
     EXPECT_EQ(3u, attributes.classLevels().size());
     EXPECT_EQ(0, attributes.getAggregateLevel());
     EXPECT_EQ(0, attributes.getAggregateAttackBonus());
-    // KotOR adds each class's level 0 defense bonus; TSL adds none.
-    EXPECT_EQ(6, attributes.getAggregateDefenseBonus(false));
+    EXPECT_EQ(0, attributes.getAggregateDefenseBonus(false));
     EXPECT_EQ(0, attributes.getAggregateDefenseBonus(true));
     const SavingThrows saves = attributes.getAggregateSavingThrows();
     EXPECT_EQ(0, saves.fortitude);
@@ -4608,6 +4607,19 @@ TEST(AddMultiClass, a_third_class_casts_a_power_for_a_script) {
 
     ASSERT_TRUE(selection.has_value());
     EXPECT_EQ(2, selection->classIndex);
+}
+
+TEST(SpellProjectileTime, close_projectiles_never_hang_in_the_air) {
+    Spell spell;
+    spell.projectile = true;
+    const auto timeTo = [&spell](float distance) {
+        return spellProjectileTimeMilliseconds(spell, glm::vec3(0.0f), glm::vec3(distance, 0.0f, 0.0f), ProjectilePathType::Default);
+    };
+
+    EXPECT_EQ(1u, timeTo(0.0f));
+    EXPECT_EQ(250u, timeTo(0.5f));
+    EXPECT_EQ(375u, timeTo(0.75f));
+    EXPECT_EQ(500u, timeTo(1.0f));
 }
 
 TEST(XPStatusSummary, should_format_plot_xp_text_and_leave_token_zero_set) {
@@ -6876,7 +6888,7 @@ TEST(SavedRuntimeState, restores_swvar_boolean_and_numeric_locals) {
     EXPECT_TRUE(item->getLocalBoolean(31));
     EXPECT_TRUE(item->getLocalBoolean(34));
     EXPECT_FALSE(item->getLocalBoolean(30));
-    EXPECT_EQ(173, item->getLocalNumber(1));
+    EXPECT_EQ(-83, item->getLocalNumber(1));
     EXPECT_EQ(0, item->getLocalNumber(0));
 }
 

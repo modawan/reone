@@ -27,7 +27,9 @@
 
 #include "reone/audio/di/services.h"
 #include "reone/audio/mixer.h"
+#include "reone/game/action/attackobject.h"
 #include "reone/game/action/castspell.h"
+#include "reone/game/action/movetoobject.h"
 #include "reone/game/action/startconversation.h"
 #include "reone/game/action/usefeat.h"
 #include "reone/game/di/services.h"
@@ -435,6 +437,10 @@ void Object::setLocalBoolean(int index, bool value) {
 }
 
 void Object::setLocalNumber(int index, int value) {
+    // A local number is a signed byte. A value that doesn't fit is not stored.
+    if (value < std::numeric_limits<int8_t>::min() || value > std::numeric_limits<int8_t>::max()) {
+        return;
+    }
     _localNumbers[index] = value;
 }
 
@@ -508,7 +514,7 @@ void Object::deserializeRuntimeState(
         for (size_t index = 0; index < std::min<size_t>(bytes.size(), 32); ++index) {
             uint8_t value = 0;
             if (bytes[index]->readByte(value, "Variable") && value != 0) {
-                _localNumbers[static_cast<int>(index)] = value;
+                _localNumbers[static_cast<int>(index)] = static_cast<int8_t>(value);
             }
         }
     }
@@ -563,7 +569,6 @@ void Object::deserializeRuntimeState(
         _effects.clear();
         _damageImmunity.fill(0);
         if (auto *creature = dyn_cast<Creature>(this)) {
-            creature->clearArmorClassEffectCache();
             creature->clearVisibilityCounters();
         }
         _actions.clear();
@@ -1036,6 +1041,49 @@ void Object::setLastDamager(const std::shared_ptr<Object> &damager) {
                               : script::kObjectInvalid;
 }
 
+// What a party member does comes from its queue, so its queue is logged as it
+// changes. An action is named with the command it carries out and, for an
+// attack, its target.
+// Whether a command is aimed at an object, and the object it is aimed at.
+static bool commandTarget(const Action &command, std::shared_ptr<Object> &target) {
+    switch (command.type()) {
+    case ActionType::AttackObject:
+        target = static_cast<const AttackObjectAction &>(command).target();
+        return true;
+    case ActionType::UseFeat:
+        target = static_cast<const UseFeatAction &>(command).target();
+        return true;
+    case ActionType::CastSpellAtObject:
+        target = static_cast<const CastSpellAction &>(command).target();
+        return true;
+    case ActionType::MoveToObject:
+        target = static_cast<const MoveToObjectAction &>(command).target();
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void logQueue(Game &game, const Object &object, const char *change, const Action &action) {
+    if (!Logger::instance.isEnabled(LogChannel::GameCombat, LogSeverity::Debug) || !game.party().isMember(object)) {
+        return;
+    }
+    const Action &command = action.combatAction();
+    std::string description {actionTypeName(action.type())};
+    if (&command != &action) {
+        description += std::string(" of ") + actionTypeName(command.type());
+    }
+    std::shared_ptr<Object> target;
+    if (commandTarget(command, target)) {
+        description += " -> " + (target ? target->tag() : std::string("(none)"));
+    }
+    // The script whose run made the change, if a script made it.
+    if (const auto *runner = game.scriptRunnerOrNull(); runner && !runner->runningScript().empty()) {
+        description += " [" + runner->runningScript() + "]";
+    }
+    debug(LogChannel::GameCombat, "Queue: %s: %s %s", object.tag(), change, description);
+}
+
 void Object::clearAllActions(bool force, bool evenUncommandable) {
     if (!_commandable && !evenUncommandable) {
         return;
@@ -1066,6 +1114,7 @@ void Object::removeActions(bool force, bool keepUnclearable) {
         }
         if (node->action) {
             auto action = node->action;
+            logQueue(_game, *this, force ? "cleared, forced:" : "cleared:", *action);
             action->cancel(action, *this);
             action->markCancelled();
         }
@@ -1088,6 +1137,7 @@ void Object::removeActionsOfType(ActionType type) {
             continue;
         }
         auto action = node->action;
+        logQueue(_game, *this, "removed by type:", *action);
         action->cancel(action, *this);
         action->markCancelled();
         auto position = std::find(nodes.begin(), nodes.end(), node);
@@ -1114,6 +1164,7 @@ void Object::discardHostileActionGroups() {
 
 void Object::discardGroupNode(const OrdinaryActionQueue::Node &node) {
     if (node->action) {
+        logQueue(_game, *this, "dropped with its hostile group:", *node->action);
         node->action->markCancelled();
         // Nothing else of the cast is undone; only what belongs to the action
         // goes with it: its conjuring projectile and visuals, and its holds on
@@ -1201,9 +1252,11 @@ void Object::addAction(std::shared_ptr<Action> action, std::optional<int> group)
     node->actionId = action->serializedActionId();
     node->groupId = chooseActionGroup(*action, group);
     if (_game.combat().scheduleEquipment(*this, node)) {
+        logQueue(_game, *this, "handed to the combat round:", *action);
         return;
     }
     _actions.nodes.push_back(node);
+    logQueue(_game, *this, "added:", *action);
     action->onQueued(*this);
 }
 
@@ -1229,9 +1282,11 @@ void Object::addActionOnTop(std::shared_ptr<Action> action, std::optional<int> g
     node->actionId = action->serializedActionId();
     node->groupId = chooseActionGroup(*action, group);
     if (_game.combat().scheduleEquipment(*this, node)) {
+        logQueue(_game, *this, "handed to the combat round:", *action);
         return;
     }
     _actions.nodes.push_front(node);
+    logQueue(_game, *this, "put on top:", *action);
     action->onQueued(*this);
 }
 
@@ -1257,6 +1312,7 @@ bool Object::addActionBefore(const Action &parent, std::shared_ptr<Action> actio
     node->actionId = action->serializedActionId();
     node->groupId = (*position)->groupId;
     nodes.insert(position, node);
+    logQueue(_game, *this, "added ahead of the action that queued it:", *action);
     action->onQueued(*this);
     return true;
 }
@@ -1292,6 +1348,7 @@ void Object::removeActionsBehind(const Action &action, const std::function<bool(
     }
     ++position;
     while (position != nodes.end() && (*position)->action && matches(*(*position)->action)) {
+        logQueue(_game, *this, "dropped from behind another:", *(*position)->action);
         position = nodes.erase(position);
     }
 }
@@ -1312,6 +1369,7 @@ void Object::cancelActionGroups(const std::function<bool(const Action &)> &match
             continue;
         if (node->action) {
             auto action = node->action;
+            logQueue(_game, *this, "cancelled with its group:", *action);
             action->cancel(action, *this);
             action->markCancelled();
         }
@@ -1340,6 +1398,11 @@ void Object::removeActionsBehind(const Action &action) {
     for (auto it = dropped.rbegin(); it != dropped.rend(); ++it) {
         _publishedSavedActions.erase(_publishedSavedActions.begin() + static_cast<std::ptrdiff_t>(*it));
     }
+    for (auto behind = std::next(position); behind != nodes.end(); ++behind) {
+        if ((*behind)->action) {
+            logQueue(_game, *this, "dropped from behind another:", *(*behind)->action);
+        }
+    }
     nodes.erase(std::next(position), nodes.end());
 }
 
@@ -1349,6 +1412,9 @@ void Object::requeueActionNode(const OrdinaryActionQueue::Node &node) {
     }
     node->groupId = _actions.newGroup();
     _actions.nodes.push_front(node);
+    if (node->action) {
+        logQueue(_game, *this, "put back on top:", *node->action);
+    }
 }
 
 void Object::moveActionNodeToBack(const OrdinaryActionQueue::Node &node) {
@@ -1360,6 +1426,9 @@ void Object::moveActionNodeToBack(const OrdinaryActionQueue::Node &node) {
     }
     nodes.erase(position);
     nodes.push_back(moved);
+    if (moved->action) {
+        logQueue(_game, *this, "moved to the back:", *moved->action);
+    }
 }
 
 void Object::delayAction(std::shared_ptr<Action> action, float seconds) {
@@ -1383,6 +1452,7 @@ void Object::removeCompletedActions() {
         if (!action || !action->isCompleted())
             return;
 
+        logQueue(_game, *this, action->isCancelled() ? "ended, cancelled:" : "finished:", *action);
         _actions.nodes.pop_front();
     }
 }
@@ -1390,10 +1460,13 @@ void Object::removeCompletedActions() {
 // Runs the action at the front of the queue; true when it has ended and the
 // next may run now.
 bool Object::executeActions(float dt) {
+    // An object with nothing to do forgets its targets, the creature it last
+    // attacked included.
     if (_actions.nodes.empty()) {
         _spellScriptContext.clearActiveTarget();
         if (auto *creature = dyn_cast<Creature>(this)) {
             creature->setAttemptedAttackTarget(script::kObjectInvalid);
+            creature->clearCurrentAttackTarget();
             creature->setAttemptedSpellTarget(script::kObjectInvalid);
             creature->resetAttemptedMovementTarget();
             creature->resetBlockingCreature();
@@ -1428,10 +1501,15 @@ bool Object::executeActions(float dt) {
         creature->cancelAllCombatModes();
     }
     if (!action->runtimeDependenciesLive() || refused) {
+        logQueue(_game, *this, refused ? "refused:" : "lost what it needs:", *action);
         action->cancel(action, *this);
         action->markCancelled();
         if (!action->isCompleted()) {
             action->complete();
+        }
+        // A dropped action takes its walk with it.
+        if (creature) {
+            creature->stopWalking();
         }
         return true;
     }
@@ -1452,6 +1530,7 @@ bool Object::executeActions(float dt) {
     auto &nodes = _actions.nodes;
     const auto queued = std::find(nodes.begin(), nodes.end(), node);
     if (queued != nodes.end() && queued != nodes.begin()) {
+        logQueue(_game, *this, "finished:", *action);
         nodes.erase(queued);
     }
     switch (node->type()) {
@@ -1721,17 +1800,13 @@ std::shared_ptr<Item> Object::handOverItem(const std::shared_ptr<Item> &item, Ob
 }
 
 int Object::damageImmunity(int flags) const {
-    int result = 0;
+    std::optional<int> lowest;
     for (size_t bit = 0; bit < _damageImmunity.size(); ++bit) {
-        if ((flags & (1 << bit)) == 0) {
-            continue;
-        }
-        const int value = _damageImmunity[bit];
-        if (result == 0 || value < result) {
-            result = value;
+        if ((flags & (1 << bit)) != 0) {
+            lowest = std::min(lowest.value_or(_damageImmunity[bit]), _damageImmunity[bit]);
         }
     }
-    return result;
+    return lowest.value_or(0);
 }
 
 void Object::setDamageImmunity(int flags, int value) {
@@ -1852,7 +1927,7 @@ bool Object::admitEffect(EffectInstance effect) {
                                  });
     auto *creature = dyn_cast<Creature>(this);
     if (creature) {
-        creature->addArmorClassEffect(effect);
+        creature->reportPresentArmorClassBonus(effect);
     }
     // An ability effect moves the current pool by the change in its maximum.
     const auto poolMaximum = creature ? creature->abilityPoolMaximum(effect) : std::nullopt;
@@ -1864,11 +1939,8 @@ bool Object::admitEffect(EffectInstance effect) {
                                    effect.type() == EffectType::TrueSeeing ||
                                    effect.type() == EffectType::Blindness;
     const auto admitted = _effects.insert(position, std::move(effect));
-    if (creature) {
-        creature->updateArmorClassEffectCursor();
-        if (poolMaximum) {
-            creature->followAbilityPool(*admitted, *poolMaximum);
-        }
+    if (poolMaximum) {
+        creature->followAbilityPool(*admitted, *poolMaximum);
     }
     if (changesVisibility && creature) {
         creature->refreshVisibilityPerception();
@@ -1886,16 +1958,12 @@ size_t Object::removeEffectsById(EffectId id) {
                 value.effect->onRemove(*this, value);
             }
             if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->removeArmorClassEffect(value);
                 poolMaximum = creature->abilityPoolMaximum(value);
             }
             changesVisibility |=
                 value.type() == EffectType::Invisibility || value.type() == EffectType::Blindness; }, [&](const EffectInstance &value) {
-            if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->updateArmorClassEffectCursor();
-                if (poolMaximum) {
-                    creature->followAbilityPool(value, *poolMaximum);
-                }
+            if (auto *creature = dyn_cast<Creature>(this); creature && poolMaximum) {
+                creature->followAbilityPool(value, *poolMaximum);
             } });
     if (count && changesVisibility) {
         if (auto *creature = dyn_cast<Creature>(this)) {
@@ -1915,16 +1983,12 @@ bool Object::removeEffectApplication(uint64_t order) {
                 value.effect->onRemove(*this, value);
             }
             if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->removeArmorClassEffect(value);
                 poolMaximum = creature->abilityPoolMaximum(value);
             }
             changesVisibility |=
                 value.type() == EffectType::Invisibility || value.type() == EffectType::Blindness; }, [&](const EffectInstance &value) {
-            if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->updateArmorClassEffectCursor();
-                if (poolMaximum) {
-                    creature->followAbilityPool(value, *poolMaximum);
-                }
+            if (auto *creature = dyn_cast<Creature>(this); creature && poolMaximum) {
+                creature->followAbilityPool(value, *poolMaximum);
             } });
     if (removed && changesVisibility) {
         if (auto *creature = dyn_cast<Creature>(this)) {
@@ -2127,13 +2191,18 @@ std::shared_ptr<Item> Object::getItemByItemType(int itemType) const {
 
 void Object::clearAllEffects(bool retainOwn) {
     const bool hadEffects = !_effects.empty();
+    const auto &party = _game.party();
+    const auto isOwn = [&](const EffectInstance &effect) {
+        const auto creator = effect.boundCreator();
+        return creator && (creator.get() == this || (party.isMember(*this) && party.isMember(*creator)));
+    };
     // Innate and equipped effects and the internal state record (type 9) stay;
     // the internal state follows the state effects as they are removed.
     const auto clears = [&](const EffectInstance &effect) {
         return effect.durationType() != DurationType::Innate &&
                effect.durationType() != DurationType::Equipped &&
                effect.serializedType != SavedEffectTypes::setStateInternal &&
-               !(retainOwn && effect.boundCreator().get() == this);
+               !(retainOwn && isOwn(effect));
     };
     // Effects leave one at a time from the end of the list. A removal can add
     // or remove other effects, so every removal starts again from the end.
@@ -2286,7 +2355,6 @@ std::shared_ptr<Effect> Object::getNextEffect() {
 
 void Object::applyDamageEffect(
     int amount,
-    int,
     const std::shared_ptr<Object> &damager,
     std::optional<DamageReaction>) {
 

@@ -56,229 +56,11 @@ namespace reone {
 namespace resource {
 class Gff;
 class IGffs;
+class ITwoDAs;
 class TwoDA;
 }
 
 namespace game {
-
-/**
- * An armour class effect as the armour class rules read it: its category, an
- * ACBonus, its amount, the race and alignment it answers, the damage it
- * covers, and whether it is a decrease.
- */
-struct ArmorClassEffectData {
-    static constexpr int kDodge = static_cast<int>(ACBonus::Dodge);
-    static constexpr int kArmour = static_cast<int>(ACBonus::ArmourEnchantment);
-    static constexpr int kShield = static_cast<int>(ACBonus::ShieldEnchantment);
-    static constexpr int kDeflection = static_cast<int>(ACBonus::Deflection);
-    static constexpr int kCategoryCount = 5;
-    static constexpr int kAnyRace = static_cast<int>(RacialType::All);
-    /** The selector of an effect against physical damage, as items grant it. */
-    static constexpr int kPhysicalSelector = 0x4007;
-    /** The selector of an effect against every damage type, as scripts grant it. */
-    static constexpr int kAllDamageSelector = 0x2007;
-
-    int category {kDodge};
-    int amount {0};
-    int race {kAnyRace};
-    int lawChaos {0};
-    int goodEvil {0};
-    int selector {kPhysicalSelector};
-    bool decrease {false};
-
-    bool validCategory() const { return category >= kDodge && category < kCategoryCount; }
-    bool unqualified() const { return race == kAnyRace && lawChaos == 0 && goodEvil == 0; }
-
-    /**
-     * Whether the effect counts toward the creature's general armour class.
-     * TSL counts a dodge increase only against physical or every damage type.
-     */
-    bool cached(bool tsl) const {
-        if (!validCategory() || !unqualified()) {
-            return false;
-        }
-        return !tsl || decrease || category != kDodge || selector == kAllDamageSelector || selector == kPhysicalSelector;
-    }
-
-    /**
-     * Whether the effect counts against an attacker of \p attackerRace and
-     * \p attackerAlignment. An effect for every attacker against physical
-     * damage is general, not conditional; the law-chaos qualifier is not
-     * tested. The physical selector matches exactly, and the all-damage
-     * selector matches no single damage type.
-     */
-    bool conditional(int attackerRace, int attackerAlignment, int damageFlags) const {
-        if (race == kAnyRace && goodEvil == 0 && selector == kPhysicalSelector) {
-            return false;
-        }
-        if ((race != kAnyRace && race != attackerRace) ||
-            (goodEvil != 0 && goodEvil != attackerAlignment))
-            return false;
-        return selector == kPhysicalSelector || (selector == 1 && damageFlags == 0) ||
-               (selector == 2 && damageFlags == 1) || (selector == 4 && damageFlags == 2);
-    }
-};
-
-/**
- * Where armour class queries and removals start in the creature's effects:
- * the first armour class increase. It moves only while an increase exists, so
- * it keeps its place once the last increase is gone, and decrease-only scans
- * start there too.
- */
-struct ArmorClassCursor {
-    int position {0};
-
-    template <class ReadType>
-    void update(std::size_t count, ReadType type) {
-        for (std::size_t i = 0; i < count; ++i) {
-            if (type(i) == SavedEffectTypes::acIncrease) {
-                position = static_cast<int>(i);
-                return;
-            }
-        }
-    }
-};
-
-/**
- * The largest amount of \p removed's category that the effects of its kind
- * left from the cursor on still give, \p removed itself excluded. Removing a
- * decrease tests the race alone; removing an increase also tests the
- * alignment. Neither tests the damage selector.
- */
-template <class ReadType, class ReadEffect, class IsRemoved>
-int remainingArmorClassMaximum(const ArmorClassCursor &cursor, std::size_t count,
-                               const ArmorClassEffectData &removed, ReadType type,
-                               ReadEffect effect, IsRemoved isRemoved) {
-    const int kind = removed.decrease ? SavedEffectTypes::acDecrease : SavedEffectTypes::acIncrease;
-    int maximum = 0;
-    for (std::size_t i = cursor.position; i < count; ++i) {
-        // A decrease removal does not skip increases before it either.
-        if (type(i) != kind) {
-            break;
-        }
-        if (isRemoved(i)) {
-            continue;
-        }
-        const auto candidate = effect(i);
-        if (candidate.category == removed.category && candidate.race == ArmorClassEffectData::kAnyRace &&
-            (removed.decrease || candidate.unqualified())) {
-            maximum = std::max(maximum, candidate.amount);
-        }
-    }
-    return maximum;
-}
-
-/**
- * A creature's general armour class from effects, by category, kept as the
- * effects come and go. Dodge amounts add up; any other category keeps its
- * largest amount, and a removal takes what the remaining effects give at that
- * moment. The cache keeps that history, which a maximum taken afresh at query
- * time would not.
- */
-struct ArmorClassCache {
-    std::array<int, ArmorClassEffectData::kCategoryCount> increases {};
-    std::array<int, ArmorClassEffectData::kCategoryCount> decreases {};
-
-    void add(const ArmorClassEffectData &effect, bool tsl) {
-        if (!effect.cached(tsl)) {
-            return;
-        }
-        auto &value = (effect.decrease ? decreases : increases)[effect.category];
-        if (effect.category == ArmorClassEffectData::kDodge) {
-            value += effect.amount;
-        } else if (effect.amount > value) {
-            value = effect.amount;
-        }
-    }
-
-    void remove(const ArmorClassEffectData &effect, bool tsl, int remainingMaximum) {
-        if (!effect.cached(tsl)) {
-            return;
-        }
-        auto &value = (effect.decrease ? decreases : increases)[effect.category];
-        if (effect.category == ArmorClassEffectData::kDodge) {
-            value -= effect.amount;
-        } else {
-            value = remainingMaximum;
-        }
-    }
-
-    /** The dodge bonus, at most 10. */
-    int dodge() const {
-        return std::min(10, increases[ArmorClassEffectData::kDodge] - decreases[ArmorClassEffectData::kDodge]);
-    }
-};
-
-/** The armour class effects that answer one attacker, added to the general ones. */
-struct ConditionalArmorClass {
-    int dodge {0};
-    int deflection {0};
-    int shieldDecrease {0};
-
-    explicit ConditionalArmorClass(const ArmorClassCache &cache) :
-        deflection(cache.increases[ArmorClassEffectData::kDeflection]) {}
-
-    /**
-     * An attacker's armour class leaves out conditional natural, armour and
-     * shield increases. Shield decreases add to the remaining sum; deflection
-     * decreases do not count.
-     */
-    void add(const ArmorClassEffectData &effect, int race, int alignment, int damageFlags) {
-        if (!effect.conditional(race, alignment, damageFlags)) {
-            return;
-        }
-        if (effect.category == ArmorClassEffectData::kDodge) {
-            dodge += effect.decrease ? -effect.amount : effect.amount;
-        }
-        if (!effect.decrease && effect.category == ArmorClassEffectData::kDeflection) {
-            deflection = std::max(deflection, effect.amount);
-        }
-        if (effect.decrease && effect.category == ArmorClassEffectData::kShield) {
-            shieldDecrease = std::max(shieldDecrease, effect.amount);
-        }
-    }
-};
-
-/** The parts of a creature's armour class that effects move. */
-struct ArmorClassParts {
-    int natural {0};
-    int armour {0};
-    int shield {0};
-    int dodgeAndDeflection {0};
-};
-
-/**
- * The armour class parts from the general cache and, \p versus an attacker,
- * the conditional effects. A dodge bonus counts only against a seen attacker.
- * A touch attack ignores natural, worn armour and shield AC and their
- * decreases, but keeps the armour and shield increases.
- */
-inline ArmorClassParts armorClassParts(const ArmorClassCache &cache,
-                                       const ConditionalArmorClass &conditional,
-                                       int natural, int armour, int shield,
-                                       bool versus, bool attackerSeen = true, bool touch = false) {
-    constexpr int kNatural = static_cast<int>(ACBonus::Natural);
-    constexpr int kArmour = ArmorClassEffectData::kArmour;
-    constexpr int kShield = ArmorClassEffectData::kShield;
-    constexpr int kDeflection = ArmorClassEffectData::kDeflection;
-    ArmorClassParts result;
-    if (touch) {
-        result.armour = cache.increases[kArmour];
-        result.shield = cache.increases[kShield];
-    } else {
-        result.natural = natural + cache.increases[kNatural] - cache.decreases[kNatural];
-        result.armour = armour + cache.increases[kArmour] - cache.decreases[kArmour];
-        result.shield = shield + cache.increases[kShield] - cache.decreases[kShield];
-    }
-    if (versus) {
-        result.dodgeAndDeflection = (attackerSeen ? cache.dodge() : 0) + conditional.dodge +
-                                    conditional.deflection + (touch ? 0 : conditional.shieldDecrease);
-    } else {
-        // The general armour class counts both deflection increases and decreases.
-        result.dodgeAndDeflection = cache.dodge() + cache.increases[kDeflection] - cache.decreases[kDeflection];
-    }
-    return result;
-}
 
 struct PowerMenuStatus;
 enum class PowerUnavailableReason;
@@ -645,7 +427,6 @@ public:
      */
     void applyDamageEffect(
         int amount,
-        int dealt,
         const std::shared_ptr<Object> &damager,
         std::optional<DamageReaction> reaction) override;
 
@@ -710,16 +491,11 @@ public:
     void onStateRootApplied(const EffectInstance &pending);
     /**
      * Lays the strongest of the creature's state effects, with \p pending applied or the
-     * effect applied as \p removingOrder going; none restores movement.
+     * effect applied as \p removingOrder going.
      */
     void rebuildStateEffects(std::optional<std::reference_wrapper<const EffectInstance>> pending = std::nullopt, uint64_t removingOrder = 0);
-    /** A holding state stops the creature, remembering how it moved. */
+    /** A holding state stops the creature where it stands. */
     void beginStateImmobilization();
-    /**
-     * A holding state ended: the creature moves again as it did, unless dead or held by
-     * another.
-     */
-    void restoreMovementAfterState();
     /**
      * Lays \p state with its ambient animation state, through the record
      * \p id; the creature's heartbeat becomes due at once.
@@ -755,12 +531,9 @@ public:
     /** Each damage shield of the creature strikes back at \p attacker. */
     void resolveDamageShields(Creature &attacker);
 
-    /**
-     * Takes \p amount from the whole Force pool, temporary points included, out of the
-     * ordinary points.
-     */
+    /** Takes \p amount from the temporary Force points first, and the rest from the ordinary ones. */
     void damageForcePoints(int amount);
-    /** Heals \p amount Force points against the whole pool, up to the maximum. */
+    /** Heals \p amount ordinary Force points, up to the maximum. */
     void healForcePoints(int amount);
     /** Adds to the ordinary Force pool without capping it at the maximum. */
     void addCurrentForcePoints(int amount);
@@ -768,10 +541,9 @@ public:
     void setCurrentForcePoints(int amount) { _currentForce = amount; }
     /** The Force point maximum; none for a droid or a creature without a Force-using class. */
     int maxForcePoints() const;
-    void setBodyFuel(bool active) { _bodyFuel = active; }
     void setThrowParryBlocked(bool blocked) { _throwParryBlocked = blocked; }
     bool throwParryBlocked() const { return _throwParryBlocked; }
-    /** Under Body Fuel the Force pool stays full. */
+    /** Under Body Fuel the Force pool is refilled at the end of each round. */
     void refreshBodyFuel();
     /**
      * The Force point cost of \p spell after alignment, Charisma, room and form; \p
@@ -819,12 +591,12 @@ public:
     void paySpellForcePointCost(const Spell &spell);
     /**
      * What a cast of \p spell charges the creature now: its adjusted cost,
-     * shared with vitality under Force Body.
+     * shared with vitality under Force Body and paid in it under Body Fuel.
      */
     ForcePointCharge spellForcePointCharge(const Spell &spell) const;
     /**
      * The Force points a cast of \p spell is recorded as costing: its
-     * adjusted cost, or under Force Body the share of it paid in vitality.
+     * adjusted cost, or under Force Body the share of it paid in Force points.
      */
     int recordedSpellForcePointCost(const Spell &spell) const;
     /** The equipment classes the creature wears, as the Force power equipment masks test them. */
@@ -1144,16 +916,11 @@ public:
     /** Takes off the effects a death ends. */
     void removeEffectsOnDeath();
 
-    /** An armour class effect was admitted. */
-    void addArmorClassEffect(const EffectInstance &effect);
-    /** An armour class effect is being removed. */
-    void removeArmorClassEffect(const EffectInstance &effect);
-    /** Moves the armour class cursor to the first armour class increase. */
-    void updateArmorClassEffectCursor();
-    void clearArmorClassEffectCache() {
-        _armorClassCache = {};
-        _armorClassCursor = {};
-    }
+    /**
+     * Tells the player that the controlled creature already has an armour
+     * class bonus of the kind that \p effect, about to be applied, gives.
+     */
+    void reportPresentArmorClassBonus(const EffectInstance &effect) const;
 
     /**
      * The pool maximum an ability effect moves: vitality for Constitution,
@@ -1717,8 +1484,9 @@ public:
     const std::map<int, std::shared_ptr<Item>> &equipment() const { return _equipment; }
     /**
      * Runs \p evaluate while the creature answers as though it wore
-     * \p equipment, then restores its own. Nothing is equipped or unequipped:
-     * effects, ownership and presentation stay as they are.
+     * \p equipment, with the effects that gives, then restores its own.
+     * Nothing is equipped or unequipped: ownership and presentation stay as
+     * they are, and no effect is applied or removed.
      */
     void evaluateWithEquipment(
         std::map<int, std::shared_ptr<Item>> equipment,
@@ -1873,6 +1641,8 @@ public:
      * the point, when there is no walkmesh or when the creature is off it.
      */
     std::optional<glm::vec3> walkablePointBeside(const Object &target, const glm::vec3 &point) const;
+    /** Ends the walk an action gave the creature; a push or leap carrying it goes on. */
+    void stopWalking();
     void clearPath();
     /** Gives the path back to \p pathfinder, the area's pool it was planned from. */
     void clearPath(Pathfinder &pathfinder);
@@ -1992,15 +1762,12 @@ public:
     void restoreBlindnessCounter(int mask, uint64_t removedApplication);
     /**
      * Takes \p bit off once the effect applied as \p removedApplication goes,
-     * and sets it again while another effect of \p type remains. With
-     * \p trueSeeingGivesUltravision, a remaining True Seeing gives
-     * Ultravision instead.
+     * and sets it again while another effect of \p type remains.
      */
     void restoreVisibilityCounter(
         EffectType type,
         int bit,
-        uint64_t removedApplication,
-        bool trueSeeingGivesUltravision = false);
+        uint64_t removedApplication);
     /**
      * Whether one of \p bits is set. A counter that only equipped effects
      * whose item is gone give is off.
@@ -2033,11 +1800,7 @@ public:
     void broadcastCombatState(uint32_t opponent);
     /** Ends the ordinary invisibility effects an attack breaks. */
     void removeCombatInvisibilityEffects();
-    /**
-     * In TSL ends the mind trick and droid scramble states, walking the
-     * effect list by position: a record a removal moves into the position it
-     * freed is passed over.
-     */
+    /** In TSL ends the mind trick and droid scramble states. */
     void removeMindTrickEffects();
     /**
      * Damage taken while conjuring a power may break the creature's
@@ -2107,8 +1870,8 @@ public:
     int forcePoints() const { return _forcePoints; }
     int currentForce() const { return _currentForce + _temporaryForcePoints; }
     int currentForceWithoutTemporary() const { return _currentForce; }
-    /** Regenerates \p amount Force points against the whole pool, up to the maximum. */
-    void regenerateForcePoints(int amount);
+    /** Regenerates \p amount ordinary Force points, up to the maximum; in TSL the log leaves out a \p quiet gain. */
+    void regenerateForcePoints(int amount, bool quiet);
     /**
      * Takes a level of \p clazz with \p attributes, filling vitality and adding the Force
      * points it grants.
@@ -2207,15 +1970,17 @@ public:
     int lastForcePowerUsed() const { return _lastForcePowerUsed; }
     FeatType getLastCombatFeat() const { return _lastCombatFeat; }
     AttackResultType getLastAttackResult() const { return _lastAttackResult; }
-    int modifiedAttacks() const { return _modifiedAttacks; }
+    /**
+     * The extra attacks the creature's effects give. Bonuses do not add up:
+     * the highest counts, less every reduction.
+     */
+    int modifiedAttacks() const;
     bool hasAssuredHit() const { return _assuredHit; }
     /** Adds TSL's party leadership terms of an attack on \p target. */
     void addPartyLeadershipTerms(AttackBonusBreakdown &result, std::optional<std::reference_wrapper<const Creature>> target) const;
     /**
      * The attack bonus of an attack with \p weapon on \p target.
      *
-     * @param handType the kind of attack whose hand-specific modifiers count;
-     *        by default that of an attack with \p weapon in the given hand
      * @param unarmedGloves the gloves an unarmed attack is made with, whose
      *        base item names the Weapon Focus feat when \p weapon is empty
      */
@@ -2223,28 +1988,15 @@ public:
         std::optional<std::reference_wrapper<const Creature>> target,
         const std::shared_ptr<Item> &weapon,
         bool offHand,
-        std::optional<AttackBonus> handType = std::nullopt,
         const std::shared_ptr<Item> &unarmedGloves = nullptr) const;
     int getAttackBonus(bool offHand = false) const;
-    /** The touch-attack bonus: none when the right hand holds the other kind of weapon. */
+    /** The touch-attack bonus: a right-hand weapon of the other kind is left out. */
     int getTouchAttackBonus(bool ranged) const;
     /**
-     * The untargeted attack bonus of the equipped hand for a melee or ranged
-     * attack. A melee attack uses the left-hand weapon for the off hand unless
-     * \p doubleBladed, and has none while that weapon is ranged; a ranged attack
-     * has none while the right hand holds a melee weapon. \p meleeTwoWeapon
-     * keeps the two-weapon terms of a melee attack. The hand-specific
-     * modifiers counted are the queried hand's: the off hand's for a melee
-     * off hand, else the on hand's, except that TSL counts the off hand's for
-     * any off hand and the unarmed ones without a right-hand weapon. While a
-     * combat round is under way, the hand of the round's last resolved attack
-     * is counted instead.
+     * The attack bonus of an attack with the held \p weapon, or of an unarmed
+     * one, as the equip screen shows it: all that counts whatever the target.
      */
-    AttackBonusBreakdown getHandAttackBonusBreakdown(
-        bool ranged,
-        bool offHand,
-        bool doubleBladed,
-        bool meleeTwoWeapon) const;
+    AttackBonusBreakdown getShownAttackBonus(const std::shared_ptr<Item> &weapon, bool offHand) const;
     bool hasEffectImmunity(
         ImmunityType immunityType,
         std::optional<std::reference_wrapper<const Creature>> creator = std::nullopt) const;
@@ -2272,11 +2024,7 @@ public:
     DefenseBreakdown getDefenseBreakdown(std::optional<std::reference_wrapper<const Creature>> attacker, int damageFlags, bool touch = false) const;
     int getDefense(std::optional<std::reference_wrapper<const Creature>> attacker, int damageFlags) const;
     int getDefense() const;
-    /** TSL: Battle Precognition's positive Wisdom modifier while no armour with base Defense is worn. */
-    int battlePrecognitionDefenseBonus() const;
-    /** The Defense the character sheet shows: the general Defense with Battle Precognition. */
-    int sheetDefense() const;
-    /** The Defense increase effects' amounts less the decrease effects', uncapped. */
+    /** What effects add to the general Defense. */
     int getArmorClassEffectTotal() const;
     /** Ordinary ranged defense consumes the same permission as active saber throws. */
     bool canParryRangedWeapon(const Creature &shooter, int damageFlags, bool &canReturn) const;
@@ -2299,10 +2047,6 @@ public:
     SavingThrowBreakdown getSavingThrowBreakdown(
         SavingThrow save, SavingThrowType type = SavingThrowType::All,
         std::optional<std::reference_wrapper<const Object>> versus = std::nullopt) const;
-    /** The saving throw \p save as the character sheet shows it. */
-    int getSavingThrow(SavingThrow save) const;
-    /** What effects add to \p save against anything. */
-    int getSavingThrowEffectBonus(SavingThrow save) const;
     /** Add \p delta to the creature's own bonus to \p save. */
     void modifySavingThrowBonus(SavingThrow save, int delta);
     /**
@@ -2337,27 +2081,19 @@ public:
     void getDamageResistanceFeatBonuses(
         int damage,
         DamageResolution &resolution) const;
-    /**
-     * The damage power of an attack: the low byte of its effect attack bonus.
-     *
-     * @param handType the kind of attack whose hand-specific modifiers count;
-     *        by default that of an attack with \p weapon in the given hand
-     */
+    /** The damage power of an attack: its effect attack bonus, none for a net penalty. */
     DamagePower calculateDamagePower(
         std::optional<std::reference_wrapper<const Creature>> target,
         const std::shared_ptr<Item> &weapon,
-        bool offHand,
-        std::optional<AttackBonus> handType = std::nullopt) const;
+        bool offHand) const;
     /**
      * Adds the item and effect damage modifiers of one hit and returns the
-     * miscellaneous amount added to its base damage, which KotOR never adds.
+     * miscellaneous amount added to its base damage.
      * The hand-specific modifiers are added by damage type, uncapped, their
      * dice multiplied by \p criticalMultiplier: on a critical hit the on-hand
      * weapon's multiplier, whichever hand attacks, else 1.
      * \p dice chooses whether the modifier dice are rolled or taken at a
-     * fixed face; the lowest face applies to hand-specific dice only.
-     * \p handType is the kind of attack whose hand-specific modifiers count;
-     * by default that of an attack with \p weapon in the given hand.
+     * fixed face; the lowest face applies to the dice of the increases.
      */
     int addPhysicalDamageModifiers(
         DamagePacket &damage,
@@ -2366,8 +2102,7 @@ public:
         const std::shared_ptr<Item> &weapon,
         bool offHand,
         int criticalMultiplier,
-        DamageDiceRoll dice = DamageDiceRoll::Rolled,
-        std::optional<AttackBonus> handType = std::nullopt) const;
+        DamageDiceRoll dice = DamageDiceRoll::Rolled) const;
     /**
      * Whether the weapon in the given hand would damage \p versus: its highest
      * damage after the target's immunity, resistance and reduction, plus its
@@ -2393,11 +2128,10 @@ public:
      */
     std::optional<int> getRelativeWeaponSize(const Item &weapon) const;
     /**
-     * The damage range of one hit with \p weapon (none: unarmed) in the given
-     * hand, as shown to the player: the base dice, the Strength term, weapon
-     * specialization and the damage feats, then, with \p includeModifiers, the
-     * untargeted item and effect damage modifiers of the equipped hand. Each
-     * bound is at least one.
+     * The damage range of one hit with the held \p weapon (none: unarmed) in
+     * the given hand, as shown to the player: the base dice and the hit's
+     * ability, feat and form terms, then, with \p includeModifiers, the
+     * untargeted item and effect damage modifiers. Each bound is at least one.
      */
     void getDamageRange(const std::shared_ptr<Item> &weapon, bool offHand, bool includeModifiers, int &minimum, int &maximum) const;
 
@@ -2421,8 +2155,9 @@ public:
     /** Ends the round's bookkeeping at once: releases its attackers, then records it. */
     void finishCombatRound();
     /**
-     * Records the round as the last one: its attack target as the last hostile
-     * target, its action, feat and power.
+     * Records the round as the last one: the target it attacked, or used a
+     * harmful power or item on, as the last hostile target while it lives, and
+     * its action, feat and power.
      */
     void recordCombatRound();
     /**
@@ -2432,9 +2167,9 @@ public:
     void cancelCombat(int runEndRound = 0);
     /**
      * Gives up the fight: the creature and every creature within 250 m it
-     * regards as hostile leave combat and lose their effects (with
-     * retainOwnEffects, the effects each cast on itself stay); the creature
-     * then joins the neutral faction.
+     * regards as hostile leave combat and lose their effects; with
+     * retainOwnEffects, and on party members always, their own effects stay
+     * (see clearAllEffects). The creature then joins the neutral faction.
      */
     void surrenderToEnemies(bool retainOwnEffects);
     /**
@@ -2487,7 +2222,6 @@ public:
     }
     void clearBlockedAttackSight() { _blockedAttackSight.reset(); }
     void setLastAttackResult(AttackResultType result) { _lastAttackResult = result; }
-    void adjustModifiedAttacks(int amount);
     bool applyAssuredHit();
     void removeAssuredHit() { _assuredHit = false; }
     /** The next shot is deflected, sent back when \p returnDamage; false while one is assured. */
@@ -2515,7 +2249,11 @@ public:
 
     // END Gold
 
-    /** Script-driven talent queries. Selection does not spend uses or resources. */
+    /**
+     * Whether the creature has a feat, skill or power to use now. Whatever its
+     * classes, it has the powers it knows, its special abilities and those of
+     * its items.
+     */
     bool hasTalent(TalentType type, int id) const;
     /** Whether the class at \p classIndex can still pay \p spell. */
     bool hasSpellUsesLeft(const Spell &spell, size_t classIndex) const;
@@ -2526,8 +2264,10 @@ public:
      */
     bool canLearnPower(SpellType power, ClassType owner) const;
     /**
-     * A random talent the AI may use, of \p category, ranked by challenge rating unless \p
-     * crMax is -1, and not the excluded one; an invalid talent when there is none.
+     * A random talent the AI may use, of \p category and \p inclusion, and not
+     * the excluded one: among those with the highest challenge rating up to
+     * \p crMax, or among all when that is -1. An invalid talent when there is
+     * none. No use or resource is spent.
      */
     std::shared_ptr<Talent> selectTalent(int category, int crMax, int inclusion,
                                          int excludeType, int excludeId) const;
@@ -2645,8 +2385,11 @@ public:
 
     int furyDamageBonus() const { return _furyDamageBonus; }
     int furySpellState() const { return _furySpellState; }
-    /** Fury or Wookiee Rage of \p spellId starts, with no damage bonus yet. */
-    void applyFuryState(int spellId);
+    /**
+     * Fury or Wookiee Rage of \p spellId starts, with no damage bonus yet; one
+     * that is \p restoring keeps the bonus loaded with the creature.
+     */
+    void applyFuryState(int spellId, bool restoring);
     /** Fury ends. */
     void clearFuryState();
     /** In TSL a running Fury adds a point of damage, up to six. */
@@ -2760,7 +2503,6 @@ private:
     struct ItemPowerSource {
         std::shared_ptr<Item> item;
         size_t property;
-        bool equipped;
     };
 
     /**
@@ -2883,8 +2625,6 @@ private:
     bool _partyInteract {false};
     int _walkRate {0};
     uint8_t _naturalAC {0};
-    ArmorClassCache _armorClassCache;
-    ArmorClassCursor _armorClassCursor;
     int _forcePoints {0};
     /**
      * LvlStatList: each level of the player character. Its maxima are
@@ -3099,7 +2839,6 @@ private:
     bool _movementRestricted {false};
     float _movementRate {1.0f};
     bool _runLimited {false};
-    std::optional<MovementType> _movementTypeBeforeStateImmobilization;
     int _effectState {0};
     int _effectAmbientState {0};
     /**
@@ -3110,7 +2849,6 @@ private:
      * movement. So it can differ from the effects.
      */
     int _effectAIStateMask {kAIStateUnrestricted};
-    bool _bodyFuel {false};
     bool _throwParryBlocked {false};
     EffectId _internalStateEffectId {0};
     EffectId _activeStateRootId {0};
@@ -3146,7 +2884,6 @@ private:
     FeatType _guardStanceFeat {FeatType::Invalid};
     int _lastForcePowerUsed {-1};
     AttackResultType _lastAttackResult {AttackResultType::Invalid};
-    int _modifiedAttacks {0};
     bool _assuredHit {false};
     bool _assuredDeflection {false};
     bool _assuredReturn {false};
@@ -3433,8 +3170,8 @@ private:
 
     // Talent selection
 
-    /** Whether the creature can pay a known power when the AI picks a talent. */
-    bool talentPowerAffordable(const Spell &spell) const;
+    /** What a power of \p cost charges the creature under its Body Fuel or Force Body. */
+    ForcePointCharge forcePointChargeFor(int cost) const;
     /** The item properties through which the creature can use a power. */
     std::vector<ItemPowerSource> talentItemPowers() const;
 
@@ -3472,11 +3209,9 @@ private:
      */
     int getSavingThrowBase(SavingThrow save, const CreatureAttributes &attributes,
                            const std::function<bool(FeatType)> &hasFeat) const;
-    int getSavingThrowEffectBonus(SavingThrow save, SavingThrowType type,
-                                  const std::optional<std::reference_wrapper<const Object>> &versus) const;
-    /** What effects add to the save, with \p survival as TSL's Survival bonus. */
-    int getSavingThrowEffectBonus(SavingThrow save, SavingThrowType type,
-                                  const std::optional<std::reference_wrapper<const Object>> &versus, int survival) const;
+    /** What effects and TSL's rooms add to the save, with \p survival as TSL's Survival bonus. */
+    int savingThrowModifierAgainst(SavingThrow save, SavingThrowType type,
+                                   const std::optional<std::reference_wrapper<const Object>> &versus, int survival) const;
 
     /**
      * The maximum vitality the creature would have with \p attributes, a
@@ -3490,10 +3225,10 @@ private:
     int effectiveAbilityScoreWith(const CreatureAttributes &attributes, Ability ability) const;
     /** The modifier of that score (effectiveAbilityScoreWith). */
     int effectiveAbilityModifierWith(const CreatureAttributes &attributes, Ability ability) const;
+    /** TSL: Battle Precognition's bonus to Defense with \p attributes. */
+    int battlePrecognitionBonusWith(const CreatureAttributes &attributes) const;
     /** The Dexterity modifier \p modifier as the rules use it (getDexterityModifier). */
     int dexterityModifierWith(int modifier, bool armourCapped) const;
-    /** Battle Precognition's Defense with \p attributes and the Wisdom modifier \p wisdomModifier. */
-    int battlePrecognitionDefenseBonusWith(const CreatureAttributes &attributes, int wisdomModifier) const;
     /** Whether a live bonus feat effect gives the creature the feat. */
     bool hasBonusFeatEffect(FeatType feat) const;
 
@@ -3686,13 +3421,11 @@ private:
     /**
      * The attack penalty of fighting with two weapons when attacking with
      * \p weapon, if any. A light off-hand weapon eases the main hand's
-     * penalty; \p rangedSheet judges it, as the ranged attack value of the
-     * equip screen does, by the right-hand weapon's size.
+     * penalty.
      */
     TwoWeaponPenalty getTwoWeaponAttackPenalty(
         const std::shared_ptr<Item> &weapon,
-        bool offHand,
-        bool rangedSheet = false) const;
+        bool offHand) const;
     int getDuelingBonus() const;
     /** The Dueling bonus with the feats \p hasFeat answers for, the hands as they are now. */
     int duelingBonusWith(const std::function<bool(FeatType)> &hasFeat) const;
@@ -3804,12 +3537,8 @@ private:
     void followWornMaxima(const LoadedPools &before);
     /** The pools as loaded, until the creature's effects are back (see followWornMaxima). */
     std::optional<LoadedPools> _poolsAwaitingEffects;
-    /**
-     * Takes \p amount from the creature's vitality. Its dealer, when it is
-     * the controlled creature, is shown \p dealt, the damage before the
-     * difficulty weighs it.
-     */
-    void applyHitPointDamage(int amount, int dealt, const std::shared_ptr<Object> &damager,
+    /** Takes \p amount from the creature's vitality. */
+    void applyHitPointDamage(int amount, const std::shared_ptr<Object> &damager,
                              std::optional<DamageReaction> reaction = std::nullopt);
     /**
      * Whether the difficulty settings keep this creature at 1 hit point: they
@@ -3817,6 +3546,13 @@ private:
      */
     bool difficultyKeepsAtOneHitPoint() const;
     int consumeTemporaryHitPoints(int amount);
+    /** Spends \p amount from the temporary Force points, and returns what is left to spend. */
+    int consumeTemporaryForcePoints(int amount);
+    /**
+     * Takes \p spent off what the effects of \p type granted, in the order
+     * they are kept. Returns those with nothing left of their grant.
+     */
+    std::vector<EffectId> debitTemporaryGrants(EffectType type, int spent);
     void updateDeathFromCurrentHitPoints();
     // END Blueprint
 };

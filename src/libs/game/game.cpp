@@ -3273,7 +3273,7 @@ void Game::retireRuntimeSession() {
 }
 
 void Game::resetGame() {
-    _temporaryDeathRecovery.reset(static_cast<std::uint32_t>(_services.system.clock.millis()));
+    _temporaryDeathRecovery.reset();
     _gameOver = false;
     _endGamePending = false;
     _endGameDelay = 0.0f;
@@ -4489,7 +4489,8 @@ void Game::updateTemporaryDeath() {
         return;
     }
     // Readiness and game over are common; the second title also waits while
-    // a modal panel is up. Pausing the simulation does not hold recovery back.
+    // a modal panel is up. Recovery counts world time, so whatever holds the
+    // world holds it too.
     if (_gameOver || _screen == Screen::Loading || (isTSL() && hasModalPanel())) {
         return;
     }
@@ -4516,16 +4517,15 @@ void Game::updateTemporaryDeath() {
         runDeathSequence();
     }
 
-    const auto milliseconds = _services.system.clock.millis();
     const bool recover = _temporaryDeathRecovery.sample(
-        static_cast<std::uint32_t>(milliseconds), anyDown, [&]() {
+        _worldTimeMilliseconds, anyDown, [&]() {
             if (!reference) {
                 return false;
             }
             for (const auto &object : area.getObjectsByType(ObjectType::Creature)) {
                 const auto creature = dyn_cast<Creature>(object);
-                // Dead nonparty candidates are not excluded by the scan.
-                if (!creature || _party.isMember(*creature)) {
+                // The dead keep what they last saw, and are no danger.
+                if (!creature || creature->isDead() || _party.isMember(*creature)) {
                     continue;
                 }
                 if (!isEnemyReputation(creature->getReputationToward(*reference))) {
@@ -4559,10 +4559,6 @@ void Game::updateTemporaryDeath() {
             creature->setPosition(area.computeSafeLocation(lying, kRecoveryPlacementRadius, *creature, false).value_or(lying));
             area.determineObjectRoom(*creature);
             creature->applyEffect(newEffect<ResurrectionEffect>(0), DurationType::Instant);
-            // The creature becomes raiseable only once the resurrection is
-            // applied, so a first attempt may be refused; the next recovery
-            // tries again.
-            creature->setRaiseable(true);
         }
         // Only the follow slots have follow points.
         if (slot >= static_cast<size_t>(kPartyFollowSlots) || _party.isSoloMode()) {
@@ -4936,8 +4932,7 @@ int Game::scaleDamageForDifficulty(
 
     const DifficultyOption &difficulty =
         _services.game.difficultyOptions.get(_options.game.clientDifficulty);
-    return static_cast<int>(
-        static_cast<float>(damage) * difficulty.damageMultiplier);
+    return std::max(1, static_cast<int>(static_cast<float>(damage) * difficulty.damageMultiplier));
 }
 
 // The difficulty settings that shift TSL trap DCs.
@@ -11777,8 +11772,7 @@ void Game::consoleGiveItem(const ConsoleArgs &args) {
     addConsoleItem(getConsoleLeader(), std::string(args[1].value()), 1);
 }
 
-// Only the leader is healed. The resurrection effect also revives a dead leader
-// that can be raised.
+// Only the leader is healed. The resurrection effect stands a downed one up.
 void Game::consoleHeal(const ConsoleArgs &args) {
     consoleCheckUsage(args, 0, 0, "");
     auto leader = getConsoleLeader();

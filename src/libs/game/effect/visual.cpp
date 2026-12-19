@@ -188,44 +188,32 @@ static std::optional<std::reference_wrapper<scene::SceneNode>> beamSourceNode(co
 }
 
 // A missed spell is aimed at a point near its target. From farther than 10 m
-// the point lies up to 2 m from the target, turned up to 120 degrees either
-// way from the direction of the caster, 1 m above the target's feet. From
-// closer it lies 10 to 19 m beyond the target, pushed sideways past the
-// target's personal space. A miss with no caster is aimed at the world
-// origin.
+// the point lies up to 2 m from the target at the height of its feet, turned
+// up to 120 degrees either way from the direction of the caster. From closer it
+// lies 10 to 19 m beyond the target and 1 m above its feet, pushed sideways
+// past the target's personal space. A miss with no caster, or with one standing
+// in the target, lies up to 2 m from the target in any direction, at the height
+// of its feet.
 static glm::vec3 spellRangedMissPoint(std::optional<std::reference_wrapper<const Object>> caster,
                                       const Object &target) {
-    if (!caster) {
-        return glm::vec3 {0.0f};
+    const glm::vec3 &targetPosition = target.position();
+    const float reach = static_cast<float>(randomInt(0, 1999) + 1) / 1000.0f;
+    const auto pointAt = [&](float angle) {
+        return glm::vec3 {targetPosition.x + reach * std::cos(angle), targetPosition.y + reach * std::sin(angle), targetPosition.z};
+    };
+    const glm::vec3 away = caster ? targetPosition - caster->get().position() : glm::vec3 {0.0f};
+    if (away.x == 0.0f && away.y == 0.0f) {
+        return pointAt(randomFloat(0.0f, glm::two_pi<float>()));
     }
-    const auto &casterPosition = caster->get().position();
+    if (glm::length2(away) > 100.0f) {
+        const float turn = static_cast<float>(randomInt(0, 2093)) / 1000.0f;
+        const float angle = std::atan2(-away.y, -away.x);
+        return pointAt(randomInt(0, 1) == 1 ? angle - turn : angle + turn);
+    }
     float personalSpace = 0.5f;
     if (auto *creature = dyn_cast<Creature>(&target)) {
         personalSpace = creature->creaturePersonalSpace() - 0.1f;
     }
-    const float reach = static_cast<float>(randomInt(0, 1999) + 1) / 1000.0f;
-    const glm::vec3 &targetPosition = target.position();
-    const glm::vec3 toCaster = casterPosition - targetPosition;
-    if (glm::length2(toCaster) > 100.0f) {
-        const auto direction = glm::normalize(toCaster);
-        float angle = std::atan(direction.y / direction.x);
-        const bool clockwise = randomInt(0, 1) == 1;
-        const float turn = static_cast<float>(randomInt(0, 2093)) / 1000.0f;
-        angle = clockwise ? angle - turn : angle + turn;
-        if (angle > glm::two_pi<float>()) {
-            angle -= glm::two_pi<float>();
-        }
-        if (angle < 0.0f) {
-            angle += glm::two_pi<float>();
-        }
-        glm::vec2 offset {std::cos(angle), std::sin(angle)};
-        if (direction.x < 0.0f) {
-            offset = -offset;
-        }
-        offset *= reach;
-        return glm::vec3 {targetPosition.x + offset.x, targetPosition.y + offset.y, targetPosition.z + 1.0f};
-    }
-    const glm::vec3 away = targetPosition - casterPosition;
     const auto direction = glm::normalize(away);
     glm::vec2 side = randomInt(0, 1) == 1 ? glm::vec2 {direction.y, -direction.x} : glm::vec2 {-direction.y, direction.x};
     side *= 1.0f + personalSpace;
@@ -234,9 +222,7 @@ static glm::vec3 spellRangedMissPoint(std::optional<std::reference_wrapper<const
     }
     const auto heading = glm::normalize(glm::vec3 {away.x + side.x, away.y + side.y, away.z});
     const float distance = static_cast<float>(randomInt(0, 9)) + 10.0f;
-    return glm::vec3 {targetPosition.x + distance * heading.x,
-                      targetPosition.y + distance * heading.y,
-                      2.0f * targetPosition.z + 1.0f};
+    return glm::vec3 {targetPosition.x + distance * heading.x, targetPosition.y + distance * heading.y, targetPosition.z + 1.0f};
 }
 
 // The size category a visual chooses its root model by: a creature's, or
@@ -545,12 +531,12 @@ VisualEffect::BeamEnds VisualEffect::resolveBeamEnds(Object &object, const Effec
             ends.sourceNode = &node->get();
         }
     }
-    if (!_beamEndNode.empty()) {
+    if (_missedBeam) {
         if (!_beamEnd) {
             return ends;
         }
         ends.targetModel = _beamEnd;
-        ends.targetNode = _beamEnd->getNodeByName(_beamEndNode);
+        ends.targetNode = _beamEnd->getNodeByName("impact");
     } else {
         ends.targetModel = std::dynamic_pointer_cast<scene::ModelSceneNode>(object.sceneNode());
         if (ends.targetModel) {
@@ -845,11 +831,7 @@ EffectApplicationResult VisualEffect::present(Object &object, EffectInstance &in
         return present(object, instance, row->get());
     }
     // A row the table does not have shows nothing, but a timed application
-    // that hit is kept all the same, and a miss still draws its point.
-    if (missEffect) {
-        auto caster = instance.boundCreator();
-        spellRangedMissPoint(caster ? std::optional<std::reference_wrapper<const Object>>(*caster) : std::nullopt, object);
-    }
+    // that hit is kept all the same.
     _kept = instance.durationType() != DurationType::Instant && !missEffect;
     return _kept ? EffectApplicationResult::Retained : EffectApplicationResult::Applied;
 }
@@ -879,17 +861,13 @@ EffectApplicationResult VisualEffect::present(Object &object, EffectInstance &in
         _cessationProgram = desc.progFXCessation;
     }
     // A miss is aimed at a point near the target: a missed beam ends at a
-    // stand-in there, reaching its impact node when the point is 1 m above
-    // the target's feet and its root otherwise; any other missed visual is
-    // shown at the point. TSL still draws the point's random terms but aims
-    // every miss at the world origin.
+    // stand-in there, and any other missed visual is shown at the point.
     if (missEffect) {
         auto caster = instance.boundCreator();
-        const auto drawnPoint = spellRangedMissPoint(
+        const auto missPoint = spellRangedMissPoint(
             caster ? std::optional<std::reference_wrapper<const Object>>(*caster) : std::nullopt, object);
-        const auto missPoint = tsl ? glm::vec3 {0.0f} : drawnPoint;
         if (beamRow) {
-            _beamEndNode = missPoint.z == object.position().z + 1.0f ? "impact" : "root";
+            _missedBeam = true;
             auto standIn = graph ? _services.resource.models.get(kBeamStandInModel) : nullptr;
             if (standIn) {
                 _beamEnd = graph->newModel(standIn, scene::ModelUsage::Projectile);

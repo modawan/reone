@@ -121,6 +121,12 @@ static std::vector<CombatAnimColumn> parseCombatAnimColumns(TwoDA &combatAnimDa)
     return result;
 }
 
+// A hit timing column: "hit" and a number, such as hit1.
+static bool isHitColumn(const std::string &name) {
+    return name.size() > 3 && boost::istarts_with(name, "hit") &&
+           std::all_of(name.begin() + 3, name.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; });
+}
+
 void Animations::parseCombatAnim(TwoDA &combatAnimDa) {
     const std::vector<std::string> &columnNames = combatAnimDa.columns();
     if (columnNames.size() < 2 || !boost::iequals(columnNames.front(), "hits")) {
@@ -147,11 +153,11 @@ void Animations::parseCombatAnim(TwoDA &combatAnimDa) {
         }
 
         const Anim &attackAnim = _anims[animationId];
-        // Store every column after `hits` in source order. getMeleeImpactTime()
-        // indexes this sequence by the attack's zero-based position in the round.
+        // The hit columns after `hits`, hit1 on, give the time of each attack
+        // of the round in turn. getMeleeImpactTime() indexes them by the
+        // attack's zero-based position; an attack past them has no time.
         std::vector<int> impactTimes;
-        impactTimes.reserve(columnNames.size() - 1);
-        for (size_t column = 1; column < columnNames.size(); ++column) {
+        for (size_t column = 1; column < columnNames.size() && isHitColumn(columnNames[column]); ++column) {
             impactTimes.push_back(combatAnimDa.getInt(row, static_cast<int>(column), 0));
         }
         if (!_meleeImpactTimes.emplace(

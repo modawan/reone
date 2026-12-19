@@ -239,20 +239,18 @@ public:
      */
     static bool refusesAttack(const Creature &attacker);
     /**
-     * The nearest living creature, other than attacker, observer and
-     * \p excluded, that is hostile to attacker, that observer perceives and
-     * that is in line of sight, closer than maxDistance beyond both personal
-     * spaces. The search walks the area's objects outward from observer in X
-     * order; line of sight is taken from observer to those below it and from
-     * attacker to those above it. Nothing is found when observer is not in
-     * the area.
+     * The nearest creature that attacker regards as an enemy and sees, with a
+     * clear line from its eyes, closer than maxDistance beyond both personal
+     * spaces. A dead or downed creature, attacker, \p excluded and \p spotter
+     * are passed over. With \p spotter, only a creature it saw as well
+     * counts. Nothing is found when attacker is not in the area.
      */
     static std::shared_ptr<Creature> findNearestEnemy(
         Area &area,
         const Creature &attacker,
-        const Creature &observer,
         float maxDistance,
-        std::optional<std::reference_wrapper<const Object>> excluded = std::nullopt);
+        std::optional<std::reference_wrapper<const Object>> excluded = std::nullopt,
+        std::optional<std::reference_wrapper<const Creature>> spotter = std::nullopt);
 
     /** A frame of \p dt seconds begins, before anything in the world has gone through it. */
     void beginFrame(float dt) { _frameTime = dt; }
@@ -500,6 +498,8 @@ public:
     void removeAllScheduled(Creature &actor);
     /** The creature has scheduled round entries. */
     bool hasScheduled(const Object &actor) const;
+    /** The creature's scheduled round entries, as the log shows them. */
+    std::string describeScheduled(const Object &actor) const;
     /**
      * An attack, power or item use the player ordered waits among them with
      * its target, if any, alive, or one they handed on is still under way.
@@ -695,6 +695,8 @@ private:
     std::shared_ptr<ScheduledOwner> scheduledOwner(Creature &actor);
     /** The scheduled entries of \p actor, if it has a schedule of its own. */
     const ScheduledOwner *findScheduled(const Object &actor) const;
+    /** The owner's scheduled entries but \p except, as the log shows them; "none" when there are none. */
+    std::string describeScheduled(const ScheduledOwner &owner, const ScheduledEntry *except) const;
     /**
      * Adds \p entry to the creature's round and queues the round dispatcher,
      * at the front with \p dispatcherToFront; false when the round is full.
@@ -804,16 +806,16 @@ private:
     void releasePartner(Creature &actor, float leftover);
     /**
      * Ends \p actor's round: its round target, spell target and movement are
-     * reset, and with \p runEndRound its end-of-round script runs unless
-     * \p suppressScript, and the leader's round end may pause play.
+     * reset and the round is recorded as the last one. Then, with
+     * \p runEndRound, its end-of-round script runs unless \p suppressScript,
+     * and the leader's round end may pause play.
      */
     void finishOwner(Creature &actor, int runEndRound, bool suppressScript);
     /**
      * Closes \p actor's round: the round finishes as finishOwner says; then,
      * with \p runEndRound, the controlled creature fights on as continueOwner
      * says with each of the \p ended entries, paired with whether it was a
-     * cutscene round. Only then is the round recorded as the last one, so the
-     * end-of-round script still reads the round before it.
+     * cutscene round.
      */
     void closeRound(Creature &actor, const std::vector<std::pair<CombatRound::RoundAction, bool>> &ended,
                     int runEndRound, bool suppressScript);

@@ -148,12 +148,11 @@ public:
         int amount,
         const std::shared_ptr<Object> &damager);
     /**
-     * \p dealt is the damage before the difficulty weighs it, \p amount
-     * after. \p reaction is set for damage other than a weapon hit.
+     * \p amount is the damage as the difficulty weighs it. \p reaction is set
+     * for damage other than a weapon hit.
      */
     virtual void applyDamageEffect(
         int amount,
-        int dealt,
         const std::shared_ptr<Object> &damager,
         std::optional<DamageReaction> reaction);
 
@@ -169,7 +168,6 @@ public:
     bool isMinOneHP() const { return _minOneHP; }
     virtual bool isDead() const { return _dead; }
     bool isDestroyable() const { return _destroyable; }
-    void setRaiseable(bool value) { _raiseable = value; }
     /** Sets whether the object can be destroyed, raised, and selected while dead. */
     void setDestroyability(bool destroyable, bool raiseable, bool selectableWhenDead);
 
@@ -235,10 +233,8 @@ public:
     /** Whether the object is plot. */
     bool plotFlag() const { return _plot; }
     /**
-     * Damage immunity is kept per damage type. For several types in \p flags,
-     * the types are taken in bit order: a running value of 0 takes the next
-     * type's value, and otherwise only a lower value replaces it. The result
-     * is within -100..100.
+     * Damage immunity is kept per damage type, within -100..100. Several
+     * types in \p flags give the lowest of theirs.
      */
     int damageImmunity(int flags) const;
     /** Stores \p value, within -100..100, for the lowest type in \p flags only. */
@@ -253,12 +249,6 @@ public:
     void setSpellCastContext(SpellCastContext context) { _spellScriptContext.cast = context; }
     SpellScriptContext &spellScriptContext() { return _spellScriptContext; }
     const SpellScriptContext &spellScriptContext() const { return _spellScriptContext; }
-    /**
-     * The flight time of the object's last spell projectile, measured when a
-     * cast releases it. An instant cast measures none and reuses this one.
-     */
-    uint32_t lastSpellProjectileMilliseconds() const { return _lastSpellProjectileMilliseconds; }
-    void setLastSpellProjectileMilliseconds(uint32_t milliseconds) { _lastSpellProjectileMilliseconds = milliseconds; }
     /** The area whose spatial index holds the object; none while it is in no area. */
     std::optional<std::reference_wrapper<Area>> spatialArea() const {
         if (!_spatialArea) {
@@ -352,8 +342,8 @@ public:
     /**
      * Removes every effect except innate and equipped effects and the internal
      * state record, from the end of the list; with retainOwn, effects the
-     * object created itself stay too. An object that had effects is
-     * commandable afterwards.
+     * object created itself stay too, and on a party member those any member
+     * created. An object that had effects is commandable afterwards.
      */
     void clearAllEffects(bool retainOwn = false);
     /**
@@ -831,7 +821,6 @@ protected:
     SpellType _spellCast {SpellType::All};
     SpellScriptContext _spellScriptContext;
     uint32_t _effectSpellId {kNoEffectSpellId}; /**< Only while running a spell-impact script. */
-    uint32_t _lastSpellProjectileMilliseconds {0};
     bool _dead {false};
     bool _destroyable {true};
     bool _raiseable {false};

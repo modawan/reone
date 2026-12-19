@@ -1707,6 +1707,7 @@ static Variable getObjectInShape(
                      : Shape::Sphere;
     ShapeParams params = getShapeParams(size, target);
     glm::vec3 origin = getShapeOrigin(shape, suppliedOrigin, ctx);
+    const Area::ShapeQuery query {shapeValue, size, params.target, origin, objectFilter};
     auto area = ctx.game.module()->area();
 
     float minX = params.target.x - size;
@@ -1727,7 +1728,7 @@ static Variable getObjectInShape(
     // OBJECT_TYPE_ALL takes every object; any other filter takes the placed
     // object types it names, creature to sound.
     const int all = static_cast<int>(ObjectType::All);
-    auto object = area->getObjectInShape(first, minX, maxX, [&](const Object &entry) {
+    auto object = area->getObjectInShape(ctx.execution, query, first, minX, maxX, [&](const Object &entry) {
         const int type = static_cast<int>(entry.type());
         const bool placedType = type >= static_cast<int>(ObjectType::Creature) && type <= static_cast<int>(ObjectType::Sound);
         return ((placedType && (type & objectFilter) != 0) || (objectFilter & all) == all) &&
@@ -5420,7 +5421,7 @@ static Variable getScriptSavingThrow(
         return Variable::ofInt(0);
     }
     if (const auto creature = dyn_cast<Creature>(object)) {
-        return Variable::ofInt(creature->getSavingThrow(save));
+        return Variable::ofInt(creature->getSavingThrowBreakdown(save).total());
     }
     if (const auto door = dyn_cast<Door>(object)) {
         return Variable::ofInt(door->savingThrow(save));

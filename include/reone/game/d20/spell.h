@@ -178,7 +178,7 @@ struct Spell {
     std::array<std::string, 3> castVisuals;
     /**
      * Target kinds a hostile power menu does not offer the power against.
-     * Talent selection also tests it against the requested inclusion.
+     * A talent selection that asks for exclusions takes the powers with them.
      */
     uint32_t exclusion {0};
 

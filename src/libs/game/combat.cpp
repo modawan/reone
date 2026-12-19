@@ -208,44 +208,40 @@ static bool isHostileForContinuation(const Creature &source, const Creature &tar
 std::shared_ptr<Creature> Combat::findNearestEnemy(
     Area &area,
     const Creature &attacker,
-    const Creature &observer,
     float maxDistance,
-    std::optional<std::reference_wrapper<const Object>> excluded) {
+    std::optional<std::reference_wrapper<const Object>> excluded,
+    std::optional<std::reference_wrapper<const Creature>> spotter) {
 
-    std::optional<uint32_t> nearest;
+    if (!area.isObjectResident(attacker)) {
+        return nullptr;
+    }
+    std::shared_ptr<Creature> nearest;
     float nearestDistance = maxDistance;
-    // The search walks the area's objects outward from the observer in X
-    // order, alternately below and above it. Line of sight runs at eye height
-    // from the observer to those below it and from the attacker to those above
-    // it; doors and placeables stop it, a see-through door does not, creatures
-    // never do. Each way stops once the X gap from the observer exceeds the nearest
-    // distance found so far.
-    area.forEachObjectOutwardInX(observer, [&](const Object &object, bool above) {
-        if (object.id() == attacker.id() || (excluded && &object == &excluded->get())) {
-            return true;
+    const glm::vec3 lift {0.0f, 0.0f, Object::kEyeHeight};
+    for (const auto &object : area.getObjectsByType(ObjectType::Creature)) {
+        auto candidate = std::static_pointer_cast<Creature>(object);
+        if (candidate.get() == &attacker || (excluded && candidate.get() == &excluded->get()) ||
+            (spotter && candidate.get() == &spotter->get())) {
+            continue;
         }
-        const auto *candidate = dyn_cast<const Creature>(&object);
-        if (candidate && !isUnavailableAttackTarget(*candidate)) {
-            const bool isEnemy = observer.id() == attacker.id()
-                                     ? isHostileForContinuation(*candidate, attacker)
-                                     : isHostileForContinuation(attacker, *candidate);
-            const float distance = attacker.getDistanceTo(*candidate) -
-                                   observer.creaturePersonalSpace() -
-                                   candidate->creaturePersonalSpace();
-            if (isEnemy && observer.perception().sees(candidate->id()) && distance < nearestDistance) {
-                const Creature &from = above ? attacker : observer;
-                const glm::vec3 lift {0.0f, 0.0f, Object::kEyeHeight};
-                if (area.isEyeLineClear(from.position() + lift, candidate->position() + lift, from, *candidate,
-                                        /*pastSeeThroughDoor=*/true)) {
-                    nearest = candidate->id();
-                    nearestDistance = distance;
-                }
-            }
+        if (isUnavailableAttackTarget(*candidate) || !isHostileForContinuation(attacker, *candidate) ||
+            !attacker.perception().sees(candidate->id()) ||
+            (spotter && !spotter->get().perception().sees(candidate->id()))) {
+            continue;
         }
-        return std::abs(object.position().x - observer.position().x) <= nearestDistance;
-    });
-
-    return nearest ? attacker.game().getObjectById<Creature>(*nearest) : nullptr;
+        const float distance = attacker.getDistanceTo(*candidate) -
+                               attacker.creaturePersonalSpace() -
+                               candidate->creaturePersonalSpace();
+        // Doors and placeables block the line, a see-through door does not,
+        // and creatures never do.
+        if (distance < nearestDistance &&
+            area.isEyeLineClear(attacker.position() + lift, candidate->position() + lift, attacker, *candidate,
+                                /*pastSeeThroughDoor=*/true)) {
+            nearest = std::move(candidate);
+            nearestDistance = distance;
+        }
+    }
+    return nearest;
 }
 
 std::shared_ptr<CombatRound> Combat::findRoundForAction(
@@ -418,6 +414,10 @@ const CombatRound &Combat::addAction(const std::shared_ptr<Action> &action, Obje
     return newRound;
 }
 
+static bool logsCombat() {
+    return Logger::instance.isEnabled(LogChannel::GameCombat, LogSeverity::Debug);
+}
+
 static void moveDispatcherBehind(Creature &actor);
 
 // The dispatcher stays in the queue until the owner's round ends, so the
@@ -446,8 +446,9 @@ void CombatDispatchAction::execute(std::shared_ptr<Action>, Object &actor, float
 
 // Clearing the dispatcher leaves the round's pending entries as they are.
 bool CombatDispatchAction::cancel(std::shared_ptr<Action>, Object &actor) {
-    if (_game.combat().hasScheduled(actor)) {
-        debug(LogChannel::GameCombat, "Dispatcher: %s: cleared with entries still waiting", actor.tag());
+    if (_game.combat().hasScheduled(actor) && logsCombat()) {
+        debug(LogChannel::GameCombat, "Dispatcher: %s: cleared with entries still waiting: %s", actor.tag(),
+              _game.combat().describeScheduled(actor));
     }
     complete();
     return true;
@@ -547,6 +548,75 @@ bool Combat::hasScheduled(const Object &actor) const {
     return owner && !owner->actions.empty();
 }
 
+// The kind of a scheduled entry, as the log shows it.
+static const char *scheduledTypeName(int type) {
+    switch (type) {
+    case SavedScheduledAction::kAttackType:
+        return "attack";
+    case SavedScheduledAction::kPauseType:
+        return "pause";
+    case SavedScheduledAction::kEquipType:
+        return "equip";
+    case SavedScheduledAction::kUnequipType:
+        return "unequip";
+    case SavedScheduledAction::kCastSpellType:
+        return "cast";
+    case SavedScheduledAction::kItemCastSpellType:
+        return "item cast";
+    case SavedScheduledAction::kFeatAttackType:
+        return "feat attack";
+    case SavedScheduledAction::kMoveType:
+        return "move";
+    case SavedScheduledAction::kCombatStanceType:
+        return "combat stance";
+    case SavedScheduledAction::kSwitchWeaponsType:
+        return "weapon switch";
+    default:
+        return "entry";
+    }
+}
+
+// A scheduled entry as the log shows it: its kind, and the object it names.
+static std::string describeEntry(const SavedScheduledAction &saved) {
+    std::string description {scheduledTypeName(saved.type)};
+    if (!saved.target.isInvalid()) {
+        const auto target = saved.target.boundObject();
+        description += " -> " + (target ? target->tag() : std::string("(gone)"));
+    }
+    return description;
+}
+
+std::string Combat::describeScheduled(const ScheduledOwner &owner, const ScheduledEntry *except) const {
+    std::string description;
+    for (const auto &entry : owner.actions) {
+        if (!entry || entry.get() == except) {
+            continue;
+        }
+        if (!description.empty()) {
+            description += ", ";
+        }
+        description += describeEntry(entry->saved);
+        if (entry->saved.applied) {
+            description += " (under way)";
+        }
+    }
+    return description.empty() ? "none" : description;
+}
+
+std::string Combat::describeScheduled(const Object &actor) const {
+    const auto *owner = findScheduled(actor);
+    return owner ? describeScheduled(*owner, nullptr) : "none";
+}
+
+// The creature has a round dispatcher queued that has not finished.
+static bool hasLiveDispatcher(const Object &actor) {
+    const auto &nodes = actor.actions().nodes;
+    return std::any_of(nodes.begin(), nodes.end(), [](const auto &node) {
+        return node->type() == SavedActionType::CombatDispatch && node->action && !node->action->isCompleted() &&
+               !node->action->isCancelled();
+    });
+}
+
 bool Combat::hasPlayerOrder(const Object &actor) const {
     // An order the round has handed on counts until it is done.
     const auto &nodes = actor.actions().nodes;
@@ -558,8 +628,10 @@ bool Combat::hasPlayerOrder(const Object &actor) const {
     if (underWay) {
         return true;
     }
+    // Entries left waiting once the dispatcher is cleared are no order: nothing
+    // hands them on until a new order brings a dispatcher back.
     const auto *owner = findScheduled(actor);
-    if (!owner) {
+    if (!owner || !hasLiveDispatcher(actor)) {
         return false;
     }
     return std::any_of(owner->actions.begin(), owner->actions.end(), [](const auto &entry) {
@@ -638,10 +710,9 @@ void Combat::releaseHandedOn(const Creature &actor) {
 }
 
 void Combat::ensureDispatcher(Creature &actor, bool toFront) {
-    for (const auto &node : actor.actions().nodes)
-        if (node->type() == SavedActionType::CombatDispatch && node->action && !node->action->isCompleted() && !node->action->isCancelled()) {
-            return;
-        }
+    if (hasLiveDispatcher(actor)) {
+        return;
+    }
     if (!toFront) {
         actor.addAction(_game.newAction<CombatDispatchAction>());
         return;
@@ -1032,6 +1103,12 @@ bool Combat::addScheduled(Creature &actor, std::shared_ptr<ScheduledEntry> entry
     auto owner = scheduledOwner(actor);
     // A round holds at most four pending entries; later requests are dropped.
     if (owner->actions.size() >= kScheduledCapacity) {
+        if (logsCombat()) {
+            // The refused entry's objects are found for the log alone.
+            entry->saved.bindObjectReferences(_game);
+            debug(LogChannel::GameCombat, "Scheduled: %s: %s refused; already waiting: %s", actor.tag(),
+                  describeEntry(entry->saved), describeScheduled(*owner, nullptr));
+        }
         return false;
     }
     if (entry->saved.command) {
@@ -1043,6 +1120,11 @@ bool Combat::addScheduled(Creature &actor, std::shared_ptr<ScheduledEntry> entry
         }
     }
     owner->actions.push_back(std::move(entry));
+    if (logsCombat()) {
+        const auto &added = *owner->actions.back();
+        debug(LogChannel::GameCombat, "Scheduled: %s: added %s; waiting before it: %s", actor.tag(),
+              describeEntry(added.saved), describeScheduled(*owner, &added));
+    }
     return true;
 }
 
@@ -1281,6 +1363,9 @@ bool Combat::removeLastScheduled(Creature &actor) {
     actions.pop_back();
     if (entry->node && entry->node->action) {
         entry->node->action->markCancelled();
+    }
+    if (logsCombat()) {
+        debug(LogChannel::GameCombat, "Scheduled: %s: dropped %s", actor.tag(), describeEntry(entry->saved));
     }
     return true;
 }
@@ -1738,6 +1823,10 @@ Combat::EntryTake Combat::useUpEntry(Creature &actor, ScheduledOwner &owner, Sch
 }
 
 Combat::EntryTake Combat::takeEntry(Creature &actor, ScheduledOwner &owner, const std::shared_ptr<ScheduledEntry> &entry) {
+    if (logsCombat()) {
+        debug(LogChannel::GameCombat, "Scheduled: %s: taking %s; after it: %s", actor.tag(), describeEntry(entry->saved),
+              describeScheduled(owner, entry.get()));
+    }
     auto &saved = entry->saved;
     if (saved.type == SavedScheduledAction::kPauseType) {
         saved.applied = true;
@@ -2152,6 +2241,8 @@ void Combat::finishOwner(Creature &actor, int runEndRound, bool suppressScript) 
     if (!actor.isDead() && !actor.isTemporarilyDead()) {
         actor.showPauseReadyAnimation(false);
     }
+    // The script reads the round that has just ended as the last one.
+    actor.recordCombatRound();
     const auto leader = _game.party().getLeader();
     // The script is also withheld from a party member at zero vitality.
     if (runEndRound && !suppressScript && actor.currentSerializedActionId() != static_cast<uint32_t>(SavedActionType::MoveToPoint) &&
@@ -2194,7 +2285,6 @@ void Combat::closeRound(Creature &actor, const std::vector<std::pair<CombatRound
             continueOwner(entry, cutscene, attempted);
         }
     }
-    actor.recordCombatRound();
 }
 
 void Combat::update(Creature &actor, float dt) {
@@ -2932,12 +3022,8 @@ void Combat::scheduleContinuation(Creature &actor, const std::shared_ptr<Object>
         return;
     }
     if (Logger::instance.isEnabled(LogChannel::GameCombat, LogSeverity::Debug)) {
-        const bool dispatcher = std::any_of(actor.actions().nodes.begin(), actor.actions().nodes.end(), [](const auto &node) {
-            return node->type() == SavedActionType::CombatDispatch && node->action && !node->action->isCompleted() &&
-                   !node->action->isCancelled();
-        });
         debug(LogChannel::GameCombat, "Next attack: %s -> %s: queued, %s", actor.tag(), target->tag(),
-              dispatcher ? "dispatcher waiting" : "no dispatcher to take it");
+              hasLiveDispatcher(actor) ? "dispatcher waiting" : "no dispatcher to take it");
     }
     if (auto *attack = dyn_cast<AttackObjectAction>(action.get())) {
         attack->markRoundContinuation();
@@ -3018,15 +3104,15 @@ void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneR
         std::shared_ptr<Creature> enemy;
         auto &area = *_game.module()->area();
         const float searchRange = actor->maxCleaveRange(*actor);
-        // After a kill the search starts around the creature's attempted
-        // target, its attempted spell target after a spell round, and passes
-        // over that creature.
+        // After a kill the creature first looks among the enemies its
+        // attempted target saw, its attempted spell target after a spell
+        // round, which keeps it on that creature's side of the fight.
         const auto from = std::dynamic_pointer_cast<Creature>(spellRound ? attempted.spell : attempted.attack);
         if (died && from) {
-            enemy = findNearestEnemy(area, *actor, *from, searchRange, std::cref<Object>(*from));
+            enemy = findNearestEnemy(area, *actor, searchRange, std::nullopt, std::cref(*from));
         }
         if (!enemy) {
-            enemy = findNearestEnemy(area, *actor, *actor, searchRange);
+            enemy = findNearestEnemy(area, *actor, searchRange);
         }
         // With no enemy left the creature drops its combat modes; its combat
         // state runs out on its own.

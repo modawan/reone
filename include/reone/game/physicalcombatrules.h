@@ -171,7 +171,7 @@ constexpr int getBaseSavingThrowBonus(int classes, int conditioning, int autoBal
 
 /**
  * A save before effects: its base, the ability modifier and the creature's
- * own bonus. Effects, the room and Survival are added on top of it.
+ * own bonus. Effects, with Survival, and the room are added on top of it.
  */
 constexpr int getDerivedSavingThrowBonus(int base, int ability, int utcBonus) {
     return base + ability + utcBonus;
@@ -230,17 +230,12 @@ constexpr int getSavingThrowEffectTotal(bool tsl, int increases, int decreases, 
     return std::min(cap, positive) - std::min(cap, decreases);
 }
 
-/** A save's value outside a roll: its base plus its effects. */
-constexpr int getSavingThrowStat(int base, int effects) {
-    return base + effects;
-}
-
 /**
- * A rolled save's modifier: its effects, and in TSL the room and Survival,
- * capped at 20 in K1 and 60 in TSL.
+ * A save's modifier: its effects, which count Survival, and in TSL the
+ * room, capped at 20 in K1 and 60 in TSL.
  */
-constexpr int getSavingThrowModifier(bool tsl, int effects, int room, int survival) {
-    int modifier = effects + (tsl ? room + survival : 0);
+constexpr int getSavingThrowModifier(bool tsl, int effects, int room) {
+    int modifier = effects + (tsl ? room : 0);
     int cap = tsl ? 60 : 20;
     return modifier > cap ? cap : modifier;
 }
@@ -274,12 +269,12 @@ inline std::optional<ImmunityType> savingThrowImmunity(SavingThrowType type, int
 }
 
 /**
- * A save succeeds when its total meets the difficulty class; a negative
- * difficulty class is never met. A failed save may still be an immune one.
+ * A save succeeds when its total meets the difficulty class. A failed save may
+ * still be an immune one.
  */
 template <typename CheckImmunity>
 SavingThrowResult resolveSavingThrow(int total, int dc, CheckImmunity &&checkImmunity) {
-    if (dc >= 0 && total >= dc) {
+    if (total >= dc) {
         return SavingThrowResult::Saved;
     }
     return checkImmunity() ? SavingThrowResult::Immune : SavingThrowResult::Failed;
@@ -452,8 +447,9 @@ constexpr int getSuperiorTwoWeaponPenaltyReduction(
 }
 
 /**
- * Dueling needs an empty left hand and a single sword or blaster pistol in
- * the right; in TSL an empty right hand qualifies too.
+ * Dueling needs an empty left hand and a one-handed weapon in the right: a
+ * single sword, a stun baton or a blaster pistol. In TSL an empty right hand
+ * qualifies too.
  */
 constexpr bool qualifiesForDueling(
     bool tsl,
@@ -468,6 +464,7 @@ constexpr bool qualifiesForDueling(
         return tsl;
     }
     return rightHandWield == WeaponWield::SingleSword ||
+           rightHandWield == WeaponWield::StunBaton ||
            rightHandWield == WeaponWield::BlasterPistol;
 }
 
@@ -685,7 +682,7 @@ constexpr int getRangedSpecialAttackRollBonus(
     case FeatType::ImprovedRapidShot:
         return tsl && rapidShotBonus ? -1 : -2;
     case FeatType::MultiShot:
-        return tsl && rapidShotBonus ? 0 : -1;
+        return tsl ? 0 : -1;
     default:
         return 0;
     }
@@ -706,7 +703,7 @@ constexpr int getRangedSpecialAttackDamageBonus(bool tsl, FeatType feat) {
 }
 
 /** The defense the attacker loses for a few seconds by using a ranged feat. */
-constexpr int getRangedSpecialAttackDefensePenalty(FeatType feat) {
+constexpr int getRangedSpecialAttackDefensePenalty(bool tsl, FeatType feat) {
     if (isRangedSniperFeat(feat)) {
         return 5;
     }
@@ -716,7 +713,7 @@ constexpr int getRangedSpecialAttackDefensePenalty(FeatType feat) {
     case FeatType::ImprovedRapidShot:
         return 2;
     case FeatType::MultiShot:
-        return 1;
+        return tsl ? 0 : 1;
     default:
         return 0;
     }

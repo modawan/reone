@@ -12,11 +12,14 @@
 
 #include "../fixtures/engine.h"
 
+#include "reone/game/difficultyoptions.h"
 #include "reone/game/effect.h"
+#include "reone/game/effect/acdecrease.h"
 #include "reone/game/effect/acincrease.h"
 #include "reone/game/effect/attackdecrease.h"
 #include "reone/game/effect/attackincrease.h"
 #include "reone/game/effect/damage.h"
+#include "reone/game/effect/damageimmunitydecrease.h"
 #include "reone/game/effect/damageimmunityincrease.h"
 #include "reone/game/effect/damagereduction.h"
 #include "reone/game/effect/damageresistance.h"
@@ -26,7 +29,6 @@
 #include "reone/game/effect/source.h"
 #include "reone/game/effect/trueseeing.h"
 #include "reone/game/effect/ultravision.h"
-#include "reone/game/difficultyoptions.h"
 #include "reone/game/game.h"
 #include "reone/game/object.h"
 #include "reone/game/object/creature.h"
@@ -594,6 +596,7 @@ TEST(CombatDifficulty, scales_only_party_damage_and_uses_the_scaled_amount) {
 
     EXPECT_EQ(4, game.scaleDamageForDifficulty(9, *partyTarget));
     EXPECT_EQ(9, game.scaleDamageForDifficulty(9, *nonPartyTarget));
+    EXPECT_EQ(1, game.scaleDamageForDifficulty(1, *partyTarget));
     EXPECT_EQ(0, game.scaleDamageForDifficulty(0, *partyTarget));
 
     partyTarget->setCurrentHitPoints(20);
@@ -666,6 +669,49 @@ TEST(CompositeDamage, least_immunity_governs_the_aggregate_packet) {
     EXPECT_EQ(9, damage.resolvedDamage());
 }
 
+TEST(DamageImmunity, changes_add_up_and_each_comes_off_whole) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    auto target = game.newCreature();
+    const int fire = static_cast<int>(DamageType::Fire);
+    auto remove = [&](const Effect &effect) {
+        target->removeEffectApplication(target->findEffectInstance(effect)->applicationOrder);
+    };
+    auto first = std::make_shared<DamageImmunityIncreaseEffect>(DamageType::Fire, 100);
+    auto second = std::make_shared<DamageImmunityIncreaseEffect>(DamageType::Fire, 100);
+    auto vulnerability = std::make_shared<DamageImmunityDecreaseEffect>(DamageType::Fire, 50);
+
+    target->applyEffect(first, DurationType::Permanent);
+    target->applyEffect(second, DurationType::Permanent);
+    EXPECT_EQ(100, target->damageImmunity(fire));
+    remove(*second);
+    target->applyEffect(vulnerability, DurationType::Permanent);
+    EXPECT_EQ(50, target->damageImmunity(fire));
+    remove(*first);
+    EXPECT_EQ(-50, target->damageImmunity(fire));
+    remove(*vulnerability);
+    EXPECT_EQ(0, target->damageImmunity(fire));
+}
+
+TEST(ArmorClass, a_decrease_lasts_while_another_of_its_kind_ends) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    auto attacker = game.newCreature();
+    auto defender = game.newCreature();
+    const int before = defender->getDefense(*attacker, 0);
+    auto larger = std::make_shared<ACDecreaseEffect>(3, ACBonus::Deflection, kPhysicalDamageTypeFlags);
+    auto smaller = std::make_shared<ACDecreaseEffect>(1, ACBonus::Deflection, kPhysicalDamageTypeFlags);
+    defender->applyEffect(std::make_shared<ACIncreaseEffect>(2, ACBonus::Natural, kPhysicalDamageTypeFlags), DurationType::Permanent);
+    defender->applyEffect(larger, DurationType::Permanent);
+    defender->applyEffect(smaller, DurationType::Permanent);
+    EXPECT_EQ(before - 1, defender->getDefense(*attacker, 0));
+
+    defender->removeEffectApplication(defender->findEffectInstance(*larger)->applicationOrder);
+    EXPECT_EQ(before + 1, defender->getDefense(*attacker, 0));
+}
+
 TEST(CompositeDamage, physical_component_enables_one_aggregate_reduction) {
     TestEngine &engine = testEngine();
     StubConsole console;
@@ -728,6 +774,29 @@ TEST(CompositeDamage, mitigation_clamps_at_zero) {
     damage.setDamageFlags(static_cast<int>(DamageType::Fire));
     damage.resolve(*target);
     EXPECT_EQ(0, damage.resolvedDamage());
+}
+
+TEST(CompositeDamage, resistance_feats_come_off_a_hit_once) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    auto attacker = game.newCreature();
+    auto target = game.newCreature();
+    target->attributes().addFeat(FeatType::ImprovedToughness);
+
+    DamagePacket damage;
+    damage.addPhysicalBase(6, DamageType::Slashing);
+    damage.addBonus(6, DamageType::Fire);
+    damage.setDamageFlags(static_cast<int>(DamageType::Slashing));
+    damage.resolvePhysical(*target, *attacker);
+    EXPECT_EQ(10, damage.resolvedDamage());
+
+    DamagePacket weak;
+    weak.addPhysicalBase(1, DamageType::Slashing);
+    weak.addBonus(6, DamageType::Fire);
+    weak.setDamageFlags(static_cast<int>(DamageType::Slashing));
+    weak.resolvePhysical(*target, *attacker);
+    EXPECT_EQ(5, weak.resolvedDamage());
 }
 
 TEST(CombatVisibility, see_invisible_and_ultravision_counter_distinct_types) {
@@ -828,7 +897,7 @@ TEST(CombatVisibility, one_true_seeing_effect_counters_both_invisibility_familie
     EXPECT_TRUE(darknessTarget->isInvisibleTo(*observer));
 }
 
-TEST(CombatVisibility, stacked_true_seeing_removal_clears_effect_bit) {
+TEST(CombatVisibility, stacked_true_seeing_lasts_while_one_remains) {
     TestEngine &engine = testEngine();
     StubConsole console;
     Game game(GameID::TSL, "", engine.options(), engine.services(), console);
@@ -848,9 +917,7 @@ TEST(CombatVisibility, stacked_true_seeing_removal_clears_effect_bit) {
 
     observer->removeEffectApplication(observer->findEffectInstance(*first)->applicationOrder);
 
-    // In TSL, clearing bit 4 and setting bit 2 while another type-72 effect
-    // remains restores ordinary invisibility while keeping Darkness visible.
-    EXPECT_TRUE(normalTarget->isInvisibleTo(*observer));
+    EXPECT_FALSE(normalTarget->isInvisibleTo(*observer));
     EXPECT_FALSE(darknessTarget->isInvisibleTo(*observer));
 }
 

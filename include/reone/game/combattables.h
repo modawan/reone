@@ -155,6 +155,14 @@ struct RegenerationRates {
     float wisdomBonus {0.0f};
 };
 
+/**
+ * The icons of the pure alignment powers. KotOR has the evil one in an earlier
+ * row.
+ */
+constexpr int kPureGoodEffectIcon = 60;
+constexpr int kPureEvilEffectIcon = 62;
+constexpr int kKotorPureEvilEffectIcon = 61;
+
 /** An effect icon (effecticon.2da). A blank cell, or an icon outside the table, has no value. */
 struct EffectIconRow {
     /** The picture the row names; empty when it names none. */
@@ -267,8 +275,8 @@ public:
     /** The regeneration rates (regeneration.2da). */
     virtual const RegenerationRates &regeneration() const = 0;
 
-    /** An effect icon; blank outside effecticon.2da. */
-    virtual EffectIconRow effectIcon(int row) const = 0;
+    /** An effect icon by its effecticon.2da label, or a pure alignment icon by its number; blank without one. */
+    virtual EffectIconRow effectIcon(int icon) const = 0;
 
     /** The most a single item may cost for each level row (itemvalue.2da). */
     virtual const std::vector<int> &itemValueLimits() const = 0;
@@ -317,7 +325,7 @@ public:
     std::optional<int> encounterDifficulty(int row) const override;
     int encounterDifficultyCount() const override;
     const RegenerationRates &regeneration() const override;
-    EffectIconRow effectIcon(int row) const override;
+    EffectIconRow effectIcon(int icon) const override;
     const std::vector<int> &itemValueLimits() const override;
     const std::string &playerCharacterLimitTag(int subtype) const override;
 
@@ -378,8 +386,8 @@ private:
     std::vector<std::optional<int>> _encounterDifficulties;
     /** regeneration.2da's rates. */
     RegenerationRates _regeneration;
-    /** effecticon.2da, by row. */
-    std::vector<EffectIconRow> _effectIcons;
+    /** effecticon.2da, by label; the pure alignment icons by their numbers. */
+    std::unordered_map<std::string, EffectIconRow> _effectIcons;
     /** itemvalue.2da's largest single item value, by level row. */
     std::vector<int> _itemValueLimits;
     /** Empty in KotOR, which has no player character limits. */
