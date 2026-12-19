@@ -810,7 +810,10 @@ public:
     void closeStore();
     /** KotOR's examine box: a message box dismissed with Close. */
     void showExamineBox(const std::string &message);
+    /** Opens party selection over what is shown. */
     void openPartySelection(const PartySelectionContext &ctx);
+    /** Closes party selection: what it was opened over comes back. */
+    void closePartySelection();
 
     /**
      * Whether the current Area already contains one coherent live runtime
@@ -2317,6 +2320,8 @@ private:
     Screen _levelUpReturnScreen {Screen::InGame};
     /** Whether a forced level-up paused play, which it unpauses when done. */
     bool _levelUpPaused {false};
+    /** The screen party selection was last opened over. */
+    Screen _partySelectionUnderneath {Screen::InGame};
     std::map<int, float> _baseItemCostMultipliers;
     bool _soloModeQueryOpen {false};
     bool _freeLook {false};

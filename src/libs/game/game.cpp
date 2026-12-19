@@ -9912,7 +9912,8 @@ void Game::closeStore() {
     }
 }
 
-// No party selection opens while the player controls a companion, or over
+// Party selection opens over what is shown, a conversation included, which
+// waits under it. None opens while the player controls a companion, or over
 // one already open, nor, unless a script opens it, in an area that cannot be
 // left. It needs an area, as the games need the player to be in one: the
 // checks of whether the party may change read it. One a script opens comes up
@@ -9931,7 +9932,21 @@ void Game::openPartySelection(const PartySelectionContext &ctx) {
     setRelativeMouseMode(false);
     setCursorType(CursorType::Default);
     _partySelect->prepare(ctx);
+    _partySelectionUnderneath = _screen;
     changeScreen(Screen::PartySelection);
+}
+
+// The screen party selection was opened over comes back, or the world when
+// that was a conversation that has ended meanwhile. Play has the keys back,
+// over a conversation that comes back too for the rest of it. The in-game
+// menu's party page closes the menu.
+void Game::closePartySelection() {
+    if (_screen != Screen::PartySelection) {
+        openInGame();
+        return;
+    }
+    const Screen underneath = _partySelectionUnderneath;
+    returnToScreen(underneath);
 }
 
 bool Game::isPartySelectionRealized(

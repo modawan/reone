@@ -17,26 +17,30 @@
 
 #pragma once
 
-#include <functional>
+#include <array>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
 #include "reone/gui/control/togglebutton.h"
 
 #include "../gui.h"
+#include "../party.h"
 
 namespace reone {
+
+namespace scene {
+
+class ISceneGraph;
+
+} // namespace scene
 
 namespace game {
 
 class Creature;
-
-constexpr int kKotorNpcCount = 9;
-constexpr int kTSLNpcCount = 12;
-constexpr int kMaxNpcCount = kTSLNpcCount;
 
 class PartySelection : public GameGUI {
 public:
@@ -45,13 +49,19 @@ public:
     /**
      * Open the screen on the party as it stands, with the companions \p ctx
      * forces in. In KotOR the screen first hands the lead to the player
-     * character, quietly.
+     * character, quietly, and Accept takes the keyboard.
      */
     void prepare(const PartySelectionContext &ctx);
 
+    /**
+     * The screen comes up: it hovers what is under the pointer, then TSL's
+     * first member button takes the keyboard.
+     */
+    void hoverOnOpening(glm::ivec2 pointer) override;
+
     /** Called whenever the screen is left, however it is left. */
     void clearSelection() override;
-
+    /** Escape does what Back does. */
     bool handle(const input::Event &event) override;
 
 private:
@@ -114,26 +124,62 @@ private:
         std::shared_ptr<gui::Label> LBL_TITLE;
     };
 
+    template <class T>
+    using PerNpc = std::array<T, Party::kMaxNpcCount>;
+
     Controls _controls;
+    /** Each member's button, portrait and not-available overlay, by roster place; KotOR's last three are null. */
+    PerNpc<std::shared_ptr<gui::ToggleButton>> _npcButtons {};
+    PerNpc<std::shared_ptr<gui::Label>> _charLabels {};
+    PerNpc<std::shared_ptr<gui::Label>> _naLabels {};
 
     PartySelectionContext _context;
-    int _selectedNpc {-1};
+    /** The member last pressed or keyed onto, whom Accept adds or removes; -1 for none. */
+    int _activeNpc {-1};
     /**
      * The clicks the mouse release being handled ends, as the engine pairs
      * them: 1 for a single click, 2 for one that ends a double click. 0 for a
      * click no release gives, as Return's.
      */
     int _releaseClicks {0};
-    bool _added[kMaxNpcCount] {false};
+    PerNpc<bool> _added {};
+    /**
+     * Whether a member can be added or removed on this opening: an available
+     * member the party table lets be selected and who isn't forced.
+     */
+    PerNpc<bool> _selectable {};
+    /** Whether TSL lets the party change on this opening. */
+    bool _changesAllowed {true};
+    /** The message a refused change shows. */
+    int _changesRefusedStrRef {0};
     /** Companions this opening of the screen brought into being to show them. */
-    bool _materialized[kMaxNpcCount] {false};
+    PerNpc<bool> _materialized {};
     int _availableCount {0};
-    /** The colour the Add/Remove caption is authored with, the games' enabled one. */
-    glm::vec3 _acceptTextColor {0.0f};
 
     void onGUILoaded() override;
 
     void bindEventHandlers();
+    /**
+     * Done: the chosen members make the party, after a confirmation when a
+     * script opened the screen and a member could be chosen.
+     */
+    void done();
+    /** The chosen members make the party and the screen closes, its exit script run. */
+    void acceptParty();
+    /**
+     * Back: the party stays as it was and the screen closes, its exit script
+     * run. A screen with a forced member, or opened by a script, refuses
+     * instead, unless a TSL script allowed cancelling.
+     */
+    void back();
+    /**
+     * Runs the screen's exit script, if it has one. In TSL the script
+     * variable is first set to 1 when \p scriptOpenedAccepted, a screen a
+     * script opened having been accepted, else 0.
+     */
+    void runExitScript(bool scriptOpenedAccepted);
+    /** Closing a selection a script opened lifts the player's pause and plays the party-accepted sound. */
+    void endScriptOpened();
     /** Leaving the screen destroys each companion it brought into being that did not join the party. */
     void releaseMaterialized();
     void bindControls() {
@@ -191,79 +237,122 @@ private:
         _controls.LBL_NPC_LEVEL = findControl<gui::Label>("LBL_NPC_LEVEL");
         _controls.LBL_NPC_NAME = findControl<gui::Label>("LBL_NPC_NAME");
         _controls.LBL_TITLE = findControl<gui::Label>("LBL_TITLE");
+        _npcButtons = {_controls.BTN_NPC0, _controls.BTN_NPC1, _controls.BTN_NPC2,
+                       _controls.BTN_NPC3, _controls.BTN_NPC4, _controls.BTN_NPC5,
+                       _controls.BTN_NPC6, _controls.BTN_NPC7, _controls.BTN_NPC8,
+                       _controls.BTN_NPC9, _controls.BTN_NPC10, _controls.BTN_NPC11};
+        _charLabels = {_controls.LBL_CHAR0, _controls.LBL_CHAR1, _controls.LBL_CHAR2,
+                       _controls.LBL_CHAR3, _controls.LBL_CHAR4, _controls.LBL_CHAR5,
+                       _controls.LBL_CHAR6, _controls.LBL_CHAR7, _controls.LBL_CHAR8,
+                       _controls.LBL_CHAR9, _controls.LBL_CHAR10, _controls.LBL_CHAR11};
+        _naLabels = {_controls.LBL_NA0, _controls.LBL_NA1, _controls.LBL_NA2,
+                     _controls.LBL_NA3, _controls.LBL_NA4, _controls.LBL_NA5,
+                     _controls.LBL_NA6, _controls.LBL_NA7, _controls.LBL_NA8,
+                     _controls.LBL_NA9, _controls.LBL_NA10, _controls.LBL_NA11};
     }
 
     void addNpc(int npc);
-    void refreshAcceptButton();
+    /**
+     * Accept names what it does to the active member: \p add, or remove. It
+     * looks disabled when it would add while two members are chosen, and
+     * while TSL refuses party changes.
+     */
+    void refreshAcceptButton(bool add);
+    /** Back looks disabled when it would be refused. */
+    void refreshBackButton();
+    /** A button of the screen shows whether it is \p disabled, in its text and border colours. */
+    void refreshButtonLook(gui::Button &button, bool disabled);
+    /**
+     * TSL lets the party change when a script opened the screen, or in an
+     * area that can be left, while the first player character is the one the
+     * player created and the party is healthy and out of combat.
+     */
+    void refreshChangesAllowed();
+    /**
+     * With party changes refused, says why.
+     * @return whether changes are refused
+     */
+    bool refuseChanges();
+    /** Whether \p npc is one of the members the opening forces into the party. */
+    bool isForced(int npc) const;
+    /** Whether the opening forces any member into the party. */
+    bool hasForcedMembers() const;
+    /**
+     * Whether Back is refused: with a forced member, or on a screen a script
+     * opened, unless a TSL script allowed cancelling.
+     */
+    bool backRefused() const;
     void refreshAvailableCount();
-    void refreshNpcButtons();
+    /** A member's button shows whether the member is chosen. */
+    void refreshNpcButton(int npc);
     void removeNpc(int npc);
 
-    static glm::vec3 tslFrameColor(
-        const glm::vec3 &baseColor,
-        const glm::vec3 &inPartyColor,
-        bool inParty,
-        bool chosen);
-    static std::pair<bool, bool> sharedSlotVisibility(bool firstAvailable, bool secondAvailable);
-    static std::string availableCountText(int count, bool tsl, const std::string &label);
-
-    gui::ToggleButton &getNpcButton(int npc);
-    bool isSupportedNpc(int npc) const;
-    int npcCount() const;
-    /**
-     * @return the message a party change is refused with, or none while the
-     * party may change. In TSL a selection a script opened always lets it
-     * change; otherwise the party is held as it is in an unescapable area or
-     * while the first player character is not the one the player created,
-     * then while someone in it is down, then while it is in combat.
-     */
-    std::optional<int> partyLockStrRef() const;
-    /**
-     * @return the message a change of \p npc is refused with, or none for a
-     * companion free to join and leave. A companion the screen was opened to
-     * force in must stay. One that is not selectable cannot join, and in TSL
-     * one already selected cannot leave.
-     */
-    std::optional<int> companionLockStrRef(int npc) const;
-
-    void onAcceptButtonClick();
-    /**
-     * A click on a companion's portrait makes it the one Add or Remove acts
-     * on. A double click, or Return on it, also adds the companion or takes
-     * it out, as Add or Remove does; on an empty slot it says that the party
-     * cannot change, or that no companion can join.
-     */
-    void onNpcButtonClick(int npc);
-    /** A single click on a portrait makes no sound. */
+    /** A single click on a member's button makes no sound. */
     void onClick(const std::string &control) override;
+
+    /** The roster place of a member button's tag, if it is one. */
+    std::optional<int> npcOfButton(const std::string &tag) const;
+    /** The roster place of the member button the pointer is on, if any. */
+    std::optional<int> pointedNpc() const;
+    /** The roster place of the member button holding the keyboard, if one does. */
+    std::optional<int> keyboardNpc() const;
+    /**
+     * The member \p npc becomes the active one and is shown: an available
+     * member's name, level and class, with KotOR's picture or TSL's model;
+     * nothing for a member not available.
+     */
+    void enterNpc(int npc);
+    /** No member is active: no details show, and Accept looks disabled. */
+    void enterNoOne();
+    /** KotOR's picture of a member: its portrait's "3" image, dark at low good/evil when there is one. */
+    std::string memberPicture(const Creature &member) const;
+    /** TSL's view of a member: its creature view, in the clothing body, posed for its good/evil. */
+    void showMemberModel(const Creature &member);
+    /** The creature the member's view shows: the member's appearance in the clothing body, at its good/evil. */
+    std::shared_ptr<Creature> memberCreature(scene::ISceneGraph &sceneGraph, const Creature &member) const;
+    /** TSL's member view lets go of its scene. */
+    void releaseMemberModel();
+    /**
+     * Adds a member not chosen, while fewer than two are, or removes a chosen
+     * one. A change TSL refuses, or one to a member not selectable, is
+     * refused with a message.
+     */
+    void toggleNpc(int npc);
     /**
      * Whether the click being given is a single click's release, rather than
      * one that ends a double click or one Return gives.
      */
     bool isSingleClick() const { return _releaseClicks == 1; }
+
     /**
-     * Makes the companion's portrait the one Add or Remove acts on, and shows
-     * the companion; a companion not available leaves Add or Remove with no
-     * one to act on.
+     * A member slot the layout authors on another's place, as TSL's does for
+     * the Handmaiden and the Disciple, and for Mira and Hanharr, moves to a
+     * free place beside it, so that every member shows (see spreadSlot).
      */
-    void chooseNpc(int npc);
-    /** The slot of the portrait button the pointer is on, if any; of two on one place, the later slot. */
-    std::optional<int> pointedNpc();
-    /** The slot of the portrait button holding the keyboard, if any. */
-    std::optional<int> keyboardNpc();
-    /** The companion of \p npc's slot, if it is available; none for an unsupported slot. */
-    std::shared_ptr<Creature> availableMember(int npc) const;
+    void spreadSharedSlots();
     /**
-     * Shows \p member's name, and its level with its last class; in KotOR also
-     * its picture. With no member, none of them shows.
+     * The place \p slot moves to: the free one of the places a step along
+     * its row (\p stepX) or half a step along and a row (\p stepY) up or
+     * down, inside \p bounds and clear of \p taken, whose middle is nearest
+     * \p middle; none when all are taken.
      */
-    void showMemberDetails(std::optional<std::reference_wrapper<const Creature>> member);
-    /** KotOR's picture of a companion: its portrait's "3" image, dark at low good/evil when there is one. */
-    std::string memberPicture(const Creature &member) const;
-    /** Runs the exit script a script gave, if any; \p accepted when the selection was accepted. */
-    void runExitScript(bool accepted);
-    /** Closing a selection a script opened lifts the player's pause and plays the party-accepted sound. */
-    void endScriptOpened();
+    static std::optional<gui::Control::Extent> spreadSlot(const gui::Control::Extent &slot, int stepX, int stepY,
+                                                          const glm::vec2 &middle, const gui::Control::Extent &bounds,
+                                                          const std::vector<gui::Control::Extent> &taken);
+    /**
+     * The arrow links of a moved slot \p npc: along its row it sits between
+     * the slots beside it, which link to it, round the row's ends; up and
+     * down go to the slot of the nearest row there whose middle is nearest,
+     * round the top and bottom rows.
+     */
+    void linkMovedSlot(int npc, const std::vector<gui::Control::Extent> &slots);
+    /** The free slots count: TSL follows it with \p label. */
+    static std::string availableCountText(int count, bool tsl, const std::string &label);
+
+    gui::ToggleButton &getNpcButton(int npc) { return *_npcButtons[npc]; }
+    bool isSupportedNpc(int npc) const;
+    int npcCount() const;
+    void onAcceptButtonClick();
 };
 
 } // namespace game
