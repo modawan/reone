@@ -2974,7 +2974,7 @@ private:
     std::optional<Portrait> _portraitRow;
     /** The good/evil the body and head were last shown for. */
     int _alignmentGoodEvil {0};
-    /** The good/evil texture the head shows; empty while it shows its own. */
+    /** The good/evil or alternate texture the head shows; empty while it shows its own. */
     std::string _headAlignmentTexture;
     /** The evil texture the body shows; empty while it shows its own. */
     std::string _bodyAlignmentTexture;
@@ -2987,6 +2987,8 @@ private:
      * of 70 and 90 and above; empty for a blank cell.
      */
     std::array<std::string, 6> _headAlignmentTextures;
+    /** The texture the head's row names in place of the model's own, in TSL; empty for none. */
+    std::string _headAlternateTexture;
 
     /**
      * The facing the model shows turns toward the facing wanted standing
@@ -3548,13 +3550,14 @@ private:
     int headRow(const resource::TwoDA &appearances) const;
     /** Shows the head headRow() now gives. */
     void refreshHead();
-    /** The head model and its good/evil textures, from the head's heads.2da row. */
+    /** The head model and its good/evil and alternate textures, from the head's heads.2da row. */
     void loadHeadProperties(const resource::TwoDA &appearances);
-    /** The head's texture for the creature's good/evil; empty for its own. */
+    /** The head's texture for the creature's good/evil, or else its alternate one; empty for its own. */
     std::string getHeadAlignmentTextureName() const;
     /** The body's evil texture for the creature's good/evil and armour; empty for its own. */
     std::string getEvilBodyTextureName() const;
-    void applyHeadAlignment(scene::ModelSceneNode &head);
+    /** Shows the head in a texture, unless it is empty, shown already or doesn't exist. */
+    void applyHeadTexture(scene::ModelSceneNode &head, std::string name);
     void applyBodyAlignment(scene::ModelSceneNode &body);
     /** Shows the body and head for a good/evil that has changed. */
     void updateAlignmentTextures();
