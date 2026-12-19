@@ -1075,12 +1075,15 @@ static float getAuthoredDelay(const Dialog::EntryReply &node, const Dialog &dial
 // something; else none in an animated cutscene, and otherwise the time its
 // text takes to speak. Past its delay, it stays while what it waits for goes
 // on: its camera animation, its sound and its participants' dialog
-// animations.
+// animations. An entry that waits for a sound now playing has a recorded
+// voice even where its record doesn't say so, as in Trask's tutorial lines
+// and some mods.
 void Conversation::scheduleEndOfEntry() {
     const Dialog::EntryReply &entry = *_currentEntry;
     const int waitFlags = getWaitFlags(entry);
+    const bool voicePlays = _currentVoice && (waitFlags & Dialog::WaitFlags::waitSoundFinish);
     float duration = 0.0f;
-    if (entry.delay != -1 || (hasSound(entry) && entry.soundExists)) {
+    if (entry.delay != -1 || (hasSound(entry) && (entry.soundExists || voicePlays))) {
         duration = getAuthoredDelay(entry, *_dialog);
     } else if (!_dialog->isAnimatedCutscene() && (hasSound(entry) || waitFlags == 0)) {
         duration = getSpokenTime(entry.text, _game);
