@@ -1462,6 +1462,7 @@ bool Creature::loadFromBlueprint(const std::string &blueprintResRef) {
     // deserialize() would re-read the self-referential TemplateResRef and
     // deserialize the same data twice, doubling accumulated class levels.
     deserializeAll(*utc, SerializedIdentityContext::templateResource(resRef));
+    captureAuthoredRecord(*utc, *Gff::Builder().build());
     restoreSerializedVitality();
     deserializeHeldCounts(*utc);
     const auto pools = loadedPools();
@@ -11969,6 +11970,10 @@ void Creature::deserializeAsPartyMember(
     deserializeRecord(gff, identityContext, true);
 }
 
+// The fields a creature placed from its template takes from its area entry.
+static const std::vector<std::string> kEntryFields {
+    "XPosition", "YPosition", "ZPosition", "XOrientation", "YOrientation"};
+
 void Creature::deserializeRecord(
     const resource::Gff &gff,
     const SerializedIdentityContext &identityContext,
@@ -11992,6 +11997,9 @@ void Creature::deserializeRecord(
     if (utc) {
         _position = glm::vec3(gff.getFloat("XPosition"), gff.getFloat("YPosition"), gff.getFloat("ZPosition"));
         setFacing(-glm::atan(gff.getFloat("XOrientation"), gff.getFloat("YOrientation")));
+        // Its save starts from the template it was placed from. A template can
+        // name another in its own TemplateResRef, so that can't find it later.
+        captureAuthoredRecord(*utc, gff, kEntryFields);
     } else {
         deserializeAll(gff, identityContext);
         if (!partyMember) {
