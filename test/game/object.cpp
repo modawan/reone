@@ -1347,7 +1347,7 @@ TEST(Creature, should_activate_and_deactivate_lightsabers_in_both_hands_with_com
         "body",
         graphics::MdlClassification::character,
         bodyRoot,
-        std::vector<std::shared_ptr<graphics::Animation>> {makeAnimation("pause1", {{0.5f, "draw_weapon"}})},
+        std::vector<std::shared_ptr<graphics::Animation>> {makeAnimation("pause1")},
         "",
         1.0f);
 
@@ -1377,32 +1377,16 @@ TEST(Creature, should_activate_and_deactivate_lightsabers_in_both_hands_with_com
 
     rightSaberNode->playAnimation("off");
     leftSaberNode->playAnimation("off");
-    bodyNode->playAnimation(
-        "pause1",
-        nullptr,
-        scene::AnimationProperties::fromFlags(scene::AnimationFlags::propagate));
-
-    EXPECT_EQ(rightSaberNode->activeAnimationName(), "off");
-    EXPECT_EQ(leftSaberNode->activeAnimationName(), "off");
 
     TestCreature creature(1, "test", game, engine.services());
     creature.setSceneNode(bodyNode);
-    bodyNode->setAnimationEventListener(creature);
-    bodyNode->update(0.6f);
 
+    // One put in a hand lights by itself, and outside combat stays lit.
+    creature.lightItemPutInHand(InventorySlots::rightWeapon, true);
+    creature.update(8.1f);
     EXPECT_EQ(rightSaberNode->activeAnimationName(), "powerup");
-    EXPECT_EQ(leftSaberNode->activeAnimationName(), "powerup");
+    EXPECT_EQ(leftSaberNode->activeAnimationName(), "off");
 
-    creature.update(7.9f);
-    EXPECT_EQ(rightSaberNode->activeAnimationName(), "powerup");
-    EXPECT_EQ(leftSaberNode->activeAnimationName(), "powerup");
-
-    creature.update(0.2f);
-    EXPECT_EQ(rightSaberNode->activeAnimationName(), "powerdown");
-    EXPECT_EQ(leftSaberNode->activeAnimationName(), "powerdown");
-
-    rightSaberNode->playAnimation("off");
-    leftSaberNode->playAnimation("off");
     creature.setCombatState(true);
 
     EXPECT_EQ(rightSaberNode->activeAnimationName(), "powerup");

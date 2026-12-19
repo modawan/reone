@@ -156,6 +156,52 @@ TEST(EmitterSceneNode, unrelated_looping_overlay_does_not_rearm_single_emitter) 
     EXPECT_TRUE(single->children().empty());
 }
 
+TEST(EmitterSceneNode, each_detonation_bursts_an_explosion_emitter_once_from_the_start_of_a_clip_and_within_one_update) {
+    auto graphicsOpt = GraphicsOptions();
+    auto pipelineFactory = MockRenderPipelineFactory();
+
+    auto graphicsModule = TestGraphicsModule();
+    graphicsModule.init();
+    auto audioModule = TestAudioModule();
+    audioModule.init();
+    auto resourceModule = TestResourceModule();
+    resourceModule.init();
+
+    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    uint16_t number = 1;
+    for (const auto &[name, updateMode] : {std::make_pair("explosion", ModelNode::Emitter::UpdateMode::Explosion),
+                                           std::make_pair("fountain", ModelNode::Emitter::UpdateMode::Fountain)}) {
+        auto emitter = std::make_shared<ModelNode::Emitter>();
+        emitter->updateMode = updateMode;
+        emitter->renderMode = ModelNode::Emitter::RenderMode::Normal;
+        auto emitterNode = std::make_shared<ModelNode>(number++, name, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
+        emitterNode->setEmitter(emitter);
+        emitterNode->floatTracks()[ControllerTypes::birthrate].add(0.0f, updateMode == ModelNode::Emitter::UpdateMode::Explosion ? 20.5f : 0.0f);
+        emitterNode->floatTracks()[ControllerTypes::lifeExp].add(0.0f, 10.0f);
+        rootNode->addChild(emitterNode);
+    }
+
+    std::vector<std::shared_ptr<Animation>> animations;
+    animations.push_back(std::make_shared<Animation>("impact", 1.0f, 0.0f, "", nullptr, std::vector<Animation::Event> {{0.0f, "detonate"}, {0.05f, "detonate"}}));
+    auto model = std::make_shared<Model>("blast", 0, rootNode, animations, "", 1.0f);
+    model->init();
+    auto sceneModel = scene->newModel(model, ModelUsage::Projectile);
+    scene->addRoot(sceneModel);
+    sceneModel->playAnimation("impact");
+
+    auto explosion = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("explosion"));
+    auto fountain = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("fountain"));
+    ASSERT_TRUE(explosion);
+    ASSERT_TRUE(fountain);
+
+    for (int i = 0; i < 4; ++i) {
+        scene->update(0.1f);
+    }
+    EXPECT_EQ(40, explosion->children().size());
+    EXPECT_EQ(0, fountain->children().size());
+}
+
 TEST(EmitterSceneNode, rearming_single_does_not_affect_fountain_emission) {
     auto graphicsOpt = GraphicsOptions();
     auto pipelineFactory = MockRenderPipelineFactory();

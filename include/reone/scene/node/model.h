@@ -76,6 +76,17 @@ public:
         Pointer
     };
 
+    /**
+     * The meshes a segment can meet. Alpha-tested (punch-through) meshes count
+     * as opaque: the triangle test has no per-pixel alpha, so skipping such a
+     * mesh would let a segment through its solid parts as well as its holes.
+     */
+    enum class SegmentMeshes {
+        All,    /**< drawn or not */
+        Drawn,  /**< see-through ones too */
+        Opaque, /**< drawn, and not see-through */
+    };
+
     struct AnimationStateFlags {
         static constexpr int transform = 1;
     };
@@ -103,6 +114,7 @@ public:
         std::shared_ptr<graphics::LipAnimation> lipAnim;
         AnimationProperties properties;
         float time {0.0f};
+        bool startEventsDue {false}; /**< the channel has yet to move, and passes the events at the end it starts from when it does */
         std::unordered_map<uint16_t, AnimationState> stateByNodeNumber;
         bool freeze {false};     /**< channel time is not to be updated */
         bool transition {false}; /**< blending in over the channel beneath */
@@ -116,19 +128,16 @@ public:
             anim(&anim),
             lipAnim(std::move(lipAnim)),
             properties(std::move(properties)) {
-            // A channel starts at its start time, a looping one's taken round
-            // its length; without one, a channel played backwards starts at
-            // its end.
-            if (this->properties.startTime > 0.0f) {
-                time = this->properties.startTime;
-                const float length = this->lipAnim ? this->lipAnim->length() : anim.length();
-                if ((this->properties.flags & AnimationFlags::loop) && length > 0.0f) {
-                    time = std::fmod(time, length);
-                }
-            } else if (this->properties.speed < 0.0f) {
-                time = this->lipAnim ? this->lipAnim->length() : anim.length();
-            }
+            startAt(this->properties.startTime);
         }
+
+        /**
+         * Puts the channel at a time from its start, a looping one's taken
+         * round its length. At none it starts from its start, which is its end
+         * when it plays backwards, and passes the events there when it first
+         * moves.
+         */
+        void startAt(float startTime);
     };
 
     ModelSceneNode(
@@ -188,14 +197,11 @@ public:
      * Where the segment from \p from to \p to first meets a triangle of the
      * model's own meshes as they are posed, as a share of its length; none
      * when it meets none. Skinned meshes, lightsaber blades and attached
-     * models are not tested; with \p opaqueOnly, neither are meshes that are
-     * not drawn or are drawn see-through. Alpha-tested (punch-through)
-     * meshes count as opaque here: the triangle test has no per-pixel alpha,
-     * so skipping such a mesh would let a segment through its solid parts
-     * as well as its holes. With \p frontFacesOnly, a triangle is met only
-     * from the side its face normal points to.
+     * models are not tested; of the others, those \p meshes names are. With
+     * \p frontFacesOnly, a triangle is met only from the side its face normal
+     * points to.
      */
-    std::optional<float> intersectSegment(const glm::vec3 &from, const glm::vec3 &to, bool opaqueOnly = false, bool frontFacesOnly = false) const;
+    std::optional<float> intersectSegment(const glm::vec3 &from, const glm::vec3 &to, SegmentMeshes meshes = SegmentMeshes::All, bool frontFacesOnly = false) const;
     /**
      * Where the segment first meets one of the shown models attached to this
      * one that take hits of \p test, and theirs in turn, as intersectSegment

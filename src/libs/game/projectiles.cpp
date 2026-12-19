@@ -37,6 +37,7 @@
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
 #include "reone/game/twodautil.h"
+#include "reone/game/visualeffects.h"
 #include "reone/graphics/model.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/2das.h"
@@ -75,8 +76,6 @@ static constexpr float kThrowElevation = 1.22173f;
 // The creature appearance whose discharge rows carry its own prefix.
 static constexpr int kPrefixedDischargeAppearance = 3;
 
-static constexpr char kModelEventDetonate[] = "detonate";
-
 // The height a high ballistic projectile rises to above its origin and target.
 static constexpr float kHighBallisticHeight = 30.0f;
 // A spiral swings this far out to the side, and closes over its last seconds.
@@ -88,18 +87,30 @@ static constexpr float kSpiralSpeed = 7.5f;
 struct Projectiles::ActiveProjectile {
     SavedProjectile saved;
     std::shared_ptr<scene::ModelSceneNode> model;
-    std::shared_ptr<scene::ModelSceneNode> flash;
     /** The sound looping above the projectile until it first arrives. */
     std::shared_ptr<audio::AudioSource> flightSound;
+    /** The creature that turns the bolt aside has swung at it. */
+    bool deflectionShown {false};
     ~ActiveProjectile() {
         if (model) {
             model->graph().removeRoot(*model);
         }
-        if (flash) {
-            flash->graph().removeRoot(*flash);
-        }
         if (flightSound) {
             flightSound->stop();
+        }
+    }
+};
+
+struct Projectiles::MuzzleFlash {
+    SavedObjectReference source;
+    int hand {0};
+    std::shared_ptr<scene::ModelSceneNode> model;
+    /** Seconds until the flash goes. */
+    float remaining {0.0f};
+
+    ~MuzzleFlash() {
+        if (model) {
+            model->graph().removeRoot(*model);
         }
     }
 };
@@ -412,7 +423,7 @@ void Projectiles::launchLightsaberThrow(Creature &caster, const EffectInstance &
     }
 }
 
-void Projectiles::attachPresentation(ActiveProjectile &active, Game &game, ServicesView &services, bool restoring) {
+void Projectiles::attachPresentation(ActiveProjectile &active, Game &game, ServicesView &services) {
     auto &state = active.saved;
     auto caster = state.caster.boundObject();
     auto body = caster ? std::dynamic_pointer_cast<scene::ModelSceneNode>(caster->sceneNode()) : nullptr;
@@ -432,8 +443,8 @@ void Projectiles::attachPresentation(ActiveProjectile &active, Game &game, Servi
     if (state.kind == ProjectileKind::LightsaberRoute) {
         active.model->playAnimation("throwout");
         active.model->setAnimationTime(state.elapsed);
-    } else if (!restoring) {
-        active.model->signalEvent(kModelEventDetonate);
+    } else {
+        active.model->playAnimation("travel01", nullptr, scene::AnimationProperties::fromFlags(scene::AnimationFlags::loop));
     }
     body->graph().addRoot(active.model);
 }
@@ -524,7 +535,7 @@ void Projectiles::startLeg(ActiveProjectile &active, Game &game, ServicesView &s
         }
         initializeMotion(s, _burstWentLeft);
     }
-    attachPresentation(active, game, services, restoring);
+    attachPresentation(active, game, services);
     if (s.leg == 0) {
         startFlightSound(active, services);
     }
@@ -564,7 +575,7 @@ uint64_t Projectiles::beginSpell(Object &caster, std::optional<std::reference_wr
     s.position = spellSourcePosition(s.caster, s.sourceHook, caster.position());
     s.clockwise = selectedPath == ProjectilePathType::Spiral && randomInt(0, 1) != 0;
     s.legs.push_back({s.caster, referenceTo(target, game), s.position, position, 0.0f});
-    attachPresentation(*active, game, services, false);
+    attachPresentation(*active, game, services);
     _active.push_back(active);
     return s.id;
 }
@@ -711,7 +722,7 @@ void Projectiles::releaseSpell(uint64_t id, float duration, Game &game, Services
             break;
         }
         }
-        attachPresentation(*active, game, services, false);
+        attachPresentation(*active, game, services);
         startLeg(*active, game, services);
         return;
     }
@@ -723,26 +734,27 @@ void Projectiles::cancelSpell(uint64_t id) {
                   _active.end());
 }
 
-static glm::vec3 safeProjectileSourcePosition(Creature &source, int hand) {
+// The node a shot leaves from: of the body, or of the weapon in the hand; none
+// when neither model has one.
+static const scene::SceneNode *findMuzzle(const Creature &source, int hand) {
     auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(source.sceneNode());
-    if (body) {
-        if (hand == 2) {
-            if (auto *hook = body->getNodeByName("impact")) {
-                return hook->origin();
-            }
-        } else {
-            const bool offhand = hand == 1;
-            if (auto *hook = body->getNodeByName(offhand ? "lbullet" : "rbullet")) {
-                return hook->origin();
-            }
-            auto *weapon = dynamic_cast<scene::ModelSceneNode *>(body->getAttachment(offhand ? "lhand" : "rhand"));
-            if (weapon)
-                if (auto *hook = weapon->getNodeByName("bullethook")) {
-                    return hook->origin();
-                }
-        }
+    if (!body) {
+        return nullptr;
     }
-    return source.position() + glm::vec3(0.0f, 0.0f, kImpactHeight);
+    if (hand == 2) {
+        return body->getNodeByName("impact");
+    }
+    const bool offhand = hand == 1;
+    if (auto *hook = body->getNodeByName(offhand ? "lbullet" : "rbullet")) {
+        return hook;
+    }
+    auto *weapon = dynamic_cast<scene::ModelSceneNode *>(body->getAttachment(offhand ? "lhand" : "rhand"));
+    return weapon ? weapon->getNodeByName("bullethook") : nullptr;
+}
+
+static glm::vec3 safeProjectileSourcePosition(const Creature &source, int hand) {
+    const auto *muzzle = findMuzzle(source, hand);
+    return muzzle ? muzzle->origin() : source.position() + glm::vec3(0.0f, 0.0f, kImpactHeight);
 }
 
 static float safeProjectileShieldRadius(const Object &target, ServicesView &services) {
@@ -841,13 +853,17 @@ void Projectiles::launchSafeProjectile(Creature &source, Object &target, const I
         s.legs.push_back(std::move(second));
     }
     startLeg(*p, game, services);
-    attachPresentation(*p, game, services, false);
+    attachPresentation(*p, game, services);
     if (auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(source.sceneNode())) {
         if (ammunition->muzzleFlash) {
-            p->flash = body->graph().newModel(ammunition->muzzleFlash, scene::ModelUsage::Projectile);
-            p->flash->setLocalTransform(glm::translate(s.position));
-            p->flash->signalEvent(kModelEventDetonate);
-            body->graph().addRoot(p->flash);
+            auto flash = std::make_shared<MuzzleFlash>();
+            flash->source = s.caster;
+            flash->hand = shot.hand;
+            flash->model = body->graph().newModel(ammunition->muzzleFlash, scene::ModelUsage::Projectile);
+            flash->model->setLocalTransform(glm::translate(s.position));
+            flash->remaining = playImpact(*flash->model);
+            body->graph().addRoot(flash->model);
+            _flashes.push_back(std::move(flash));
         }
     }
     if (auto item = std::dynamic_pointer_cast<Item>(s.weapon.boundObject())) {
@@ -879,6 +895,25 @@ static void presentBoltSpark(Area &area, const SavedProjectile &projectile) {
                          projectile.orientation * glm::vec3(0.0f, 1.0f, 0.0f), hit ? "impact" : "impact_bolt");
 }
 
+// A creature swings at a bolt it turns aside once the bolt is this many seconds away.
+static constexpr float kDeflectionLead = 0.11f;
+
+// A parried or deflected bolt is swung at as it nears the creature, unless the
+// creature is busy until it is there.
+static bool presentBoltDeflection(const SavedProjectile &projectile) {
+    const auto result = static_cast<AttackResultType>(projectile.combatResult);
+    if (projectile.kind != ProjectileKind::AttackBolt || projectile.leg != 0 ||
+        (result != AttackResultType::Parried && result != AttackResultType::Deflected)) {
+        return false;
+    }
+    const auto &leg = projectile.legs.front();
+    if (leg.duration - projectile.elapsed > kDeflectionLead) {
+        return false;
+    }
+    auto creature = std::dynamic_pointer_cast<Creature>(leg.target.boundObject());
+    return creature && creature->playBoltDeflection();
+}
+
 // A projectile shows between its legs, as one carrying on from a restore,
 // unless it is a thrown lightsaber, whose model is made only as one of its
 // legs sets out.
@@ -895,7 +930,28 @@ void Projectiles::dropThrownLightsaber(const Creature &caster) {
                   _active.end());
 }
 
+// A flash keeps to the muzzle while it plays. What is left in the air
+// afterwards stays there.
+void Projectiles::updateFlashes(float dt) {
+    for (auto it = _flashes.begin(); it != _flashes.end();) {
+        auto &flash = **it;
+        flash.remaining -= dt;
+        if (flash.remaining <= 0.0f) {
+            it = _flashes.erase(it);
+            continue;
+        }
+        if (isImpactPlaying(flash.remaining)) {
+            const auto source = Creature::asCreature(flash.source.boundObject());
+            if (const auto *muzzle = source ? findMuzzle(*source, flash.hand) : nullptr) {
+                flash.model->setLocalTransform(glm::translate(muzzle->origin()));
+            }
+        }
+        ++it;
+    }
+}
+
 void Projectiles::update(float dt, Game &game, ServicesView &services) {
+    updateFlashes(dt);
     for (auto it = _active.begin(); it != _active.end();) {
         auto &active = **it;
         auto &s = active.saved;
@@ -915,7 +971,7 @@ void Projectiles::update(float dt, Game &game, ServicesView &services) {
             }
         }
         if (showsBetweenLegs(s)) {
-            attachPresentation(active, game, services, true);
+            attachPresentation(active, game, services);
         }
         if (!s.released) {
             if (s.kind == ProjectileKind::Spell) {
@@ -963,6 +1019,9 @@ void Projectiles::update(float dt, Game &game, ServicesView &services) {
                         s.orientation = glm::rotation(glm::vec3(0, 1, 0), glm::normalize(direction));
                     }
                 }
+                if (!active.deflectionShown) {
+                    active.deflectionShown = presentBoltDeflection(s);
+                }
                 if (s.elapsed < leg.duration) {
                     break;
                 }
@@ -988,6 +1047,11 @@ void Projectiles::update(float dt, Game &game, ServicesView &services) {
                         presentBoltSpark(*game.module()->area(), s);
                     }
                     break;
+                }
+                // A bolt that bounces off a shield throws sparks there.
+                if (s.kind == ProjectileKind::AttackBolt &&
+                    static_cast<AttackResultType>(s.combatResult) == AttackResultType::ShieldHit) {
+                    game.module()->area()->presentVisualAt(kMetalParrySparksVisual, s.position);
                 }
                 startLeg(active, game, services);
             }
@@ -1027,7 +1091,7 @@ void Projectiles::restorePresentations(std::vector<SavedProjectile> records, Gam
         // A thrown lightsaber shows and sounds nothing until its next leg sets out.
         if (showsBetweenLegs(active->saved)) {
             // No launch, random draw, payment, damage, reaction or item use on this path.
-            attachPresentation(*active, game, services, true);
+            attachPresentation(*active, game, services);
             // A projectile still on its way to its first arrival flies on with its sound.
             if (active->saved.released && active->saved.leg == 0) {
                 startFlightSound(*active, services);
@@ -1037,6 +1101,7 @@ void Projectiles::restorePresentations(std::vector<SavedProjectile> records, Gam
 }
 void Projectiles::retireAreaRuntime() {
     _active.clear();
+    _flashes.clear();
     _nextPresentationId = 1;
 }
 

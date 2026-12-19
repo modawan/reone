@@ -1727,7 +1727,7 @@ ModelSceneNode *SceneGraph::pickModelAt(int x, int y, IUser *except) const {
             continue;
         }
         if (roomSearchedTo < distance) {
-            roomHit = nearestDrawnRoomHit(start, dir, distance);
+            roomHit = nearestRoomHit(start, dir, distance, ModelSceneNode::SegmentMeshes::Opaque);
             roomSearchedTo = distance;
             if (roomHit && *roomHit < distance) {
                 continue;
@@ -1751,14 +1751,24 @@ ModelSceneNode *SceneGraph::pickModelAt(int x, int y, IUser *except) const {
     return nullptr;
 }
 
-std::optional<float> SceneGraph::nearestDrawnRoomHit(const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance) const {
+std::optional<glm::vec3> SceneGraph::findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const {
+    const float length = glm::distance(origin, dest);
+    if (length == 0.0f) {
+        return std::nullopt;
+    }
+    const glm::vec3 dir {(dest - origin) / length};
+    const auto hit = nearestRoomHit(origin, dir, length, ModelSceneNode::SegmentMeshes::Drawn);
+    return hit ? std::make_optional(origin + *hit * dir) : std::nullopt;
+}
+
+std::optional<float> SceneGraph::nearestRoomHit(const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance, ModelSceneNode::SegmentMeshes meshes) const {
     std::optional<float> nearest;
     for (auto &room : _modelRoots) {
         if (room->usage() != ModelUsage::Room || !room->isEnabled()) {
             continue;
         }
         // Only rooms whose box the ray enters before the nearest hit found
-        // so far can hold a nearer drawn hit. The segment shortens as that
+        // so far can hold a nearer hit. The segment shortens as that
         // hit shrinks, so meshes past it are rejected by their bounding
         // boxes inside intersectSegment.
         const float bound = nearest ? *nearest : maxDistance;
@@ -1768,7 +1778,7 @@ std::optional<float> SceneGraph::nearestDrawnRoomHit(const glm::vec3 &origin, co
         if (!room->aabb().raycast(objSpaceStart, objSpaceInvDir, bound, boxDistance)) {
             continue;
         }
-        auto share = room->intersectSegment(origin, origin + bound * dir, /*opaqueOnly=*/true);
+        auto share = room->intersectSegment(origin, origin + bound * dir, meshes);
         if (share) {
             float hit = *share * bound;
             if (!nearest || hit < *nearest) {

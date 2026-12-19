@@ -27,6 +27,7 @@
 
 #include <glm/gtx/quaternion.hpp>
 
+#include "reone/audio/context.h"
 #include "reone/audio/di/services.h"
 #include "reone/audio/mixer.h"
 #include "reone/game/action.h"
@@ -69,7 +70,6 @@
 #include "reone/game/effect/blasterdeflectionincrease.h"
 #include "reone/game/effect/bonusfeat.h"
 #include "reone/game/effect/creaturestate.h"
-#include "reone/game/effect/knockdown.h"
 #include "reone/game/effect/damage.h"
 #include "reone/game/effect/damagedecrease.h"
 #include "reone/game/effect/damageimmunitydecrease.h"
@@ -84,6 +84,7 @@
 #include "reone/game/effect/forceshield.h"
 #include "reone/game/effect/immunity.h"
 #include "reone/game/effect/invisibility.h"
+#include "reone/game/effect/knockdown.h"
 #include "reone/game/effect/linkeffects.h"
 #include "reone/game/effect/purealignmentpowers.h"
 #include "reone/game/effect/regenerate.h"
@@ -539,8 +540,14 @@ static constexpr int kStealthWalkAnimationId = 10133;
 static constexpr int kInjuredWalkAnimationId = 10093;
 static constexpr int kInjuredRunAnimationId = 10094;
 static constexpr int kWalkBackAnimationId = 10003;
-// Steps on wood may creak; footstep types with wings never do.
+// Steps on wood may creak; footstep types with wings never do. Steps on dirt
+// raise dust, and steps in water, puddles, swamp or mud splash.
+static constexpr int kDirtSurfaceMaterial = 1;
 static constexpr int kWoodSurfaceMaterial = 5;
+static constexpr int kWaterSurfaceMaterial = 6;
+static constexpr int kPuddlesSurfaceMaterial = 11;
+static constexpr int kSwampSurfaceMaterial = 12;
+static constexpr int kMudSurfaceMaterial = 13;
 static constexpr int kWingsFootstepType = 6;
 static constexpr int kHugeWingsFootstepType = 7;
 static constexpr int kFloorCreakPercent = 5;
@@ -1628,6 +1635,7 @@ void Creature::loadAppearance() {
         _sceneNode->setUser(*this);
         _sceneNode->setLocalTransform(_transform);
         updateSceneNodeEnabled();
+        powerHandsOnNewBody();
         _stealthShell.reset();
         // A rebuilt model keeps the stealth field.
         if (_stealthMode) {
@@ -1716,6 +1724,7 @@ void Creature::updateModel() {
     _specialAttackVisuals.detachFromBody();
     model->setModel(replacement);
     finalizeModel(*model);
+    powerHandsOnNewBody();
     // The new model shows the presented facing and ground tilt.
     updateTransform();
     for (const auto &applied : effects()) {
@@ -1779,7 +1788,6 @@ bool Creature::isUnableToReact() const {
 
 static constexpr int kLargeSparksVisual = 4003;
 static constexpr int kLightsaberSparksVisual = 4004;
-static constexpr int kMetalParrySparksVisual = 4011;
 
 // A hit, a critical hit, an automatic hit or a resisted attack of a melee
 // swing lands; a parried or missed one clashes against a parrying target.
@@ -1965,6 +1973,98 @@ void Creature::playFallSound() {
     if (auto clip = _services.resource.audioClips.get(resRef)) {
         _services.audio.mixer.play(std::move(clip), AudioType::Sound, kUnmaskableSoundGroup, 1.0f, false, _position);
     }
+}
+
+void Creature::presentLightsaberContact() {
+    const auto area = spatialArea();
+    auto body = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
+    if (!area || !body) {
+        return;
+    }
+    if (auto *hook = body->getNodeByName("lightsaberhook")) {
+        area->get().presentVisualAt(kMetalParrySparksVisual, hook->origin());
+    }
+}
+
+// The puff or splash goes up where the foot comes down: ahead of a creature
+// that moves, behind one that walks backwards, at the feet of one that stands.
+// A splash goes up a little to one side when the creature moves, from the
+// surface drawn over its feet, up to a metre above them.
+void Creature::presentFootstep(Area &area, int material) {
+    static constexpr float kDustReach = 0.1f;
+    static constexpr float kSplashReach = 0.5f;
+    static constexpr float kSplashScatter = 0.19f;
+    static constexpr float kHighestWater = 1.0f;
+    static constexpr float kAboveWater = 0.01f;
+    static constexpr float kUnseenWater = 0.35f;
+    bool splash;
+    switch (material) {
+    case kDirtSurfaceMaterial:
+        splash = false;
+        break;
+    case kWaterSurfaceMaterial:
+    case kPuddlesSurfaceMaterial:
+    case kSwampSurfaceMaterial:
+    case kMudSurfaceMaterial:
+        splash = true;
+        break;
+    default:
+        return;
+    }
+    // A step raises nothing much further away than it can be heard.
+    static constexpr float kPastHearing = 2.0f;
+    const float listenerDistance = glm::distance(_position, _services.audio.context.listenerPosition());
+    if (listenerDistance > _services.audio.mixer.priorityGroup(footstepSoundGroup()).cutoffDistance + kPastHearing) {
+        return;
+    }
+    auto model = _services.resource.models.get(splash ? "fx_step_splash" : "fx_step_dust");
+    if (!model) {
+        return;
+    }
+    const float facing = getFacing();
+    const glm::vec3 front {-std::sin(facing), std::cos(facing), 0.0f};
+    glm::vec3 position {_position};
+    if (!isStationaryForDetection()) {
+        const float reach = splash ? kSplashReach : kDustReach;
+        position += (currentAnimationId() == kWalkBackAnimationId ? -reach : reach) * front;
+        if (splash) {
+            position += randomFloat(-kSplashScatter, kSplashScatter) * glm::vec3 {front.y, -front.x, 0.0f};
+        }
+    }
+    if (splash) {
+        const auto water = _services.scene.graphs.get(_sceneName).findDrawnRoomPoint(_position + glm::vec3 {0.0f, 0.0f, kHighestWater}, _position);
+        position.z = water ? water->z + kAboveWater : _position.z + kUnseenWater;
+    }
+    area.presentModelAt(std::move(model), glm::translate(position) * glm::rotate(facing, glm::vec3 {0.0f, 0.0f, 1.0f}));
+}
+
+bool Creature::playBoltDeflection() {
+    if (isDead() || isTemporarilyDead() || !_sceneNode || isPlayingOneShotAnimation()) {
+        return false;
+    }
+    playOverlayAnimation(getBoltDeflectionAnimation(randomInt(1, 2)));
+    return true;
+}
+
+// Melee weapons have two clips a class. In TSL only lightsabers use them, and
+// the rest turn a bolt aside by hand, complex unarmed fighters with two clips
+// of their own.
+std::string Creature::getBoltDeflectionAnimation(int variant) const {
+    if (_modelType == ModelType::Creature) {
+        return "";
+    }
+    const CreatureWieldType wield = getWieldType();
+    const bool melee = wield == CreatureWieldType::SingleSword || wield == CreatureWieldType::DoubleBladedSword ||
+                       wield == CreatureWieldType::DualSwords;
+    if (!_game.isTSL()) {
+        return melee ? formatCombatAnimation("c%dn%d", wield, variant) : "";
+    }
+    const auto right = getEquippedItem(InventorySlots::rightWeapon);
+    const auto left = getEquippedItem(InventorySlots::leftWeapon);
+    const bool lightsabers = right && right->isLightsaber() && (!left || left->isLightsaber());
+    return (melee && lightsabers) || wield == CreatureWieldType::HandToHandComplex
+               ? formatCombatAnimation("c%dn%d", wield, variant)
+               : "deflect";
 }
 
 bool Creature::isShowingParry() const {
@@ -3621,7 +3721,9 @@ void Creature::playTopFireForgetAnimation() {
     presentEquippedItems(entry.clip);
     _oneShot = RunningOneShot {entry.clip, entry.source.id, layered, overlayRow, static_cast<float>(length)};
     setAnimationSource(entry.source);
-    if (entry.attack) {
+    // A body clip that is no attack lands no blow. One laid over a swing
+    // leaves the swing its attack.
+    if (entry.attack || !layered) {
         _swingAttack = entry.attack;
     }
 }
@@ -5183,13 +5285,6 @@ void Creature::updateCombat(float dt) {
     if (_game.isTSL() && _combatState.active && currentHitPoints() > 0) {
         setLightsabersPowered(true, true);
     }
-    _lightsaberIdlePowerDownTimer.update(dt);
-    if (_lightsaberIdlePowerDownPending &&
-        !_combatState.active &&
-        _lightsaberIdlePowerDownTimer.elapsed()) {
-        _lightsaberIdlePowerDownPending = false;
-        setLightsabersPowered(false, true);
-    }
 }
 
 void Creature::clearAllActions(bool force, bool evenUncommandable) {
@@ -6089,11 +6184,6 @@ void Creature::putInSlot(int slot, const std::shared_ptr<Item> &item) {
     bringOutHandForConversation(slot);
 
     updateEquipmentPresentation();
-    if (_sceneNode && _combatState.active &&
-        (slot == InventorySlots::rightWeapon ||
-         slot == InventorySlots::leftWeapon)) {
-        setLightsabersPowered(true, true);
-    }
 }
 
 bool Creature::canReplaceEquipment(
@@ -6167,7 +6257,7 @@ bool Creature::replaceEquipment(
 }
 
 std::shared_ptr<Item> Creature::takeEquippedItem(
-    const std::shared_ptr<Item> &item, bool updatePresentation) {
+    const std::shared_ptr<Item> &item, bool updatePresentation, bool instant) {
     auto equipped = std::find_if(
         _equipment.begin(), _equipment.end(),
         [&item](const auto &entry) { return entry.second == item; });
@@ -6182,7 +6272,7 @@ std::shared_ptr<Item> Creature::takeEquippedItem(
         if (equipped->first == InventorySlots::rightWeapon || equipped->first == InventorySlots::leftWeapon) {
             updatePoweredHands(*result, false);
         }
-        result->powerDown(_position, true, isPresent());
+        result->powerDown(_position, !instant, isPresent());
     }
     result->setEquipped(false);
     result->clearOwner();
@@ -6201,13 +6291,14 @@ std::shared_ptr<Item> Creature::takeEquippedItem(
 std::shared_ptr<Item> Creature::moveEquippedItemTo(
     const std::shared_ptr<Item> &item,
     Object &receiver,
-    ItemStacking stacking) {
+    ItemStacking stacking,
+    bool instant) {
     if (!item ||
         (!receiver.isRuntimeLive() && !receiver.isPresentationOnly()) ||
         (isPresentationOnly() != receiver.isPresentationOnly())) {
         return nullptr;
     }
-    auto taken = takeEquippedItem(item);
+    auto taken = takeEquippedItem(item, true, instant);
     if (!taken) {
         return nullptr;
     }
@@ -7139,8 +7230,6 @@ void Creature::setCombatState(bool active, CombatActivation activationType, bool
     }
     _combatState.active = active;
     _combatState.expiryHeld = active && _game.isTSL() && holdExpiry;
-    const bool drawnBladesLit = _lightsaberIdlePowerDownPending;
-    _lightsaberIdlePowerDownPending = false;
 
     if (active) {
         _combatState.expiryTimer.reset(8.0f);
@@ -7190,13 +7279,12 @@ void Creature::setCombatState(bool active, CombatActivation activationType, bool
     if (!active && activationType == CombatActivation::Direct) {
         setPartyCombatMode(false);
     }
-    // Only a change of combat state powers the hand items on or off; leaving
-    // it again puts out only the blades a weapon draw lit.
     if (!active || !wasActive) {
         _animDirty = true;
-        if (active != wasActive || drawnBladesLit) {
-            setLightsabersPowered(active, true);
-        }
+    }
+    // Only a change of combat state powers the hand items on or off.
+    if (active != wasActive) {
+        setLightsabersPowered(active, true);
     }
 }
 
@@ -7250,6 +7338,34 @@ void Creature::overrideLightsabers(int override, bool powered, bool animate) {
         return;
     }
     powerHandItems(powered, animate);
+}
+
+void Creature::lightItemPutInHand(int slot, bool animate) {
+    if (_handPowerHeld || (slot != InventorySlots::rightWeapon && slot != InventorySlots::leftWeapon)) {
+        return;
+    }
+    powerSlotItem(slot, true, animate);
+}
+
+void Creature::powerHandsOnNewBody() {
+    // A presentation copy shows the hand items as they are.
+    if (isPresentationOnly()) {
+        return;
+    }
+    std::string look = str(boost::format("%d:%s:%s") % _appearance % getBodyModelName() % getBodyTextureName());
+    if (look == _shownBodyLook) {
+        return;
+    }
+    _shownBodyLook = std::move(look);
+    if (_handPowerHeld) {
+        return;
+    }
+    for (int slot : {InventorySlots::rightWeapon, InventorySlots::leftWeapon}) {
+        const auto item = getEquippedItem(slot);
+        if (item && item->isPowered() != _combatState.active) {
+            powerSlotItem(slot, _combatState.active, false);
+        }
+    }
 }
 
 void Creature::putOutItemLeavingSlot(int slot) {
@@ -9846,16 +9962,8 @@ void Creature::onEventSignalled(const std::string &name) {
         playSwingSound("parry", 2);
         return;
     }
-    // A draw lights the lightsabers it brings out. Outside combat they go out
-    // again eight seconds later, unless a conversation is running: a weapon
-    // brought out during one stays lit until combat comes and goes, a script
-    // puts it out, or its holder dies.
-    if (name == "draw_weapon") {
-        setLightsabersPowered(true, true);
-        if (!_combatState.active && !_game.isConversationActive()) {
-            _lightsaberIdlePowerDownPending = true;
-            _lightsaberIdlePowerDownTimer.reset(8.0f);
-        }
+    if (name == "contact") {
+        presentLightsaberContact();
         return;
     }
     if (name == "snd_hitground") {
@@ -9884,6 +9992,10 @@ void Creature::onEventSignalled(const std::string &name) {
     // A step sounds one of three variants of the sound of the surface under
     // the creature, named by the surface; a surface without a name is silent.
     const int material = area->get().getSurfaceMaterial(_position);
+    const bool wings = footstepType == kWingsFootstepType || footstepType == kHugeWingsFootstepType;
+    if (!wings) {
+        presentFootstep(area->get(), material);
+    }
     const Surface &surface = _services.game.surfaces.getSurface(material);
     if (surface.name.empty()) {
         return;
@@ -9910,7 +10022,6 @@ void Creature::onEventSignalled(const std::string &name) {
     }
     // The controlled creature's steps on wood, but for wings, creak one time
     // in twenty.
-    const bool wings = footstepType == kWingsFootstepType || footstepType == kHugeWingsFootstepType;
     if (material == kWoodSurfaceMaterial && !wings && _game.party().getLeader().get() == this &&
         randomInt(0, 99) < kFloorCreakPercent) {
         if (auto creak = _services.resource.audioClips.get(kFloorCreakResRef + std::to_string(randomInt(1, 3)))) {
