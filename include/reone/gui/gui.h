@@ -302,6 +302,11 @@ public:
      * a panel clipped this way must not hold a 3D view.
      */
     virtual void setClipToRoot(bool clip) = 0;
+    /**
+     * Sets the control drawn over the background and behind every control,
+     * at its extent on the screen, which its owner places; none for none.
+     */
+    virtual void setBackdrop(std::shared_ptr<Control> control) = 0;
 
     /** Whether the texts show the small variants of their fonts rather than the large ones. */
     virtual bool smallFonts() const = 0;
@@ -511,6 +516,7 @@ public:
     }
 
     void setBackground(std::shared_ptr<graphics::Texture> texture) override;
+    void setBackdrop(std::shared_ptr<Control> control) override { _backdrop = std::move(control); }
 
     void setClipToRoot(bool clip) override {
         _clipToRoot = clip;
@@ -555,6 +561,8 @@ private:
     std::shared_ptr<graphics::Texture> _background;
     /** The controls are drawn clipped to the root control's extent. */
     bool _clipToRoot {false};
+    /** The control drawn between the background and the controls, at its screen extent (setBackdrop). */
+    std::shared_ptr<Control> _backdrop;
     std::unordered_map<std::string, ScalingMode> _scalingByControlTag;
     /** Where the pointer last moved to, in screen coordinates. */
     glm::ivec2 _pointerPosition {0};

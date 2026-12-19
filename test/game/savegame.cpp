@@ -100,6 +100,10 @@ void reone::game::TestGameModule::processPendingSave(Game &game) {
     game.processPendingSave();
 }
 
+LoadScreenHints &reone::game::TestGameModule::loadScreenHints(Game &game) {
+    return game._loadScreenHints;
+}
+
 std::shared_ptr<const SaveWorkingState>
 reone::game::TestGameModule::prepareCurrentModuleWorkingState(
     Game &game, const std::string &destination) {
@@ -367,6 +371,28 @@ TEST_F(SaveFixture, first_unsaved_manual_save_is_deferred_and_adopted_without_re
     ASSERT_EQ(1, terminalResults.size());
     EXPECT_EQ(accepted.requestId, terminalResults[0].requestId);
     EXPECT_EQ(42u, terminalResults[0].slot);
+}
+
+// The games take a hint as they save, a gameplay hint in a module entered
+// fresh, and the save keeps the turns past it.
+TEST_F(SaveFixture, a_save_takes_a_hint_before_it_keeps_the_turns) {
+    auto table = TwoDA::Builder()
+                     .columns({"gameplayhint", "storyhint"})
+                     .row({"10", "20"})
+                     .row({"11", "21"})
+                     .row({"12", "22"})
+                     .build();
+    auto &hints = TestGameModule::loadScreenHints(*game);
+    hints.load(*table, std::nullopt);
+    ASSERT_EQ(10, hints.nextGameplayHint());
+
+    ASSERT_EQ(SaveStatus::Accepted, game->requestQuickSave().status);
+    TestGameModule::processPendingSave(*game);
+
+    ASSERT_EQ(1, capturedMetadata.size());
+    EXPECT_EQ(2, capturedMetadata[0].gameplayHint);
+    EXPECT_EQ(0, capturedMetadata[0].storyHint);
+    EXPECT_EQ(12, hints.nextGameplayHint());
 }
 
 TEST_F(SaveFixture, developer_request_reports_one_deferred_completion) {

@@ -626,7 +626,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildNfo() const {
         put(*result, Gff::Field::newByte("STORYHINT", _metadata.storyHint));
         removeSaveField(*result, "TIMESTAMP");
         removeSaveField(*result, "SAVENUMBER");
-        for (size_t i = 0; i < 10; ++i) {
+        for (size_t i = 0; i < resource::NFO::kSavedStoryHints; ++i) {
             removeSaveField(*result, "STORYHINT" + std::to_string(i));
         }
     }

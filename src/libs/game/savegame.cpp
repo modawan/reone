@@ -379,17 +379,15 @@ SaveMetadataInput Game::buildSaveMetadata(const SaveRequest &request) const {
                              ? _saveSeams.timestamp()
                              : currentFileTime();
     metadata.cheatUsed = _cheatUsed ? 1 : 0;
+    // The loading screen's hints are saved where their turns stand.
+    _loadScreenHints.saveTurns(metadata.gameplayHint, metadata.storyHint, metadata.storyHints);
 
+    // The content and the portraits start as the description the game was
+    // loaded with has them.
     auto shadow = _saveResourceShadows.find({SaveResourceKind::Nfo, {}});
     if (shadow) {
         const auto &nfo = shadow->record();
-        metadata.gameplayHint = static_cast<uint8_t>(nfo.getUint("GAMEPLAYHINT"));
-        metadata.storyHint = static_cast<uint8_t>(nfo.getUint("STORYHINT"));
         metadata.liveContent = static_cast<uint8_t>(nfo.getUint("LIVECONTENT"));
-        for (size_t i = 0; i < metadata.storyHints.size(); ++i) {
-            metadata.storyHints[i] = static_cast<uint8_t>(
-                nfo.getUint("STORYHINT" + std::to_string(i)));
-        }
         for (size_t i = 0; i < metadata.liveContentNames.size(); ++i) {
             metadata.liveContentNames[i] = nfo.getString(
                 "LIVE" + std::to_string(i + 1));
@@ -464,6 +462,10 @@ SaveResult Game::executeSave(SaveRequest request) {
         return {SaveStatus::NotAllowed, reason, SaveSlotPublishError::None,
                 "Save execution did not reach an eligible stable point"};
     }
+    // Saving takes a hint first, the one the games show as they save: a story
+    // hint in a module entered from a state of it saved before, else a
+    // gameplay hint. The turns are saved past it.
+    takeLoadScreenHint(_module->name(), _moduleVisitedBefore);
     auto committed = _services.resource.director.committedSaveWorkingState();
     if (!committed) {
         return {SaveStatus::SerializationFailure,
@@ -737,6 +739,10 @@ void Game::writeEntryAutosave(
     }
     // A failed autosave is reported; the transition goes on.
     finalizeSaveRequest(request, std::move(result));
+    // The hint the load has shown so far stood for the autosave's, as the
+    // games take one for it; with its turns written, the loading screen takes
+    // the next, by the same test of whether the module was visited before.
+    showNextLoadScreenHint(destination.name, restoresSavedWorld(destination.context));
 }
 
 } // namespace game

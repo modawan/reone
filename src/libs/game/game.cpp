@@ -933,6 +933,9 @@ void Game::init() {
     initConsole();
     initTables();
     loadTooltipPanel();
+    // The load screen shows between modules and before character generation.
+    _loadScreen = std::make_unique<LoadingScreen>(*this, _services);
+    _loadScreen->init();
     resetGalaxyMap();
     initLocalServices();
     setSceneSurfaces();
@@ -1100,6 +1103,16 @@ void Game::initTables() {
             return takeLoadMusic(resRef);
         });
     }
+
+    // TSL takes its story hints from a table of their own.
+    auto screenHints = getRequiredTwoDA(twoDas, "loadscreenhints");
+    if (tsl) {
+        auto storyHints = getRequiredTwoDA(twoDas, "loadstoryhints");
+        _loadScreenHints.load(*screenHints, std::cref(*storyHints));
+    } else {
+        _loadScreenHints.load(*screenHints, std::nullopt);
+    }
+
     _party.init();
     _journal.init();
 }
@@ -1941,9 +1954,7 @@ void Game::loadYield() {
 }
 
 void Game::loadProgress(int progress) {
-    if (_loadScreen) {
-        _loadScreen->setProgress(progress);
-    }
+    _loadScreenProgress = progress;
     loadYield();
 }
 
@@ -2297,15 +2308,6 @@ struct LoadEpochGuard {
 
 } // namespace
 
-// Every module the sequel loads but 950COR opens the music list's songs of its
-// planet, the leading digit of its name.
-void Game::unlockPlanetSongsOf(const std::string &name) {
-    if (isTSL() && !name.empty() && std::isdigit(static_cast<unsigned char>(name.front())) &&
-        !boost::iequals(name, "950cor")) {
-        unlockPlanetSongs(1 << (name.front() - '0'));
-    }
-}
-
 bool Game::loadModule(
     const std::string &name,
     std::string entry,
@@ -2313,7 +2315,7 @@ bool Game::loadModule(
     assert(!isTransitionPending() && "a module loaded while a transition is under way");
     info("Preparing module '" + name + "'", LogChannel::Loading);
     LoadEpochGuard loadEpochGuard {_timingDiscontinuity};
-    unlockPlanetSongsOf(name);
+    unlockModuleSongs(name);
     PreparedDestinationModule prepared;
     try {
         prepared = prepareDestinationModule(
@@ -2556,6 +2558,8 @@ struct Game::ModuleLoad {
     Game &game;
     PreparedDestinationModule prepared;
     std::string name;
+    /** The module being left, empty when there is none, as on loading a save. */
+    std::string sourceName;
     std::string entry;
     bool initialSaveRestore {false};
     bool resourcesCommitted {false};
@@ -2622,6 +2626,9 @@ std::shared_ptr<Game::ModuleLoad> Game::beginLoad(
     std::shared_ptr<const resource::SaveWorkingState> sourceWorkingState) {
     auto load = std::make_shared<ModuleLoad>(*this);
     load->name = prepared.name;
+    if (_module && !initialSaveRestore) {
+        load->sourceName = _module->name();
+    }
     load->profileSection.emplace("Load " + load->name);
     load->prepared = std::move(prepared);
     load->entry = std::move(entry);
@@ -2630,10 +2637,20 @@ std::shared_ptr<Game::ModuleLoad> Game::beginLoad(
     load->commitStarted = resourcesCommitted;
     load->sourceWorkingState = std::move(sourceWorkingState);
     info("Loading module '" + load->name + "'", LogChannel::Loading);
+    _loadScreenHintElapsed = 0;
+    _loadScreenHintTimed = _services.system.clock.micros();
     _transitionInProgress = true;
     _loadFrames = 0;
     _longestLoadGap = {};
     _loadingFromSaveGame = initialSaveRestore;
+    // A module entered for the first time in this game shows the next
+    // gameplay hint, one visited before the next story hint of its area,
+    // from the moment the load begins. A loaded game has chosen its hint
+    // already.
+    if (!initialSaveRestore) {
+        const bool visitedBefore = load->prepared.context != ModuleLoadContext::FreshModule;
+        showNextLoadScreenHint(load->name, visitedBefore);
+    }
     _load = load;
     return load;
 }
@@ -2737,7 +2754,7 @@ bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_cloc
         }
         load.partyCarriedOver = _module && !load.initialSaveRestore;
         load.sourceScreen = _screen;
-        beginLoadingScreen(load.name);
+        beginLoadingScreen(load.name, /*music=*/true);
         load.screenUp = true;
         commitDestination(load);
         load.session = _runtimeSessionGeneration;
@@ -2754,6 +2771,7 @@ bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_cloc
             const std::string &room = load.rooms[load.roomsRead++];
             _services.resource.models.get(room);
             _services.resource.walkmeshes.get(room, ResType::Wok);
+            showLoadProgress(load.name, _loadScreenProgress);
             if (!until) {
                 loadYield();
             }
@@ -2787,6 +2805,10 @@ bool Game::leaveSourceModule(ModuleLoad &load) {
     try {
         if (!_loadPictureUp) {
             showLoadingPicture(name);
+        } else {
+            // The waiting frames drew the picture without a hint; this
+            // frame draws the one the load chose.
+            presentLoadFrame();
         }
     } catch (const LoadAbandonedException &) {
         info(LogChannel::Loading, "Module '%s' was given up before it started: the application is quitting", name);
@@ -2900,9 +2922,7 @@ void Game::commitDestination(ModuleLoad &load) {
     loadInGameMenus();
     endPhase("loading screen, resources and menus");
 
-    if (_loadScreen) {
-        _loadScreen->setProgress(50);
-    }
+    showLoadProgress(name, 50);
     render();
     presentLoadFrame();
 
@@ -2951,6 +2971,7 @@ void Game::buildDestination(ModuleLoad &load) {
     }
 
     publishDestinationModule(name, *ifo, restoringSavedWorld);
+    _moduleVisitedBefore = restoringSavedWorld;
     _fadeArrival = _globalFade.beginArrival();
     _fadeArrivalModule = _module;
     auto destination = _module;
@@ -2969,6 +2990,8 @@ void Game::buildDestination(ModuleLoad &load) {
     }
     _loadedModules.insert(std::make_pair(name, destination));
     endPhase("building the area");
+    showLoadProgress(name, _loadScreenProgress);
+    loadYield();
 
     // Structural construction is complete and the destination module
     // is now the authoritative script caller. Authored gameplay begins
@@ -3044,12 +3067,12 @@ void Game::buildDestination(ModuleLoad &load) {
     }
     signalKeptEquippedOnLoad();
     endPhase("party and saved state");
+    showLoadProgress(name, _loadScreenProgress);
+    loadYield();
 
     info(LogChannel::Loading, "Module '%s' loaded in %d ms", name, toMillis(std::chrono::steady_clock::now() - loadStart));
 
-    if (_loadScreen) {
-        _loadScreen->setProgress(100);
-    }
+    showLoadProgress(name, 100);
     render();
     presentLoadFrame();
     debug(LogChannel::Loading, "Module '%s' showed %d frames while loading, the longest gap %d ms",
@@ -3448,6 +3471,17 @@ bool Game::restoreSaveLoad(PreparedSaveLoad prepared) {
     R_PROFILE_ZONE("Game::restoreSaveLoad");
     const NFO &nfo = prepared.nfo;
     _cheatUsed = nfo.cheatUsed;
+    // A saved game's module opens its planet's songs, as any module TSL loads
+    // does.
+    unlockModuleSongs(prepared.destination.name);
+    // The loading screen's hints carry on where the saved game left them:
+    // TSL keeps the story turns of the first ten areas, KotOR its one. The
+    // next story hint of the area is shown. An autosave taken on the way into
+    // a module keeps the hint already shown, and its turns.
+    if (!prepared.destination.placesPartyAtEntry) {
+        _loadScreenHints.restoreTurns(nfo);
+        showNextLoadScreenHint(prepared.destination.name, true);
+    }
     captureSaveResourceShadow({SaveResourceKind::Nfo, {}}, *prepared.saveInfo);
 
     // The exact plan inspected before reset now replaces the active module
@@ -4358,9 +4392,6 @@ void Game::setLoadMusicForModule(const std::string &moduleName) {
 }
 
 std::string Game::loadMusicForModule(const std::string &moduleName) {
-    if (!_loadScreen) {
-        _loadScreen = tryLoadGUI<LoadingScreen>();
-    }
     return _loadScreen ? _loadScreen->musicResRef(moduleName) : "";
 }
 
@@ -6555,12 +6586,14 @@ bool Game::beginTransition() {
     releaseInputOnModuleEntry();
     const std::string &name = request->module;
     info("Preparing module '" + name + "'", LogChannel::Loading);
-    unlockPlanetSongsOf(name);
+    unlockModuleSongs(name);
     try {
         request->preparation = _services.resource.director.beginModulePreparation(
             name, _services.resource.director.committedSaveWorkingState());
-        // The frames that wait for the destination show its loading picture.
+        // The frames that wait for the destination show its loading picture,
+        // with no hint until the load begins.
         if (_module) {
+            setLoadScreenHint(0);
             readyLoadingPicture(name);
         }
     } catch (const std::exception &e) {
@@ -6603,7 +6636,8 @@ bool Game::continueTransition() {
     }
 
     auto request = std::move(_transition);
-    // A picture a frame has already shown is not shown a second time.
+    // A picture a frame has already shown is not readied again; the leaving
+    // stage draws it once more, with the load's hint.
     _loadPictureUp = request->pictureShown;
     auto load = beginLoad(
         std::move(prepared),
@@ -7650,13 +7684,9 @@ glm::ivec2 Game::movePointerForOpening(glm::ivec2 position) {
 }
 
 void Game::readyLoadingPicture(const std::string &moduleName) {
-    if (!_loadScreen) {
-        _loadScreen = tryLoadGUI<LoadingScreen>();
-    }
-    if (_loadScreen) {
-        _loadScreen->setModuleImage(moduleName);
-        _loadScreen->setProgress(0);
-    }
+    _loadScreenImage = _loadScreen ? _loadScreen->moduleImage(moduleName) : "";
+    _loadScreenProgress = 0;
+    _loadScreenHintTimed = _services.system.clock.micros();
 }
 
 void Game::showLoadingPicture(const std::string &moduleName) {
@@ -7665,7 +7695,42 @@ void Game::showLoadingPicture(const std::string &moduleName) {
     presentLoadFrame();
 }
 
-void Game::beginLoadingScreen(const std::string &moduleName) {
+void Game::setLoadScreenHint(int strRef) {
+    _loadScreenHint = strRef != 0 ? getInterfaceText(strRef) : std::string();
+}
+
+void Game::showNextLoadScreenHint(const std::string &moduleName, bool story) {
+    setLoadScreenHint(takeLoadScreenHint(moduleName, story));
+}
+
+int Game::takeLoadScreenHint(const std::string &moduleName, bool story) {
+    return story ? _loadScreenHints.nextStoryHint(moduleName) : _loadScreenHints.nextGameplayHint();
+}
+
+// The hint changes at the load's steps below these: KotOR's and TSL's.
+static constexpr int kK1HintChangeProgressLimit = 80;
+static constexpr int kTSLHintChangeProgressLimit = 95;
+static constexpr uint64_t kHintChangeMicroseconds = 10'000'000;
+
+void Game::showLoadProgress(const std::string &moduleName, int progress) {
+    // Only a hint shown is timed. TSL takes the next story hint of the module
+    // still loaded, which on a transition is the one being left; KotOR's one
+    // story turn takes no module.
+    const int limit = isTSL() ? kTSLHintChangeProgressLimit : kK1HintChangeProgressLimit;
+    if (progress < limit && !_loadScreenHint.empty()) {
+        const uint64_t now = _services.system.clock.micros();
+        _loadScreenHintElapsed += now - _loadScreenHintTimed;
+        _loadScreenHintTimed = now;
+        if (_loadScreenHintElapsed >= kHintChangeMicroseconds) {
+            _loadScreenHintElapsed = 0;
+            const bool leaving = isTSL() && _load && !_load->sourceName.empty();
+            showNextLoadScreenHint(leaving ? _load->sourceName : moduleName, true);
+        }
+    }
+    _loadScreenProgress = progress;
+}
+
+void Game::beginLoadingScreen(const std::string &moduleName, bool music) {
     // The picture is up before the work starts, and before the loading music
     // is decoded.
     if (!_loadPictureUp) {
@@ -7674,13 +7739,22 @@ void Game::beginLoadingScreen(const std::string &moduleName) {
     changeScreen(Screen::Loading);
     applySoundMode();
     render();
-    startLoadMusic();
+    if (music) {
+        startLoadMusic();
+    }
 }
 
+// KotOR's loading screen takes its music with it; TSL's plays on until the
+// area's sounds start. The transition list is cleared at the load's end.
 void Game::endLoadingScreen() {
-    // KotOR's loading screen takes its music with it; TSL's plays on until
-    // the area's sounds start. The transition list is cleared at the load's
-    // end.
+    // As the screen closes its hint goes into the dialog messages, and its
+    // picture goes, so a later load without one of its own shows none.
+    if (!_loadScreenHint.empty()) {
+        _messageLog.addDialog(std::string(), _loadScreenHint);
+    }
+    if (_loadScreen) {
+        _loadScreen->clearImage();
+    }
     if (!isTSL()) {
         stopLoadMusic();
     }
@@ -7688,12 +7762,12 @@ void Game::endLoadingScreen() {
     _playerInputBlocked = false;
 }
 
-void Game::withLoadingScreen(const std::string &moduleName, const std::function<void()> &block) {
+void Game::withLoadingScreen(const std::string &moduleName, bool music, const std::function<void()> &block) {
     struct LoadPictureGuard {
         bool &value;
         ~LoadPictureGuard() { value = false; }
     } loadPictureGuard {_loadPictureUp};
-    beginLoadingScreen(moduleName);
+    beginLoadingScreen(moduleName, music);
     block();
     endLoadingScreen();
 }
@@ -8104,6 +8178,19 @@ void Game::saveGraphicsOptions() const {
     reone::game::saveGraphicsOptions(_options.game.configurationPath, _options.graphics);
     saveDisplayOptions(_options.game.configurationPath, _options.game.brightness,
                        isTSL() ? std::optional<bool>(_options.game.forceSpeed) : std::nullopt);
+}
+
+// The module whose planet songs stay locked when it loads.
+static constexpr char kLockedSongsModule[] = "950cor";
+
+// Every module the sequel loads but 950COR opens the music list's songs of
+// its planet, the leading digit of its name.
+void Game::unlockModuleSongs(const std::string &moduleName) {
+    if (!isTSL() || moduleName.empty() || boost::iequals(moduleName, kLockedSongsModule) ||
+        !std::isdigit(static_cast<unsigned char>(moduleName.front()))) {
+        return;
+    }
+    unlockPlanetSongs(1 << (moduleName.front() - '0'));
 }
 
 void Game::unlockPlanetSongs(int songs) {
@@ -11014,18 +11101,18 @@ void Game::startCharacterGeneration() {
     if (!_charGen) {
         return;
     }
-    // Character generation loads as the class selection does, and every new
-    // character starts from a new class selection.
+    // Character generation loads as the class selection does, with no hint,
+    // and every new character starts from a new class selection.
     // TSL's character generation plays its loading screen's music throughout;
-    // KotOR's plays its menu music once the panel is up.
+    // KotOR's loading screen leaves the menu music alone, and character
+    // generation plays its own once the panel is up.
+    setLoadScreenHint(0);
     if (isTSL()) {
         setLoadMusicForModule(kClassSelectionLoadScreen);
     }
-    withLoadingScreen(kClassSelectionLoadScreen, [this]() {
+    withLoadingScreen(kClassSelectionLoadScreen, /*music=*/isTSL(), [this]() {
         _charGen->startCreation();
-        if (_loadScreen) {
-            _loadScreen->setProgress(100);
-        }
+        _loadScreenProgress = 100;
         render();
         if (!isTSL()) {
             playMusic(_charGen->musicResRef());

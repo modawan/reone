@@ -851,6 +851,9 @@ void GUI::render() {
         if (_background) {
             renderBackground(pass);
         }
+        if (_backdrop) {
+            _backdrop->render({_options.width, _options.height}, {0, 0}, pass);
+        }
         if (!_rootControl) {
             return;
         }

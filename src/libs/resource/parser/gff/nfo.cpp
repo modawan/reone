@@ -41,6 +41,9 @@ NFO parseNFO(const Gff &gff) {
     }
     nfo.gameplayHint = gff.getUint("GAMEPLAYHINT");
     nfo.storyHint = gff.getUint("STORYHINT");
+    for (size_t i = 0; i < nfo.storyHints.size(); ++i) {
+        nfo.storyHints[i] = gff.getUint("STORYHINT" + std::to_string(i));
+    }
     nfo.live1 = gff.getString("LIVE1");
     nfo.live2 = gff.getString("LIVE2");
     nfo.live3 = gff.getString("LIVE3");

@@ -178,7 +178,6 @@ enum class TargetMenuPart {
 enum class BackgroundType {
     None,
     Menu,
-    Load,
     Computer,
     Store,
     /** The upgrade bench's panels: the menu backdrop, which TSL looks for too. */

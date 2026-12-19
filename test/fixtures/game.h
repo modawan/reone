@@ -74,6 +74,7 @@ class Creature;
 struct Pathfinder;
 class Door;
 class Game;
+class LoadScreenHints;
 class Item;
 class Placeable;
 class Module;
@@ -507,6 +508,7 @@ public:
     static void configureSaveOrchestration(
         Game &game, SaveOrchestrationSeams seams);
     static void processPendingSave(Game &game);
+    static LoadScreenHints &loadScreenHints(Game &game);
     static std::shared_ptr<const resource::SaveWorkingState>
     prepareCurrentModuleWorkingState(Game &game, const std::string &destination = {});
     static void setSnapshotModuleName(Game &game, std::string name);
