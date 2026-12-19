@@ -355,6 +355,11 @@ void HUD::onGUILoaded() {
     _controls.BTN_TARGETUP0->setVisible(false);
     _controls.BTN_TARGETUP1->setVisible(false);
     _controls.BTN_TARGETUP2->setVisible(false);
+    // The layout leaves the icons on top of the minimap, where they would take
+    // its clicks.
+    _controls.LBL_TARGET0->setVisible(false);
+    _controls.LBL_TARGET1->setVisible(false);
+    _controls.LBL_TARGET2->setVisible(false);
     _controls.LBL_ARROW_MARGIN->setVisible(false);
     _controls.LBL_CASH->setVisible(false);
     _controls.LBL_CMBTEFCTINC1->setVisible(false);
@@ -448,6 +453,9 @@ void HUD::onGUILoaded() {
         _game.openInGameMenu(InGameMenuTab::Journal);
     });
     _controls.BTN_MAP->setOnClick([this]() {
+        _game.openInGameMenu(InGameMenuTab::Map);
+    });
+    _controls.BTN_MINIMAP->setOnClick([this]() {
         _game.openInGameMenu(InGameMenuTab::Map);
     });
     _controls.BTN_OPT->setOnClick([this]() {
