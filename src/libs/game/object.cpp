@@ -29,6 +29,7 @@
 #include "reone/audio/mixer.h"
 #include "reone/game/action/attackobject.h"
 #include "reone/game/action/castspell.h"
+#include "reone/game/action/movetoobject.h"
 #include "reone/game/action/startconversation.h"
 #include "reone/game/action/usefeat.h"
 #include "reone/game/di/services.h"
@@ -1043,6 +1044,26 @@ void Object::setLastDamager(const std::shared_ptr<Object> &damager) {
 // What a party member does comes from its queue, so its queue is logged as it
 // changes. An action is named with the command it carries out and, for an
 // attack, its target.
+// Whether a command is aimed at an object, and the object it is aimed at.
+static bool commandTarget(const Action &command, std::shared_ptr<Object> &target) {
+    switch (command.type()) {
+    case ActionType::AttackObject:
+        target = static_cast<const AttackObjectAction &>(command).target();
+        return true;
+    case ActionType::UseFeat:
+        target = static_cast<const UseFeatAction &>(command).target();
+        return true;
+    case ActionType::CastSpellAtObject:
+        target = static_cast<const CastSpellAction &>(command).target();
+        return true;
+    case ActionType::MoveToObject:
+        target = static_cast<const MoveToObjectAction &>(command).target();
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void logQueue(Game &game, const Object &object, const char *change, const Action &action) {
     if (!Logger::instance.isEnabled(LogChannel::GameCombat, LogSeverity::Debug) || !game.party().isMember(object)) {
         return;
@@ -1052,9 +1073,13 @@ static void logQueue(Game &game, const Object &object, const char *change, const
     if (&command != &action) {
         description += std::string(" of ") + actionTypeName(command.type());
     }
-    if (command.type() == ActionType::AttackObject) {
-        const auto target = static_cast<const AttackObjectAction &>(command).target();
+    std::shared_ptr<Object> target;
+    if (commandTarget(command, target)) {
         description += " -> " + (target ? target->tag() : std::string("(none)"));
+    }
+    // The script whose run made the change, if a script made it.
+    if (const auto *runner = game.scriptRunnerOrNull(); runner && !runner->runningScript().empty()) {
+        description += " [" + runner->runningScript() + "]";
     }
     debug(LogChannel::GameCombat, "Queue: %s: %s %s", object.tag(), change, description);
 }

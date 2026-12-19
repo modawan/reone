@@ -78,6 +78,20 @@ int ScriptRunner::run(
     return runProgram(continuation._state->program, std::move(ctx));
 }
 
+ScriptRunner::NamedRun::NamedRun(ScriptRunner &runner, const std::string &script) :
+    _runner(runner) {
+    _runner._runningScripts.push_back(script);
+}
+
+ScriptRunner::NamedRun::~NamedRun() {
+    _runner._runningScripts.pop_back();
+}
+
+const std::string &ScriptRunner::runningScript() const {
+    static const std::string none;
+    return _runningScripts.empty() ? none : _runningScripts.back();
+}
+
 // A run that stops to wait is kept. Once the outermost run under way has
 // stopped with the runs started from it, they wait together.
 int ScriptRunner::runProgram(std::shared_ptr<ScriptProgram> program, std::unique_ptr<ExecutionContext> ctx) {
@@ -89,6 +103,7 @@ int ScriptRunner::runProgram(std::shared_ptr<ScriptProgram> program, std::unique
     ctx->instructionsRun = _instructionsRun;
     ctx->yield = _yield;
     ++_runDepth;
+    const NamedRun named(*this, program->name());
     auto vm = std::make_unique<VirtualMachine>(std::move(program), std::move(ctx));
     const int result = vm->run();
     --_runDepth;
@@ -186,7 +201,10 @@ void ScriptRunner::resumeWaitingRuns() {
         while (!group.runs.empty()) {
             auto vm = std::move(group.runs.back());
             group.runs.pop_back();
-            vm->resume();
+            {
+                const NamedRun named(*this, vm->program().name());
+                vm->resume();
+            }
             if (vm->isWaiting()) {
                 _stopped.push_back(std::move(vm));
                 for (auto it = _stopped.rbegin(); it != _stopped.rend(); ++it) {

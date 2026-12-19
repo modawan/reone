@@ -414,6 +414,10 @@ const CombatRound &Combat::addAction(const std::shared_ptr<Action> &action, Obje
     return newRound;
 }
 
+static bool logsCombat() {
+    return Logger::instance.isEnabled(LogChannel::GameCombat, LogSeverity::Debug);
+}
+
 static void moveDispatcherBehind(Creature &actor);
 
 // The dispatcher stays in the queue until the owner's round ends, so the
@@ -442,8 +446,9 @@ void CombatDispatchAction::execute(std::shared_ptr<Action>, Object &actor, float
 
 // Clearing the dispatcher leaves the round's pending entries as they are.
 bool CombatDispatchAction::cancel(std::shared_ptr<Action>, Object &actor) {
-    if (_game.combat().hasScheduled(actor)) {
-        debug(LogChannel::GameCombat, "Dispatcher: %s: cleared with entries still waiting", actor.tag());
+    if (_game.combat().hasScheduled(actor) && logsCombat()) {
+        debug(LogChannel::GameCombat, "Dispatcher: %s: cleared with entries still waiting: %s", actor.tag(),
+              _game.combat().describeScheduled(actor));
     }
     complete();
     return true;
@@ -541,6 +546,66 @@ const Combat::ScheduledOwner *Combat::findScheduled(const Object &actor) const {
 bool Combat::hasScheduled(const Object &actor) const {
     const auto *owner = findScheduled(actor);
     return owner && !owner->actions.empty();
+}
+
+// The kind of a scheduled entry, as the log shows it.
+static const char *scheduledTypeName(int type) {
+    switch (type) {
+    case SavedScheduledAction::kAttackType:
+        return "attack";
+    case SavedScheduledAction::kPauseType:
+        return "pause";
+    case SavedScheduledAction::kEquipType:
+        return "equip";
+    case SavedScheduledAction::kUnequipType:
+        return "unequip";
+    case SavedScheduledAction::kCastSpellType:
+        return "cast";
+    case SavedScheduledAction::kItemCastSpellType:
+        return "item cast";
+    case SavedScheduledAction::kFeatAttackType:
+        return "feat attack";
+    case SavedScheduledAction::kMoveType:
+        return "move";
+    case SavedScheduledAction::kCombatStanceType:
+        return "combat stance";
+    case SavedScheduledAction::kSwitchWeaponsType:
+        return "weapon switch";
+    default:
+        return "entry";
+    }
+}
+
+// A scheduled entry as the log shows it: its kind, and the object it names.
+static std::string describeEntry(const SavedScheduledAction &saved) {
+    std::string description {scheduledTypeName(saved.type)};
+    if (!saved.target.isInvalid()) {
+        const auto target = saved.target.boundObject();
+        description += " -> " + (target ? target->tag() : std::string("(gone)"));
+    }
+    return description;
+}
+
+std::string Combat::describeScheduled(const ScheduledOwner &owner, const ScheduledEntry *except) const {
+    std::string description;
+    for (const auto &entry : owner.actions) {
+        if (!entry || entry.get() == except) {
+            continue;
+        }
+        if (!description.empty()) {
+            description += ", ";
+        }
+        description += describeEntry(entry->saved);
+        if (entry->saved.applied) {
+            description += " (under way)";
+        }
+    }
+    return description.empty() ? "none" : description;
+}
+
+std::string Combat::describeScheduled(const Object &actor) const {
+    const auto *owner = findScheduled(actor);
+    return owner ? describeScheduled(*owner, nullptr) : "none";
 }
 
 // The creature has a round dispatcher queued that has not finished.
@@ -1038,6 +1103,12 @@ bool Combat::addScheduled(Creature &actor, std::shared_ptr<ScheduledEntry> entry
     auto owner = scheduledOwner(actor);
     // A round holds at most four pending entries; later requests are dropped.
     if (owner->actions.size() >= kScheduledCapacity) {
+        if (logsCombat()) {
+            // The refused entry's objects are found for the log alone.
+            entry->saved.bindObjectReferences(_game);
+            debug(LogChannel::GameCombat, "Scheduled: %s: %s refused; already waiting: %s", actor.tag(),
+                  describeEntry(entry->saved), describeScheduled(*owner, nullptr));
+        }
         return false;
     }
     if (entry->saved.command) {
@@ -1049,6 +1120,11 @@ bool Combat::addScheduled(Creature &actor, std::shared_ptr<ScheduledEntry> entry
         }
     }
     owner->actions.push_back(std::move(entry));
+    if (logsCombat()) {
+        const auto &added = *owner->actions.back();
+        debug(LogChannel::GameCombat, "Scheduled: %s: added %s; waiting before it: %s", actor.tag(),
+              describeEntry(added.saved), describeScheduled(*owner, &added));
+    }
     return true;
 }
 
@@ -1287,6 +1363,9 @@ bool Combat::removeLastScheduled(Creature &actor) {
     actions.pop_back();
     if (entry->node && entry->node->action) {
         entry->node->action->markCancelled();
+    }
+    if (logsCombat()) {
+        debug(LogChannel::GameCombat, "Scheduled: %s: dropped %s", actor.tag(), describeEntry(entry->saved));
     }
     return true;
 }
@@ -1744,6 +1823,10 @@ Combat::EntryTake Combat::useUpEntry(Creature &actor, ScheduledOwner &owner, Sch
 }
 
 Combat::EntryTake Combat::takeEntry(Creature &actor, ScheduledOwner &owner, const std::shared_ptr<ScheduledEntry> &entry) {
+    if (logsCombat()) {
+        debug(LogChannel::GameCombat, "Scheduled: %s: taking %s; after it: %s", actor.tag(), describeEntry(entry->saved),
+              describeScheduled(owner, entry.get()));
+    }
     auto &saved = entry->saved;
     if (saved.type == SavedScheduledAction::kPauseType) {
         saved.applied = true;
