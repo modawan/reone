@@ -56,6 +56,18 @@ static float channelLength(const ModelSceneNode::AnimationChannel &channel) {
     return channel.lipAnim ? channel.lipAnim->length() : channel.anim->length();
 }
 
+// Lip sync shows in full from its first frame and, once over, fades out over
+// a quarter second; any other layer blends in and out over its transition
+// time.
+static constexpr float kLipSyncFadeOutTime = 0.25f;
+
+static float layerTransitionTime(const ModelSceneNode::AnimationChannel &channel) {
+    if (channel.lipAnim) {
+        return channel.finished ? kLipSyncFadeOutTime : 0.0f;
+    }
+    return channel.anim->transitionTime();
+}
+
 // The place a node number's values are kept, made on first use.
 static ModelSceneNode::AnimationState &keptValuesSlot(std::vector<ModelSceneNode::AnimationState> &kept, uint16_t number) {
     if (number >= kept.size()) {
@@ -68,6 +80,26 @@ static ModelSceneNode::AnimationState &keptValuesSlot(std::vector<ModelSceneNode
 static const ModelSceneNode::AnimationState &keptValues(const std::vector<ModelSceneNode::AnimationState> &kept, uint16_t number) {
     static const ModelSceneNode::AnimationState none;
     return number < kept.size() ? kept[number] : none;
+}
+
+// A node's place, turn and size, read apart from each other.
+struct NodePose {
+    glm::vec3 translation {0.0f};
+    glm::quat rotation {1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 scale {1.0f};
+};
+
+// Reads a node's place, turn and size into the pose. A node with no size has
+// no turn to read: it keeps the pose's turn, and the result is false.
+static bool splitNodePose(const glm::mat4 &transform, NodePose &pose) {
+    glm::vec3 skew;
+    glm::vec4 perspective;
+    if (glm::decompose(transform, pose.scale, pose.rotation, pose.translation, skew, perspective)) {
+        return true;
+    }
+    pose.translation = glm::vec3(transform[3]);
+    pose.scale = glm::vec3(glm::length(glm::vec3(transform[0])), glm::length(glm::vec3(transform[1])), glm::length(glm::vec3(transform[2])));
+    return false;
 }
 
 void ModelSceneNode::init() {
@@ -676,7 +708,7 @@ void ModelSceneNode::updateAnimations(float dt) {
     // or were faded out: a layer never holds its last pose.
     const auto layersEnd = _animChannels.begin() + static_cast<std::ptrdiff_t>(layerCount());
     auto layersToErase = std::remove_if(_animChannels.begin(), layersEnd, [](auto &channel) {
-        return channel.finished && (channel.weight <= 0.0f || channel.anim->transitionTime() <= 0.0f);
+        return channel.finished && (channel.weight <= 0.0f || layerTransitionTime(channel) <= 0.0f);
     });
     _animChannels.erase(layersToErase, layersEnd);
     const size_t layers = layerCount();
@@ -735,9 +767,13 @@ void ModelSceneNode::updateAnimations(float dt) {
 // Head look-at
 
 static constexpr float kLookAtBlendTime = 0.25f;
+// How long a bone let go takes to ease into its animated pose.
+static constexpr float kLookAtReleaseTime = 0.125f;
 static constexpr float kMaxLookAtArc = 89.0f;
+// Shorter than this, a direction to look along has no length.
+static constexpr float kMinLookLength = 1e-4f;
 
-bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV) {
+bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV, bool returnViaRest) {
     auto node = _nodeByName.find(bone);
     if (node == _nodeByName.end()) {
         endLookAt();
@@ -747,8 +783,11 @@ bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV
     look.bone = bone;
     look.arcH = std::min(kMaxLookAtArc, std::abs(arcH));
     look.arcV = std::min(kMaxLookAtArc, std::abs(arcV));
+    look.returnViaRest = returnViaRest;
     // The turn starts from wherever the bone is now.
-    look.rotation = glm::quat_cast(node->second->localTransform());
+    NodePose pose;
+    splitNodePose(node->second->localTransform(), pose);
+    look.rotation = pose.rotation;
     look.point = glm::vec3(node->second->absoluteTransform()[3]);
     _lookAt = std::move(look);
     return true;
@@ -770,8 +809,10 @@ void ModelSceneNode::endLookAt() {
 }
 
 // The bone's rotation becomes a yaw toward the point, then a pitch toward it,
-// each held within its arc. The bone closes the gap over a quarter-second
-// time constant, so it turns at the same pace at any frame rate.
+// each held within its arc. The yaw is the level turn from where the bone
+// faces to where the point lies, and the pitch the point's height. The bone
+// closes the gap over a quarter-second time constant, so it turns at the same
+// pace at any frame rate.
 void ModelSceneNode::applyLookAt(float dt) {
     if (!_lookAt) {
         return;
@@ -785,24 +826,54 @@ void ModelSceneNode::applyLookAt(float dt) {
     }
     auto &bone = *node->second;
     auto &look = *_lookAt;
-    const glm::vec3 translation {bone.localTransform()[3]};
+    // The look turns the bone; it keeps the bone's place and size. A bone with
+    // no size keeps the look's turn.
+    NodePose shown;
+    shown.rotation = look.rotation;
+    splitNodePose(bone.localTransform(), shown);
+    const glm::mat4 place = glm::translate(shown.translation);
+    const glm::mat4 size = glm::scale(shown.scale);
     if (look.returning) {
+        // A look that returns via rest first turns the bone back to rest. The
+        // bone then eases from where the look left it into its animated pose,
+        // and is let go. A bone no clip moved this frame still shows what the
+        // look last set; its animated pose is then rest.
         look.returnTime += dt;
-        const float factor = std::min(1.0f, look.returnTime / kLookAtBlendTime);
-        look.rotation = glm::slerp(look.returnFrom, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), factor);
-        bone.setLocalTransform(glm::translate(translation) * glm::mat4_cast(look.rotation));
-        if (factor >= 1.0f) {
+        const glm::quat rest {1.0f, 0.0f, 0.0f, 0.0f};
+        const float turnTime = look.returnViaRest ? kLookAtBlendTime : 0.0f;
+        float release = 0.0f;
+        if (look.returnTime < turnTime) {
+            look.rotation = glm::slerp(look.returnFrom, rest, look.returnTime / turnTime);
+        } else {
+            release = std::min(1.0f, (look.returnTime - turnTime) / kLookAtReleaseTime);
+            const glm::quat animated = bone.localTransform() == look.lastSet ? rest : shown.rotation;
+            look.rotation = glm::slerp(look.returnViaRest ? rest : look.returnFrom, animated, release);
+        }
+        look.lastSet = place * glm::mat4_cast(look.rotation) * size;
+        bone.setLocalTransform(look.lastSet);
+        if (release >= 1.0f) {
             _lookAt.reset();
         }
         return;
     }
     // Measure from the pose the look held last frame.
-    bone.setLocalTransform(glm::translate(translation) * glm::mat4_cast(look.rotation));
+    look.lastSet = place * glm::mat4_cast(look.rotation) * size;
+    bone.setLocalTransform(look.lastSet);
     const glm::mat4 &world = bone.absoluteTransform();
     const glm::vec3 toPoint {look.point - glm::vec3 {world[3]}};
+    // A point on the bone itself gives no direction, so the look stays as it
+    // is. A bone facing straight up or down, or a point straight above or
+    // below, gives no level turn.
+    if (glm::length(toPoint) <= kMinLookLength) {
+        return;
+    }
     const glm::vec3 forward {world * glm::vec4 {0.0f, 1.0f, 0.0f, 0.0f}};
     const glm::vec3 direction {glm::normalize(toPoint)};
-    const glm::quat arc = glm::rotation(glm::normalize(forward), direction);
+    const glm::vec3 levelForward {forward.x, forward.y, 0.0f};
+    const glm::vec3 levelDirection {direction.x, direction.y, 0.0f};
+    const glm::quat arc = glm::length(levelForward) > kMinLookLength && glm::length(levelDirection) > kMinLookLength
+                              ? glm::rotation(glm::normalize(levelForward), glm::normalize(levelDirection))
+                              : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
     const glm::vec3 turned {(arc * look.rotation) * glm::vec3 {0.0f, 1.0f, 0.0f}};
     const float yaw = glm::degrees(std::atan2(-turned.x, turned.y));
     const float pitch = glm::degrees(std::asin(glm::clamp(direction.z, -1.0f, 1.0f)));
@@ -812,7 +883,8 @@ void ModelSceneNode::applyLookAt(float dt) {
         glm::angleAxis(glm::radians(clampedYaw), glm::vec3(0.0f, 0.0f, 1.0f)) *
         glm::angleAxis(glm::radians(clampedPitch), glm::vec3(1.0f, 0.0f, 0.0f));
     look.rotation = glm::slerp(look.rotation, target, 1.0f - std::exp(-dt / kLookAtBlendTime));
-    bone.setLocalTransform(glm::translate(translation) * glm::mat4_cast(look.rotation));
+    look.lastSet = place * glm::mat4_cast(look.rotation) * size;
+    bone.setLocalTransform(look.lastSet);
 }
 
 // END Head look-at
@@ -913,7 +985,7 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
     // A layer blends in over its transition time and, once finished, blends
     // out over it again; without a transition time it is shown in full.
     if (channel.properties.flags & AnimationFlags::layer) {
-        float transitionTime = channel.anim->transitionTime();
+        const float transitionTime = layerTransitionTime(channel);
         if (transitionTime <= 0.0f) {
             channel.weight = 1.0f;
         } else {
@@ -1112,10 +1184,12 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float tim
                 state.flags |= AnimationStateFlags::transform;
             }
         }
+        // A node's scale sizes the node and what hangs from it, not its
+        // place under its parent.
         if (state.flags & AnimationStateFlags::transform) {
-            state.transform *= glm::scale(glm::vec3(scale));
             state.transform *= glm::translate(position);
             state.transform *= glm::mat4_cast(orientation);
+            state.transform *= glm::scale(glm::vec3(scale));
         }
         // A part takes the keys of its kind; the kinds share controller
         // numbers.
@@ -1159,17 +1233,23 @@ glm::mat4 ModelSceneNode::basePose(uint16_t number, const SceneNode &node) const
     return pose ? *pose : node.localTransform();
 }
 
-// The transform a factor of the way from one transform to another.
+// The transform a factor of the way from one transform to another. A side
+// with no size has no turn of its own, and takes the other side's.
 static glm::mat4 blendTransforms(const glm::mat4 &from, const glm::mat4 &to, float factor) {
-    glm::vec3 scale1, scale2, translation1, translation2, skew;
-    glm::quat orientation1, orientation2;
-    glm::vec4 perspective;
-    glm::decompose(to, scale1, orientation1, translation1, skew, perspective);
-    glm::decompose(from, scale2, orientation2, translation2, skew, perspective);
+    NodePose start;
+    NodePose end;
+    const bool startTurned = splitNodePose(from, start);
+    const bool endTurned = splitNodePose(to, end);
+    if (!startTurned) {
+        start.rotation = end.rotation;
+    }
+    if (!endTurned) {
+        end.rotation = start.rotation;
+    }
     glm::mat4 transform {1.0f};
-    transform *= glm::scale(glm::mix(scale2, scale1, factor));
-    transform *= glm::translate(glm::mix(translation2, translation1, factor));
-    transform *= glm::mat4_cast(glm::slerp(orientation2, orientation1, factor));
+    transform *= glm::translate(glm::mix(start.translation, end.translation, factor));
+    transform *= glm::mat4_cast(glm::slerp(start.rotation, end.rotation, factor));
+    transform *= glm::scale(glm::mix(start.scale, end.scale, factor));
     return transform;
 }
 

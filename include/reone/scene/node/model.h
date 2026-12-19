@@ -351,14 +351,18 @@ public:
      * Turn the named bone toward a world point, within the horizontal and
      * vertical arcs (degrees), easing toward it over a quarter-second time
      * constant. False when this model has no such bone. The look ends if
-     * setModel swaps in a model without the bone.
+     * setModel swaps in a model without the bone. With \p returnViaRest, the
+     * bone turns back to rest before it is let go when the look ends.
      */
-    bool beginLookAt(const std::string &bone, float arcH, float arcV);
+    bool beginLookAt(const std::string &bone, float arcH, float arcV, bool returnViaRest);
     /** Whether a look-at runs, one returning to rest not counted. */
     bool isLookingAt() const { return _lookAt && !_lookAt->returning; }
     /** Moves the world point a running look-at turns toward. */
     void setLookAtPoint(const glm::vec3 &point);
-    /** Return the bone to rest over a quarter second. */
+    /**
+     * Let the bone go: it turns back to rest over a quarter second, if the
+     * look said so, then eases into its animated pose over an eighth.
+     */
     void endLookAt();
 
     // END Head look-at
@@ -404,10 +408,12 @@ private:
         float arcH {0.0f};
         float arcV {0.0f};
         glm::vec3 point {0.0f};
+        bool returnViaRest {false};
         bool returning {false};
         float returnTime {0.0f};
         glm::quat rotation {1.0f, 0.0f, 0.0f, 0.0f};
         glm::quat returnFrom {1.0f, 0.0f, 0.0f, 0.0f};
+        glm::mat4 lastSet {1.0f}; /**< the bone's transform as the look last set it */
     };
 
     std::shared_ptr<graphics::Model> _model;

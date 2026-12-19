@@ -664,6 +664,13 @@ static std::string g_talkDummyNode("talkdummy");
 static const std::string g_headHookNode(Creature::kHeadHookNode);
 // The talking head plays once as a layer over the body's pose, on the head too.
 static constexpr int kHeadTalkFlags = AnimationFlags::layer | AnimationFlags::propagate;
+
+// A clip of the body blends in over its transition time, and one that plays
+// once holds its last pose until another replaces it. A loop does not hold,
+// so it can be told from a one-shot showing the same clip.
+static constexpr int bodyClipFlags(bool once) {
+    return AnimationFlags::blend | (once ? AnimationFlags::hold : 0);
+}
 static const std::string g_maskHookNode("gogglehook");
 static const std::string g_rightHandNode("rhand");
 static const std::string g_leftHandNode("lhand");
@@ -2813,9 +2820,11 @@ void Creature::standOnGround() {
 }
 
 // A dead creature follows the ground only on a slope of 10 to 25 degrees; a
-// living one whose appearance tilts follows any slope under 50 degrees. Each
-// update shows the tilt half way between the last aim and the new one.
+// living one whose appearance tilts follows any slope under 50 degrees. The
+// model comes to a new slope within a tenth of a second, at any frame rate.
 void Creature::updateGroundTilt() {
+    static constexpr float kTiltMilliseconds = 25.0f;
+    static constexpr float kSettledCosine = 0.999999f;
     if (!_sceneNode || _stunt) {
         return;
     }
@@ -2832,12 +2841,13 @@ void Creature::updateGroundTilt() {
         }
     }
     const glm::quat target = glm::rotation(up, axis);
-    const glm::quat level {1.0f, 0.0f, 0.0f, 0.0f};
-    if (target == level && _groundTiltTarget == level && _groundTilt == level) {
+    if (_groundTilt == target) {
         return;
     }
-    _groundTilt = glm::slerp(_groundTiltTarget, target, 0.5f);
-    _groundTiltTarget = target;
+    _groundTilt = glm::slerp(_groundTilt, target, 1.0f - std::exp(-_frameMilliseconds / kTiltMilliseconds));
+    if (glm::dot(_groundTilt, target) > kSettledCosine) {
+        _groundTilt = target;
+    }
     updateTransform();
 }
 
@@ -2966,7 +2976,7 @@ bool Creature::lookAt(const std::shared_ptr<Object> &target, float maxDistance) 
     _lookAtRunning = false;
     const glm::vec3 aim {lookAtAimPoint(*target)};
     for (auto &model : models) {
-        if (model.get().beginLookAt(_headBone, _headArcH, _headArcV)) {
+        if (model.get().beginLookAt(_headBone, _headArcH, _headArcV, _game.isTSL())) {
             model.get().setLookAtPoint(aim);
             _lookAtRunning = true;
         }
@@ -3005,7 +3015,7 @@ void Creature::restartLookAt() {
     for (auto &model : lookAtModels()) {
         if (model.get().isLookingAt()) {
             _lookAtRunning = true;
-        } else if (target && model.get().beginLookAt(_headBone, _headArcH, _headArcV)) {
+        } else if (target && model.get().beginLookAt(_headBone, _headArcH, _headArcV, _game.isTSL())) {
             model.get().setLookAtPoint(lookAtAimPoint(*target));
             _lookAtRunning = true;
         }
@@ -3604,7 +3614,7 @@ void Creature::playTopFireForgetAnimation() {
         // A one-shot of the body takes the talk or listen loop away, and holds
         // its last pose until the creature's time for it runs out.
         stopOverlayLoop();
-        properties.flags = AnimationFlags::blend | AnimationFlags::hold | AnimationFlags::propagate;
+        properties.flags = bodyClipFlags(true) | AnimationFlags::propagate;
         properties.speed = static_cast<float>(entry.lengthMilliseconds) * entry.rate / static_cast<float>(length);
         if (properties.speed == 0.0f) {
             properties.speed = 1.0f;
@@ -5255,6 +5265,7 @@ void Creature::playAnimation(const std::string &name, AnimationProperties proper
         playOverlayLoop(name, std::move(properties), source);
         return;
     }
+    properties.flags |= bodyClipFlags(fireForget);
 
     const bool started = doPlayAnimation(fireForget, [&]() {
         if (!fireForget && !storeLoop(name, properties, false, source)) {
@@ -5331,8 +5342,9 @@ bool Creature::playExternalAnimation(const std::shared_ptr<Animation> &anim, Ani
         abortFireForgetAnimation();
         flushFireForgetQueue();
     }
-    // The clip plays on the creature's head too, as any of its clips does.
-    properties.flags |= AnimationFlags::external | AnimationFlags::propagate;
+    // The clip plays on the creature's head too, and blends in, as any of its
+    // clips does.
+    properties.flags |= AnimationFlags::external | AnimationFlags::propagate | bodyClipFlags(fireForget);
     bool started = doPlayAnimation(fireForget, [&]() {
         if (!fireForget && !storeLoop(anim->name(), properties, false, source, anim)) {
             return;
