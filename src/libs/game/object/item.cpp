@@ -132,7 +132,11 @@ std::string Item::modelResRef(std::optional<char> genderLetter) const {
         resRef += '_';
         resRef += *genderLetter;
     }
-    return ResRef {resRef + str(boost::format("_%03d") % static_cast<int>(_modelVariation))}.value();
+    auto modelName = ResRef {resRef + str(boost::format("_%03d") % static_cast<int>(_modelVariation))}.value();
+    if (!_defaultModel.empty() && !_services.resource.models.get(modelName)) {
+        return _defaultModel;
+    }
+    return modelName;
 }
 
 bool Item::hasInstalledUpgrade() const {
@@ -366,6 +370,8 @@ void Item::loadBaseItem() {
         baseItems->getInt(_baseItem, "equipableslots", 0));
     _itemClass = boost::to_lower_copy(
         baseItems->getString(_baseItem, "itemclass"));
+    _defaultModel = ResRef {baseItems->getString(_baseItem, "defaultmodel")}.value();
+    _defaultIcon = ResRef {baseItems->getString(_baseItem, "defaulticon")}.value();
     _numDice = baseItems->getInt(_baseItem, "numdice", 0);
     _acBonusType = static_cast<ACBonus>(baseItems->getInt(
         _baseItem,
@@ -430,6 +436,9 @@ void Item::loadIcon() {
                                 ? str(boost::format("i%s_m_%03d") % _itemClass % variation)
                                 : str(boost::format("i%s_%03d") % _itemClass % variation);
     _icon = _services.resource.textures.get(iconResRef, TextureUsage::GUI);
+    if (!_icon && !_defaultIcon.empty()) {
+        _icon = _services.resource.textures.get(_defaultIcon, TextureUsage::GUI);
+    }
 }
 
 void Item::loadAmmunitionType() {
@@ -504,6 +513,8 @@ void Item::clone(const Item &from) {
 
     _baseBodyVariation = from._baseBodyVariation;
     _itemClass = from._itemClass;
+    _defaultModel = from._defaultModel;
+    _defaultIcon = from._defaultIcon;
     _maxStackSize = from._maxStackSize;
 
     _icon = from._icon;
