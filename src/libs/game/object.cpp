@@ -27,6 +27,7 @@
 
 #include "reone/audio/di/services.h"
 #include "reone/audio/mixer.h"
+#include "reone/game/action/attackobject.h"
 #include "reone/game/action/castspell.h"
 #include "reone/game/action/startconversation.h"
 #include "reone/game/action/usefeat.h"
@@ -1039,6 +1040,25 @@ void Object::setLastDamager(const std::shared_ptr<Object> &damager) {
                               : script::kObjectInvalid;
 }
 
+// What a party member does comes from its queue, so its queue is logged as it
+// changes. An action is named with the command it carries out and, for an
+// attack, its target.
+static void logQueue(Game &game, const Object &object, const char *change, const Action &action) {
+    if (!Logger::instance.isEnabled(LogChannel::GameCombat, LogSeverity::Debug) || !game.party().isMember(object)) {
+        return;
+    }
+    const Action &command = action.combatAction();
+    std::string description {actionTypeName(action.type())};
+    if (&command != &action) {
+        description += std::string(" of ") + actionTypeName(command.type());
+    }
+    if (command.type() == ActionType::AttackObject) {
+        const auto target = static_cast<const AttackObjectAction &>(command).target();
+        description += " -> " + (target ? target->tag() : std::string("(none)"));
+    }
+    debug(LogChannel::GameCombat, "Queue: %s: %s %s", object.tag(), change, description);
+}
+
 void Object::clearAllActions(bool force, bool evenUncommandable) {
     if (!_commandable && !evenUncommandable) {
         return;
@@ -1069,6 +1089,7 @@ void Object::removeActions(bool force, bool keepUnclearable) {
         }
         if (node->action) {
             auto action = node->action;
+            logQueue(_game, *this, force ? "cleared, forced:" : "cleared:", *action);
             action->cancel(action, *this);
             action->markCancelled();
         }
@@ -1091,6 +1112,7 @@ void Object::removeActionsOfType(ActionType type) {
             continue;
         }
         auto action = node->action;
+        logQueue(_game, *this, "removed by type:", *action);
         action->cancel(action, *this);
         action->markCancelled();
         auto position = std::find(nodes.begin(), nodes.end(), node);
@@ -1117,6 +1139,7 @@ void Object::discardHostileActionGroups() {
 
 void Object::discardGroupNode(const OrdinaryActionQueue::Node &node) {
     if (node->action) {
+        logQueue(_game, *this, "dropped with its hostile group:", *node->action);
         node->action->markCancelled();
         // Nothing else of the cast is undone; only what belongs to the action
         // goes with it: its conjuring projectile and visuals, and its holds on
@@ -1204,9 +1227,11 @@ void Object::addAction(std::shared_ptr<Action> action, std::optional<int> group)
     node->actionId = action->serializedActionId();
     node->groupId = chooseActionGroup(*action, group);
     if (_game.combat().scheduleEquipment(*this, node)) {
+        logQueue(_game, *this, "handed to the combat round:", *action);
         return;
     }
     _actions.nodes.push_back(node);
+    logQueue(_game, *this, "added:", *action);
     action->onQueued(*this);
 }
 
@@ -1232,9 +1257,11 @@ void Object::addActionOnTop(std::shared_ptr<Action> action, std::optional<int> g
     node->actionId = action->serializedActionId();
     node->groupId = chooseActionGroup(*action, group);
     if (_game.combat().scheduleEquipment(*this, node)) {
+        logQueue(_game, *this, "handed to the combat round:", *action);
         return;
     }
     _actions.nodes.push_front(node);
+    logQueue(_game, *this, "put on top:", *action);
     action->onQueued(*this);
 }
 
@@ -1260,6 +1287,7 @@ bool Object::addActionBefore(const Action &parent, std::shared_ptr<Action> actio
     node->actionId = action->serializedActionId();
     node->groupId = (*position)->groupId;
     nodes.insert(position, node);
+    logQueue(_game, *this, "added ahead of the action that queued it:", *action);
     action->onQueued(*this);
     return true;
 }
@@ -1295,6 +1323,7 @@ void Object::removeActionsBehind(const Action &action, const std::function<bool(
     }
     ++position;
     while (position != nodes.end() && (*position)->action && matches(*(*position)->action)) {
+        logQueue(_game, *this, "dropped from behind another:", *(*position)->action);
         position = nodes.erase(position);
     }
 }
@@ -1315,6 +1344,7 @@ void Object::cancelActionGroups(const std::function<bool(const Action &)> &match
             continue;
         if (node->action) {
             auto action = node->action;
+            logQueue(_game, *this, "cancelled with its group:", *action);
             action->cancel(action, *this);
             action->markCancelled();
         }
@@ -1343,6 +1373,11 @@ void Object::removeActionsBehind(const Action &action) {
     for (auto it = dropped.rbegin(); it != dropped.rend(); ++it) {
         _publishedSavedActions.erase(_publishedSavedActions.begin() + static_cast<std::ptrdiff_t>(*it));
     }
+    for (auto behind = std::next(position); behind != nodes.end(); ++behind) {
+        if ((*behind)->action) {
+            logQueue(_game, *this, "dropped from behind another:", *(*behind)->action);
+        }
+    }
     nodes.erase(std::next(position), nodes.end());
 }
 
@@ -1352,6 +1387,9 @@ void Object::requeueActionNode(const OrdinaryActionQueue::Node &node) {
     }
     node->groupId = _actions.newGroup();
     _actions.nodes.push_front(node);
+    if (node->action) {
+        logQueue(_game, *this, "put back on top:", *node->action);
+    }
 }
 
 void Object::moveActionNodeToBack(const OrdinaryActionQueue::Node &node) {
@@ -1363,6 +1401,9 @@ void Object::moveActionNodeToBack(const OrdinaryActionQueue::Node &node) {
     }
     nodes.erase(position);
     nodes.push_back(moved);
+    if (moved->action) {
+        logQueue(_game, *this, "moved to the back:", *moved->action);
+    }
 }
 
 void Object::delayAction(std::shared_ptr<Action> action, float seconds) {
@@ -1386,6 +1427,7 @@ void Object::removeCompletedActions() {
         if (!action || !action->isCompleted())
             return;
 
+        logQueue(_game, *this, action->isCancelled() ? "ended, cancelled:" : "finished:", *action);
         _actions.nodes.pop_front();
     }
 }
@@ -1434,6 +1476,7 @@ bool Object::executeActions(float dt) {
         creature->cancelAllCombatModes();
     }
     if (!action->runtimeDependenciesLive() || refused) {
+        logQueue(_game, *this, refused ? "refused:" : "lost what it needs:", *action);
         action->cancel(action, *this);
         action->markCancelled();
         if (!action->isCompleted()) {
@@ -1462,6 +1505,7 @@ bool Object::executeActions(float dt) {
     auto &nodes = _actions.nodes;
     const auto queued = std::find(nodes.begin(), nodes.end(), node);
     if (queued != nodes.end() && queued != nodes.begin()) {
+        logQueue(_game, *this, "finished:", *action);
         nodes.erase(queued);
     }
     switch (node->type()) {

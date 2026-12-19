@@ -217,6 +217,9 @@ protected:
  */
 bool isHostileAction(Action &action);
 
+/** The action type's name, as the log shows it. */
+const char *actionTypeName(ActionType type);
+
 /**
  * The number scripts know a queued action by (the ACTION_* constants), for an
  * ordinary action ID; nothing for an action scripts cannot name.
