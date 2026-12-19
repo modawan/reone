@@ -20,6 +20,7 @@
 
 #include "../fixtures/engine.h"
 #include "../fixtures/game.h"
+#include "../fixtures/itempresentation.h"
 #include "../fixtures/scene.h"
 
 #include "reone/game/action/wait.h"
@@ -44,6 +45,12 @@ HUD &reone::game::TestGameModule::installHUD(Game &game, std::shared_ptr<gui::IG
     game._hud = std::make_unique<HUD>(game, game._services);
     game._hud->_gui = std::move(gui);
     return *game._hud;
+}
+
+std::shared_ptr<HUD> reone::game::TestGameModule::loadHUD(Game &game) {
+    auto hud = std::make_shared<HUD>(game, game._services);
+    hud->init();
+    return hud;
 }
 
 void reone::game::TestGameModule::showHUDTargetMenu(HUD &hud, std::shared_ptr<Object> target) {
@@ -387,4 +394,74 @@ TEST_F(HUDInputTest, asking_to_quit_pauses_play_unless_a_conversation_is_under_w
     _game->setDialogUnderWay(false);
     _game->queryExit();
     EXPECT_TRUE(_game->isPausedAtFrameEnd());
+}
+
+namespace {
+
+// Gives the HUD's layout the controls that are buttons under a label's tag,
+// and lays the first target icon over the minimap, as the shipped layouts do.
+std::shared_ptr<RecordingGUI> addHUDControls(std::shared_ptr<RecordingGUI> gui) {
+    auto add = [&gui](ControlType type, const std::string &tag, Control::Extent extent) {
+        generated::GUI_CONTROLS definition;
+        definition.CONTROLTYPE = static_cast<int>(type);
+        definition.TAG = tag;
+        definition.EXTENT = {extent.height, extent.left, extent.top, extent.width};
+        definition.HILIGHT.emplace();
+        definition.TEXT.emplace();
+        definition.TEXT->FONT = "fixture";
+        definition.TEXT->STRREF = -1;
+        auto control = std::shared_ptr<Control>(gui->newControl(type, tag));
+        control->load(definition);
+        gui->addControlToBack(control, IGUI::ControlCoordinates::Authored);
+    };
+    for (const char *toggle : {"TB_PAUSE", "TB_SOLO", "TB_STEALTH"}) {
+        add(ControlType::ToggleButton, toggle, {700, 500, 10, 10});
+    }
+    for (int i = 0; i < 5; ++i) {
+        add(ControlType::Button, "LBL_ACTION" + std::to_string(i), {600, 500, 10, 10});
+    }
+    add(ControlType::Button, "BTN_MINIMAP", {8, 8, 118, 118});
+    add(ControlType::Button, "LBL_TARGET0", {45, 49, 32, 32});
+    add(ControlType::Button, "LBL_TARGET1", {85, 49, 32, 32});
+    add(ControlType::Button, "LBL_TARGET2", {124, 49, 32, 32});
+    return gui;
+}
+
+class HUDMinimapTest : public SharedPresentation {};
+
+} // namespace
+
+TEST_F(HUDMinimapTest, the_target_icons_leave_the_minimap_its_clicks) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    ScreenResources guis(options, scene, graphics, resources);
+    auto &mockGuis = static_cast<MockGUIs &>(engine.services().gui.guis);
+    EXPECT_CALL(mockGuis, get(_, _))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&](const std::string &name, std::function<void(IGUI &)> preload) -> std::shared_ptr<IGUI> {
+            guis.get(name, std::move(preload));
+            auto gui = guis.screens.at(name);
+            return name.rfind("mipc2", 0) == 0 ? addHUDControls(gui) : gui;
+        }));
+    auto texture = std::make_shared<Texture>("texture", TextureType::TwoDim, Texture::Properties {});
+    texture->setPixels(1, 1, PixelFormat::RGBA8, Texture::Layer {std::make_shared<ByteBuffer>(4, 0)});
+    EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber()).WillRepeatedly(Return(texture));
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+
+    auto hud = TestGameModule::loadHUD(game);
+
+    auto &gui = *std::find_if(guis.screens.begin(), guis.screens.end(), [](const auto &screen) {
+                     return screen.first.rfind("mipc2", 0) == 0;
+                 })->second;
+    auto minimap = gui.findControl("BTN_MINIMAP");
+    for (const char *tag : {"LBL_TARGET0", "LBL_TARGET1"}) {
+        auto icon = gui.findControl(tag);
+        gui.clearSelection();
+        const auto point = hud->screenCentreOf(tag);
+        ASSERT_TRUE(point) << tag;
+        gui.handle(input::Event::newMouseMotion({point->x, point->y, 0.0f, 0.0f}));
+        EXPECT_FALSE(icon->isSelected()) << tag;
+        EXPECT_TRUE(minimap->isSelected()) << tag;
+    }
 }
