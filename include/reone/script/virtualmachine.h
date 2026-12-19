@@ -46,6 +46,8 @@ public:
     int resume();
     /** Whether the run stopped, its context's yield set, and waits to go on. */
     bool isWaiting() const { return _waiting; }
+    /** The program the machine runs. */
+    const ScriptProgram &program() const { return *_program; }
 
     void stackPush(Variable var) {
         _stack.push_back(std::move(var));

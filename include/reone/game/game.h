@@ -432,6 +432,8 @@ public:
     MessageLog &messageLog() { return _messageLog; }
     FloatingText &floatingText() { return _floatingText; }
     ScriptRunner &scriptRunner() { return *_scriptRunner; }
+    /** The script runner, or null until the game is initialised. */
+    ScriptRunner *scriptRunnerOrNull() { return _scriptRunner.get(); }
     /** The abilities screen's view, kept from one session to the next. */
     AbilitiesView abilitiesView() const { return _abilitiesView; }
     void setAbilitiesView(AbilitiesView view) { _abilitiesView = view; }
