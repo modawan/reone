@@ -13429,7 +13429,7 @@ int Creature::consumeTemporaryHitPoints(int amount) {
             std::find(_removingEffectApplications.begin(), _removingEffectApplications.end(),
                       effect.applicationOrder) != _removingEffectApplications.end())
             continue;
-        const int remaining = std::max(0, effect.integerParameter(0));
+        const int remaining = std::max<int32_t>(0, effect.integerParameter(0));
         const int debit = std::min(spent, remaining);
         if (debit == 0) {
             continue;

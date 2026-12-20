@@ -32,12 +32,12 @@ public:
 
     void load();
 
-    const std::vector<int> &soundSet() const { return _soundSet; }
+    const std::vector<int32_t> &soundSet() const { return _soundSet; }
 
 private:
     BinaryReader _ssf;
 
-    std::vector<int> _soundSet;
+    std::vector<int32_t> _soundSet;
 };
 
 } // namespace resource

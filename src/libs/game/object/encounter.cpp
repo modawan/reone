@@ -540,7 +540,7 @@ void Encounter::updateRespawn() {
         return;
     }
     const uint64_t since = _game.worldTimeSince(state.lastSpawnDay, state.lastSpawnTime);
-    if (since < static_cast<uint64_t>(std::max(_resetTime, 0)) * kMillisecondsInSecond &&
+    if (since < static_cast<uint64_t>(std::max<int32_t>(_resetTime, 0)) * kMillisecondsInSecond &&
         since < _game.millisecondsPerWorldDay()) {
         return;
     }

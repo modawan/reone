@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <type_traits>
+
 #include "reone/resource/strings.h"
 #include "reone/system/types.h"
 
@@ -212,7 +214,18 @@ public:
     /** Reads a short field into an int, as the signed 16-bit value it holds. */
     bool readShort(int &val, std::string_view label) const;
     bool readDword(uint32_t &val, std::string_view label) const;
-    bool readInt(int32_t &val, std::string_view label) const;
+
+    // devkitARM has two distinct signed 32-bit types: int and int32_t (long).
+    template <class T>
+    bool readInt(T &val, std::string_view label) const {
+        static_assert(std::is_same_v<T, int32_t> || (std::is_same_v<T, int> && sizeof(int) == sizeof(int32_t)));
+        if (const Field *field = get(label)) {
+            val = field->intValue;
+            return true;
+        }
+        return false;
+    }
+
     bool readDword64(uint64_t &val, std::string_view label) const;
     bool readInt64(int64_t &val, std::string_view label) const;
     bool readFloat(float &val, std::string_view label) const;

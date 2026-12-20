@@ -1706,7 +1706,7 @@ static bool commandLost(const SavedScheduledAction &saved, bool referencesBound,
 
 void Combat::beginEquipmentPause(Creature &actor, ScheduledEntry &entry) {
     entry.saved.applied = true;
-    entry.saved.remainingPause = std::max(0, entry.saved.animationTime) / 1000.0f;
+    entry.saved.remainingPause = std::max<int32_t>(0, entry.saved.animationTime) / 1000.0f;
     actor.setRoundActionKind(entry.saved.type);
     handOn(actor, entry);
     actor.setStealthMode(false);
@@ -1741,7 +1741,7 @@ Combat::EntryTake Combat::takeEntry(Creature &actor, ScheduledOwner &owner, cons
     auto &saved = entry->saved;
     if (saved.type == SavedScheduledAction::kPauseType) {
         saved.applied = true;
-        saved.remainingPause = std::max(0, saved.animationTime) / 1000.0f;
+        saved.remainingPause = std::max<int32_t>(0, saved.animationTime) / 1000.0f;
         actor.setRoundActionKind(SavedScheduledAction::kPauseType);
         handOn(actor, *entry);
         actor.setStealthMode(false);
