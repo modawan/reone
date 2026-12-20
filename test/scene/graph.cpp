@@ -207,6 +207,45 @@ TEST(SceneGraph, a_node_under_one_of_another_graph_stays) {
     EXPECT_TRUE(shown.expired());
 }
 
+// Seen from either end of a row, the same lamps rank in opposite orders, so
+// whichever way their addresses run, one view goes against them.
+TEST(SceneGraph, new_lights_reach_the_shader_in_the_order_they_rank) {
+    const std::vector<std::pair<float, std::vector<float>>> views {
+        {0.0f, {10.0f, 20.0f, 30.0f, 40.0f}},
+        {50.0f, {40.0f, 30.0f, 20.0f, 10.0f}},
+    };
+    for (const auto &[cameraX, nearestFirst] : views) {
+        GraphFixture fixture;
+        // Arbitrary, but distinct and within reach of a light with no radius.
+        for (float x : {10.0f, 20.0f, 30.0f, 40.0f}) {
+            auto lamp = fixture.newModel("lamp");
+            lamp->setLocalTransform(glm::translate(glm::vec3(x, 0.0f, 0.0f)));
+            fixture.scene->addRoot(lamp);
+        }
+        auto camera = fixture.scene->newCamera();
+        camera->setPerspectiveProjection(1.0f, 1.0f, 0.1f, 100.0f);
+        camera->setLocalTransform(glm::translate(glm::vec3(cameraX, 0.0f, 0.0f)));
+        fixture.scene->setActiveCamera(camera.get());
+        fixture.scene->update(0.0f);
+
+        GlobalUniforms globals;
+        ON_CALL(fixture.graphicsModule.uniforms(), setGlobals(_)).WillByDefault(Invoke([&globals](const auto &edit) {
+            edit(globals);
+        }));
+        Texture target("target", TextureType::TwoDim, Texture::Properties {});
+        auto pipeline = std::make_unique<NiceMock<MockRenderPipeline>>();
+        ON_CALL(*pipeline, render(_)).WillByDefault(ReturnRef(target));
+        std::unique_ptr<IRenderPipeline> made = std::move(pipeline);
+        EXPECT_CALL(fixture.pipelineFactory, create(_, _)).WillOnce(Return(ByMove(std::move(made))));
+        fixture.scene->render(glm::ivec2(64, 48));
+
+        ASSERT_EQ(4, globals.numLights) << "seen from x = " << cameraX;
+        for (int i = 0; i < 4; ++i) {
+            EXPECT_FLOAT_EQ(nearestFirst[i], globals.lights[i].position.x) << "seen from x = " << cameraX;
+        }
+    }
+}
+
 // A swoop race's camera sees to 40000 units. Its shadows are cast over the
 // distances of ordinary play all the same, so a cascade's texels are as fine.
 TEST(SceneGraph, shadow_cascades_span_the_distances_of_ordinary_play_however_far_a_camera_sees) {

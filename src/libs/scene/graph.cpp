@@ -461,8 +461,12 @@ void SceneGraph::updateLighting() {
             ++it;
         }
     }
-    // Add closest lights to active lights
-    for (auto &light : lookup) {
+    // Add the closest lights not yet in the list, in the order they rank, so a
+    // scene is lit the same way wherever its lights are in memory.
+    for (auto &light : closestLights) {
+        if (lookup.erase(light) == 0) {
+            continue;
+        }
         if (_activeLights.size() >= kMaxLights) {
             return;
         }
