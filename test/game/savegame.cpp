@@ -375,6 +375,28 @@ TEST_F(SaveFixture, first_unsaved_manual_save_is_deferred_and_adopted_without_re
 
 // The games take a hint as they save, a gameplay hint in a module entered
 // fresh, and the save keeps the turns past it.
+TEST_F(SaveFixture, a_save_shows_only_the_party_it_has_now) {
+    // The game was loaded from a save that showed two companions, who have
+    // since left the party.
+    auto nfo = Gff::Builder()
+                   .field(Gff::Field::newResRef("PORTRAIT0", "po_old_player"))
+                   .field(Gff::Field::newResRef("PORTRAIT1", "po_old_companion1"))
+                   .field(Gff::Field::newResRef("PORTRAIT2", "po_old_companion2"))
+                   .field(Gff::Field::newByte("LIVECONTENT", 2))
+                   .build();
+    game->captureSaveResourceShadow({SaveResourceKind::Nfo, {}}, *nfo);
+
+    game->requestManualSave(42, "Alone");
+    TestGameModule::processPendingSave(*game);
+
+    ASSERT_EQ(1, capturedMetadata.size());
+    EXPECT_EQ("po_live_player", capturedMetadata[0].portraits[0]);
+    EXPECT_EQ("", capturedMetadata[0].portraits[1]);
+    EXPECT_EQ("", capturedMetadata[0].portraits[2]);
+    // The loaded game's content is still carried over.
+    EXPECT_EQ(2, capturedMetadata[0].liveContent);
+}
+
 TEST_F(SaveFixture, a_save_takes_a_hint_before_it_keeps_the_turns) {
     auto table = TwoDA::Builder()
                      .columns({"gameplayhint", "storyhint"})
