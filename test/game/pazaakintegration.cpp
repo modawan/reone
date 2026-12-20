@@ -74,6 +74,14 @@ void reone::game::TestGameModule::letConversationsSpeak(Game &game) {
     game._dialogGatePassed = true;
 }
 
+void reone::game::TestGameModule::holdConversations(Game &game) {
+    game.openDialogGate();
+}
+
+void reone::game::TestGameModule::takeConversationCamera(Game &game) {
+    game.takeConversationCamera();
+}
+
 void reone::game::TestGameModule::initConsole(Game &game) {
     game.initConsole();
 }

@@ -297,6 +297,26 @@ TEST_F(ConversationTest, ordinary_static_dialogue_keeps_its_own_gui) {
     _conversation->render();
 }
 
+TEST_F(ConversationTest, the_camera_play_had_stays_until_the_first_line_is_spoken) {
+    // given a conversation that starts while conversations may not yet speak
+    TestGameModule::holdConversations(*_game);
+    attachConversation(Game::Screen::Conversation);
+    startSilent();
+    ASSERT_TRUE(_conversation->isWaitingToSpeak());
+
+    // when, then
+    TestGameModule::takeConversationCamera(*_game);
+    EXPECT_EQ(CameraType::ThirdPerson, _game->cameraType());
+
+    // The first line is spoken in the conversation's update, and the camera
+    // taken after it is the line's.
+    TestGameModule::letConversationsSpeak(*_game);
+    _conversation->update(0.0f);
+    ASSERT_FALSE(_conversation->isWaitingToSpeak());
+    TestGameModule::takeConversationCamera(*_game);
+    EXPECT_EQ(CameraType::Dialog, _game->cameraType());
+}
+
 TEST_F(ConversationTest, animated_dialogue_keeps_its_own_gui) {
     auto dialog = makeDialog();
     dialog->cameraModel = "camera_model";

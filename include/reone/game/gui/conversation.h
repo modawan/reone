@@ -84,6 +84,10 @@ public:
     bool isRunning() const { return _dialog && _fadeDialog; }
 
     CameraType getCamera(int &cameraId) const;
+
+    /** Whether the conversation has started and waits to speak its first line (Game::passDialogGate). */
+    bool isWaitingToSpeak() const { return _unspokenStartEntry.has_value(); }
+
     /**
      * A script shows placed camera \p cameraId until the next entry or reply
      * takes its own shot; the entry under way keeps it over its own shot. A
