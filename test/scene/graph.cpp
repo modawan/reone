@@ -246,3 +246,48 @@ TEST(SceneGraph, shadow_cascades_span_the_distances_of_ordinary_play_however_far
     EXPECT_FLOAT_EQ(112.5f, globals.shadowCascadeFarPlanes[2]);
     EXPECT_FLOAT_EQ(337.5f, globals.shadowCascadeFarPlanes[3]);
 }
+
+TEST(SceneGraph, a_nodes_inverse_transform_stays_current_as_it_or_an_ancestor_moves_or_it_is_detached) {
+    GraphFixture fixture;
+    auto body = fixture.newModel("body");
+    auto head = fixture.newModel("head");
+    body->attach("root_node", *head);
+    auto &bodyMesh = *body->getNodeByName("mesh_node");
+    auto &headMesh = *head->getNodeByName("mesh_node");
+    auto isInverse = [](const SceneNode &node) {
+        return node.absoluteTransformInverse() == glm::inverse(node.absoluteTransform());
+    };
+    // Each move comes after a read, so the read after it tests the cache.
+    EXPECT_TRUE(isInverse(bodyMesh));
+    EXPECT_TRUE(isInverse(headMesh));
+
+    body->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f)));
+    EXPECT_TRUE(isInverse(bodyMesh));
+    EXPECT_TRUE(isInverse(headMesh));
+
+    body->setWorldOffset(glm::vec3(0.0f, 0.0f, 0.5f));
+    EXPECT_TRUE(isInverse(bodyMesh));
+    EXPECT_TRUE(isInverse(headMesh));
+
+    head->setLocalTransform(glm::rotate(glm::mat4(1.0f), 1.0f, glm::vec3(0.0f, 0.0f, 1.0f)));
+    EXPECT_TRUE(isInverse(headMesh));
+
+    bodyMesh.setLocalTransform(glm::scale(glm::mat4(1.0f), glm::vec3(2.0f)));
+    EXPECT_TRUE(isInverse(bodyMesh));
+
+    body->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(-4.0f, 0.0f, 1.0f)));
+    EXPECT_TRUE(isInverse(headMesh));
+
+    body->detach(*head);
+    EXPECT_TRUE(isInverse(headMesh));
+}
+
+TEST(SceneGraph, a_moved_camera_looks_from_where_it_is) {
+    GraphFixture fixture;
+    auto camera = fixture.scene->newCamera();
+    camera->setPerspectiveProjection(1.0f, 1.0f, 0.1f, 100.0f);
+    camera->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, 5.0f, 6.0f)));
+    EXPECT_EQ(glm::inverse(camera->absoluteTransform()), camera->camera()->view());
+    camera->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(-1.0f, 0.0f, 2.0f)));
+    EXPECT_EQ(glm::inverse(camera->absoluteTransform()), camera->camera()->view());
+}

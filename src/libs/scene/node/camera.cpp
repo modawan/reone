@@ -28,7 +28,7 @@ namespace scene {
 
 void CameraSceneNode::onAbsoluteTransformChanged() {
     if (_camera) {
-        _camera->setView(_absTransformInv);
+        _camera->setView(absoluteTransformInverse());
     }
 }
 
@@ -46,14 +46,14 @@ bool CameraSceneNode::isInFrustum(const SceneNode &other) const {
 void CameraSceneNode::setOrthographicProjection(float left, float right, float bottom, float top, float zNear, float zFar) {
     auto camera = std::make_unique<OrthographicCamera>();
     camera->setProjection(left, right, bottom, top, zNear, zFar);
-    camera->setView(_absTransformInv);
+    camera->setView(absoluteTransformInverse());
     _camera = std::move(camera);
 }
 
 void CameraSceneNode::setPerspectiveProjection(float fovy, float aspect, float zNear, float zFar) {
     auto camera = std::make_shared<PerspectiveCamera>();
     camera->setProjection(fovy, aspect, zNear, zFar);
-    camera->setView(_absTransformInv);
+    camera->setView(absoluteTransformInverse());
     _camera = std::move(camera);
 }
 

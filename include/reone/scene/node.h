@@ -102,7 +102,18 @@ public:
 
     const glm::mat4 &localTransform() const { return _localTransform; }
     const glm::mat4 &absoluteTransform() const { return _absTransform; }
-    const glm::mat4 &absoluteTransformInverse() const { return _absTransformInv; }
+    /**
+     * The inverse of absoluteTransform, worked out on the first read after the
+     * transform changes. The reference is to a cache that a move leaves alone
+     * and the next read refreshes, so read it again after the node moves.
+     */
+    const glm::mat4 &absoluteTransformInverse() const {
+        if (_absTransformInvStale) {
+            _absTransformInv = glm::inverse(_absTransform);
+            _absTransformInvStale = false;
+        }
+        return _absTransformInv;
+    }
 
     void setLocalTransform(glm::mat4 transform);
 
@@ -164,7 +175,6 @@ protected:
 
     glm::mat4 _localTransform {1.0f};
     glm::mat4 _absTransform {1.0f};
-    glm::mat4 _absTransformInv {1.0f};
     glm::vec3 _worldOffset {0.0f};
 
     // END Transformations
@@ -185,6 +195,11 @@ protected:
     void computeAbsoluteTransforms();
 
     virtual void onAbsoluteTransformChanged() {}
+
+private:
+    // Most nodes are bones and hooks whose inverse is rarely read, so it waits until something reads it.
+    mutable glm::mat4 _absTransformInv {1.0f};
+    mutable bool _absTransformInvStale {false};
 };
 
 } // namespace scene

@@ -153,10 +153,10 @@ void MeshSceneNode::stepDanglyAnimation(int steps, const ModelNode::Danglymesh &
         _dangly.started = true;
     }
     glm::vec3 deltaPos {worldPos - _dangly.prevWorldPos};
-    glm::vec3 objSpaceDeltaPos = _absTransformInv * glm::vec4 {deltaPos, 0.0f};
+    glm::vec3 objSpaceDeltaPos = absoluteTransformInverse() * glm::vec4 {deltaPos, 0.0f};
     // A mesh that jumped starts again at rest.
     if (glm::length(deltaPos) <= 5.0f) {
-        glm::vec3 objSpaceWind = _absTransformInv * glm::vec4 {_sceneGraph.windAt(worldPos), 0.0f};
+        glm::vec3 objSpaceWind = absoluteTransformInverse() * glm::vec4 {_sceneGraph.windAt(worldPos), 0.0f};
         for (int i = 0; i < steps; ++i) {
             swingDanglyMesh(kDanglyStep, i == 0 ? objSpaceDeltaPos : glm::vec3 {0.0f}, objSpaceWind, mesh);
         }
@@ -348,7 +348,7 @@ void MeshSceneNode::renderProjectedBeam(IRenderPass &pass) {
     const auto &sourceMesh = *_modelNode.mesh()->mesh;
     const auto &sourceFaces = sourceMesh.faces();
     bool deformed = _modelNode.isSkinMesh();
-    glm::vec3 targetLocal {_absTransformInv * glm::vec4 {beam.target->get().origin(), 1.0f}};
+    glm::vec3 targetLocal {absoluteTransformInverse() * glm::vec4 {beam.target->get().origin(), 1.0f}};
 
     beam.sourceVertices.clear();
     if (deformed) {
@@ -451,7 +451,7 @@ void MeshSceneNode::renderProjectedBeam(IRenderPass &pass) {
         beam.mesh->update(beam.vertices, beam.faces);
     }
 
-    pass.drawProjectedBeam(*beam.mesh, _absTransform, _absTransformInv, kProjectedBeamColor);
+    pass.drawProjectedBeam(*beam.mesh, _absTransform, absoluteTransformInverse(), kProjectedBeamColor);
 }
 
 // A main texture of frames is drawn one frame at a time, on the scene's
@@ -588,7 +588,7 @@ void MeshSceneNode::drawWithMaterial(IRenderPass &pass, Material &material) {
     auto mesh = _modelNode.mesh();
     if (_modelNode.isSkinMesh()) {
         auto bones = buildSkinBoneTransforms();
-        pass.drawSkinned(*mesh->mesh, material, _absTransform, _absTransformInv, std::move(bones));
+        pass.drawSkinned(*mesh->mesh, material, _absTransform, absoluteTransformInverse(), std::move(bones));
     } else if (_modelNode.isDanglymesh()) {
         std::vector<glm::vec4> positions;
         positions.reserve(_dangly.vertices.size());
@@ -598,17 +598,17 @@ void MeshSceneNode::drawWithMaterial(IRenderPass &pass, Material &material) {
         pass.drawDangly(*mesh->mesh,
                         material,
                         _absTransform,
-                        _absTransformInv,
+                        absoluteTransformInverse(),
                         positions);
     } else if (_modelNode.isSaberMesh()) {
         _saber.drawnTransform = _absTransform;
         pass.drawSaber(*mesh->mesh,
                        material,
                        _absTransform,
-                       _absTransformInv,
+                       absoluteTransformInverse(),
                        saberTrailEnd());
     } else {
-        pass.draw(*mesh->mesh, material, _absTransform, _absTransformInv);
+        pass.draw(*mesh->mesh, material, _absTransform, absoluteTransformInverse());
     }
 }
 
@@ -628,7 +628,7 @@ std::vector<glm::mat4> MeshSceneNode::buildSkinBoneTransforms() const {
             continue;
         }
         // Skinned vertices follow their bones alone, so an animation of the skin node itself does not move them.
-        bones[i] = _absTransformInv;
+        bones[i] = absoluteTransformInverse();
         bones[i] *= bone->absoluteTransform();
         bones[i] *= skin.boneMatrices[skin.boneSerial[i]]; // extract changes to the bone transform in this model node space
     }
@@ -659,7 +659,7 @@ void MeshSceneNode::renderShadow(IRenderPass &pass) {
                         ? MaterialType::DirLightShadow
                         : MaterialType::PointLightShadow;
     material.color = glm::vec4(1.0f, 1.0f, 1.0f, _alpha * _model.fadeAlpha());
-    pass.draw(*mesh->mesh, material, _absTransform, _absTransformInv);
+    pass.draw(*mesh->mesh, material, _absTransform, absoluteTransformInverse());
 }
 
 bool MeshSceneNode::isLightingEnabled() const {
