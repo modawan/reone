@@ -30,7 +30,6 @@
 #include "reone/game/object/creature.h"
 #include "reone/game/object/item.h"
 #include "reone/game/object/placeable.h"
-#include "reone/game/party.h"
 #include "reone/game/script/routines.h"
 #include "reone/script/program.h"
 
@@ -134,118 +133,30 @@ struct DisturbedFixture {
 
 } // namespace
 
-TEST(InventoryDisturbed, give_item_runs_the_receiving_creatures_disturbed_script_as_added) {
-    DisturbedFixture fixture;
-    // A placeable gives, so the give needs no walk to the receiver.
-    auto giver = fixture.game.newPlaceable();
-    auto receiver = fixture.addCreature();
-    auto item = fixture.addItemTo(*giver);
-    receiver->setOnDisturbed("disturbed_give");
-    fixture.probe("disturbed_give", giver->id(), item->id());
-
-    auto action = fixture.game.newAction<GiveItemAction>(item, receiver, GiveItemAction::kWholeStack, false);
-    action->execute(action, *giver, 0.0f);
-
-    ASSERT_EQ(receiver->id(), item->owner());
-    EXPECT_EQ(1, probeRuns()["disturbed_give"]);
-    EXPECT_EQ(1, receiver->getLocalNumber(kLocalDisturber));
-    EXPECT_EQ(1, receiver->getLocalNumber(kLocalItem));
-    EXPECT_EQ(static_cast<int>(InventoryDisturbType::Added), receiver->getLocalNumber(kLocalType));
-}
-
-TEST(InventoryDisturbed, a_creature_giving_to_itself_is_not_disturbed) {
-    DisturbedFixture fixture;
-    auto owner = fixture.addCreature();
-    auto item = fixture.addItemTo(*owner);
-    owner->setOnDisturbed("disturbed_self");
-    fixture.count("disturbed_self");
-
-    auto action = fixture.game.newAction<GiveItemAction>(item, owner, GiveItemAction::kWholeStack, false);
-    action->execute(action, *fixture.game.newPlaceable(), 0.0f);
-
-    EXPECT_EQ(owner->id(), item->owner());
-    EXPECT_EQ(0, probeRuns()["disturbed_self"]);
-}
-
-TEST(InventoryDisturbed, take_item_runs_the_creature_taken_froms_disturbed_script_as_removed) {
-    DisturbedFixture fixture;
-    auto owner = fixture.addCreature();
-    auto taker = fixture.addCreature();
-    auto item = fixture.addItemTo(*owner);
-    owner->setOnDisturbed("disturbed_take");
-    fixture.probe("disturbed_take", taker->id(), item->id());
-
-    auto action = fixture.game.newAction<TakeItemAction>(item, owner);
-    action->execute(action, *taker, 0.0f);
-
-    ASSERT_EQ(taker->id(), item->owner());
-    EXPECT_EQ(1, probeRuns()["disturbed_take"]);
-    EXPECT_EQ(1, owner->getLocalNumber(kLocalDisturber));
-    EXPECT_EQ(1, owner->getLocalNumber(kLocalItem));
-    EXPECT_EQ(static_cast<int>(InventoryDisturbType::Removed), owner->getLocalNumber(kLocalType));
-}
-
-// An item taken into a stack it merges with is gone: the creature it was taken
-// from is disturbed for the taker's stack that holds it.
-TEST(InventoryDisturbed, take_item_merged_into_a_stack_names_the_stack_as_removed) {
+// Only a placeable's inventory is disturbed: a creature an item is given to,
+// or taken from, runs no disturbed script. An item taken into a stack it
+// matches merges with it.
+TEST(InventoryDisturbed, a_give_or_take_does_not_disturb_a_creature) {
     DisturbedFixture fixture;
     auto owner = fixture.addCreature();
     auto taker = fixture.addCreature();
     auto item = fixture.addItemTo(*owner);
     auto stack = fixture.addItemTo(*taker);
-    owner->setOnDisturbed("disturbed_merge");
-    fixture.probe("disturbed_merge", taker->id(), stack->id());
+    owner->setOnDisturbed("disturbed_owner");
+    taker->setOnDisturbed("disturbed_taker");
+    fixture.count("disturbed_owner");
+    fixture.count("disturbed_taker");
 
-    auto action = fixture.game.newAction<TakeItemAction>(item, owner);
-    action->execute(action, *taker, 0.0f);
-
+    auto take = fixture.game.newAction<TakeItemAction>(item, owner);
+    take->execute(take, *taker, 0.0f);
     ASSERT_EQ(nullptr, fixture.game.getObjectById(item->id()));
     ASSERT_EQ(2, stack->stackSize());
-    EXPECT_EQ(1, probeRuns()["disturbed_merge"]);
-    EXPECT_EQ(1, owner->getLocalNumber(kLocalItem));
-    EXPECT_EQ(static_cast<int>(InventoryDisturbType::Removed), owner->getLocalNumber(kLocalType));
-}
+    auto give = fixture.game.newAction<GiveItemAction>(stack, owner, GiveItemAction::kWholeStack, false);
+    give->execute(give, *fixture.game.newPlaceable(), 0.0f);
+    ASSERT_EQ(owner->id(), stack->owner());
 
-// Party members share the party inventory: an item given from it to one of
-// them stays where it was, and disturbs no one.
-TEST(InventoryDisturbed, a_give_within_the_party_inventory_is_not_a_disturbance) {
-    DisturbedFixture fixture;
-    auto player = fixture.addCreature();
-    auto companion = fixture.addCreature();
-    auto &party = fixture.game.party();
-    party.addMember(kNpcPlayer, player);
-    party.setPlayer(player);
-    party.addAvailableMember(0, companion);
-    party.addMember(0, companion);
-    auto item = fixture.addItemTo(*player);
-    companion->setOnDisturbed("disturbed_party");
-    fixture.count("disturbed_party");
-
-    auto action = fixture.game.newAction<GiveItemAction>(item, companion, GiveItemAction::kWholeStack, false);
-    action->execute(action, *fixture.game.newPlaceable(), 0.0f);
-
-    ASSERT_EQ(player->id(), item->owner());
-    EXPECT_EQ(0, probeRuns()["disturbed_party"]);
-}
-
-TEST(InventoryDisturbed, a_take_within_the_party_inventory_is_not_a_disturbance) {
-    DisturbedFixture fixture;
-    auto player = fixture.addCreature();
-    auto companion = fixture.addCreature();
-    auto &party = fixture.game.party();
-    party.addMember(kNpcPlayer, player);
-    party.setPlayer(player);
-    party.addAvailableMember(0, companion);
-    party.addMember(0, companion);
-    auto item = fixture.addItemTo(*player);
-    companion->setOnDisturbed("disturbed_party_take");
-    fixture.count("disturbed_party_take");
-
-    auto action = fixture.game.newAction<TakeItemAction>(item, companion);
-    action->execute(action, *player, 0.0f);
-
-    ASSERT_EQ(player->id(), item->owner());
-    EXPECT_EQ(0, probeRuns()["disturbed_party_take"]);
+    EXPECT_EQ(0, probeRuns()["disturbed_owner"]);
+    EXPECT_EQ(0, probeRuns()["disturbed_taker"]);
 }
 
 // A placeable keeps who last disturbed its inventory, so GetLastDisturbed
@@ -286,9 +197,8 @@ TEST(InventoryDisturbed, a_disturbed_placeable_names_and_keeps_its_disturber) {
     EXPECT_EQ(giver->id(), container->lastDisturbed());
 }
 
-// Outside any disturbance a placeable's GetLastDisturbed is invalid, and a
-// creature caller (whose disturber travels only in its OnDisturbed script)
-// gets invalid outside that script.
+// Before any disturbance, GetLastDisturbed is invalid for a placeable and for
+// a creature.
 TEST(InventoryDisturbed, last_disturbed_is_invalid_before_any_disturbance) {
     DisturbedFixture fixture;
     auto container = fixture.game.newPlaceable();
