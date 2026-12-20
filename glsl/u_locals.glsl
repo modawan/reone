@@ -20,6 +20,7 @@ const int FEATURE_PUNCHTHROUGH = 1 << 18;
 const int FEATURE_UNSCALEDLIGHTS = 1 << 19;
 const int FEATURE_HOLOGRAM = 1 << 20;
 const int FEATURE_HOLOGRAMARRAY = 1 << 21;
+const int FEATURE_COMPOSITE = 1 << 22;
 
 layout(std140) uniform Locals {
     mat4 uModel;

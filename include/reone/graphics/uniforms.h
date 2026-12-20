@@ -60,6 +60,7 @@ struct UniformsFeatureFlags {
     static constexpr int unscaledlights = 1 << 19;
     static constexpr int hologram = 1 << 20;
     static constexpr int hologramarray = 1 << 21;
+    static constexpr int composite = 1 << 22;
 };
 
 struct alignas(16) GlobalUniformsLight {
