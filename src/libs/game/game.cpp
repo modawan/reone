@@ -898,6 +898,7 @@ Game::~Game() {
 
 void Game::init() {
     R_PROFILE_ZONE("Game::init");
+    _services.scene.graphs.setBlendedModelOrder(isTSL() ? scene::BlendedModelOrder::DoorsFirst : scene::BlendedModelOrder::CharactersFirst);
     _options.game.activeKeybindsIndex = loadActiveKeybinds(_options.game.configurationPath, _options.game.activeKeybindsIndex);
     for (int i = 0; i < _options.game.keybinds.size(); ++i) {
         _options.game.keybinds.at(i) = KeybindOptions::load(_options.game.configurationPath, i);
