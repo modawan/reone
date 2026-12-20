@@ -81,11 +81,24 @@ void ModelSceneNode::init() {
     _point = _aabb.isDegenerate();
 }
 
+// Moves every mesh under a node on by a count of meshes that come before it.
+static void moveMeshOrder(SceneNode &node, int count) {
+    if (node.type() == SceneNodeType::Mesh) {
+        auto &mesh = static_cast<MeshSceneNode &>(node);
+        mesh.setOrderInModel(mesh.orderInModel() + count);
+    }
+    for (auto *child : node.children()) {
+        moveMeshOrder(*child, count);
+    }
+}
+
 void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
     // Convert model node to scene node
     std::shared_ptr<ModelNodeSceneNode> sceneNode;
     if (node.isMesh()) {
-        sceneNode = _sceneGraph.newMesh(*this, node);
+        auto mesh = _sceneGraph.newMesh(*this, node);
+        mesh->setOrderInModel(_numMeshes++);
+        sceneNode = std::move(mesh);
     } else if (node.isLight()) {
         sceneNode = _sceneGraph.newLight(*this, node);
     } else if (node.isEmitter()) {
@@ -111,8 +124,12 @@ void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
         if (!reference->modelName.empty()) {
             auto model = _resourceSvc.models.get(reference->modelName);
             if (model) {
+                // The meshes of a model this one refers to are numbered on
+                // from this one's, and this one's on from theirs.
                 auto refModelNode = _sceneGraph.newModel(model, _usage);
                 refModelNode->init();
+                moveMeshOrder(*refModelNode, _numMeshes);
+                _numMeshes += refModelNode->_numMeshes;
                 attach(node.name(), *refModelNode);
             }
         }

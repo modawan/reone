@@ -460,6 +460,7 @@ private:
 
     float _fadeAlpha {1.0f};
     std::shared_ptr<graphics::Texture> _hologramTexture;
+    int _numMeshes {0}; /**< the meshes made so far, each numbered as its model's file holds it, a model it refers to included */
     std::optional<glm::vec3> _hiliteColor;
     std::optional<glm::vec3> _illumination;
     ForceSightStyle _forceSightStyle {ForceSightStyle::Grey};

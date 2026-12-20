@@ -384,6 +384,19 @@ Texture &PBRRenderPipeline::render(const FrameEffects &effects) {
                                  0, 0,
                                  FramebufferBlitFlags::depth);
 
+        // Blended model meshes are drawn over the opaque picture one after
+        // another, each writing its depth where it shows, so each hides
+        // what is drawn after it and blends over what was drawn before.
+        // The picture's framebuffer shares the depth just blitted.
+        if (_passCallbacks.count(RenderPassName::OrderedBlendedGeometry) > 0) {
+            _context.bindDrawFramebuffer(*_targets.fbDeferredCombine, {0, 1});
+            pass.setCompositing(true);
+            _context.withBlendMode(BlendMode::Premultiplied, [this, &pass]() {
+                _passCallbacks.at(RenderPassName::OrderedBlendedGeometry)(pass);
+            });
+            pass.setCompositing(false);
+        }
+
         // Blended model meshes write their depth first, so that what they
         // cover stays hidden when they are blended
         if (_passCallbacks.count(RenderPassName::BlendedGeometryDepth) > 0) {

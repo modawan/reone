@@ -244,6 +244,18 @@ Texture &RetroRenderPipeline::render(const FrameEffects &effects) {
             screenRect, screenRect,
             0, 1);
 
+        // Blended model meshes are drawn over the opaque picture one after
+        // another, each writing its depth where it shows, so each hides
+        // what is drawn after it and blends over what was drawn before.
+        if (_passCallbacks.count(RenderPassName::OrderedBlendedGeometry) > 0) {
+            _context.bindDrawFramebuffer(*_targets.opaque, {0, 1});
+            pass.setCompositing(true);
+            _context.withBlendMode(BlendMode::Premultiplied, [this, &pass]() {
+                _passCallbacks.at(RenderPassName::OrderedBlendedGeometry)(pass);
+            });
+            pass.setCompositing(false);
+        }
+
         // Render transparent geometry
         if (_passCallbacks.count(RenderPassName::TransparentGeometry) > 0) {
             _context.blitFramebuffer(

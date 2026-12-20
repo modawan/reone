@@ -81,6 +81,7 @@ public:
     MOCK_METHOD(void, setAmbientLightColor, (glm::vec3), (override));
     MOCK_METHOD(void, setFog, (FogProperties fog), (override));
     MOCK_METHOD(void, setWind, (WindProperties), (override));
+    MOCK_METHOD(void, setBlendedModelOrder, (BlendedModelOrder), (override));
     MOCK_METHOD(glm::vec3, windAt, (const glm::vec3 &), (const override));
 
     MOCK_METHOD(void, setWalkableSurfaces, (std::set<uint32_t>), (override));

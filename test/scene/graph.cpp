@@ -2,6 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <map>
+
+#include "reone/graphics/material.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/options.h"
@@ -82,7 +86,437 @@ struct GraphFixture {
     }
 };
 
+// Records what each draw drew, and as what.
+class DrawRecorder : public IRenderPass {
+public:
+    std::vector<std::pair<const Mesh *, MaterialType>> draws;
+
+    void draw(Mesh &mesh, Material &material, const glm::mat4 &, const glm::mat4 &) override {
+        draws.emplace_back(&mesh, material.type);
+    }
+
+    void drawSkinned(Mesh &mesh, Material &material, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &) override {
+        draws.emplace_back(&mesh, material.type);
+    }
+    void drawDangly(Mesh &mesh, Material &material, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {
+        draws.emplace_back(&mesh, material.type);
+    }
+    void drawSaber(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
+    void drawBillboard(Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
+    void drawParticles(Texture &, FaceCullMode, bool, const glm::ivec2 &, const std::vector<ParticleInstance> &) override {}
+    void drawProjectedBeam(Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
+    void drawGrass(float, float, const glm::vec3 &, bool, Texture &, std::optional<std::reference_wrapper<Texture>> &, const std::vector<GrassInstance> &) override {}
+    void drawAABB(const std::vector<glm::vec4> &) override {}
+    void drawImage(Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4, ImageAlphaMode, int) override {}
+    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
+    void drawImages(Texture *, const std::vector<ImageQuad> &, glm::vec4, ImageAlphaMode, int) override {}
+};
+
+// A scene of models with one mesh each, rendered once through a pipeline
+// that keeps the passes the scene gives it.
+struct PassFixture : GraphFixture {
+    std::map<std::string, std::shared_ptr<Texture>> textures;
+    std::map<RenderPassName, std::function<void(IRenderPass &)>> passes;
+    Texture target {"target", TextureType::TwoDim, Texture::Properties {}};
+
+    PassFixture() {
+        auto texture = [this](const std::string &name, PixelFormat format, Texture::Blending blending) {
+            auto made = std::make_shared<Texture>(name, TextureType::TwoDim, Texture::Properties {});
+            made->setPixelFormat(format);
+            Texture::Features features;
+            features.blending = blending;
+            made->setFeatures(features);
+            textures[name] = made;
+        };
+        texture("blended", PixelFormat::RGBA8, Texture::Blending::None);
+        texture("additive", PixelFormat::RGBA8, Texture::Blending::Additive);
+        texture("opaque", PixelFormat::RGB8, Texture::Blending::None);
+        ON_CALL(resourceModule.textures(), get(_, _)).WillByDefault([this](const std::string &name, TextureUsage) {
+            auto it = textures.find(name);
+            return it != textures.end() ? it->second : nullptr;
+        });
+    }
+
+    // A model of one mesh with the named map, drawn wherever the camera is.
+    const Mesh &addModel(const std::string &name, ModelUsage usage, const std::string &map, int classification = 0) {
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        auto triangles = std::make_shared<ModelNode::TriangleMesh>();
+        triangles->render = true;
+        triangles->diffuseMap = map;
+        triangles->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
+        auto mesh = std::make_shared<ModelNode>(1, name + "_mesh", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
+        mesh->setMesh(triangles);
+        root->addChild(mesh);
+        models.push_back(root);
+        auto node = scene->newModel(std::make_shared<Model>(name, classification, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), usage);
+        node->setCullingEnabled(false);
+        scene->addRoot(node);
+        modelNodes.push_back(node);
+        return *triangles->mesh;
+    }
+    std::vector<std::shared_ptr<ModelSceneNode>> modelNodes;
+
+    // A model whose meshes hang one under another from a dummy, a skinned one
+    // where asked; the meshes in the order the model holds them.
+    std::vector<const Mesh *> addModelOfMeshes(const std::string &name, ModelUsage usage, const std::string &map, const std::vector<bool> &skinned, const std::string &refers = "") {
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        auto dummy = std::make_shared<ModelNode>(1, name + "_dummy", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
+        root->addChild(dummy);
+        std::vector<const Mesh *> meshes;
+        for (size_t i = 0; i < skinned.size(); ++i) {
+            auto triangles = std::make_shared<ModelNode::TriangleMesh>();
+            triangles->render = true;
+            triangles->diffuseMap = map;
+            triangles->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
+            if (skinned[i]) {
+                triangles->skin = std::make_shared<ModelNode::Skin>();
+            }
+            auto mesh = std::make_shared<ModelNode>(static_cast<uint16_t>(2 + i), name + "_mesh" + std::to_string(i), glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, dummy.get());
+            mesh->setMesh(triangles);
+            dummy->addChild(mesh);
+            meshes.push_back(triangles->mesh.get());
+            // A node that refers to the named model, between the first mesh and the rest.
+            if (!refers.empty() && i == 0) {
+                auto node = std::make_shared<ModelNode>(static_cast<uint16_t>(100), name + "_reference", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, dummy.get());
+                auto reference = std::make_shared<ModelNode::Reference>();
+                reference->modelName = refers;
+                node->setReference(std::move(reference));
+                dummy->addChild(node);
+            }
+        }
+        models.push_back(root);
+        auto node = scene->newModel(std::make_shared<Model>(name, MdlClassification::character, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), usage);
+        node->setCullingEnabled(false);
+        scene->addRoot(node);
+        modelNodes.push_back(node);
+        return meshes;
+    }
+
+    // A model of one mesh with the named map that another model's file can
+    // refer to by name.
+    const Mesh &addReferredModel(const std::string &name, const std::string &map) {
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        auto triangles = std::make_shared<ModelNode::TriangleMesh>();
+        triangles->render = true;
+        triangles->diffuseMap = map;
+        triangles->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
+        auto mesh = std::make_shared<ModelNode>(1, name + "_mesh", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
+        mesh->setMesh(triangles);
+        root->addChild(mesh);
+        models.push_back(root);
+        referred[name] = std::make_shared<Model>(name, MdlClassification::effect, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
+        ON_CALL(resourceModule.models(), get(_)).WillByDefault([this](const std::string &resRef) {
+            auto it = referred.find(resRef);
+            return it != referred.end() ? it->second : nullptr;
+        });
+        return *triangles->mesh;
+    }
+    std::map<std::string, std::shared_ptr<Model>> referred;
+
+    // A texture that blends, of the given mean alpha.
+    void addBlendedTexture(const std::string &name, float alphaMean) {
+        auto texture = std::make_shared<Texture>(name, TextureType::TwoDim, Texture::Properties {});
+        texture->setPixelFormat(PixelFormat::RGBA8);
+        texture->setAlphaMean(alphaMean);
+        textures[name] = texture;
+    }
+
+    // One room model of several surfaces, each with the named map and a
+    // background where asked; the meshes in the order the model holds them.
+    std::vector<const Mesh *> addRoomOfSurfaces(const std::string &name, const std::vector<std::pair<std::string, bool>> &surfaces) {
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        std::vector<const Mesh *> meshes;
+        for (size_t i = 0; i < surfaces.size(); ++i) {
+            auto triangles = std::make_shared<ModelNode::TriangleMesh>();
+            triangles->render = true;
+            triangles->diffuseMap = surfaces[i].first;
+            triangles->backgroundGeometry = surfaces[i].second;
+            triangles->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
+            auto mesh = std::make_shared<ModelNode>(static_cast<uint16_t>(1 + i), name + "_mesh" + std::to_string(i), glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
+            mesh->setMesh(triangles);
+            root->addChild(mesh);
+            meshes.push_back(triangles->mesh.get());
+        }
+        models.push_back(root);
+        auto node = scene->newModel(std::make_shared<Model>(name, 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Room);
+        node->setCullingEnabled(false);
+        scene->addRoot(node);
+        modelNodes.push_back(node);
+        return meshes;
+    }
+
+    void render() {
+        auto camera = scene->newCamera();
+        camera->setPerspectiveProjection(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+        scene->setActiveCamera(camera.get());
+        cameras.push_back(camera);
+        auto pipeline = std::make_unique<NiceMock<MockRenderPipeline>>();
+        ON_CALL(*pipeline, inRenderPass(_, _)).WillByDefault([this](RenderPassName name, std::function<void(IRenderPass &)> block) {
+            passes[name] = std::move(block);
+        });
+        ON_CALL(*pipeline, render(_)).WillByDefault(ReturnRef(target));
+        std::unique_ptr<IRenderPipeline> made = std::move(pipeline);
+        EXPECT_CALL(pipelineFactory, create(_, _)).WillOnce(Return(ByMove(std::move(made))));
+        scene->update(0.0f);
+        scene->render(glm::ivec2(64, 48));
+    }
+    std::vector<std::shared_ptr<CameraSceneNode>> cameras;
+
+    // What the pass drew, or nothing if the scene did not give the pass.
+    std::vector<std::pair<const Mesh *, MaterialType>> drawnBy(RenderPassName name) {
+        DrawRecorder recorder;
+        auto it = passes.find(name);
+        if (it != passes.end()) {
+            it->second(recorder);
+        }
+        return recorder.draws;
+    }
+};
+
 } // namespace
+
+TEST(SceneGraph, blended_meshes_that_write_depth_are_drawn_once_and_apart_from_the_other_transparent_geometry) {
+    PassFixture fixture;
+    auto &objectBlended = fixture.addModel("object_blended", ModelUsage::Placeable, "blended");
+    auto &roomAdditive = fixture.addModel("room_additive", ModelUsage::Room, "additive");
+    auto &roomBlended = fixture.addModel("room_blended", ModelUsage::Room, "blended");
+
+    fixture.render();
+
+    using Draws = std::vector<std::pair<const Mesh *, MaterialType>>;
+    // A room's surfaces are drawn before a model's.
+    EXPECT_EQ((Draws {{&roomBlended, MaterialType::TransparentModel}, {&objectBlended, MaterialType::TransparentModel}}),
+              fixture.drawnBy(RenderPassName::OrderedBlendedGeometry));
+    EXPECT_TRUE(fixture.drawnBy(RenderPassName::BlendedGeometryDepth).empty());
+    // An additive surface adds its light with the rest.
+    EXPECT_EQ((Draws {{&roomAdditive, MaterialType::TransparentModel}}), fixture.drawnBy(RenderPassName::TransparentGeometry));
+}
+
+TEST(SceneGraph, a_scene_with_no_blended_mesh_that_writes_depth_draws_no_pass_for_them) {
+    PassFixture fixture;
+    fixture.addModel("room_opaque", ModelUsage::Room, "opaque");
+    auto &roomAdditive = fixture.addModel("room_additive", ModelUsage::Room, "additive");
+
+    fixture.render();
+
+    EXPECT_EQ(0u, fixture.passes.count(RenderPassName::OrderedBlendedGeometry));
+    using Draws = std::vector<std::pair<const Mesh *, MaterialType>>;
+    EXPECT_EQ((Draws {{&roomAdditive, MaterialType::TransparentModel}}), fixture.drawnBy(RenderPassName::TransparentGeometry));
+}
+
+// The meshes a pass drew, in the order it drew them.
+static std::vector<const Mesh *> meshesOf(const std::vector<std::pair<const Mesh *, MaterialType>> &draws) {
+    std::vector<const Mesh *> meshes;
+    for (const auto &draw : draws) {
+        meshes.push_back(draw.first);
+    }
+    return meshes;
+}
+
+TEST(SceneGraph, blended_models_are_drawn_characters_first_then_the_rest_then_doors_then_lightsabers_and_effects_last) {
+    PassFixture fixture;
+    auto &effect = fixture.addModel("effect", ModelUsage::Placeable, "blended", MdlClassification::effect);
+    auto &saber = fixture.addModel("saber", ModelUsage::Equipment, "blended", MdlClassification::lightsaber);
+    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    auto &placeable = fixture.addModel("placeable", ModelUsage::Placeable, "blended", MdlClassification::placeable);
+    auto &character = fixture.addModel("character", ModelUsage::Creature, "blended", MdlClassification::character);
+    fixture.scene->setBlendedModelOrder(BlendedModelOrder::CharactersFirst);
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {&character, &placeable, &door, &saber, &effect}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, blended_models_are_drawn_doors_first_then_the_rest_then_characters_and_effects_last) {
+    PassFixture fixture;
+    auto &effect = fixture.addModel("effect", ModelUsage::Placeable, "blended", MdlClassification::effect);
+    auto &character = fixture.addModel("character", ModelUsage::Creature, "blended", MdlClassification::character);
+    auto &placeable = fixture.addModel("placeable", ModelUsage::Placeable, "blended", MdlClassification::placeable);
+    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    fixture.scene->setBlendedModelOrder(BlendedModelOrder::DoorsFirst);
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {&door, &placeable, &character, &effect}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, a_rooms_blended_surfaces_are_drawn_by_texture_from_the_most_solid_to_the_least) {
+    PassFixture fixture;
+    fixture.textures.at("blended")->setAlphaMean(0.5f);
+    for (const auto &[name, mean] : std::map<std::string, float> {{"faint", 0.1f}, {"solid", 0.9f}}) {
+        auto texture = std::make_shared<Texture>(name, TextureType::TwoDim, Texture::Properties {});
+        texture->setPixelFormat(PixelFormat::RGBA8);
+        texture->setAlphaMean(mean);
+        fixture.textures[name] = texture;
+    }
+    auto &faint = fixture.addModel("room_faint", ModelUsage::Room, "faint");
+    auto &solid = fixture.addModel("room_solid", ModelUsage::Room, "solid");
+    auto &middle = fixture.addModel("room_middle", ModelUsage::Room, "blended");
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {&solid, &middle, &faint}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, one_rooms_blended_surfaces_are_drawn_by_texture_whatever_order_its_file_holds_them) {
+    PassFixture fixture;
+    fixture.addBlendedTexture("faint", 0.1f);
+    fixture.addBlendedTexture("middle", 0.5f);
+    fixture.addBlendedTexture("solid", 0.9f);
+    auto first = fixture.addRoomOfSurfaces("room_a", {{"faint", false}, {"solid", false}, {"middle", false}});
+    auto second = fixture.addRoomOfSurfaces("room_b", {{"middle", false}, {"faint", false}, {"solid", false}});
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {first[1], second[2], first[2], second[0], first[0], second[1]}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, a_rooms_background_is_drawn_before_its_other_blended_surfaces_wherever_its_file_holds_it) {
+    PassFixture fixture;
+    fixture.addBlendedTexture("faint", 0.1f);
+    fixture.addBlendedTexture("solid", 0.9f);
+    auto meshes = fixture.addRoomOfSurfaces("room", {{"faint", false}, {"solid", false}, {"faint", true}});
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {meshes[2], meshes[1], meshes[0]}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, a_blended_model_with_a_faded_mesh_is_drawn_after_those_with_none) {
+    PassFixture fixture;
+    auto &fadedCharacter = fixture.addModel("faded", ModelUsage::Creature, "blended", MdlClassification::character);
+    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    fixture.scene->setBlendedModelOrder(BlendedModelOrder::CharactersFirst);
+    static_cast<MeshSceneNode *>(fixture.modelNodes[0]->getNodeByName("faded_mesh"))->setAlpha(0.5f);
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {&door, &fadedCharacter}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, a_blended_model_is_drawn_after_the_unfaded_ones_only_while_it_fades) {
+    PassFixture fixture;
+    auto &character = fixture.addModel("character", ModelUsage::Creature, "blended", MdlClassification::character);
+    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    fixture.scene->setBlendedModelOrder(BlendedModelOrder::CharactersFirst);
+    using Meshes = std::vector<const Mesh *>;
+
+    fixture.render();
+    EXPECT_EQ((Meshes {&character, &door}), meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+
+    fixture.modelNodes[0]->setFadeAlpha(0.5f);
+    fixture.scene->update(0.0f);
+    fixture.scene->render(glm::ivec2(64, 48));
+    EXPECT_EQ((Meshes {&door, &character}), meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+
+    fixture.modelNodes[0]->setFadeAlpha(1.0f);
+    fixture.scene->update(0.0f);
+    fixture.scene->render(glm::ivec2(64, 48));
+    EXPECT_EQ((Meshes {&character, &door}), meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, blended_models_of_a_kind_are_drawn_from_the_farthest_to_the_nearest) {
+    PassFixture fixture;
+    auto &near = fixture.addModel("near", ModelUsage::Placeable, "blended", MdlClassification::placeable);
+    auto &far = fixture.addModel("far", ModelUsage::Placeable, "blended", MdlClassification::placeable);
+    auto &middle = fixture.addModel("middle", ModelUsage::Placeable, "blended", MdlClassification::placeable);
+    fixture.modelNodes[0]->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+    fixture.modelNodes[1]->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 9.0f, 0.0f)));
+    fixture.modelNodes[2]->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 5.0f, 0.0f)));
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {&far, &middle, &near}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, a_models_blended_meshes_are_drawn_in_the_order_its_file_holds_them) {
+    PassFixture fixture;
+    // A skinned mesh hangs from its model, whatever node holds it in the file.
+    auto meshes = fixture.addModelOfMeshes("head", ModelUsage::Creature, "blended", {true, false, false});
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {meshes[0], meshes[1], meshes[2]}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, a_blended_model_another_models_file_refers_to_is_drawn_where_it_is_referred_to) {
+    PassFixture fixture;
+    auto &gun = fixture.addReferredModel("gun", "blended");
+    auto meshes = fixture.addModelOfMeshes("turret", ModelUsage::Placeable, "blended", {false, false}, "gun");
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {meshes[0], &gun, meshes[1]}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, a_model_referred_to_between_skinned_meshes_is_drawn_between_them) {
+    PassFixture fixture;
+    // The skinned meshes hang from the model and are met after everything else.
+    auto &gun = fixture.addReferredModel("gun", "blended");
+    auto meshes = fixture.addModelOfMeshes("body", ModelUsage::Creature, "blended", {true, false, true}, "gun");
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {meshes[0], &gun, meshes[1], meshes[2]}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, under_force_sight_blended_models_are_drawn_the_rest_first_then_characters_then_doors) {
+    PassFixture fixture;
+    auto &effect = fixture.addModel("effect", ModelUsage::Placeable, "blended", MdlClassification::effect);
+    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    auto &character = fixture.addModel("character", ModelUsage::Creature, "blended", MdlClassification::character);
+    auto &placeable = fixture.addModel("placeable", ModelUsage::Placeable, "blended", MdlClassification::placeable);
+    fixture.scene->setBlendedModelOrder(BlendedModelOrder::DoorsFirst);
+    VideoEffect effectOn;
+    effectOn.forceSight = true;
+    fixture.scene->setVideoEffect(effectOn);
+
+    fixture.render();
+
+    // Only the models Force Sight leaves as they are take part.
+    EXPECT_EQ((std::vector<const Mesh *> {&placeable, &character, &door, &effect}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, force_sight_does_not_change_the_order_of_a_game_that_draws_characters_first) {
+    PassFixture fixture;
+    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    auto &placeable = fixture.addModel("placeable", ModelUsage::Placeable, "blended", MdlClassification::placeable);
+    auto &character = fixture.addModel("character", ModelUsage::Creature, "blended", MdlClassification::character);
+    fixture.scene->setBlendedModelOrder(BlendedModelOrder::CharactersFirst);
+    VideoEffect effectOn;
+    effectOn.forceSight = true;
+    fixture.scene->setVideoEffect(effectOn);
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {&character, &placeable, &door}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, a_blended_model_hung_from_another_is_drawn_by_its_own_kind) {
+    PassFixture fixture;
+    auto meshes = fixture.addModelOfMeshes("body", ModelUsage::Creature, "blended", {false, false});
+    auto &effect = fixture.addModel("effect", ModelUsage::Placeable, "blended", MdlClassification::effect);
+    fixture.scene->removeRoot(*fixture.modelNodes[1]);
+    fixture.modelNodes[0]->attach("body_mesh0", *fixture.modelNodes[1]);
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {meshes[0], meshes[1], &effect}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
 
 TEST(SceneGraph, walkmesh_revision_moves_on_when_a_walkmesh_comes_goes_switches_or_moves) {
     GraphFixture fixture;
