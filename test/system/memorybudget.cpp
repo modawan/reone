@@ -56,3 +56,49 @@ TEST(MemoryReservation, gives_back_what_it_holds_once_whoever_it_was_moved_to_is
     }
     EXPECT_EQ(0, budget->reserved());
 }
+
+TEST(MemoryReservation, holds_nothing_more_once_it_has_no_budget) {
+    auto budget = std::make_shared<MemoryBudget>(100);
+
+    MemoryReservation empty;
+    EXPECT_FALSE(empty.tryGrow(1));
+    EXPECT_THROW(empty.grow(1), MemoryBudgetExceededException);
+    empty.shrink(0);
+    EXPECT_EQ(0, empty.bytes());
+
+    MemoryReservation constructedFrom(budget);
+    constructedFrom.grow(30);
+    MemoryReservation constructed(std::move(constructedFrom));
+    EXPECT_EQ(0, constructedFrom.bytes());
+    EXPECT_EQ(30, constructed.bytes());
+
+    MemoryReservation assignedFrom(budget);
+    assignedFrom.grow(20);
+    MemoryReservation assigned;
+    assigned = std::move(assignedFrom);
+    EXPECT_EQ(0, assignedFrom.bytes());
+    EXPECT_EQ(20, assigned.bytes());
+
+    // What was moved stays counted once, and those moved from take no more.
+    EXPECT_FALSE(constructedFrom.tryGrow(1));
+    EXPECT_FALSE(assignedFrom.tryGrow(1));
+    EXPECT_EQ(50, budget->reserved());
+
+    constructed.shrink(30);
+    assigned.grow(10);
+    EXPECT_EQ(30, assigned.bytes());
+    EXPECT_EQ(30, budget->reserved());
+}
+
+TEST(MemoryReservation, refuses_to_give_back_more_than_it_holds) {
+    auto budget = std::make_shared<MemoryBudget>(100);
+    MemoryReservation reservation(budget);
+    reservation.grow(30);
+
+    EXPECT_THROW(reservation.shrink(31), ValidationException);
+    EXPECT_EQ(30, reservation.bytes());
+    EXPECT_EQ(30, budget->reserved());
+
+    MemoryReservation empty;
+    EXPECT_THROW(empty.shrink(1), ValidationException);
+}

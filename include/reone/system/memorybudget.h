@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include "reone/system/checkutil.h"
+
 namespace reone {
 
 /** No more could be held against a budget: the work that asked gives up. */
@@ -122,9 +124,12 @@ public:
         shrink(_bytes);
     }
 
-    /** Holds that many bytes more, or no more when the budget has no room for them. */
+    /**
+     * Holds that many bytes more, or no more when the budget has no room for
+     * them. One with no budget, made empty or moved from, holds nothing more.
+     */
     bool tryGrow(std::uint64_t bytes) {
-        if (!_budget->tryReserve(bytes)) {
+        if (!_budget || !_budget->tryReserve(bytes)) {
             return false;
         }
         _bytes += bytes;
@@ -138,7 +143,9 @@ public:
         }
     }
 
+    /** @throws ValidationException when it holds fewer bytes, leaving it and its budget as they were */
     void shrink(std::uint64_t bytes) {
+        checkLessOrEqual("bytes", bytes, _bytes);
         if (bytes > 0) {
             _budget->release(bytes);
             _bytes -= bytes;
