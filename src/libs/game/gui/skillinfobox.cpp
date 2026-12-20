@@ -31,9 +31,8 @@ namespace reone {
 
 namespace game {
 
-/** The name and icon of a feat or power its table has no row for. */
+/** The name of a feat or power its table has no row for, which shows the no-item icon. */
 static constexpr int kNoRowNameStrRef = 0;
-static constexpr char kNoRowIconResRef[] = "inone";
 
 static constexpr int kAuthoredCanvasWidth = 640;
 static constexpr int kAuthoredCanvasHeight = 480;
@@ -99,7 +98,7 @@ std::vector<ListBox::Item> SkillInfoBox::listItems(const std::vector<Type> &type
             item.iconTexture = row->icon;
         } else {
             item.text = _services.resource.strings.getText(kNoRowNameStrRef);
-            item.iconTexture = _services.resource.textures.get(kNoRowIconResRef, graphics::TextureUsage::GUI);
+            item.iconTexture = _services.resource.textures.get(kNoItemIconResRef, graphics::TextureUsage::GUI);
         }
         items.push_back(std::move(item));
     }

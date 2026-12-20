@@ -25,9 +25,6 @@
 #include "reone/gui/control/button.h"
 #include "reone/resource/strings.h"
 
-using namespace reone::audio;
-
-using namespace reone::graphics;
 using namespace reone::gui;
 using namespace reone::resource;
 

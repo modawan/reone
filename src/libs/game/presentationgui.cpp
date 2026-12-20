@@ -352,6 +352,21 @@ void PresentationGUI::useK1NewEntryStyle(ListBox::Item &entry) const {
     entry.frameAlpha = kNewEntryFrameAlpha;
 }
 
+void PresentationGUI::useItemRowColors(ListBox &listBox) const {
+    auto &protoItem = listBox.protoItem();
+    if (isTSL()) {
+        protoItem.setBorderColor(kTSLColorNewGreen);
+    } else {
+        protoItem.setBorderColor(kK1ColorBlue);
+    }
+    protoItem.setHilightColor(activeButtonTextColor());
+    protoItem.setSelectedTextColor(activeButtonTextColor());
+    // The text pulses while hilighted, as an active button's does.
+    Control::Text text(protoItem.text());
+    text.hilightPulsing = true;
+    protoItem.setText(std::move(text));
+}
+
 void PresentationGUI::useItemEntryLayout(ListBox &listBox) const {
     listBox.setIconTextFont(kItemCountFont);
     if (isTSL()) {
@@ -373,11 +388,21 @@ void PresentationGUI::useItemEntryLayout(ListBox &listBox) const {
 
 void PresentationGUI::useUpgradeListLayout(ListBox &listBox) const {
     useItemEntryLayout(listBox);
+    usePulsingItemFrames(listBox);
     if (isTSL()) {
         listBox.setIconTextBox({kTSLItemRowHeight, kItemCountWidth, kUpgradeListCountWideWidth, kTSLItemCountGrowth, false});
     } else {
         listBox.setIconTextBox({kK1ItemRowHeight, kItemCountWidth, kUpgradeListCountWideWidth, 0.0f, false});
     }
+}
+
+void PresentationGUI::usePulsingItemFrames(ListBox &listBox) const {
+    listBox.protoItem().setHilightPulsing(true, false);
+    listBox.setIconFrameHilightPulsing(true);
+}
+
+glm::vec3 PresentationGUI::itemCountColor() const {
+    return isTSL() ? kTSLColorNewText : kK1ColorBlue;
 }
 
 void PresentationGUI::useSkillEntryHeight(ListBox &listBox) const {
@@ -404,6 +429,17 @@ std::optional<Control::Extent> PresentationGUI::screenExtentOf(const std::string
     extent.left += _gui->controlOffset().x;
     extent.top += _gui->controlOffset().y;
     return extent;
+}
+
+ListBox::Item PresentationGUI::itemRow(std::shared_ptr<Texture> icon, int stackSize) const {
+    ListBox::Item row;
+    row.iconTexture = std::move(icon);
+    row.iconFrame = itemFrameTexture(stackSize);
+    if (stackSize > 1) {
+        row.iconText = std::to_string(stackSize);
+    }
+    row.iconTextColor = itemCountColor();
+    return row;
 }
 
 std::shared_ptr<Texture> PresentationGUI::itemFrameTexture(int stackSize) const {

@@ -20,7 +20,6 @@
 #include <algorithm>
 #include <optional>
 
-#include "reone/audio/mixer.h"
 #include "reone/input/event.h"
 
 #include "reone/game/d20/attributes.h"
@@ -34,7 +33,6 @@
 #include "reone/game/object/store.h"
 #include "reone/game/party.h"
 
-using namespace reone::audio;
 using namespace reone::gui;
 
 namespace reone {
@@ -43,7 +41,6 @@ namespace game {
 
 static constexpr int kSellingItemsStrRef = 32130;
 static constexpr int kBuyingItemsStrRef = 32132;
-static constexpr int kEquippedStrRef = 32346;
 static constexpr int kShowBuyListStrRef = 41937;
 static constexpr int kShowSellListStrRef = 41938;
 static constexpr int kItemCostStrRef = 41943;
@@ -74,6 +71,7 @@ void StoreGUI::onGUILoaded() {
     configureItemList(*_controls.LB_SHOPITEMS);
     configureItemList(*_controls.LB_INVITEMS);
     _controls.LB_DESCRIPTION->setProtoMatchContent(true);
+    _controls.LB_DESCRIPTION->setOwnSound(true);
 
     _controls.BTN_Cancel->setOnClick([this]() {
         close();
@@ -101,15 +99,8 @@ void StoreGUI::onGUILoaded() {
 
 // A click picks a row and shows it; a double click trades it.
 void StoreGUI::configureItemList(ListBox &list) {
-    auto &protoItem = list.protoItem();
-    Control::Text text(protoItem.text());
-    text.align = Control::TextAlign::LeftCenter;
-    protoItem.setText(text);
-
     list.setRenderItemIconsForButtonProto(true);
-    // A row's hilight frame pulses, and so does its icon frame while it is hilighted.
-    protoItem.setHilightPulsing(true, false);
-    list.setIconFrameHilightPulsing(true);
+    usePulsingItemFrames(list);
     list.setSelectionMode(ListBox::SelectionMode::OnClick);
     list.setOnItemClick([this, &list](const std::string &) {
         showRow(list);
@@ -274,19 +265,15 @@ void StoreGUI::addSortedRows(ListBox &list, const std::vector<std::shared_ptr<It
 }
 
 void StoreGUI::addRow(ListBox &list, const Item &item, bool equipped) {
-    ListBox::Item row;
-    row.tag = std::to_string(item.id());
-    row.text = item.localizedName();
+    auto row = itemRow(item.icon(), item.stackSize());
+    // TSL draws a store row's count in the row's text colour.
     if (isTSL()) {
-        row.text = _game.substituteLogTokens(std::move(row.text));
+        row.iconTextColor = list.protoItem().text().color;
     }
+    row.tag = std::to_string(item.id());
+    row.text = listedItemName(item, _game);
     if (equipped) {
-        row.text += " (" + _game.getInterfaceText(kEquippedStrRef) + ")";
-    }
-    row.iconTexture = item.icon();
-    row.iconFrame = itemFrameTexture(item.stackSize());
-    if (item.stackSize() > 1) {
-        row.iconText = std::to_string(item.stackSize());
+        row.text = markEquipped(row.text, _game.getInterfaceText(kEquippedItemStrRef));
     }
     list.addItem(std::move(row));
 }
@@ -538,10 +525,7 @@ void StoreGUI::relist(ListBox &list, bool keepSelection) {
     } else {
         listShopItems();
     }
-    // The list scrolls back no further than keeps it full.
-    list.setItemOffset(0);
-    const int lastTop = std::max(0, list.getItemCount() - list.visibleItemCount());
-    list.setItemOffset(std::min(offset, lastTop));
+    list.restoreItemOffset(offset);
     if (keepSelection && list.getItemCount() > 0) {
         list.setSelectedItemIndex(std::min(selected, list.getItemCount() - 1));
         showRow(list);

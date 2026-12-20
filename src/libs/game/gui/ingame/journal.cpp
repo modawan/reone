@@ -170,7 +170,7 @@ void JournalMenu::loadQuestItemsPanel() {
     // The rows are item entries, as in the inventory.
     auto &list = *controls.LB_ITEMS;
     useItemEntryLayout(list);
-    useK1ListEntryColors(list.protoItem());
+    useItemRowColors(list);
     controls.LB_ITEM_DESCRIPTION->setProtoMatchContent(true);
     // Back never takes the keyboard from the item list.
     controls.BTN_BACK->setTakesKeyboardOnHover(false);
@@ -192,14 +192,9 @@ void JournalMenu::openQuestItemsPanel() {
             if (!item->plotFlag() || item->stackSize() <= 0) {
                 continue;
             }
-            ListBox::Item row;
+            auto row = itemRow(item->icon(), item->stackSize());
             row.tag = std::to_string(list.getItemCount());
             row.text = item->localizedName();
-            row.iconTexture = item->icon();
-            row.iconFrame = itemFrameTexture(item->stackSize());
-            if (item->stackSize() > 1) {
-                row.iconText = std::to_string(item->stackSize());
-            }
             list.addItem(std::move(row));
             _questItemDescriptions.push_back(buildItemDescription(*item, _game, _services));
         }
