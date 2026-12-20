@@ -24,9 +24,17 @@ namespace reone {
 /** No more could be held against a budget: the work that asked gives up. */
 class MemoryBudgetExceededException : public std::runtime_error {
 public:
-    MemoryBudgetExceededException() :
-        std::runtime_error("Memory budget exceeded") {
+    /** @param needed what the work would have held, had the budget had room */
+    explicit MemoryBudgetExceededException(std::uint64_t needed) :
+        std::runtime_error("Memory budget exceeded"),
+        _needed(needed) {
     }
+
+    /** What the work would have held: the least it needs to go on. */
+    std::uint64_t needed() const { return _needed; }
+
+private:
+    std::uint64_t _needed;
 };
 
 /**
@@ -139,7 +147,7 @@ public:
     /** @throws MemoryBudgetExceededException when the budget has no room for them */
     void grow(std::uint64_t bytes) {
         if (!tryGrow(bytes)) {
-            throw MemoryBudgetExceededException();
+            throw MemoryBudgetExceededException(_bytes + bytes);
         }
     }
 

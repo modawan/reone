@@ -198,6 +198,16 @@ public:
     ~MockModels() override;
 
     MOCK_METHOD(std::shared_ptr<graphics::Model>, get, (const std::string &resRef), (override));
+
+    /** Answers poll while it is set; otherwise poll answers as get does. */
+    std::function<std::optional<std::shared_ptr<graphics::Model>>(const std::string &)> polled;
+
+    std::optional<std::shared_ptr<graphics::Model>> poll(const std::string &resRef) override {
+        if (polled) {
+            return polled(resRef);
+        }
+        return get(resRef);
+    }
 };
 
 class MockTextures : public ITextures, boost::noncopyable {
