@@ -67,6 +67,9 @@ public:
     virtual ISceneGraph &get(const std::string &name) = 0;
 
     virtual std::set<std::string> sceneNames() const = 0;
+
+    /** Sets the order blended models are drawn in, in every scene there is and every one made after. */
+    virtual void setBlendedModelOrder(BlendedModelOrder order) = 0;
 };
 
 /**
@@ -94,6 +97,7 @@ public:
     void reset(std::string name) override;
     void renew(std::string name) override;
     void remove(const std::string &name) override;
+    void setBlendedModelOrder(BlendedModelOrder order) override;
 
     ISceneGraph &get(const std::string &name) override;
 
@@ -120,6 +124,7 @@ private:
 
     std::unordered_map<std::string, std::shared_ptr<SceneGraph>> _scenes;
     std::set<std::string> _ownRenderPipelines;
+    BlendedModelOrder _blendedModelOrder {BlendedModelOrder::CharactersFirst};
     /** The pipelines the scenes share, by renderer and size, while a scene renders through one. */
     std::map<std::tuple<RendererType, int, int>, std::weak_ptr<IRenderPipeline>> _sharedRenderPipelines;
 

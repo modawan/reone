@@ -38,6 +38,7 @@ void SceneGraphs::reset(std::string name) {
         _graphicsSvc,
         _audioSvc,
         _resourceSvc);
+    scene->setBlendedModelOrder(_blendedModelOrder);
     if (_ownRenderPipelines.count(name) == 0) {
         scene->setRenderPipelineSource([this](RendererType type, glm::ivec2 size) {
             return sharedRenderPipeline(type, size);
@@ -48,6 +49,13 @@ void SceneGraphs::reset(std::string name) {
         dropFramebufferBindings();
     }
     _scenes[name] = std::move(scene);
+}
+
+void SceneGraphs::setBlendedModelOrder(BlendedModelOrder order) {
+    _blendedModelOrder = order;
+    for (auto &scene : _scenes) {
+        scene.second->setBlendedModelOrder(order);
+    }
 }
 
 void SceneGraphs::renew(std::string name) {

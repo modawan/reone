@@ -138,6 +138,7 @@ public:
     MOCK_METHOD(void, remove, (const std::string &name), (override));
     MOCK_METHOD(ISceneGraph &, get, (const std::string &name), (override));
     MOCK_METHOD(std::set<std::string>, sceneNames, (), (const override));
+    MOCK_METHOD(void, setBlendedModelOrder, (BlendedModelOrder), (override));
 };
 
 class MockRenderPipeline : public IRenderPipeline, boost::noncopyable {
