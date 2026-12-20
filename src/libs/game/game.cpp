@@ -2585,9 +2585,12 @@ struct Game::ModuleLoad {
     std::optional<ProfileSection> profileSection;
     /** The session the source was left in: the load is that session's alone. */
     uint64_t session {0};
-    /** The room models the destination's layout names, and how many are read. */
-    std::vector<std::string> rooms;
-    size_t roomsRead {0};
+    /** A room the destination's layout names, whose model and walkmesh are still to be read. */
+    struct Room {
+        std::string name;
+        bool walkmeshRead {false};
+    };
+    std::vector<Room> rooms;
 
     explicit ModuleLoad(Game &game) :
         game(game) {
@@ -2765,18 +2768,38 @@ bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_cloc
         // Each room's model and walkmesh is read here, with no module and no
         // scene yet to put it in: what a step leaves behind is held by the
         // resource caches alone, and building the area finds it there.
-        while (load.roomsRead < load.rooms.size()) {
+        //
+        // A model a worker is reading now, or one it is built on, is not
+        // waited for by a step that has a frame to give back: its room is
+        // passed over, with its walkmesh read meanwhile, and the step comes
+        // back to it. When only such rooms are left the frame is given back.
+        auto &models = _services.resource.models;
+        for (auto room = load.rooms.begin(); room != load.rooms.end();) {
             if (until && std::chrono::steady_clock::now() >= *until) {
                 return true;
             }
-            const std::string &room = load.rooms[load.roomsRead++];
-            _services.resource.models.get(room);
-            _services.resource.walkmeshes.get(room, ResType::Wok);
+            if (!room->walkmeshRead) {
+                _services.resource.walkmeshes.get(room->name, ResType::Wok);
+                room->walkmeshRead = true;
+            }
+            if (until) {
+                if (!models.poll(room->name)) {
+                    ++room;
+                    continue;
+                }
+            } else {
+                models.get(room->name);
+            }
+            room = load.rooms.erase(room);
             showLoadProgress(load.name, _loadScreenProgress);
             if (!until) {
                 loadYield();
             }
         }
+        if (!load.rooms.empty()) {
+            return true;
+        }
+        models.endPreparation();
         load.endPhase("reading the rooms");
         load.stage = ModuleLoad::Stage::Building;
     }
@@ -2929,7 +2952,7 @@ void Game::commitDestination(ModuleLoad &load) {
 
     if (auto layout = _services.resource.layouts.get(resource::generated::parseIFO(*prepared.ifo).Mod_Entry_Area)) {
         for (const auto &room : layout->rooms) {
-            load.rooms.push_back(room.name);
+            load.rooms.push_back(ModuleLoad::Room {room.name});
         }
     }
 }
@@ -3182,6 +3205,8 @@ void Game::retireRuntimeSession() {
         finalizeSaveRequest(request, std::move(cancelled));
     }
     ++_runtimeSessionGeneration;
+    // What was read ahead for a load the session did not finish is let go.
+    _services.resource.models.endPreparation();
     // Sounds played outside a session, the credits' music among them, play
     // at full.
     _services.audio.mixer.jumpAmbientScale(1.0f);
