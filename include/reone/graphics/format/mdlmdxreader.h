@@ -41,7 +41,8 @@ public:
     /**
      * @param memory when given, what the model is read into is held against
      *        it: each part of the model is added to it, at the size the file
-     *        declares, before that part is allocated
+     *        declares, before that part is allocated. A part the file is too
+     *        short for is neither held nor allocated.
      */
     MdlMdxReader(IInputStream &mdl,
                  IInputStream &mdx,
@@ -54,6 +55,7 @@ public:
     /**
      * @throws MemoryBudgetExceededException when the memory given has no
      *         room for the model; what was read of it is let go
+     * @throws EndOfStreamException when a file ends before what it declares
      */
     void load();
 
@@ -95,6 +97,7 @@ private:
     }
 
     ArrayDefinition readArrayDefinition();
+    void ensureInModel(const ArrayDefinition &array, std::uint64_t elementBytes) const;
     void readNodeNames(const std::vector<uint32_t> &offsets);
     std::shared_ptr<ModelNode> readNodes(uint32_t offset, ModelNode *parent, bool animated, bool animNode = false);
     std::vector<std::shared_ptr<Animation>> readAnimations(const std::vector<uint32_t> &offsets);

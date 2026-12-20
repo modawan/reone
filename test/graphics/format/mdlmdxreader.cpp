@@ -15,12 +15,18 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <cstring>
+#include <limits>
+#include <map>
+
 #include <gtest/gtest.h>
 
 #include "reone/graphics/format/mdlmdxreader.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/model.h"
 #include "reone/system/binarywriter.h"
+#include "reone/system/exception/endofstream.h"
+#include "reone/system/memorybudget.h"
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/stream/memoryoutput.h"
 #include "reone/system/stringbuilder.h"
@@ -537,3 +543,60 @@ TEST(MdlReader, should_hold_what_a_model_is_read_into_and_give_up_when_there_is_
     EXPECT_FALSE(reader.model());
     EXPECT_LE(tight->reserved(), tight->limit());
 }
+
+namespace {
+
+// Where the files of a model with one mesh keep a count, and what it counts.
+enum class Counted {
+    Names,
+    Animations,
+    Children,
+    Controllers,
+    ControllerValues,
+    Faces,
+    VertexBytes
+};
+
+class MdlReaderMalformed : public testing::TestWithParam<std::tuple<Counted, uint32_t>> {};
+
+} // namespace
+
+// A file that is too short for what it declares is given up before memory is
+// held or made for it: above what an int counts to, and where the bytes pass
+// what 32 bits count to, as below.
+TEST_P(MdlReaderMalformed, should_hold_nothing_for_more_than_the_file_has) {
+    auto files = test::modelFiles("room", "NULL", 16, 64);
+    const auto offsetAt = [&files](size_t at) {
+        uint32_t offset;
+        std::memcpy(&offset, &files.mdl[at], sizeof(offset));
+        return 12 + size_t {offset};
+    };
+    const size_t root = offsetAt(52);
+    const size_t mesh = offsetAt(root + 80);
+    const std::map<Counted, size_t> counts {
+        {Counted::Names, 200},
+        {Counted::Animations, 104},
+        {Counted::Children, root + 48},
+        {Counted::Controllers, root + 60},
+        {Counted::ControllerValues, root + 72},
+        {Counted::Faces, mesh + 92},
+        {Counted::VertexBytes, mesh + 332}};
+    const auto [counted, count] = GetParam();
+    std::memcpy(&files.mdl[counts.at(counted)], &count, sizeof(count));
+    auto budget = std::make_shared<MemoryBudget>(std::numeric_limits<std::uint64_t>::max());
+    MemoryReservation held(budget);
+    auto mdl = MemoryInputStream(files.mdl);
+    auto mdx = MemoryInputStream(files.mdx);
+    auto reader = MdlMdxReader(mdl, mdx, &held);
+
+    EXPECT_THROW(reader.load(), EndOfStreamException);
+    EXPECT_FALSE(reader.model());
+    EXPECT_LT(budget->takePeak(), 16u * 1024) << "the parts before it";
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Counts,
+    MdlReaderMalformed,
+    testing::Combine(
+        testing::Values(Counted::Names, Counted::Animations, Counted::Children, Counted::Controllers, Counted::ControllerValues, Counted::Faces, Counted::VertexBytes),
+        testing::Values(4000000u, 0x20000000u, 0xf3400000u)));
