@@ -36,6 +36,10 @@ commands it ran.
   beside that engine and no `reone.cfg`, so both run with the engine's default
   options at 800x600. Keep the two builds in separate folders: engines in one
   folder share its shader pack, and a change to the shaders will not show.
+- Build each engine's shader pack along with it: build everything, or the
+  `engine` and `create_shaderpack` targets. Building `engine` alone leaves the
+  `shaderpack.erf` beside it as it was: a change to the shaders will not show,
+  and an engine reading an older shader pack can draw differently.
 - `--config <file>` gives both the same `reone.cfg`, and the frame is then the
   size that file sets unless `--size` is given.
 - `--size`, `--engine-arg` and `--command` apply to both builds. For example,
