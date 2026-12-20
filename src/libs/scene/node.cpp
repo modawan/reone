@@ -34,7 +34,7 @@ void SceneNode::computeAbsoluteTransforms() {
         _absTransform = _localTransform;
     }
     _absTransform[3] += glm::vec4(_worldOffset, 0.0f);
-    _absTransformInv = glm::inverse(_absTransform);
+    _absTransformInvStale = true;
 
     for (auto &child : _children) {
         child->computeAbsoluteTransforms();

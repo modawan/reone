@@ -155,7 +155,7 @@ void ModelSceneNode::computeAABB() {
     _aabb = _model->aabb();
     for (auto &attachment : _attachments) {
         if (attachment.second->type() == SceneNodeType::Model) {
-            AABB modelSpaceAABB(attachment.second->aabb() * attachment.second->absoluteTransform() * _absTransformInv);
+            AABB modelSpaceAABB(attachment.second->aabb() * attachment.second->absoluteTransform() * absoluteTransformInverse());
             _aabb.expand(modelSpaceAABB);
         }
     }
