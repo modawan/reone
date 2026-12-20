@@ -116,6 +116,12 @@ public:
                     ImageAlphaMode alphaMode,
                     int frame) override;
 
+    /**
+     * Whether transparent models are drawn over the target where they lie,
+     * rather than gathered for the blend of transparent geometry.
+     */
+    void setCompositing(bool compositing) { _compositing = compositing; }
+
 private:
     graphics::GraphicsOptions &_options;
     graphics::IContext &_context;
@@ -125,6 +131,7 @@ private:
     graphics::IPBRTextures &_pbrTextures;
     graphics::ITextureRegistry &_textureRegistry;
     graphics::IUniforms &_uniforms;
+    bool _compositing {false};
 
     void applyMaterialToLocals(const graphics::Material &material, graphics::LocalUniforms &locals);
 

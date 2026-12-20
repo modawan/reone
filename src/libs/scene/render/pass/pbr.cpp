@@ -269,6 +269,9 @@ void PBRRenderPass::drawGrass(float radius,
 void PBRRenderPass::applyMaterialToLocals(const Material &material,
                                           LocalUniforms &locals) {
     locals.featureMask |= material.featureMask();
+    if (_compositing && material.type == MaterialType::TransparentModel) {
+        locals.featureMask |= UniformsFeatureFlags::composite;
+    }
     locals.uv = material.uv;
     locals.color = material.color;
     locals.ambientColor = glm::vec4 {material.ambientColor, 0.0f};

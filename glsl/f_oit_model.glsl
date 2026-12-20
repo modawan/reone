@@ -158,6 +158,15 @@ void main() {
     // opaque one does.
     objectColor = mix(objectColor, uFogColor.rgb, fog);
 
+    // Drawn over the picture where it lies, the surface covers by its alpha
+    // what is behind it, hilights included.
+    if (isFeatureEnabled(FEATURE_COMPOSITE)) {
+        fragColor1 = vec4(objectColor * objectAlpha, objectAlpha);
+        fragColor2 = vec4(0.0, 0.0, 0.0, objectAlpha);
+        fragAdditive = vec4(0.0);
+        return;
+    }
+
     float w = OIT_weight(gl_FragCoord.z, objectAlpha);
     fragColor1 = vec4(objectColor * w, objectAlpha);
     fragColor2 = vec4(w);
