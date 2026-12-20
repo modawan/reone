@@ -82,6 +82,8 @@ void TxiReader::processLine(const std::vector<std::string> &tokens) {
         }
         if (key == "blending") {
             _features.blending = parseBlending(tokens[1]);
+        } else if (key == "alphamean") {
+            _features.alphaMean = stof(tokens[1]);
         } else if (key == "wateralpha") {
             _features.waterAlpha = stof(tokens[1]);
         } else if (key == "cube") {

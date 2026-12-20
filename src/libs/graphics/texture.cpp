@@ -17,6 +17,8 @@
 
 #include "reone/graphics/texture.h"
 
+#include <algorithm>
+
 #include "reone/graphics/pixelutil.h"
 #include "reone/graphics/textureutil.h"
 #include "reone/graphics/uniforms.h"
@@ -354,6 +356,22 @@ void Texture::clear(int w, int h, PixelFormat format, int numLayers, bool refres
     if (refresh) {
         this->refresh();
     }
+}
+
+void Texture::setAlphaMeanFromPixels() {
+    if ((_pixelFormat != PixelFormat::RGBA8 && _pixelFormat != PixelFormat::BGRA8) || _layers.empty() || !_layers.front().pixels) {
+        return;
+    }
+    const auto &pixels = *_layers.front().pixels;
+    size_t count = std::min(pixels.size() / 4, static_cast<size_t>(_width) * static_cast<size_t>(_height));
+    if (count == 0) {
+        return;
+    }
+    uint64_t sum = 0;
+    for (size_t i = 0; i < count; ++i) {
+        sum += static_cast<uint8_t>(pixels[4 * i + 3]);
+    }
+    _alphaMean = static_cast<float>(sum) / (255.0f * static_cast<float>(count));
 }
 
 void Texture::setPixels(int w, int h, PixelFormat format, Layer layer, bool refresh) {

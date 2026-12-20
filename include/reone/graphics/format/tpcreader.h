@@ -77,6 +77,7 @@ private:
 
     std::vector<Texture::Layer> _layers;
     Texture::Features _features;
+    float _alphaMean {-1.0f};
 
     std::shared_ptr<Texture> _texture;
     ByteBuffer _txiData;
