@@ -644,6 +644,21 @@ public:
 
     // END Scripts
 
+    // Inventory disturbance
+
+    /**
+     * The object that last added an item to or took one from this object's
+     * inventory, the item, and whether it was added or removed, which
+     * GetLastDisturbed, GetInventoryDisturbItem and GetInventoryDisturbType
+     * report. kObjectInvalid, kObjectInvalid and Added before any
+     * disturbance; only a placeable's inventory is disturbed.
+     */
+    uint32_t lastDisturbed() const { return _lastDisturbed; }
+    uint32_t lastDisturbItem() const { return _lastDisturbItem; }
+    InventoryDisturbType lastDisturbType() const { return _lastDisturbType; }
+
+    // END Inventory disturbance
+
     // Listening
 
     /**
@@ -930,6 +945,14 @@ protected:
     std::map<int, int> _localNumbers;
 
     // END Local variables
+
+    // Inventory disturbance
+
+    uint32_t _lastDisturbed {script::kObjectInvalid};
+    uint32_t _lastDisturbItem {script::kObjectInvalid};
+    InventoryDisturbType _lastDisturbType {InventoryDisturbType::Added};
+
+    // END Inventory disturbance
 
     // Listening
 
