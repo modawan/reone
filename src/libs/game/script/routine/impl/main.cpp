@@ -4171,10 +4171,6 @@ static Variable GetLastDisarmed(const std::vector<Variable> &args, const Routine
 
 static Variable GetLastDisturbed(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    if (const Variable *lastDisturbed = ctx.execution.findArg(ArgKind::LastDisturbed)) {
-        return *lastDisturbed;
-    }
-    // Outside OnInvDisturbed, the caller's last disturber.
     if (auto caller = getCallerOrNull(ctx)) {
         return Variable::ofObject(caller->lastDisturbed());
     }
@@ -4197,10 +4193,6 @@ static Variable GetLastUnlocked(const std::vector<Variable> &args, const Routine
 
 static Variable GetInventoryDisturbType(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    if (const Variable *disturbType = ctx.execution.findArg(ArgKind::InventoryDisturbType)) {
-        return *disturbType;
-    }
-    // Outside OnInvDisturbed, the caller's last disturbance.
     if (auto caller = getCallerOrNull(ctx)) {
         return Variable::ofInt(static_cast<int>(caller->lastDisturbType()));
     }
@@ -4209,10 +4201,6 @@ static Variable GetInventoryDisturbType(const std::vector<Variable> &args, const
 
 static Variable GetInventoryDisturbItem(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    if (const Variable *disturbItem = ctx.execution.findArg(ArgKind::InventoryDisturbItem)) {
-        return *disturbItem;
-    }
-    // Outside OnInvDisturbed, the caller's last disturbance.
     if (auto caller = getCallerOrNull(ctx)) {
         return Variable::ofObject(caller->lastDisturbItem());
     }

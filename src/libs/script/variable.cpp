@@ -196,12 +196,6 @@ const char *argKindToString(ArgKind kind) {
         return "LastClosedBy";
     case ArgKind::LastOpenedBy:
         return "LastOpenedBy";
-    case ArgKind::LastDisturbed:
-        return "LastDisturbed";
-    case ArgKind::InventoryDisturbType:
-        return "InventoryDisturbType";
-    case ArgKind::InventoryDisturbItem:
-        return "InventoryDisturbItem";
     case ArgKind::LastPerceived:
         return "LastPerceived";
     case ArgKind::LastPerceptionHeard:
@@ -269,15 +263,6 @@ Argument Argument::fromString(std::string str) {
     }
     if (kind == "LastOpenedBy") {
         return {ArgKind::LastOpenedBy, Variable::ofObject(std::stoul(value))};
-    }
-    if (kind == "LastDisturbed") {
-        return {ArgKind::LastDisturbed, Variable::ofObject(std::stoul(value))};
-    }
-    if (kind == "InventoryDisturbType") {
-        return {ArgKind::InventoryDisturbType, Variable::ofInt(std::stoi(value))};
-    }
-    if (kind == "InventoryDisturbItem") {
-        return {ArgKind::InventoryDisturbItem, Variable::ofObject(std::stoul(value))};
     }
     if (kind == "LastPerceived") {
         return {ArgKind::LastPerceived, Variable::ofObject(std::stoul(value))};
@@ -348,8 +333,6 @@ void Argument::verify() {
     case ArgKind::Caller:
     case ArgKind::LastClosedBy:
     case ArgKind::LastOpenedBy:
-    case ArgKind::LastDisturbed:
-    case ArgKind::InventoryDisturbItem:
     case ArgKind::LastPerceived:
     case ArgKind::LastUsedBy:
     case ArgKind::LastAttacker:
@@ -364,8 +347,7 @@ void Argument::verify() {
     case ArgKind::LastPerceptionInaudible:
     case ArgKind::LastPerceptionSeen:
     case ArgKind::LastPerceptionVanished:
-    case ArgKind::SpellId:
-    case ArgKind::InventoryDisturbType: {
+    case ArgKind::SpellId: {
         if (var.type != VariableType::Int) {
             throw std::invalid_argument(toString() + ": expected an integer");
         }
