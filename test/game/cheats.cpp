@@ -20,6 +20,7 @@
 
 #include "reone/game/d20/class.h"
 #include "reone/game/d20/classes.h"
+#include "reone/game/d20/spell.h"
 #include "reone/game/game.h"
 #include "reone/game/object/area.h"
 #include "reone/game/object/creature.h"
@@ -125,6 +126,23 @@ struct CheatFixture : Test {
 };
 
 } // namespace
+
+TEST_F(CheatFixture, castspellatobject_casts_a_personal_power_at_the_leader_whatever_is_selected) {
+    const auto targetOf = [this](SpellType type, const std::string &rangeTag) {
+        auto spell = std::make_shared<Spell>();
+        spell->type = type;
+        spell->rangeTag = rangeTag;
+        ON_CALL(engine.gameModule().spells(), get(type)).WillByDefault(Return(spell));
+        player->setAttemptedSpellTarget(script::kObjectInvalid);
+        console.execute("castspellatobject", {std::to_string(static_cast<int>(type))});
+        return player->attemptedSpellTarget();
+    };
+    const std::shared_ptr<Object> chest = game->newPlaceable();
+    game->module()->area()->selectObject(chest, true);
+
+    EXPECT_EQ(player, targetOf(SpellType::ForceAura, "P"));
+    EXPECT_EQ(chest, targetOf(SpellType::ForcePush, "L"));
+}
 
 TEST_F(CheatFixture, additem_gives_the_item_to_the_selected_object) {
     expectItem("g1_w_dblsbr001");
