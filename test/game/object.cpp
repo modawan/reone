@@ -8450,3 +8450,47 @@ TEST(StopMovement, should_halt_the_player_with_a_module) {
 
     EXPECT_FALSE(player.isMovementRequested());
 }
+
+// An item whose variation has no model or icon of its own shows the base
+// item's default ones; one whose variation has them shows its own.
+TEST(Item, should_fall_back_to_the_base_items_default_model_and_icon) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    EXPECT_CALL(engine.resourceModule().twoDas(), get(_)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder()
+                .columns({"itemclass", "defaultmodel", "defaulticon"})
+                .row({"w_blaster", "W_Blaster_Def", "iw_blaster_def"})
+                .build())));
+    // Only the second variation has a model and an icon of its own.
+    EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().models(), get("w_blaster_002"))
+        .WillRepeatedly(Return(makeModel("w_blaster_002", {})));
+    auto ownIcon = std::make_shared<graphics::Texture>("iw_blaster_002", graphics::TextureType::TwoDim, graphics::Texture::Properties {});
+    auto defaultIcon = std::make_shared<graphics::Texture>("iw_blaster_def", graphics::TextureType::TwoDim, graphics::Texture::Properties {});
+    EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().textures(), get("iw_blaster_002", graphics::TextureUsage::GUI))
+        .WillRepeatedly(Return(ownIcon));
+    EXPECT_CALL(engine.resourceModule().textures(), get("iw_blaster_def", graphics::TextureUsage::GUI))
+        .WillRepeatedly(Return(defaultIcon));
+    auto makeBlaster = [&game](int variation) {
+        auto gff = Gff::Builder()
+                       .field(Gff::Field::newInt("BaseItem", 0))
+                       .field(Gff::Field::newByte("ModelVariation", variation))
+                       .build();
+        auto item = game.newItem();
+        item->deserialize(*gff, SerializedIdentityContext::templateResource());
+        return item;
+    };
+
+    auto withoutItsOwn = makeBlaster(1);
+    auto withItsOwn = makeBlaster(2);
+
+    EXPECT_EQ("w_blaster_def", withoutItsOwn->modelResRef());
+    EXPECT_EQ(defaultIcon, withoutItsOwn->icon());
+    EXPECT_EQ("w_blaster_002", withItsOwn->modelResRef());
+    EXPECT_EQ(ownIcon, withItsOwn->icon());
+}
