@@ -1544,7 +1544,7 @@ void AttackBuffer::restoreContinuation(const SavedPhysicalAction &saved) {
         _roundHistory = std::make_shared<AttackHistory>(*saved.roundRecord->history);
         _roundFields = std::make_shared<AttackEventFields>(*saved.roundRecord->fields);
     }
-    _nextDischarge = std::min(static_cast<size_t>(std::max(0, saved.state->getInt("NextDischarge"))), _discharges.size());
+    _nextDischarge = std::min(static_cast<size_t>(std::max<int32_t>(0, saved.state->getInt("NextDischarge"))), _discharges.size());
     _targetWorkReleased = saved.state->getBool("TargetReleased");
     size_t index = 0;
     for (const auto &g : saved.state->getList("Attacks")) {

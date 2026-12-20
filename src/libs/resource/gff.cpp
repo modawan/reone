@@ -72,14 +72,6 @@ bool Gff::readDword(uint32_t &val, std::string_view label) const {
     return false;
 }
 
-bool Gff::readInt(int32_t &val, std::string_view label) const {
-    if (const Field *field = get(label)) {
-        val = field->intValue;
-        return true;
-    }
-    return false;
-}
-
 bool Gff::readDword64(uint64_t &val, std::string_view label) const {
     if (const Field *field = get(label)) {
         val = field->uint64Value;
@@ -193,7 +185,7 @@ const Gff::Field *Gff::get(std::string_view name) const {
     return maybeField != _fields.end() ? &*maybeField : nullptr;
 }
 
-int Gff::getInt(const std::string &name, int defValue) const {
+int32_t Gff::getInt(const std::string &name, int32_t defValue) const {
     const Field *field = get(name);
     if (!field)
         return defValue;

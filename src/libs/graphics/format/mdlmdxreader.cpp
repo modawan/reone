@@ -648,7 +648,7 @@ std::shared_ptr<ModelNode::Emitter> MdlMdxReader::readEmitter() {
     emitter->renderMode = parseEmitterRender(render);
     emitter->blendMode = parseEmitterBlend(blend);
     emitter->textureName = std::move(texture);
-    emitter->gridSize = glm::ivec2(glm::max(xGrid, 1u), glm::max(yGrid, 1u));
+    emitter->gridSize = glm::ivec2(glm::max(xGrid, uint32_t {1}), glm::max(yGrid, uint32_t {1}));
     emitter->renderOrder = renderOrder;
     emitter->twosided = static_cast<bool>(twosided);
     emitter->loop = static_cast<bool>(loop);

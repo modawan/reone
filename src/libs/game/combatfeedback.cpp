@@ -817,8 +817,9 @@ std::shared_ptr<Gff> CombatFeedbackMessage::toGff(uint32_t targetId, uint32_t at
 }
 
 // Reads a value of each entry of a list; every entry holds one.
-template <typename T, typename Read>
-static std::vector<T> readListValues(const Gff &gff, const std::string &list, const char *label, Read read) {
+template <typename T>
+static std::vector<T> readListValues(const Gff &gff, const std::string &list, const char *label,
+                                     bool (Gff::*read)(T &, std::string_view) const) {
     std::vector<T> result;
     for (const auto &entry : gff.getList(list)) {
         T value {};

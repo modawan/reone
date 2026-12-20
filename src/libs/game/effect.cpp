@@ -1102,7 +1102,7 @@ EffectInstance EffectInstance::fromGff(
     result.spellId = gff.getUint("SpellId", std::numeric_limits<uint32_t>::max());
     result.exposed = gff.getInt("IsExposed");
 
-    int32_t integerCount = glm::max(0, gff.getInt("NumIntegers"));
+    int32_t integerCount = glm::max<int32_t>(0, gff.getInt("NumIntegers"));
     result.integerParameters.assign(static_cast<size_t>(integerCount), 0);
     auto integers = gff.getList("IntList");
     size_t copyIntegerCount = glm::min(result.integerParameters.size(), integers.size());

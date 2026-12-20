@@ -64,7 +64,7 @@ struct ForceResistanceState {
     /** Recomputes the base from the effects left once \p removed, an increase, goes. */
     template <class Records>
     void removeIncrease(const Records &records, const EffectInstance &removed) {
-        int highest = 0;
+        int32_t highest = 0;
         int lastPenalty = 0;
         for (const auto &record : records) {
             if (record.id == removed.id) {
@@ -85,7 +85,7 @@ struct ForceResistanceState {
     /** Recomputes the penalty from the effects left once \p removed, a decrease, goes. */
     template <class Records>
     void removeDecrease(const Records &records, const EffectInstance &removed) {
-        int highest = 0;
+        int32_t highest = 0;
         for (const auto &record : records) {
             if (record.serializedType > SavedEffectTypes::forceResistanceDecrease) {
                 break;

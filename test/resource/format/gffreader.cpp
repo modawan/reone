@@ -210,6 +210,14 @@ TEST(GffReader, should_read_gff) {
     EXPECT_EQ(static_cast<int>(Gff::FieldType::Short), static_cast<int>(gff->getList("List")[1]->fields()[0].type));
     EXPECT_EQ(0, gff->getUint("Byte"));
     EXPECT_EQ(1, gff->getInt("Int"));
+    int nativeValue = 0;
+    int32_t fixedValue = 0;
+    EXPECT_TRUE(gff->readInt(nativeValue, "Int"));
+    EXPECT_TRUE(gff->readInt(fixedValue, "Int"));
+    EXPECT_EQ(1, nativeValue);
+    EXPECT_EQ(nativeValue, fixedValue);
+    EXPECT_FALSE(gff->readInt(nativeValue, "Missing"));
+    EXPECT_EQ(1, nativeValue);
     EXPECT_EQ(2, gff->getUint("Uint"));
     EXPECT_EQ(3, gff->getInt64("Int64"));
     EXPECT_EQ(4, gff->getUint64("Uint64"));
