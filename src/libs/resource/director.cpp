@@ -214,8 +214,11 @@ public:
 
     using Prepare = std::function<std::unique_ptr<PreparedModuleLoad>()>;
 
-    WorkerModulePreparation(IJobService &jobs, IClock &clock, JobRequest request, std::string name, Prepare prepare) :
-        _jobs(jobs), _clock(clock), _request(std::move(request)), _name(std::move(name)), _prepare(std::move(prepare)) {
+    /** What becomes of the module on the thread it is handed to, as it is handed over. */
+    using HandOver = std::function<void(PreparedModuleLoad &)>;
+
+    WorkerModulePreparation(IJobService &jobs, IClock &clock, JobRequest request, std::string name, Prepare prepare, HandOver handOver) :
+        _jobs(jobs), _clock(clock), _request(std::move(request)), _name(std::move(name)), _prepare(std::move(prepare)), _handOver(std::move(handOver)) {
         submit();
     }
 
@@ -238,13 +241,16 @@ public:
             std::rethrow_exception(_failure);
         }
         switch (_job->state()) {
-        case JobState::Done:
+        case JobState::Done: {
             _taken = true;
             debug(LogChannel::Loading, "Module '%s' prepared on a worker in %d ms", _name,
                   std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now() - _start)
                       .count());
-            return std::move(_job->value());
+            auto prepared = std::move(_job->value());
+            _handOver(*prepared);
+            return prepared;
+        }
         case JobState::Failed:
             std::rethrow_exception(_job->failure());
         case JobState::Cancelled:
@@ -280,6 +286,7 @@ public:
             try {
                 auto prepared = _prepare();
                 _taken = true;
+                _handOver(*prepared);
                 return prepared;
             } catch (...) {
                 _failure = std::current_exception();
@@ -300,6 +307,7 @@ private:
     std::string _name;
     /** Prepares the module from what was captured, wherever it is run. */
     Prepare _prepare;
+    HandOver _handOver;
     std::chrono::steady_clock::time_point _start {std::chrono::steady_clock::now()};
     /** When the jobs first refused it, by the clock; none while they have not. */
     std::optional<uint64_t> _refusedAt;
@@ -338,6 +346,16 @@ std::unique_ptr<IModulePreparation> ResourceDirector::beginModulePreparation(
     std::shared_ptr<const SaveWorkingState> workingState) {
     auto captured = std::make_shared<ModulePreparationInput>(
         captureModulePreparation(name, std::move(workingState)));
+    // Once the game has the candidate, the models of its rooms are read
+    // ahead through the list it was inspected in, while the game goes on
+    // leaving the module it is in. The cache is the game thread's, so this
+    // is the first that what the cache holds can be set against the rooms.
+    auto handOver = [models = _models](PreparedModuleLoad &candidate) {
+        if (candidate._roomSources) {
+            candidate._roomModels = models->readAhead(
+                std::move(candidate._roomSources), candidate._rooms, candidate._identity->view.catalogue);
+        }
+    };
     if (_jobs && _clock) {
         JobRequest request;
         request.name = "prepare " + name;
@@ -345,10 +363,12 @@ std::unique_ptr<IModulePreparation> ResourceDirector::beginModulePreparation(
         request.world = captured->view.catalogue;
         return std::make_unique<WorkerModulePreparation>(*_jobs, *_clock, std::move(request), name, [captured]() {
             return prepareCapturedModule(std::move(*captured));
-        });
+        }, std::move(handOver));
     }
-    return std::make_unique<FinishedModulePreparation>([&captured]() {
-        return prepareCapturedModule(std::move(*captured));
+    return std::make_unique<FinishedModulePreparation>([&captured, &handOver]() {
+        auto prepared = prepareCapturedModule(std::move(*captured));
+        handOver(*prepared);
+        return prepared;
     });
 }
 
@@ -375,10 +395,12 @@ ModulePreparationInput ResourceDirector::captureModulePreparation(
     // candidate's on top. A lookup there sees globals and overrides plus the
     // candidate, never the outgoing module's generic module.ifo, and the list
     // the game reads from is not touched until the commit.
-    return ModulePreparationInput(
+    ModulePreparationInput input(
         std::move(plan),
         _resources.detached(kOutgoingModuleOwners),
         _resources.viewIdentity(kOutgoingModuleOwners));
+    input.readsRoomModelsAhead = _models != nullptr;
+    return input;
 }
 
 bool ResourceDirector::sourcesChangedSince(const PreparedModuleLoad &candidate) const {
@@ -425,7 +447,9 @@ bool ResourceDirector::isPreparationStale(
 std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareCapturedModule(
     ModulePreparationInput input) {
     auto candidate = planModuleLoad(input.plan);
-    auto &view = input.resources;
+    // Shared from here: the room models are read through it after this
+    // returns.
+    std::shared_ptr<IResources> view = std::move(input.resources);
     auto firstMount = view->mountToken();
     auto report = mountModuleLoad(*view, *candidate);
     if (report.outcome == ModuleLoadOutcome::Failed) {
@@ -467,6 +491,13 @@ std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareCapturedModule(
     candidate->_mountReport = std::move(report);
     candidate->_identity = ModulePreparationIdentity {
         std::move(input.view), input.plan.workingState};
+    // Exactly the rooms the layout names.
+    if (input.readsRoomModelsAhead) {
+        for (const auto &room : layoutReader.layout().rooms) {
+            candidate->_rooms.push_back(room.name);
+        }
+        candidate->_roomSources = std::move(view);
+    }
     return candidate;
 }
 
@@ -502,11 +533,22 @@ void ResourceDirector::commitModuleLoad(
         candidate->_mounts.reset();
         transaction.commit();
         logModuleMount(*candidate, candidate->_mountReport);
+        // The room models were read through these very mounts, so the
+        // provider finds each one read from the source the game now reads.
+        if (_models) {
+            _models->adopt(std::move(candidate->_roomModels));
+        }
         return;
     }
     auto report = mountModuleLoad(_resources, *candidate);
     if (report.outcome != ModuleLoadOutcome::Failed) {
         transaction.commit();
+        // Mounted afresh, the module's archives are new sources: a model read
+        // ahead from one of them is not taken, and one read from a source
+        // that was mounted all along is.
+        if (_models) {
+            _models->adopt(std::move(candidate->_roomModels));
+        }
     } else if (candidate->_structurallyValidated) {
         // Preparation already opened this exact plan. A failure now means the
         // external resource changed across the commit boundary; the caller has

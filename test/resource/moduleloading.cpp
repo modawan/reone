@@ -41,16 +41,20 @@
 #include "reone/resource/director.h"
 #include "reone/resource/exception/notfound.h"
 #include "reone/resource/exception/stalepreparation.h"
+#include "reone/graphics/model.h"
 #include "reone/resource/gff.h"
 #include "reone/resource/format/erfwriter.h"
 #include "reone/resource/format/gffwriter.h"
 #include "reone/resource/format/rimwriter.h"
+#include "reone/resource/provider/models.h"
+#include "reone/resource/provider/textures.h"
 #include "reone/resource/resources.h"
 #include "reone/system/jobs.h"
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stream/memoryoutput.h"
 
 #include "../fixtures/archive.h"
+#include "../fixtures/modelfiles.h"
 #include "../fixtures/resource.h"
 #include "../fixtures/system.h"
 
@@ -1777,3 +1781,66 @@ TEST_F(K2ModuleLoadingTest, rejected_module_structure_leaves_active_mounts_untou
     EXPECT_FALSE(has("broken_marker"));
 }
 
+
+// The rooms a module's layout names are read on the workers from the moment
+// the module is inspected, through the list it was inspected in, and are the
+// game's to take once the module is committed: one from the module's own
+// archive, mounted nowhere else until then, and one from a source the game
+// had mounted all along.
+TEST_F(K2ModuleLoadingTest, room_models_of_a_module_being_prepared_are_read_ahead_and_taken_once_it_is_committed) {
+    TmpDir game("reone_test_rooms_read_ahead");
+    TmpDir cwd("reone_test_rooms_read_ahead_cwd");
+    makeInstallation(game, cwd);
+
+    const auto fileOf = [](const ByteBuffer &bytes) { return std::string(bytes.begin(), bytes.end()); };
+    auto modules = game.path / "modules";
+    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
+    auto next = structuralModule("nextarea", "next_marker");
+    for (auto &res : next) {
+        if (res.type == ResType::Lyt) {
+            res.data = "beginlayout\nroomcount 2\nroom_a 0.0 0.0 0.0\nroom_b 0.0 0.0 0.0\ntrackcount 0\nobstaclecount 0\ndonelayout\n";
+        }
+    }
+    auto roomA = test::modelFiles("room_a");
+    next.push_back({"room_a", ResType::Mdl, fileOf(roomA.mdl)});
+    next.push_back({"room_a", ResType::Mdx, fileOf(roomA.mdx)});
+    writeRim(modules / "next.rim", next);
+    auto roomB = test::modelFiles("room_b");
+    auto override_ = game.mkdir("override");
+    writeFile(override_ / "room_b.mdl", fileOf(roomB.mdl));
+    writeFile(override_ / "room_b.mdx", fileOf(roomB.mdx));
+
+    JobServiceOptions options;
+    options.workers = 1;
+    JobService jobs(options);
+    Textures textures(_graphicsOpt, *_resources);
+    Models models(textures, *_resources, &jobs);
+    ResourceDirector director(GameID::TSL, game.path, _graphicsOpt, *_resources, *_auxResources, _twoDas, {}, &jobs, &_clock, &models);
+    {
+        CwdGuard guard(cwd.path);
+        director.init();
+    }
+    director.onModuleLoad("old");
+
+    auto prepared = director.beginModulePreparation("next", nullptr)->wait();
+    ASSERT_TRUE(prepared);
+    // The one worker takes up work that may never be wanted only when no
+    // room is left to read.
+    JobRequest afterTheRooms;
+    afterTheRooms.priority = JobPriority::Speculative;
+    jobs.wait(submitJob(jobs, afterTheRooms, [](const JobContext &) {}));
+    EXPECT_GT(models.preparationMemory().reserved(), 0u);
+    ASSERT_FALSE(has("room_a", ResType::Mdl)) << "the game does not read from the module yet";
+
+    director.commitModuleLoad(std::move(prepared));
+    auto modelA = models.get("room_a");
+    auto modelB = models.get("room_b");
+
+    ASSERT_TRUE(modelA);
+    ASSERT_TRUE(modelB);
+    auto stats = models.preparationStats();
+    EXPECT_EQ(2, stats.models);
+    EXPECT_EQ(2, stats.taken);
+    models.endPreparation();
+    EXPECT_EQ(0u, models.preparationMemory().reserved());
+}

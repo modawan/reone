@@ -20,6 +20,7 @@
 #include "modulediscovery.h"
 #include "odysseyroots.h"
 #include "modulemount.h"
+#include "provider/models.h"
 #include "resources.h"
 #include "saveworkingstate.h"
 #include "types.h"
@@ -113,6 +114,15 @@ private:
     // the commit mounts these and opens nothing again.
     std::optional<std::vector<ResourceContainerPair>> _mounts;
     ModuleMountReport _mountReport;
+    // The rooms the area's layout names, and the list the candidate was
+    // inspected in, kept for reading the rooms' models ahead through it once
+    // the game has the candidate; none where rooms are not read ahead.
+    std::vector<std::string> _rooms;
+    std::shared_ptr<IResources> _roomSources;
+    // The models of those rooms, being read on the workers since the game
+    // was handed the candidate. They go with the candidate: to the model
+    // provider at the commit, or nowhere.
+    std::shared_ptr<ModelPreparation> _roomModels;
 };
 
 /**
@@ -201,6 +211,11 @@ struct ModulePreparationInput {
     std::unique_ptr<IResources> resources;
     /** What the game's list rested on when resources was detached from it. */
     ResourceViewIdentity view;
+    /**
+     * Whether the candidate keeps resources and the rooms of the area's
+     * layout, for the rooms' models to be read ahead through it.
+     */
+    bool readsRoomModelsAhead {false};
 
     /** @throws std::invalid_argument when given no resources */
     ModulePreparationInput(ModulePlanInput plan,
@@ -315,7 +330,8 @@ public:
                      ITwoDAs &twoDas,
                      OdysseyResourceRoots odysseyRoots = {},
                      IJobService *jobs = nullptr,
-                     IClock *clock = nullptr) :
+                     IClock *clock = nullptr,
+                     Models *models = nullptr) :
         _gameId(gameId),
         _gamePath(gamePath),
         _odysseyRoots(std::move(odysseyRoots)),
@@ -324,7 +340,8 @@ public:
         _auxResources(auxResources),
         _twoDas(twoDas),
         _jobs(jobs),
-        _clock(clock) {
+        _clock(clock),
+        _models(models) {
         if (!_odysseyRoots.nwmFiles) {
             _odysseyRoots.nwmFiles = defaultOdysseyResourceRoots(_gamePath).nwmFiles;
         }
@@ -393,6 +410,11 @@ private:
      */
     IJobService *_jobs;
     IClock *_clock;
+    /**
+     * What reads the room models of a module being prepared ahead of its
+     * commit, and takes them at the commit. Without it none are read ahead.
+     */
+    Models *_models;
 
     std::unique_ptr<SaveSessionState> _saveSession;
 

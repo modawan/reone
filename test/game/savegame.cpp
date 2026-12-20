@@ -9,7 +9,9 @@
 #include "../fixtures/archive.h"
 #include "../fixtures/engine.h"
 #include "../fixtures/game.h"
+#include "../fixtures/modelfiles.h"
 #include "../fixtures/scene.h"
+#include "../fixtures/system.h"
 
 #include "reone/game/action/wait.h"
 #include "reone/game/game.h"
@@ -17,13 +19,22 @@
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
 #include "reone/graphics/format/tgareader.h"
+#include "reone/graphics/model.h"
+#include "reone/graphics/options.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/exception/notfound.h"
+#include "reone/resource/format/erfwriter.h"
 #include "reone/resource/format/gffwriter.h"
 #include "reone/resource/layout.h"
+#include "reone/resource/provider/models.h"
+#include "reone/resource/provider/textures.h"
+#include "reone/resource/replacementresources.h"
+#include "reone/resource/replacements.h"
 #include "reone/resource/saveworkingstate.h"
 #include "reone/scene/node/camera.h"
+#include "reone/system/jobs.h"
 #include "reone/system/stream/memoryinput.h"
+#include "reone/system/stream/memoryoutput.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -2301,6 +2312,162 @@ TEST_P(LoadTransactionFixture, aScheduledTransitionCarriesThePartyOverAsALoadStr
     EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
     EXPECT_EQ(3, exits);
     EXPECT_EQ(3, entries);
+}
+
+// A room whose model a worker is still reading does not hold a scheduled
+// transition's step: the other rooms are read past it, the frame is given
+// back while it is all that is left, and it is taken once the worker is done.
+TEST_P(LoadTransactionFixture, aScheduledTransitionReadsPastARoomAWorkerIsStillReading) {
+    writeRestorableSave();
+    holdTransitions();
+    auto &models = engine.resourceModule().models();
+    std::vector<std::string> taken;
+    EXPECT_CALL(models, get(StartsWith("room_")))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&](const std::string &name) -> std::shared_ptr<graphics::Model> {
+            taken.push_back(name);
+            return nullptr;
+        }));
+    auto workerReading = std::make_shared<bool>(true);
+    models.polled = [&models, workerReading](const std::string &name) -> std::optional<std::shared_ptr<graphics::Model>> {
+        if (*workerReading && name == "room_a") {
+            return std::nullopt;
+        }
+        return models.get(name);
+    };
+    ASSERT_TRUE(game->loadGame(slot));
+    standUp();
+    // The restore reads its rooms at once, waiting for any being read.
+    taken.clear();
+
+    game->scheduleModuleTransition("module_d", "");
+    game->update(0.016f);
+    ASSERT_EQ(1u, begun.size());
+    begun[0]->candidate = preparedDestination("module_d");
+    for (int frame = 0; frame < 5; ++frame) {
+        game->update(0.016f);
+    }
+
+    EXPECT_TRUE(game->isTransitionPending());
+    EXPECT_EQ((std::vector<std::string> {"room_b", "room_c"}), taken);
+
+    *workerReading = false;
+    game->update(0.016f);
+
+    EXPECT_FALSE(game->isTransitionPending());
+    // Then the area is built of the rooms read.
+    ASSERT_GE(taken.size(), 3u);
+    EXPECT_EQ((std::vector<std::string> {"room_b", "room_c", "room_a"}), std::vector<std::string>(taken.begin(), taken.begin() + 3));
+    ASSERT_TRUE(game->module());
+    EXPECT_EQ("module_d", game->module()->name());
+}
+
+// The rooms of a scheduled transition read through the model provider itself,
+// with what it reads ahead on a worker. Two rooms are built on one model the
+// worker is still reading: one the worker made, and one still queued behind
+// it, as is a third. None holds up the step, which comes back for them once
+// the worker is done.
+TEST_P(LoadTransactionFixture, aScheduledTransitionDoesNotWaitOnAWorkerReadingAModelItsRoomsAreBuiltOn) {
+    writeRestorableSave();
+    holdTransitions();
+    ASSERT_TRUE(game->loadGame(slot));
+    standUp();
+
+    ErfWriter erf;
+    for (const auto &[name, builtOn] : std::vector<std::pair<std::string, std::string>> {
+             {"base", "NULL"}, {"room_a", "base"}, {"room_b", "base"}, {"room_c", "NULL"}}) {
+        auto files = test::modelFiles(name, builtOn);
+        erf.add(ErfWriter::Resource {name, ResType::Mdl, files.mdl});
+        erf.add(ErfWriter::Resource {name, ResType::Mdx, files.mdx});
+    }
+    ByteBuffer archive;
+    MemoryOutputStream archiveStream(archive);
+    erf.save(ErfWriter::FileType::ERF, archiveStream);
+    ResourceReplacements replacements;
+    ReplacementResources sources(std::make_unique<Resources>(), replacements);
+    sources.addMemERF(archive, ResourceOwner::Global);
+    graphics::GraphicsOptions options;
+    resource::Textures textures(options, sources);
+    JobService jobs([]() {
+        JobServiceOptions jobOptions;
+        jobOptions.workers = 1;
+        return jobOptions;
+    }());
+    Models provider(textures, sources, &jobs);
+
+    // The worker reads room_a, then is held reading base.
+    std::shared_ptr<IResources> detached = sources.detached({});
+    auto through = std::make_shared<NiceMock<MockResources>>();
+    test::Gate baseStarted;
+    test::Gate releaseBase;
+    ON_CALL(*through, size(_)).WillByDefault([detached](const ResourceId &id) { return detached->size(id); });
+    ON_CALL(*through, find(_)).WillByDefault([&, detached](const ResourceId &id) {
+        if (id == ResourceId("base", ResType::Mdl)) {
+            baseStarted.open();
+            releaseBase.wait();
+        }
+        return detached->find(id);
+    });
+    // The game asks the provider, and is told a room is ready when the
+    // provider has its model; it is given none, as the fixture's scene
+    // cannot build rooms of models.
+    auto &models = engine.resourceModule().models();
+    EXPECT_CALL(models, get(StartsWith("room_")))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&provider](const std::string &name) -> std::shared_ptr<graphics::Model> {
+            provider.get(name);
+            return nullptr;
+        }));
+    models.polled = [&provider](const std::string &name) -> std::optional<std::shared_ptr<graphics::Model>> {
+        if (!provider.poll(name)) {
+            return std::nullopt;
+        }
+        return std::shared_ptr<graphics::Model>();
+    };
+    auto reading = provider.readAhead(through, {"room_a", "room_b", "room_c"}, 1);
+    provider.adopt(reading);
+    baseStarted.wait();
+    // Should a step wait on the worker, the worker is let go so that the test
+    // fails rather than hang.
+    std::atomic_bool done {false};
+    std::thread opener([&]() {
+        while (!done && reading->stats().waitedFor == 0) {
+            std::this_thread::yield();
+        }
+        releaseBase.open();
+    });
+
+    game->scheduleModuleTransition("module_d", "");
+    game->update(0.016f);
+    ASSERT_EQ(1u, begun.size());
+    begun[0]->candidate = preparedDestination("module_d");
+    for (int frame = 0; frame < 5; ++frame) {
+        game->update(0.016f);
+    }
+    auto whileHeld = reading->stats();
+    EXPECT_TRUE(game->isTransitionPending());
+    EXPECT_EQ(0, whileHeld.waitedFor) << "a step waited on the worker";
+    EXPECT_GT(whileHeld.cameBack, 0);
+
+    done = true;
+    opener.join();
+    jobs.wait(submitJob(jobs, {}, [](const JobContext &) {}));
+    for (int frame = 0; frame < 5 && game->isTransitionPending(); ++frame) {
+        game->update(0.016f);
+    }
+
+    EXPECT_FALSE(game->isTransitionPending());
+    EXPECT_EQ(0, reading->stats().waitedFor);
+    for (const char *name : {"room_a", "room_b"}) {
+        auto room = provider.get(name);
+        ASSERT_TRUE(room) << name;
+        ASSERT_TRUE(room->superModel()) << name;
+        EXPECT_EQ("base", room->superModel()->name()) << name;
+    }
+    provider.endPreparation();
+    EXPECT_EQ(0u, provider.preparationMemory().reserved());
+    models.polled = nullptr;
+    Mock::VerifyAndClearExpectations(&models);
 }
 
 // A save restored ends a transition scheduled but not yet taken up, with the
