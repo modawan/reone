@@ -23,6 +23,7 @@
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/statistic.h"
+#include "reone/system/exception/endofstream.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/logutil.h"
 
@@ -67,6 +68,24 @@ struct EmitterFlags {
     static constexpr int depthTexture = 0x800;
     static constexpr int flag13 = 0x1000;
 };
+
+// How a file keeps what is read of it one by one.
+static constexpr std::uint64_t kFileControllerBytes = 16;
+static constexpr std::uint64_t kFileFaceBytes = 32;
+static constexpr std::uint64_t kFileEventBytes = 36;
+
+// A saber's faces are made here, not read: those of every piece, on both sides.
+static constexpr uint32_t kNumSaberFaces = 2 * (kNumSaberSegments + 1) * kNumSaberPieceFaces;
+
+// A count is only what the file says it is. Whether the file can hold that
+// many is asked before memory is held or made for them.
+static void ensureFileHolds(const BinaryReader &file, std::uint64_t offset, std::uint64_t count, std::uint64_t elementBytes) {
+    const std::uint64_t bytes = count * elementBytes;
+    const std::uint64_t length = file.length();
+    if (bytes > 0 && (offset > length || bytes > length - offset)) {
+        throw EndOfStreamException(str(boost::format("Model ends before the %d elements it declares at %d") % count % offset));
+    }
+}
 
 static bool isTSLFunctionPointer(uint32_t ptr) {
     return ptr == kMdlModelFuncPtr1TslPC || ptr == kMdlModelFuncPtr1TslXbox;
@@ -115,6 +134,7 @@ void MdlMdxReader::load() {
     _offAnimRoot = offAnimRoot;
 
     // Read node names
+    ensureInModel(nameArrayDef, sizeof(uint32_t));
     hold(std::uint64_t {nameArrayDef.count} * (sizeof(uint32_t) + sizeof(std::string) + 64));
     std::vector<uint32_t> nameOffsets(_mdl.readUint32ArrayAt(kMdlDataOffset + nameArrayDef.offset, nameArrayDef.count));
     readNodeNames(nameOffsets);
@@ -124,6 +144,7 @@ void MdlMdxReader::load() {
     prepareSkinMeshes();
 
     // Read animations
+    ensureInModel(animationArrayDef, sizeof(uint32_t));
     hold(std::uint64_t {animationArrayDef.count} * (sizeof(uint32_t) + sizeof(std::shared_ptr<Animation>)));
     std::vector<uint32_t> animOffsets(_mdl.readUint32ArrayAt(kMdlDataOffset + animationArrayDef.offset, animationArrayDef.count));
     std::vector<std::shared_ptr<Animation>> animations(readAnimations(animOffsets));
@@ -148,6 +169,10 @@ MdlMdxReader::ArrayDefinition MdlMdxReader::readArrayDefinition() {
     result.count = _mdl.readUint32();
     result.count2 = _mdl.readUint32();
     return result;
+}
+
+void MdlMdxReader::ensureInModel(const ArrayDefinition &array, std::uint64_t elementBytes) const {
+    ensureFileHolds(_mdl, std::uint64_t {kMdlDataOffset} + array.offset, array.count, elementBytes);
 }
 
 void MdlMdxReader::readNodeNames(const std::vector<uint32_t> &offsets) {
@@ -178,6 +203,9 @@ std::shared_ptr<ModelNode> MdlMdxReader::readNodes(uint32_t offset, ModelNode *p
     if (flags & 0xf408) {
         throw ValidationException("Unsupported MDL node flags: " + std::to_string(flags));
     }
+    ensureInModel(childArrayDef, sizeof(uint32_t));
+    ensureInModel(controllerArrayDef, kFileControllerBytes);
+    ensureInModel(controllerDataArrayDef, sizeof(float));
     // The node with what hangs off it, its controller values as they are read
     // and as the keyframes made of them, and its list of children.
     hold(sizeof(ModelNode) + kNodeAttachmentBytes +
@@ -286,12 +314,18 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
     // read, as the mesh keeps them packed and as it keeps them apart, its
     // faces, and its indices as they are read. A saber's vertices are made
     // here, eight floats to a vertex, from three arrays read first.
-    const std::uint64_t vertexBytes = (flags & MdlNodeFlags::saber) ? 16 * sizeof(float) : std::uint64_t {mdxVertexSize};
+    const bool saber = flags & MdlNodeFlags::saber;
+    if (!saber) {
+        ensureInModel(faceArrayDef, kFileFaceBytes);
+        ensureFileHolds(_mdx, offMdxData, numVertices, mdxVertexSize);
+    }
+    const std::uint64_t vertexBytes = saber ? 16 * sizeof(float) : std::uint64_t {mdxVertexSize};
+    const std::uint64_t numFaces = saber ? kNumSaberFaces : faceArrayDef.count;
     hold(sizeof(ModelNode::TriangleMesh) + sizeof(Mesh) + 2 * kSharedBlockBytes + kBoxCornersBytes +
          heapBytes(std::uint64_t {numVertices} * vertexBytes) +
          heapBytes(std::uint64_t {numVertices} * sizeof(Mesh::Vertex)) +
-         heapBytes(std::uint64_t {faceArrayDef.count} * sizeof(Mesh::Face)) +
-         heapBytes(std::uint64_t {faceArrayDef.count} * 3 * sizeof(uint16_t)));
+         heapBytes(numFaces * sizeof(Mesh::Face)) +
+         heapBytes(numFaces * 3 * sizeof(uint16_t)));
 
     std::vector<float> vertices;
     std::vector<uint16_t> indices;
@@ -319,6 +353,9 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
         _mdl.skipBytes(3 * 4); // unknown
         std::vector<uint16_t> boneNodeSerial(_mdl.readUint16Array(16));
         _mdl.skipBytes(4); // padding
+        ensureInModel({offBones, numBones}, sizeof(float));
+        ensureInModel({qBoneArrayDef.offset, numBones}, 4 * sizeof(float));
+        ensureInModel({tBoneArrayDef.offset, numBones}, 3 * sizeof(float));
         // Each bone's map entry, rotation and translation as read, its matrix,
         // and its two entries in the lists filled once the nodes are known.
         hold(sizeof(ModelNode::Skin) + std::uint64_t {numBones} * ((1 + 4 + 3) * sizeof(float) + sizeof(glm::mat4) + 2 * sizeof(uint16_t)));
@@ -352,6 +389,8 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
         float period = _mdl.readFloat();
         uint32_t offDanglyVertices = _mdl.readUint32();
 
+        ensureInModel(constraintArrayDef, sizeof(float));
+        ensureInModel({offDanglyVertices, constraintArrayDef.count}, 3 * sizeof(float));
         hold(sizeof(ModelNode::Danglymesh) + std::uint64_t {constraintArrayDef.count} * (sizeof(float) + sizeof(glm::vec3)));
         danglymesh = std::make_shared<ModelNode::Danglymesh>();
         danglymesh->displacement = displacement; // 1/2 meters per unit
@@ -589,6 +628,9 @@ std::shared_ptr<ModelNode::Light> MdlMdxReader::readLight() {
 
     int numFlares = static_cast<int>(flareTexturesArrayDef.count);
     if (numFlares > 0) {
+        ensureInModel(flareSizesArrayDef, sizeof(float));
+        ensureInModel(flarePositionsArrayDef, sizeof(float));
+        ensureInModel(flareTexturesArrayDef, sizeof(uint32_t));
         hold(std::uint64_t {flareSizesArrayDef.count} * sizeof(float) +
              std::uint64_t {flarePositionsArrayDef.count} * sizeof(float) +
              std::uint64_t {flareTexturesArrayDef.count} * (sizeof(uint32_t) + sizeof(glm::vec3) + sizeof(std::string) + sizeof(ModelNode::LensFlare)));
@@ -813,6 +855,7 @@ std::unique_ptr<Animation> MdlMdxReader::readAnimation(uint32_t offset) {
     std::string root(boost::to_lower_copy(_mdl.readString(32)));
     ArrayDefinition eventArrayDef(readArrayDefinition());
     _mdl.skipBytes(4); // unknown
+    ensureInModel(eventArrayDef, kFileEventBytes);
     hold(sizeof(Animation) + kSharedBlockBytes + std::uint64_t {eventArrayDef.count} * 2 * sizeof(Animation::Event));
 
     std::shared_ptr<ModelNode> rootNode(readNodes(offRootNode, nullptr, false, true));
