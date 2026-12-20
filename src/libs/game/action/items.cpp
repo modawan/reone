@@ -75,10 +75,7 @@ bool GiveItemAction::queue(Game &game, Object &giver, std::shared_ptr<Item> item
 // a creature that receives it, both told unless it is credits. A party
 // member that receives an item a script gave reports it in the status
 // summary. A placeable that receives one announces it acquired from the
-// item's possessor before the give. A creature that receives one runs its
-// disturbed script for the stack that holds it, disturbed by the item's
-// holder before the give, unless it gave the item itself or its inventory
-// held the item already, as party members sharing the party inventory do.
+// item's possessor before the give.
 void GiveItemAction::execute(std::shared_ptr<Action> self, Object &actor, float dt) {
     auto &party = _game.party();
     if (auto *giver = dyn_cast<Creature>(&actor)) {
@@ -98,14 +95,6 @@ void GiveItemAction::execute(std::shared_ptr<Action> self, Object &actor, float 
             // The card a pazaak card item stands for is its model variation,
             // counted from one.
             party.removePazaakCards(_item->modelVariation() - 1, _item->stackSize());
-        }
-    }
-    // The item's holder before the give disturbs the receiver: the creature
-    // holding the item, or holding the item it is inside.
-    uint32_t disturber = _item->owner();
-    if (auto holder = _game.getObjectById<Item>(disturber)) {
-        if (_game.getObjectById<Creature>(holder->owner())) {
-            disturber = holder->owner();
         }
     }
     std::shared_ptr<Item> split;
@@ -128,25 +117,18 @@ void GiveItemAction::execute(std::shared_ptr<Action> self, Object &actor, float 
         const std::string name = _item->localizedName();
         auto receiver = party.sharedInventoryReceiver(_giveTo);
         const bool alreadyHeld = _item->owner() == receiver->id() && !_item->isEquipped();
-        ItemTransfer delivered;
         if (split) {
             // Part of a stack leaves its possessor as the whole stack would.
             if (!alreadyHeld) {
                 split->announceSplitLoss(*_item, feedback);
             }
             _game.party().noteItemReceived(*split, *receiver, _game.getObjectById(_item->owner()).get());
-            delivered = {true, receiver->addItem(split)};
-            announceAcquiredBy(split, delivered.held, *_giveTo, feedback);
+            announceAcquiredBy(split, receiver->addItem(split), *_giveTo, feedback);
         } else {
-            delivered = giveItemToCreature(_game, _item, *receiver, *_giveTo, feedback);
+            giveItemToCreature(_game, _item, *receiver, *_giveTo, feedback);
         }
         if (_givenByScript && party.isMember(*_giveTo)) {
             _game.submitStatusSummary(StatusSummaryCategory::ItemsReceived, 0, {name});
-        }
-        if (delivered && !alreadyHeld && disturber != _giveTo->id()) {
-            // A counted item, such as credits, leaves no stack to name.
-            const uint32_t held = delivered.held ? delivered.held->id() : script::kObjectInvalid;
-            static_cast<Creature &>(*_giveTo).runOnDisturbed(disturber, InventoryDisturbType::Added, held);
         }
         break;
     }
@@ -179,24 +161,18 @@ std::shared_ptr<Action> GiveItemAction::restore(const SavedActionRecord &record,
 // A creature or placeable takes the item. A placeable announces it acquired
 // from the item's possessor. A creature acquires it as given items are,
 // told; one that takes it from a party member reports the item lost in the
-// status summary. A creature the item is taken from runs its disturbed
-// script, disturbed by the taker, for the taker's stack that holds the item,
-// as an item merged into a stack is gone. A take between creatures sharing
-// the party inventory moves nothing and is neither.
+// status summary. A take between creatures sharing the party inventory moves
+// nothing and reports nothing.
 void TakeItemAction::execute(std::shared_ptr<Action> self, Object &actor, float dt) {
     auto &party = _game.party();
-    ItemTransfer taken;
-    bool alreadyHeld = false;
     switch (actor.type()) {
-    case ObjectType::Placeable: {
-        const auto held = static_cast<Placeable &>(actor).receiveItem(_item);
-        taken = {held != nullptr, held};
+    case ObjectType::Placeable:
+        static_cast<Placeable &>(actor).receiveItem(_item);
         break;
-    }
     case ObjectType::Creature: {
         auto receiver = party.sharedInventoryReceiver(_game.getObjectById(actor.id()));
-        alreadyHeld = _item->owner() == receiver->id() && !_item->isEquipped();
-        taken = giveItemToCreature(_game, _item, *receiver, actor, true);
+        const bool alreadyHeld = _item->owner() == receiver->id() && !_item->isEquipped();
+        const auto taken = giveItemToCreature(_game, _item, *receiver, actor, true);
         if (taken && !alreadyHeld && party.isMember(*_takeFrom)) {
             _game.submitStatusSummary(StatusSummaryCategory::ItemsLost);
         }
@@ -204,11 +180,6 @@ void TakeItemAction::execute(std::shared_ptr<Action> self, Object &actor, float 
     }
     default:
         break;
-    }
-    if (auto *owner = dyn_cast<Creature>(_takeFrom.get()); owner && taken && !alreadyHeld && owner != &actor) {
-        // A counted item, such as credits, leaves no stack to name.
-        const uint32_t held = taken.held ? taken.held->id() : script::kObjectInvalid;
-        owner->runOnDisturbed(actor.id(), InventoryDisturbType::Removed, held);
     }
     complete();
 }
