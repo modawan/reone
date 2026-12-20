@@ -382,8 +382,7 @@ SaveMetadataInput Game::buildSaveMetadata(const SaveRequest &request) const {
     // The loading screen's hints are saved where their turns stand.
     _loadScreenHints.saveTurns(metadata.gameplayHint, metadata.storyHint, metadata.storyHints);
 
-    // The content and the portraits start as the description the game was
-    // loaded with has them.
+    // The content starts as the description the game was loaded with has it.
     auto shadow = _saveResourceShadows.find({SaveResourceKind::Nfo, {}});
     if (shadow) {
         const auto &nfo = shadow->record();
@@ -392,14 +391,11 @@ SaveMetadataInput Game::buildSaveMetadata(const SaveRequest &request) const {
             metadata.liveContentNames[i] = nfo.getString(
                 "LIVE" + std::to_string(i + 1));
         }
-        for (size_t i = 0; i < metadata.portraits.size(); ++i) {
-            metadata.portraits[i] = nfo.getString(
-                "PORTRAIT" + std::to_string(i));
-        }
     }
 
-    // A save shows each member's portrait for its good/evil; a portrait ID
-    // that names no row gives the creature's own portrait resref.
+    // A save shows the party as it stands: each member's portrait for its
+    // good/evil, and none in a place no member holds. A portrait ID that
+    // names no row gives the creature's own portrait resref.
     auto livePortrait = [](const std::shared_ptr<Creature> &creature) {
         return creature ? creature->portraitResRefForGoodEvil() : std::string();
     };
