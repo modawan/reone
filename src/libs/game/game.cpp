@@ -14041,7 +14041,6 @@ void Game::consoleCastSpellAtObject(const ConsoleArgs &args) {
     consoleCheckUsage(args, 1, 3, "spell ischeat item");
 
     auto leader = getConsoleLeader();
-    auto target = getConsoleTargetObject();
 
     std::optional<SpellType> spellType = args.getEnum<SpellType>(1);
     if (!spellType) {
@@ -14052,6 +14051,9 @@ void Game::consoleCastSpellAtObject(const ConsoleArgs &args) {
     if (!spell) {
         throw std::runtime_error("Unknown spell");
     }
+    // A power of personal range goes on the leader whatever is selected, as
+    // the personal action bar casts it.
+    std::shared_ptr<Object> target = spell->personalRange() ? leader : getConsoleTargetObject();
 
     bool cheat = args.get<int>(2).value_or(false);
     std::optional<std::string_view> spellItem = args[3];

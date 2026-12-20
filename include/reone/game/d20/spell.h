@@ -140,6 +140,8 @@ struct Spell {
     float range {0.0f};
     /** The spells.2da range tag as written. */
     std::string rangeTag;
+    /** Whether the range is personal: the power is cast at its caster, though it may affect others too. */
+    bool personalRange() const { return !rangeTag.empty() && rangeTag.front() == 'P'; }
     /**
      * The least distance the power menu offers the power at, from the row of
      * its range tag; none when the tag names no range (see
