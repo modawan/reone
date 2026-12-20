@@ -49,6 +49,17 @@ enum class ModelUsage {
     Minigame
 };
 
+/**
+ * Which blended models are drawn before which when one is seen through
+ * another. Each is drawn over what is drawn before it.
+ */
+enum class BlendedModelOrder {
+    /** Characters, then the rest, then doors, then lightsabers. */
+    CharactersFirst,
+    /** Doors, then the rest, then characters; under Force Sight the rest, then characters, then doors. */
+    DoorsFirst
+};
+
 struct AnimationFlags {
     static constexpr int loop = 1;
     static constexpr int fireForget = 2;

@@ -291,6 +291,7 @@ public:
     virtual void setFog(FogProperties fog) = 0;
 
     virtual void setWind(WindProperties wind) = 0;
+    virtual void setBlendedModelOrder(BlendedModelOrder order) = 0;
     /** The wind's velocity at a point, gusts included. */
     virtual glm::vec3 windAt(const glm::vec3 &position) const = 0;
 
@@ -390,6 +391,7 @@ public:
 
     void renderShadows(IRenderPass &pass);
     void renderOpaque(IRenderPass &pass);
+    void renderOrderedBlended(IRenderPass &pass);
     void renderTransparent(IRenderPass &pass);
     void renderLensFlares(IRenderPass &pass);
 
@@ -479,6 +481,7 @@ public:
     // Wind
 
     void setWind(WindProperties wind) override;
+    void setBlendedModelOrder(BlendedModelOrder order) override { _blendedModelOrder = order; }
     glm::vec3 windAt(const glm::vec3 &position) const override;
 
     // END Wind
@@ -616,6 +619,18 @@ private:
     std::vector<MeshSceneNode *> _transparentMeshes;
     /** The transparent meshes that write their depth before they are blended. */
     std::vector<MeshSceneNode *> _blendedDepthMeshes;
+    /**
+     * The blended meshes that write their depth, in the order they are
+     * drawn over the opaque picture: a room's first, the background and
+     * then by texture from the most solid to the least; then each model's,
+     * those with no faded mesh before those with one, by its kind and from
+     * the farthest to the nearest, a model's own in the order its file
+     * holds them.
+     */
+    std::vector<MeshSceneNode *> _orderedBlendedMeshes;
+    BlendedModelOrder _blendedModelOrder {BlendedModelOrder::CharactersFirst};
+
+    void sortOrderedBlendedMeshes();
     std::vector<MeshSceneNode *> _shellMeshes;
     std::vector<MeshSceneNode *> _shadowMeshes;
     std::vector<LightSceneNode *> _lights;

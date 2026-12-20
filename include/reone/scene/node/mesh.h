@@ -83,6 +83,15 @@ public:
 
     void setMainTexture(std::shared_ptr<graphics::Texture> texture) override;
     void setEnvironmentMap(std::shared_ptr<graphics::Texture> texture) override;
+    /** The texture the mesh is drawn with, if it has one. */
+    const graphics::Texture *diffuseTexture() const { return _nodeTextures.diffuse.get(); }
+    /**
+     * Where the mesh comes among its model's meshes, in the order the
+     * model's file holds them; the meshes of a model the file refers to
+     * are counted where it refers to it.
+     */
+    int orderInModel() const { return _orderInModel; }
+    void setOrderInModel(int order) { _orderInModel = order; }
     float alpha() const { return _alpha; }
     const glm::vec3 &selfIllumColor() const { return _selfIllumColor; }
     void setAlpha(float alpha) { _alpha = alpha; }
@@ -154,6 +163,7 @@ private:
 
     glm::vec2 _uvOffset {0.0f};
     float _alpha {1.0f};
+    int _orderInModel {0};
     glm::vec3 _selfIllumColor {0.0f};
 
     std::unique_ptr<ProjectedBeam> _projectedBeam;

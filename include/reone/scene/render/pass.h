@@ -47,6 +47,11 @@ enum class RenderPassName {
     DirLightShadowsPass,
     PointLightShadows,
     OpaqueGeometry,
+    /**
+     * The blended model meshes, each drawn once over the opaque picture and
+     * writing its depth where it shows, so each hides what is drawn after it.
+     */
+    OrderedBlendedGeometry,
     /** The blended model meshes write their depth, so what they cover stays hidden. */
     BlendedGeometryDepth,
     TransparentGeometry,

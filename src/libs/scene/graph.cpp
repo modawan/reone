@@ -17,6 +17,8 @@
 
 #include "reone/scene/graph.h"
 
+#include <algorithm>
+
 #include "reone/audio/context.h"
 #include "reone/audio/di/services.h"
 #include "reone/audio/source.h"
@@ -188,7 +190,7 @@ void SceneGraph::releaseUnheldNodes() {
     for (auto *emitter : _emitters) {
         keep(emitter);
     }
-    for (auto *meshes : {&_opaqueMeshes, &_transparentMeshes, &_blendedDepthMeshes, &_shellMeshes, &_shadowMeshes}) {
+    for (auto *meshes : {&_opaqueMeshes, &_transparentMeshes, &_blendedDepthMeshes, &_orderedBlendedMeshes, &_shellMeshes, &_shadowMeshes}) {
         for (auto *mesh : *meshes) {
             keep(mesh);
         }
@@ -530,6 +532,7 @@ void SceneGraph::refresh() {
     _opaqueMeshes.clear();
     _transparentMeshes.clear();
     _blendedDepthMeshes.clear();
+    _orderedBlendedMeshes.clear();
     _shellMeshes.clear();
     _shadowMeshes.clear();
     _lights.clear();
@@ -580,9 +583,17 @@ void SceneGraph::refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool
         if (shouldRender) {
             // Sort model nodes into transparent and opaque
             if (modelNode.isTransparent()) {
-                _transparentMeshes.push_back(&modelNode);
-                if (modelNode.writesBlendedDepth()) {
-                    _blendedDepthMeshes.push_back(&modelNode);
+                // A blended mesh that writes its depth is drawn once, in
+                // order, over the opaque picture. A hologram, an additive
+                // mesh and a model shown through Force Sight blend with the
+                // rest of the transparent geometry.
+                if (modelNode.writesBlendedDepth() && !modelNode.isHologram()) {
+                    _orderedBlendedMeshes.push_back(&modelNode);
+                } else {
+                    _transparentMeshes.push_back(&modelNode);
+                    if (modelNode.writesBlendedDepth()) {
+                        _blendedDepthMeshes.push_back(&modelNode);
+                    }
                 }
             } else {
                 _opaqueMeshes.push_back(&modelNode);
@@ -807,6 +818,12 @@ Texture &SceneGraph::render(const glm::ivec2 &dim) {
         pipeline.inRenderPass(RenderPassName::OpaqueGeometry, [this](auto &pass) {
             renderOpaque(pass);
         });
+        if (!_orderedBlendedMeshes.empty()) {
+            sortOrderedBlendedMeshes();
+            pipeline.inRenderPass(RenderPassName::OrderedBlendedGeometry, [this](auto &pass) {
+                renderOrderedBlended(pass);
+            });
+        }
         pipeline.inRenderPass(RenderPassName::BlendedGeometryDepth, [this](auto &pass) {
             R_PROFILE_ZONE("blended depth");
             for (auto &mesh : _blendedDepthMeshes) {
@@ -890,6 +907,160 @@ void SceneGraph::renderOpaque(IRenderPass &pass) {
                 trigger->render(pass);
             }
         }
+    }
+}
+
+// Where a blended model is drawn among the others: a room's surfaces first,
+// an effect last, and between them the models with no faded mesh before
+// those with one, each by the model's kind.
+static int blendedModelRank(const ModelSceneNode &model, bool faded, BlendedModelOrder order, bool forceSight) {
+    static constexpr int kNumKinds = 4;
+    if (model.usage() == ModelUsage::Room) {
+        return 0;
+    }
+    int classification = model.model().classification();
+    if ((classification & MdlClassification::effect) != 0) {
+        return 1 + 2 * kNumKinds;
+    }
+    bool character = (classification & MdlClassification::character) != 0;
+    bool door = (classification & MdlClassification::door) != 0;
+    int kind;
+    if (order == BlendedModelOrder::CharactersFirst) {
+        if (character) {
+            kind = 0;
+        } else if ((classification & MdlClassification::lightsaber) != 0) {
+            kind = 3;
+        } else {
+            kind = door ? 2 : 1;
+        }
+    } else if (forceSight) {
+        // Characters and doors are drawn after everything else.
+        kind = door ? 2 : (character ? 1 : 0);
+    } else {
+        kind = door ? 0 : (character ? 2 : 1);
+    }
+    return 1 + (faded ? kNumKinds : 0) + kind;
+}
+
+// Whether a node stands for a model its own model's file refers to: such a
+// model is part of the one that refers to it. A model the game hangs from
+// another, a head from its body or a weapon from a hand, is not.
+static bool isReferenceNode(const SceneNode *node) {
+    return node && node->type() == SceneNodeType::Dummy &&
+           static_cast<const ModelNodeSceneNode *>(node)->modelNode().isReference();
+}
+
+// Whether any mesh of a model, or of a model its file refers to, is itself faded.
+static bool hasFadedMesh(const SceneNode &node) {
+    if (node.type() == SceneNodeType::Mesh) {
+        const auto &mesh = static_cast<const MeshSceneNode &>(node);
+        if (mesh.alpha() * mesh.model().fadeAlpha() < 1.0f) {
+            return true;
+        }
+    }
+    for (const auto &child : node.children()) {
+        if (child->type() == SceneNodeType::Model && !isReferenceNode(&node)) {
+            continue;
+        }
+        if (hasFadedMesh(*child)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The model a mesh's model is part of, or its own.
+static const ModelSceneNode &rootModel(const ModelSceneNode &model) {
+    const ModelSceneNode *root = &model;
+    while (isReferenceNode(root->parent())) {
+        const SceneNode *node = root->parent();
+        while (node && node->type() != SceneNodeType::Model) {
+            node = node->parent();
+        }
+        if (!node) {
+            break;
+        }
+        root = static_cast<const ModelSceneNode *>(node);
+    }
+    return *root;
+}
+
+void SceneGraph::sortOrderedBlendedMeshes() {
+    R_PROFILE_ZONE("SceneGraph::sortOrderedBlendedMeshes");
+    struct Key {
+        int rank;
+        // For a room's surface how much of its texture shows through; for a
+        // model's mesh how near its model is, as a negative.
+        float major;
+        size_t root; // the order its root model was first met in
+        int order;   // where it comes in its root model's file
+        MeshSceneNode *mesh;
+    };
+    struct Root {
+        const ModelSceneNode *model;
+        int rank;
+        float major;
+    };
+    static thread_local std::vector<Key> keys;
+    static thread_local std::vector<Root> roots;
+    keys.clear();
+    roots.clear();
+    bool forceSight = isForceSightEnabled();
+    glm::vec3 eye = _activeCamera->origin();
+    size_t rootIdx = 0;
+    for (auto *mesh : _orderedBlendedMeshes) {
+        const auto &root = rootModel(mesh->model());
+        // The meshes of a model mostly come one after another.
+        if (rootIdx >= roots.size() || roots[rootIdx].model != &root) {
+            auto it = std::find_if(roots.begin(), roots.end(), [&root](const Root &seen) { return seen.model == &root; });
+            rootIdx = static_cast<size_t>(it - roots.begin());
+            if (it == roots.end()) {
+                bool room = root.usage() == ModelUsage::Room;
+                roots.push_back(Root {&root,
+                                      blendedModelRank(root, !room && hasFadedMesh(root), _blendedModelOrder, forceSight),
+                                      room ? 0.0f : -glm::distance2(root.getWorldCenterOfAABB(), eye)});
+            }
+        }
+        float major = roots[rootIdx].major;
+        if (roots[rootIdx].rank == 0) {
+            // The background before any other, then by texture, the most
+            // solid first.
+            const auto *texture = mesh->diffuseTexture();
+            bool background = mesh->modelNode().mesh() && mesh->modelNode().mesh()->backgroundGeometry;
+            major = background ? -1.0f : 1.0f - (texture ? texture->alphaMean() : 0.0f);
+        }
+        keys.push_back(Key {roots[rootIdx].rank, major, rootIdx, mesh->orderInModel(), mesh});
+    }
+    // A room's surfaces of one texture stay as they were met. A model's
+    // meshes, and those of the models its file refers to, come in the order
+    // the file holds them, wherever a skinned mesh was met.
+    std::stable_sort(keys.begin(), keys.end(), [](const Key &l, const Key &r) {
+        if (l.rank != r.rank) {
+            return l.rank < r.rank;
+        }
+        if (l.major != r.major) {
+            return l.major < r.major;
+        }
+        if (l.rank == 0) {
+            return false;
+        }
+        if (l.root != r.root) {
+            return l.root < r.root;
+        }
+        return l.order < r.order;
+    });
+    for (size_t i = 0; i < keys.size(); ++i) {
+        _orderedBlendedMeshes[i] = keys[i].mesh;
+    }
+}
+
+void SceneGraph::renderOrderedBlended(IRenderPass &pass) {
+    R_PROFILE_ZONE("SceneGraph::renderOrderedBlended");
+    if (!_activeCamera || _renderWalkmeshes) {
+        return;
+    }
+    for (auto &mesh : _orderedBlendedMeshes) {
+        mesh->render(pass);
     }
 }
 
