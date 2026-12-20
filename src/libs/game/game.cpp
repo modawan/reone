@@ -1818,6 +1818,11 @@ void Game::updateFrame(float frameTime) {
         R_PROFILE_ZONE("GUI update");
         gui->update(_screen == Screen::Conversation && !_paused ? worldDt : dt);
     }
+    // A line the conversation took up in its update is shown through its own
+    // camera in this frame, not through the one its last line had.
+    if (_screen == Screen::Conversation) {
+        takeConversationCamera();
+    }
     if ((_screen == Screen::Turret || _screen == Screen::SwoopRace) && _hud) {
         _hud->updateMinigamePause(dt);
     }
@@ -6870,15 +6875,9 @@ void Game::updateCamera(float dt, float worldDt) {
     }
     auto &thirdPerson = *area.getCamera<ThirdPersonCamera>(CameraType::ThirdPerson);
     switch (_screen) {
-    case Screen::Conversation: {
-        int cameraId;
-        CameraType cameraType = getConversationCamera(cameraId);
-        if (cameraType == CameraType::Static) {
-            area.setStaticCamera(cameraId);
-        }
-        _cameraType = cameraType;
+    case Screen::Conversation:
+        takeConversationCamera();
         break;
-    }
     case Screen::InGame:
         if (_cameraType != CameraType::FirstPerson && _cameraType != CameraType::ThirdPerson) {
             _cameraType = CameraType::ThirdPerson;
@@ -11706,6 +11705,20 @@ void Game::renderHUD() {
 
 CameraType Game::getConversationCamera(int &cameraId) const {
     return _conversation->getCamera(cameraId);
+}
+
+// A conversation shows the scene through the camera of its shot. Until its
+// first line is spoken it has no shot, and the camera play had stays.
+void Game::takeConversationCamera() {
+    if (!_conversation || _conversation->isWaitingToSpeak()) {
+        return;
+    }
+    int cameraId;
+    CameraType cameraType = getConversationCamera(cameraId);
+    if (cameraType == CameraType::Static && _module) {
+        _module->area()->setStaticCamera(cameraId);
+    }
+    _cameraType = cameraType;
 }
 
 void Game::updateImGui(float dt) {

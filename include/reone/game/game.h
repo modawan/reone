@@ -3334,6 +3334,7 @@ private:
     /** The GUI \p screen shows; none for a screen without one. */
     GameGUI *guiForScreen(Screen screen) const;
     CameraType getConversationCamera(int &cameraId) const;
+    void takeConversationCamera();
 
     // Updates
 

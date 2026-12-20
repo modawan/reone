@@ -339,6 +339,8 @@ public:
     static void setConversation(Game &game, Conversation *conversation);
     /** Let conversations speak at once, as a second after arriving in a module. */
     static void letConversationsSpeak(Game &game);
+    static void holdConversations(Game &game);
+    static void takeConversationCamera(Game &game);
     static void setDialogGUI(Game &game, std::unique_ptr<DialogGUI> dialog);
     static void raiseTimingDiscontinuity(Game &game);
     static int loadFrames(const Game &game);
