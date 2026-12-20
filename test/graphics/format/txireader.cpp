@@ -41,3 +41,15 @@ TEST(TxiReader, should_load_txi) {
     EXPECT_EQ(static_cast<int>(Texture::Blending::Additive), static_cast<int>(features.blending));
     EXPECT_FLOAT_EQ(features.spacingR, 0.015625f);
 }
+
+TEST(TxiReader, should_load_the_mean_alpha_a_texture_gives) {
+    auto txiBytes = StringBuilder()
+                        .append("alphamean 0.25\n")
+                        .string();
+    auto txi = MemoryInputStream(txiBytes);
+    auto reader = TxiReader();
+
+    reader.load(txi);
+
+    EXPECT_FLOAT_EQ(0.25f, reader.features().alphaMean);
+}

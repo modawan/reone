@@ -77,6 +77,8 @@ public:
         float waterAlpha {-1.0f};
         bool cube {false};
         bool decal {false};
+        /** The mean of the alpha of the pixels, where the texture's own text gives one; negative where it gives none. */
+        float alphaMean {-1.0f};
 
         // Companion textures
 
@@ -157,6 +159,15 @@ public:
     const std::vector<Layer> &layers() const { return _layers; }
     const Features &features() const { return _features; }
     /**
+     * The mean of the alpha of the pixels, from none of them showing (0) to
+     * all of them solid (1): what the texture's own text gives, or else
+     * what its file gives or its pixels come to.
+     */
+    float alphaMean() const { return _features.alphaMean >= 0.0f ? _features.alphaMean : _alphaMean; }
+    void setAlphaMean(float mean) { _alphaMean = mean; }
+    /** Works the mean alpha out from the pixels of the first layer, where they are stored one byte a channel with alpha. */
+    void setAlphaMeanFromPixels();
+    /**
      * The blending an image of the texture is drawn with: additive when its
      * TXI asks for it, normal otherwise.
      */
@@ -217,6 +228,7 @@ private:
     PixelFormat _pixelFormat {PixelFormat::BGR8};
     std::vector<Layer> _layers; /**< either one for 2D textures, or six for cube maps */
     Features _features;
+    float _alphaMean {1.0f};
     /** A cube map's frames after this one (setCubeFrames). */
     std::vector<std::shared_ptr<Texture>> _cubeFrames;
 

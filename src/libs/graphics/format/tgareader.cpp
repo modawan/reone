@@ -183,6 +183,7 @@ void TgaReader::loadTexture() {
     }
     _texture = std::make_shared<Texture>(_resRef, TextureType::TwoDim, getTextureProperties(_usage));
     _texture->setPixels(_width, _height, format, std::move(layers));
+    _texture->setAlphaMeanFromPixels();
 }
 
 // Each face of a cube map can hold a grid of frames, each frame a cube map
