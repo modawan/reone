@@ -28,17 +28,9 @@ int Material::featureMask() const {
     int mask = 0;
     if (const Texture *main = mainTexture()) {
         const auto &mainTex = *main;
-        switch (mainTex.features().blending) {
-        case Texture::Blending::PunchThrough:
-            mask |= UniformsFeatureFlags::hashedalphatest;
-            break;
-        case Texture::Blending::Additive:
-            if (!texture<TextureUnits::envMap>() && !texture<TextureUnits::envMapCube>()) {
-                mask |= UniformsFeatureFlags::additive;
-            }
-            break;
-        default:
-            break;
+        mask |= mainTex.imageFeatureMask();
+        if (mainTex.features().blending == Texture::Blending::Additive && !texture<TextureUnits::envMap>() && !texture<TextureUnits::envMapCube>()) {
+            mask |= UniformsFeatureFlags::additive;
         }
         if (mainTex.features().waterAlpha != -1.0f) {
             mask |= UniformsFeatureFlags::water;
