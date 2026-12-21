@@ -86,6 +86,8 @@ public:
     void hoverOnOpening(glm::ivec2 pointer) override;
     void update(float dt) override;
     void render() override;
+    /** The page shown or the menu's own frame covers the screen. */
+    bool coversScreen() const override;
     /**
      * Draws TSL's effect stacks over the main portrait, above the bar, unless
      * the page covers the bar.

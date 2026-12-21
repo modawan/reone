@@ -4521,8 +4521,13 @@ void Game::renderScene() {
         _lastRenderedSceneOutput = nullptr;
         return;
     }
-    // A station covers the world, which is not drawn while it is up.
+    // A station, or a screen over a background, covers the world, which is
+    // not drawn while it is up. The picture last drawn stays the one a save
+    // shows.
     if (isStationScreen(_screen)) {
+        return;
+    }
+    if (auto gui = getScreenGUI(); gui && gui->coversScreen()) {
         return;
     }
     auto &scene = _services.scene.graphs.get(kSceneMain);

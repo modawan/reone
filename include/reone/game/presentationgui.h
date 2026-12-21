@@ -115,6 +115,9 @@ public:
      */
     virtual bool coversInGameMenu() const { return false; }
 
+    /** Whether the screen covers the whole of what is behind it, as one over a background does. */
+    virtual bool coversScreen() const;
+
 protected:
     friend class HUDTestAccess;
 
