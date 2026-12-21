@@ -428,10 +428,14 @@ void Area::setPlayerRestrictMode(int value) {
 
 void Area::restoreRestrictions(const Gff &git) {
     auto properties = git.findStruct("AreaProperties");
+    if (!properties) {
+        return;
+    }
     uint8_t mode = 0;
-    if (properties && properties->readByte(mode, "RestrictMode")) {
+    if (properties->readByte(mode, "RestrictMode")) {
         _playerRestrictMode = mode;
     }
+    properties->readBool(_transitDisabled, "DisableTransit");
 }
 
 void Area::setTransitionPending(bool pending, int id) {

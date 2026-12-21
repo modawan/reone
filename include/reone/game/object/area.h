@@ -715,10 +715,10 @@ public:
     /** Setting restrict mode on, or to another value, ends the party's stealth. */
     void setPlayerRestrictMode(int value);
     /**
-     * Takes the restrict mode from the area's saved state, leaving the party's
-     * stealth as it is. Only for a save loaded where it was made: an area
-     * entered again starts with its area file's mode, as scripts can turn the
-     * mode on just before they send the party elsewhere.
+     * Takes the restrict mode and TSL's disabled transit from the area's saved
+     * state, leaving the party's stealth as it is. Only for a save loaded where
+     * it was made: an area entered again starts with its area file's settings,
+     * as scripts can set them just before they send the party elsewhere.
      */
     void restoreRestrictions(const resource::Gff &git);
     const ObjectList &objects() const { return _objects; }
@@ -1104,7 +1104,7 @@ private:
     uint8_t _transitionPendingNextId {0};
     uint8_t _transitionPendingCurrentId {0};
     int _unescapable {0};
-    /** TSL: whether transit out of the area is disabled, as the area file says. */
+    /** TSL: whether transit out of the area is disabled, as the area file or a script says. */
     bool _transitDisabled {false};
     scene::GrassProperties _grass;
     /** The rooms' grass has been made: grass has been shown in the area. */
