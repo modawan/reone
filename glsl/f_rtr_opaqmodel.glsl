@@ -3,13 +3,12 @@
 
 #include "i_fog.glsl"
 #include "i_forcesight.glsl"
-#include "i_hash.glsl"
 #include "i_lighting.glsl"
 #include "i_math.glsl"
 
 #include "i_envmap.glsl"
-#include "i_hashedalpha.glsl"
 #include "i_normalmap.glsl"
+#include "i_punchthrough.glsl"
 #include "i_shadowmap.glsl"
 
 uniform sampler2D sMainTex;
@@ -36,13 +35,8 @@ void main() {
     vec4 mainTexSample = isFeatureEnabled(FEATURE_MAINTEXARRAY)
                              ? texture(sMainTexArray, vec3(uv, uMainTexFrame))
                              : texture(sMainTex, uv);
-    if (!isFeatureEnabled(FEATURE_ENVMAP)) {
-        if (isFeatureEnabled(FEATURE_HASHEDALPHATEST)) {
-            hashedAlphaTest(mainTexSample.a, fragPosWorld.xyz);
-        } else if (mainTexSample.a == 0.0 && !isFeatureEnabled(FEATURE_NORMALMAP) && !isFeatureEnabled(FEATURE_BUMPMAP)) {
-            // A mesh with a bump map is solid whatever its alpha (MeshSceneNode::isTransparent).
-            discard;
-        }
+    if (!isSurfaceShown(mainTexSample.a * uColor.a)) {
+        discard;
     }
     vec3 normal = normalize(fragNormalWorld);
     if (isFeatureEnabled(FEATURE_NORMALMAP)) {

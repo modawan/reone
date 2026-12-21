@@ -51,7 +51,6 @@ struct UniformsFeatureFlags {
     static constexpr int water = 1 << 8;
     static constexpr int fog = 1 << 9;
     static constexpr int fixedsize = 1 << 10;
-    static constexpr int hashedalphatest = 1 << 11;
     static constexpr int additive = 1 << 12;
     static constexpr int envmapcube = 1 << 13;
     static constexpr int staticobj = 1 << 14;

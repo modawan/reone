@@ -9,7 +9,6 @@ const int FEATURE_SHADOWS = 1 << 7;
 const int FEATURE_WATER = 1 << 8;
 const int FEATURE_FOG = 1 << 9;
 const int FEATURE_FIXEDSIZE = 1 << 10;
-const int FEATURE_HASHEDALPHATEST = 1 << 11;
 const int FEATURE_ADDITIVE = 1 << 12;
 const int FEATURE_ENVMAPCUBE = 1 << 13;
 const int FEATURE_STATIC = 1 << 14;

@@ -19,6 +19,20 @@
 // alpha is above this, and not drawn elsewhere.
 const float PUNCHTHROUGH_ALPHA = 0.35;
 
+// Whether a model's surface shows at an alpha. One with an environment map
+// always does, as its alpha says how little it reflects. One that punches
+// through does above the threshold. Any other does unless it is fully clear,
+// and with a bump map even then (MeshSceneNode::isTransparent).
+bool isSurfaceShown(float alpha) {
+    if (isFeatureEnabled(FEATURE_ENVMAP)) {
+        return true;
+    }
+    if (isFeatureEnabled(FEATURE_PUNCHTHROUGH)) {
+        return alpha > PUNCHTHROUGH_ALPHA;
+    }
+    return alpha > 0.0 || isFeatureEnabled(FEATURE_NORMALMAP) || isFeatureEnabled(FEATURE_BUMPMAP);
+}
+
 vec4 punchThrough(vec4 color) {
     if (!isFeatureEnabled(FEATURE_PUNCHTHROUGH)) {
         return color;
