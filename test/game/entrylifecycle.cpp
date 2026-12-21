@@ -269,6 +269,17 @@ struct EntryLifecycleFixture : TestWithParam<GameID> {
             }));
     }
 
+    /** Serve a module whose area was saved with its restrict mode on. */
+    void serveRestrictedModule() {
+        serveModule(/*savedModuleSnapshot=*/true);
+        auto properties = Gff::Builder()
+                              .field(Gff::Field::newByte("RestrictMode", 1))
+                              .build();
+        areaGit = Gff::Builder()
+                      .field(Gff::Field::newStruct("AreaProperties", properties))
+                      .build();
+    }
+
     /** How many times the load asked for a given authored hook. */
     int dispatchCount(const std::string &resRef) const {
         return static_cast<int>(std::count_if(
@@ -330,6 +341,19 @@ size_t reone::game::TestGameModule::delayedActionCount(const Object &object) {
         }
     }
     return count;
+}
+
+bool reone::game::TestGameModule::loadEntryAutosave(Game &game, const std::string &module) {
+    auto prepared = game.prepareDestinationModule(
+        module,
+        /*initialSaveRestore=*/true,
+        game._services.resource.director.committedSaveWorkingState());
+    prepared.placesPartyAtEntry = true;
+    return game.loadPreparedModule(
+        std::move(prepared),
+        "",
+        /*initialSaveRestore=*/true,
+        /*resourcesCommitted=*/false);
 }
 
 // Entering a module for the first time runs both authored hooks, and neither
@@ -441,6 +465,32 @@ TEST_P(EntryLifecycleFixture, the_restore_answer_does_not_outlive_the_load) {
 
     ASSERT_THAT(observedDuring(kOnEnterScript), Optional(true));
     EXPECT_FALSE(game->isLoadingFromSaveGame());
+}
+
+TEST_P(EntryLifecycleFixture, a_save_loaded_where_it_was_made_brings_back_the_restrict_mode) {
+    serveRestrictedModule();
+
+    ASSERT_TRUE(game->loadModule("module_b", "", /*initialSaveRestore=*/true));
+
+    EXPECT_EQ(1, game->module()->area()->playerRestrictMode());
+}
+
+// A script can turn the mode on just before it sends the party elsewhere, and
+// nothing turns it off when they come back.
+TEST_P(EntryLifecycleFixture, an_area_entered_again_starts_with_its_own_restrict_mode) {
+    serveRestrictedModule();
+
+    ASSERT_TRUE(game->loadModule("module_b"));
+
+    EXPECT_EQ(0, game->module()->area()->playerRestrictMode());
+}
+
+TEST_P(EntryLifecycleFixture, an_entry_autosave_does_not_bring_back_the_restrict_mode) {
+    serveRestrictedModule();
+
+    ASSERT_TRUE(TestGameModule::loadEntryAutosave(*game, "module_b"));
+
+    EXPECT_EQ(0, game->module()->area()->playerRestrictMode());
 }
 
 // Rebuilding the party and the area's creatures must not make the module look
