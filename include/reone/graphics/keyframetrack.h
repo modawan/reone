@@ -29,6 +29,13 @@ public:
         Value value {Value()};
     };
 
+    void reserve(size_t count, bool curved = false) {
+        _keyframes.reserve(count);
+        if (curved) {
+            _handles.reserve(count);
+        }
+    }
+
     void add(float time, Value value) {
         Keyframe kf;
         kf.time = time;

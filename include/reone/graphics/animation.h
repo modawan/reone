@@ -17,11 +17,11 @@
 
 #pragma once
 
+#include "animationnode.h"
+
 namespace reone {
 
 namespace graphics {
-
-class ModelNode;
 
 class Animation : boost::noncopyable {
 public:
@@ -35,17 +35,17 @@ public:
         float length,
         float transitionTime,
         std::string root,
-        std::shared_ptr<ModelNode> rootNode,
+        std::shared_ptr<AnimationNode> rootNode,
         std::vector<Event> events);
 
-    std::shared_ptr<ModelNode> getNodeByNumber(uint16_t number) const;
-    std::shared_ptr<ModelNode> getNodeByName(const std::string &name) const;
+    std::shared_ptr<AnimationNode> getNodeByNumber(uint16_t number) const;
+    std::shared_ptr<AnimationNode> getNodeByName(const std::string &name) const;
 
     const std::string &name() const { return _name; }
     float length() const { return _length; }
     float transitionTime() const { return _transitionTime; }
     const std::string &root() const { return _root; }
-    std::shared_ptr<ModelNode> rootNode() const { return _rootNode; }
+    std::shared_ptr<AnimationNode> rootNode() const { return _rootNode; }
     const std::vector<Event> &events() const { return _events; }
 
 private:
@@ -53,13 +53,8 @@ private:
     float _length {0.0f};
     float _transitionTime {0.0f};
     std::string _root;
-    std::shared_ptr<ModelNode> _rootNode;
+    std::shared_ptr<AnimationNode> _rootNode;
     std::vector<Event> _events;
-
-    std::unordered_map<uint16_t, std::shared_ptr<ModelNode>> _nodeByNumber;
-    std::unordered_map<std::string, std::shared_ptr<ModelNode>> _nodeByName;
-
-    void fillLookups();
 };
 
 } // namespace graphics

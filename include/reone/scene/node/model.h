@@ -502,7 +502,7 @@ private:
     void updateAnimations(float dt);
     void updateAnimationChannel(AnimationChannel &channel, float dt);
     void rearmSingleEmitters(const std::string &animationRoot);
-    void computeAnimationStates(AnimationChannel &channel, float time, const graphics::ModelNode &modelNode, const graphics::ModelNode &animNode);
+    void computeAnimationStates(AnimationChannel &channel, float time, const graphics::ModelNode &modelNode, const graphics::AnimationNode &animNode);
     void applyAnimationStates(const graphics::ModelNode &modelNode, size_t layers);
     /** A node's pose beneath the layers last frame (see _basePoseByNodeNumber). */
     glm::mat4 basePose(uint16_t number, const SceneNode &node) const;

@@ -130,8 +130,7 @@ std::shared_ptr<Model> newPreviewModel(const std::string &name, bool withCameraH
             1, "camerahook", glm::vec3(0.0f, -5.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
         rootNode->addChild(hook);
     }
-    auto animRootNode = std::make_shared<ModelNode>(
-        0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
     animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(4.0f, 0.0f, 0.0f));
     auto animation = std::make_shared<Animation>(

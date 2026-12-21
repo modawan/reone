@@ -56,6 +56,23 @@ public:
     ~MockUser() {}
 };
 
+TEST(Animation, looks_up_the_last_sibling_first_when_a_clip_reuses_a_node_number_or_name) {
+    auto root = std::make_shared<AnimationNode>(0, "root");
+    auto first = std::make_shared<AnimationNode>(1, "hook");
+    auto branch = std::make_shared<AnimationNode>(2, "branch");
+    auto last = std::make_shared<AnimationNode>(1, "hook");
+    root->addChild(first);
+    root->addChild(branch);
+    branch->addChild(last);
+    Animation clip("track", 1.0f, 0.0f, "", root, {});
+
+    EXPECT_EQ(root, clip.getNodeByNumber(0));
+    EXPECT_EQ(last, clip.getNodeByNumber(1));
+    EXPECT_EQ(last, clip.getNodeByName("hook"));
+    EXPECT_FALSE(clip.getNodeByName("missing"));
+    EXPECT_FALSE(clip.getNodeByNumber(3));
+}
+
 TEST(SceneInitializer, defaults_to_orthographic_projection_and_default_depth) {
     auto graphicsOpt = GraphicsOptions();
     auto pipelineFactory = MockRenderPipelineFactory();
@@ -287,8 +304,7 @@ struct OverlayModelFixture {
         rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f),
                                                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         for (const auto &name : names) {
-            auto animRoot = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f),
-                                                        glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+            auto animRoot = std::make_shared<AnimationNode>(0, "root_node");
             animations.push_back(std::make_shared<Animation>(
                 name, 0.0f, 0.0f, "", animRoot, std::vector<Animation::Event>()));
         }
@@ -399,7 +415,7 @@ TEST(ModelSceneNode, should_play_single_fire_forget_animation) {
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
 
-    auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
     animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
 
@@ -455,9 +471,7 @@ TEST(ModelSceneNode, should_retarget_external_animation_root_to_live_model_root)
     auto liveRoot = std::make_shared<ModelNode>(
         0, "pmbbs", glm::vec3(0.0f),
         glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    auto proxyRoot = std::make_shared<ModelNode>(
-        0, "m12aa_c01_char01", glm::vec3(0.0f),
-        glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto proxyRoot = std::make_shared<AnimationNode>(0, "m12aa_c01_char01");
     proxyRoot->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     proxyRoot->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(4.0f, 5.0f, 6.0f));
 
@@ -512,9 +526,7 @@ TEST(ModelSceneNode, should_animate_whole_model_when_animation_root_names_a_miss
     auto rootNode = std::make_shared<ModelNode>(
         0, "planet_04", glm::vec3(0.0f),
         glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    auto animRootNode = std::make_shared<ModelNode>(
-        0, "planet_03", glm::vec3(0.0f),
-        glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto animRootNode = std::make_shared<AnimationNode>(0, "planet_03");
     animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
 
@@ -570,7 +582,7 @@ TEST(ModelSceneNode, should_animate_only_the_branch_an_animation_tree_holds) {
         }
         return node;
     };
-    auto addPositionTrack = [](ModelNode &node, glm::vec3 end) {
+    auto addPositionTrack = [](AnimationNode &node, glm::vec3 end) {
         node.vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
         node.vectorTracks()[ControllerTypes::position].add(1.0f, end);
     };
@@ -580,9 +592,11 @@ TEST(ModelSceneNode, should_animate_only_the_branch_an_animation_tree_holds) {
     makeNode(2, "hand", true, arm.get());
     makeNode(3, "leg", true, rootNode.get());
 
-    auto animRootNode = makeNode(0, "root_node", false, nullptr);
-    auto animArm = makeNode(1, "arm", false, animRootNode.get());
-    auto animHand = makeNode(2, "hand", false, animArm.get());
+    auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
+    auto animArm = std::make_shared<AnimationNode>(1, "arm");
+    animRootNode->addChild(animArm);
+    auto animHand = std::make_shared<AnimationNode>(2, "hand");
+    animArm->addChild(animHand);
     addPositionTrack(*animArm, glm::vec3(1.0f, 2.0f, 3.0f));
     addPositionTrack(*animHand, glm::vec3(4.0f, 5.0f, 6.0f));
 
@@ -646,7 +660,7 @@ TEST(ModelSceneNode, should_not_animate_nodes_above_the_models_animation_root) {
         }
         return node;
     };
-    auto addPositionTrack = [](ModelNode &node, glm::vec3 end) {
+    auto addPositionTrack = [](AnimationNode &node, glm::vec3 end) {
         node.vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
         node.vectorTracks()[ControllerTypes::position].add(1.0f, end);
     };
@@ -654,8 +668,9 @@ TEST(ModelSceneNode, should_not_animate_nodes_above_the_models_animation_root) {
     auto rootNode = makeNode(0, "root_node", false, nullptr);
     makeNode(1, "body", true, rootNode.get());
 
-    auto animRootNode = makeNode(0, "root_node", false, nullptr);
-    auto animBody = makeNode(1, "body", false, animRootNode.get());
+    auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
+    auto animBody = std::make_shared<AnimationNode>(1, "body");
+    animRootNode->addChild(animBody);
     addPositionTrack(*animRootNode, glm::vec3(7.0f, 8.0f, 9.0f));
     addPositionTrack(*animBody, glm::vec3(1.0f, 2.0f, 3.0f));
 
@@ -726,13 +741,9 @@ TEST(ModelSceneNode, should_apply_external_stunt_tracks_to_an_attached_appearanc
         glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, headRoot.get());
     headRoot->addChild(eyelid);
 
-    auto proxyRoot = std::make_shared<ModelNode>(
-        0, "m12aa_c01_char01", glm::vec3(0.0f),
-        glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto proxyRoot = std::make_shared<AnimationNode>(0, "m12aa_c01_char01");
     proxyRoot->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(4.0f, 5.0f, 6.0f));
-    auto proxyEyelid = std::make_shared<ModelNode>(
-        1, "eyeLid", glm::vec3(0.0f),
-        glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, proxyRoot.get());
+    auto proxyEyelid = std::make_shared<AnimationNode>(1, "eyeLid");
     proxyEyelid->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(0.0f, 0.0f, -0.25f));
     proxyRoot->addChild(proxyEyelid);
 
@@ -748,9 +759,7 @@ TEST(ModelSceneNode, should_apply_external_stunt_tracks_to_an_attached_appearanc
     auto accessoryRoot = std::make_shared<ModelNode>(
         0, "unrelated_root", glm::vec3(0.0f),
         glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    auto accessoryAnimRoot = std::make_shared<ModelNode>(
-        0, "unrelated_root", glm::vec3(0.0f),
-        glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto accessoryAnimRoot = std::make_shared<AnimationNode>(0, "unrelated_root");
     auto accessoryOverlay = std::make_shared<Animation>(
         "local_overlay", 1.0f, 0.0f, "", accessoryAnimRoot,
         std::vector<Animation::Event>());
@@ -849,7 +858,7 @@ TEST(ModelSceneNode, a_loop_started_past_its_length_starts_that_far_round_it) {
     auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
     animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
     auto animations = std::vector<std::shared_ptr<Animation>> {
@@ -903,7 +912,7 @@ struct LoopingModelFixture {
         if (hook) {
             rootNode->addChild(std::make_shared<ModelNode>(1, "headhook", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get()));
         }
-        auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+        auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
         animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
         animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
         auto animations = std::vector<std::shared_ptr<Animation>> {
@@ -1010,7 +1019,7 @@ TEST(ModelSceneNode, should_play_single_looping_animation) {
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
 
-    auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
     animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
 
@@ -1074,13 +1083,9 @@ TEST(ModelSceneNode, should_compose_world_transforms_of_animated_chain_and_attac
 
     // Both the root and a node beneath it move, so the hook's world position
     // depends on two animated ancestors.
-    auto animRoot = std::make_shared<ModelNode>(
-        0, "root", glm::vec3(0.0f),
-        glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto animRoot = std::make_shared<AnimationNode>(0, "root");
     animRoot->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(2.0f, 0.0f, 0.0f));
-    auto animSpine = std::make_shared<ModelNode>(
-        1, "spine", glm::vec3(0.0f),
-        glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, animRoot.get());
+    auto animSpine = std::make_shared<AnimationNode>(1, "spine");
     animSpine->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f, 0.0f, 3.0f));
     animSpine->quaternionTracks()[ControllerTypes::orientation].add(
         0.0f, glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f)));
@@ -1148,7 +1153,7 @@ TEST(ModelSceneNode, should_restart_a_completed_queued_animation_explicitly) {
     auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
     animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(4.0f, 0.0f, 0.0f));
     auto animation = std::make_shared<Animation>("presentation", 1.0f, 0.0f, "root_node", animRootNode, std::vector<Animation::Event>());
@@ -1256,12 +1261,12 @@ TEST(ModelSceneNode, should_play_two_overlayed_animations) {
     auto dummyNode = std::make_shared<ModelNode>(1, "dummy_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
     rootNode->addChild(dummyNode);
 
-    auto anim1RootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto anim1RootNode = std::make_shared<AnimationNode>(0, "root_node");
     anim1RootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     anim1RootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
 
-    auto anim2RootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
-    auto anim2DummyNode = std::make_shared<ModelNode>(1, "dummy_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, anim2RootNode.get());
+    auto anim2RootNode = std::make_shared<AnimationNode>(0, "root_node");
+    auto anim2DummyNode = std::make_shared<AnimationNode>(1, "dummy_node");
     anim2DummyNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     anim2DummyNode->vectorTracks()[ControllerTypes::position].add(2.0f, glm::vec3(4.0f, 5.0f, 6.0f));
     anim2RootNode->addChild(anim2DummyNode);
@@ -1326,7 +1331,7 @@ TEST(ModelSceneNode, a_scale_key_leaves_a_node_where_it_is) {
 
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, true, nullptr);
-    auto animRoot = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, false, nullptr);
+    auto animRoot = std::make_shared<AnimationNode>(0, "root_node");
     animRoot->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(1.0f, 0.0f, 0.0f));
     animRoot->floatTracks()[ControllerTypes::scale].add(0.0f, 2.0f);
     auto animations = std::vector<std::shared_ptr<Animation>> {
@@ -1363,11 +1368,11 @@ TEST(ModelSceneNode, hould_transition_between_two_animations) {
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
 
-    auto anim1RootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto anim1RootNode = std::make_shared<AnimationNode>(0, "root_node");
     anim1RootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     anim1RootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
 
-    auto anim2RootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto anim2RootNode = std::make_shared<AnimationNode>(0, "root_node");
     anim2RootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     anim2RootNode->vectorTracks()[ControllerTypes::position].add(2.0f, glm::vec3(4.0f, 5.0f, 6.0f));
 
@@ -1420,7 +1425,7 @@ TEST(ModelSceneNode, should_blend_a_clip_in_alike_at_any_frame_rate) {
     // and blends in over a quarter of a second.
     const float transitionTime = 0.25f;
     auto makeClip = [](const std::string &name, float x, float transition) {
-        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+        auto root = std::make_shared<AnimationNode>(0, "root_node");
         root->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(x, 0.0f, 0.0f));
         root->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(x, 0.0f, 0.0f));
         return std::make_shared<Animation>(name, 1.0f, transition, "root_node", root, std::vector<Animation::Event>());
@@ -1474,8 +1479,8 @@ TEST(ModelSceneNode, should_key_an_emitters_alpha_and_colour_and_blend_them_in) 
     // 1 and an arbitrary colour, and blends in over a quarter of a second.
     const glm::vec3 toColor(1.0f, 0.5f, 0.25f);
     auto makeClip = [](const std::string &name, float alpha, glm::vec3 color, float transition) {
-        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
-        auto emitter = std::make_shared<ModelNode>(1, "emitter", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, root.get());
+        auto root = std::make_shared<AnimationNode>(0, "root_node");
+        auto emitter = std::make_shared<AnimationNode>(1, "emitter");
         emitter->floatTracks()[ControllerTypes::alphaStart].add(0.0f, alpha);
         emitter->vectorTracks()[ControllerTypes::colorStart].add(0.0f, color);
         root->addChild(emitter);
@@ -1537,7 +1542,7 @@ TEST(ModelSceneNode, should_blend_in_past_a_clip_replaced_before_it_posed) {
     // blends in over half a second.
     const float transitionTime = 0.5f;
     auto makeClip = [transitionTime](const std::string &name, const glm::vec3 &end) {
-        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+        auto root = std::make_shared<AnimationNode>(0, "root_node");
         root->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
         root->vectorTracks()[ControllerTypes::position].add(1.0f, end);
         return std::make_shared<Animation>(name, 1.0f, transitionTime, "root_node", root, std::vector<Animation::Event>());
@@ -1603,8 +1608,8 @@ struct BlendFixture {
 // pick transition times that are arbitrary, but many frames long so a blend
 // shows.
 std::shared_ptr<Animation> makeHoldClip(const std::string &name, float length, float transitionTime, const std::vector<std::pair<std::string, float>> &xByNode) {
-    auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
-    auto arm = std::make_shared<ModelNode>(1, "arm", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, root.get());
+    auto root = std::make_shared<AnimationNode>(0, "root_node");
+    auto arm = std::make_shared<AnimationNode>(1, "arm");
     root->addChild(arm);
     for (const auto &[nodeName, x] : xByNode) {
         auto &track = (nodeName == "arm" ? arm : root)->vectorTracks()[ControllerTypes::position];
@@ -2123,8 +2128,8 @@ TEST(ModelSceneNode, should_propagate_animation_object_to_creature_attachment) {
     bodyRootNode->addChild(headHookNode);
 
     // body animation, targeting a node that only exists in the head model
-    auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
-    auto animEyelidNode = std::make_shared<ModelNode>(1, "eyelid_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, animRootNode.get());
+    auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
+    auto animEyelidNode = std::make_shared<AnimationNode>(1, "eyelid_node");
     animEyelidNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animEyelidNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
     animRootNode->addChild(animEyelidNode);
@@ -2200,8 +2205,8 @@ TEST(ModelSceneNode, should_keep_equipment_attachment_animation_local) {
     bodyRootNode->addChild(handHookNode);
 
     // body animation, targeting the blade node of the weapon model
-    auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
-    auto animBladeNode = std::make_shared<ModelNode>(1, "blade_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, animRootNode.get());
+    auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
+    auto animBladeNode = std::make_shared<AnimationNode>(1, "blade_node");
     animBladeNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animBladeNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
     animRootNode->addChild(animBladeNode);
@@ -2216,8 +2221,8 @@ TEST(ModelSceneNode, should_keep_equipment_attachment_animation_local) {
     auto bladeNode = std::make_shared<ModelNode>(1, "blade_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, weaponRootNode.get());
     weaponRootNode->addChild(bladeNode);
 
-    auto offAnimRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
-    auto offAnimBladeNode = std::make_shared<ModelNode>(1, "blade_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, offAnimRootNode.get());
+    auto offAnimRootNode = std::make_shared<AnimationNode>(0, "root_node");
+    auto offAnimBladeNode = std::make_shared<AnimationNode>(1, "blade_node");
     offAnimBladeNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(-1.0f, -2.0f, -3.0f));
     offAnimRootNode->addChild(offAnimBladeNode);
 
@@ -2283,7 +2288,7 @@ TEST(ModelSceneNode, should_keep_lip_animation_alive_for_channel_lifetime) {
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
 
-    auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
     animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 2.0f, 3.0f));
 
@@ -2343,7 +2348,7 @@ TEST(ModelSceneNode, lip_sync_shows_in_full_from_its_first_frame) {
 
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, true, nullptr);
-    auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, false, nullptr);
+    auto animRootNode = std::make_shared<AnimationNode>(0, "root_node");
     animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 0.0f, 0.0f));
     auto animations = std::vector<std::shared_ptr<Animation>> {
@@ -2428,7 +2433,7 @@ TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
     auto bodyRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, true, nullptr);
     bodyRoot->addChild(std::make_shared<ModelNode>(1, "hturn_g", glm::vec3(0.0f), identity, true, bodyRoot.get()));
-    auto animRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, false, nullptr);
+    auto animRoot = std::make_shared<AnimationNode>(0, "body");
     animRoot->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     std::vector<std::shared_ptr<Animation>> animations;
     animations.push_back(std::make_shared<Animation>("default", 1.0f, 0.0f, "body", animRoot, std::vector<Animation::Event>()));
@@ -2479,8 +2484,8 @@ TEST(ModelSceneNode, a_look_let_go_through_rest_turns_back_to_rest_then_to_the_c
     const glm::quat clipTurn = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
     auto bodyRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, true, nullptr);
     bodyRoot->addChild(std::make_shared<ModelNode>(1, "hturn_g", glm::vec3(0.0f), identity, true, bodyRoot.get()));
-    auto animRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, false, nullptr);
-    auto animHead = std::make_shared<ModelNode>(1, "hturn_g", glm::vec3(0.0f), identity, false, animRoot.get());
+    auto animRoot = std::make_shared<AnimationNode>(0, "body");
+    auto animHead = std::make_shared<AnimationNode>(1, "hturn_g");
     animHead->quaternionTracks()[ControllerTypes::orientation].add(0.0f, clipTurn);
     animRoot->addChild(animHead);
     std::vector<std::shared_ptr<Animation>> animations;
@@ -2570,8 +2575,8 @@ TEST(ModelSceneNode, a_looking_head_keeps_its_size_and_place) {
     bodyRoot->addChild(std::make_shared<ModelNode>(1, "hturn_g", neck, identity, true, bodyRoot.get()));
     std::vector<std::shared_ptr<Animation>> animations;
     for (const auto &[name, scale] : {std::pair {"grow", 2.0f}, std::pair {"hide", 0.0f}}) {
-        auto animRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, false, nullptr);
-        auto animHead = std::make_shared<ModelNode>(1, "hturn_g", neck, identity, false, animRoot.get());
+        auto animRoot = std::make_shared<AnimationNode>(0, "body");
+        auto animHead = std::make_shared<AnimationNode>(1, "hturn_g");
         animHead->floatTracks()[ControllerTypes::scale].add(0.0f, scale);
         animRoot->addChild(animHead);
         animations.push_back(std::make_shared<Animation>(name, 1.0f, 0.0f, "body", animRoot, std::vector<Animation::Event>()));

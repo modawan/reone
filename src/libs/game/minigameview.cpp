@@ -26,7 +26,6 @@
 
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
-#include "reone/graphics/modelnode.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/animproperties.h"
 #include "reone/scene/types.h"
@@ -40,11 +39,10 @@ namespace game {
 
 namespace {
 
-void collectAnimatedNodes(const ModelNode &node, std::set<std::string> &out) {
-    auto &mutableNode = const_cast<ModelNode &>(node);
-    if (!mutableNode.vectorTracks().empty() ||
-        !mutableNode.quaternionTracks().empty() ||
-        !mutableNode.floatTracks().empty()) {
+void collectAnimatedNodes(const AnimationNode &node, std::set<std::string> &out) {
+    if (!node.vectorTracks().empty() ||
+        !node.quaternionTracks().empty() ||
+        !node.floatTracks().empty()) {
         out.insert(node.name());
     }
     for (const auto &child : node.children()) {

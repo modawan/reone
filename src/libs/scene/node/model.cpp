@@ -407,7 +407,7 @@ void ModelSceneNode::setEnvironmentMap(std::shared_ptr<Texture> texture) {
 // took. Models record the numbers of the nodes they share with their
 // supermodel, so a node the model adds, even under a supermodel node's name,
 // is never animated by the supermodel's animations.
-static const ModelNode *findPairedAnimationNode(const ModelNode &animParent, const ModelNode &modelNode) {
+static const AnimationNode *findPairedAnimationNode(const AnimationNode &animParent, const ModelNode &modelNode) {
     for (auto &child : animParent.children()) {
         if (child->number() == modelNode.number()) {
             return child.get();
@@ -1172,7 +1172,7 @@ static void setAnimatedVector(SceneNode &node, ControllerType type, const glm::v
 // animation names limited its node tree to that node's branch when it was
 // made, so it limits nothing here: a root the model lacks leaves the
 // animation whole.
-void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float time, const ModelNode &modelNode, const ModelNode &animNode) {
+void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float time, const ModelNode &modelNode, const AnimationNode &animNode) {
     if (modelNode.isAnimated()) {
         AnimationState state;
         state.flags = 0;
@@ -1241,7 +1241,7 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float tim
     }
 
     for (auto &child : modelNode.children()) {
-        if (const ModelNode *animChild = findPairedAnimationNode(animNode, *child)) {
+        if (const AnimationNode *animChild = findPairedAnimationNode(animNode, *child)) {
             computeAnimationStates(channel, time, *child, *animChild);
         }
     }

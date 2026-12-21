@@ -62,8 +62,8 @@ std::shared_ptr<Model> makeTrackModel(bool withAnimation = true, bool withHook =
 
     std::vector<std::shared_ptr<Animation>> animations;
     if (withAnimation) {
-        auto animRoot = std::make_shared<ModelNode>(0, "trk_root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true);
-        auto animHook = std::make_shared<ModelNode>(2, "modelhook", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, animRoot.get());
+        auto animRoot = std::make_shared<AnimationNode>(0, "trk_root");
+        auto animHook = std::make_shared<AnimationNode>(2, "modelhook");
         // Keys added out of order: the track sorts them.
         auto &positions = animHook->vectorTracks()[ControllerTypes::position];
         positions.add(2.0f, glm::vec3(0.0f, 90.0f, 0.0f));

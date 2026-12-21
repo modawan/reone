@@ -54,7 +54,7 @@ TEST(MinigameAnimator, a_pose_sits_under_the_script_layers_and_replaces_the_last
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     std::vector<std::shared_ptr<Animation>> animations;
     for (const char *name : {"gear1", "bankl_06", "bankr_05"}) {
-        auto animRoot = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        auto animRoot = std::make_shared<AnimationNode>(0, "root_node");
         animations.push_back(std::make_shared<Animation>(name, 0.0f, 0.0f, "", animRoot, std::vector<Animation::Event>()));
     }
     auto model = std::make_shared<Model>("bike", 0, rootNode, animations, "", 1.0f);

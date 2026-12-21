@@ -17,8 +17,6 @@
 
 #include "reone/graphics/animation.h"
 
-#include "reone/graphics/modelnode.h"
-
 namespace reone {
 
 namespace graphics {
@@ -28,7 +26,7 @@ Animation::Animation(
     float length,
     float transitionTime,
     std::string root,
-    std::shared_ptr<ModelNode> rootNode,
+    std::shared_ptr<AnimationNode> rootNode,
     std::vector<Event> events) :
     _name(std::move(name)),
     _length(length),
@@ -36,38 +34,34 @@ Animation::Animation(
     _root(std::move(root)),
     _rootNode(std::move(rootNode)),
     _events(std::move(events)) {
-
-    fillLookups();
 }
 
-void Animation::fillLookups() {
-    if (!_rootNode) {
-        return;
+namespace {
+
+// Playback pairs the two trees directly. Occasional lookups can walk the
+// clip in the same order as the old index (root, then last child first).
+template <class Matches>
+std::shared_ptr<AnimationNode> findNode(const std::shared_ptr<AnimationNode> &node, const Matches &matches) {
+    if (!node || matches(*node)) {
+        return node;
     }
-    std::stack<std::shared_ptr<ModelNode>> nodes;
-    nodes.push(_rootNode);
-
-    while (!nodes.empty()) {
-        std::shared_ptr<ModelNode> node(nodes.top());
-        nodes.pop();
-
-        _nodeByNumber.insert(std::make_pair(node->number(), node));
-        _nodeByName.insert(std::make_pair(node->name(), node));
-
-        for (auto &child : node->children()) {
-            nodes.push(child);
+    const auto &children = node->children();
+    for (auto it = children.rbegin(); it != children.rend(); ++it) {
+        if (auto found = findNode(*it, matches)) {
+            return found;
         }
     }
+    return nullptr;
 }
 
-std::shared_ptr<ModelNode> Animation::getNodeByNumber(uint16_t number) const {
-    auto it = _nodeByNumber.find(number);
-    return it != _nodeByNumber.end() ? it->second : nullptr;
+} // namespace
+
+std::shared_ptr<AnimationNode> Animation::getNodeByNumber(uint16_t number) const {
+    return findNode(_rootNode, [number](const AnimationNode &node) { return node.number() == number; });
 }
 
-std::shared_ptr<ModelNode> Animation::getNodeByName(const std::string &name) const {
-    auto it = _nodeByName.find(name);
-    return it != _nodeByName.end() ? it->second : nullptr;
+std::shared_ptr<AnimationNode> Animation::getNodeByName(const std::string &name) const {
+    return findNode(_rootNode, [&name](const AnimationNode &node) { return node.name() == name; });
 }
 
 } // namespace graphics

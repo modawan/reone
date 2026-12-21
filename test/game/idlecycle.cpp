@@ -58,7 +58,7 @@ struct IdleFixture {
 
         auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         auto animation = [](const std::string &name, float length) {
-            auto animRoot = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+            auto animRoot = std::make_shared<AnimationNode>(0, "root_node");
             animRoot->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
             animRoot->vectorTracks()[ControllerTypes::position].add(length, glm::vec3(1.0f, 0.0f, 0.0f));
             return std::make_shared<Animation>(name, length, 0.1f, "root_node", animRoot, std::vector<Animation::Event>());

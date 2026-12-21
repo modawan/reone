@@ -229,18 +229,15 @@ struct ModelStats {
     }
 };
 
-static ModelStats analyzeModel(graphics::Model &model) {
-    ModelStats stats;
-    std::stack<std::reference_wrapper<ModelNode>> stack;
-    stack.push(std::ref(*model.rootNode()));
-    for (auto &[name, anim] : model.animations()) {
-        stack.push(*anim->rootNode());
-    }
+template <class Node>
+static void analyzeNodes(const Node &root, const graphics::Model &model, ModelStats &stats) {
+    std::stack<const Node *> stack;
+    stack.push(&root);
     while (!stack.empty()) {
-        auto &node = stack.top().get();
+        const auto &node = *stack.top();
         stack.pop();
         for (const auto &child : node.children()) {
-            stack.push(std::ref(*child));
+            stack.push(child.get());
         }
         auto nodeBase = model.getNodeByName(node.name());
         ModelNodeStats *nodeStats;
@@ -267,6 +264,16 @@ static ModelStats analyzeModel(graphics::Model &model) {
             for (const auto &[time, value] : track.keyframes()) {
                 nodeStats->appendFloat(type, value);
             }
+        }
+    }
+}
+
+static ModelStats analyzeModel(const graphics::Model &model) {
+    ModelStats stats;
+    analyzeNodes(*model.rootNode(), model, stats);
+    for (const auto &[name, anim] : model.animations()) {
+        if (auto root = anim->rootNode()) {
+            analyzeNodes(*root, model, stats);
         }
     }
     return stats;

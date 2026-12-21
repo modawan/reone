@@ -21,6 +21,7 @@
 
 #include <gtest/gtest.h>
 
+#include "reone/graphics/animation.h"
 #include "reone/graphics/format/mdlmdxreader.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/model.h"
@@ -142,6 +143,74 @@ static void writeNodeHeader(BinaryWriter &writer, uint16_t flags, uint16_t numbe
     writeArrayDefinition(writer, offChildren, numChildren);
     writeArrayDefinition(writer, offControllerKeys, numControllerKeys);
     writeArrayDefinition(writer, offControllerValues, numControllerValues);
+}
+
+TEST(MdlReader, should_keep_unkeyed_animation_parents_and_sample_child_tracks) {
+    ByteBuffer mdlBytes;
+    MemoryOutputStream stream(mdlBytes);
+    BinaryWriter writer(stream);
+    writer.write(12, 0); // offsets start after the file header
+    auto geometryHeader = [&](std::string name, uint32_t root) {
+        writer.write(8, 0);
+        name.resize(32);
+        writer.writeString(name);
+        writer.writeUint32(root);
+        writer.writeUint32(2);
+        writer.write(32, 0);
+    };
+
+    geometryHeader("body", 213);
+    writer.write(8, 0);
+    writeArrayDefinition(writer, 377, 1); // animations
+    writer.write(84, 0); // bounds, supermodel, animation root and MDX fields
+    writeArrayDefinition(writer, 196, 2); // names
+    writer.writeUint32(204);
+    writer.writeUint32(209);
+    writer.writeCString("root");
+    writer.writeCString("arm");
+
+    writeNodeHeader(writer, 1, 0, 293, 1);
+    writer.writeUint32(297);
+    writeNodeHeader(writer, 1, 1, 0, 0);
+
+    writer.writeUint32(381);
+    geometryHeader("wave", 517);
+    writer.writeFloat(1.0f);
+    writer.write(52, 0); // transition, root name, events, padding
+    writeNodeHeader(writer, 1, 0, 597, 1);
+    writer.writeUint32(601);
+    writeNodeHeader(writer, 1, 1, 0, 0, 681, 1, 697, 8);
+    writer.writeUint32(ControllerTypes::position);
+    writer.writeUint16(0);
+    writer.writeUint16(2); // keys
+    writer.writeUint16(0); // time index
+    writer.writeUint16(2); // value index
+    writer.writeByte(3);
+    writer.write(3, 0);
+    for (float value : {0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 2.0f, 4.0f, 6.0f}) {
+        writer.writeFloat(value);
+    }
+
+    ByteBuffer mdxBytes;
+    MemoryInputStream mdl(mdlBytes);
+    MemoryInputStream mdx(mdxBytes);
+    MdlMdxReader reader(mdl, mdx);
+    reader.load();
+
+    auto clip = reader.model()->getAnimation("wave");
+    ASSERT_TRUE(clip);
+    ASSERT_TRUE(clip->rootNode());
+    ASSERT_EQ(1u, clip->rootNode()->children().size());
+    auto arm = clip->getNodeByNumber(1);
+    ASSERT_TRUE(arm);
+    EXPECT_EQ(arm, clip->rootNode()->children().front());
+    EXPECT_EQ(arm, clip->getNodeByName("arm"));
+    glm::vec3 position;
+    EXPECT_FALSE(clip->rootNode()->positionAtTime(0.5f, position));
+    ASSERT_TRUE(reader.model()->getNodeByNumber(1));
+    EXPECT_FALSE(reader.model()->getNodeByNumber(1)->positionAtTime(0.5f, position));
+    ASSERT_TRUE(arm->positionAtTime(0.5f, position));
+    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), position);
 }
 
 TEST(MdlReader, should_map_only_skin_bone_map_entries_that_are_bones) {

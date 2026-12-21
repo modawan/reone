@@ -18,8 +18,8 @@
 #pragma once
 
 #include "aabb.h"
-#include "keyframetrack.h"
 #include "mesh.h"
+#include "nodecontrollers.h"
 #include "texture.h"
 
 namespace reone {
@@ -28,11 +28,8 @@ namespace graphics {
 
 class Model;
 
-class ModelNode : boost::noncopyable {
+class ModelNode : public NodeControllers {
 public:
-    template <class Value>
-    using KeyframeTrackMap = std::unordered_map<ControllerType, KeyframeTrack<Value>>;
-
     struct Skin {
         std::vector<uint32_t> boneSerial;     /**< node index per bone in depth-first order */
         std::vector<uint16_t> boneNodeNumber; /**< node number per bone */
@@ -221,30 +218,6 @@ public:
 
     // END Specialization
 
-    // Keyframe Tracks
-
-    inline bool positionAtTime(float time, glm::vec3 &position) const {
-        return vectorValueAtTime(ControllerTypes::position, time, position);
-    }
-
-    inline bool orientationAtTime(float time, glm::quat &orientation) const {
-        return quaternionValueAt(ControllerTypes::orientation, time, orientation);
-    }
-
-    inline bool scaleAtTime(float time, float &scale) const {
-        return floatValueAtTime(ControllerTypes::scale, time, scale);
-    }
-
-    bool floatValueAtTime(ControllerType type, float time, float &value) const;
-    bool vectorValueAtTime(ControllerType type, float time, glm::vec3 &value) const;
-    bool quaternionValueAt(ControllerType type, float time, glm::quat &value) const;
-
-    KeyframeTrackMap<float> &floatTracks() { return _floatTracks; }
-    KeyframeTrackMap<glm::vec3> &vectorTracks() { return _vectorTracks; }
-    KeyframeTrackMap<glm::quat> &quaternionTracks() { return _quaternionTracks; }
-
-    // END Keyframe Tracks
-
 private:
     uint16_t _number;
     std::string _name;
@@ -272,14 +245,6 @@ private:
     std::shared_ptr<Reference> _reference;
 
     // END Specialization
-
-    // Keyframe Tracks
-
-    KeyframeTrackMap<glm::vec3> _vectorTracks;
-    KeyframeTrackMap<glm::quat> _quaternionTracks;
-    KeyframeTrackMap<float> _floatTracks;
-
-    // END Keyframe Tracks
 
     void computeLocalTransform();
     void computeAbsoluteTransform();

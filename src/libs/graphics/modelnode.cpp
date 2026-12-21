@@ -71,30 +71,6 @@ void ModelNode::addChild(std::shared_ptr<ModelNode> child) {
     _children.push_back(std::move(child));
 }
 
-bool ModelNode::floatValueAtTime(ControllerType type, float time, float &value) const {
-    if (_floatTracks.count(type) == 0) {
-        return false;
-    }
-    const auto &track = _floatTracks.at(type);
-    return track.valueAtTime(time, value);
-}
-
-bool ModelNode::vectorValueAtTime(ControllerType type, float time, glm::vec3 &value) const {
-    if (_vectorTracks.count(type) == 0) {
-        return false;
-    }
-    const auto &track = _vectorTracks.at(type);
-    return track.valueAtTime(time, value);
-}
-
-bool ModelNode::quaternionValueAt(ControllerType type, float time, glm::quat &value) const {
-    if (_quaternionTracks.count(type) == 0) {
-        return false;
-    }
-    const auto &track = _quaternionTracks.at(type);
-    return track.valueAtTime(time, value);
-}
-
 } // namespace graphics
 
 } // namespace reone

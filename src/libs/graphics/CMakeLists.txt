@@ -20,6 +20,7 @@ set(GLAD_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/extern/glad/include)
 set(GRAPHICS_HEADERS
     ${GRAPHICS_INCLUDE_DIR}/aabb.h
     ${GRAPHICS_INCLUDE_DIR}/animation.h
+    ${GRAPHICS_INCLUDE_DIR}/animationnode.h
     ${GRAPHICS_INCLUDE_DIR}/attachment.h
     ${GRAPHICS_INCLUDE_DIR}/barycentricutil.h
     ${GRAPHICS_INCLUDE_DIR}/camera.h
@@ -50,6 +51,7 @@ set(GRAPHICS_HEADERS
     ${GRAPHICS_INCLUDE_DIR}/meshregistry.h
     ${GRAPHICS_INCLUDE_DIR}/model.h
     ${GRAPHICS_INCLUDE_DIR}/modelnode.h
+    ${GRAPHICS_INCLUDE_DIR}/nodecontrollers.h
     ${GRAPHICS_INCLUDE_DIR}/options.h
     ${GRAPHICS_INCLUDE_DIR}/pbrtextures.h
     ${GRAPHICS_INCLUDE_DIR}/pixelutil.h

@@ -86,8 +86,9 @@ std::shared_ptr<Model> model(const std::string &name) {
     // Nihilus embeds a second camera inside its character subtree.
     auto closeup = std::make_shared<ModelNode>(3, "camerahook", glm::vec3(0, 0, 1.6f), glm::quat(1, 0, 0, 0), true, placement.get());
     placement->addChild(closeup);
-    auto clip = std::make_shared<Animation>("evil", 16.0f, 0.0f, "root", root, std::vector<Animation::Event>());
-    auto loop = std::make_shared<Animation>("default", 16.0f, 0.0f, "root", root, std::vector<Animation::Event>());
+    auto animRoot = std::make_shared<AnimationNode>(0, "root");
+    auto clip = std::make_shared<Animation>("evil", 16.0f, 0.0f, "root", animRoot, std::vector<Animation::Event>());
+    auto loop = std::make_shared<Animation>("default", 16.0f, 0.0f, "root", animRoot, std::vector<Animation::Event>());
     auto result = std::make_shared<Model>(name, 0, root, std::vector<std::shared_ptr<Animation>> {clip, loop}, "", 1.0f);
     result->init();
     return result;

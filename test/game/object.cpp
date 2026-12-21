@@ -970,13 +970,7 @@ std::shared_ptr<graphics::Animation> makeAnimation(
     std::string name,
     std::vector<graphics::Animation::Event> events = {},
     float transitionTime = 0.0f) {
-    auto root = std::make_shared<graphics::ModelNode>(
-        0,
-        "root_node",
-        glm::vec3(0.0f),
-        glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
-        false,
-        nullptr);
+    auto root = std::make_shared<graphics::AnimationNode>(0, "root_node");
     root->vectorTracks()[graphics::ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     root->vectorTracks()[graphics::ControllerTypes::position].add(1.0f, glm::vec3(1.0f));
     return std::make_shared<graphics::Animation>(

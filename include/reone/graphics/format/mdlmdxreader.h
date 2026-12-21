@@ -29,6 +29,7 @@ class IInputStream;
 namespace graphics {
 
 class Animation;
+class AnimationNode;
 class Model;
 
 /**
@@ -68,6 +69,17 @@ private:
         uint32_t count2 {0};
     };
 
+    struct NodeHeader {
+        uint16_t flags;
+        uint16_t number;
+        uint16_t nameIndex;
+        glm::vec3 position;
+        glm::quat orientation;
+        ArrayDefinition children;
+        ArrayDefinition controllers;
+        ArrayDefinition controllerData;
+    };
+
     struct ControllerKey {
         uint32_t type {0};
         uint16_t numRows {0};
@@ -99,10 +111,12 @@ private:
     ArrayDefinition readArrayDefinition();
     void ensureInModel(const ArrayDefinition &array, std::uint64_t elementBytes) const;
     void readNodeNames(const std::vector<uint32_t> &offsets);
-    std::shared_ptr<ModelNode> readNodes(uint32_t offset, ModelNode *parent, bool animated, bool animNode = false);
+    NodeHeader readNodeHeader(uint32_t offset);
+    std::shared_ptr<ModelNode> readModelNode(uint32_t offset, ModelNode *parent, bool animated);
+    std::shared_ptr<AnimationNode> readAnimationNode(uint32_t offset);
     std::vector<std::shared_ptr<Animation>> readAnimations(const std::vector<uint32_t> &offsets);
     std::unique_ptr<Animation> readAnimation(uint32_t offset);
-    void readControllers(uint32_t keyOffset, uint32_t keyCount, const std::vector<float> &data, ModelNode &node);
+    void readControllers(const NodeHeader &header, NodeControllers &node);
 
     std::shared_ptr<ModelNode::Reference> readReference();
     std::shared_ptr<ModelNode::Light> readLight();
@@ -117,17 +131,14 @@ private:
 
     static void readFloatController(const ControllerKey &key,
                                     const std::vector<float> &data,
-                                    ModelNode &node,
                                     KeyframeTrack<float> &track);
 
     static void readVectorController(const ControllerKey &key,
                                      const std::vector<float> &data,
-                                     ModelNode &node,
                                      KeyframeTrack<glm::vec3> &track);
 
     static void readQuaternionController(const ControllerKey &key,
                                          const std::vector<float> &data,
-                                         ModelNode &node,
                                          KeyframeTrack<glm::quat> &track);
 
     // END Controllers
