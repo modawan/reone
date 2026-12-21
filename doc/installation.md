@@ -1,7 +1,7 @@
 # Installation
 
 Requirements:
-* Compiler with C++17 support (VS2019, GCC, Clang, etc.)
+* Compiler with C++20 support (VS2022, GCC, Clang, etc.)
 * [CMake](https://cmake.org/) ≥ 3.16
 * pkg-config on Linux and macOS
 * OpenGL 4.0-capable graphics driver
@@ -33,7 +33,7 @@ Bundled dependencies do not need to be installed separately. wxWidgets must incl
 
 ## Windows
 
-1. Install Visual Studio 2019 or later
+1. Install Visual Studio 2022 or later
 1. Install CMake
 1. Install [vcpkg](https://github.com/microsoft/vcpkg)
 1. Install dependencies: `./vcpkg install --triplet x64-windows boost-algorithm boost-endian boost-format boost-functional boost-exception boost-program-options boost-json boost-stacktrace sdl3 openal-soft libmad ffmpeg wxwidgets gtest`
