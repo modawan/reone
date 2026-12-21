@@ -906,17 +906,28 @@ void SceneGraph::renderOpaque(IRenderPass &pass) {
     }
 }
 
-// Where a blended model is drawn among the others: a room's surfaces first,
-// an effect last, and between them the models with no faded mesh before
-// those with one, each by the model's kind.
-static int blendedModelRank(const ModelSceneNode &model, bool faded, BlendedModelOrder order, bool forceSight) {
-    static constexpr int kNumKinds = 4;
+// The pass a blended model is drawn in: a room's surfaces first, then the
+// models. Under the second game's Force Sight, characters and doors have a
+// pass of their own after the rest.
+static int blendedModelPass(const ModelSceneNode &model, BlendedModelOrder order, bool forceSight) {
     if (model.usage() == ModelUsage::Room) {
         return 0;
     }
+    if (order == BlendedModelOrder::DoorsFirst && forceSight &&
+        (model.model().classification() & (MdlClassification::character | MdlClassification::door)) != 0) {
+        return 2;
+    }
+    return 1;
+}
+
+// Where a blended model is drawn among those of its pass and fade: an effect
+// last, and before it the models with no see-through mesh before those with
+// one, each by the model's kind.
+static int blendedModelRank(const ModelSceneNode &model, bool seeThrough, BlendedModelOrder order, bool forceSight) {
+    static constexpr int kNumKinds = 4;
     int classification = model.model().classification();
     if ((classification & MdlClassification::effect) != 0) {
-        return 1 + 2 * kNumKinds;
+        return 2 * kNumKinds;
     }
     bool character = (classification & MdlClassification::character) != 0;
     bool door = (classification & MdlClassification::door) != 0;
@@ -935,7 +946,7 @@ static int blendedModelRank(const ModelSceneNode &model, bool faded, BlendedMode
     } else {
         kind = door ? 0 : (character ? 2 : 1);
     }
-    return 1 + (faded ? kNumKinds : 0) + kind;
+    return (seeThrough ? kNumKinds : 0) + kind;
 }
 
 // Whether a node stands for a model its own model's file refers to: such a
@@ -946,11 +957,14 @@ static bool isReferenceNode(const SceneNode *node) {
            static_cast<const ModelNodeSceneNode *>(node)->modelNode().isReference();
 }
 
-// Whether any mesh of a model, or of a model its file refers to, is itself faded.
-static bool hasFadedMesh(const SceneNode &node) {
+// Whether any mesh of a model, or of a model its file refers to, is given
+// partial alpha by its file. An animation that changes a mesh's alpha leaves
+// this as it was.
+static bool hasSeeThroughMesh(const SceneNode &node) {
     if (node.type() == SceneNodeType::Mesh) {
-        const auto &mesh = static_cast<const MeshSceneNode &>(node);
-        if (mesh.alpha() * mesh.model().fadeAlpha() < 1.0f) {
+        float alpha = 1.0f;
+        static_cast<const MeshSceneNode &>(node).modelNode().floatValueAtTime(ControllerTypes::alpha, 0.0f, alpha);
+        if (alpha < 1.0f) {
             return true;
         }
     }
@@ -958,7 +972,7 @@ static bool hasFadedMesh(const SceneNode &node) {
         if (child->type() == SceneNodeType::Model && !isReferenceNode(&node)) {
             continue;
         }
-        if (hasFadedMesh(*child)) {
+        if (hasSeeThroughMesh(*child)) {
             return true;
         }
     }
@@ -984,6 +998,8 @@ static const ModelSceneNode &rootModel(const ModelSceneNode &model) {
 void SceneGraph::sortOrderedBlendedMeshes() {
     R_PROFILE_ZONE("SceneGraph::sortOrderedBlendedMeshes");
     struct Key {
+        int pass;
+        float fade; // its root model's fade alpha as a negative, so the least faded comes first
         int rank;
         // For a room's surface how much of its texture shows through; for a
         // model's mesh how near its model is, as a negative.
@@ -994,6 +1010,8 @@ void SceneGraph::sortOrderedBlendedMeshes() {
     };
     struct Root {
         const ModelSceneNode *model;
+        int pass;
+        float fade;
         int rank;
         float major;
     };
@@ -1013,31 +1031,40 @@ void SceneGraph::sortOrderedBlendedMeshes() {
             if (it == roots.end()) {
                 bool room = root.usage() == ModelUsage::Room;
                 roots.push_back(Root {&root,
-                                      blendedModelRank(root, !room && hasFadedMesh(root), _blendedModelOrder, forceSight),
+                                      blendedModelPass(root, _blendedModelOrder, forceSight),
+                                      room ? 0.0f : -root.fadeAlpha(),
+                                      room ? 0 : blendedModelRank(root, hasSeeThroughMesh(root), _blendedModelOrder, forceSight),
                                       room ? 0.0f : -glm::distance2(root.getWorldCenterOfAABB(), eye)});
             }
         }
         float major = roots[rootIdx].major;
-        if (roots[rootIdx].rank == 0) {
+        if (roots[rootIdx].pass == 0) {
             // The background before any other, then by texture, the most
             // solid first.
             const auto *texture = mesh->diffuseTexture();
             bool background = mesh->modelNode().mesh() && mesh->modelNode().mesh()->backgroundGeometry;
             major = background ? -1.0f : 1.0f - (texture ? texture->alphaMean() : 0.0f);
         }
-        keys.push_back(Key {roots[rootIdx].rank, major, rootIdx, mesh->orderInModel(), mesh});
+        const Root &seen = roots[rootIdx];
+        keys.push_back(Key {seen.pass, seen.fade, seen.rank, major, rootIdx, mesh->orderInModel(), mesh});
     }
     // A room's surfaces of one texture stay as they were met. A model's
     // meshes, and those of the models its file refers to, come in the order
     // the file holds them, wherever a skinned mesh was met.
     std::stable_sort(keys.begin(), keys.end(), [](const Key &l, const Key &r) {
+        if (l.pass != r.pass) {
+            return l.pass < r.pass;
+        }
+        if (l.fade != r.fade) {
+            return l.fade < r.fade;
+        }
         if (l.rank != r.rank) {
             return l.rank < r.rank;
         }
         if (l.major != r.major) {
             return l.major < r.major;
         }
-        if (l.rank == 0) {
+        if (l.pass == 0) {
             return false;
         }
         if (l.root != r.root) {

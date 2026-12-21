@@ -137,8 +137,9 @@ struct PassFixture : GraphFixture {
         });
     }
 
-    // A model of one mesh with the named map, drawn wherever the camera is.
-    const Mesh &addModel(const std::string &name, ModelUsage usage, const std::string &map, int classification = 0) {
+    // A model of one mesh with the named map, drawn wherever the camera is;
+    // the mesh's alpha as its file gives it.
+    const Mesh &addModel(const std::string &name, ModelUsage usage, const std::string &map, int classification = 0, float alpha = 1.0f) {
         auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         auto triangles = std::make_shared<ModelNode::TriangleMesh>();
         triangles->render = true;
@@ -146,6 +147,9 @@ struct PassFixture : GraphFixture {
         triangles->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
         auto mesh = std::make_shared<ModelNode>(1, name + "_mesh", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
         mesh->setMesh(triangles);
+        if (alpha != 1.0f) {
+            mesh->floatTracks()[ControllerTypes::alpha].add(0.0f, alpha);
+        }
         root->addChild(mesh);
         models.push_back(root);
         auto node = scene->newModel(std::make_shared<Model>(name, classification, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), usage);
@@ -387,16 +391,70 @@ TEST(SceneGraph, a_rooms_background_is_drawn_before_its_other_blended_surfaces_w
               meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
 }
 
-TEST(SceneGraph, a_blended_model_with_a_faded_mesh_is_drawn_after_those_with_none) {
+TEST(SceneGraph, of_two_faded_blended_models_the_more_faded_is_drawn_later_whatever_their_kinds) {
+    // In each game the model of the kind drawn first is the more faded, then
+    // the less.
+    struct Case {
+        BlendedModelOrder order;
+        ModelUsage firstUsage;
+        int firstKind;
+        ModelUsage secondUsage;
+        int secondKind;
+    };
+    for (const auto &game : {Case {BlendedModelOrder::CharactersFirst, ModelUsage::Creature, MdlClassification::character, ModelUsage::Door, MdlClassification::door},
+                             Case {BlendedModelOrder::DoorsFirst, ModelUsage::Door, MdlClassification::door, ModelUsage::Placeable, MdlClassification::placeable}}) {
+        for (bool firstMoreFaded : {true, false}) {
+            PassFixture fixture;
+            auto &first = fixture.addModel("first", game.firstUsage, "blended", game.firstKind);
+            auto &second = fixture.addModel("second", game.secondUsage, "blended", game.secondKind);
+            fixture.scene->setBlendedModelOrder(game.order);
+            fixture.modelNodes[0]->setFadeAlpha(firstMoreFaded ? 0.25f : 0.75f);
+            fixture.modelNodes[1]->setFadeAlpha(firstMoreFaded ? 0.75f : 0.25f);
+
+            fixture.render();
+
+            EXPECT_EQ(firstMoreFaded ? (std::vector<const Mesh *> {&second, &first}) : (std::vector<const Mesh *> {&first, &second}),
+                      meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)))
+                << "order " << static_cast<int>(game.order) << ", first more faded " << firstMoreFaded;
+        }
+    }
+}
+
+TEST(SceneGraph, a_whole_model_with_a_see_through_mesh_is_drawn_before_a_half_faded_one) {
     PassFixture fixture;
     auto &fadedCharacter = fixture.addModel("faded", ModelUsage::Creature, "blended", MdlClassification::character);
-    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    auto &seeThroughDoor = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door, 0.5f);
     fixture.scene->setBlendedModelOrder(BlendedModelOrder::CharactersFirst);
-    static_cast<MeshSceneNode *>(fixture.modelNodes[0]->getNodeByName("faded_mesh"))->setAlpha(0.5f);
+    fixture.modelNodes[0]->setFadeAlpha(0.5f);
 
     fixture.render();
 
-    EXPECT_EQ((std::vector<const Mesh *> {&door, &fadedCharacter}),
+    EXPECT_EQ((std::vector<const Mesh *> {&seeThroughDoor, &fadedCharacter}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, a_blended_model_whose_file_gives_a_mesh_partial_alpha_is_drawn_after_the_others_of_its_fade) {
+    PassFixture fixture;
+    auto &seeThroughCharacter = fixture.addModel("see_through", ModelUsage::Creature, "blended", MdlClassification::character, 0.5f);
+    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    fixture.scene->setBlendedModelOrder(BlendedModelOrder::CharactersFirst);
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {&door, &seeThroughCharacter}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, a_mesh_whose_alpha_an_animation_lowers_leaves_its_model_drawn_by_kind) {
+    PassFixture fixture;
+    auto &character = fixture.addModel("character", ModelUsage::Creature, "blended", MdlClassification::character);
+    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    fixture.scene->setBlendedModelOrder(BlendedModelOrder::CharactersFirst);
+    static_cast<MeshSceneNode *>(fixture.modelNodes[0]->getNodeByName("character_mesh"))->setAlpha(0.5f);
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {&character, &door}),
               meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
 }
 
@@ -470,7 +528,7 @@ TEST(SceneGraph, a_model_referred_to_between_skinned_meshes_is_drawn_between_the
               meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
 }
 
-TEST(SceneGraph, under_force_sight_blended_models_are_drawn_the_rest_first_then_characters_then_doors) {
+TEST(SceneGraph, under_force_sight_blended_models_are_drawn_the_rest_and_effects_first_then_characters_then_doors) {
     PassFixture fixture;
     auto &effect = fixture.addModel("effect", ModelUsage::Placeable, "blended", MdlClassification::effect);
     auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
@@ -483,8 +541,47 @@ TEST(SceneGraph, under_force_sight_blended_models_are_drawn_the_rest_first_then_
 
     fixture.render();
 
-    // Only the models Force Sight leaves as they are take part.
-    EXPECT_EQ((std::vector<const Mesh *> {&placeable, &character, &door, &effect}),
+    // Only the models Force Sight leaves as they are take part. Characters
+    // and doors are drawn after everything else, effects included.
+    EXPECT_EQ((std::vector<const Mesh *> {&placeable, &effect, &character, &door}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, under_force_sight_a_faded_model_is_drawn_before_grey_characters_and_doors) {
+    PassFixture fixture;
+    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    auto &character = fixture.addModel("character", ModelUsage::Creature, "blended", MdlClassification::character);
+    auto &placeable = fixture.addModel("placeable", ModelUsage::Placeable, "blended", MdlClassification::placeable);
+    fixture.scene->setBlendedModelOrder(BlendedModelOrder::DoorsFirst);
+    fixture.modelNodes[0]->setForceSightStyle(ModelSceneNode::ForceSightStyle::Grey);
+    fixture.modelNodes[1]->setForceSightStyle(ModelSceneNode::ForceSightStyle::Grey);
+    fixture.modelNodes[2]->setFadeAlpha(0.5f);
+    VideoEffect effectOn;
+    effectOn.forceSight = true;
+    fixture.scene->setVideoEffect(effectOn);
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {&placeable, &character, &door}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, under_force_sight_the_more_faded_of_a_grey_character_and_door_is_drawn_later) {
+    PassFixture fixture;
+    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    auto &character = fixture.addModel("character", ModelUsage::Creature, "blended", MdlClassification::character);
+    fixture.scene->setBlendedModelOrder(BlendedModelOrder::DoorsFirst);
+    fixture.modelNodes[0]->setForceSightStyle(ModelSceneNode::ForceSightStyle::Grey);
+    fixture.modelNodes[1]->setForceSightStyle(ModelSceneNode::ForceSightStyle::Grey);
+    fixture.modelNodes[0]->setFadeAlpha(0.75f);
+    fixture.modelNodes[1]->setFadeAlpha(0.25f);
+    VideoEffect effectOn;
+    effectOn.forceSight = true;
+    fixture.scene->setVideoEffect(effectOn);
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {&door, &character}),
               meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
 }
 
@@ -516,7 +613,6 @@ TEST(SceneGraph, a_blended_model_hung_from_another_is_drawn_by_its_own_kind) {
     EXPECT_EQ((std::vector<const Mesh *> {meshes[0], meshes[1], &effect}),
               meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
 }
-
 
 TEST(SceneGraph, walkmesh_revision_moves_on_when_a_walkmesh_comes_goes_switches_or_moves) {
     GraphFixture fixture;
