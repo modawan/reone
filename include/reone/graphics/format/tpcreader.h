@@ -18,6 +18,7 @@
 #pragma once
 
 #include "reone/system/binaryreader.h"
+#include "reone/system/memorybudget.h"
 #include "reone/system/stream/input.h"
 
 #include "../texture.h"
@@ -30,13 +31,16 @@ class TpcReader : boost::noncopyable {
 public:
     /**
      * \p cube is whether a TXI found for the texture names it a cube map;
-     * without one, the TXI in the TPC says.
+     * without one, the TXI in the TPC says. With \p memory, the pixels are
+     * held against it from before they are allocated, as the file declares
+     * them.
      */
-    TpcReader(IInputStream &tpc, std::string resRef, TextureUsage usage, std::optional<bool> cube = std::nullopt) :
+    TpcReader(IInputStream &tpc, std::string resRef, TextureUsage usage, std::optional<bool> cube = std::nullopt, MemoryReservation *memory = nullptr) :
         _tpc(BinaryReader(tpc)),
         _resRef(std::move(resRef)),
         _usage(usage),
-        _cube(cube) {
+        _cube(cube),
+        _memory(memory) {
     }
 
     void load();
@@ -62,6 +66,7 @@ private:
     std::string _resRef;
     TextureUsage _usage;
     std::optional<bool> _cube;
+    MemoryReservation *_memory;
 
     uint64_t _dataSize {0};
     uint16_t _width {0};

@@ -169,8 +169,15 @@ void TgaReader::loadTexture() {
     std::vector<Texture::Layer> layers;
     layers.reserve(_numLayers);
     for (int i = 0; i < _numLayers; ++i) {
+        if (_memory) {
+            // As the header declares the image, whatever the file holds of it.
+            _memory->grow(heapBytes(static_cast<uint64_t>(storedPixelSize()) * _width * _height));
+        }
         auto pixels = std::make_shared<ByteBuffer>(readPixels(_width, _height));
         if (isColorMapped()) {
+            if (_memory) {
+                _memory->grow(heapBytes(static_cast<uint64_t>(pixels->size()) * _colorMapEntrySize));
+            }
             *pixels = mapColors(*pixels);
         }
         layers.push_back(Texture::Layer {std::move(pixels)});
@@ -203,6 +210,10 @@ void TgaReader::loadCubeMap(std::vector<Texture::Layer> faces, PixelFormat forma
     std::vector<std::shared_ptr<Texture>> frames;
     frames.reserve(numFrames);
     for (int frame = 0; frame < numFrames; ++frame) {
+        if (_memory) {
+            // Each side cut from its face, and then turned.
+            _memory->grow(2 * kNumCubeFaces * heapBytes(static_cast<uint64_t>(side) * side * pixelSize));
+        }
         std::vector<Texture::Layer> sides(kNumCubeFaces);
         for (int i = 0; i < kNumCubeFaces; ++i) {
             const ByteBuffer &face = *faces[i].pixels;

@@ -17,22 +17,30 @@
 
 #pragma once
 
+#include "reone/system/memorybudget.h"
+
 #include "texture.h"
 
 namespace reone {
 
 namespace graphics {
 
-void convertGridTextureToArray(Texture &texture, int numX, int numY);
+/**
+ * Makes a texture of one image that holds a grid of frames a texture of
+ * those frames. With \p memory, what is about to be allocated for it is held
+ * against it first.
+ */
+void convertGridTextureToArray(Texture &texture, int numX, int numY, MemoryReservation *memory = nullptr);
 
 /** Makes a texture of frames one image, its first frame. */
 void keepFirstFrame(Texture &texture);
 
 /**
  * Unpacks the DXT1 or DXT5 \p layer of a \p width by \p height image into
- * RGB8 or RGBA8 pixels, the format of which it stores in \p dstFormat.
+ * RGB8 or RGBA8 pixels, the format of which it stores in \p dstFormat. With
+ * \p memory, what is about to be allocated for it is held against it first.
  */
-void decompressLayer(int width, int height, Texture::Layer &layer, PixelFormat srcFormat, PixelFormat &dstFormat);
+void decompressLayer(int width, int height, Texture::Layer &layer, PixelFormat srcFormat, PixelFormat &dstFormat, MemoryReservation *memory = nullptr);
 
 /**
  * The frame a cycling texture shows \p time seconds into its clock: its
