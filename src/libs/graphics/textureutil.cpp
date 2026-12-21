@@ -28,12 +28,16 @@ namespace reone {
 
 namespace graphics {
 
-void decompressLayer(int width, int height, Texture::Layer &layer, PixelFormat srcFormat, PixelFormat &dstFormat) {
+void decompressLayer(int width, int height, Texture::Layer &layer, PixelFormat srcFormat, PixelFormat &dstFormat, MemoryReservation *memory) {
     if (!isCompressed(srcFormat)) {
         throw std::invalid_argument("format must be either DXT1 or DXT5");
     }
 
     size_t numPixels = static_cast<size_t>(width) * height;
+    if (memory) {
+        // The pixels unpacked a word each, and then as they are kept.
+        memory->grow(heapBytes(sizeof(uint32_t) * numPixels) + heapBytes((srcFormat == PixelFormat::DXT5 ? 4ull : 3ull) * numPixels));
+    }
     const uint8_t *srcPixels = reinterpret_cast<const uint8_t *>(layer.pixels->data());
     std::vector<uint32_t> decompPixels(numPixels);
     uint32_t *decompPixelsPtr = &decompPixels[0];
@@ -80,7 +84,7 @@ static int getBytesPerPixel(PixelFormat format) {
     }
 }
 
-void convertGridTextureToArray(Texture &texture, int numX, int numY) {
+void convertGridTextureToArray(Texture &texture, int numX, int numY, MemoryReservation *memory) {
     checkEqual("layers size", static_cast<int>(texture.layers().size()), 1);
     // Frames under a pixel across or down leave the texture one image.
     if (numX < 1 || numY < 1 || texture.width() / numX < 1 || texture.height() / numY < 1) {
@@ -93,8 +97,14 @@ void convertGridTextureToArray(Texture &texture, int numX, int numY) {
             texture.height(),
             texture.layers().front(),
             texture.pixelFormat(),
-            newFormat);
+            newFormat,
+            memory);
         texture.setPixelFormat(newFormat);
+    }
+    if (memory) {
+        // A copy of the grid, and the frames cut from it.
+        const std::uint64_t gridBytes = texture.layers().front().pixels->size();
+        memory->grow(heapBytes(gridBytes) + gridBytes + static_cast<std::uint64_t>(numX) * numY * heapBytes(0));
     }
     auto gridPixels = *texture.layers().front().pixels;
     glm::ivec2 frameSize {texture.width() / numX, texture.height() / numY};

@@ -233,10 +233,13 @@ void TpcReader::loadFrames() {
     frames.reserve(numFrames);
     for (int i = 0; i < numFrames; ++i) {
         auto image = data.begin() + static_cast<std::ptrdiff_t>(i * frameDataSize);
+        if (_memory) {
+            _memory->grow(heapBytes(imageSize));
+        }
         Texture::Layer frame {std::make_shared<ByteBuffer>(image, image + static_cast<std::ptrdiff_t>(imageSize))};
         // Uncompressed frames are kept as they are stored.
         if (_compressed) {
-            decompressLayer(frameWidth, frameHeight, frame, storedFormat, _pixelFormat);
+            decompressLayer(frameWidth, frameHeight, frame, storedFormat, _pixelFormat, _memory);
         }
         frames.push_back(std::move(frame));
     }
@@ -310,6 +313,9 @@ ByteBuffer TpcReader::readPixels(uint64_t size) {
     }
     if (size > static_cast<uint64_t>(INT_MAX)) {
         throw ValidationException("TPC image too large: " + std::to_string(size));
+    }
+    if (_memory) {
+        _memory->grow(heapBytes(size));
     }
     return _tpc.readBytes(static_cast<int>(size));
 }

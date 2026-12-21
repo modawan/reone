@@ -18,6 +18,7 @@
 #pragma once
 
 #include "reone/system/binaryreader.h"
+#include "reone/system/memorybudget.h"
 #include "reone/system/stream/input.h"
 
 #include "../texture.h"
@@ -32,14 +33,17 @@ public:
     /**
      * \p cube is whether the texture's TXI names it a cube map, whose six
      * faces the image holds one under another. \p cubeFrames is the grid of
-     * frames, across and down, that each of a cube map's faces holds.
+     * frames, across and down, that each of a cube map's faces holds. With
+     * \p memory, the pixels are held against it from before they are
+     * allocated, as the file declares them.
      */
-    TgaReader(IInputStream &tga, std::string resRef, TextureUsage usage, bool cube = false, glm::ivec2 cubeFrames = glm::ivec2(1)) :
+    TgaReader(IInputStream &tga, std::string resRef, TextureUsage usage, bool cube = false, glm::ivec2 cubeFrames = glm::ivec2(1), MemoryReservation *memory = nullptr) :
         _tga(BinaryReader(tga)),
         _resRef(std::move(resRef)),
         _usage(usage),
         _cube(cube),
-        _cubeFrames(cubeFrames) {
+        _cubeFrames(cubeFrames),
+        _memory(memory) {
     }
 
     void load();
@@ -52,6 +56,7 @@ private:
     TextureUsage _usage;
     bool _cube;
     glm::ivec2 _cubeFrames;
+    MemoryReservation *_memory;
 
     TGADataType _dataType {TGADataType::RGBA};
     int _width {0};
