@@ -178,6 +178,11 @@ void InGameMenuHost::update(float dt) {
     }
 }
 
+bool InGameMenuHost::coversScreen() const {
+    auto tabGui = getActiveTabGUI();
+    return (tabGui && tabGui->coversScreen()) || PresentationGUI::coversScreen();
+}
+
 void InGameMenuHost::render() {
     auto tabGui = getActiveTabGUI();
     if (tabGui) {

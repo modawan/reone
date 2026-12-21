@@ -167,6 +167,10 @@ void PresentationGUI::render() {
     }
 }
 
+bool PresentationGUI::coversScreen() const {
+    return _gui && _gui->hasBackground();
+}
+
 // A full-screen backdrop is named for the screen height, the largest of the
 // backdrop sizes it reaches.
 static std::string backdropResolution(int screenHeight) {

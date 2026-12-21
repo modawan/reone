@@ -295,6 +295,8 @@ public:
     /** The setting for the text of an active control of \p type (setActiveTextColor); none for a type without one. */
     virtual std::optional<ActiveTextColor> activeTextColor(ControlType type) const = 0;
     virtual void setBackground(std::shared_ptr<graphics::Texture> texture) = 0;
+    /** Whether a background is drawn behind the controls, covering the whole screen. */
+    virtual bool hasBackground() const = 0;
     /**
      * Sets whether the controls are drawn clipped to the root control's
      * extent, as a panel is drawn inside its own extent. Off unless set.
@@ -516,6 +518,7 @@ public:
     }
 
     void setBackground(std::shared_ptr<graphics::Texture> texture) override;
+    bool hasBackground() const override { return static_cast<bool>(_background); }
     void setBackdrop(std::shared_ptr<Control> control) override { _backdrop = std::move(control); }
 
     void setClipToRoot(bool clip) override {

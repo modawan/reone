@@ -54,6 +54,7 @@ public:
     bool handle(const input::Event &event) override;
     void update(float dt) override;
     void render() override;
+    bool coversScreen() const override;
     /** The menu and the page shown hover what is under the pointer. */
     void hoverOnOpening(glm::ivec2 pointer) override;
 

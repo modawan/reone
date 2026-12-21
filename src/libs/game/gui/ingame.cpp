@@ -283,6 +283,10 @@ void InGameMenu::clearSelection() { if (_host) _host->clearSelection(); }
 
 bool InGameMenu::handle(const input::Event &event) { return _host->handle(event); }
 void InGameMenu::update(float dt) { _host->update(dt); }
+bool InGameMenu::coversScreen() const {
+    return _host->coversScreen();
+}
+
 void InGameMenu::render() {
     _host->render();
     _host->renderEffectStacks(_services.graphics.context);
