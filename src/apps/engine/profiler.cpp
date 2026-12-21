@@ -60,9 +60,9 @@ bool Profiler::handle(const input::Event &event) {
     if (event.type != input::EventType::KeyDown) {
         return false;
     }
-    bool enabled = _enabled.load(std::memory_order::memory_order_acquire);
+    bool enabled = _enabled.load(std::memory_order_acquire);
     if (event.key.code == input::KeyCode::F5) {
-        _enabled.store(!enabled, std::memory_order::memory_order_release);
+        _enabled.store(!enabled, std::memory_order_release);
         return true;
     }
     if (!enabled) {
@@ -87,13 +87,13 @@ bool Profiler::handle(const input::Event &event) {
 }
 
 void Profiler::update(float dt) {
-    if (!_enabled.load(std::memory_order::memory_order_acquire)) {
+    if (!_enabled.load(std::memory_order_acquire)) {
         return;
     }
 }
 
 void Profiler::render() {
-    if (!_enabled.load(std::memory_order::memory_order_acquire)) {
+    if (!_enabled.load(std::memory_order_acquire)) {
         return;
     }
     _graphicsSvc.uniforms.setGlobals([this](auto &globals) {
@@ -214,7 +214,7 @@ void Profiler::measure(const std::string &threadName,
     uint64_t before = _systemSvc.clock.micros();
     block();
     uint64_t after = _systemSvc.clock.micros();
-    if (!_enabled.load(std::memory_order::memory_order_acquire)) {
+    if (!_enabled.load(std::memory_order_acquire)) {
         return;
     }
     checkThat(0 <= timeIndex && timeIndex < 4, "timeIndex must be between 0 and 3");
