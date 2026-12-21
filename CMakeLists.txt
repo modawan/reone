@@ -83,6 +83,8 @@ add_compile_definitions(GLM_ENABLE_EXPERIMENTAL)
 
 if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+    # MSVC reads a source without a byte order mark in the system code page.
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
 endif()
 
 if(NOT MSVC)
