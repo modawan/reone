@@ -3434,6 +3434,7 @@ void Game::buildDestination(ModuleLoad &load) {
     const auto &ifo = prepared.ifo;
     ModuleLoadContext context = prepared.context;
     bool restoringSavedWorld = restoresSavedWorld(context);
+    const bool resumesWhereSaved = preservesSavedPlacement(context) && !prepared.placesPartyAtEntry;
 
     // Every module start takes its hour length from the module. A
     // restored save has already set the calendar day and time of day
@@ -3461,6 +3462,9 @@ void Game::buildDestination(ModuleLoad &load) {
         restoringSavedWorld);
     if (!stillCurrent()) {
         return;
+    }
+    if (resumesWhereSaved) {
+        destination->area()->restoreRestrictions(*prepared.git);
     }
     _loadedModules.insert(std::make_pair(name, destination));
     endPhase("building the area");
@@ -3533,9 +3537,7 @@ void Game::buildDestination(ModuleLoad &load) {
     if (_party.player() && _party.getLeader() != _party.player()) {
         _party.passItemsToLeader();
     }
-    destination->loadParty(
-        entry,
-        preservesSavedPlacement(context) && !prepared.placesPartyAtEntry);
+    destination->loadParty(entry, resumesWhereSaved);
     if (!stillCurrent()) {
         return;
     }

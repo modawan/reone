@@ -469,6 +469,8 @@ public:
     static void dispatchSnapshotEvents(Module &module);
     static void clearSnapshotDelayed(Object &object);
     static size_t delayedActionCount(const Object &object);
+    /** Loads the save made on the way into a module that was already saved. */
+    static bool loadEntryAutosave(Game &game, const std::string &module);
     static void setAreaRuntimePath(Creature &creature, Pathfinder &pathfinder);
     static bool hasAreaRuntimePath(const Creature &creature);
     static void setAreaRuntimeStraightPath(Creature &creature, Pathfinder &pathfinder, const glm::vec3 &to);

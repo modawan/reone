@@ -714,6 +714,13 @@ public:
     int playerRestrictMode() const { return _playerRestrictMode; }
     /** Setting restrict mode on, or to another value, ends the party's stealth. */
     void setPlayerRestrictMode(int value);
+    /**
+     * Takes the restrict mode from the area's saved state, leaving the party's
+     * stealth as it is. Only for a save loaded where it was made: an area
+     * entered again starts with its area file's mode, as scripts can turn the
+     * mode on just before they send the party elsewhere.
+     */
+    void restoreRestrictions(const resource::Gff &git);
     const ObjectList &objects() const { return _objects; }
     const std::string &localizedName() const { return _localizedName; }
     /** The area's map: where world points sit on it, and what the party has explored. */
@@ -1491,9 +1498,9 @@ private:
         const SerializedIdentityContext &identityContext);
 
     /**
-     * Take the GIT's area properties (stealth experience, restrict mode,
-     * pending transition, fog colour, music and ambient sound) over the area
-     * file's; a field left out keeps its value.
+     * Take the GIT's area properties (stealth experience, pending
+     * transition, fog colour, music and ambient sound) over the area file's;
+     * a field left out keeps its value.
      */
     void loadProperties(const resource::Gff &git);
     void loadCreatures(const resource::Gff &gff, const SerializedIdentityContext &identityContext);

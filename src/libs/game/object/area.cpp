@@ -426,6 +426,14 @@ void Area::setPlayerRestrictMode(int value) {
     _playerRestrictMode = value;
 }
 
+void Area::restoreRestrictions(const Gff &git) {
+    auto properties = git.findStruct("AreaProperties");
+    uint8_t mode = 0;
+    if (properties && properties->readByte(mode, "RestrictMode")) {
+        _playerRestrictMode = mode;
+    }
+}
+
 void Area::setTransitionPending(bool pending, int id) {
     _transitionPending = pending;
     _transitionPendingCurrentId = static_cast<uint8_t>(id);
@@ -628,7 +636,8 @@ void Area::loadGIT(
 
 void Area::loadProperties(const resource::Gff &git) {
     // A field the area file leaves out keeps its current value. The restrict
-    // mode and TSL's disabled transit are kept from the area file.
+    // mode and TSL's disabled transit are kept from the area file here (see
+    // restoreRestrictions).
     // Where nothing says whether rain or snow falls, it is as the last roll
     // left it.
     if (git.readBool(_weatherRolled, "WeatherStarted")) {
