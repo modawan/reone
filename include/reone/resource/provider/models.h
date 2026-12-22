@@ -113,7 +113,7 @@ public:
         int models {0};
         /** Named, and not read: the one who asked holds them already. */
         int held {0};
-        /** Taken as a worker made them. */
+        /** Taken as a worker made them, and used. */
         int taken {0};
         /** Asked for while a worker was reading them, and waited for. */
         int waitedFor {0};
@@ -196,8 +196,14 @@ public:
     /** What was made of a model look found made, which stays here until it is taken. */
     const Parsed &made(const std::string &name) const;
 
-    /** What was made of a model look found made, handed over once. */
+    /** What was made of a model look found made, handed over once to be used. */
     std::unique_ptr<Parsed> take(const std::string &name);
+
+    /**
+     * Lets go of what was made of a model look found made, unused: the game
+     * reads it from other sources now, or it is built on itself.
+     */
+    void letGo(const std::string &name);
 
     /** A model named and made ahead, and which of some models given it is built on. */
     struct RoomBuiltOn {

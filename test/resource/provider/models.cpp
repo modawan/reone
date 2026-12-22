@@ -282,6 +282,7 @@ TEST_F(ModelsReadAhead, a_model_whose_file_was_replaced_since_is_read_again) {
     EXPECT_EQ("replaced_a", roomA->name());
     EXPECT_EQ(1, readThroughGame("room_a", ResType::Mdl));
     EXPECT_EQ(1, readThroughGame("room_b", ResType::Mdx));
+    EXPECT_EQ(0, reading->stats().taken) << "a model read from sources the game no longer reads is let go, not taken";
     EXPECT_EQ(0u, _models->preparationMemory().reserved()) << "what was read ahead and not used is let go";
 }
 
@@ -670,7 +671,8 @@ TEST_F(ModelsReadAhead, a_poll_ends_a_loop_of_models_read_ahead_and_rooms_share_
     ASSERT_TRUE(roomB);
     ASSERT_TRUE((*roomA)->superModel());
     EXPECT_EQ((*roomA)->superModel(), roomB->superModel());
-    EXPECT_TRUE(_readThroughGame.empty()) << "every model, the loop's too, was taken as a worker read it";
+    EXPECT_TRUE(_readThroughGame.empty()) << "none was read again: every model, the loop's too, came from the worker";
+    EXPECT_EQ(3, reading->stats().taken) << "the rooms and the model they share are used, and the models of a loop let go";
     EXPECT_EQ(0, reading->stats().untaken);
 }
 
