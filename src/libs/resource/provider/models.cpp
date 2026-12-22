@@ -390,6 +390,14 @@ std::unique_ptr<ModelPreparation::Parsed> ModelPreparation::take(const std::stri
     return std::move(slot.parsed);
 }
 
+void ModelPreparation::letGo(const std::string &name) {
+    std::unique_ptr<Parsed> parsed;
+    std::lock_guard<std::mutex> lock {_state->mutex};
+    auto &slot = _state->slots.at(name);
+    slot.asked = true;
+    parsed = std::move(slot.parsed);
+}
+
 const ModelPreparation::Parsed &ModelPreparation::made(const std::string &name) const {
     std::lock_guard<std::mutex> lock {_state->mutex};
     return *_state->slots.at(name).parsed;
@@ -628,6 +636,13 @@ std::optional<std::shared_ptr<Model>> Models::resolve(const std::string &resRef,
             }
             return _preparation->take(name);
         };
+        auto letGo = [&](const std::string &name) {
+            if (auto held = readBefore(name)) {
+                held->erase(name);
+            } else {
+                _preparation->letGo(name);
+            }
+        };
         // Whether a link's model, made ahead or before this call, stands for
         // the model now: only if the game would read it from the very sources
         // it was made from, whose lookups are then added to those given.
@@ -640,7 +655,7 @@ std::optional<std::shared_ptr<Model>> Models::resolve(const std::string &resRef,
             }
             debug(LogChannel::Loading, "Model %s was read ahead from sources the game does not read it from", name);
             ++_stale;
-            take(name);
+            letGo(name);
             return false;
         };
 
@@ -658,7 +673,7 @@ std::optional<std::shared_ptr<Model>> Models::resolve(const std::string &resRef,
             loop += chain[*loopFrom].name;
             for (auto link = chain.begin() + *loopFrom; link != chain.end(); ++link) {
                 error(str(boost::format("Error loading model %s: the models it is built on lead back to it: %s") % link->name % loop), LogChannel::Resources);
-                take(link->name);
+                letGo(link->name);
                 _cache.insert(link->name, ModelCache::Entry {nullptr, loopReads});
             }
             setUpFrom = *loopFrom;
