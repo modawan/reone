@@ -1751,9 +1751,6 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
             // In a restricted area neither the attack, the combat feats nor the
             // hostile items are offered.
             const bool restricted = _area->playerRestrictMode();
-            if (!restricted) {
-                actions.push_back(ContextAction(ActionType::AttackObject));
-            }
             auto weapon = leader->getEquippedItem(InventorySlots::rightWeapon);
             // Each attack feat chain offers the highest rank the leader holds.
             auto offerChain = [&](FeatType master, FeatType improved, FeatType basic) {
@@ -1778,6 +1775,11 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
                 if (!restricted && _game.isTSL() && leader->hasEffectiveFeat(FeatType::ShieldBreaker)) {
                     actions.push_back(ContextAction(FeatType::ShieldBreaker));
                 }
+            }
+            // The plain attack follows the feats, so a menu that shows its
+            // first entry starts on a feat the leader holds.
+            if (!restricted) {
+                actions.push_back(ContextAction(ActionType::AttackObject));
             }
 
             for (auto &power : leader->powerMenuActions(*object, true)) {

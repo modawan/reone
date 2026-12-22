@@ -59,6 +59,9 @@ ContextOrderOutcome giveContextOrder(
     bool targetHostile,
     const std::function<void()> &accepted = {});
 
+/** Tells the player that the area already holds as many mines as the party may set. */
+void showMineLimit(Game &game, ServicesView &services);
+
 } // namespace game
 
 } // namespace reone

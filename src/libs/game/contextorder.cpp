@@ -48,6 +48,10 @@ static constexpr int kCombatFeatTutorial = 0;
 static constexpr int kGrenadeTutorial = 1;
 static constexpr int kSetMineTutorial = 2;
 
+void showMineLimit(Game &game, ServicesView &services) {
+    game.showMessagePopup(services.resource.strings.getText(kMineLimitStrRef));
+}
+
 ContextOrderOutcome giveContextOrder(
     Game &game,
     ServicesView &services,
@@ -62,6 +66,13 @@ ContextOrderOutcome giveContextOrder(
     }
     if (!ctxAction.availability.available()) {
         return {false, ctxAction.availability.reason};
+    }
+    // No mine is set on a door or placeable while the area holds as many as the
+    // party may set.
+    const bool mineKit = ctxAction.type == ActionType::UseSkill && ctxAction.skill != SkillType::Security && ctxAction.item;
+    if (mineKit && !area->playerCanSetMines()) {
+        showMineLimit(game, services);
+        return {};
     }
 
     // Every entry runs inside the menu's wrapper. Out of combat mode it first
@@ -80,7 +91,7 @@ ContextOrderOutcome giveContextOrder(
     } else if (game.isAutoPaused()) {
         // In combat mode an entry taken during an autopause shows its own
         // pause reason.
-        game.setPaused(true, PauseReason::CombatOrder);
+        game.setPauseReason(PauseReason::CombatOrder);
     }
     if (accepted) {
         accepted();
@@ -145,21 +156,15 @@ ContextOrderOutcome giveContextOrder(
             };
             break;
         }
-        if (ctxAction.item) {
-            // Setting a mine on a door or placeable.
-            if (!area->playerCanSetMines()) {
-                game.showMessagePopup(services.resource.strings.getText(kMineLimitStrRef));
-                return {};
-            }
-            // The first time, the tutorial window takes the action instead.
-            if (game.requestTutorialWindow(kSetMineTutorial, leader->id(), ctxAction.item->id())) {
-                break;
-            }
+        // Setting a mine on a door or placeable: the first time, the tutorial
+        // window takes the action instead.
+        if (mineKit && game.requestTutorialWindow(kSetMineTutorial, leader->id(), ctxAction.item->id(), selectedObject->id())) {
+            break;
         }
         // Setting a mine is the use of its kit, which clears the leader's
         // actions unless the leader is busy, then follows them. The other mine
         // work is a use of the skill.
-        if (ctxAction.item) {
+        if (mineKit) {
             queue(game.newAction<UseSkillAction>(ctxAction.skill, selectedObject, ctxAction.subSkill, ctxAction.item));
             order = [leader, queued = std::move(order)]() {
                 leader->clearOrdersUnlessBusy();

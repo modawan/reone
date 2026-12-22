@@ -854,7 +854,7 @@ void HUD::presentAlignmentShift(const StatusSummaryBatch &batch) {
     }
     _services.game.guiSounds.play(_services.game.guiSounds.getAlignmentShift(light > dark));
     auto leader = _game.party().getLeader();
-    if (!leader->isPlayerCreated()) {
+    if (!leader || !leader->isPlayerCreated()) {
         return;
     }
     auto visual = std::make_shared<VisualEffect>(light > dark ? kLightSideVisual : kDarkSideVisual, false, _services);
@@ -1121,11 +1121,8 @@ void HUD::updateStatusSummary(float dt) {
         }
         playSummarySounds(pending);
         presentAlignmentShift(pending);
-        const bool reported = !pending.empty();
         summary.discardPending();
-        if (reported) {
-            _game.finishStatusSummaryCycle();
-        }
+        _game.finishStatusSummaryCycle();
     } else if (_statusSummary && _statusSummary->presentPending()) {
         // The summary takes all input, releases included; steering stops.
         _game.stopMovement();
@@ -1134,6 +1131,7 @@ void HUD::updateStatusSummary(float dt) {
         presentAlignmentShift(*summary.displayed());
     } else if (const auto sounds = summary.takeSoundBatch()) {
         playSummarySounds(*sounds);
+        _game.finishStatusSummaryCycle();
     }
 }
 

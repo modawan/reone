@@ -506,6 +506,8 @@ public:
         return isPausedAtFrameEnd();
     }
     PauseReason pauseReason() const { return _pauseReason; }
+    /** Gives the pause play is in another reason, which the pause indicator then shows. */
+    void setPauseReason(PauseReason reason) { _pauseReason = reason; }
 
     // Time stop
 
@@ -553,7 +555,8 @@ public:
     void pressPauseButton();
     /**
      * The player's stealth control: the leader uses its Stealth skill, once
-     * the party is in solo mode or has no one else.
+     * the party is in solo mode or has no one else. A leader in a fight is
+     * refused at once.
      */
     void requestStealth();
     /** Ask whether to switch solo mode (and, for stealth, then use the skill). */

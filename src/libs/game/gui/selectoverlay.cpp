@@ -462,7 +462,7 @@ void SelectionOverlay::useColumn(int index) {
     const auto outcome = giveContextOrder(_game, _services, leader, selectedObject, ctxAction, _selectedHostile,
                                           [this]() { _feedback.accept(_services); });
     if (!outcome.available) {
-        _feedback.reject(outcome.reason, _services);
+        _feedback.reject(outcome.reason, _game, _services);
     }
 }
 
