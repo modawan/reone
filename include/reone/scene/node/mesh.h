@@ -125,8 +125,9 @@ private:
     /** The swing of a dangly mesh. */
     struct DanglyMesh {
         std::vector<DanglyVertex> vertices;
-        glm::vec3 prevWorldPos {0.0f};
-        /** Whether the swing has stepped from a world position yet. */
+        /** Where the mesh was when the swing last stepped. */
+        glm::mat4 prevTransform {1.0f};
+        /** Whether the swing has stepped from anywhere yet. */
         bool started {false};
         /** Seconds passed that the swing has not yet been stepped over. */
         float pendingTime {0.0f};
@@ -180,8 +181,12 @@ private:
     void updateDanglyAnimation(float dt, const graphics::ModelNode::Danglymesh &mesh);
     /** Steps the swing \p steps times, the mesh's move since the last step going into the first. */
     void stepDanglyAnimation(int steps, const graphics::ModelNode::Danglymesh &mesh);
-    /** One step of the swing, \p step seconds long. */
-    void swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPos, const glm::vec3 &objSpaceWind, const graphics::ModelNode::Danglymesh &mesh);
+    /**
+     * One step of the swing, \p step seconds long. The mesh has moved since the
+     * last one: \p turn and \p shift take a point left behind there to the
+     * mesh's space.
+     */
+    void swingDanglyMesh(float step, const glm::mat3 &turn, const glm::vec3 &shift, const glm::vec3 &objSpaceWind, const graphics::ModelNode::Danglymesh &mesh);
     void updateSaberAnimation(float dt);
 
     // END Animation

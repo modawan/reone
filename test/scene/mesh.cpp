@@ -25,6 +25,7 @@
 #include "reone/scene/hook.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
+#include "reone/system/framerate.h"
 #include "reone/system/threadutil.h"
 
 #include "../fixtures/gl.h"
@@ -85,6 +86,18 @@ struct MeshFixture : TestScene {
         graphics::makeNode(number, "skin", true, &parent)->setMesh(mesh);
     }
 
+    // Adds a mesh called "strand", of one loose vertex at \p place, to the root.
+    void addStrand(uint16_t number, const glm::vec3 &place) {
+        auto mesh = addMesh(number, "strand", "some_texture");
+        mesh->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
+        mesh->danglymesh = std::make_shared<ModelNode::Danglymesh>();
+        mesh->danglymesh->displacement = 1.0f;
+        mesh->danglymesh->tightness = 2.0f;
+        mesh->danglymesh->period = 4.0f;
+        mesh->danglymesh->constraints = {100.0f};
+        mesh->danglymesh->positions = {place};
+    }
+
     void build(ModelUsage usage = ModelUsage::Creature) {
         model = std::make_shared<Model>("some_model", 0, rootNode,
                                         std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
@@ -107,6 +120,16 @@ public:
     void drawSkinned(Mesh &, Material &, const glm::mat4 &transform, const glm::mat4 &, const std::vector<glm::mat4> &bones) override {
         this->transform = transform;
         this->bones = bones;
+    }
+};
+
+// Records where in the world the first vertex of the last dangly draw is.
+class DanglyDrawRecorder : public NullRenderPass {
+public:
+    glm::vec3 place {0.0f};
+
+    void drawDangly(Mesh &, Material &, const glm::mat4 &transform, const glm::mat4 &, const std::vector<glm::vec4> &positions) override {
+        place = glm::vec3(transform * positions.at(0));
     }
 };
 
@@ -400,4 +423,34 @@ TEST(MeshSceneNode, should_follow_the_bone_a_skin_names_among_nodes_of_one_numbe
     // then
     ASSERT_FALSE(pass.bones.empty());
     EXPECT_NEAR(1.0f, (pass.transform * pass.bones[0])[3].z, 1e-5);
+}
+
+// A loose vertex stays behind in the world as its model turns on the spot, and
+// swings back to its place on the model.
+TEST(MeshSceneNode, should_leave_a_loose_vertex_behind_on_a_turn) {
+    const glm::vec3 place(0.0f, 0.3f, 0.0f);
+    MeshFixture fixture;
+    fixture.addStrand(1, place);
+    fixture.build();
+    auto &strand = fixture.meshNode("strand");
+    const auto drawnAt = [&strand]() {
+        DanglyDrawRecorder pass;
+        strand.render(pass);
+        return pass.place;
+    };
+    fixture.node->update(kReferenceFrameTime);
+    const glm::mat4 turn {glm::rotate(glm::mat4(1.0f), glm::radians(30.0f), glm::vec3(0.0f, 0.0f, 1.0f))};
+    const glm::vec3 turnedPlace {turn * glm::vec4(place, 1.0f)};
+
+    // The mesh is drawn as far as the step before the last.
+    fixture.node->setLocalTransform(turn);
+    fixture.node->update(kReferenceFrameTime);
+    fixture.node->update(kReferenceFrameTime);
+
+    EXPECT_LT(glm::distance(place, drawnAt()), 0.1f * glm::distance(place, turnedPlace));
+
+    for (int frame = 0; frame < 240; ++frame) {
+        fixture.node->update(kReferenceFrameTime);
+    }
+    EXPECT_NEAR(0.0f, glm::distance(turnedPlace, drawnAt()), 1e-3f);
 }
