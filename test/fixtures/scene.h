@@ -60,6 +60,7 @@ public:
     MOCK_METHOD(void, removeRoot, (TriggerSceneNode &), (override));
     MOCK_METHOD(void, removeRoot, (GrassSceneNode &), (override));
     MOCK_METHOD(void, removeRoot, (SoundSceneNode &), (override));
+    MOCK_METHOD(void, forEachModelRoot, (const std::function<void(const ModelSceneNode &)> &), (const, override));
 
     MOCK_METHOD(bool, testLineOfSight, (const glm::vec3 &, const glm::vec3 &, Collision &), (const override));
     MOCK_METHOD(uint32_t, walkmeshRevision, (), (const override));

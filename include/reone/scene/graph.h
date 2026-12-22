@@ -340,6 +340,9 @@ public:
     virtual void removeRoot(GrassSceneNode &node) = 0;
     virtual void removeRoot(SoundSceneNode &node) = 0;
 
+    /** Calls \p visit with each model that is a root, in the order they were added. */
+    virtual void forEachModelRoot(const std::function<void(const ModelSceneNode &)> &visit) const = 0;
+
     // END Roots
 
     // Factory methods
@@ -446,6 +449,8 @@ public:
     void removeRoot(TriggerSceneNode &node) override;
     void removeRoot(GrassSceneNode &node) override;
     void removeRoot(SoundSceneNode &node) override;
+
+    void forEachModelRoot(const std::function<void(const ModelSceneNode &)> &visit) const override;
 
     // END Roots
 

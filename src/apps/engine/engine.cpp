@@ -22,6 +22,8 @@
 #include "backends/imgui_impl_sdl3.h"
 #include "imgui.h"
 
+#include "reone/game/object/area.h"
+#include "reone/game/object/module.h"
 #include "reone/graphics/format/tgawriter.h"
 #include "reone/graphics/window.h"
 #include "reone/resource/exception/notfound.h"
@@ -35,6 +37,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <span>
 
 using namespace reone::audio;
 using namespace reone::game;
@@ -375,6 +378,7 @@ int Engine::run() {
             R_PROFILE_ZONE("update");
             imguiNewFrame();
             _game->update(frameTime);
+            capturePositionsIfRequested();
             // The system translates keys into text only while the console, a
             // text box or the developer overlay takes typing.
             _window->setTextInputActive(_console->isOpen() || _game->wantsTextInput() ||
@@ -462,6 +466,13 @@ void Engine::initAutomationCommands() {
         }
         _captureRequest = CaptureRequest {std::filesystem::path(std::string(*path)), count, 0};
     });
+    _console->registerCommand("capturepositions", "write where everything in the area stands after each frame from now on", [this](const auto &args) {
+        auto path = args[1];
+        if (!path) {
+            throw std::invalid_argument("usage: capturepositions <path>");
+        }
+        _positionLog.emplace(std::filesystem::path(std::string(*path)));
+    });
     _console->registerCommand("quit", "end the engine run", [this](const auto &) {
         _scriptQuitRequested = true;
     });
@@ -528,6 +539,17 @@ void Engine::captureIfRequested(bool &quit) {
             _captureRequest.reset();
         }
     }
+}
+
+void Engine::capturePositionsIfRequested() {
+    // As for a pause, the frames a transition holds are not counted.
+    if (!_positionLog || _game->isTransitionPending()) {
+        return;
+    }
+    const auto module = _game->module();
+    const auto area = module ? module->area() : nullptr;
+    _positionLog->writeFrame(area ? std::span(area->objects()) : std::span<const std::shared_ptr<game::Object>>(),
+                             _services->scene.graphs.get(game::kSceneMain));
 }
 
 void Engine::captureFrame(const std::filesystem::path &path) {
