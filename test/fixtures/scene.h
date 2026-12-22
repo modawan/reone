@@ -23,6 +23,7 @@
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/options.h"
+#include "reone/scene/animeventlistener.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/graphs.h"
@@ -136,6 +137,14 @@ public:
     MOCK_METHOD(glm::vec3, shadowLightPosition, (), (const override));
     MOCK_METHOD(float, shadowStrength, (), (const override));
     MOCK_METHOD(float, shadowRadius, (), (const override));
+};
+
+/** Keeps the names of the events it hears. */
+class EventRecorder : public IAnimationEventListener {
+public:
+    std::vector<std::string> names;
+
+    void onEventSignalled(const std::string &name) override { names.push_back(name); }
 };
 
 /** A render pass that draws nothing, for a test to override what it looks at. */

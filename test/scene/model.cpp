@@ -730,14 +730,10 @@ TEST(ModelSceneNode, an_ended_loop_plays_to_its_end_and_holds_there_on_attachmen
 }
 
 TEST(ModelSceneNode, an_animation_signals_the_events_at_the_end_it_starts_from_once) {
-    struct Listener : IAnimationEventListener {
-        std::vector<std::string> names;
-        void onEventSignalled(const std::string &name) override { names.push_back(name); }
-    };
     LoopingModelFixture fixture;
     Animation animation {"with_events", 1.0f, 0.0f, "root_node", nullptr, {{0.0f, "first"}, {1.0f, "last"}}};
     auto signalled = [&](float speed, float startTime) {
-        Listener listener;
+        EventRecorder listener;
         fixture.body->setAnimationEventListener(listener);
         auto properties = AnimationProperties::fromFlags(0);
         properties.speed = speed;
