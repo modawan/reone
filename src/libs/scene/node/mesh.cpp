@@ -288,7 +288,7 @@ bool MeshSceneNode::isTransparent() const {
     if (_alpha * _model.fadeAlpha() < 1.0f) {
         return true;
     }
-    if (_nodeTextures.envmap || _nodeTextures.bumpmap) {
+    if (_nodeTextures.envmap || _nodeTextures.bumpmap || _model.textureAlphaMasksReflection()) {
         return false;
     }
     if ((1.0f - rgbToLuma(_selfIllumColor)) < 0.01f) {
