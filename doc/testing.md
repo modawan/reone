@@ -15,6 +15,6 @@ For single-configuration generators, also set `-DCMAKE_BUILD_TYPE=RelWithDebInfo
 - Play using vanilla engine with saved games and cheat codes to determine expected behaviour
 - Play reone in developer mode with console commands to verify behaviour
 
-## Comparing Frames
+## Comparing Builds
 
-To check that a change draws the same frames as before, or to see where it doesn't, compare two builds with `scripts/compare-frames.py`. See [Frame comparison](frame-comparison.md).
+To check that a change draws the same frames as before and leaves every object where it was, or to see where it doesn't, compare two builds with `scripts/compare-frames.py`. See [Frame comparison](frame-comparison.md).

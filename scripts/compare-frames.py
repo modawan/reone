@@ -14,9 +14,11 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-"""Compares the frames two engine builds draw. See doc/frame-comparison.md."""
+"""Compares the frames two engine builds draw, and where objects stand in them. See doc/frame-comparison.md."""
 
 import argparse
+import itertools
+import math
 import re
 import shutil
 import struct
@@ -34,6 +36,10 @@ CONFIG = "reone.cfg"
 LOG = "engine.log"
 # The console splits a command on spaces, so the capture gets a name without any and is moved afterwards.
 CAPTURE = "capture.tga"
+POSITIONS = "positions.txt"
+# What a line of the positions holds before the name: the frame, an id, whether it is shown, four columns of three values
+# and a checksum.
+POSITION_FIELDS = 16
 DEFAULT_SIZE = "800x600"
 EXIT_DIFFERENT = 1
 EXIT_ERROR = 2
@@ -74,8 +80,75 @@ def count_differences(first, second):
     return pixels, largest
 
 
+def describe_position(ours, theirs):
+    """Says what two unlike lines of positions are about, one of them None if its build has no such line, and how they differ."""
+    a, b = (line.decode(errors="replace").split(maxsplit=POSITION_FIELDS) if line else None for line in (ours, theirs))
+    known = a or b
+    name = known[POSITION_FIELDS].strip() if len(known) > POSITION_FIELDS else f"object {known[1]}"
+    if not (a and b):
+        what = "in one build only"
+    elif a[2] != b[2]:
+        what = "shown in one build only"
+    elif a[12:15] != b[12:15]:
+        try:
+            distance = math.dist(*([float.fromhex(value) for value in fields[12:15]] for fields in (a, b)))
+        except ValueError:
+            distance = math.nan
+        what = f"{distance:.3g} m away"
+    elif a[3:12] != b[3:12]:
+        what = "turned"
+    else:
+        what = "with a part moved or hidden"
+    return f"{name} at frame {known[0]}, {what}"
+
+
+def read_frames(positions):
+    """Yields each frame's number and its lines, by what they are about: its id and name, and which of several alike it is."""
+    for number, lines in itertools.groupby(positions, key=lambda line: int(line.split(maxsplit=1)[0])):
+        frame = {}
+        for line in lines:
+            fields = line.split(maxsplit=POSITION_FIELDS)
+            subject = (fields[1], *fields[POSITION_FIELDS:])
+            alike = 0
+            while (subject, alike) in frame:
+                alike += 1
+            frame[subject, alike] = line
+        yield number, frame
+
+
+def pair_frames(first, second):
+    """Yields the frames of both by number, an empty one where either has none of that number."""
+    ours, theirs = next(first, None), next(second, None)
+    while ours or theirs:
+        number = min(frame[0] for frame in (ours, theirs) if frame)
+        yield tuple(frame[1] if frame and frame[0] == number else {} for frame in (ours, theirs))
+        if ours and ours[0] == number:
+            ours = next(first, None)
+        if theirs and theirs[0] == number:
+            theirs = next(second, None)
+
+
+def count_moved(first, second):
+    """Returns how many positions there are in either file, how many differ, and what the first of those shows."""
+    total = moved = 0
+    example = None
+    with first.open("rb") as a, second.open("rb") as b:
+        for ours, theirs in pair_frames(read_frames(a), read_frames(b)):
+            subjects = [*ours, *(subject for subject in theirs if subject not in ours)]
+            total += len(subjects)
+            for subject in subjects:
+                lines = ours.get(subject), theirs.get(subject)
+                if lines[0] != lines[1]:
+                    moved += 1
+                    example = example or describe_position(*lines)
+    return total, moved, example
+
+
 def capture(engine, run_dir, config, game, scene, frames, commands, engine_args, out, timeout):
-    """Runs the engine in a fresh folder holding its own shader pack, and moves the frame it captures to out."""
+    """
+    Runs the engine in a fresh folder holding its own shader pack, and moves the frame it captures to out and the
+    positions it writes beside it. An engine without the capturepositions command writes none.
+    """
     shutil.rmtree(run_dir, ignore_errors=True)
     run_dir.mkdir(parents=True)
     pack = engine.parent / SHADER_PACK
@@ -88,12 +161,15 @@ def capture(engine, run_dir, config, game, scene, frames, commands, engine_args,
     lines = ["seed 1", f"pause {MENU_FRAMES}"]
     if scene != "menu":
         lines.append(f"warp {scene}")
+    lines.append(f"capturepositions {POSITIONS}")
     lines += commands
     lines += [f"pause {frames}", f"capture {CAPTURE}", "quit"]
     script = run_dir / "commands.txt"
     script.write_text("\n".join(lines) + "\n")
 
+    positions = out.with_suffix(".txt")
     out.unlink(missing_ok=True)
+    positions.unlink(missing_ok=True)
     try:
         result = subprocess.run(
             [str(engine), "--headless", "1", "--game", str(game), "--commands-file", str(script), *engine_args],
@@ -112,6 +188,27 @@ def capture(engine, run_dir, config, game, scene, frames, commands, engine_args,
     if not (run_dir / CAPTURE).exists():
         raise SceneError(f"{engine.name} captured no frame; see {log}")
     shutil.move(run_dir / CAPTURE, out)
+    if (run_dir / POSITIONS).exists():
+        shutil.move(run_dir / POSITIONS, positions)
+
+
+def compare_positions(baseline, repeat, changed):
+    """Returns what was compared and, unless it is the same in all three, how it differs."""
+    if not baseline.exists():
+        changed.unlink(missing_ok=True)
+        return "frame only, the baseline writes no positions", None
+    if not changed.exists():
+        raise SceneError("the changed build wrote no positions, though the baseline did")
+    total, moved, example = count_moved(baseline, changed)
+    _, noise, _ = count_moved(baseline, repeat)
+    if noise:
+        return None, (f"positions not reproducible, the baseline differs from itself in {noise} of {total}; "
+                      f"the changed build differs in {moved}")
+    if moved:
+        return None, f"{moved} of {total} positions differ, first {example}"
+    for path in (baseline, repeat, changed):
+        path.unlink()
+    return f"frame and {total} positions" if total else "frame only, the scene has no area", None
 
 
 def compare_scene(scene, runs, args, engine_args, out):
@@ -123,12 +220,18 @@ def compare_scene(scene, runs, args, engine_args, out):
                 args.command, engine_args, shots[label], args.timeout)
     noise, _ = count_differences(shots["baseline"], shots["repeat"])
     pixels, largest = count_differences(shots["baseline"], shots["changed"])
+    compared, moved = compare_positions(*(shots[label].with_suffix(".txt") for label in ("baseline", "repeat", "changed")))
+    differences = []
     if noise:
-        return (f"{scene}: not reproducible, the baseline differs from itself in {noise} pixels; "
-                f"the changed build differs in {pixels}"), False
-    if pixels:
-        return f"{scene}: {pixels} pixels differ, by up to {largest} of 255 in a channel", False
-    return f"{scene}: identical", True
+        differences.append(f"not reproducible, the baseline differs from itself in {noise} pixels; "
+                           f"the changed build differs in {pixels}")
+    elif pixels:
+        differences.append(f"{pixels} pixels differ, by up to {largest} of 255 in a channel")
+    if moved:
+        differences.append(moved)
+    if differences:
+        return f"{scene}: {'; '.join(differences)}", False
+    return f"{scene}: identical ({compared})", True
 
 
 def main():

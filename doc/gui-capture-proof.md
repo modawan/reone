@@ -61,10 +61,11 @@ the 50% list-row density. The matrix does not add alternate scale variants; use
 a focused manual run when testing a non-default option.
 
 Captures are driven by console commands, so any of them can also be run by hand:
-`pause <frames>`, `capture <path> [frames]` and `quit` sequence a batch from a
-`--commands-file`, while `skipmovie`, `openchargen`, `showhud`, `showbark`,
-`showpopup`, `showtransition` and `showgallerymode` set up states that are
-otherwise hard to reach deterministically.
+`pause <frames>`, `capture <path> [frames]`, `capturepositions <path>` and
+`quit` sequence a batch from a `--commands-file`, while `skipmovie`,
+`openchargen`, `showhud`, `showbark`, `showpopup`, `showtransition` and
+`showgallerymode` set up states that are otherwise hard to reach
+deterministically.
 
 When reviewing, zoom in rather than trusting a fitted thumbnail, and check that
 movies stay inside the shorter viewport axis, menu and gameplay plates cover the
