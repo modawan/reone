@@ -401,18 +401,108 @@ TEST(WavReader, should_start_the_samples_over_when_rewound) {
     EXPECT_EQ(all, runsOf(*decoder));
 }
 
-TEST(WavReader, should_give_the_runs_that_are_there_of_data_cut_short_and_then_fail) {
-    // given a data chunk that says twelve bytes and holds six
-    auto wavBytes = pcmWav(12, "012345");
-    auto wav = MemoryInputStream(wavBytes);
-    auto mp3DecoderFactory = MockMp3DecoderFactory();
-    auto decoder = WavReader(wav, mp3DecoderFactory, 4).load();
+// The WAV with its data chunk saying it holds dataSize bytes, whatever it holds.
+static std::string withDataSize(std::string wav, uint32_t dataSize) {
+    for (int i = 0; i < 4; ++i) {
+        wav[40 + i] = static_cast<char>(dataSize >> (8 * i));
+    }
+    return wav;
+}
 
-    // expect
-    auto run = decoder->decode();
-    ASSERT_TRUE(run.has_value());
-    EXPECT_EQ(4ll, run->samples.size());
-    EXPECT_THROW(decoder->decode(), EndOfStreamException);
+TEST(WavReader, should_refuse_a_data_chunk_that_says_it_holds_more_than_the_stream_does_before_reading_it) {
+    // given PCM and IMA ADPCM with eight bytes of data, saying they hold one
+    // byte more, or as many as a size can say
+    const std::string data("\x00\x00\x03\x00\x12\x34\x56\x78", 8);
+    for (const auto &wav : {pcmWav(8, data), imaWav(8, data)}) {
+        for (uint32_t dataSize : {9u, std::numeric_limits<uint32_t>::max()}) {
+            for (uint32_t runSize : {WavReader::kWholeRun, 1u}) {
+                SCOPED_TRACE(wav.substr(20, 2) == std::string("\x01\x00", 2) ? "PCM" : "IMA ADPCM");
+                SCOPED_TRACE(dataSize);
+                SCOPED_TRACE(runSize);
+                auto wavBytes = withDataSize(wav, dataSize);
+                auto stream = MemoryInputStream(wavBytes);
+                auto mp3DecoderFactory = MockMp3DecoderFactory();
+                auto reader = WavReader(stream, mp3DecoderFactory, runSize);
+
+                // expect
+                EXPECT_THROW(reader.load(), EndOfStreamException);
+                EXPECT_EQ(44ll, stream.position());
+            }
+        }
+    }
+}
+
+namespace {
+
+// A WAV made up as it is read: the header given, then as many zero bytes as
+// its data chunk says it holds, however many that is. None of it is held.
+class SilentWavStream : public IInputStream {
+public:
+    SilentWavStream(const std::string &header, uint32_t dataSize) :
+        _header(withDataSize(header, dataSize)),
+        _length(_header.size() + dataSize) {
+    }
+
+    void seek(int64_t offset, SeekOrigin origin) override {
+        switch (origin) {
+        case SeekOrigin::Begin:
+            _position = static_cast<size_t>(offset);
+            break;
+        case SeekOrigin::Current:
+            _position += offset;
+            break;
+        case SeekOrigin::End:
+            _position = _length - offset;
+            break;
+        }
+    }
+
+    int readByte() override {
+        char byte;
+        return read(&byte, 1) == 1 ? static_cast<uint8_t>(byte) : -1;
+    }
+
+    int read(char *buf, int len) override {
+        const size_t count = std::min<size_t>(len, _position < _length ? _length - _position : 0);
+        for (size_t i = 0; i < count; ++i, ++_position) {
+            buf[i] = _position < _header.size() ? _header[_position] : '\0';
+        }
+        return static_cast<int>(count);
+    }
+
+    size_t position() override { return _position; }
+    size_t length() override { return _length; }
+
+private:
+    std::string _header;
+    size_t _length;
+    size_t _position {0};
+};
+
+} // namespace
+
+TEST(WavReader, should_read_data_larger_than_one_read_can_hold_only_in_bounded_runs) {
+    constexpr uint32_t kMostOneReadHolds = std::numeric_limits<int>::max();
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    for (const auto &header : {pcmWav(0, ""), imaWav(8, "")}) {
+        SCOPED_TRACE(header.substr(20, 2) == std::string("\x01\x00", 2) ? "PCM" : "IMA ADPCM");
+
+        // expect the most one read holds to be taken as one run
+        auto most = SilentWavStream(header, kMostOneReadHolds);
+        EXPECT_TRUE(static_cast<bool>(WavReader(most, mp3DecoderFactory).load()));
+
+        // and a byte more to be refused as one run, before it is read
+        auto more = SilentWavStream(header, kMostOneReadHolds + 1);
+        EXPECT_THROW(WavReader(more, mp3DecoderFactory).load(), ValidationException);
+        EXPECT_EQ(44ll, more.position());
+
+        // and as many as a size can say to be read in bounded runs
+        auto all = SilentWavStream(header, std::numeric_limits<uint32_t>::max());
+        auto decoder = WavReader(all, mp3DecoderFactory, 16 * 1024).load();
+        ASSERT_TRUE(static_cast<bool>(decoder));
+        ASSERT_TRUE(decoder->decode().has_value());
+        EXPECT_EQ(44ll + 16 * 1024, all.position());
+    }
 }
 
 TEST(WavReader, should_decode_an_mp3_in_a_wav_from_the_stream_and_start_it_over_at_its_first_frame) {
