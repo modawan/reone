@@ -1168,7 +1168,7 @@ TEST(ModelSceneNode, should_restart_a_completed_queued_animation_explicitly) {
     ASSERT_TRUE(modelSceneNode->restartAnimation("presentation"));
     ASSERT_FALSE(modelSceneNode->isAnimationFinished());
     ASSERT_FLOAT_EQ(0.0f, modelSceneNode->animationChannels().front().time);
-    ASSERT_TRUE(modelSceneNode->animationChannels().front().stateByNodeNumber.empty());
+    ASSERT_TRUE(modelSceneNode->animationChannels().front().stateByIndex.empty());
 
     modelSceneNode->update(0.25f);
     EXPECT_FALSE(modelSceneNode->isAnimationFinished());
@@ -1652,6 +1652,53 @@ TEST(ModelSceneNode, should_leave_a_node_where_it_shows_when_its_blend_is_replac
     fixture.node->update(kReferenceFrameTime);
 
     EXPECT_NEAR(shown, fixture.x("arm"), 1e-5);
+}
+
+// Some bodies number two of their nodes alike. Each takes the number's track
+// from its own rest, and a blend pulls each once a frame.
+TEST(ModelSceneNode, should_animate_every_node_of_a_number) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({});
+    const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
+    auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, true, nullptr);
+    root->addChild(std::make_shared<ModelNode>(1, "arm", glm::vec3(0.0f), identity, true, root.get()));
+    root->addChild(std::make_shared<ModelNode>(1, "twin", glm::vec3(0.0f, 4.0f, 0.0f), identity, true, root.get()));
+    std::vector<std::shared_ptr<Animation>> clips {makeHoldClip("first", 1.0f, 0.0f, {{"arm", 1.0f}}),
+                                                   makeHoldClip("second", 1.0f, transitionTime, {{"arm", 2.0f}})};
+    auto model = std::make_shared<Model>("some_model", 0, root, std::move(clips), "", 1.0f);
+    fixture.node = fixture.scene->newModel(model, ModelUsage::Creature);
+
+    fixture.play("first", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    fixture.play("second", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+
+    const float shown = 1.0f + kReferenceFrameTime / transitionTime;
+    EXPECT_NEAR(shown, fixture.x("arm"), 1e-5);
+    EXPECT_NEAR(shown, fixture.x("twin"), 1e-5);
+    EXPECT_NEAR(4.0f, fixture.node->getNodeByName("twin")->localTransform()[3].y, 1e-5);
+}
+
+// A node's index follows the depth-first order in which a skin names its
+// bones, so a branch comes in full before the next one.
+TEST(ModelSceneNode, should_index_nodes_depth_first) {
+    BlendFixture fixture({});
+    const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
+    auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, true, nullptr);
+    auto arm = std::make_shared<ModelNode>(1, "arm", glm::vec3(0.0f), identity, true, root.get());
+    arm->addChild(std::make_shared<ModelNode>(3, "hand", glm::vec3(0.0f), identity, true, arm.get()));
+    root->addChild(arm);
+    root->addChild(std::make_shared<ModelNode>(2, "leg", glm::vec3(0.0f), identity, true, root.get()));
+    auto model = std::make_shared<Model>("some_model", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
+
+    auto node = fixture.scene->newModel(model, ModelUsage::Creature);
+
+    const std::vector<std::string> names {"root_node", "arm", "hand", "leg"};
+    for (uint32_t i = 0; i < names.size(); ++i) {
+        EXPECT_EQ(i, model->getNodeByName(names[i])->index()) << names[i];
+        EXPECT_EQ(node->getNodeByName(names[i]), node->getNodeByIndex(i)) << names[i];
+    }
+    EXPECT_EQ(nullptr, node->getNodeByIndex(static_cast<uint32_t>(names.size())));
 }
 
 // A clip that ends before it has blended in keeps blending in from its last

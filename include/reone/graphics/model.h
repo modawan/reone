@@ -106,7 +106,7 @@ private:
     std::unordered_map<std::string, std::shared_ptr<ModelNode>> _nodeByName;
     std::shared_ptr<ModelNode> _aabbNode;
 
-    void fillLookups(const std::shared_ptr<ModelNode> &node);
+    void fillLookups(const std::shared_ptr<ModelNode> &node, uint32_t &index);
     void computeAABB();
 };
 

@@ -68,18 +68,18 @@ static float layerTransitionTime(const ModelSceneNode::AnimationChannel &channel
     return channel.anim->transitionTime();
 }
 
-// The place a node number's values are kept, made on first use.
-static ModelSceneNode::AnimationState &keptValuesSlot(std::vector<ModelSceneNode::AnimationState> &kept, uint16_t number) {
-    if (number >= kept.size()) {
-        kept.resize(static_cast<size_t>(number) + 1);
+// Where the values of the node of an index are kept, made on first use.
+static ModelSceneNode::AnimationState &keptValuesSlot(std::vector<ModelSceneNode::AnimationState> &kept, uint32_t index) {
+    if (index >= kept.size()) {
+        kept.resize(static_cast<size_t>(index) + 1);
     }
-    return kept[number];
+    return kept[index];
 }
 
-// The values kept for a node number; none are kept for one never seen.
-static const ModelSceneNode::AnimationState &keptValues(const std::vector<ModelSceneNode::AnimationState> &kept, uint16_t number) {
+// The values kept for the node of an index; none are kept for one never seen.
+static const ModelSceneNode::AnimationState &keptValues(const std::vector<ModelSceneNode::AnimationState> &kept, uint32_t index) {
     static const ModelSceneNode::AnimationState none;
-    return number < kept.size() ? kept[number] : none;
+    return index < kept.size() ? kept[index] : none;
 }
 
 // A node's place, turn and size, read apart from each other.
@@ -103,7 +103,7 @@ static bool splitNodePose(const glm::mat4 &transform, NodePose &pose) {
 }
 
 void ModelSceneNode::init() {
-    if (!_nodeByNumber.empty()) {
+    if (!_nodes.empty()) {
         return;
     }
     if (_model->rootNode()) {
@@ -148,7 +148,8 @@ void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
         sceneNode->setLocalTransform(node.localTransform());
         parent.addChild(*sceneNode);
     }
-    _nodeByNumber[node.number()] = sceneNode.get();
+    // Built in the order the model gives its nodes their index.
+    _nodes.push_back(sceneNode.get());
     _nodeByName[node.name()] = sceneNode.get();
 
     if (node.isReference()) {
@@ -212,9 +213,9 @@ void ModelSceneNode::computeAABB() {
 
 void ModelSceneNode::signalEvent(const std::string &name) {
     if (name == "detonate") {
-        for (auto &node : _nodeByNumber) {
-            if (node.second->type() == SceneNodeType::Emitter) {
-                static_cast<EmitterSceneNode *>(node.second)->detonate();
+        for (auto *node : _nodes) {
+            if (node->type() == SceneNodeType::Emitter) {
+                static_cast<EmitterSceneNode *>(node)->detonate();
             }
         }
     } else if (_animEventListener) {
@@ -265,9 +266,13 @@ void ModelSceneNode::detach(SceneNode &node) {
     }
 }
 
+ModelNodeSceneNode *ModelSceneNode::getNodeByIndex(uint32_t index) {
+    return index < _nodes.size() ? _nodes[index] : nullptr;
+}
+
 ModelNodeSceneNode *ModelSceneNode::getNodeByNumber(uint16_t number) {
-    auto it = _nodeByNumber.find(number);
-    return it != _nodeByNumber.end() ? it->second : nullptr;
+    auto it = std::ranges::find(_nodes, number, [](const auto *node) { return node->modelNode().number(); });
+    return it != _nodes.end() ? *it : nullptr;
 }
 
 ModelNodeSceneNode *ModelSceneNode::getNodeByName(const std::string &name) {
@@ -276,7 +281,7 @@ ModelNodeSceneNode *ModelSceneNode::getNodeByName(const std::string &name) {
 }
 
 void ModelSceneNode::forEachLinkedNode(const std::function<void(const SceneNode *)> &visit) const {
-    for (const auto &[number, node] : _nodeByNumber) {
+    for (const auto *node : _nodes) {
         visit(node);
     }
     for (const auto &[name, node] : _nodeByName) {
@@ -289,7 +294,7 @@ void ModelSceneNode::forEachLinkedNode(const std::function<void(const SceneNode 
 
 std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, const glm::vec3 &to, SegmentMeshes meshes, bool frontFacesOnly) const {
     std::optional<float> nearest;
-    for (const auto &[number, node] : _nodeByNumber) {
+    for (const auto *node : _nodes) {
         if (node->type() != SceneNodeType::Mesh) {
             continue;
         }
@@ -510,7 +515,7 @@ void ModelSceneNode::AnimationChannel::startAt(float startTime) {
         time = properties.speed < 0.0f ? length : 0.0f;
     }
     startEventsDue = startTime <= 0.0f && properties.speed != 0.0f;
-    stateByNodeNumber.clear();
+    stateByIndex.clear();
 }
 
 // A layer goes on top of the other layers and removes nothing. A layer already
@@ -570,12 +575,11 @@ void ModelSceneNode::playBase(Animation &anim, std::shared_ptr<LipAnimation> lip
             // values, where they show beneath the layers, so those the new
             // clip does not key stay there.
             if (replaced.transition) {
-                for (auto &[number, state] : replaced.stateByNodeNumber) {
-                    auto sceneNode = _nodeByNumber.find(number);
-                    if ((state.flags & AnimationStateFlags::transform) && sceneNode != _nodeByNumber.end()) {
-                        state.transform = basePose(number, *sceneNode->second);
+                for (auto &[index, state] : replaced.stateByIndex) {
+                    if (state.flags & AnimationStateFlags::transform) {
+                        state.transform = basePose(index, *_nodes[index]);
                     }
-                    const AnimationState &shown = keptValues(_baseValuesByNodeNumber, number);
+                    const AnimationState &shown = keptValues(_baseValuesByIndex, index);
                     AnimationState held;
                     takeAnimationStates(held, shown, false);
                     held.floatsKeyed &= state.floatsKeyed;
@@ -785,7 +789,7 @@ void ModelSceneNode::updateAnimations(float dt) {
 
     // Apply states and compute bone transforms only when this model is not culled
     if (!_culled) {
-        applyAnimationStates(*_model->rootNode(), layerCount());
+        applyAnimationStates(layerCount());
         // The look-at reads the head's absolute transform, so the pose must
         // be in place first.
         computeAbsoluteTransforms();
@@ -1002,7 +1006,7 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
     // Compute animation states only when this model is not culled. An
     // animation without nodes animates none.
     if (!_culled) {
-        channel.stateByNodeNumber.clear();
+        channel.stateByIndex.clear();
         if (const auto &animRoot = channel.anim->rootNode()) {
             computeAnimationStates(channel, channel.time, *_model->rootNode(), *animRoot);
         }
@@ -1044,7 +1048,7 @@ static bool doesNodeHaveAncestor(const ModelNode &node, const std::string &name)
 }
 
 void ModelSceneNode::rearmSingleEmitters(const std::string &animationRoot) {
-    for (auto &[number, node] : _nodeByNumber) {
+    for (auto *node : _nodes) {
         if (node->type() != SceneNodeType::Emitter ||
             !doesNodeHaveAncestor(node->modelNode(), animationRoot)) {
             continue;
@@ -1225,8 +1229,7 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float tim
         }
         // A part takes the keys of its kind; the kinds share controller
         // numbers.
-        auto part = _nodeByNumber.find(modelNode.number());
-        const AnimatedKeys keys = part != _nodeByNumber.end() ? animatedKeys(part->second->type()) : AnimatedKeys();
+        const AnimatedKeys keys = animatedKeys(_nodes[modelNode.index()]->type());
         for (size_t i = 0; i < keys.floatCount; ++i) {
             if (animNode.floatValueAtTime(keys.floats[i], time, state.floats[i])) {
                 state.floatsKeyed |= 1u << i;
@@ -1237,7 +1240,7 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float tim
                 state.vectorsKeyed |= 1u << i;
             }
         }
-        channel.stateByNodeNumber[modelNode.number()] = std::move(state);
+        channel.stateByIndex[modelNode.index()] = std::move(state);
     }
 
     for (auto &child : modelNode.children()) {
@@ -1247,21 +1250,21 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float tim
     }
 }
 
-// The pose kept for a node number, or null.
-static const glm::mat4 *keptPose(const std::vector<std::optional<glm::mat4>> &poses, uint16_t number) {
-    return number < poses.size() && poses[number] ? &*poses[number] : nullptr;
+// The pose kept for the node of an index, or null.
+static const glm::mat4 *keptPose(const std::vector<std::optional<glm::mat4>> &poses, uint32_t index) {
+    return index < poses.size() && poses[index] ? &*poses[index] : nullptr;
 }
 
-// The place a node number's pose is kept, made on first use.
-static std::optional<glm::mat4> &keptPoseSlot(std::vector<std::optional<glm::mat4>> &poses, uint16_t number) {
-    if (number >= poses.size()) {
-        poses.resize(static_cast<size_t>(number) + 1);
+// Where the pose of the node of an index is kept, made on first use.
+static std::optional<glm::mat4> &keptPoseSlot(std::vector<std::optional<glm::mat4>> &poses, uint32_t index) {
+    if (index >= poses.size()) {
+        poses.resize(static_cast<size_t>(index) + 1);
     }
-    return poses[number];
+    return poses[index];
 }
 
-glm::mat4 ModelSceneNode::basePose(uint16_t number, const SceneNode &node) const {
-    const glm::mat4 *pose = keptPose(_basePoseByNodeNumber, number);
+glm::mat4 ModelSceneNode::basePose(uint32_t index, const SceneNode &node) const {
+    const glm::mat4 *pose = keptPose(_basePoseByIndex, index);
     return pose ? *pose : node.localTransform();
 }
 
@@ -1406,10 +1409,10 @@ static void keepBaseValues(ModelSceneNode::AnimationState &kept, const ModelScen
     }
 }
 
-void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t layers) {
-    auto maybeSceneNode = _nodeByNumber.find(modelNode.number());
-    if (maybeSceneNode != _nodeByNumber.end()) {
-        auto sceneNode = maybeSceneNode->second;
+void ModelSceneNode::applyAnimationStates(size_t layers) {
+    for (uint32_t index = 0; index < _nodes.size(); ++index) {
+        auto sceneNode = _nodes[index];
+        const ModelNode &modelNode = sceneNode->modelNode();
         AnimationState combined;
 
         switch (_animBlendMode) {
@@ -1420,16 +1423,16 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
             }
             const AnimationChannel &channel1 = _animChannels[layers];
             AnimationState state1;
-            auto state1Iter = channel1.stateByNodeNumber.find(modelNode.number());
-            if (state1Iter != channel1.stateByNodeNumber.end()) {
+            auto state1Iter = channel1.stateByIndex.find(index);
+            if (state1Iter != channel1.stateByIndex.end()) {
                 state1 = state1Iter->second;
             }
             bool blend = _animBlendMode == AnimationBlendMode::Blend && channel1.transition && _animChannels.size() > layers + 1;
             if (blend) {
                 const AnimationChannel &channel2 = _animChannels[layers + 1];
                 AnimationState state2;
-                auto state2Iter = channel2.stateByNodeNumber.find(modelNode.number());
-                if (state2Iter != channel2.stateByNodeNumber.end()) {
+                auto state2Iter = channel2.stateByIndex.find(index);
+                if (state2Iter != channel2.stateByIndex.end()) {
                     state2 = state2Iter->second;
                 }
                 // A channel blending in pulls each node it animates from where
@@ -1438,7 +1441,7 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                 // weight is full.
                 if (state1.flags & AnimationStateFlags::transform) {
                     combined.flags |= AnimationStateFlags::transform;
-                    combined.transform = blendTransforms(basePose(modelNode.number(), *sceneNode), state1.transform, channel1.pull);
+                    combined.transform = blendTransforms(basePose(index, *sceneNode), state1.transform, channel1.pull);
                 } else if (state2.flags & AnimationStateFlags::transform) {
                     combined.flags |= AnimationStateFlags::transform;
                     combined.transform = state2.transform;
@@ -1447,7 +1450,7 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                 // them last frame; a value only the clip it replaces keys
                 // holds that clip's.
                 takeAnimationStates(combined, state2, false);
-                pullAnimatedValues(combined, state1, keptValues(_baseValuesByNodeNumber, modelNode.number()), *sceneNode, channel1.pull);
+                pullAnimatedValues(combined, state1, keptValues(_baseValuesByIndex, index), *sceneNode, channel1.pull);
             } else {
                 if (state1.flags & AnimationStateFlags::transform) {
                     combined.flags |= AnimationStateFlags::transform;
@@ -1460,8 +1463,8 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
         case AnimationBlendMode::Overlay:
             for (size_t i = layers; i < _animChannels.size(); ++i) {
                 const AnimationChannel &channel = _animChannels[i];
-                auto maybeState = channel.stateByNodeNumber.find(modelNode.number());
-                if (maybeState == channel.stateByNodeNumber.end()) {
+                auto maybeState = channel.stateByIndex.find(index);
+                if (maybeState == channel.stateByIndex.end()) {
                     continue;
                 }
                 const AnimationState &state = maybeState->second;
@@ -1487,15 +1490,15 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                 if (i > layers && _animBlendMode != AnimationBlendMode::Overlay) {
                     break;
                 }
-                const auto &states = _animChannels[i].stateByNodeNumber;
-                auto state = states.find(modelNode.number());
+                const auto &states = _animChannels[i].stateByIndex;
+                auto state = states.find(index);
                 moved = state != states.end() && (state->second.flags & AnimationStateFlags::transform);
             }
             if (!moved) {
                 const glm::mat4 rest = glm::translate(modelNode.restPosition()) * glm::mat4_cast(modelNode.restOrientation());
                 const bool blendingIn = _animBlendMode == AnimationBlendMode::Blend && _animChannels.size() > layers + 1 && _animChannels[layers].transition;
                 combined.flags |= AnimationStateFlags::transform;
-                combined.transform = blendingIn ? blendTransforms(basePose(modelNode.number(), *sceneNode), rest, _animChannels[layers].pull) : rest;
+                combined.transform = blendingIn ? blendTransforms(basePose(index, *sceneNode), rest, _animChannels[layers].pull) : rest;
             }
         }
         const bool baseMoved = combined.flags & AnimationStateFlags::transform;
@@ -1511,8 +1514,8 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
         // pulls them from where the layer left them last frame by its pull.
         for (size_t i = layers; i-- > 0;) {
             AnimationChannel &channel = _animChannels[i];
-            auto maybeState = channel.stateByNodeNumber.find(modelNode.number());
-            if (maybeState == channel.stateByNodeNumber.end()) {
+            auto maybeState = channel.stateByIndex.find(index);
+            if (maybeState == channel.stateByIndex.end()) {
                 continue;
             }
             const AnimationState &state = maybeState->second;
@@ -1522,22 +1525,22 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                 } else if (combined.flags & AnimationStateFlags::transform) {
                     combined.transform = blendTransforms(combined.transform, state.transform, channel.weight);
                 } else {
-                    const glm::mat4 *shown = keptPose(channel.shownByNodeNumber, modelNode.number());
-                    const glm::mat4 from = shown ? *shown : basePose(modelNode.number(), *sceneNode);
+                    const glm::mat4 *shown = keptPose(channel.shownByIndex, index);
+                    const glm::mat4 from = shown ? *shown : basePose(index, *sceneNode);
                     combined.transform = blendTransforms(from, state.transform, channel.pull);
                 }
                 combined.flags |= AnimationStateFlags::transform;
-                keptPoseSlot(channel.shownByNodeNumber, modelNode.number()) = combined.transform;
+                keptPoseSlot(channel.shownByIndex, index) = combined.transform;
                 layered = true;
             }
             if (state.floatsKeyed || state.vectorsKeyed) {
-                layerAnimatedValues(combined, state, keptValues(channel.shownValuesByNodeNumber, modelNode.number()),
-                                    keptValues(_baseValuesByNodeNumber, modelNode.number()), *sceneNode, channel.weight, channel.pull);
+                layerAnimatedValues(combined, state, keptValues(channel.shownValuesByIndex, index),
+                                    keptValues(_baseValuesByIndex, index), *sceneNode, channel.weight, channel.pull);
                 // What the layer left its values at, for the next frame.
                 AnimationState left = combined;
                 left.floatsKeyed &= state.floatsKeyed;
                 left.vectorsKeyed &= state.vectorsKeyed;
-                takeAnimationStates(keptValuesSlot(channel.shownValuesByNodeNumber, modelNode.number()), left, false);
+                takeAnimationStates(keptValuesSlot(channel.shownValuesByIndex, index), left, false);
                 layeredFloats |= state.floatsKeyed;
                 layeredVectors |= state.vectorsKeyed;
             }
@@ -1546,11 +1549,11 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
         // A node moved only by layers keeps its pose beneath them, first
         // taken from where it stood; any other takes what the base gave it,
         // or where it stands. Its values are kept the same way.
-        std::optional<glm::mat4> &pose = keptPoseSlot(_basePoseByNodeNumber, modelNode.number());
+        std::optional<glm::mat4> &pose = keptPoseSlot(_basePoseByIndex, index);
         if (baseMoved || !layered || !pose) {
             pose = baseTransform;
         }
-        keepBaseValues(keptValuesSlot(_baseValuesByNodeNumber, modelNode.number()), baseValues, layeredFloats, layeredVectors, *sceneNode);
+        keepBaseValues(keptValuesSlot(_baseValuesByIndex, index), baseValues, layeredFloats, layeredVectors, *sceneNode);
         if (combined.flags & AnimationStateFlags::transform) {
             sceneNode->setLocalTransformDeferred(combined.transform);
         }
@@ -1565,10 +1568,6 @@ void ModelSceneNode::applyAnimationStates(const ModelNode &modelNode, size_t lay
                 setAnimatedVector(*sceneNode, keys.vectors[i], combined.vectors[i]);
             }
         }
-    }
-
-    for (auto &child : modelNode.children()) {
-        applyAnimationStates(*child, layers);
     }
 }
 
@@ -1639,13 +1638,13 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
     _model = std::move(model);
 
     _nodeByName.clear();
-    _nodeByNumber.clear();
+    _nodes.clear();
     _attachments.clear();
 
     _animChannels.clear();
     _animBlendMode = AnimationBlendMode::Single;
-    _basePoseByNodeNumber.clear();
-    _baseValuesByNodeNumber.clear();
+    _basePoseByIndex.clear();
+    _baseValuesByIndex.clear();
 
     buildNodeTree(*_model->rootNode(), *this);
     computeAABB();

@@ -41,7 +41,8 @@ Model::Model(
     _animationScale(animationScale) {
 
     if (_rootNode) {
-        fillLookups(_rootNode);
+        uint32_t index = 0;
+        fillLookups(_rootNode, index);
     }
     computeAABB();
     for (auto &node : _nodeByNumber) {
@@ -56,12 +57,13 @@ Model::Model(
     }
 }
 
-void Model::fillLookups(const std::shared_ptr<ModelNode> &node) {
+void Model::fillLookups(const std::shared_ptr<ModelNode> &node, uint32_t &index) {
+    node->setIndex(index++);
     _nodeByNumber[node->number()] = node;
     _nodeByName[node->name()] = node;
 
     for (auto &child : node->children()) {
-        fillLookups(child);
+        fillLookups(child, index);
     }
 }
 

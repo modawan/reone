@@ -225,7 +225,7 @@ TEST(MdlReader, should_map_only_skin_bone_map_entries_that_are_bones) {
     ASSERT_TRUE(static_cast<bool>(skinNode));
     const auto &skin = *skinNode->mesh()->skin;
     EXPECT_EQ((std::vector<uint32_t> {1}), skin.boneSerial);
-    EXPECT_EQ((std::vector<uint16_t> {1}), skin.boneNodeNumber);
+    EXPECT_EQ(1u, skinNode->index());
 }
 
 namespace {
