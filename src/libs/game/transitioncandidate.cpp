@@ -96,7 +96,7 @@ std::optional<glm::vec3> findTransitionPortal(const TransitionPortal &portal, co
 
 std::string transitionDestinationDisplayName(const std::string &destination) {
     static const std::string separator(" - ");
-    size_t separatorPosition = destination.rfind(separator);
+    size_t separatorPosition = destination.find(separator);
     if (separatorPosition == std::string::npos ||
         separatorPosition == 0 ||
         separatorPosition + separator.size() == destination.size()) {

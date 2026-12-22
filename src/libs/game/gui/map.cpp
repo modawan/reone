@@ -39,6 +39,8 @@ namespace reone {
 namespace game {
 
 static constexpr int kArrowSize = 32;
+/** TSL's smaller arrow on the minimap. */
+static constexpr int kTSLMinimapArrowSize = 20;
 static constexpr int kCompanionSize = 16;
 static constexpr int kMapNoteSize = 14;
 static constexpr int kSelectedMapNoteSize = 20;
@@ -70,6 +72,7 @@ Map::Map(Game &game, ServicesView &services) :
     // TSL's minimap has an arrow of its own; its map screen, and both of
     // KotOR's maps, draw the map screen's.
     _minimapArrowResRef = game.isTSL() ? "mm_barrow_p" : kMapArrowResRef;
+    _minimapArrowSize = game.isTSL() ? kTSLMinimapArrowSize : kArrowSize;
 }
 
 void Map::load(const std::string &area) {
@@ -333,11 +336,16 @@ void Map::renderParty(Mode mode, const glm::vec4 &rect, float scale, float pulsi
     if (!leader || !arrow) {
         return;
     }
-    auto mapPos = state->toMapPosition(glm::vec2(leader->position()));
+    // The minimap keeps the leader under its centre, on the map or off it, and
+    // so always shows its arrow; the map screen has none for a leader off the
+    // map.
+    const glm::vec2 leaderPosition(leader->position());
+    const auto mapPos = mode == Mode::Minimap ? std::make_optional(state->toCanvasPosition(leaderPosition))
+                                              : state->toMapPosition(leaderPosition);
     if (!mapPos) {
         return;
     }
-    const float size = kArrowSize * scale;
+    const float size = (mode == Mode::Minimap ? _minimapArrowSize : kArrowSize) * scale;
     const glm::vec3 arrowPos(
         rect[0] + mapPos->x * rect[2],
         rect[1] + mapPos->y * rect[3],

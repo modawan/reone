@@ -31,7 +31,6 @@
 #include "reone/game/contextorder.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
-#include "reone/game/gui.h"
 #include "reone/game/object/area.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/door.h"
@@ -52,7 +51,6 @@
 #include "reone/graphics/textutil.h"
 #include "reone/graphics/uniforms.h"
 #include "reone/resource/di/services.h"
-#include "reone/resource/provider/fonts.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/resources.h"
 #include "reone/resource/strings.h"
@@ -193,7 +191,6 @@ void SelectionOverlay::init(const LayoutControls &controls, const std::array<Col
     _healthBarControl = controls.healthBar;
     _menuBackgroundControl = controls.menuBackground;
     _pauseButtonControl = controls.pauseButton;
-    _font = _services.resource.fonts.get("dialogfont16x16");
     _friendlyReticle = _services.resource.textures.get("friendlyreticle", TextureUsage::GUI);
     _friendlyReticle2 = _services.resource.textures.get("friendlyreticle2", TextureUsage::GUI);
     _hostileReticle = _services.resource.textures.get("hostilereticle", TextureUsage::GUI);
@@ -716,7 +713,7 @@ glm::vec4 SelectionOverlay::menuBounds() const {
 
 glm::vec4 SelectionOverlay::menuBlockRect() const {
     glm::vec4 block = healthBarRect();
-    if (_font && !_title.empty()) {
+    if (titleFont() && !_title.empty()) {
         block = rectUnion(block, titleBarRect());
     }
     if (columnsShown()) {
@@ -758,14 +755,16 @@ void SelectionOverlay::placeMenu() {
 
 void SelectionOverlay::render(bool leaderDown) {
     _services.graphics.context.withBlendMode(BlendMode::Normal, [this, leaderDown]() {
-        const float scale = layoutScale();
+        // The hover reticle lies over the selected one, and the menu over both.
+        if (_selectedObject) {
+            renderSelectedReticle();
+        }
         if (_hilightedObject) {
-            const float size = _hilightedReticleSize * scale;
+            const float size = _hilightedReticleSize * layoutScale();
             renderReticle(_hilightedHostile ? *_hostileReticle : *_friendlyReticle, _hilightedScreenCoords,
                           size, size, kHoverReticleAlpha);
         }
         if (_selectedObject) {
-            renderSelectedReticle();
             renderActionBar(leaderDown);
             renderTitleBar();
             renderHealthBar();
@@ -945,23 +944,25 @@ std::string SelectionOverlay::titleText() const {
     return title;
 }
 
+Font *SelectionOverlay::titleFont() const {
+    return _nameControl ? _nameControl->text().font.get() : nullptr;
+}
+
 float SelectionOverlay::titleFontScale() const {
-    const GraphicsOptions &opts = _game.options().graphics;
-    return layoutScale() * kObjectTitleScale * opts.guiTextScale * (_game.isTSL() ? 1.0f : kK1CombatTextScale);
+    return _nameControl->scale();
 }
 
 float SelectionOverlay::titleWidth() const {
-    const float scale = layoutScale();
-    return _nameControl ? _nameControl->authoredExtent().width * scale : kTitleBarWidth * scale * kObjectTitleScale;
+    return _nameControl->authoredExtent().width * layoutScale();
 }
 
 std::vector<std::string> SelectionOverlay::titleLines(const std::string &title) const {
-    return breakText(title, *_font, static_cast<int>(titleWidth()), titleFontScale());
+    return breakText(title, *titleFont(), static_cast<int>(titleWidth()), titleFontScale());
 }
 
 void SelectionOverlay::refreshTitle() {
     _title = _selectedObject ? titleText() : std::string();
-    _titleLines = _font && !_title.empty() ? titleLines(_title) : std::vector<std::string>();
+    _titleLines = titleFont() && !_title.empty() ? titleLines(_title) : std::vector<std::string>();
 }
 
 // The title stands above the health bar, the layout's gap between them, as
@@ -972,13 +973,14 @@ glm::vec4 SelectionOverlay::titleBarRect() const {
     const float titleScale = scale * kObjectTitleScale;
     const float width = titleWidth();
     float gap = scale;
-    if (_nameControl && _healthBarControl) {
+    if (_healthBarControl) {
         const auto &name = _nameControl->authoredExtent();
         gap = (_healthBarControl->authoredExtent().top - (name.top + name.height)) * scale;
     }
     const int lines = std::max(1, static_cast<int>(_titleLines.size()));
+    const auto &font = *titleFont();
     const float fontScale = titleFontScale();
-    const float height = _font->height() * fontScale + (lines - 1) * _font->lineAdvance(fontScale) + kTitleBarPadding * titleScale;
+    const float height = font.height() * fontScale + (lines - 1) * font.lineAdvance(fontScale) + kTitleBarPadding * titleScale;
     const glm::vec4 health = healthBarRect();
     return {health.x + (health.z - width) / 2.0f, health.y - gap - height, width, height};
 }
@@ -1027,7 +1029,7 @@ TargetMenuPart SelectionOverlay::partAt(float x, float y) const {
         }
     }
     glm::vec4 target = health;
-    if (_font && !_title.empty()) {
+    if (titleFont() && !_title.empty()) {
         const glm::vec4 title = titleBarRect();
         target = {title.x, title.y, title.z, target.y + target.w - title.y};
     }
@@ -1046,7 +1048,8 @@ bool SelectionOverlay::controlAt(float x, float y) const {
 }
 
 void SelectionOverlay::renderTitleBar() {
-    if (!_font || _title.empty()) {
+    auto *font = titleFont();
+    if (!font || _title.empty()) {
         return;
     }
 
@@ -1069,13 +1072,13 @@ void SelectionOverlay::renderTitleBar() {
         _services.graphics.context.useProgram(_services.graphics.shaderRegistry.get(ShaderProgramId::mvpColor));
         _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
     }
-    const glm::vec3 color = _nameControl ? _nameControl->text().color : getColorFromSelectedObject();
+    const glm::vec3 &color = _nameControl->text().color;
     const float fontScale = titleFontScale();
     const float padding = kTitleBarPadding * layoutScale() * kObjectTitleScale;
-    glm::vec3 position(rect.x + rect.z / 2.0f, rect.y + padding / 2.0f + _font->height() * fontScale / 2.0f, 0.0f);
+    glm::vec3 position(rect.x + rect.z / 2.0f, rect.y + padding / 2.0f + font->height() * fontScale / 2.0f, 0.0f);
     for (const auto &line : _titleLines) {
-        _font->render(line, position, color, TextGravity::CenterCenter, fontScale);
-        position.y += _font->lineAdvance(fontScale);
+        font->render(line, position, color, TextGravity::CenterCenter, fontScale);
+        position.y += font->lineAdvance(fontScale);
     }
 }
 

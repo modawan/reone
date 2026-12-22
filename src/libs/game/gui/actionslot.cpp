@@ -244,11 +244,15 @@ static std::shared_ptr<graphics::Texture> contextActionIcon(const ContextAction 
         break;
     }
     case ActionType::CastSpellAtObject: {
-        // A power a feat grants shows its feat's icon.
+        // A power a feat grants shows its feat's icon, and an item's use the
+        // item's. A droid's item power shows its spell's icon, or without one
+        // the item's.
         if (action.feat != FeatType::Invalid) {
             if (std::shared_ptr<Feat> feat = services.game.feats.get(action.feat)) {
                 texture = feat->icon;
             }
+        } else if (action.item && !action.equipmentPower) {
+            texture = action.item->icon();
         } else if (const auto &spellIcon = action.spell->icon) {
             texture = spellIcon;
         } else if (action.item) {

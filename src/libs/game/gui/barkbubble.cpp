@@ -40,6 +40,8 @@ namespace game {
 static constexpr int kTextInset = 5;
 /** The bark shows while the party leader is within 6 m of its speaker: the distance squared. */
 static constexpr float kBarkRangeSquared = 36.0f;
+/** A frame this long or longer, in seconds, takes nothing off a bark's time. */
+static constexpr float kLongFrameSeconds = 1.5f;
 
 void BarkBubble::preload(IGUI &gui) {
     GameGUI::preload(gui);
@@ -136,9 +138,15 @@ void BarkBubble::refit() {
 }
 
 // A bark ends when its sound stops, or without one when its time is up, and
-// the bubble hides once.
+// the bubble hides once. A long frame leaves the time as it was, so a hitch
+// does not end a bark before it is read; in a run of them each after the first
+// counts, so the bark still ends when every frame is that slow.
 void BarkBubble::update(float dt) {
-    _timer.update(dt);
+    const bool longFrame = dt >= kLongFrameSeconds;
+    if (!longFrame || _longFrame) {
+        _timer.update(dt);
+    }
+    _longFrame = longFrame;
     if (!_barking) {
         return;
     }

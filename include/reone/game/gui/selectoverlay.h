@@ -69,7 +69,7 @@ public:
     struct LayoutControls {
         /** Its edges bound where the hover reticle may show (LBL_ARROW_MARGIN). */
         std::shared_ptr<gui::Control> arrowMargin;
-        /** The name's width and colour (LBL_NAME). */
+        /** The name's width, font, scale and colour (LBL_NAME). */
         std::shared_ptr<gui::Control> name;
         /** The art behind the name (LBL_NAMEBG). */
         std::shared_ptr<gui::Control> nameBackground;
@@ -93,6 +93,8 @@ public:
     bool handle(const input::Event &event);
     /** Drop the pointer's hover of a target menu column, as when it moves off the menu. */
     void clearHover();
+    /** The combat reticle swells again on the selected target the next time it shows. */
+    void restartCombatSwell() { _combatSwell.reset(); }
     /** What clears all the leader's actions, which an entry clicked with the alternate actions key held does first. */
     void setOnClearAll(std::function<void()> clearAll) { _clearAll = std::move(clearAll); }
     /** What tells whether one of the HUD's own controls takes the pointer at a screen point, before the menu. */
@@ -150,7 +152,6 @@ private:
     Game &_game;
     ServicesView &_services;
 
-    std::shared_ptr<graphics::Font> _font;
     std::shared_ptr<graphics::Texture> _friendlyReticle;
     std::shared_ptr<graphics::Texture> _friendlyReticle2;
     std::shared_ptr<graphics::Texture> _hostileReticle;
@@ -275,7 +276,9 @@ private:
     std::string titleText() const;
     /** The name of the entry the column under the pointer shows; empty when it is on none. */
     std::string hoveredEntryName() const;
-    /** The scale of the title bar's text. */
+    /** The font of the layout's name, in the variant the GUI shows; none without one. */
+    graphics::Font *titleFont() const;
+    /** The scale of the title bar's text, the layout name's. */
     float titleFontScale() const;
     /** Where the title bar stands on screen: left, top, width and height. */
     glm::vec4 titleBarRect() const;

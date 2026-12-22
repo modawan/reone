@@ -57,7 +57,8 @@ PortraitState portraitState(const Creature &member);
  * Draw \p label once for each icon of a stack of \p effects, clipped to the
  * portrait. Beneficial icons are drawn from the top down, harmful ones from the
  * bottom up. The leader's large portrait stacks more icons than another
- * member's; \p scalar scales the distance between them.
+ * member's; \p scale is the GUI's, which the distance between them follows as
+ * the icons do.
  */
 void renderEffectStack(
     gui::Label &label,
@@ -65,7 +66,7 @@ void renderEffectStack(
     int effects,
     bool leader,
     bool beneficial,
-    float scalar,
+    float scale,
     const glm::ivec2 &screenSize,
     const glm::ivec2 &controlOffset,
     scene::IRenderPass &pass,

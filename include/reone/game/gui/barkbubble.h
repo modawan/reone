@@ -80,6 +80,8 @@ private:
 
     std::string _barkText;
     Timer _timer;
+    /** The last update came after a long frame. */
+    bool _longFrame {false};
     /** A bark is up and its text shows. */
     bool _barking {false};
     /** Who barked; invalid for a bark with no speaker. */

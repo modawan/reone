@@ -136,36 +136,19 @@ void FloatingText::add(const Object &object, std::string text, Style style) {
         }),
         _entries.end());
 
-    std::optional<glm::vec2> anchorOffset;
-    auto model = object.sceneNode();
-    auto camera = _game.getActiveCamera();
-    auto cameraNode = camera ? camera->cameraSceneNode() : nullptr;
-    auto graphicsCamera = cameraNode ? cameraNode->camera() : nullptr;
-    if (model && graphicsCamera) {
-        const auto &options = _game.options().graphics;
-        const glm::mat4 &projection = graphicsCamera->projection();
-        const glm::mat4 &view = graphicsCamera->view();
-        glm::vec2 originScreen = projectToScreen(
-            model->origin(),
-            view,
-            projection,
-            options.width,
-            options.height);
-        glm::vec2 reticleScreen = projectToScreen(
-            object.getSelectablePosition(),
-            view,
-            projection,
-            options.width,
-            options.height);
-        anchorOffset = reticleScreen - originScreen;
-    }
+    // The text stands at the height the object's reticle has now, which the
+    // object's animations then do not move.
+    const auto model = object.sceneNode();
+    const glm::vec3 position = model ? model->origin() : object.position();
+    const glm::vec3 anchorOffset = object.getSelectablePosition() - position;
 
     _entries.push_back({object.id(),
                         std::move(text),
                         style,
                         getDuration(style),
                         1,
-                        std::move(anchorOffset)});
+                        anchorOffset,
+                        position});
 }
 
 void FloatingText::update(float dt) {
@@ -244,24 +227,16 @@ void FloatingText::render() {
                             for (auto it = _entries.rbegin();
                                  it != _entries.rend();
                                  ++it) {
-                                const Entry &entry = *it;
-                                auto object = _game.getObjectById(entry.objectId);
-                                if (!object) {
-                                    continue;
+                                Entry &entry = *it;
+                                // The text goes with its object, and stays
+                                // where the object last stood once it is gone.
+                                const auto object = _game.getObjectById(entry.objectId);
+                                if (const auto model = object ? object->sceneNode() : nullptr) {
+                                    entry.position = model->origin();
                                 }
-
-                                auto model = object->sceneNode();
-                                if (!model) {
-                                    continue;
-                                }
-
-                                const glm::vec3 position = model->origin();
+                                const glm::vec3 position = entry.position + entry.anchorOffset;
                                 if (glm::dot(cameraForward, position) <=
                                     glm::dot(cameraForward, cameraPosition)) {
-                                    continue;
-                                }
-
-                                if (!entry.anchorOffset) {
                                     continue;
                                 }
 
@@ -291,10 +266,9 @@ void FloatingText::render() {
                                     break;
                                 }
 
-                                float x = screen.x + entry.anchorOffset->x;
-                                float y = screen.y + entry.anchorOffset->y -
-                                          kFloatingTextOffsetY * layoutScale -
-                                          (entry.stack - 0.5f) * lineHeight;
+                                const float x = screen.x;
+                                const float y = screen.y - kFloatingTextOffsetY * layoutScale -
+                                                (entry.stack - 0.5f) * lineHeight;
                                 float alpha = entry.remaining / getDuration(entry.style);
 
                                 // Black copies on each diagonal outline the

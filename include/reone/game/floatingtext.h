@@ -19,7 +19,6 @@
 
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -85,7 +84,10 @@ private:
         Style style;
         float remaining;
         int stack;
-        std::optional<glm::vec2> anchorOffset;
+        /** From where the object stands to the point the text is shown over, in the world. */
+        glm::vec3 anchorOffset {0.0f};
+        /** Where the object last stood, which the text keeps to once the object is gone. */
+        glm::vec3 position {0.0f};
     };
 
     Game &_game;

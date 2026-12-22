@@ -18,6 +18,7 @@
 #include "reone/game/gui/portraitmarks.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "reone/game/object/creature.h"
 #include "reone/graphics/context.h"
@@ -45,16 +46,15 @@ PortraitState portraitState(const Creature &member) {
 // Each portrait shows one icon for every beneficial effect on its member and
 // one for every harmful effect, stacked over the portrait. A member who is
 // fallen, able to level up or held helpless shows no stacks. The icons are
-// laid out to the pixel by the rules below.
+// laid out by the rules below, in pixels before scaling.
 
 /** The leader's portrait stacks at most nine icons of a kind; another member's at most five. */
 static constexpr int kLeaderEffectStackMax = 9;
 static constexpr int kMemberEffectStackMax = 5;
 /** A stack of up to four icons is centred on the portrait's effect icon. */
 static constexpr int kCentredEffectStackMax = 4;
-/** A longer harmful stack starts this far above the bottom of the portrait. */
-static constexpr int kLeaderEffectStackBottomMargin = 16;
-static constexpr int kMemberEffectStackBottomMargin = 8;
+/** A longer stack starts this far inside the portrait's top or bottom edge. */
+static constexpr int kEffectStackMargin = 1;
 
 /** The distance between the icons of a stack, before scaling. */
 static int effectStackSpacing(int count, bool leader) {
@@ -86,7 +86,7 @@ void renderEffectStack(
     int effects,
     bool leader,
     bool beneficial,
-    float scalar,
+    float scale,
     const glm::ivec2 &screenSize,
     const glm::ivec2 &controlOffset,
     scene::IRenderPass &pass,
@@ -96,16 +96,16 @@ void renderEffectStack(
     if (count == 0) {
         return;
     }
-    const int spacing = static_cast<int>(effectStackSpacing(count, leader) * scalar);
+    const auto scaled = [scale](int pixels) { return static_cast<int>(std::lround(pixels * scale)); };
+    const int spacing = effectStackSpacing(count, leader);
     const int direction = beneficial ? 1 : -1;
-    int top;
+    int first;
     if (count <= kCentredEffectStackMax) {
-        top = label.extent().top - direction * (count - 1) * (spacing / 2);
+        first = label.extent().top - direction * scaled((count - 1) * (spacing / 2));
     } else if (beneficial) {
-        top = portrait.top + 1;
+        first = portrait.top + scaled(kEffectStackMargin);
     } else {
-        const int bottomMargin = leader ? kLeaderEffectStackBottomMargin : kMemberEffectStackBottomMargin;
-        top = portrait.top + portrait.height - bottomMargin - 1;
+        first = portrait.top + portrait.height - label.extent().height - scaled(kEffectStackMargin);
     }
 
     const glm::ivec4 clip {controlOffset.x + portrait.left, controlOffset.y + portrait.top, portrait.width, portrait.height};
@@ -113,14 +113,14 @@ void renderEffectStack(
     bool wasVisible = label.isVisible();
     label.setVisible(true);
     graphics::withScissorRect(context, screenSize, clip, [&]() {
+        // Each icon is placed from the first, so its rounding does not add up
+        // along the stack.
+        int fromFirst = 0;
         for (int index = 0; index < count; ++index) {
             glm::ivec2 offset = controlOffset;
-            offset.y += top - label.extent().top;
+            offset.y += first + direction * scaled(fromFirst) - label.extent().top;
             label.render(screenSize, offset, pass);
-            top += direction * spacing;
-            if (isEffectStackGapNarrowed(count, index)) {
-                top -= direction;
-            }
+            fromFirst += spacing - (isEffectStackGapNarrowed(count, index) ? 1 : 0);
         }
     });
     label.setVisible(wasVisible);
