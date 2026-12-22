@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -99,6 +100,8 @@ struct EquipmentView {
     bool canBrowseCharacters {false};
     std::vector<MenuItemView> items;
     std::unordered_map<int, std::shared_ptr<graphics::Texture>> equipment;
+    /** The off-hand slots that show the main hand's weapon, which takes both hands. */
+    std::set<int> sharedSlots;
     std::string mainDamage;
     std::string offDamage;
     std::string mainAttack;

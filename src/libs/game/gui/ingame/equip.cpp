@@ -33,6 +33,9 @@ namespace reone {
 
 namespace game {
 
+// The opacity a weapon that takes both hands shows with in the off hand's slot.
+static constexpr float kSharedWeaponAlpha = 0.25f;
+
 static constexpr int kStrRefNone = 363;
 static constexpr int kStrRefEquipped = 32346;
 // The back button's labels: Cancel over an open slot's items, Close over the overview.
@@ -523,6 +526,7 @@ void Equipment::updateEquipment() {
     for (auto &[slot, label] : _lblInv) {
         auto equipped = _view.equipment.find(getInventorySlot(slot));
         label->setBorderFill(equipped == _view.equipment.end() ? getEmptySlotIcon(slot) : equipped->second);
+        label->setBorderAlpha(_view.sharedSlots.count(getInventorySlot(slot)) > 0 ? kSharedWeaponAlpha : 1.0f);
     }
     _controls.LBL_ATKR->setTextMessage(_view.mainDamage);
     _controls.LBL_ATKL->setTextMessage(_view.offDamage);
