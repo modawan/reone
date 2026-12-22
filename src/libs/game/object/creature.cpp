@@ -1638,6 +1638,7 @@ void Creature::loadAppearance() {
 
     // A new model ends the running one-shot.
     _oneShot.reset();
+    _animFireForget = false;
     _animDirty = true;
 }
 
@@ -1731,6 +1732,7 @@ void Creature::updateModel() {
         model->playAnimation(talkClip, talkLip, *talkProperties);
     }
     _oneShot.reset();
+    _animFireForget = false;
     _animDirty = true;
     if (heldLoop) {
         playScriptAnimation(getScriptAnimation(*heldLoop), heldSpeed);
@@ -1738,6 +1740,10 @@ void Creature::updateModel() {
     if (cutsceneClip) {
         model->playAnimation(*cutsceneClip, nullptr, cutsceneProperties);
     }
+    if (!heldLoop && !cutsceneClip) {
+        updateModelAnimation();
+    }
+    model->update(0.0f);
 }
 
 void Creature::loadTransformFromGIT(const resource::generated::GIT_Creature_List &git) {
