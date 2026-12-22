@@ -235,6 +235,12 @@ public:
     void setMainTexture(std::shared_ptr<graphics::Texture> texture);
     void setEnvironmentMap(std::shared_ptr<graphics::Texture> texture);
     /**
+     * Whether the alpha of the model's textures masks a reflection. It then
+     * doesn't put a mesh among the blended ones, even with none to show.
+     */
+    void setTextureAlphaMasksReflection(bool masks) { _textureAlphaMasksReflection = masks; }
+    bool textureAlphaMasksReflection() const { return _textureAlphaMasksReflection; }
+    /**
      * Draws a copy of every mesh pushed out along its normals by \p offset,
      * in \p texture, over the model.
      */
@@ -471,6 +477,7 @@ private:
     // END Head look-at
 
     float _fadeAlpha {1.0f};
+    bool _textureAlphaMasksReflection {false};
     std::shared_ptr<graphics::Texture> _hologramTexture;
     int _numMeshes {0}; /**< the meshes made so far, each numbered as its model's file holds it, a model it refers to included */
     std::optional<glm::vec3> _hiliteColor;

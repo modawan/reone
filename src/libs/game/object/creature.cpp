@@ -11615,6 +11615,9 @@ void Creature::finalizeModel(ModelSceneNode &body) {
 
     // Body texture
 
+    // The alpha masks the reflection the appearance asks for, whether or not
+    // there is one to give.
+    body.setTextureAlphaMasksReflection(!_envmap.empty());
     if (!_envmap.empty()) {
         if (_envmap == "default") {
             body.setEnvironmentMap(_services.graphics.textureRegistry.get(TextureName::defaultCubemapRgb));

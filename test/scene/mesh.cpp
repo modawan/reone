@@ -247,6 +247,28 @@ TEST(MeshSceneNode, should_cull_aabb_mesh_despite_runtime_texture) {
     EXPECT_FALSE(fixture.meshNode("walkmesh_g").shouldRender());
 }
 
+TEST(MeshSceneNode, should_blend_by_its_textures_alpha_unless_that_masks_a_reflection) {
+    // given
+    MeshFixture fixture;
+    fixture.texture->setPixelFormat(PixelFormat::DXT5);
+    fixture.addMesh(1, "torso_g", "some_texture");
+    fixture.build();
+    auto &mesh = fixture.meshNode("torso_g");
+    ASSERT_TRUE(mesh.isTransparent());
+
+    // when
+    fixture.node->setTextureAlphaMasksReflection(true);
+
+    // then
+    EXPECT_FALSE(mesh.isTransparent());
+
+    // when it fades, arbitrary but between hidden and fully shown
+    fixture.node->setFadeAlpha(0.5f);
+
+    // then
+    EXPECT_TRUE(mesh.isTransparent());
+}
+
 TEST(MeshSceneNode, should_blend_a_hologram_without_a_shadow_and_leave_out_the_meshes_hidden_in_one) {
     // given
     MeshFixture fixture;
