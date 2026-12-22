@@ -68,6 +68,9 @@ void BinaryWriter::write(const ByteBuffer &bytes) {
 }
 
 void BinaryWriter::write(int count, uint8_t val) {
+    if (count == 0) {
+        return;
+    }
     ByteBuffer data(count, val);
     _stream.write(&data[0], count);
 }
