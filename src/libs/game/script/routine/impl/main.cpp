@@ -7195,8 +7195,8 @@ static Variable GetIsLiveContentAvailable(const std::vector<Variable> &args, con
     // Transform
 
     // Execute
-    // The PC release has no Live content packages.
-    return Variable::ofInt(0);
+    // KotOR's PC release includes Live content package 1 (Yavin Station).
+    return Variable::ofInt(!ctx.game.isTSL() && nPkg == 1 ? 1 : 0);
 }
 
 // No conversation counts as under way any longer, whether or not one is, and

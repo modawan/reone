@@ -67,10 +67,16 @@ TEST(PlatformRoutines, get_is_xbox_returns_false) {
     EXPECT_EQ(0, harness.call("GetIsXBox").intValue);
 }
 
-// The PC release ships no Live content packages, so none is ever available.
-TEST(PlatformRoutines, get_is_live_content_available_returns_false) {
-    for (auto gameId : {GameID::KotOR, GameID::TSL}) {
-        PlatformRoutineHarness harness(gameId);
+// KotOR's PC release bundles Live content package 1 (Yavin Station).
+TEST(PlatformRoutines, get_is_live_content_available_reports_kotor_yavin_package) {
+    {
+        PlatformRoutineHarness harness(GameID::KotOR);
+
+        EXPECT_EQ(1, harness.call("GetIsLiveContentAvailable", {Variable::ofInt(1)}).intValue);
+        EXPECT_EQ(0, harness.call("GetIsLiveContentAvailable", {Variable::ofInt(2)}).intValue);
+    }
+    {
+        PlatformRoutineHarness harness(GameID::TSL);
 
         EXPECT_EQ(0, harness.call("GetIsLiveContentAvailable", {Variable::ofInt(1)}).intValue);
     }
