@@ -10,10 +10,11 @@ const vec3 PCF_SAMPLE_OFFSETS[20] = vec3[](
     vec3(1, 0, 1), vec3(-1, 0, 1), vec3(1, 0, -1), vec3(-1, 0, -1),
     vec3(0, 1, 1), vec3(0, -1, 1), vec3(0, -1, -1), vec3(0, 1, -1));
 
-float getDirectionalLightShadow(vec3 viewPos, vec3 worldPos, bool soft, sampler2DArray tex) {
+float getDirectionalLightShadow(vec3 worldPos, bool soft, sampler2DArray tex) {
+    float viewDepth = -(uView * vec4(worldPos, 1.0)).z;
     int cascade = NUM_SHADOW_CASCADES - 1;
     for (int i = 0; i < NUM_SHADOW_CASCADES; ++i) {
-        if (abs(viewPos.z) < uShadowCascadeFarPlanes[i]) {
+        if (viewDepth < uShadowCascadeFarPlanes[i]) {
             cascade = i;
             break;
         }
@@ -66,10 +67,9 @@ float getPointLightShadow(vec3 worldPos, bool soft, samplerCube tex) {
     return shadow;
 }
 
-float getShadow(vec3 viewPos, vec3 worldPos, vec3 normal, bool soft,
-                sampler2DArray tex, samplerCube cubeTex) {
+float getShadow(vec3 worldPos, bool soft, sampler2DArray tex, samplerCube cubeTex) {
     float shadow = (uShadowLightPosition.w == 0.0)
-                       ? getDirectionalLightShadow(viewPos, worldPos, soft, tex)
+                       ? getDirectionalLightShadow(worldPos, soft, tex)
                        : getPointLightShadow(worldPos, soft, cubeTex);
     shadow *= uShadowStrength;
     return shadow;

@@ -92,7 +92,7 @@ void main() {
     environment *= int(envmapped);
 
     float unshadowed = shadowsEnabled
-                           ? 1.0 - getShadow(eyePos, fragPosWorld, normal, uShadowSoft != 0, sShadowMap, sShadowMapCube)
+                           ? 1.0 - getShadow(fragPosWorld, uShadowSoft != 0, sShadowMap, sShadowMapCube)
                            : 1.0;
     // The lightmap dims the light that falls on a surface, but not the
     // surface's own glow.

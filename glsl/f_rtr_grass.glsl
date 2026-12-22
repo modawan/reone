@@ -11,7 +11,6 @@ uniform sampler2DArray sShadowMap;
 uniform samplerCube sShadowMapCube;
 
 in vec4 fragPosWorld;
-in vec3 fragNormalWorld;
 in vec2 fragUV1;
 flat in vec3 fragLightmap;
 flat in float fragFade;
@@ -39,7 +38,7 @@ void main() {
     // A shadow takes away the ground's light, and the light of what grows on
     // it. The blades break up its edge, so grass takes the hard one.
     if (isFeatureEnabled(FEATURE_SHADOWS)) {
-        color *= 1.0 - getShadow(uCameraPosition.xyz - fragPosWorld.xyz, fragPosWorld.xyz, fragNormalWorld, false, sShadowMap, sShadowMapCube);
+        color *= 1.0 - getShadow(fragPosWorld.xyz, false, sShadowMap, sShadowMapCube);
     }
     if (uForceSight != 0) {
         color = forceSightGrey(color);
