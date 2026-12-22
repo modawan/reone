@@ -1315,8 +1315,7 @@ bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest,
     const auto dir = originToDest / maxDistance;
     float minDistance = std::numeric_limits<float>::max();
 
-    // Every room and every object walkmesh is tested, however far the line
-    // runs from its ends.
+    // Consider every room and object, preserving their order for equal hits.
     for (auto &root : _walkmeshRoots) {
         if (!root->isEnabled()) {
             continue;
@@ -1332,6 +1331,22 @@ bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest,
         } else {
             originLocal = root->absoluteTransformInverse() * glm::vec4 {origin, 1.0f};
             dirLocal = root->absoluteTransformInverse() * glm::vec4 {dir, 0.0f};
+        }
+        // Both endpoints on the same side of a box face put the entire
+        // segment outside. Keep a margin for rounding in local coordinates.
+        const auto &bounds = root->aabb();
+        if (!bounds.isDegenerate()) {
+            const auto endpoint = originLocal + dirLocal * maxDistance;
+            constexpr float pad = 0.001f;
+            const auto &lo = bounds.min();
+            const auto &hi = bounds.max();
+            auto outside = [&](int axis) {
+                return (originLocal[axis] < lo[axis] - pad && endpoint[axis] < lo[axis] - pad) ||
+                       (originLocal[axis] > hi[axis] + pad && endpoint[axis] > hi[axis] + pad);
+            };
+            if (outside(0) || outside(1) || outside(2)) {
+                continue;
+            }
         }
         auto raycast = root->walkmesh().raycast(_lineOfSightSurfaces, originLocal, dirLocal, maxDistance, /*ignoreBackface=*/false);
         if (raycast.fail || raycast.distance > minDistance) {
