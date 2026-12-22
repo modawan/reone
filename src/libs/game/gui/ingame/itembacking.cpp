@@ -411,6 +411,16 @@ public:
         for (const auto &[equippedSlot, item] : subject->equipment())
             if (live(item))
                 view.equipment[equippedSlot] = item->icon();
+        // A large or double-bladed weapon shows in the other hand's slot too.
+        for (int mainSlot : {InventorySlots::rightWeapon, InventorySlots::rightWeapon2}) {
+            const auto weapon = subject->getEquippedItem(mainSlot);
+            if (live(weapon) &&
+                (weapon->weaponSize() == CreatureSize::Large || weapon->weaponWield() == WeaponWield::DoubleBladedSword)) {
+                const int offSlot = getPairedOffHandSlot(mainSlot);
+                view.equipment[offSlot] = weapon->icon();
+                view.sharedSlots.insert(offSlot);
+            }
+        }
         // The main hand shows the right-hand weapon, or an unarmed hit. The
         // off hand shows a double-bladed right-hand weapon, else the left-hand
         // weapon, and stays blank without either. A value counts as raised
