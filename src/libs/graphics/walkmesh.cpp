@@ -21,7 +21,6 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <stack>
 
 #include <boost/container/small_vector.hpp>
 
@@ -83,8 +82,9 @@ Raycast Walkmesh::raycastAABB(
     float maxDistance,
     bool ignoreBackface) const {
 
-    std::stack<AABB *> aabbs;
-    aabbs.push(_rootAabb.get());
+    // The boxes still to test. The room walkmeshes of both games have at most
+    // 15 waiting at once, and a deeper tree spills to the heap.
+    boost::container::small_vector<const AABB *, 16> aabbs {_rootAabb.get()};
 
     glm::vec3 invDir = 1.0f / dir;
     Raycast minResult = {0};
@@ -92,8 +92,8 @@ Raycast Walkmesh::raycastAABB(
 
     bool foundFace = false;
     while (!aabbs.empty()) {
-        auto aabb = aabbs.top();
-        aabbs.pop();
+        const AABB *aabb = aabbs.back();
+        aabbs.pop_back();
 
         // Test ray/face intersection for tree leafs
         if (aabb->faceIdx != -1) {
@@ -118,10 +118,10 @@ Raycast Walkmesh::raycastAABB(
 
         // Find intersection with child AABB nodes
         if (aabb->left) {
-            aabbs.push(aabb->left.get());
+            aabbs.push_back(aabb->left.get());
         }
         if (aabb->right) {
-            aabbs.push(aabb->right.get());
+            aabbs.push_back(aabb->right.get());
         }
     }
 
