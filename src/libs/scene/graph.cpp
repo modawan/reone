@@ -1301,6 +1301,30 @@ bool SceneGraph::isFloorBetweenLightAndCamera(const LightSceneNode &light) const
            collision.normal.z >= graphics::Walkmesh::kLevelCosine;
 }
 
+// The inverse of a unit direction for a box test, a zero component taken as
+// the largest float, so that a line starting on a box face still has a
+// number for its distance to it.
+static glm::vec3 inverseDirection(const glm::vec3 &dir) {
+    glm::vec3 inverse;
+    for (int i = 0; i < 3; ++i) {
+        inverse[i] = dir[i] != 0.0f ? 1.0f / dir[i] : std::numeric_limits<float>::max();
+    }
+    return inverse;
+}
+
+static bool intersectsWalkmeshBox(const AABB &box, const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance) {
+    auto invDir = inverseDirection(dir);
+    // When the line runs along an upper face, use a negative reciprocal
+    // for that axis so the box test doesn't put the exit at distance zero.
+    for (int i = 0; i < 3; ++i) {
+        if (dir[i] == 0.0f && origin[i] == box.max()[i]) {
+            invDir[i] = -invDir[i];
+        }
+    }
+    float boxDistance = 0.0f;
+    return box.raycast(origin, invDir, maxDistance, boxDistance);
+}
+
 bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const {
     return testLineOfSight(origin, dest, LineOfSightScope::AllWalkmeshes, outCollision);
 }
@@ -1332,21 +1356,8 @@ bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest,
             originLocal = root->absoluteTransformInverse() * glm::vec4 {origin, 1.0f};
             dirLocal = root->absoluteTransformInverse() * glm::vec4 {dir, 0.0f};
         }
-        // Both endpoints on the same side of a box face put the entire
-        // segment outside. Keep a margin for rounding in local coordinates.
-        const auto &bounds = root->aabb();
-        if (!bounds.isDegenerate()) {
-            const auto endpoint = originLocal + dirLocal * maxDistance;
-            constexpr float pad = 0.001f;
-            const auto &lo = bounds.min();
-            const auto &hi = bounds.max();
-            auto outside = [&](int axis) {
-                return (originLocal[axis] < lo[axis] - pad && endpoint[axis] < lo[axis] - pad) ||
-                       (originLocal[axis] > hi[axis] + pad && endpoint[axis] > hi[axis] + pad);
-            };
-            if (outside(0) || outside(1) || outside(2)) {
-                continue;
-            }
+        if (!intersectsWalkmeshBox(root->aabb(), originLocal, dirLocal, maxDistance)) {
+            continue;
         }
         auto raycast = root->walkmesh().raycast(_lineOfSightSurfaces, originLocal, dirLocal, maxDistance, /*ignoreBackface=*/false);
         if (raycast.fail || raycast.distance > minDistance) {
@@ -1364,17 +1375,6 @@ bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest,
     return minDistance != std::numeric_limits<float>::max();
 }
 
-// The inverse of a unit direction for a box test, a zero component taken as
-// the largest float, so that a line starting on a box face still has a
-// number for its distance to it.
-static glm::vec3 inverseDirection(const glm::vec3 &dir) {
-    glm::vec3 inverse;
-    for (int i = 0; i < 3; ++i) {
-        inverse[i] = dir[i] != 0.0f ? 1.0f / dir[i] : std::numeric_limits<float>::max();
-    }
-    return inverse;
-}
-
 bool SceneGraph::testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const {
     R_PROFILE_ZONE("SceneGraph::testWalk");
     glm::vec3 originToDest(dest - origin);
@@ -1388,10 +1388,8 @@ bool SceneGraph::testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const 
         }
         glm::vec3 objSpaceOrigin(root->absoluteTransformInverse() * glm::vec4(origin, 1.0f));
         glm::vec3 objSpaceDir(root->absoluteTransformInverse() * glm::vec4(dir, 0.0f));
-        // An object's walkmesh is passed over when the segment misses its box.
-        float boxDistance = 0.0f;
         if (!root->walkmesh().isAreaWalkmesh() &&
-            !root->aabb().raycast(objSpaceOrigin, inverseDirection(objSpaceDir), maxDistance, boxDistance)) {
+            !intersectsWalkmeshBox(root->aabb(), objSpaceOrigin, objSpaceDir, maxDistance)) {
             continue;
         }
         auto raycast = root->walkmesh().raycast(_walkcheckSurfaces, objSpaceOrigin, objSpaceDir, maxDistance, /*ignoreBackface=*/false);
