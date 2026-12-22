@@ -36,15 +36,29 @@ static inline int scale(mad_fixed_t sample) {
     return sample >> (MAD_F_FRACBITS + 1 - 16);
 }
 
-Mp3Decoder::Mp3Decoder(ByteBuffer data) :
-    _data(std::move(data)) {
-    // libmad decodes a frame only when this many bytes follow it, so without
-    // them the last frame of the data is lost.
-    _data.insert(_data.end(), MAD_BUFFER_GUARD, '\0');
+Mp3Decoder::Mp3Decoder(IInputStream &mp3, size_t partSize) :
+    _mp3(mp3),
+    _start(mp3.position()),
+    _partSize(partSize),
+    _input(partSize + MAD_BUFFER_GUARD) {
+    if (partSize <= kLookAhead) {
+        throw std::invalid_argument("An MP3 is read in parts longer than " + std::to_string(kLookAhead) + " bytes, not " + std::to_string(partSize));
+    }
     mad_stream_init(&_stream);
     mad_frame_init(&_frame);
     mad_synth_init(&_synth);
-    mad_stream_buffer(&_stream, reinterpret_cast<const unsigned char *>(_data.data()), static_cast<unsigned long>(_data.size()));
+}
+
+Mp3Decoder::Mp3Decoder(ByteBuffer data) :
+    _data(std::move(data)),
+    _dataStream(std::in_place, _data),
+    _mp3(*_dataStream),
+    _start(0),
+    _partSize(kPartSize),
+    _input(kPartSize + MAD_BUFFER_GUARD) {
+    mad_stream_init(&_stream);
+    mad_frame_init(&_frame);
+    mad_synth_init(&_synth);
 }
 
 Mp3Decoder::~Mp3Decoder() {
@@ -53,11 +67,80 @@ Mp3Decoder::~Mp3Decoder() {
     mad_stream_finish(&_stream);
 }
 
+void Mp3Decoder::rewind() {
+    _mp3.seek(static_cast<int64_t>(_start));
+    mad_synth_finish(&_synth);
+    mad_frame_finish(&_frame);
+    mad_stream_finish(&_stream);
+    mad_stream_init(&_stream);
+    mad_frame_init(&_frame);
+    mad_synth_init(&_synth);
+    _ended = false;
+    _badLastFrame = false;
+}
+
+// Gives libmad the next part of the MP3, after what it has not yet used of
+// the last: a frame cut short by the end of a part is whole in the next.
+// False once the MP3 has ended and libmad has been given all of it.
+//
+// \p onFrame says whether libmad stood on a frame, or was looking for one,
+// when it ran out of the last part.
+bool Mp3Decoder::readOn(bool onFrame) {
+    if (_ended) {
+        return false;
+    }
+    size_t length = 0;
+    if (_stream.next_frame) {
+        const unsigned char *unused = _stream.next_frame;
+        length = static_cast<size_t>(_stream.bufend - unused);
+        if (length == _partSize) {
+            // libmad asks for more than a part to follow a header. No frame
+            // that plays is that long: it goes on after the header's first
+            // byte, where it finds no frame and looks for the next.
+            ++unused;
+            --length;
+        }
+        std::memmove(_input.data(), unused, length);
+    }
+    // A stream may give less than is asked of it before its end.
+    while (length < _partSize) {
+        int read = _mp3.read(_input.data() + length, static_cast<int>(_partSize - length));
+        if (read <= 0) {
+            // libmad decodes a frame only when this many bytes follow it, so
+            // without them the last frame of the MP3 is lost.
+            std::memset(_input.data() + length, 0, MAD_BUFFER_GUARD);
+            length += MAD_BUFFER_GUARD;
+            _ended = true;
+            break;
+        }
+        length += static_cast<size_t>(read);
+    }
+    mad_stream_buffer(&_stream, reinterpret_cast<const unsigned char *>(_input.data()), static_cast<unsigned long>(length));
+    // libmad takes a buffer it is given to open on a frame. This one opens
+    // where the last left off: on a frame only if libmad was on one there.
+    _stream.sync = onFrame;
+    return true;
+}
+
 // The steps and error handling of libmad's own synchronous decoder, a frame
 // per call.
 std::optional<AudioClip::Frame> Mp3Decoder::decode() {
     while (true) {
+        if (!_stream.buffer) {
+            // The MP3's first byte is taken to open a frame, as libmad takes it.
+            if (!readOn(true)) {
+                return std::nullopt;
+            }
+        } else if (!_ended && static_cast<size_t>(_stream.bufend - _stream.next_frame) < kLookAhead) {
+            readOn(_stream.sync);
+        }
+        // libmad forgets it was on a frame when it fails for want of bytes.
+        const bool onFrame = _stream.sync;
         if (mad_header_decode(&_frame.header, &_stream) == -1) {
+            // The part libmad has ends before the frame does.
+            if (_stream.error == MAD_ERROR_BUFLEN && readOn(onFrame)) {
+                continue;
+            }
             if (!MAD_RECOVERABLE(_stream.error)) {
                 return std::nullopt;
             }

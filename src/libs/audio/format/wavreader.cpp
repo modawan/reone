@@ -28,26 +28,109 @@ namespace audio {
 
 namespace {
 
-/** Gives one run already decoded, then ends. */
-class OneRunDecoder : public IAudioDecoder, boost::noncopyable {
+/**
+ * The samples of a WAV's data chunk, read from the stream a run at a time.
+ * What a run is made of is left to the format.
+ */
+class DataChunkDecoder : public IAudioDecoder, boost::noncopyable {
 public:
-    explicit OneRunDecoder(AudioClip::Frame run) :
-        _run(std::move(run)) {
+    /**
+     * @param wav stands at the chunk's first byte
+     * @param unit what a run is a whole number of, in bytes of the chunk
+     */
+    DataChunkDecoder(IInputStream &wav, SampleFormat format, uint32_t size, uint32_t unit, uint32_t runSize) :
+        _wav(wav),
+        _start(wav.position()),
+        _format(format),
+        _size(size),
+        _runSize(std::max(runSize / unit, 1u) * unit) {
     }
 
     std::optional<AudioClip::Frame> decode() override {
-        return std::exchange(_run, std::nullopt);
+        if (_read == _size) {
+            return std::nullopt;
+        }
+        // The last run may stop short of a whole unit, where the chunk does.
+        ByteBuffer data(BinaryReader(_wav).readBytes(std::min(_size - _read, _runSize)));
+        _read += static_cast<uint32_t>(data.size());
+
+        AudioClip::Frame run;
+        run.format = _format;
+        run.samples = samplesOf(std::move(data));
+        return run;
     }
 
+    void rewind() override {
+        _wav.seek(static_cast<int64_t>(_start));
+        _read = 0;
+    }
+
+protected:
+    virtual ByteBuffer samplesOf(ByteBuffer data) = 0;
+
 private:
-    std::optional<AudioClip::Frame> _run;
+    IInputStream &_wav;
+    size_t _start;
+    SampleFormat _format;
+    uint32_t _size;
+    uint32_t _runSize;
+    uint32_t _read {0};
+};
+
+class PcmDecoder : public DataChunkDecoder {
+public:
+    PcmDecoder(IInputStream &wav, SampleFormat format, uint32_t size, uint32_t runSize) :
+        DataChunkDecoder(wav, format, size, format.frameSize(), runSize) {
+    }
+
+protected:
+    ByteBuffer samplesOf(ByteBuffer data) override {
+        return data;
+    }
+};
+
+static constexpr int kIMAIndexTable[] = {-1, -1, -1, -1, 2, 4, 6, 8};
+
+static constexpr int kIMAStepTable[] = {
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17,
+    19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
+    50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+    130, 143, 157, 173, 190, 209, 230, 253, 279, 307,
+    337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
+    876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
+    2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
+    5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
+    15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
+
+/** A run is of whole blocks: each block opens with the state it is decoded from. */
+class ImaAdpcmDecoder : public DataChunkDecoder {
+public:
+    ImaAdpcmDecoder(IInputStream &wav, SampleFormat format, uint32_t size, uint16_t blockAlign, uint32_t runSize) :
+        DataChunkDecoder(wav, format, size, blockAlign, runSize),
+        _channelCount(format.channels),
+        _blockAlign(blockAlign) {
+    }
+
+protected:
+    ByteBuffer samplesOf(ByteBuffer chunk) override;
+
+private:
+    struct IMA {
+        int16_t lastSample {0};
+        int16_t stepIndex {0};
+    };
+
+    int _channelCount;
+    uint16_t _blockAlign;
+    IMA _ima[2];
+
+    int16_t getIMASample(int channel, uint8_t nibble);
+    void getIMASamples(int channel, uint8_t nibbles, int16_t &sample1, int16_t &sample2);
 };
 
 } // namespace
 
 std::unique_ptr<IAudioDecoder> WavReader::load() {
-    _wavLength = _wav.length();
-
     std::string sign(_wav.readString(4));
     if (sign == "\xff\xf3\x60\xc4") {
         _wav.seek(0x1da);
@@ -115,9 +198,7 @@ void WavReader::loadFormat(ChunkHeader chunk) {
 
 void WavReader::loadData(ChunkHeader chunk) {
     if (chunk.size == 0) {
-        size_t pos = _wav.position();
-        ByteBuffer data(_wav.readBytes(static_cast<int>(_wavLength - pos)));
-        _decoder = _mp3DecoderFactory.create(std::move(data));
+        _decoder = _mp3DecoderFactory.create(_stream);
         return;
     }
 
@@ -132,41 +213,25 @@ void WavReader::loadData(ChunkHeader chunk) {
 }
 
 void WavReader::loadPCM(uint32_t chunkSize) {
-    ByteBuffer data(_wav.readBytes(chunkSize));
-
-    AudioClip::Frame frame;
-    frame.format = getSampleFormat();
-    frame.samples = std::move(data);
-
-    _decoder = std::make_unique<OneRunDecoder>(std::move(frame));
+    _decoder = std::make_unique<PcmDecoder>(_stream, getSampleFormat(), chunkSize, _runSize);
 }
 
-static constexpr int kIMAIndexTable[] = {-1, -1, -1, -1, 2, 4, 6, 8};
-
-static constexpr int kIMAStepTable[] = {
-    7, 8, 9, 10, 11, 12, 13, 14, 16, 17,
-    19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
-    50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
-    130, 143, 157, 173, 190, 209, 230, 253, 279, 307,
-    337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
-    876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
-    2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
-    5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
-    15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
-
 void WavReader::loadIMAADPCM(uint32_t chunkSize) {
+    // A block opens with a four-byte header per channel.
+    if (_blockAlign < 4 * _channelCount) {
+        throw ValidationException("WAV: IMA ADPCM: invalid block align: " + std::to_string(_blockAlign));
+    }
+    _decoder = std::make_unique<ImaAdpcmDecoder>(_stream, getSampleFormat(), chunkSize, _blockAlign, _runSize);
+}
+
+ByteBuffer ImaAdpcmDecoder::samplesOf(ByteBuffer chunk) {
     // A block opens with a four-byte header per channel, then groups of four
     // bytes per channel.
     const uint32_t headerSize = 4 * _channelCount;
     const uint32_t groupSize = 4 * _channelCount;
-    if (_blockAlign < headerSize) {
-        throw ValidationException("WAV: IMA ADPCM: invalid block align: " + std::to_string(_blockAlign));
-    }
+    const auto chunkSize = static_cast<uint32_t>(chunk.size());
 
-    ByteBuffer chunk(_wav.readBytes(chunkSize));
-
-    AudioClip::Frame frame;
-    frame.format = getSampleFormat();
+    ByteBuffer samples;
     // A block's header gives one 16-bit sample per channel and each byte of a
     // group gives two.
     auto decodedSize = [&](uint32_t blockSize) -> size_t {
@@ -175,7 +240,7 @@ void WavReader::loadIMAADPCM(uint32_t chunkSize) {
         }
         return 2 * _channelCount + 4 * ((blockSize - headerSize) / groupSize * groupSize);
     };
-    frame.samples.reserve(chunkSize / _blockAlign * decodedSize(_blockAlign) + decodedSize(chunkSize % _blockAlign));
+    samples.reserve(chunkSize / _blockAlign * decodedSize(_blockAlign) + decodedSize(chunkSize % _blockAlign));
 
     for (uint32_t blockStart = 0; blockStart < chunkSize; blockStart += _blockAlign) {
         // The last block may stop short of the block size. Bytes too few for a
@@ -195,34 +260,34 @@ void WavReader::loadIMAADPCM(uint32_t chunkSize) {
         // nibbles that follow are the rest. Leaving it out drops a sample
         // per block, a click at the block rate.
         for (int i = 0; i < _channelCount; ++i) {
-            frame.samples.push_back((_ima[i].lastSample >> 0) & 0xff);
-            frame.samples.push_back((_ima[i].lastSample >> 8) & 0xff);
+            samples.push_back((_ima[i].lastSample >> 0) & 0xff);
+            samples.push_back((_ima[i].lastSample >> 8) & 0xff);
         }
         while (blockEnd - off >= groupSize) {
-            int16_t samples[16];
+            int16_t group[16];
             for (int i = 0; i < _channelCount; ++i) {
                 for (int j = 0; j < 4; ++j) {
                     int idx = 8 * i + 2 * j;
-                    getIMASamples(i, chunk[off++], samples[idx + 0], samples[idx + 1]);
+                    getIMASamples(i, chunk[off++], group[idx + 0], group[idx + 1]);
                 }
             }
             if (_channelCount == 2) {
                 for (int i = 0; i < 8; ++i) {
-                    frame.samples.push_back((samples[i + 0] >> 0) & 0xff);
-                    frame.samples.push_back((samples[i + 0] >> 8) & 0xff);
-                    frame.samples.push_back((samples[i + 8] >> 0) & 0xff);
-                    frame.samples.push_back((samples[i + 8] >> 8) & 0xff);
+                    samples.push_back((group[i + 0] >> 0) & 0xff);
+                    samples.push_back((group[i + 0] >> 8) & 0xff);
+                    samples.push_back((group[i + 8] >> 0) & 0xff);
+                    samples.push_back((group[i + 8] >> 8) & 0xff);
                 }
             } else {
                 for (int i = 0; i < 8; ++i) {
-                    frame.samples.push_back((samples[i] >> 0) & 0xff);
-                    frame.samples.push_back((samples[i] >> 8) & 0xff);
+                    samples.push_back((group[i] >> 0) & 0xff);
+                    samples.push_back((group[i] >> 8) & 0xff);
                 }
             }
         }
     }
 
-    _decoder = std::make_unique<OneRunDecoder>(std::move(frame));
+    return samples;
 }
 
 SampleFormat WavReader::getSampleFormat() const {
@@ -246,7 +311,7 @@ SampleFormat WavReader::getSampleFormat() const {
     }
 }
 
-void WavReader::getIMASamples(int channel, uint8_t nibbles, int16_t &sample1, int16_t &sample2) {
+void ImaAdpcmDecoder::getIMASamples(int channel, uint8_t nibbles, int16_t &sample1, int16_t &sample2) {
     uint8_t n1 = (nibbles >> 0) & 0xf;
     uint8_t n2 = (nibbles >> 4) & 0xf;
 
@@ -254,7 +319,7 @@ void WavReader::getIMASamples(int channel, uint8_t nibbles, int16_t &sample1, in
     sample2 = getIMASample(channel, n2);
 }
 
-int16_t WavReader::getIMASample(int channel, uint8_t nibble) {
+int16_t ImaAdpcmDecoder::getIMASample(int channel, uint8_t nibble) {
     int stepSize = kIMAStepTable[_ima[channel].stepIndex];
     int step = stepSize >> 3;
     if (nibble & 4) step += stepSize;
