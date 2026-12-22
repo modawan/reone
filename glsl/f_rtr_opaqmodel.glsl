@@ -39,7 +39,8 @@ void main() {
     if (!isFeatureEnabled(FEATURE_ENVMAP)) {
         if (isFeatureEnabled(FEATURE_HASHEDALPHATEST)) {
             hashedAlphaTest(mainTexSample.a, fragPosWorld.xyz);
-        } else if (mainTexSample.a == 0.0) {
+        } else if (mainTexSample.a == 0.0 && !isFeatureEnabled(FEATURE_NORMALMAP) && !isFeatureEnabled(FEATURE_BUMPMAP)) {
+            // A mesh with a bump map is solid whatever its alpha (MeshSceneNode::isTransparent).
             discard;
         }
     }
