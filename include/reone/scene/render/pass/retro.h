@@ -17,6 +17,9 @@
 
 #pragma once
 
+#include <array>
+
+#include "reone/graphics/material.h"
 #include "reone/system/functionref.h"
 
 #include "../pass.h"
@@ -131,10 +134,13 @@ private:
     graphics::ITextureRegistry &_textureRegistry;
     graphics::IUniforms &_uniforms;
     bool _compositing {false};
+    // The program each material type is drawn with, found the first time this pass draws the type.
+    std::array<graphics::ShaderProgram *, graphics::kMaterialTypeCount> _programs {};
 
     void applyMaterialToLocals(const graphics::Material &material, graphics::LocalUniforms &locals);
 
     void withMaterialAppliedToContext(const graphics::Material &material, FunctionRef<void(graphics::ShaderProgram &)> block);
+    graphics::ShaderProgram &programFor(graphics::MaterialType type);
 };
 
 } // namespace scene

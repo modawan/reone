@@ -49,7 +49,7 @@ void RetroRenderPass::draw(Mesh &mesh,
     });
 }
 
-void RetroRenderPass::withMaterialAppliedToContext(const Material &material, FunctionRef<void(ShaderProgram &)> block) {
+ShaderProgram &RetroRenderPass::programFor(MaterialType type) {
     static const std::unordered_map<MaterialType, std::string> kMatTypeToProgramId {
         {MaterialType::DirLightShadow, ShaderProgramId::dirLightShadows},     //
         {MaterialType::PointLightShadow, ShaderProgramId::pointLightShadows}, //
@@ -58,10 +58,18 @@ void RetroRenderPass::withMaterialAppliedToContext(const Material &material, Fun
         {MaterialType::BlendedModelDepth, ShaderProgramId::blendedModelDepth}, //
         {MaterialType::Walkmesh, ShaderProgramId::retroWalkmesh}              //
     };
-    if (kMatTypeToProgramId.count(material.type) == 0) {
-        throw std::invalid_argument(str(boost::format("Material type %1% is not associated with a shader program") % static_cast<int>(material.type)));
+    ShaderProgram *&program = _programs.at(static_cast<size_t>(type));
+    if (!program) {
+        if (kMatTypeToProgramId.count(type) == 0) {
+            throw std::invalid_argument(str(boost::format("Material type %1% is not associated with a shader program") % static_cast<int>(type)));
+        }
+        program = &_shaderRegistry.get(kMatTypeToProgramId.at(type));
     }
-    auto &program = _shaderRegistry.get(kMatTypeToProgramId.at(material.type));
+    return *program;
+}
+
+void RetroRenderPass::withMaterialAppliedToContext(const Material &material, FunctionRef<void(ShaderProgram &)> block) {
+    auto &program = programFor(material.type);
     _context.useProgram(program);
     const auto &textures = material.textures();
     for (size_t unit = 0; unit < textures.size(); ++unit) {
