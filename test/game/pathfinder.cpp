@@ -16,6 +16,8 @@
  */
 
 #include <array>
+#include <set>
+
 #include <gtest/gtest.h>
 
 #include "reone/game/pathfinder.h"
@@ -127,4 +129,27 @@ TEST(Pathfinder, a_position_just_off_a_flat_floor_lies_on_it) {
     EXPECT_TRUE(pathExists(pf, glm::vec3(1.0f, 1.0f, 0.05f), dest));
     EXPECT_TRUE(pathExists(pf, glm::vec3(1.0f, 1.0f, -0.05f), dest));
     EXPECT_FALSE(pathExists(pf, glm::vec3(1.0f, 1.0f, 0.5f), dest));
+}
+
+// A walk toward a point past the edge of the ground ends just in from the
+// edge: a step onto the very edge can be refused, and the walk would not end.
+TEST(Pathfinder, the_nearest_reachable_point_lies_in_from_the_edge_of_the_ground) {
+    Pathfinder pf;
+    graphics::Walkmesh walkmesh;
+    walkmesh.vertices = {
+        {-5.0f, -5.0f, 0.0f},
+        {-5.0f, 5.0f, 0.0f},
+        {5.0f, 5.0f, 0.0f},
+        {5.0f, -5.0f, 0.0f}};
+    walkmesh.faces = {{{0, 1, 2}}, {{0, 2, 3}}};
+    walkmesh.materials = {0, 0};
+    std::set<uint32_t> walkable {0};
+    uniwalkLoadRoom(pf.uni, walkmesh, walkable);
+    uniwalkFinalize(pf.uni);
+
+    const auto nearest = nearestReachablePoint(pf, glm::vec3(0.0f), glm::vec3(5.05f, 0.0f, 0.0f));
+    ASSERT_TRUE(nearest);
+    EXPECT_GT(nearest->x, 4.98f);
+    EXPECT_LT(nearest->x, 4.995f);
+    EXPECT_NEAR(0.0f, nearest->y, 0.02f);
 }

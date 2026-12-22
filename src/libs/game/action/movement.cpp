@@ -203,11 +203,14 @@ void MoveToObjectAction::execute(std::shared_ptr<Action> self, Object &actor, fl
     const bool reached = creatureActor->walkToward(pathTarget, dest, _run, _range, dt, pathTarget,
                                                    _approachFlags && _approachFlags->clearLineWalk != 0, _pathOffset);
     if (!reached) {
-        // No path reaches the object (a locked room, off the walkmesh): give
-        // up, as a walk to a point does, rather than planning again every
-        // frame and holding the creature's queue for good. A forced move
-        // under way ends on its own deadline.
-        if (!(isForced() && _forcedState.active) && creatureActor->navigationFailed()) {
+        // No path leads any nearer the object (a locked room, off the
+        // walkmesh): give up, as a walk to a point does, rather than planning
+        // again every frame and holding the creature's queue for good. A
+        // forced mover jumps to the object without waiting for its deadline.
+        if (creatureActor->navigationFailed()) {
+            if (isForced()) {
+                jumpToObject(*creatureActor, *_moveTo, true, _game);
+            }
             complete();
         }
         return;
@@ -224,8 +227,7 @@ void MoveToObjectAction::execute(std::shared_ptr<Action> self, Object &actor, fl
             // the mover stands. Setting out again would meet the same creature
             // every frame and hold the rest of the queue for good: a script's
             // ActionResumeConversation behind the move, say. A forced move
-            // carries on to its deadline and jumps instead, as it does when no
-            // path reaches the object.
+            // carries on to its deadline and jumps instead.
             if (!_force && creatureActor->walkEndedAtCreature()) {
                 complete();
                 return;
@@ -376,20 +378,19 @@ void MoveToLocationAction::execute(std::shared_ptr<Action> self, Object &actor, 
         _forcedState.expiryMilliseconds = forcedWalkDeadline(_game, actor, _timeout);
     }
 
-    if (isForced() && _forcedState.active) {
-        bool expired =
-            _game.activeTimeMilliseconds(actor) >= _forcedState.expiryMilliseconds;
-        if (expired) {
-            // Out of time, the mover is put down on its destination, facing
-            // along +x, if that spot is safe and still in the area the move
-            // began in; otherwise it stays where it is.
-            if (_game.module()->area()->id() == _forcedState.areaId) {
-                const float facing = facingAlong(glm::vec3(1.0f, 0.0f, 0.0f));
-                jumpToPositionFacing(*creatureActor, destination, facing, facing, kForcedPointJumpRadius, true, _game);
-            }
-            complete();
-            return;
+    // Out of time, or with no way there, a forced mover is put down on its
+    // destination, facing along +x, if that spot is safe and still in the area
+    // the move began in; otherwise it stays where it is.
+    const auto putDown = [&]() {
+        if (_game.module()->area()->id() == _forcedState.areaId) {
+            const float facing = facingAlong(glm::vec3(1.0f, 0.0f, 0.0f));
+            jumpToPositionFacing(*creatureActor, destination, facing, facing, kForcedPointJumpRadius, true, _game);
         }
+    };
+    if (isForced() && _game.activeTimeMilliseconds(actor) >= _forcedState.expiryMilliseconds) {
+        putDown();
+        complete();
+        return;
     }
 
     bool reached = creatureActor->navigateTo(destination, _run, _closeRange, dt, std::nullopt, _straight);
@@ -397,6 +398,11 @@ void MoveToLocationAction::execute(std::shared_ptr<Action> self, Object &actor, 
     // the way, sets out again until its deadline. The door can open, or the
     // creature move on, after the walk gets there.
     if (reached && !(isForced() && creatureActor->walkEndedShort())) {
+        complete();
+    } else if (creatureActor->navigationFailed()) {
+        if (isForced()) {
+            putDown();
+        }
         complete();
     }
 }

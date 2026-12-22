@@ -101,14 +101,13 @@ private:
     bool _approaching {false};
     /**
      * The point of the walk under way, halfway from where the speaker set out
-     * to the partner's use point. Not saved: a restored approach sets out
-     * afresh unless the partner is within ten metres.
+     * to the partner's use point, or that use point when no path leads
+     * halfway. Not saved: a restored approach sets out afresh unless the
+     * partner is within ten metres.
      */
     std::optional<glm::vec3> _walkPoint;
     /** The range the walk under way closes to: the partner's use range and a metre. */
     float _walkRange {0.0f};
-    /** The walk heads for the partner's use point: no way was found to the point halfway. */
-    bool _walkingToUsePoint {false};
     /** No way to the partner at all: the request ends. */
     bool _unreachable {false};
 
