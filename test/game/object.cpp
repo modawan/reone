@@ -67,6 +67,7 @@
 #include "reone/game/player.h"
 #include "reone/game/reputes.h"
 #include "reone/game/room.h"
+#include "reone/game/saveprovenance.h"
 #include "reone/game/script/routines.h"
 #include "reone/graphics/animation.h"
 #include "reone/graphics/camera/perspective.h"
@@ -84,6 +85,8 @@
 #include "reone/gui/tooltip.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/gff.h"
+#include "reone/resource/layout.h"
+#include "reone/resource/parser/gff/are.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/dummy.h"
@@ -1030,6 +1033,31 @@ public:
     void drawImages(graphics::Texture *, const std::vector<graphics::ImageQuad> &, glm::vec4, scene::ImageAlphaMode, int) override {}
 };
 
+// Records the reflection of each mesh drawn, as a cube map or a 2D one, and
+// empty for one without.
+class ReflectionRecorder : public scene::IRenderPass {
+public:
+    std::vector<std::string> names;
+
+    void draw(graphics::Mesh &, graphics::Material &material, const glm::mat4 &, const glm::mat4 &) override {
+        const auto *cube = material.texture<graphics::TextureUnits::envMapCube>();
+        const auto *envmap = cube ? cube : material.texture<graphics::TextureUnits::envMap>();
+        names.push_back(envmap ? envmap->name() : std::string());
+    }
+
+    void drawSkinned(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &) override {}
+    void drawDangly(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
+    void drawSaber(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
+    void drawBillboard(graphics::Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
+    void drawParticles(graphics::Texture &, graphics::FaceCullMode, bool, const glm::ivec2 &, const std::vector<scene::ParticleInstance> &) override {}
+    void drawProjectedBeam(graphics::Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
+    void drawGrass(float, float, const glm::vec3 &, bool, graphics::Texture &, std::optional<std::reference_wrapper<graphics::Texture>> &, const std::vector<scene::GrassInstance> &) override {}
+    void drawAABB(const std::vector<glm::vec4> &) override {}
+    void drawImage(graphics::Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4, scene::ImageAlphaMode, int) override {}
+    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
+    void drawImages(graphics::Texture *, const std::vector<graphics::ImageQuad> &, glm::vec4, scene::ImageAlphaMode, int) override {}
+};
+
 // A model of a mesh for each of \p textures, named mesh0 and on, with a hook.
 std::shared_ptr<graphics::Model> makeTexturedModel(std::string name, const std::string &hook, const std::vector<std::string> &textures) {
     const glm::quat unrotated(1.0f, 0.0f, 0.0f, 0.0f);
@@ -1060,6 +1088,78 @@ std::vector<std::string> drawnTextures(scene::ModelSceneNode &model, int meshCou
     }
     return pass.names;
 }
+
+// A game whose creatures have a body of two meshes, in the skin and cloth
+// textures, and whose appearance row gives an envmap. Textures are made by the
+// name asked for, except an area's map image and cm_missing. The skin names
+// cm_own as its reflection, and the cloth has alpha and names none.
+struct ReflectionHarness {
+    TestEngine engine;
+    StubConsole console;
+    graphics::GraphicsOptions graphicsOptions;
+    std::unique_ptr<scene::SceneGraph> graph;
+    std::unique_ptr<Game> game;
+
+    explicit ReflectionHarness(const std::string &envmap) {
+        engine.init();
+        game = std::make_unique<Game>(GameID::KotOR, "", engine.options(), engine.services(), console);
+        graph = std::make_unique<scene::SceneGraph>(
+            "test",
+            engine.sceneModule().renderPipelineFactory(),
+            graphicsOptions,
+            engine.services().graphics,
+            engine.services().audio,
+            engine.services().resource);
+        EXPECT_CALL(engine.sceneModule().graphs(), get(_)).WillRepeatedly(ReturnRef(*graph));
+        EXPECT_CALL(engine.resourceModule().twoDas(), get(_)).Times(AnyNumber());
+        EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+                TwoDA::Builder()
+                    .columns({"modeltype", "race", "envmap"})
+                    .row({"F", "body", envmap})
+                    .build())));
+        EXPECT_CALL(engine.resourceModule().models(), get("body"))
+            .WillRepeatedly(Return(makeTexturedModel("body", "hook", {"skin", "cloth"})));
+        EXPECT_CALL(engine.resourceModule().textures(), get(_, _))
+            .WillRepeatedly(Invoke([](const std::string &name, graphics::TextureUsage usage) -> std::shared_ptr<graphics::Texture> {
+                if (usage == graphics::TextureUsage::AreaMap || name == "cm_missing") {
+                    return nullptr;
+                }
+                auto texture = std::make_shared<graphics::Texture>(name, graphics::TextureType::TwoDim, graphics::Texture::Properties());
+                if (name == "skin") {
+                    graphics::Texture::Features features;
+                    features.envmapTexture = "cm_own";
+                    texture->setFeatures(features);
+                } else if (name == "cloth") {
+                    texture->setPixelFormat(graphics::PixelFormat::DXT5);
+                }
+                return texture;
+            }));
+    }
+
+    std::shared_ptr<Area> newArea(const std::string &defaultEnvMap) {
+        auto area = game->newArea();
+        resource::generated::ARE are;
+        are.DefaultEnvMap = defaultEnvMap;
+        TestGameModule::loadAreaARE(*area, are);
+        return area;
+    }
+
+    std::shared_ptr<Creature> newCreature() {
+        auto creature = game->newCreature();
+        creature->setAppearance(0);
+        creature->loadAppearance();
+        return creature;
+    }
+
+    // The reflection the creature's body is drawn with, empty for none.
+    static std::string bodyReflection(Creature &creature) {
+        auto body = std::static_pointer_cast<scene::ModelSceneNode>(creature.sceneNode());
+        ReflectionRecorder pass;
+        static_cast<scene::MeshSceneNode *>(body->getNodeByName("mesh0"))->render(pass);
+        return pass.names.empty() ? "not drawn" : pass.names.front();
+    }
+};
 
 std::shared_ptr<Dialog> makeRoutingDialog() {
     auto dialog = std::make_shared<Dialog>();
@@ -1418,6 +1518,84 @@ TEST(EquipmentStack, equips_a_restored_stun_baton_stack_on_an_empty_party_member
     EXPECT_FALSE(bastila->getEquippedItem(InventorySlots::leftWeapon));
     EXPECT_EQ(bastila->id(), candidate->owner());
     EXPECT_EQ(sharedInventory->id(), batonStack->owner());
+}
+
+TEST(Creature, should_reflect_its_areas_default_where_its_appearance_asks_for_the_default) {
+    ReflectionHarness harness("DEFAULT");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea("CM_UnwSand"));
+
+    EXPECT_EQ("cm_unwsand", ReflectionHarness::bodyReflection(*harness.newCreature()));
+}
+
+TEST(Creature, should_keep_its_textures_own_reflection_where_its_appearance_asks_for_the_default_of_an_area_without_one) {
+    ReflectionHarness harness("DEFAULT");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea(""));
+
+    EXPECT_EQ("cm_own", ReflectionHarness::bodyReflection(*harness.newCreature()));
+}
+
+TEST(Creature, should_keep_its_textures_own_reflection_and_take_none_from_its_area_where_its_appearance_leaves_the_envmap_blank) {
+    ReflectionHarness harness("");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea("CM_UnwSand"));
+
+    EXPECT_EQ("cm_own", ReflectionHarness::bodyReflection(*harness.newCreature()));
+}
+
+TEST(Creature, should_reflect_the_texture_its_appearance_names_whatever_its_areas_default) {
+    ReflectionHarness harness("CM_BareMetal");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea("CM_UnwSand"));
+
+    EXPECT_EQ("cm_baremetal", ReflectionHarness::bodyReflection(*harness.newCreature()));
+}
+
+TEST(Creature, should_keep_its_textures_own_reflection_where_its_appearance_names_a_missing_one) {
+    ReflectionHarness harness("CM_Missing");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea("CM_UnwSand"));
+
+    EXPECT_EQ("cm_own", ReflectionHarness::bodyReflection(*harness.newCreature()));
+}
+
+TEST(Creature, should_blend_its_body_by_alpha_only_where_its_appearance_asks_for_no_reflection) {
+    const auto blendsCloth = [](const std::string &envmap) {
+        ReflectionHarness harness(envmap);
+        TestGameModule::setActiveModuleArea(*harness.game, harness.newArea(""));
+        auto creature = harness.newCreature();
+        auto body = std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode());
+        return static_cast<scene::MeshSceneNode *>(body->getNodeByName("mesh1"))->isTransparent();
+    };
+
+    EXPECT_TRUE(blendsCloth(""));
+    EXPECT_FALSE(blendsCloth("CM_BareMetal"));
+    EXPECT_FALSE(blendsCloth("DEFAULT")) << "with no reflection to give";
+    EXPECT_FALSE(blendsCloth("CM_Missing"));
+}
+
+TEST(Creature, should_reflect_the_default_of_the_area_placing_it_while_that_area_loads) {
+    // given a module whose area has another default, and an area to load
+    // that places a creature
+    ReflectionHarness harness("DEFAULT");
+    // An area's load opens its map.
+    harness.game->initLocalServices();
+    auto moduleArea = harness.newArea("CM_Other");
+    TestGameModule::setActiveModuleArea(*harness.game, moduleArea);
+    auto are = Gff::Builder().field(Gff::Field::newResRef("DefaultEnvMap", "CM_UnwSand")).build();
+    auto placed = Gff::Builder().field(Gff::Field::newResRef("TemplateResRef", "commoner")).build();
+    auto git = Gff::Builder().field(Gff::Field::newList("Creature List", {placed})).build();
+    EXPECT_CALL(harness.engine.resourceModule().gffs(), get(_, _)).Times(AnyNumber());
+    EXPECT_CALL(harness.engine.resourceModule().gffs(), get("commoner", ResType::Utc))
+        .WillRepeatedly(Return(Gff::Builder().field(Gff::Field::newWord("Appearance_Type", 0)).build()));
+    EXPECT_CALL(harness.engine.resourceModule().layouts(), get(_))
+        .WillRepeatedly(Return(std::make_shared<Layout>()));
+
+    // when
+    auto area = harness.game->newArea();
+    area->load("loading", *are, *git, SerializedIdentityContext::templateResource());
+
+    // then
+    const auto creatures = area->getObjectsByType(ObjectType::Creature);
+    ASSERT_EQ(1u, creatures.size());
+    EXPECT_EQ("cm_unwsand", ReflectionHarness::bodyReflection(static_cast<Creature &>(*creatures.front())));
+    EXPECT_EQ(moduleArea.get(), harness.game->buildingArea()) << "the module's area once the load is over";
 }
 
 // A TSL head wears the alternate texture its row names wherever none of its

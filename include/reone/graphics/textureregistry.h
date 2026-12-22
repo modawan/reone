@@ -28,7 +28,6 @@ struct TextureName {
     /** One white pixel: what a surface without a texture of its own is drawn with. */
     static constexpr char white2dRgb[] = "white_2d_rgb";
     static constexpr char defaultArrayDepth[] = "default_array_depth";
-    static constexpr char defaultCubemapRgb[] = "default_cubemap_rgb";
     static constexpr char defaultCubemapDepth[] = "default_cubemap_depth";
     static constexpr char noiseRg[] = "noise_rg";
     static constexpr char ssaoRgb[] = "ssao_rgb";

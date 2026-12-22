@@ -260,6 +260,19 @@ void Area::load(
     const Gff &are,
     const Gff &git,
     const SerializedIdentityContext &identityContext) {
+    // The creatures the area places are built while it loads, before the
+    // module takes it, and take its default reflection.
+    struct LoadingArea {
+        Game &game;
+        const Area *previous;
+
+        LoadingArea(Game &owner, const Area &area) :
+            game(owner), previous(owner._loadingArea) {
+            game._loadingArea = &area;
+        }
+        ~LoadingArea() { game._loadingArea = previous; }
+    } loading {_game, *this};
+
     _name = std::move(name);
     if (identityContext.isSerializedState()) {
         _game.captureSaveResourceShadow(
@@ -324,6 +337,7 @@ void Area::loadARE(const resource::generated::ARE &are) {
     _localizedName = LocString(are.Name.first, are.Name.second, _services.resource.strings).str();
     // Scripts compare the area's tag, as read by GetTag(GetArea(...)).
     _tag = boost::to_lower_copy(are.Tag);
+    _defaultEnvironmentMap = boost::to_lower_copy(are.DefaultEnvMap);
 
     loadCameraStyle(are);
     loadAmbientColor(are);

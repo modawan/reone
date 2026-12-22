@@ -3314,6 +3314,12 @@ private:
 
     std::shared_ptr<scene::ModelSceneNode> buildModel();
     void finalizeModel(scene::ModelSceneNode &body);
+    /**
+     * The reflection texture \p name names, or null where it names none or
+     * the texture is missing. "default" names the default of the area being
+     * built in.
+     */
+    std::shared_ptr<graphics::Texture> environmentMap(const std::string &name) const;
 
     std::string getBodyModelName() const;
     std::string getBodyTextureName() const;

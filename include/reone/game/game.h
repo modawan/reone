@@ -443,6 +443,11 @@ public:
     script::IRoutines &routines() { return *_routines; }
 
     std::shared_ptr<Module> module() const { return _module; }
+    /**
+     * The area creatures are built for: the one loading, while it loads, and
+     * else the module's. Null when there is neither.
+     */
+    const Area *buildingArea() const;
     CameraType cameraType() const { return _cameraType; }
     /** A script's camera mode in which the follow camera, pushed in by a wall, eases back out. */
     static constexpr int kStiffChaseCameraMode = 2;
@@ -2771,6 +2776,8 @@ private:
     std::optional<StagedRuntimeObjectGraph> _stagedRuntimeObjectGraph;
     /** Equipment read while a module loads, waiting for its place in the load. */
     std::vector<EquippedOnLoad> _equippedOnLoad;
+    /** The area whose load is under way, set by the area itself. */
+    const Area *_loadingArea {nullptr};
     uint64_t _nextRuntimeIncarnation {1};
     uint32_t _nextPresentationObjectId {
         std::numeric_limits<uint32_t>::max() - 1};

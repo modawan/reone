@@ -119,7 +119,6 @@
 #include "reone/graphics/animation.h"
 #include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
-#include "reone/graphics/textureregistry.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/di/services.h"
 #include "reone/resource/exception/notfound.h"
@@ -11602,6 +11601,18 @@ static glm::vec4 forceGlowColor(int goodEvil) {
     return glm::vec4(1.0f, 0.05f * t + 0.65f * (1.0f - t), 0.01f * t + 0.65f * (1.0f - t), t);
 }
 
+std::shared_ptr<Texture> Creature::environmentMap(const std::string &name) const {
+    std::string texture = name;
+    if (texture == "default") {
+        const Area *area = _game.buildingArea();
+        texture = area ? area->defaultEnvironmentMap() : std::string();
+    }
+    if (texture.empty()) {
+        return nullptr;
+    }
+    return _services.resource.textures.get(texture, TextureUsage::EnvironmentMap);
+}
+
 void Creature::finalizeModel(ModelSceneNode &body) {
     auto &sceneGraph = _services.scene.graphs.get(_sceneName);
 
@@ -11618,12 +11629,10 @@ void Creature::finalizeModel(ModelSceneNode &body) {
     // The alpha masks the reflection the appearance asks for, whether or not
     // there is one to give.
     body.setTextureAlphaMasksReflection(!_envmap.empty());
-    if (!_envmap.empty()) {
-        if (_envmap == "default") {
-            body.setEnvironmentMap(_services.graphics.textureRegistry.get(TextureName::defaultCubemapRgb));
-        } else {
-            body.setEnvironmentMap(_services.resource.textures.get(_envmap, TextureUsage::EnvironmentMap));
-        }
+    // A reflection the area or the game data lacks sets nothing.
+    const auto envmap = environmentMap(_envmap);
+    if (envmap) {
+        body.setEnvironmentMap(envmap);
     }
     std::string bodyTextureName(getBodyTextureName());
     if (!bodyTextureName.empty()) {
