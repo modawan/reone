@@ -60,6 +60,14 @@ public:
             std::move(areaAre),
             std::move(areaGit)));
     }
+
+    /** The candidate, with the models of its rooms being read ahead. */
+    static std::unique_ptr<PreparedModuleLoad> withRoomModels(
+        std::unique_ptr<PreparedModuleLoad> candidate,
+        std::shared_ptr<ModelPreparation> roomModels) {
+        candidate->_roomModels = std::move(roomModels);
+        return candidate;
+    }
 };
 
 class MockGffs : public IGffs, boost::noncopyable {
