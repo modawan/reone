@@ -46,6 +46,20 @@ TEST(VirtualMachine, should_run_script_program__degenerate) {
     EXPECT_EQ(0, result);
 }
 
+TEST(VirtualMachine, complements_an_integer) {
+    // given
+    auto program = std::make_shared<ScriptProgram>("some_program");
+    program->add(Instruction::newCONSTI(5));
+    program->add(Instruction(InstructionType::COMPI));
+    auto machine = VirtualMachine(program, std::make_unique<ExecutionContext>());
+
+    // when
+    auto result = machine.run();
+
+    // then
+    EXPECT_EQ(-6, result);
+}
+
 TEST(VirtualMachine, should_run_script_program__boolean_logic) {
     // given
     auto program = std::make_shared<ScriptProgram>("some_program");
