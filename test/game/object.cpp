@@ -36,6 +36,7 @@
 #include "reone/game/effect/abilityincrease.h"
 #include "reone/game/effect/beam.h"
 #include "reone/game/effect/bonusfeat.h"
+#include "reone/game/effect/forceshield.h"
 #include "reone/game/effect/invisibility.h"
 #include "reone/game/effect/trueseeing.h"
 #include "reone/game/effect/visual.h"
@@ -10802,6 +10803,31 @@ TEST_F(ShownOnBodyInTSL, breath_stays_where_it_was_when_its_creature_is_destroye
 
     EXPECT_FALSE(placeOf("body_a"));
     EXPECT_EQ(place, placeOf("v_MthMst"));
+}
+
+// A shield stops only some kinds of bolt. The Force turns the others aside.
+TEST_F(ShownOnBodyInTSL, a_missed_bolt_strikes_only_a_shield_that_stops_its_kind) {
+    TwoDA::Builder baseItems;
+    baseItems.columns({"equipableslots", "itemclass", "ammunitiontype"});
+    baseItems.row({"48", "w_blaster", "1"});
+    baseItems.row({"48", "w_ion", "2"});
+    serveTable("baseitems", baseItems);
+    TwoDA::Builder ammunition;
+    ammunition.columns({"shieldhit"});
+    ammunition.row({""});
+    ammunition.row({"1"});
+    ammunition.row({"0"});
+    serveTable("ammunitiontypes", ammunition);
+    const auto blaster = makeItem(*game, "blaster", 0, 1);
+    const auto ion = makeItem(*game, "ion", 1, 1);
+    const auto shooter = game->newCreature();
+    shooter->setFacing(glm::pi<float>()); // towards the creature, which faces it
+    creature->setHitPointsForTest(10);
+    creature->attributes().addSpell(SpellType::ForceRedirection);
+    ASSERT_TRUE(creature->applyEffect(std::make_shared<ForceShieldEffect>(1), DurationType::Permanent));
+
+    EXPECT_EQ(AttackResultType::ShieldHit, creature->resolveRangedMiss(*shooter, blaster));
+    EXPECT_EQ(AttackResultType::Parried, creature->resolveRangedMiss(*shooter, ion));
 }
 
 TEST_F(ShownOnBody, a_cast_goes_on_when_a_rebuilt_body_lacks_its_hooks) {
