@@ -352,12 +352,12 @@ void MeshSceneNode::renderProjectedBeam(IRenderPass &pass) {
 
     beam.sourceVertices.clear();
     if (deformed) {
-        auto bones = buildSkinBoneTransforms();
+        buildSkinBoneTransforms();
         for (const auto &vertex : sourceMesh.vertices()) {
             glm::vec3 position {0.0f};
             for (int i = 0; i < 4; ++i) {
                 int boneIndex = std::max(0, (*vertex.boneIndices)[i]);
-                position += glm::vec3 {bones[boneIndex] * glm::vec4 {vertex.position, 1.0f}} * (*vertex.boneWeights)[i];
+                position += glm::vec3 {_skinBones[boneIndex] * glm::vec4 {vertex.position, 1.0f}} * (*vertex.boneWeights)[i];
             }
             beam.sourceVertices.push_back(position);
         }
@@ -587,19 +587,18 @@ void MeshSceneNode::renderBumpedOutShell(IRenderPass &pass, Texture &texture, fl
 void MeshSceneNode::drawWithMaterial(IRenderPass &pass, Material &material) {
     auto mesh = _modelNode.mesh();
     if (_modelNode.isSkinMesh()) {
-        auto bones = buildSkinBoneTransforms();
-        pass.drawSkinned(*mesh->mesh, material, _absTransform, absoluteTransformInverse(), std::move(bones));
+        buildSkinBoneTransforms();
+        pass.drawSkinned(*mesh->mesh, material, _absTransform, absoluteTransformInverse(), _skinBones);
     } else if (_modelNode.isDanglymesh()) {
-        std::vector<glm::vec4> positions;
-        positions.reserve(_dangly.vertices.size());
+        _danglyPositions.clear();
         for (const auto &vertex : _dangly.vertices) {
-            positions.emplace_back(vertex.position + glm::mix(vertex.prevDisplacement, vertex.displacement, _dangly.stepFraction), 1.0f);
+            _danglyPositions.emplace_back(vertex.position + glm::mix(vertex.prevDisplacement, vertex.displacement, _dangly.stepFraction), 1.0f);
         }
         pass.drawDangly(*mesh->mesh,
                         material,
                         _absTransform,
                         absoluteTransformInverse(),
-                        positions);
+                        _danglyPositions);
     } else if (_modelNode.isSaberMesh()) {
         _saber.drawnTransform = _absTransform;
         pass.drawSaber(*mesh->mesh,
@@ -612,9 +611,9 @@ void MeshSceneNode::drawWithMaterial(IRenderPass &pass, Material &material) {
     }
 }
 
-std::vector<glm::mat4> MeshSceneNode::buildSkinBoneTransforms() const {
+void MeshSceneNode::buildSkinBoneTransforms() {
     const auto &skin = *_modelNode.mesh()->skin;
-    auto bones = std::vector<glm::mat4>(kMaxBones, glm::mat4(1.0f));
+    _skinBones.assign(kMaxBones, glm::mat4(1.0f));
     for (size_t i = 0; i < kMaxBones; ++i) {
         if (i >= skin.boneNodeNumber.size()) {
             break;
@@ -628,11 +627,10 @@ std::vector<glm::mat4> MeshSceneNode::buildSkinBoneTransforms() const {
             continue;
         }
         // Skinned vertices follow their bones alone, so an animation of the skin node itself does not move them.
-        bones[i] = absoluteTransformInverse();
-        bones[i] *= bone->absoluteTransform();
-        bones[i] *= skin.boneMatrices[skin.boneSerial[i]]; // extract changes to the bone transform in this model node space
+        _skinBones[i] = absoluteTransformInverse();
+        _skinBones[i] *= bone->absoluteTransform();
+        _skinBones[i] *= skin.boneMatrices[skin.boneSerial[i]]; // extract changes to the bone transform in this model node space
     }
-    return bones;
 }
 
 void MeshSceneNode::renderBlendedDepth(IRenderPass &pass) {
