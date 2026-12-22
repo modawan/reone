@@ -522,8 +522,8 @@ void SaveLoad::loadSaves() {
 // when a game is in progress, whether or not a save names it yet, and
 // otherwise on the character of the first save. Without the character
 // arrows it opens on none, listing every save. The characters are named
-// once as the screen opens: a delete or a save keeps them, and the one shown,
-// even when none of its saves is left.
+// once as the screen opens: a delete keeps them, and the one shown, even when
+// none of its saves is left.
 void SaveLoad::refreshCharacters() {
     if (_charactersNamed) {
         return;

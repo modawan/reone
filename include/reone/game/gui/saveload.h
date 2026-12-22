@@ -91,8 +91,8 @@ enum class SaveBrowserExit {
 
 /**
  * Where leaving the screen goes. Back from the load after death ends the
- * game; the end of a save, and a list emptied by a delete, leave as Back
- * otherwise does.
+ * game, and a list emptied there by a delete returns to the death screen.
+ * Otherwise every way out goes where Back does.
  */
 SaveBrowserExit saveBrowserExit(SaveLoadMode mode, bool back);
 

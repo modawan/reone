@@ -87,10 +87,11 @@ std::filesystem::path savedGamesDirectory(const std::filesystem::path &gamePath)
 std::vector<SavedGame> discoverSavedGames(const std::filesystem::path &gamePath);
 
 /**
- * The folder a save written to \p slot goes into, whatever its name: of the
- * folders named for the slot, the one modified last that holds a whole save,
- * or of those modified together the first by name. None when no such folder
- * holds one. Only the slot's own folders are read.
+ * The folder a quick save, an autosave or a console save to \p slot goes into
+ * when the one its slot and name give is missing: of the folders named for
+ * the slot, the one modified last that holds a whole save, or of those
+ * modified together the first by name. None when no such folder holds one.
+ * Only the slot's own folders are read.
  */
 std::optional<std::filesystem::path> savedGameDirectoryOfSlot(const std::filesystem::path &gamePath, uint32_t slot);
 
