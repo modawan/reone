@@ -44,6 +44,10 @@ public:
         _format(format),
         _size(size),
         _runSize(std::max(runSize / unit, 1u) * unit) {
+        // A run is read in one call, which counts bytes in an int.
+        if (std::min(_size, _runSize) > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+            throw ValidationException("WAV: data chunk too large to read as one run: " + std::to_string(_size));
+        }
     }
 
     std::optional<AudioClip::Frame> decode() override {
@@ -51,7 +55,7 @@ public:
             return std::nullopt;
         }
         // The last run may stop short of a whole unit, where the chunk does.
-        ByteBuffer data(BinaryReader(_wav).readBytes(std::min(_size - _read, _runSize)));
+        ByteBuffer data(BinaryReader(_wav).readBytes(static_cast<int>(std::min(_size - _read, _runSize))));
         _read += static_cast<uint32_t>(data.size());
 
         AudioClip::Frame run;
@@ -200,6 +204,12 @@ void WavReader::loadData(ChunkHeader chunk) {
     if (chunk.size == 0) {
         _decoder = _mp3DecoderFactory.create(_stream);
         return;
+    }
+    // The samples are read a run at a time as they are asked for, so a chunk
+    // that says it holds more than the stream does is refused here: before
+    // any run, and before room is made for bytes that are not there.
+    if (chunk.size > _wav.bytesLeft()) {
+        throw EndOfStreamException();
     }
 
     switch (_audioFormat) {
