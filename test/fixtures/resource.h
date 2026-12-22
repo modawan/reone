@@ -98,6 +98,7 @@ public:
 
     MOCK_METHOD(Resource, get, (const ResourceId &id), (override));
     MOCK_METHOD(std::optional<Resource>, find, (const ResourceId &id), (override));
+    MOCK_METHOD(std::optional<OpenedResource>, open, (const ResourceId &id), (override));
     MOCK_METHOD(std::optional<std::uint64_t>, size, (const ResourceId &id), (const, override));
     MOCK_METHOD(std::unique_ptr<IResources>, detached, (const std::set<ResourceOwner> &excludedOwners), (const, override));
     MOCK_METHOD(std::optional<ResourceSourceRef>, locate, (const ResourceId &id), (const, override));
@@ -117,6 +118,7 @@ public:
     MOCK_METHOD(void, removeResourceReplacement, (const ResourceId &id), (override));
     MOCK_METHOD(void, clearResourceReplacements, (), (override));
     MOCK_METHOD(std::optional<Resource>, findResourceReplacement, (const ResourceId &id), (const override));
+    MOCK_METHOD(std::optional<OpenedResource>, openResourceReplacement, (const ResourceId &id), (const override));
     MOCK_METHOD(std::optional<std::uint64_t>, replacementSize, (const ResourceId &id), (const override));
     MOCK_METHOD(uint64_t, revision, (const ResourceId &id), (const override));
     MOCK_METHOD(uint64_t, generation, (), (const override));

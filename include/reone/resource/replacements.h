@@ -33,6 +33,8 @@ public:
     virtual void clearResourceReplacements() = 0;
 
     virtual std::optional<Resource> findResourceReplacement(const ResourceId &id) const = 0;
+    /// The replacement findResourceReplacement would give, to be read by range. It is not copied.
+    virtual std::optional<OpenedResource> openResourceReplacement(const ResourceId &id) const = 0;
     /// The size of the replacement findResourceReplacement would give, without copying it.
     virtual std::optional<std::uint64_t> replacementSize(const ResourceId &id) const = 0;
     virtual uint64_t revision(const ResourceId &id) const = 0;
@@ -52,6 +54,7 @@ public:
     void clearResourceReplacements() override;
 
     std::optional<Resource> findResourceReplacement(const ResourceId &id) const override;
+    std::optional<OpenedResource> openResourceReplacement(const ResourceId &id) const override;
     std::optional<std::uint64_t> replacementSize(const ResourceId &id) const override;
     uint64_t revision(const ResourceId &id) const override;
     uint64_t generation() const override { return _nextRevision; }

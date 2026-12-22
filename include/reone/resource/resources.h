@@ -113,6 +113,18 @@ public:
     virtual std::optional<Resource> find(const ResourceId &id) = 0;
 
     /**
+     * The resource find would give, opened to be read by range instead of
+     * read whole: the same source answers, and no bytes of the resource are
+     * read here. What is returned reads from that source and no other for
+     * as long as it is held, whatever is mounted, unmounted or replaced
+     * since.
+     *
+     * @throws ResourceReadException when the source that answers cannot
+     * open the resource
+     */
+    virtual std::optional<OpenedResource> open(const ResourceId &id) = 0;
+
+    /**
      * How many bytes find would give for id, without reading them; none when
      * no source holds it. For reserving room before a resource is read.
      */
@@ -224,6 +236,7 @@ public:
 
     Resource get(const ResourceId &id) override;
     std::optional<Resource> find(const ResourceId &id) override;
+    std::optional<OpenedResource> open(const ResourceId &id) override;
     std::optional<std::uint64_t> size(const ResourceId &id) const override;
     std::unique_ptr<IResources> detached(const std::set<ResourceOwner> &excludedOwners) const override;
     std::optional<ResourceSourceRef> locate(const ResourceId &id) const override;

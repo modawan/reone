@@ -17,6 +17,7 @@
 
 #include "reone/resource/container/keybif.h"
 
+#include "reone/resource/container/utils.h"
 #include "reone/resource/format/bifreader.h"
 #include "reone/resource/format/keyreader.h"
 #include "reone/system/fileutil.h"
@@ -42,7 +43,7 @@ void KeyBifResourceContainer::init() {
     for (auto i = 0; i < keyReader.files().size(); ++i) {
         auto &file = keyReader.files()[i];
         auto bifPath = getFileIgnoreCase(gamePath, file.filename);
-        auto bif = std::make_unique<FileReader>(bifPath);
+        auto bif = std::make_shared<const FileReader>(bifPath);
         auto bifStream = FileReaderStream(*bif);
         auto bifReader = BifReader(bifStream);
         bifReader.load();
@@ -64,6 +65,15 @@ void KeyBifResourceContainer::init() {
 
         _bifs.push_back(std::move(bif));
     }
+}
+
+std::shared_ptr<const IResourceBytes> KeyBifResourceContainer::openResource(const ResourceId &id) const {
+    auto it = _idToResource.find(id);
+    if (it == _idToResource.end()) {
+        return nullptr;
+    }
+    auto &resource = it->second;
+    return std::make_shared<ResourceRange<FileReader>>(_bifs.at(resource.bifIdx), resource.bifOffset, resource.fileSize, id.string());
 }
 
 std::optional<ByteBuffer> KeyBifResourceContainer::findResourceData(const ResourceId &id) const {

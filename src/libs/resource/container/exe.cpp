@@ -17,6 +17,7 @@
 
 #include "reone/resource/container/exe.h"
 
+#include "reone/resource/container/utils.h"
 #include "reone/resource/format/pereader.h"
 #include "reone/system/stream/filereader.h"
 
@@ -29,7 +30,7 @@ static std::unordered_map<PEResType, ResType> kPEResTypeToResType {
     {PEResType::CursorGroup, ResType::CursorGroup}};
 
 void ExeResourceContainer::init() {
-    _exe = std::make_unique<FileReader>(_path);
+    _exe = std::make_shared<const FileReader>(_path);
 
     auto exeStream = FileReaderStream(*_exe);
     auto reader = PeReader(exeStream);
@@ -47,6 +48,14 @@ void ExeResourceContainer::init() {
         res.size = peRes.size;
         _idToResource.insert(std::make_pair(resId, std::move(res)));
     }
+}
+
+std::shared_ptr<const IResourceBytes> ExeResourceContainer::openResource(const ResourceId &id) const {
+    auto it = _idToResource.find(id);
+    if (it == _idToResource.end()) {
+        return nullptr;
+    }
+    return std::make_shared<ResourceRange<FileReader>>(_exe, it->second.offset, it->second.size, id.string());
 }
 
 std::optional<ByteBuffer> ExeResourceContainer::findResourceData(const ResourceId &id) const {

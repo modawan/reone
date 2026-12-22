@@ -69,6 +69,34 @@ public:
         return lookup;
     }
 
+    /// What a lookup that opens gave.
+    struct ResourceOpening {
+        /// The resource; none when no source holds it, or it cannot be opened.
+        std::optional<OpenedResource> resource;
+        /// The source that answers for the resource holds it and could not open it.
+        bool unreadable {false};
+    };
+
+    /// As read, for a resource to be read by range: the lookup is recorded
+    /// with the source that answered it, and none of its bytes are read.
+    ResourceOpening open(IResources &resources, const ResourceId &id) {
+        ResourceOpening opening;
+        try {
+            opening.resource = resources.open(id);
+        } catch (const ResourceReadException &e) {
+            error(e.what(), LogChannel::Resources);
+            _reads.push_back(Read {&resources, id, e.source()});
+            opening.unreadable = true;
+            return opening;
+        }
+        auto &resource = opening.resource;
+        _reads.push_back(Read {&resources, id, resource ? std::make_optional(resource->source) : std::nullopt});
+        if (Logger::instance.isEnabled(LogChannel::ResourcesLookups, LogSeverity::Debug)) {
+            debug("Opened " + id.string() + ": " + (resource ? describe(resource->source) : std::string("not found")), LogChannel::ResourcesLookups);
+        }
+        return opening;
+    }
+
     /// As read, for a caller with nowhere else to look: a resource whose
     /// source could not give its bytes gives nothing, as a missing one does.
     /// A caller that would look somewhere else on a miss asks read, and

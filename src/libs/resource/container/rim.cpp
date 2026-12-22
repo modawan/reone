@@ -24,7 +24,7 @@ namespace reone {
 namespace resource {
 
 void RimResourceContainer::init() {
-    auto stream = _storage.openStream();
+    auto stream = _storage->openStream();
     auto reader = RimReader(*stream);
     reader.load();
 
@@ -36,6 +36,14 @@ void RimResourceContainer::init() {
         _resourceIds.insert(resource.id);
         _idToResource.insert(std::make_pair(resource.id, std::move(resource)));
     }
+}
+
+std::shared_ptr<const IResourceBytes> RimResourceContainer::openResource(const ResourceId &id) const {
+    auto it = _idToResource.find(id);
+    if (it == _idToResource.end()) {
+        return nullptr;
+    }
+    return std::make_shared<ResourceRange<Storage>>(_storage, it->second.offset, it->second.fileSize, id.string());
 }
 
 std::optional<ByteBuffer> RimResourceContainer::findResourceData(const ResourceId &id) const {
@@ -50,7 +58,7 @@ std::optional<ByteBuffer> RimResourceContainer::findResourceData(const ResourceI
     ByteBuffer buf;
     buf.resize(resource.fileSize);
 
-    _storage.readAt(resource.offset, buf.data(), buf.size());
+    _storage->readAt(resource.offset, buf.data(), buf.size());
 
     return buf;
 }

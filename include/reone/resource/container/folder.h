@@ -36,6 +36,7 @@ public:
 
     // IResourceContainer
 
+    std::shared_ptr<const IResourceBytes> openResource(const ResourceId &id) const override;
     std::optional<ByteBuffer> findResourceData(const ResourceId &id) const override;
     std::optional<std::uint64_t> resourceSize(const ResourceId &id) const override;
 

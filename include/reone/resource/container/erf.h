@@ -27,12 +27,13 @@ namespace resource {
 class ErfResourceContainer : public IResourceContainer, boost::noncopyable {
 public:
     ErfResourceContainer(Storage storage) :
-        _storage(std::move(storage)) {}
+        _storage(std::make_shared<const Storage>(std::move(storage))) {}
 
     void init();
 
     // IResourceContainer
 
+    std::shared_ptr<const IResourceBytes> openResource(const ResourceId &id) const override;
     std::optional<ByteBuffer> findResourceData(const ResourceId &id) const override;
 
     std::optional<std::uint64_t> resourceSize(const ResourceId &id) const override {
@@ -51,7 +52,8 @@ private:
         uint32_t fileSize {0};
     };
 
-    Storage _storage;
+    /** Shared with the resources opened from it, which read on after the container goes. */
+    std::shared_ptr<const Storage> _storage;
 
     std::unordered_set<ResourceId> _resourceIds;
     std::unordered_map<ResourceId, Resource> _idToResource;

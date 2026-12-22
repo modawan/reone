@@ -35,6 +35,7 @@ public:
 
     // IResourceContainer
 
+    std::shared_ptr<const IResourceBytes> openResource(const ResourceId &id) const override;
     std::optional<ByteBuffer> findResourceData(const ResourceId &id) const override;
 
     std::optional<std::uint64_t> resourceSize(const ResourceId &id) const override {
@@ -53,7 +54,8 @@ private:
     };
 
     std::filesystem::path _path;
-    std::unique_ptr<FileReader> _exe;
+    /** Shared with the resources opened from it, which read on after the container goes. */
+    std::shared_ptr<const FileReader> _exe;
 
     std::unordered_set<ResourceId> _resourceIds;
     std::unordered_map<ResourceId, Resource> _idToResource;

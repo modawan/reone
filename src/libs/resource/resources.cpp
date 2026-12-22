@@ -164,6 +164,23 @@ std::optional<Resource> Resources::find(const ResourceId &id) {
     return Resource {std::move(*data), std::move(source)};
 }
 
+std::optional<OpenedResource> Resources::open(const ResourceId &id) {
+    auto container = _containers.resolve(holds(id));
+    if (!container) {
+        return std::nullopt;
+    }
+    auto source = ResourceContainerList::sourceRef(*container);
+    std::shared_ptr<const IResourceBytes> bytes;
+    try {
+        bytes = container->provider->openResource(id);
+    } catch (const FileReadException &e) {
+        throw ResourceReadException(id, std::move(source), e.what());
+    } catch (const FileNotFoundException &e) {
+        throw ResourceReadException(id, std::move(source), e.what());
+    }
+    return OpenedResource {std::move(bytes), std::move(source)};
+}
+
 std::optional<std::uint64_t> Resources::size(const ResourceId &id) const {
     auto container = _containers.resolve(holds(id));
     return container ? container->provider->resourceSize(id) : std::nullopt;
