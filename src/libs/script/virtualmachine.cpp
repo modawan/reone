@@ -192,6 +192,7 @@ const std::unordered_map<InstructionType, VirtualMachine::Handler> &VirtualMachi
         {RETN, &VirtualMachine::executeRETN},
         {DESTRUCT, &VirtualMachine::executeDESTRUCT},
         {NOTI, &VirtualMachine::executeNOTI},
+        {COMPI, &VirtualMachine::executeCOMPI},
         {DECISP, &VirtualMachine::executeDECISP},
         {INCISP, &VirtualMachine::executeINCISP},
         {JNZ, &VirtualMachine::executeJNZ},
@@ -1148,6 +1149,13 @@ void VirtualMachine::executeNOTI(const Instruction &ins) {
     logOperands(1);
     int value = getIntFromStack();
     _stack.push_back(Variable::ofInt(static_cast<int>(!value)));
+    logResults(1);
+}
+
+void VirtualMachine::executeCOMPI(const Instruction &ins) {
+    logOperands(1);
+    int value = getIntFromStack();
+    _stack.push_back(Variable::ofInt(~value));
     logResults(1);
 }
 
