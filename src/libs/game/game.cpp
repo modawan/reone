@@ -226,6 +226,13 @@ std::shared_ptr<Area> Game::newArea(std::string sceneName) {
     return newObject<Area>(std::move(sceneName), *this, _services);
 }
 
+const Area *Game::buildingArea() const {
+    if (_loadingArea) {
+        return _loadingArea;
+    }
+    return _module ? _module->area().get() : nullptr;
+}
+
 std::shared_ptr<Creature> Game::newCreature(std::string sceneName) {
     return newObject<Creature>(std::move(sceneName), *this, _services);
 }

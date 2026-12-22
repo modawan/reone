@@ -705,6 +705,11 @@ public:
     const RoomMap &rooms() const { return _rooms; }
     const Grass &grass() const { return _grass; }
     const glm::vec3 &ambientColor() const { return _ambientColor; }
+    /**
+     * The reflection a creature takes when its appearance asks for the
+     * default one, in lower case. Empty when the area has none.
+     */
+    const std::string &defaultEnvironmentMap() const { return _defaultEnvironmentMap; }
 
     Pathfinder &pathfinder() { return _pathfinder; }
 
@@ -985,6 +990,7 @@ private:
 
     Pathfinder _pathfinder;
     std::string _localizedName;
+    std::string _defaultEnvironmentMap;
     AreaMapState _mapState;
     RoomMap _rooms;
 

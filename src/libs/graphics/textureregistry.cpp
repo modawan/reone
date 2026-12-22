@@ -47,14 +47,6 @@ void TextureRegistry::init() {
     white2DRGB->init();
     add(TextureName::white2dRgb, std::move(white2DRGB));
 
-    auto defaultCubemapRGB = std::make_shared<Texture>(
-        "default_cubemap_rgb",
-        TextureType::CubeMap,
-        getTextureProperties(TextureUsage::Default));
-    defaultCubemapRGB->clear(1, 1, PixelFormat::RGB8, kNumCubeFaces);
-    defaultCubemapRGB->init();
-    add(TextureName::defaultCubemapRgb, std::move(defaultCubemapRGB));
-
     auto defaultCubemapDepth = std::make_shared<Texture>(
         "default_cubemap_depth",
         TextureType::CubeMap,
