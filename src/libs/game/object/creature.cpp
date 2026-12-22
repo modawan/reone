@@ -9154,13 +9154,13 @@ bool Creature::projectileDefenseEligible(const Creature &shooter, int damageFlag
             (damageFlags & static_cast<int>(DamageType::Blaster)))
             return true;
     }
-    // A missed shot may strike a shield without passing an opposed defense roll.
-    if (allowShield) {
-        shieldHit = hasForceShield();
-        const auto ammunition = weapon ? weapon->ammunitionType() : nullptr;
-        if (shieldHit && ammunition && ammunition->shieldHit) {
-            return true;
-        }
+    // A missed shot may strike a shield that stops its ammunition, without
+    // passing an opposed defense roll. Past any other shield, the Force can
+    // still turn it aside.
+    const auto ammunition = weapon ? weapon->ammunitionType() : nullptr;
+    if (allowShield && hasForceShield() && ammunition && ammunition->shieldHit) {
+        shieldHit = true;
+        return true;
     }
     if (!_game.isTSL() || !canAct || _throwParryBlocked || !facingShot) {
         return false;
