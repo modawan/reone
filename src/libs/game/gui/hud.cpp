@@ -73,14 +73,6 @@ namespace reone {
 
 namespace game {
 
-/**
- * TSL enlarges parts of its interface by half for each full 1024 pixels of
- * screen width past 1022.
- */
-static float interfaceScalar(bool tsl, int screenWidth) {
-    return tsl && screenWidth > 1022 ? 1.0f + ((screenWidth - 1022) / 1024) * 0.5f : 1.0f;
-}
-
 // Pause indicator
 
 /** Pause indicator text for a pause reason; `press` shows the unpause prompt. */
@@ -122,10 +114,10 @@ static constexpr int kK2MinigamePausePressStrRef = 136318;
 /** The prompt sits this far below the reason, and the panel ends this far below its last line, before scaling. */
 static constexpr int kPausePromptGap = 2;
 static constexpr int kPausePanelBottomPadding = 5;
-/** The panel's distance below the menu bar and from the right edge of the screen: KotOR's, and TSL's before scaling. */
+/** The panel's distance below the menu bar and from the right edge of the screen, before scaling. */
 static constexpr int kK1PausePanelMargin = 3;
-static constexpr float kK2PausePanelTop = 11.0f;
-static constexpr float kK2PausePanelRight = 6.0f;
+static constexpr int kK2PausePanelTop = 11;
+static constexpr int kK2PausePanelRight = 6;
 
 // END Pause indicator
 
@@ -180,19 +172,15 @@ static constexpr const char *kCentredCombatControls[] = {
     "BTN_CLEARALL", "BTN_CLEARONE", "BTN_CLEARONE2",
     "LBL_CMBTMODEMSG", "LBL_CMBTMSGBG", "LBL_COMBATBG1", "LBL_COMBATBG2", "LBL_COMBATBG3",
     "LBL_QUEUE0", "LBL_QUEUE1", "LBL_QUEUE2", "LBL_QUEUE3"};
+/** How far inside its box's top KotOR's layouts place a portrait, clear of the box's top line. */
+static constexpr int kPortraitInset = 2;
+
 /**
  * The controls KotOR's layouts for larger screens stretch with the screen:
  * the combat line and its backing across the top, and the margin bounding
  * the hover reticle.
  */
 static constexpr const char *kStretchedControls[] = {"LBL_CMBTMODEMSG", "LBL_CMBTMSGBG", "LBL_ARROW_MARGIN"};
-
-static void tintHUDMenuButton(const std::shared_ptr<Button> &button, const glm::vec3 &baseColor) {
-    if (!button) {
-        return;
-    }
-    button->setBorderColor(baseColor);
-}
 
 void HUD::init() {
     // Picked as the HUD loads rather than as it is made, so making one reads
@@ -271,7 +259,45 @@ void HUD::placeOnCanvas() {
         placeOnCanvasAxis(extent.top, extent.height, _layout.size.y, extra.y, stretched, false);
         control->setAuthoredExtent(std::move(extent));
     }
+    // The layout for a screen 1600 wide has the portraits' boxes a row lower
+    // than the others do, where each portrait covers its box's top line.
+    for (int i = 1; i <= 3; ++i) {
+        auto box = _gui->findControl("LBL_BACK" + std::to_string(i));
+        auto portrait = _gui->findControl("LBL_CHAR" + std::to_string(i));
+        if (box && portrait) {
+            auto extent = box->authoredExtent();
+            extent.top = std::min(extent.top, portrait->authoredExtent().top - kPortraitInset);
+            box->setAuthoredExtent(std::move(extent));
+        }
+    }
     _gui->refreshLayout();
+}
+
+// Places a control in its box along an axis by where the layout has it there,
+// its edges rounded inwards: the box's art is stretched to the box as drawn,
+// and rounding the two apart could cover a line of it.
+static void fitInBoxAxis(int authored, int authoredLength, int authoredBox, int authoredBoxLength, int box, int boxLength,
+                         int &position, int &length) {
+    if (authoredBoxLength <= 0) {
+        return;
+    }
+    const int start = authored - authoredBox;
+    const int end = start + authoredLength;
+    const int inset = (start * boxLength + authoredBoxLength - 1) / authoredBoxLength;
+    position = box + inset;
+    length = std::max(end * boxLength / authoredBoxLength - inset, 0);
+}
+
+static void fitInBox(Control &control, const Control &box) {
+    const auto &authored = control.authoredExtent();
+    const auto &authoredBox = box.authoredExtent();
+    const auto &boxExtent = box.extent();
+    auto extent = control.extent();
+    fitInBoxAxis(authored.left, authored.width, authoredBox.left, authoredBox.width, boxExtent.left, boxExtent.width,
+                 extent.left, extent.width);
+    fitInBoxAxis(authored.top, authored.height, authoredBox.top, authoredBox.height, boxExtent.top, boxExtent.height,
+                 extent.top, extent.height);
+    control.setExtent(std::move(extent));
 }
 
 void HUD::preload(IGUI &gui) {
@@ -288,6 +314,7 @@ void HUD::onGUILoaded() {
     placeOnCanvas();
     bindControls();
     bindPortraits();
+    fitPortraits();
 
     if (!_game.isTSL()) {
         // The GUI control tree outlives this wrapper in the GUI cache. Derive
@@ -296,6 +323,7 @@ void HUD::onGUILoaded() {
         const float combatTextScale = _gui->scale() * _gui->textScale() * kK1CombatTextScale;
         for (Control *control : {
                  static_cast<Control *>(_controls.LBL_CMBTMODEMSG.get()),
+                 static_cast<Control *>(_controls.LBL_NAME.get()),
                  static_cast<Control *>(_controls.BTN_CLEARALL.get()),
                  static_cast<Control *>(_controls.BTN_CLEARONE.get()),
                  static_cast<Control *>(_controls.BTN_CLEARONE2.get())}) {
@@ -423,14 +451,6 @@ void HUD::onGUILoaded() {
                 leader->requestSwitchWeapons(false);
             }
         });
-        tintHUDMenuButton(_controls.BTN_EQU, _baseColor);
-        tintHUDMenuButton(_controls.BTN_INV, _baseColor);
-        tintHUDMenuButton(_controls.BTN_CHAR, _baseColor);
-        tintHUDMenuButton(_controls.BTN_ABI, _baseColor);
-        tintHUDMenuButton(_controls.BTN_MSG, _baseColor);
-        tintHUDMenuButton(_controls.BTN_JOU, _baseColor);
-        tintHUDMenuButton(_controls.BTN_MAP, _baseColor);
-        tintHUDMenuButton(_controls.BTN_OPT, _baseColor);
     } else {
         _controls.LBL_COMBATBG1->setVisible(false);
         _controls.LBL_COMBATBG2->setVisible(false);
@@ -613,6 +633,9 @@ std::optional<int> HUD::portraitMemberIndex(int portrait) const {
 void HUD::loadPausePanel() {
     _pauseGUI = _services.gui.guis.get(guiResRef("pause"), [this](IGUI &gui) {
         GameGUI::preload(gui);
+        // Laid out on the HUD's canvas, so the panel keeps its size against
+        // the HUD.
+        gui.setResolution(kHUDCanvasWidth, kHUDCanvasHeight);
         gui.setScaling(GUI::ScalingMode::PositionRelativeToCenter);
     });
     if (!_pauseGUI) {
@@ -744,13 +767,11 @@ void HUD::layoutPausePanel(PauseReason reason) {
     if (minigame) {
         panelExtent.left = (screenWidth - panelExtent.width) / 2;
         panelExtent.top = (_game.options().graphics.height - panelExtent.height) / 2;
-    } else if (tsl) {
-        const float scalar = interfaceScalar(true, screenWidth);
-        panelExtent.top += static_cast<int>(kK2PausePanelTop * scalar);
-        panelExtent.left = static_cast<int>(static_cast<float>(screenWidth - panelExtent.width) - scalar * kK2PausePanelRight);
     } else {
-        panelExtent.top += kK1PausePanelMargin;
-        panelExtent.left = screenWidth - panelExtent.width - kK1PausePanelMargin;
+        const int top = tsl ? kK2PausePanelTop : kK1PausePanelMargin;
+        const int right = tsl ? kK2PausePanelRight : kK1PausePanelMargin;
+        panelExtent.top += static_cast<int>(std::lround(top * scale));
+        panelExtent.left = screenWidth - panelExtent.width - static_cast<int>(std::lround(right * scale));
     }
 
     auto place = [&panelExtent](Control::Extent extent) {
@@ -1117,14 +1138,15 @@ void HUD::update(float dt) {
                 portrait.levelUpBackground->setVisible(levelUp);
             }
             portrait.debilitated->setVisible(debilitated);
-            // A helpless leader says so on the combat line. Any member able
-            // to act, the leader included, returns it to the idle line, so
-            // it stays only while the whole party is helpless or fallen.
-            if (*memberIndex == 0 && debilitated) {
-                setCombatMessage(kLeaderDebilitatedCombatMessage);
-            }
-            if (!member->isDebilitated() && _combatMessageStrref == kLeaderDebilitatedCombatMessage) {
-                setCombatMessage(party.idleCombatMessage());
+            // A helpless leader says so on the combat line until it can act
+            // again, whatever its companions can do.
+            if (*memberIndex == 0) {
+                const bool helpless = member->isDebilitated();
+                if (helpless && state != PortraitState::Down) {
+                    setCombatMessage(kLeaderDebilitatedCombatMessage);
+                } else if (!helpless && _combatMessageStrref == kLeaderDebilitatedCombatMessage) {
+                    setCombatMessage(party.idleCombatMessage());
+                }
             }
             portrait.vitality->setVisible(true);
             portrait.vitality->setMaxValue(member->maxHitPoints());
@@ -1161,6 +1183,8 @@ void HUD::update(float dt) {
         refreshActionQueueItems();
     } else {
         toggleCombat(false);
+        // A timed line does not outlast the fight it came in.
+        endTimedCombatMessage();
     }
 
     // The combat line, the status flashes and a bark go by the world's clock,
@@ -1399,6 +1423,24 @@ void HUD::updatePortraitTooltip(int index, const Creature &member) {
     _portraits[index].button->setTooltip(portraitTooltip(member));
 }
 
+void HUD::fitPortraits() {
+    for (const auto &portrait : _portraits) {
+        // The box is told of the controls alone, which outlive the HUD in the
+        // GUI cache as it does.
+        auto fit = [box = portrait.back, fitted = std::array<Control *, 5> {
+                                             portrait.button, portrait.portrait, portrait.levelUp,
+                                             portrait.levelUpBackground, portrait.debilitated}]() {
+            for (auto *control : fitted) {
+                if (control) {
+                    fitInBox(*control, *box);
+                }
+            }
+        };
+        fit();
+        portrait.back->setOnLayoutRefreshed(std::move(fit));
+    }
+}
+
 void HUD::bindPortraits() {
     const auto &c = _controls;
     _portraits = {{
@@ -1499,6 +1541,13 @@ void HUD::updateCombatMessage(float dt) {
             std::min(1.0f, 2.0f * _combatMessageRemaining / _combatMessageDuration));
         return;
     }
+    endTimedCombatMessage();
+}
+
+void HUD::endTimedCombatMessage() {
+    if (_combatMessageDuration <= 0.0f) {
+        return;
+    }
     _combatMessageRemaining = 0.0f;
     setCombatMessage(_game.party().idleCombatMessage());
 }
@@ -1513,6 +1562,7 @@ void HUD::clearAllActions() {
     leader->setPartyCombatMode(false);
     _game.combat().clearAllOrders(*leader);
     _actionBar.clearRejection();
+    _select.restartCombatSwell();
 }
 
 void HUD::pressTargetActionKey(int column) {
@@ -1542,14 +1592,11 @@ void HUD::toggleCombat(bool enabled) {
     _controls.LBL_QUEUE2->setVisible(enabled);
     _controls.LBL_QUEUE3->setVisible(enabled);
 
-    if (_game.isTSL()) {
-        // The first two TSL backings are persistent HUD art. The third is the
-        // combat-sequence extension and follows combat visibility.
-        _controls.LBL_COMBATBG3->setVisible(enabled);
-    } else {
+    // TSL's layout has the third backing alone.
+    _controls.LBL_COMBATBG3->setVisible(enabled);
+    if (!_game.isTSL()) {
         _controls.LBL_COMBATBG1->setVisible(enabled);
         _controls.LBL_COMBATBG2->setVisible(enabled);
-        _controls.LBL_COMBATBG3->setVisible(enabled);
     }
 }
 
@@ -1665,10 +1712,6 @@ void HUD::refreshActionQueueItems() const {
 
 void HUD::renderEffectStacks() {
     Party &party = _game.party();
-    const std::array<Label *, 3> portraits {
-        _controls.LBL_BACK1.get(),
-        _controls.LBL_BACK2.get(),
-        _controls.LBL_BACK3.get()};
     const std::array<Label *, 3> beneficialIcons {
         _controls.LBL_CMBTEFCTINC1.get(),
         _controls.LBL_CMBTEFCTINC2.get(),
@@ -1681,7 +1724,7 @@ void HUD::renderEffectStacks() {
     auto &options = _game.options().graphics;
     glm::ivec2 screenSize {options.width, options.height};
     const glm::ivec2 &controlOffset = _gui->controlOffset();
-    const float scalar = interfaceScalar(_game.isTSL(), screenSize.x);
+    const float scale = _gui->scale();
     auto &context = _services.graphics.context;
 
     _gui->withRenderPass([&](scene::IRenderPass &pass) {
@@ -1695,12 +1738,12 @@ void HUD::renderEffectStacks() {
                 continue;
             }
             const bool leader = *memberIndex == 0;
-            const auto &portrait = portraits[portraitIndex]->extent();
+            const auto &portrait = _portraits[portraitIndex].portrait->extent();
             auto counts = member->effectStackCounts();
             renderEffectStack(*beneficialIcons[portraitIndex], portrait, counts.positive, leader, true,
-                              scalar, screenSize, controlOffset, pass, context);
+                              scale, screenSize, controlOffset, pass, context);
             renderEffectStack(*harmfulIcons[portraitIndex], portrait, counts.negative, leader, false,
-                              scalar, screenSize, controlOffset, pass, context);
+                              scale, screenSize, controlOffset, pass, context);
         }
     });
 }

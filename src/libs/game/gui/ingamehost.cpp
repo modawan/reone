@@ -34,13 +34,6 @@ namespace reone {
 
 namespace game {
 
-static void tintK2TopNavigationIcon(const std::shared_ptr<ImageButton> &button, const glm::vec3 &baseColor) {
-    if (!button) {
-        return;
-    }
-    button->setBorderColor(baseColor);
-}
-
 static void configureTopNavigationIcon(const std::shared_ptr<ImageButton> &button) {
     if (!button) {
         return;
@@ -72,14 +65,6 @@ void InGameMenuHost::onGUILoaded() {
     configureTopNavigationIcon(_controls.LBLH_OPT);
 
     if (isTSL()) {
-        tintK2TopNavigationIcon(_controls.LBLH_EQU, _baseColor);
-        tintK2TopNavigationIcon(_controls.LBLH_INV, _baseColor);
-        tintK2TopNavigationIcon(_controls.LBLH_CHA, _baseColor);
-        tintK2TopNavigationIcon(_controls.LBLH_ABI, _baseColor);
-        tintK2TopNavigationIcon(_controls.LBLH_MSG, _baseColor);
-        tintK2TopNavigationIcon(_controls.LBLH_JOU, _baseColor);
-        tintK2TopNavigationIcon(_controls.LBLH_MAP, _baseColor);
-        tintK2TopNavigationIcon(_controls.LBLH_OPT, _baseColor);
         // The main portrait's level-up mark pulses its fill.
         _controls.LBL_LEVELUP1->setBorderPulsing(false, true);
         refreshK2Footer(currentFooter());

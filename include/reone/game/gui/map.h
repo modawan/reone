@@ -106,6 +106,8 @@ private:
     bool _standInLoaded {false};
 
     std::string _minimapArrowResRef;
+    /** The size of the leader's arrow on the minimap, before scaling. */
+    int _minimapArrowSize {0};
     std::shared_ptr<Waypoint> _selectedNote;
     std::shared_ptr<Waypoint> _hoveredNote;
 

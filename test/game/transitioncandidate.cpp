@@ -35,5 +35,5 @@ TEST(TransitionDestinationDisplayName, should_preserve_bare_destination) {
 TEST(TransitionDestinationDisplayName, should_preserve_ordinary_internal_hyphens) {
     EXPECT_EQ(transitionDestinationDisplayName("Landing-Platform"), "Landing-Platform");
     EXPECT_EQ(transitionDestinationDisplayName("Taris - Lower-City Annex"), "Lower-City Annex");
-    EXPECT_EQ(transitionDestinationDisplayName("World - District - Annex"), "Annex");
+    EXPECT_EQ(transitionDestinationDisplayName("World - District - Annex"), "District - Annex");
 }

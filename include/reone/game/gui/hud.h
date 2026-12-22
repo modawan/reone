@@ -327,6 +327,8 @@ private:
     void preload(gui::IGUI &gui) override;
     /** Gather each party portrait's controls. */
     void bindPortraits();
+    /** Keep each portrait and what lies on it inside its box's frame, now and whenever the layout is placed again. */
+    void fitPortraits();
     void onGUILoaded() override;
     /** The main-interface indicator of a status row; the net shift and the influence and Force rows have none. */
     std::optional<std::reference_wrapper<gui::Label>> statusFlashLabel(StatusSummaryCategory category) const;
@@ -473,10 +475,15 @@ private:
     bool minimapShown() const;
 
     void toggleCombat(bool enabled);
-    /** Clear All: the leader leaves combat mode and drops its actions, and the action bar its rejection. */
+    /**
+     * Clear All: the leader leaves combat mode and drops its actions, the
+     * action bar its rejection, and the combat reticle swells anew.
+     */
     void clearAllActions();
     /** Fade the shown timed combat-mode line, then bring back the idle line. */
     void updateCombatMessage(float dt);
+    /** Bring back the idle line at once if a timed line shows. */
+    void endTimedCombatMessage();
     /** Show the leader's queued orders and pending round entries in the action queue. */
     void refreshActionQueueItems() const;
     void updateTransitionPresentation();
