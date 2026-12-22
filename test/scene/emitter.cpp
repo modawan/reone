@@ -120,40 +120,68 @@ TEST(EmitterSceneNode, unrelated_looping_overlay_does_not_rearm_single_emitter) 
     EXPECT_TRUE(single->children().empty());
 }
 
-TEST(EmitterSceneNode, each_detonation_bursts_an_explosion_emitter_once_from_the_start_of_a_clip_and_within_one_update) {
-    TestScene test;
-    auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    uint16_t number = 1;
-    for (const auto &[name, updateMode] : {std::make_pair("explosion", ModelNode::Emitter::UpdateMode::Explosion),
-                                           std::make_pair("fountain", ModelNode::Emitter::UpdateMode::Fountain)}) {
-        auto emitter = std::make_shared<ModelNode::Emitter>();
-        emitter->updateMode = updateMode;
-        emitter->renderMode = ModelNode::Emitter::RenderMode::Normal;
-        auto emitterNode = std::make_shared<ModelNode>(number++, name, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
-        emitterNode->setEmitter(emitter);
-        emitterNode->floatTracks()[ControllerTypes::birthrate].add(0.0f, updateMode == ModelNode::Emitter::UpdateMode::Explosion ? 20.5f : 0.0f);
-        emitterNode->floatTracks()[ControllerTypes::lifeExp].add(0.0f, 10.0f);
-        rootNode->addChild(emitterNode);
+namespace {
+
+/** An effect with an explosion emitter of 20 particles and an idle fountain, and a clip of a second with \p events. */
+struct BlastFixture : TestScene {
+    std::shared_ptr<ModelSceneNode> model;
+    EmitterSceneNode *explosion;
+    EmitterSceneNode *fountain;
+
+    explicit BlastFixture(std::vector<Animation::Event> events) {
+        auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        uint16_t number = 1;
+        for (const auto &[name, updateMode] : {std::make_pair("explosion", ModelNode::Emitter::UpdateMode::Explosion),
+                                               std::make_pair("fountain", ModelNode::Emitter::UpdateMode::Fountain)}) {
+            auto emitter = std::make_shared<ModelNode::Emitter>();
+            emitter->updateMode = updateMode;
+            emitter->renderMode = ModelNode::Emitter::RenderMode::Normal;
+            auto emitterNode = std::make_shared<ModelNode>(number++, name, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
+            emitterNode->setEmitter(emitter);
+            emitterNode->floatTracks()[ControllerTypes::birthrate].add(0.0f, updateMode == ModelNode::Emitter::UpdateMode::Explosion ? 20.5f : 0.0f);
+            emitterNode->floatTracks()[ControllerTypes::lifeExp].add(0.0f, 10.0f);
+            rootNode->addChild(emitterNode);
+        }
+        std::vector<std::shared_ptr<Animation>> animations {std::make_shared<Animation>("impact", 1.0f, 0.0f, "", nullptr, std::move(events))};
+        auto source = std::make_shared<Model>("blast", 0, rootNode, animations, "", 1.0f);
+        source->init();
+        model = scene->newModel(source, ModelUsage::Projectile);
+        scene->addRoot(model);
+        explosion = static_cast<EmitterSceneNode *>(model->getNodeByName("explosion"));
+        fountain = static_cast<EmitterSceneNode *>(model->getNodeByName("fountain"));
     }
+};
 
-    std::vector<std::shared_ptr<Animation>> animations;
-    animations.push_back(std::make_shared<Animation>("impact", 1.0f, 0.0f, "", nullptr, std::vector<Animation::Event> {{0.0f, "detonate"}, {0.05f, "detonate"}}));
-    auto model = std::make_shared<Model>("blast", 0, rootNode, animations, "", 1.0f);
-    model->init();
-    auto sceneModel = test.scene->newModel(model, ModelUsage::Projectile);
-    test.scene->addRoot(sceneModel);
-    sceneModel->playAnimation("impact");
+} // namespace
 
-    auto explosion = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("explosion"));
-    auto fountain = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("fountain"));
-    ASSERT_TRUE(explosion);
-    ASSERT_TRUE(fountain);
+TEST(EmitterSceneNode, each_detonation_bursts_an_explosion_emitter_once_from_the_start_of_a_clip_and_within_one_update) {
+    // The two at the start are a single detonation. Other events at that
+    // moment each count.
+    BlastFixture test({{0.0f, "detonate"}, {0.0f, "Hit"}, {0.0f, "Hit"}, {0.0f, "detonate"}, {0.05f, "detonate"}});
+    EventRecorder listener;
+    test.model->setAnimationEventListener(listener);
+    test.model->playAnimation("impact");
 
     for (int i = 0; i < 4; ++i) {
         test.scene->update(0.1f);
     }
-    EXPECT_EQ(40, explosion->children().size());
-    EXPECT_EQ(0, fountain->children().size());
+
+    EXPECT_EQ(40, test.explosion->children().size());
+    EXPECT_EQ(0, test.fountain->children().size());
+    EXPECT_EQ((std::vector<std::string> {"Hit", "Hit"}), listener.names);
+}
+
+TEST(EmitterSceneNode, a_looping_clip_detonates_each_time_round) {
+    BlastFixture test({{0.05f, "detonate"}});
+    test.model->playAnimation("impact", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+
+    // The burst comes in the update after the detonation.
+    test.scene->update(0.5f);
+    test.scene->update(0.01f);
+    EXPECT_EQ(20, test.explosion->children().size());
+    test.scene->update(0.75f);
+    test.scene->update(0.01f);
+    EXPECT_EQ(40, test.explosion->children().size());
 }
 
 TEST(EmitterSceneNode, rearming_single_does_not_affect_fountain_emission) {

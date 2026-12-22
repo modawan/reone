@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <optional>
+#include <string_view>
 
 #include "glm/gtx/quaternion.hpp"
 
@@ -60,6 +62,9 @@ static float channelLength(const ModelSceneNode::AnimationChannel &channel) {
 // a quarter second; any other layer blends in and out over its transition
 // time.
 static constexpr float kLipSyncFadeOutTime = 0.25f;
+
+/** The clip event that bursts a model's explosion emitters. */
+static constexpr std::string_view kDetonateEvent {"detonate"};
 
 static float layerTransitionTime(const ModelSceneNode::AnimationChannel &channel) {
     if (channel.lipAnim) {
@@ -222,7 +227,7 @@ void ModelSceneNode::computeAABB() {
 }
 
 void ModelSceneNode::signalEvent(const std::string &name) {
-    if (name == "detonate") {
+    if (name == kDetonateEvent) {
         for (auto *node : _nodes) {
             if (node->type() == SceneNodeType::Emitter) {
                 static_cast<EmitterSceneNode *>(node)->detonate();
@@ -998,7 +1003,9 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
     }
 
     // Signal events between previous and current time, round the end of a
-    // loop that wrapped
+    // loop that wrapped. A detonate event reaches every emitter, so those that
+    // a clip has at one moment, one for each emitter, are a single detonation.
+    std::optional<float> detonatedAt;
     for (auto &event : channel.anim->events()) {
         bool passed;
         if (wrapped) {
@@ -1009,6 +1016,12 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
                                : (event.time > oldTime && event.time <= channel.time);
         }
         if (passed || (starts && event.time == oldTime)) {
+            if (event.name == kDetonateEvent) {
+                if (detonatedAt == event.time) {
+                    continue;
+                }
+                detonatedAt = event.time;
+            }
             signalEvent(event.name);
         }
     }
