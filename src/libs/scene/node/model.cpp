@@ -102,6 +102,16 @@ static bool splitNodePose(const glm::mat4 &transform, NodePose &pose) {
     return false;
 }
 
+// A node's transform from its place, turn and size.
+static glm::mat4 joinNodePose(const NodePose &pose) {
+    glm::mat4 transform {glm::mat4_cast(pose.rotation)};
+    transform[0] *= pose.scale.x;
+    transform[1] *= pose.scale.y;
+    transform[2] *= pose.scale.z;
+    transform[3] = glm::vec4(pose.translation, 1.0f);
+    return transform;
+}
+
 void ModelSceneNode::init() {
     if (!_nodes.empty()) {
         return;
@@ -865,8 +875,10 @@ void ModelSceneNode::applyLookAt(float dt) {
     NodePose shown;
     shown.rotation = look.rotation;
     splitNodePose(bone.localTransform(), shown);
-    const glm::mat4 place = glm::translate(shown.translation);
-    const glm::mat4 size = glm::scale(shown.scale);
+    const auto turnBone = [&bone, &look, &shown]() {
+        look.lastSet = joinNodePose({.translation = shown.translation, .rotation = look.rotation, .scale = shown.scale});
+        bone.setLocalTransform(look.lastSet);
+    };
     if (look.returning) {
         // A look that returns via rest first turns the bone back to rest. The
         // bone then eases from where the look left it into its animated pose,
@@ -883,16 +895,14 @@ void ModelSceneNode::applyLookAt(float dt) {
             const glm::quat animated = bone.localTransform() == look.lastSet ? rest : shown.rotation;
             look.rotation = glm::slerp(look.returnViaRest ? rest : look.returnFrom, animated, release);
         }
-        look.lastSet = place * glm::mat4_cast(look.rotation) * size;
-        bone.setLocalTransform(look.lastSet);
+        turnBone();
         if (release >= 1.0f) {
             _lookAt.reset();
         }
         return;
     }
     // Measure from the pose the look held last frame.
-    look.lastSet = place * glm::mat4_cast(look.rotation) * size;
-    bone.setLocalTransform(look.lastSet);
+    turnBone();
     const glm::mat4 &world = bone.absoluteTransform();
     const glm::vec3 toPoint {look.point - glm::vec3 {world[3]}};
     // A point on the bone itself gives no direction, so the look stays as it
@@ -917,8 +927,7 @@ void ModelSceneNode::applyLookAt(float dt) {
         glm::angleAxis(glm::radians(clampedYaw), glm::vec3(0.0f, 0.0f, 1.0f)) *
         glm::angleAxis(glm::radians(clampedPitch), glm::vec3(1.0f, 0.0f, 0.0f));
     look.rotation = glm::slerp(look.rotation, target, 1.0f - std::exp(-dt / kLookAtBlendTime));
-    look.lastSet = place * glm::mat4_cast(look.rotation) * size;
-    bone.setLocalTransform(look.lastSet);
+    turnBone();
 }
 
 // END Head look-at
@@ -1281,9 +1290,7 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel) {
         // A node's scale sizes the node and what hangs from it, not its
         // place under its parent.
         if (state.flags & AnimationStateFlags::transform) {
-            state.transform = glm::translate(position);
-            state.transform *= glm::mat4_cast(orientation);
-            state.transform *= glm::scale(glm::vec3(scale));
+            state.transform = joinNodePose({.translation = position, .rotation = orientation, .scale = glm::vec3(scale)});
         }
         for (const auto &[i, track] : node.floats) {
             track->valueAtTime(time, state.floats[i]);
@@ -1327,11 +1334,9 @@ static glm::mat4 blendTransforms(const glm::mat4 &from, const glm::mat4 &to, flo
     if (!endTurned) {
         end.rotation = start.rotation;
     }
-    glm::mat4 transform {1.0f};
-    transform *= glm::translate(glm::mix(start.translation, end.translation, factor));
-    transform *= glm::mat4_cast(glm::slerp(start.rotation, end.rotation, factor));
-    transform *= glm::scale(glm::mix(start.scale, end.scale, factor));
-    return transform;
+    return joinNodePose({.translation = glm::mix(start.translation, end.translation, factor),
+                         .rotation = glm::slerp(start.rotation, end.rotation, factor),
+                         .scale = glm::mix(start.scale, end.scale, factor)});
 }
 
 void ModelSceneNode::takeAnimationStates(AnimationState &into, const AnimationState &from, bool onlyMissing) {
@@ -1530,7 +1535,7 @@ void ModelSceneNode::applyAnimationStates(size_t layers) {
                 moved = keptState(_animChannels[i].stateByIndex, index).flags & AnimationStateFlags::transform;
             }
             if (!moved) {
-                const glm::mat4 rest = glm::translate(modelNode.restPosition()) * glm::mat4_cast(modelNode.restOrientation());
+                const glm::mat4 rest = joinNodePose({.translation = modelNode.restPosition(), .rotation = modelNode.restOrientation()});
                 const bool blendingIn = _animBlendMode == AnimationBlendMode::Blend && _animChannels.size() > layers + 1 && _animChannels[layers].transition;
                 combined.flags |= AnimationStateFlags::transform;
                 combined.transform = blendingIn ? blendTransforms(basePose(index, *sceneNode), rest, _animChannels[layers].pull) : rest;
