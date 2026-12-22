@@ -50,8 +50,7 @@ void main() {
     } else if (isFeatureEnabled(FEATURE_BUMPMAP)) {
         normal = normalFromBumpMap(sBumpMapArray, uv, fragTBN);
     }
-    vec3 viewPos = uCameraPosition.xyz - fragPosWorld.xyz;
-    vec3 viewDir = normalize(viewPos);
+    vec3 viewDir = normalize(uCameraPosition.xyz - fragPosWorld.xyz);
     vec3 ambient = vec3(0.0);
     vec3 diffuse = uSelfIllumColor.rgb;
     if (isFeatureEnabled(FEATURE_LIGHTMAP)) {
@@ -80,7 +79,7 @@ void main() {
         }
     }
     float shadow = isFeatureEnabled(FEATURE_SHADOWS)
-                       ? getShadow(viewPos, fragPosWorld.xyz, normal, uShadowSoft != 0, sShadowMap, sShadowMapCube)
+                       ? getShadow(fragPosWorld.xyz, uShadowSoft != 0, sShadowMap, sShadowMapCube)
                        : 0.0;
     vec3 lighting = min(vec3(1.0), (ambient + (1.0 - shadow) * max(vec3(0.0), diffuse)));
     if (uIllumination.a > 0.0) {
