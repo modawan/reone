@@ -64,6 +64,7 @@ private:
     struct ChunkHeader {
         std::string id;
         uint32_t size {0};
+        size_t end {0}; /**< where in the stream the chunk ends */
     };
 
     IInputStream &_stream;

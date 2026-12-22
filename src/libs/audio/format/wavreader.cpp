@@ -28,6 +28,9 @@ namespace audio {
 
 namespace {
 
+/** The fields every format chunk opens with, in bytes. Some formats add more. */
+constexpr uint32_t kFormatFieldsSize = 16;
+
 /**
  * The samples of a WAV's data chunk, read from the stream a run at a time.
  * What a run is made of is left to the format.
@@ -149,14 +152,14 @@ std::unique_ptr<IAudioDecoder> WavReader::load() {
     }
     ChunkHeader chunk;
     while (readChunkHeader(chunk)) {
-        if (chunk.id == "fmt ") {
-            loadFormat(chunk);
-        } else if (chunk.id == "data") {
+        if (chunk.id == "data") {
             loadData(chunk);
             break;
-        } else {
-            _wav.skipBytes(chunk.size);
         }
+        if (chunk.id == "fmt ") {
+            loadFormat(chunk);
+        }
+        _wav.seek(chunk.end);
     }
     return std::move(_decoder);
 }
@@ -170,14 +173,25 @@ bool WavReader::readChunkHeader(ChunkHeader &chunk) {
     }
 
     uint32_t size = _wav.readUint32();
+    // A chunk that says it holds more than the stream does is refused before
+    // any of it is read or passed over, and before room is made for bytes
+    // that are not there. Every other chunk ends within the stream, so what
+    // comes next is always looked for further on.
+    if (size > _wav.bytesLeft()) {
+        throw EndOfStreamException();
+    }
 
     chunk.id = std::move(id);
     chunk.size = size;
+    chunk.end = _wav.position() + size;
 
     return true;
 }
 
 void WavReader::loadFormat(ChunkHeader chunk) {
+    if (chunk.size < kFormatFieldsSize) {
+        throw ValidationException("WAV: invalid format chunk size: " + std::to_string(chunk.size));
+    }
     _audioFormat = static_cast<WavAudioFormat>(_wav.readUint16());
     if (_audioFormat != WavAudioFormat::PCM && _audioFormat != WavAudioFormat::IMAADPCM) {
         throw ValidationException("WAV: unsupported audio format: " + std::to_string(static_cast<int>(_audioFormat)));
@@ -196,20 +210,12 @@ void WavReader::loadFormat(ChunkHeader chunk) {
     if (_bitsPerSample != 4 && _bitsPerSample != 8 && _bitsPerSample != 16) {
         throw ValidationException("WAV: invalid bits per sample: " + std::to_string(_bitsPerSample));
     }
-
-    _wav.skipBytes(chunk.size - 16);
 }
 
 void WavReader::loadData(ChunkHeader chunk) {
     if (chunk.size == 0) {
         _decoder = _mp3DecoderFactory.create(_stream);
         return;
-    }
-    // The samples are read a run at a time as they are asked for, so a chunk
-    // that says it holds more than the stream does is refused here: before
-    // any run, and before room is made for bytes that are not there.
-    if (chunk.size > _wav.bytesLeft()) {
-        throw EndOfStreamException();
     }
 
     switch (_audioFormat) {
