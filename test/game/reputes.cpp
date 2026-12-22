@@ -537,6 +537,7 @@ TEST(ReputesFac, restores_saved_definitions_and_defaults_missing_global_to_true)
     reputes->replace(std::move(*state));
 
     ASSERT_EQ(5u, reputes->factions().size());
+    EXPECT_EQ(5u, reputes->factionCount());
     EXPECT_EQ("Saved_Beta", reputes->factions()[1].name);
     EXPECT_EQ(17u, reputes->factions()[1].parentId);
     EXPECT_TRUE(reputes->factions()[1].global);

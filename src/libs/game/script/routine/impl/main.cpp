@@ -2731,7 +2731,7 @@ static Variable SetAreaTransitionBMP(const std::vector<Variable> &args, const Ro
 // Faction ids are the rows of the reputation table.
 static bool isKnownFaction(Faction faction, const RoutineContext &ctx) {
     const int id = static_cast<int>(faction);
-    return id >= 0 && static_cast<size_t>(id) < ctx.services.game.reputes.state().factions.size();
+    return id >= 0 && static_cast<size_t>(id) < ctx.services.game.reputes.factionCount();
 }
 
 // A receiver regards an invalid object at the neutral reputation.
@@ -4790,7 +4790,7 @@ static Variable ChangeToStandardFaction(const std::vector<Variable> &args, const
 
     // Execute: only an NPC faction is taken, and a player character keeps
     // its own. A placeable, and in TSL a trigger, takes the faction directly.
-    const size_t factionCount = ctx.game.services().game.reputes.state().factions.size();
+    const size_t factionCount = ctx.game.services().game.reputes.factionCount();
     if (!oCreatureToChange || nStandardFaction < 1 || static_cast<size_t>(nStandardFaction) >= factionCount) {
         return Variable::ofNull();
     }

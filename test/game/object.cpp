@@ -5238,7 +5238,7 @@ TEST(Reputes, should_use_authored_creature_faction_dispositions) {
         .WillByDefault([&reputes](Faction source, Faction target) {
             return reputes.getReputation(source, target);
         });
-    ON_CALL(servicesReputes, state()).WillByDefault(Return(reputes.state()));
+    ON_CALL(servicesReputes, factionCount()).WillByDefault(Return(reputes.factionCount()));
 
     auto friendly1 = game.newCreature();
     friendly1->setFaction(Faction::Friendly1);
@@ -5260,7 +5260,7 @@ TEST(Reputes, should_use_authored_creature_faction_dispositions) {
     // testEngine() is process-global and the default actions above capture
     // this test's table: put the service's default answers back.
     ON_CALL(servicesReputes, getReputation(_, _)).WillByDefault(Return(0));
-    ON_CALL(servicesReputes, state()).WillByDefault(Return(IReputes::State()));
+    ON_CALL(servicesReputes, factionCount()).WillByDefault(Return(0));
 }
 
 TEST(AreaReputationSearch, judges_hostility_by_how_the_candidate_regards_the_creature_searched_around) {
