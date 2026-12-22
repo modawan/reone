@@ -2421,6 +2421,15 @@ bool Area::hasDoorWallAlong(const glm::vec3 &from, const glm::vec3 &to, const Cr
     return false;
 }
 
+bool Area::isClosedDoorBetween(const glm::vec3 &from, const glm::vec3 &to) const {
+    const auto blocking = blockingSurfaces(_services.game.surfaces);
+    const auto &doors = _objectsByType.at(ObjectType::Door);
+    // Only a door that stands closed has its closed walls enabled.
+    return std::any_of(doors.begin(), doors.end(), [&](const auto &object) {
+        return hasBlockingFaceWithin(static_cast<const Door &>(*object).walkmeshClosed(), blocking, from, to, 0.0f, from.z, from.z);
+    });
+}
+
 std::optional<std::reference_wrapper<const Object>> Area::findStaticWallAlong(
     const glm::vec3 &from, const glm::vec3 &to, const Creature &creature, float minZ, float maxZ) const {
     const auto blocking = blockingSurfaces(_services.game.surfaces);

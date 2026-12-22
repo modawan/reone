@@ -1287,7 +1287,8 @@ std::optional<TransitionPortal> HUD::currentTransitionCandidate() const {
     sight.direction = glm::normalize(forward);
 
     // The point found must be in the leader's sight from its head, past
-    // nothing in the scene and no wall on the ground.
+    // nothing in the scene and no closed door, see-through or not. The ground
+    // between them does not count.
     const Area &area = *module->area();
     auto visible = [&](const TransitionPortal &portal, const glm::vec3 &point) {
         const glm::vec3 &position = leader->position();
@@ -1300,7 +1301,7 @@ std::optional<TransitionPortal> HUD::currentTransitionCandidate() const {
             target = *object;
         }
         return area.isEyeLineClear(eye, to, *leader, target) &&
-               !area.isWalkLineBlocked(*leader, position, glm::vec3(point.x, point.y, position.z));
+               !area.isClosedDoorBetween(eye, to);
     };
     return pickTransitionPortal(area.transitionPresentationPortals(), sight, visible);
 }
