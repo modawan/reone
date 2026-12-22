@@ -34,12 +34,15 @@ enum class MaterialType {
     BlendedModelDepth,
     DirLightShadow,
     PointLightShadow,
-    Walkmesh
+    Walkmesh,
+    Count
 };
+
+constexpr size_t kMaterialTypeCount = static_cast<size_t>(MaterialType::Count);
 
 struct Material : boost::noncopyable {
 public:
-    MaterialType type;
+    MaterialType type {MaterialType::OpaqueModel};
     glm::mat3x4 uv {1.0f};
     glm::vec4 color {1.0f};
     int bumpMapFrame {0};
