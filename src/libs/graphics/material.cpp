@@ -26,15 +26,14 @@ namespace graphics {
 
 int Material::featureMask() const {
     int mask = 0;
-    if (auto texture = mainTexture()) {
-        const auto &mainTex = texture->get();
+    if (const Texture *main = mainTexture()) {
+        const auto &mainTex = *main;
         switch (mainTex.features().blending) {
         case Texture::Blending::PunchThrough:
             mask |= UniformsFeatureFlags::hashedalphatest;
             break;
         case Texture::Blending::Additive:
-            if (textures.count(TextureUnits::envMap) == 0 &&
-                textures.count(TextureUnits::envMapCube) == 0) {
+            if (!texture<TextureUnits::envMap>() && !texture<TextureUnits::envMapCube>()) {
                 mask |= UniformsFeatureFlags::additive;
             }
             break;
@@ -45,28 +44,28 @@ int Material::featureMask() const {
             mask |= UniformsFeatureFlags::water;
         }
     }
-    if (textures.count(TextureUnits::mainTexArray) > 0) {
+    if (texture<TextureUnits::mainTexArray>()) {
         mask |= UniformsFeatureFlags::maintexarray;
     }
-    if (textures.count(TextureUnits::lightmap) > 0) {
+    if (texture<TextureUnits::lightmap>()) {
         mask |= UniformsFeatureFlags::lightmap;
     }
-    if (textures.count(TextureUnits::envMap) > 0) {
+    if (texture<TextureUnits::envMap>()) {
         mask |= UniformsFeatureFlags::envmap;
     }
-    if (textures.count(TextureUnits::envMapCube) > 0) {
+    if (texture<TextureUnits::envMapCube>()) {
         mask |= UniformsFeatureFlags::envmap | UniformsFeatureFlags::envmapcube;
     }
-    if (textures.count(TextureUnits::normalMap) > 0) {
+    if (texture<TextureUnits::normalMap>()) {
         mask |= UniformsFeatureFlags::normalmap;
     }
-    if (textures.count(TextureUnits::bumpMapArray) > 0) {
+    if (texture<TextureUnits::bumpMapArray>()) {
         mask |= UniformsFeatureFlags::bumpmap;
     }
-    if (textures.count(TextureUnits::hologram) > 0) {
+    if (texture<TextureUnits::hologram>()) {
         mask |= UniformsFeatureFlags::hologram;
     }
-    if (textures.count(TextureUnits::hologramArray) > 0) {
+    if (texture<TextureUnits::hologramArray>()) {
         mask |= UniformsFeatureFlags::hologram | UniformsFeatureFlags::hologramarray;
     }
     if (staticObject) {

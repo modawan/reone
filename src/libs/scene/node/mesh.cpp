@@ -458,10 +458,10 @@ void MeshSceneNode::renderProjectedBeam(IRenderPass &pass) {
 // texture clock.
 void MeshSceneNode::addMainTexture(Material &material, Texture &texture) const {
     if (texture.is2DArray()) {
-        material.textures.insert({TextureUnits::mainTexArray, texture});
+        material.setTexture<TextureUnits::mainTexArray>(&texture);
         material.mainTexFrame = getCycleFrame(texture, _sceneGraph.textureTime());
     } else {
-        material.textures.insert({TextureUnits::mainTex, texture});
+        material.setTexture<TextureUnits::mainTex>(&texture);
     }
 }
 
@@ -472,10 +472,10 @@ void MeshSceneNode::addHologramTexture(Material &material) const {
     }
     auto &texture = *_model.hologramTexture();
     if (texture.is2DArray()) {
-        material.textures.insert({TextureUnits::hologramArray, texture});
+        material.setTexture<TextureUnits::hologramArray>(&texture);
         material.hologramFrame = getCycleFrame(texture, _sceneGraph.textureTime());
     } else {
-        material.textures.insert({TextureUnits::hologram, texture});
+        material.setTexture<TextureUnits::hologram>(&texture);
     }
 }
 
@@ -495,26 +495,26 @@ void MeshSceneNode::render(IRenderPass &pass) {
                         : MaterialType::OpaqueModel;
     addMainTexture(material, *_nodeTextures.diffuse);
     if (_nodeTextures.lightmap) {
-        material.textures.insert({TextureUnits::lightmap, *_nodeTextures.lightmap});
+        material.setTexture<TextureUnits::lightmap>(_nodeTextures.lightmap.get());
     }
     if (_nodeTextures.envmap) {
         if (_nodeTextures.envmap->isCubeMap()) {
             // A cube map that cycles through frames shows the one the scene's
             // texture clock is at.
             auto &envmap = _nodeTextures.envmap->cubeFrame(getCycleFrame(*_nodeTextures.envmap, _sceneGraph.textureTime()));
-            material.textures.insert({TextureUnits::envMapCube, envmap});
+            material.setTexture<TextureUnits::envMapCube>(&envmap);
         } else {
-            material.textures.insert({TextureUnits::envMap, *_nodeTextures.envmap});
+            material.setTexture<TextureUnits::envMap>(_nodeTextures.envmap.get());
         }
     }
     if (_nodeTextures.bumpmap) {
         if (_nodeTextures.bumpmap->isGrayscale()) {
-            material.textures.insert({TextureUnits::bumpMapArray, *_nodeTextures.bumpmap});
+            material.setTexture<TextureUnits::bumpMapArray>(_nodeTextures.bumpmap.get());
             // A cycling bump map runs on the scene's texture clock, which a
             // pause doesn't stop.
             material.bumpMapFrame = getCycleFrame(*_nodeTextures.bumpmap, _sceneGraph.textureTime());
         } else {
-            material.textures.insert({TextureUnits::normalMap, *_nodeTextures.bumpmap});
+            material.setTexture<TextureUnits::normalMap>(_nodeTextures.bumpmap.get());
         }
     }
     material.uv = glm::mat3x4(

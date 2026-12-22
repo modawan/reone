@@ -167,42 +167,50 @@ enum class CameraType {
 };
 
 struct TextureUnits {
-    // 2D
+    /**
+     * The texture unit each shader sampler reads, which is also a material's
+     * slot for that texture. Unscoped, so a unit passes as the int GL takes.
+     */
+    enum Unit : int {
+        // 2D
 
-    static constexpr int mainTex = 0;
-    static constexpr int lightmap = 1;
-    static constexpr int envMap = 2;
-    static constexpr int normalMap = 3;
-    static constexpr int gBufSelfIllum = 4;
-    static constexpr int gBufDepth = 5;
-    static constexpr int gBufEyeNormal = 6;
-    static constexpr int ssao = 7;
-    static constexpr int ssr = 8;
-    static constexpr int hilights = 9;
-    static constexpr int oitAccum = 10;
-    static constexpr int oitRevealage = 11;
-    /** The light additive surfaces add over the see-through layer. */
-    static constexpr int oitAdditive = 12;
-    static constexpr int noise = 13;
-    static constexpr int brdfLUT = 14;
+        mainTex,
+        lightmap,
+        envMap,
+        normalMap,
+        gBufSelfIllum,
+        gBufDepth,
+        gBufEyeNormal,
+        ssao,
+        ssr,
+        hilights,
+        oitAccum,
+        oitRevealage,
+        /** The light additive surfaces add over the see-through layer. */
+        oitAdditive,
+        noise,
+        brdfLUT,
 
-    // Arrays
+        // Arrays
 
-    static constexpr int bumpMapArray = 15;
-    static constexpr int shadowMapArray = 16;
-    static constexpr int irradianceMapArray = 17;
-    static constexpr int prefilteredEnvMapArray = 18;
-    static constexpr int mainTexArray = 19;
+        bumpMapArray,
+        shadowMapArray,
+        irradianceMapArray,
+        prefilteredEnvMapArray,
+        mainTexArray,
 
-    // Cubemaps
+        // Cubemaps
 
-    static constexpr int envMapCube = 20;
-    static constexpr int shadowMapCube = 21;
+        envMapCube,
+        shadowMapCube,
 
-    // Holograms, as one image and as a texture of frames
+        // Holograms, as one image and as a texture of frames
 
-    static constexpr int hologram = 22;
-    static constexpr int hologramArray = 23;
+        hologram,
+        hologramArray,
+
+        count
+    };
 };
 
 // MDL

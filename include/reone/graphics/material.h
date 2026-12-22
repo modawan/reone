@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <array>
+
 #include "types.h"
 
 namespace reone {
@@ -37,11 +39,7 @@ enum class MaterialType {
 
 struct Material : boost::noncopyable {
 public:
-    using TextureUnit = int;
-    using TextureUnitToTexture = std::unordered_map<TextureUnit, std::reference_wrapper<Texture>>;
-
     MaterialType type;
-    TextureUnitToTexture textures;
     glm::mat3x4 uv {1.0f};
     glm::vec4 color {1.0f};
     int bumpMapFrame {0};
@@ -83,20 +81,39 @@ public:
     std::optional<FaceCullMode> faceCulling;
     std::optional<PolygonMode> polygonMode;
 
-    /** The main texture, whether bound as one image or as a texture of frames. */
-    std::optional<std::reference_wrapper<Texture>> mainTexture() const {
-        auto it = textures.find(TextureUnits::mainTex);
-        if (it == textures.end()) {
-            it = textures.find(TextureUnits::mainTexArray);
-        }
-        if (it == textures.end()) {
-            return std::nullopt;
-        }
-        return it->second;
+    /** The main texture, whether bound as one image or as a texture of frames, or null. */
+    Texture *mainTexture() const {
+        return texture<TextureUnits::mainTex>() ? texture<TextureUnits::mainTex>() : texture<TextureUnits::mainTexArray>();
     }
 
     /** The shader features (UniformsFeatureFlags) the material is drawn with. */
     int featureMask() const;
+
+    /** The texture bound to each unit (TextureUnits), or null. */
+    const std::array<Texture *, TextureUnits::count> &textures() const { return _textures; }
+
+    /**
+     * The texture of unit \p Unit, or null. \p Unit must be below
+     * TextureUnits::count, which is checked at compile time.
+     */
+    template <TextureUnits::Unit Unit>
+    Texture *texture() const {
+        static_assert(Unit >= 0 && Unit < TextureUnits::count, "the unit must be below TextureUnits::count");
+        return _textures[Unit];
+    }
+
+    /**
+     * Sets the texture of unit \p Unit, or clears it with null. \p Unit must
+     * be below TextureUnits::count, which is checked at compile time.
+     */
+    template <TextureUnits::Unit Unit>
+    void setTexture(Texture *texture) {
+        static_assert(Unit >= 0 && Unit < TextureUnits::count, "the unit must be below TextureUnits::count");
+        _textures[Unit] = texture;
+    }
+
+private:
+    std::array<Texture *, TextureUnits::count> _textures {};
 };
 
 } // namespace graphics
