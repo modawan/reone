@@ -5671,6 +5671,13 @@ void Creature::resumeStateDrivenAnimation() {
     updateModelAnimation();
 }
 
+void Creature::refreshStatePose() {
+    // The dead keep to their fall, whatever state ends.
+    if (!liesDead()) {
+        resumeStateDrivenAnimation();
+    }
+}
+
 bool Creature::isInjured() const {
     return !_disableInjuredAnim &&
            static_cast<float>(currentHitPoints()) / static_cast<float>(maxHitPoints()) < 0.2f;
@@ -13669,7 +13676,7 @@ void Creature::clearInternalStateEffect(uint64_t effectId) {
     _effectState = 0;
     _effectAmbientState = 0;
     _activeStateRootId = 0;
-    resumeStateDrivenAnimation();
+    refreshStatePose();
 }
 
 // A new icon goes before the first with a higher priority.
@@ -13774,7 +13781,7 @@ void Creature::rebuildStateEffects(std::optional<std::reference_wrapper<const Ef
     // Only a state that holds the AI sets the pose afresh; any other leaves
     // the creature the animation it is playing.
     if (stateAppliesPose(static_cast<int>(state), _game.isTSL())) {
-        resumeStateDrivenAnimation();
+        refreshStatePose();
     }
 }
 
@@ -13784,7 +13791,7 @@ void Creature::onInternalStateRemoved(EffectId id, bool setsPose) {
     }
     _effectAmbientState = getStateAmbientCode(static_cast<CreatureState>(_effectState), _game.isTSL());
     if (setsPose) {
-        resumeStateDrivenAnimation();
+        refreshStatePose();
     }
 }
 

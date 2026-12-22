@@ -1443,6 +1443,8 @@ public:
     int selectMeleeAttackVariant(bool cinematic);
 
     void updateModelAnimation();
+    /** Sets the pose afresh as a state comes or goes. */
+    void refreshStatePose();
     /**
      * Each frame a standing creature's loop follows its state: the controlled
      * leader acting freely and following party members are held to their
