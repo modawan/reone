@@ -382,6 +382,28 @@ TEST(AudioClips, plays_a_wav_that_takes_the_place_of_one_the_reader_refused) {
     EXPECT_EQ(kStreamRate, clip->getFrame(0).format.sampleRate);
 }
 
+TEST(AudioClips, takes_an_mp3_refused_for_what_its_bytes_are_as_one_that_does_not_decode) {
+    // The WAV is tried next, but not an ordinary one after a streamed MP3.
+    auto mp3s = refusedWavs();
+    mp3s.push_back({"Ogg", {'O', 'g', 'g', 'S', 0, 2}});
+    for (const auto &[what, mp3] : mp3s) {
+        Resources ordinary;
+        Resources streams;
+        ordinary.addMemERF(erfWith("sfx", ResType::Mp3, mp3), ResourceOwner::Global);
+        ordinary.addMemERF(erfWith("sfx", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+        streams.addMemERF(erfWith("vo", ResType::Mp3, mp3), ResourceOwner::Global);
+        ordinary.addMemERF(erfWith("vo", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+
+        for (const auto &[way, clip] : askedEachWay(ordinary, streams, "sfx")) {
+            ASSERT_TRUE(static_cast<bool>(clip)) << what << ", " << way;
+            EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate) << what << ", " << way;
+        }
+        for (const auto &[way, clip] : askedEachWay(ordinary, streams, "vo")) {
+            EXPECT_FALSE(static_cast<bool>(clip)) << what << ", " << way;
+        }
+    }
+}
+
 TEST(AudioClips, does_not_keep_a_requested_clip_whose_sources_changed_while_it_was_decoded) {
     JobService jobs(oneWorker());
     Resources ordinary;

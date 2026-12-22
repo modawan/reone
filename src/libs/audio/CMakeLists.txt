@@ -24,6 +24,7 @@ set(AUDIO_HEADERS
     ${AUDIO_INCLUDE_DIR}/di/module.h
     ${AUDIO_INCLUDE_DIR}/di/services.h
     ${AUDIO_INCLUDE_DIR}/format/mp3decoder.h
+    ${AUDIO_INCLUDE_DIR}/format/opener.h
     ${AUDIO_INCLUDE_DIR}/format/wavreader.h
     ${AUDIO_INCLUDE_DIR}/mixer.h
     ${AUDIO_INCLUDE_DIR}/options.h
@@ -36,6 +37,7 @@ set(AUDIO_SOURCES
     ${AUDIO_SOURCE_DIR}/context.cpp
     ${AUDIO_SOURCE_DIR}/di/module.cpp
     ${AUDIO_SOURCE_DIR}/format/mp3decoder.cpp
+    ${AUDIO_SOURCE_DIR}/format/opener.cpp
     ${AUDIO_SOURCE_DIR}/format/wavreader.cpp
     ${AUDIO_SOURCE_DIR}/mixer.cpp
     ${AUDIO_SOURCE_DIR}/source.cpp)
