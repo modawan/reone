@@ -31,7 +31,7 @@ using namespace reone;
 using namespace reone::audio;
 
 using testing::_;
-using testing::ByMove;
+using testing::Ref;
 using testing::Return;
 
 TEST(WavReader, should_load_plain_wav) {
@@ -216,9 +216,13 @@ TEST(WavReader, should_load_obfuscated_mp3) {
     auto mp3Decoder = std::make_unique<MockAudioDecoder>();
     auto mp3DecoderPtr = mp3Decoder.get();
 
+    size_t mp3Start = 0;
     auto mp3DecoderFactory = MockMp3DecoderFactory();
-    EXPECT_CALL(mp3DecoderFactory, create(ByteBuffer {'\x00'}))
-        .WillOnce(Return(ByMove(std::move(mp3Decoder))));
+    EXPECT_CALL(mp3DecoderFactory, create(Ref(wav)))
+        .WillOnce([&](IInputStream &mp3) {
+            mp3Start = mp3.position();
+            return std::move(mp3Decoder);
+        });
 
     auto reader = WavReader(wav, mp3DecoderFactory);
 
@@ -227,6 +231,7 @@ TEST(WavReader, should_load_obfuscated_mp3) {
 
     // then the bytes after the header are decoded as an MP3
     EXPECT_EQ(mp3DecoderPtr, decoder.get());
+    EXPECT_EQ(wavBytes.size() - 1, mp3Start);
 }
 
 TEST(WavReader, should_decode_only_the_header_of_a_last_block_too_short_for_a_group) {
@@ -305,4 +310,127 @@ TEST(WavReader, should_reject_an_ima_block_align_smaller_than_a_header) {
 
     // expect
     EXPECT_THROW(reader.load(), ValidationException);
+}
+
+// Samples read from the WAV a run at a time.
+
+// A 16-bit stereo PCM WAV whose data chunk says it holds dataSize bytes,
+// followed by whatever else is given.
+static std::string pcmWav(uint32_t dataSize, const std::string &dataAndWhatFollows) {
+    return StringBuilder()
+        .append("RIFF")
+        .append("\x00\x00\x00\x00", 4)
+        .append("WAVE")
+        .append("fmt ")
+        .append("\x10\x00\x00\x00", 4)
+        .append("\x01\x00", 2)         // PCM
+        .append("\x02\x00", 2)         // stereo
+        .append("\x22\x56\x00\x00", 4) // sample rate
+        .append("\x00\x00\x00\x00", 4) // byte rate
+        .append("\x04\x00", 2)         // block align
+        .append("\x10\x00", 2)         // bits per sample
+        .append("data")
+        .append(std::string {static_cast<char>(dataSize), '\0', '\0', '\0'})
+        .append(dataAndWhatFollows)
+        .string();
+}
+
+static std::vector<std::string> runsOf(IAudioDecoder &decoder) {
+    std::vector<std::string> runs;
+    while (auto run = decoder.decode()) {
+        runs.emplace_back(run->samples.begin(), run->samples.end());
+    }
+    return runs;
+}
+
+TEST(WavReader, should_give_pcm_in_runs_of_whole_sample_frames_up_to_the_end_of_the_data) {
+    // given ten bytes of data, then a chunk that is not samples
+    auto wavBytes = pcmWav(10, "0123456789LIST");
+    auto wav = MemoryInputStream(wavBytes);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    // a run of six bytes at most: one sample frame of four
+    auto reader = WavReader(wav, mp3DecoderFactory, 6);
+
+    // when
+    auto decoder = reader.load();
+
+    // then
+    EXPECT_EQ((std::vector<std::string> {"0123", "4567", "89"}), runsOf(*decoder));
+}
+
+TEST(WavReader, should_give_ima_adpcm_in_runs_of_whole_blocks_with_the_samples_one_run_holds) {
+    // given three blocks and a header with two bytes after it
+    const std::string blocks("\x00\x00\x03\x00\x12\x34\x56\x78"
+                             "\x10\x00\x05\x00\x9a\xbc\xde\xf0"
+                             "\x00\x01\x07\x00\x21\x43\x65\x87"
+                             "\x34\x12\x00\x00\x9a\xbc",
+                             30);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto wholeBytes = imaWav(8, blocks);
+    auto wholeWav = MemoryInputStream(wholeBytes);
+    auto whole = runsOf(*WavReader(wholeWav, mp3DecoderFactory).load());
+    ASSERT_EQ(1ll, whole.size());
+
+    // when a run is of twenty bytes at most: two blocks
+    auto wavBytes = imaWav(8, blocks);
+    auto wav = MemoryInputStream(wavBytes);
+    auto runs = runsOf(*WavReader(wav, mp3DecoderFactory, 20).load());
+
+    // then
+    ASSERT_EQ(2ll, runs.size());
+    EXPECT_EQ(36ll, runs[0].size());
+    EXPECT_EQ(whole[0], runs[0] + runs[1]);
+}
+
+TEST(WavReader, should_start_the_samples_over_when_rewound) {
+    // given
+    auto wavBytes = pcmWav(10, "0123456789");
+    auto wav = MemoryInputStream(wavBytes);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto decoder = WavReader(wav, mp3DecoderFactory, 4).load();
+    const std::vector<std::string> all {"0123", "4567", "89"};
+
+    // when part of the way in
+    decoder->decode();
+    decoder->rewind();
+
+    // then
+    EXPECT_EQ(all, runsOf(*decoder));
+    // and from the end: the first run follows the last
+    decoder->rewind();
+    EXPECT_EQ(all, runsOf(*decoder));
+}
+
+TEST(WavReader, should_give_the_runs_that_are_there_of_data_cut_short_and_then_fail) {
+    // given a data chunk that says twelve bytes and holds six
+    auto wavBytes = pcmWav(12, "012345");
+    auto wav = MemoryInputStream(wavBytes);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto decoder = WavReader(wav, mp3DecoderFactory, 4).load();
+
+    // expect
+    auto run = decoder->decode();
+    ASSERT_TRUE(run.has_value());
+    EXPECT_EQ(4ll, run->samples.size());
+    EXPECT_THROW(decoder->decode(), EndOfStreamException);
+}
+
+TEST(WavReader, should_decode_an_mp3_in_a_wav_from_the_stream_and_start_it_over_at_its_first_frame) {
+    // given a WAV whose data chunk has no size, then two MP3 frames
+    ByteBuffer frame(417, '\0');
+    frame[0] = '\xff';
+    frame[1] = '\xfb';
+    frame[2] = '\x90';
+    frame[3] = '\xc4';
+    auto wavBytes = pcmWav(0, std::string(frame.begin(), frame.end()) + std::string(frame.begin(), frame.end()));
+    auto wav = MemoryInputStream(wavBytes);
+    auto mp3DecoderFactory = Mp3DecoderFactory();
+
+    // when
+    auto decoder = WavReader(wav, mp3DecoderFactory).load();
+
+    // then
+    EXPECT_EQ(2ll, runsOf(*decoder).size());
+    decoder->rewind();
+    EXPECT_EQ(2ll, runsOf(*decoder).size());
 }

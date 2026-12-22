@@ -36,6 +36,7 @@ public:
     ~MockAudioDecoder() override;
 
     MOCK_METHOD(std::optional<AudioClip::Frame>, decode, (), (override));
+    MOCK_METHOD(void, rewind, (), (override));
 };
 
 class MockMp3DecoderFactory : public IMp3DecoderFactory, boost::noncopyable {
@@ -43,7 +44,7 @@ public:
     MockMp3DecoderFactory();
     ~MockMp3DecoderFactory() override;
 
-    MOCK_METHOD(std::unique_ptr<IAudioDecoder>, create, (ByteBuffer data), (override));
+    MOCK_METHOD(std::unique_ptr<IAudioDecoder>, create, (IInputStream & mp3), (override));
 };
 
 class MockContext : public IContext, boost::noncopyable {

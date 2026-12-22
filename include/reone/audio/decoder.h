@@ -33,6 +33,9 @@ public:
 
     /** The next run of samples, or nothing once the sound has ended. */
     virtual std::optional<AudioClip::Frame> decode() = 0;
+
+    /** Starts the sound over: the next run is its first again. */
+    virtual void rewind() = 0;
 };
 
 } // namespace audio

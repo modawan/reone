@@ -35,15 +35,28 @@ class IMp3DecoderFactory;
 
 class WavReader : public boost::noncopyable {
 public:
-    WavReader(IInputStream &wav, IMp3DecoderFactory &mp3DecoderFactory) :
+    /** No limit on a run: PCM and IMA ADPCM samples are given as one. */
+    static constexpr uint32_t kWholeRun = std::numeric_limits<uint32_t>::max();
+
+    /**
+     * @param runSize the most of the WAV's data that goes into one run of
+     * PCM or IMA ADPCM samples, in bytes. A run is of whole sample frames
+     * or whole blocks, and of one at least.
+     */
+    WavReader(IInputStream &wav, IMp3DecoderFactory &mp3DecoderFactory, uint32_t runSize = kWholeRun) :
+        _stream(wav),
         _wav(BinaryReader(wav)),
-        _mp3DecoderFactory(mp3DecoderFactory) {
+        _mp3DecoderFactory(mp3DecoderFactory),
+        _runSize(runSize) {
     }
 
     /**
      * Reads the WAV up to its samples and gives a decoder for them, or nothing
-     * when it has no data chunk. PCM and IMA ADPCM samples are decoded here
-     * and given as one run; an MP3 in a WAV is decoded as an MP3.
+     * when it has no data chunk. An MP3 in a WAV is decoded as an MP3.
+     *
+     * The decoder reads the samples from the stream a run at a time, as it
+     * is asked for them. The stream is then read by the decoder alone and
+     * must outlive it.
      */
     std::unique_ptr<IAudioDecoder> load();
 
@@ -53,27 +66,19 @@ private:
         uint32_t size {0};
     };
 
-    struct IMA {
-        int16_t lastSample {0};
-        int16_t stepIndex {0};
-    };
-
+    IInputStream &_stream;
     BinaryReader _wav;
     IMp3DecoderFactory &_mp3DecoderFactory;
-
-    size_t _wavLength {0};
+    uint32_t _runSize;
 
     WavAudioFormat _audioFormat {WavAudioFormat::PCM};
     uint16_t _channelCount {0};
     uint32_t _sampleRate {0};
     uint16_t _blockAlign {0};
     uint16_t _bitsPerSample {0};
-    IMA _ima[2];
 
     std::unique_ptr<IAudioDecoder> _decoder;
 
-    int16_t getIMASample(int channel, uint8_t nibble);
-    void getIMASamples(int channel, uint8_t nibbles, int16_t &sample1, int16_t &sample2);
     void loadData(ChunkHeader chunk);
     void loadFormat(ChunkHeader chunk);
     void loadIMAADPCM(uint32_t chunkSize);
