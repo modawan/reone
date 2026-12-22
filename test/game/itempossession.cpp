@@ -452,6 +452,14 @@ TEST(ItemStacking, an_identical_item_joins_a_stack_up_to_its_limit) {
     EXPECT_EQ(1, second->stackSize());
 }
 
+TEST(ItemStacking, an_item_recorded_with_an_empty_stack_is_one_item) {
+    TestEngine &engine = testEngine();
+    expectStackingItemTables(engine);
+    ModuleParty party;
+
+    EXPECT_EQ(1, makeItem(party.game, "k_datapad", kSingleBaseItem, 0)->stackSize());
+}
+
 // A whole item that fits joins the stack and is gone.
 TEST(ItemStacking, an_identical_item_that_fits_is_merged_away) {
     TestEngine &engine = testEngine();

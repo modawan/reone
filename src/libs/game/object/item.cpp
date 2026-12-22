@@ -274,6 +274,12 @@ void Item::deserializeAll(
     deserializeProperties(gff);
     deserializeBase(gff);
 
+    // An item recorded with an empty stack is still one item. Credits are as
+    // many as recorded.
+    if (_stackSize == 0 && !isCredits()) {
+        _stackSize = 1;
+    }
+
     loadAmmunitionType();
     updateTransform();
 }
