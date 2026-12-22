@@ -401,12 +401,17 @@ TEST(WavReader, should_start_the_samples_over_when_rewound) {
     EXPECT_EQ(all, runsOf(*decoder));
 }
 
+static std::string sizeBytes(uint32_t size) {
+    std::string bytes;
+    for (int i = 0; i < 4; ++i) {
+        bytes.push_back(static_cast<char>(size >> (8 * i)));
+    }
+    return bytes;
+}
+
 // The WAV with its data chunk saying it holds dataSize bytes, whatever it holds.
 static std::string withDataSize(std::string wav, uint32_t dataSize) {
-    for (int i = 0; i < 4; ++i) {
-        wav[40 + i] = static_cast<char>(dataSize >> (8 * i));
-    }
-    return wav;
+    return wav.replace(40, 4, sizeBytes(dataSize));
 }
 
 TEST(WavReader, should_refuse_a_data_chunk_that_says_it_holds_more_than_the_stream_does_before_reading_it) {
@@ -434,27 +439,30 @@ TEST(WavReader, should_refuse_a_data_chunk_that_says_it_holds_more_than_the_stre
 
 namespace {
 
-// A WAV made up as it is read: the header given, then as many zero bytes as
-// its data chunk says it holds, however many that is. None of it is held.
+// A WAV made up as it is read: what it opens with, then as many zero bytes
+// as asked for, however many that is, then what it ends with. No zero is held.
+//
+// It is only read forwards: a reader that goes back over chunks it has read
+// could go round them for ever, so that fails instead.
 class SilentWavStream : public IInputStream {
 public:
-    SilentWavStream(const std::string &header, uint32_t dataSize) :
-        _header(withDataSize(header, dataSize)),
-        _length(_header.size() + dataSize) {
+    SilentWavStream(std::string opening, uint32_t silence, std::string ending = "") :
+        _opening(std::move(opening)),
+        _ending(std::move(ending)),
+        _endingStart(_opening.size() + silence),
+        _length(_endingStart + _ending.size()) {
     }
 
     void seek(int64_t offset, SeekOrigin origin) override {
-        switch (origin) {
-        case SeekOrigin::Begin:
-            _position = static_cast<size_t>(offset);
-            break;
-        case SeekOrigin::Current:
-            _position += offset;
-            break;
-        case SeekOrigin::End:
-            _position = _length - offset;
-            break;
+        if (origin == SeekOrigin::Current) {
+            offset += _position;
+        } else if (origin == SeekOrigin::End) {
+            offset += _length;
         }
+        if (offset < static_cast<int64_t>(_position)) {
+            throw std::logic_error("the WAV was read backwards");
+        }
+        _position = static_cast<size_t>(offset);
     }
 
     int readByte() override {
@@ -465,7 +473,11 @@ public:
     int read(char *buf, int len) override {
         const size_t count = std::min<size_t>(len, _position < _length ? _length - _position : 0);
         for (size_t i = 0; i < count; ++i, ++_position) {
-            buf[i] = _position < _header.size() ? _header[_position] : '\0';
+            if (_position < _opening.size()) {
+                buf[i] = _opening[_position];
+            } else {
+                buf[i] = _position < _endingStart ? '\0' : _ending[_position - _endingStart];
+            }
         }
         return static_cast<int>(count);
     }
@@ -474,7 +486,9 @@ public:
     size_t length() override { return _length; }
 
 private:
-    std::string _header;
+    std::string _opening;
+    std::string _ending;
+    size_t _endingStart;
     size_t _length;
     size_t _position {0};
 };
@@ -488,21 +502,69 @@ TEST(WavReader, should_read_data_larger_than_one_read_can_hold_only_in_bounded_r
         SCOPED_TRACE(header.substr(20, 2) == std::string("\x01\x00", 2) ? "PCM" : "IMA ADPCM");
 
         // expect the most one read holds to be taken as one run
-        auto most = SilentWavStream(header, kMostOneReadHolds);
+        auto most = SilentWavStream(withDataSize(header, kMostOneReadHolds), kMostOneReadHolds);
         EXPECT_TRUE(static_cast<bool>(WavReader(most, mp3DecoderFactory).load()));
 
         // and a byte more to be refused as one run, before it is read
-        auto more = SilentWavStream(header, kMostOneReadHolds + 1);
+        auto more = SilentWavStream(withDataSize(header, kMostOneReadHolds + 1), kMostOneReadHolds + 1);
         EXPECT_THROW(WavReader(more, mp3DecoderFactory).load(), ValidationException);
         EXPECT_EQ(44ll, more.position());
 
         // and as many as a size can say to be read in bounded runs
-        auto all = SilentWavStream(header, std::numeric_limits<uint32_t>::max());
+        constexpr uint32_t kMostASizeSays = std::numeric_limits<uint32_t>::max();
+        auto all = SilentWavStream(withDataSize(header, kMostASizeSays), kMostASizeSays);
         auto decoder = WavReader(all, mp3DecoderFactory, 16 * 1024).load();
         ASSERT_TRUE(static_cast<bool>(decoder));
         ASSERT_TRUE(decoder->decode().has_value());
         EXPECT_EQ(44ll + 16 * 1024, all.position());
     }
+}
+
+TEST(WavReader, should_refuse_a_chunk_before_the_data_that_says_it_holds_more_than_the_stream_does) {
+    // given WAVs with 28 bytes left after the header of the format chunk,
+    // and 16 after that of a LIST chunk
+    const auto wav = pcmWav(4, "0123");
+    const auto wavWithList = std::string(wav).insert(36, "LIST" + sizeBytes(4) + "info");
+    const std::tuple<std::string, size_t, uint32_t> chunks[] {{wav, 16, 28}, {wavWithList, 40, 16}};
+    for (const auto &[bytes, sizeAt, left] : chunks) {
+        // that say one byte more, or a size that as a signed one is back to
+        // the chunk's own header
+        for (uint32_t size : {left + 1, 0xfffffff8u}) {
+            SCOPED_TRACE(bytes.substr(sizeAt - 4, 4));
+            SCOPED_TRACE(size);
+            auto stream = SilentWavStream(std::string(bytes).replace(sizeAt, 4, sizeBytes(size)), 0);
+            auto mp3DecoderFactory = MockMp3DecoderFactory();
+
+            // expect
+            EXPECT_THROW(WavReader(stream, mp3DecoderFactory).load(), EndOfStreamException);
+            EXPECT_EQ(sizeAt + 4, stream.position());
+        }
+    }
+}
+
+TEST(WavReader, should_refuse_a_format_chunk_too_small_for_its_fields) {
+    // given a format chunk that ends a byte into its last field
+    auto stream = SilentWavStream(pcmWav(4, "0123").replace(16, 4, sizeBytes(15)), 0);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+
+    // expect
+    EXPECT_THROW(WavReader(stream, mp3DecoderFactory).load(), ValidationException);
+}
+
+TEST(WavReader, should_find_the_data_past_a_format_chunk_of_more_than_its_fields_and_a_chunk_of_the_most_a_size_can_say) {
+    // given a format chunk with two bytes after its fields, and a LIST chunk
+    // the stream holds all of
+    constexpr uint32_t kMost = std::numeric_limits<uint32_t>::max();
+    const auto wav = pcmWav(4, "0123").replace(16, 4, sizeBytes(18)).insert(36, 2, '\0');
+    auto stream = SilentWavStream(wav.substr(0, 38) + "LIST" + sizeBytes(kMost), kMost, wav.substr(38));
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+
+    // when
+    auto decoder = WavReader(stream, mp3DecoderFactory).load();
+
+    // then
+    ASSERT_TRUE(static_cast<bool>(decoder));
+    EXPECT_EQ((std::vector<std::string> {"0123"}), runsOf(*decoder));
 }
 
 TEST(WavReader, should_decode_an_mp3_in_a_wav_from_the_stream_and_start_it_over_at_its_first_frame) {
