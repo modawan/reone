@@ -182,9 +182,6 @@ constexpr char kQuickSaveName[] = "QUICKSAVE";
 constexpr char kAutoSaveName[] = "AUTOSAVE";
 
 std::string safeDisplayName(std::string name, uint32_t slot) {
-    if (name.empty()) {
-        name = "Game" + std::to_string(slot);
-    }
     for (char &ch : name) {
         auto uch = static_cast<unsigned char>(ch);
         if (uch < 32 || std::string_view("<>:\"/\\|?*").find(ch) !=
@@ -291,8 +288,9 @@ SaveResult Game::requestSave(SaveRequest request) {
                 SaveSlotPublishError::None, "Save slot is outside 0..999999"};
     }
     // A manual save keeps its name as typed; only the quick save and the
-    // autosave name their folder after it.
-    if (request.slot < 2) {
+    // autosave name their folder after it. A console save made without a name
+    // is named for its slot.
+    if (request.slot < 2 || (request.kind == SaveKind::Developer && request.displayName.empty())) {
         request.displayName = safeDisplayName(std::move(request.displayName), request.slot);
     }
     if (_pendingSave || _saveInProgress) {
@@ -787,7 +785,7 @@ void Game::writeEntryAutosave(
     world.pauseDay = worldTimeDay();
     world.pauseTime = worldTimeOfDay();
 
-    SaveRequest request {SaveKind::Auto, kAutoSaveSlot, "AUTOSAVE", false};
+    SaveRequest request {SaveKind::Auto, kAutoSaveSlot, kAutoSaveName, false};
     request.requestId = _nextSaveRequestId++;
     request.displayName = safeDisplayName(std::move(request.displayName), request.slot);
     info("Autosave on entering '" + destination.name + "'", LogChannel::Game);

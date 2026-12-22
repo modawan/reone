@@ -4044,7 +4044,6 @@ void Game::replacePartyTable(PartyTable table) {
         _messageLog.add(message.type, message.style, std::move(message.text), message.buffer);
     }
     _party.loadPersistedState(std::move(table.party));
-    _saveNumber = 0;
 }
 
 void Game::resetGalaxyMap() {
