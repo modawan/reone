@@ -449,6 +449,8 @@ public:
                         std::optional<std::reference_wrapper<const Object>> observer,
                         std::optional<std::reference_wrapper<const Object>> target,
                         bool pastSeeThroughDoor = false) const;
+    /** Whether a closed door's wall crosses the level line between two points of the same height, at that height. */
+    bool isClosedDoorBetween(const glm::vec3 &from, const glm::vec3 &to) const;
     /**
      * The point a creature makes for to get a distance away from a threat. Of
      * the eight directions around it, the one leading farthest from the threat
