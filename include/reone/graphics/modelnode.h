@@ -230,25 +230,15 @@ public:
 
     // Keyframe Tracks
 
-    inline bool positionAtTime(float time, glm::vec3 &position) const {
-        return vectorValueAtTime(ControllerTypes::position, time, position);
-    }
-
-    inline bool orientationAtTime(float time, glm::quat &orientation) const {
-        return quaternionValueAt(ControllerTypes::orientation, time, orientation);
-    }
-
-    inline bool scaleAtTime(float time, float &scale) const {
-        return floatValueAtTime(ControllerTypes::scale, time, scale);
-    }
-
     bool floatValueAtTime(ControllerType type, float time, float &value) const;
     bool vectorValueAtTime(ControllerType type, float time, glm::vec3 &value) const;
-    bool quaternionValueAt(ControllerType type, float time, glm::quat &value) const;
 
     KeyframeTrackMap<float> &floatTracks() { return _floatTracks; }
     KeyframeTrackMap<glm::vec3> &vectorTracks() { return _vectorTracks; }
     KeyframeTrackMap<glm::quat> &quaternionTracks() { return _quaternionTracks; }
+    const KeyframeTrackMap<float> &floatTracks() const { return _floatTracks; }
+    const KeyframeTrackMap<glm::vec3> &vectorTracks() const { return _vectorTracks; }
+    const KeyframeTrackMap<glm::quat> &quaternionTracks() const { return _quaternionTracks; }
 
     // END Keyframe Tracks
 

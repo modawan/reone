@@ -109,13 +109,30 @@ public:
         std::array<glm::vec3, kMaxAnimatedVectors> vectors {};
     };
 
+    /**
+     * What a clip keys on one node of the model: the tracks of its transform,
+     * each null if the clip has none, and those of the values its kind of part
+     * takes, each with its place in the kind's list.
+     */
+    struct NodeTracks {
+        uint32_t index {0}; /**< the node's (ModelNode::index) */
+        glm::vec3 restPosition {0.0f};
+        glm::quat restOrientation {1.0f, 0.0f, 0.0f, 0.0f};
+        const graphics::KeyframeTrack<glm::vec3> *position {nullptr};
+        const graphics::KeyframeTrack<glm::quat> *orientation {nullptr};
+        const graphics::KeyframeTrack<float> *scale {nullptr};
+        std::vector<std::pair<size_t, const graphics::KeyframeTrack<float> *>> floats;
+        std::vector<std::pair<size_t, const graphics::KeyframeTrack<glm::vec3> *>> vectors;
+    };
+
     struct AnimationChannel {
         graphics::Animation *anim;
         std::shared_ptr<graphics::LipAnimation> lipAnim;
         AnimationProperties properties;
         float time {0.0f};
         bool startEventsDue {false}; /**< the channel has yet to move, and passes the events at the end it starts from when it does */
-        std::unordered_map<uint32_t, AnimationState> stateByIndex;
+        std::optional<std::vector<NodeTracks>> tracks; /**< the nodes the clip keys, found when it first poses the model */
+        std::vector<AnimationState> stateByIndex;      /**< what the clip last gave each node, or what a replaced blend held it at, by the node's index; empty before the clip poses the model */
         bool freeze {false};     /**< channel time is not to be updated */
         bool transition {false}; /**< blending in over the channel beneath */
         bool finished {false};   /**< finished channels will be erased from the queue */
@@ -512,7 +529,9 @@ private:
     void updateAnimations(float dt);
     void updateAnimationChannel(AnimationChannel &channel, float dt);
     void rearmSingleEmitters(const std::string &animationRoot);
-    void computeAnimationStates(AnimationChannel &channel, float time, const graphics::ModelNode &modelNode, const graphics::ModelNode &animNode);
+    /** Adds the tracks \p animNode and the nodes below it have for \p modelNode and those below it. */
+    void matchTracks(const graphics::ModelNode &modelNode, const graphics::ModelNode &animNode, std::vector<NodeTracks> &tracks) const;
+    void computeAnimationStates(AnimationChannel &channel);
     void applyAnimationStates(size_t layers);
     /** A node's pose beneath the layers last frame (see _basePoseByIndex). */
     glm::mat4 basePose(uint32_t index, const SceneNode &node) const;
