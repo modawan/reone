@@ -21,6 +21,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
@@ -60,12 +61,13 @@ public:
     void init() override;
     bool handle(const input::Event &event) override;
     /**
-     * Whether a HUD control that takes clicks, or an action slot's frame
-     * around its icon and arrows, lies under the screen point, so that the
-     * HUD, not the world behind it, holds the pointer there; not
-     * where one of the target menu's controls, drawn over them, lies
-     * (SelectionOverlay::controlAt), unless the pause indicator's control
-     * does. Never while the mouse turns the camera, which hides the pointer.
+     * Whether a HUD control that takes clicks, an action slot's frame around
+     * its icon and arrows, or the HUD's plain art lies under the screen
+     * point, so that the HUD, not the world behind it, holds the pointer
+     * there; not where one of the target menu's controls, drawn over them,
+     * lies (SelectionOverlay::controlAt), unless the pause indicator's
+     * control does, nor on plain art in the gaps between the menu's columns.
+     * Never while the mouse turns the camera, which hides the pointer.
      */
     bool holdsPointer(int x, int y) const;
     /**
@@ -79,7 +81,7 @@ public:
     void hoverOnOpening(glm::ivec2 pointer) override;
     void render() override;
     void renderModal();
-    /** Leave the hovered control, and the action slot the pointer is on. */
+    /** Leave whatever the pointer is on: a control, the pause panel, an action slot or a column of the target menu. */
     void clearSelection() override;
 
     /**
@@ -292,6 +294,8 @@ private:
     };
     /** The leader's portrait and the two after it. */
     std::array<PortraitControls, 3> _portraits;
+    /** The HUD's art that takes no clicks but keeps the pointer from the world. */
+    std::vector<std::shared_ptr<gui::Control>> _plainArt;
     /** What a portrait's tooltip was last made from, so it is made again only when that changes. */
     struct PortraitTooltipSource {
         const Creature *member {nullptr};
@@ -325,6 +329,9 @@ private:
      */
     void placeOnCanvas();
     void preload(gui::IGUI &gui) override;
+    void gatherPlainArt();
+    /** Whether some of the HUD's plain art shows at the screen point. */
+    bool isPlainArtAt(int x, int y) const;
     /** Gather each party portrait's controls. */
     void bindPortraits();
     /** Keep each portrait and what lies on it inside its box's frame, now and whenever the layout is placed again. */

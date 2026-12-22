@@ -64,7 +64,19 @@ public:
      * The slot the pointer is on through its frame, which hilights the frame
      * and shows the description as the icon does; none once it leaves.
      */
-    void setPointedSlot(std::optional<size_t> index) { _pointedSlot = index; }
+    void setPointedSlot(std::optional<size_t> index) {
+        _pointedSlot = index;
+        _pointerLost = false;
+    }
+    /**
+     * The pointer is on nothing, a box having taken it or the mouse turning
+     * the camera. Until it moves here again the slots keep the entries they
+     * were set to, unless the leader's current one changes.
+     */
+    void losePointer() {
+        _pointedSlot.reset();
+        _pointerLost = true;
+    }
     /**
      * The wheel turned with the pointer on a slot's frame around its icon and
      * arrows, which the GUI leaves: it scrolls the slot as over its arrows.
@@ -128,6 +140,8 @@ private:
         gui::Control::Border downHilight;
         /** The entry the slot is set to; while the slot no longer offers it, the slot shows its first entry. */
         std::optional<ContextAction> selection;
+        /** The leader's current form, implant mode or behaviour among the entries, as last seen. */
+        std::optional<ContextAction> current;
         ActionIconBlink blink;
     };
 
@@ -172,23 +186,24 @@ private:
     std::optional<size_t> _frameWheelSlot;
     /** The slot the pointer is on through its frame (setPointedSlot). */
     std::optional<size_t> _pointedSlot;
+    /** The pointer was taken from the bar and has not moved here since (losePointer). */
+    bool _pointerLost {false};
 
-    /** Scroll \p guiSlot to its previous entry for a positive \p y, otherwise to its next. */
-    void handleMouseWheel(Slot &guiSlot, int x, int y);
     /**
-     * The wheel or an arrow on slot \p index: scrolls it as handleMouseWheel
-     * does, then autopauses if the options ask and brings the action menu's
-     * tutorial, whether or not it stepped.
+     * The wheel or an arrow on slot \p index: steps it to an earlier entry
+     * for each of a positive \p steps, otherwise to a later one, then
+     * autopauses if the options ask and brings the action menu's tutorial,
+     * whether or not it stepped. No steps do nothing.
      */
-    void scrollSlot(size_t index, int y);
+    void scrollSlot(size_t index, int steps);
     /**
      * Gives the description and its background the description's width and
      * the height its lines want, ending at the description's layout bottom.
      */
     void fitDescription();
     void handleMouseButtonDown(size_t slotIndex);
-    /** Select the entry of \p guiSlot that is the leader's current form, implant mode or behaviour. */
-    void showCurrentSelection(Slot &guiSlot, const Creature &leader) const;
+    /** The entry of \p slot that is the leader's current form, implant mode or behaviour, if it offers one. */
+    static std::optional<size_t> currentEntry(const ActionSlot &slot, const Creature &leader);
     /** Move \p guiSlot to its previous entry if \p previous, otherwise to its next, wrapping, when it has two or more. */
     void stepEntry(Slot &guiSlot, bool previous);
     /**

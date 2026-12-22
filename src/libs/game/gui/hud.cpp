@@ -182,6 +182,20 @@ static constexpr int kPortraitInset = 2;
  */
 static constexpr const char *kStretchedControls[] = {"LBL_CMBTMODEMSG", "LBL_CMBTMSGBG", "LBL_ARROW_MARGIN"};
 
+/**
+ * The HUD's plain art, which takes no clicks of its own but keeps the pointer
+ * from the world behind it. The portraits' pictures and marks lie on their
+ * backs, and the queue's icons on the combat backing.
+ */
+static constexpr const char *kPlainArt[] = {
+    "LBL_MOULDING1", "LBL_MOULDING2", "LBL_MOULDING3", "LBL_MENUBG", "LBL_MAPBORDER",
+    "LBL_BACK1", "LBL_BACK2", "LBL_BACK3",
+    "PB_VIT1", "PB_VIT2", "PB_VIT3", "PB_FORCE1", "PB_FORCE2", "PB_FORCE3",
+    "LBL_COMBATBG1", "LBL_COMBATBG2", "LBL_COMBATBG3", "LBL_CMBTMODEMSG",
+    "LBL_ACTIONDESCBG", kNoticeBoxTag,
+    "LBL_JOURNAL", "LBL_CASH", "LBL_PLOTXP", "LBL_STEALTHXP",
+    "LBL_DARKSHIFT", "LBL_LIGHTSHIFT", "LBL_ITEMRCVD", "LBL_ITEMLOST"};
+
 void HUD::init() {
     // Picked as the HUD loads rather than as it is made, so making one reads
     // no files.
@@ -588,7 +602,19 @@ void HUD::onGUILoaded() {
         portrait.button->setTakesKeyboardOnHover(false);
     }
 
+    gatherPlainArt();
     loadPausePanel();
+}
+
+void HUD::gatherPlainArt() {
+    // Art that a layout leaves without a picture draws nothing, and so takes
+    // no pointer.
+    for (const char *tag : kPlainArt) {
+        auto art = findControl<Control>(tag);
+        if (art && art->hasBorder() && (art->border().hasCorner() || art->border().hasEdge() || art->border().hasFill())) {
+            _plainArt.push_back(std::move(art));
+        }
+    }
 }
 
 void HUD::loadNoticeBox() {
@@ -925,6 +951,15 @@ bool HUD::handle(const input::Event &event) {
     if (event.type == input::EventType::KeyDown) {
         return false;
     }
+    // While the mouse turns the camera the pointer is hidden and on nothing:
+    // the HUD leaves what it was on, and the moves, presses and turns of the
+    // wheel go to the camera and the leader.
+    if (_game.isMouseLooking() &&
+        (event.type == input::EventType::MouseMotion || event.type == input::EventType::MouseButtonDown ||
+         event.type == input::EventType::MouseWheel)) {
+        clearSelection();
+        return false;
+    }
     // The pause indicator is not modal: it takes only what lands on it. It is
     // laid out by the first update after play pauses.
     if (isPausePanelShown() && _pauseLayoutReason) {
@@ -943,7 +978,7 @@ bool HUD::handle(const input::Event &event) {
         // The pointer on an action slot's frame is on that slot, unless a
         // target menu control, drawn over it, takes it.
         std::optional<size_t> slot;
-        if (!_game.isMouseLooking() && !_select.controlAt(event.motion.x, event.motion.y)) {
+        if (!_select.controlAt(event.motion.x, event.motion.y)) {
             slot = _actionBar.slotAt(event.motion.x, event.motion.y);
         }
         _actionBar.setPointedSlot(slot);
@@ -964,14 +999,9 @@ bool HUD::handle(const input::Event &event) {
     }
     case input::EventType::MouseButtonDown:
         if (holdsPointer(event.button.x, event.button.y)) {
-            // A press on an action slot's frame, around its icon and arrows,
-            // is taken and does nothing.
-            return _gui->handle(event) || _actionBar.slotAt(event.button.x, event.button.y).has_value();
-        }
-        // A press while the mouse turns the camera moves the leader; the
-        // hidden pointer clicks no HUD control.
-        if (event.button.button == input::MouseButton::Left && _game.isMouseLooking()) {
-            return _select.handle(event);
+            // A left press off the HUD's buttons, on an action slot's frame
+            // or on plain art, is taken and does nothing.
+            return _gui->handle(event) || event.button.button == input::MouseButton::Left;
         }
         // A press on a target menu control goes to the menu alone; one on
         // the target's name or health bar is left to the world, as a press
@@ -1006,12 +1036,27 @@ bool HUD::holdsPointer(int x, int y) const {
     if (_select.controlAt(x, y)) {
         return false;
     }
-    return (_gui && _gui->hasSelectableControlAt(x, y)) || _actionBar.slotAt(x, y).has_value();
+    if ((_gui && _gui->hasSelectableControlAt(x, y)) || _actionBar.slotAt(x, y)) {
+        return true;
+    }
+    // Plain art leaves the gaps between the menu's columns to the menu, so
+    // the pointer crossing it stays on it.
+    return _select.partAt(x, y) == TargetMenuPart::None && isPlainArtAt(x, y);
+}
+
+bool HUD::isPlainArtAt(int x, int y) const {
+    return std::any_of(_plainArt.begin(), _plainArt.end(), [x, y](const auto &art) {
+        return art->isVisible() && art->extent().contains(x, y);
+    });
 }
 
 void HUD::clearSelection() {
     GameGUI::clearSelection();
-    _actionBar.setPointedSlot(std::nullopt);
+    if (_pauseGUI) {
+        _pauseGUI->clearSelection();
+    }
+    _actionBar.losePointer();
+    _select.clearHover();
 }
 
 TargetMenuPart HUD::targetMenuPartAt(int x, int y) const {
@@ -1093,6 +1138,11 @@ void HUD::updateStatusSummary(float dt) {
 }
 
 void HUD::update(float dt) {
+    // The pointer is on nothing here while the mouse turns the camera or a
+    // box over the HUD has it.
+    if (_game.isMouseLooking() || _game.hasModalPanel() || isStatusSummaryShown()) {
+        clearSelection();
+    }
     _gui->update(dt);
     // The toggle shows any pause, not only the player's.
     _controls.TB_PAUSE->setOn(_game.isPaused());

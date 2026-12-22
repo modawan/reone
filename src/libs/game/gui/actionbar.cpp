@@ -18,6 +18,7 @@
 #include "reone/game/gui/actionbar.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <functional>
 
 #include "reone/game/action/castspellatobject.h"
@@ -195,7 +196,8 @@ void ActionBar::addSlot(std::shared_ptr<gui::Button> button,
     down->setBorderFill(std::shared_ptr<graphics::Texture>());
     down->setHilightFill(std::shared_ptr<graphics::Texture>());
 
-    // A wheel notch over a slot scrolls it like its arrows.
+    // Each step of the wheel over a slot scrolls it like its arrows; a turn to
+    // the side scrolls nothing.
     auto cycleOnMouseWheel = [slotIndex, this](int x, int y) {
         scrollSlot(slotIndex, y);
     };
@@ -222,8 +224,15 @@ void ActionBar::addSlot(std::shared_ptr<gui::Button> button,
     });
 }
 
-void ActionBar::scrollSlot(size_t index, int y) {
-    handleMouseWheel(_slots[index], 0, y);
+void ActionBar::scrollSlot(size_t index, int steps) {
+    if (steps == 0) {
+        return;
+    }
+    // Scrolling ends the choice of a party member to use an item on.
+    cancelPartyItemTarget();
+    for (int i = 0; i < std::abs(steps); ++i) {
+        stepEntry(_slots[index], steps > 0);
+    }
     _game.requestAutoPause(AutoPauseReason::ActionMenu);
     _game.requestTutorialWindow(kActionMenuTutorial);
 }
@@ -247,17 +256,8 @@ bool ActionBar::handleFrameWheel(const input::MouseWheelEvent &event) {
         _frameWheelSteps = input::WheelSteps();
         _frameWheelSlot = index;
     }
-    const auto steps = _frameWheelSteps.take(event);
-    if (steps.y != 0) {
-        scrollSlot(*index, steps.y);
-    }
+    scrollSlot(*index, _frameWheelSteps.take(event).y);
     return true;
-}
-
-void ActionBar::handleMouseWheel(Slot &guiSlot, int x, int y) {
-    // Scrolling ends the choice of a party member to use an item on.
-    cancelPartyItemTarget();
-    stepEntry(guiSlot, y > 0);
 }
 
 // A slot of two or more entries moves to the previous or next one, wrapping,
@@ -538,20 +538,16 @@ bool ActionBar::ownsActionControl(const std::string &tag) const {
     });
 }
 
-void ActionBar::showCurrentSelection(Slot &guiSlot, const Creature &leader) const {
-    ActionSlot &slot = guiSlot.slot;
-    for (size_t index = 0; index < slot.actions.size(); ++index) {
-        const ContextAction &action = slot.actions[index];
-        const bool current =
-            (action.form && static_cast<CombatForm>(action.spell->type) == leader.currentForm()) ||
-            (action.implant && action.implant->mode == leader.implantMode()) ||
-            (action.behavior && action.behavior->style == leader.aiStyle());
-        if (current) {
-            slot.indexSelected = index;
-            guiSlot.selection = action;
-            return;
-        }
+std::optional<size_t> ActionBar::currentEntry(const ActionSlot &slot, const Creature &leader) {
+    const auto current = std::find_if(slot.actions.begin(), slot.actions.end(), [&leader](const ContextAction &action) {
+        return (action.form && static_cast<CombatForm>(action.spell->type) == leader.currentForm()) ||
+               (action.implant && action.implant->mode == leader.implantMode()) ||
+               (action.behavior && action.behavior->style == leader.aiStyle());
+    });
+    if (current == slot.actions.end()) {
+        return std::nullopt;
     }
+    return static_cast<size_t>(current - slot.actions.begin());
 }
 
 void ActionBar::update(float dt) {
@@ -664,12 +660,19 @@ void ActionBar::update(float dt) {
         }
         if (!slot.actions.empty()) {
             // A slot shows the current form, implant mode or behaviour again
-            // when the leader changes, and whenever it shows one while the
-            // pointer is off it.
+            // when the leader or the current one changes, and whenever it shows
+            // another while the pointer is off it, but not while something else
+            // has the pointer.
+            const auto current = currentEntry(slot, *leader);
             const ContextAction &shown = slot.actions[slot.indexSelected];
-            if (!guiSlot.button->isSelected() && (leaderChanged || shown.form || shown.implant || shown.behavior)) {
-                showCurrentSelection(guiSlot, *leader);
+            const bool showsMode = shown.form || shown.implant || shown.behavior;
+            const bool currentChanged = current && (!guiSlot.current || !isSameEntry(slot.actions[*current], *guiSlot.current));
+            if (current && !guiSlot.button->isSelected() &&
+                (leaderChanged || (showsMode && (!_pointerLost || currentChanged)))) {
+                slot.indexSelected = *current;
+                guiSlot.selection = slot.actions[*current];
             }
+            guiSlot.current = current ? std::make_optional(slot.actions[*current]) : std::nullopt;
         }
         bool showArrows = slot.actions.size() > 1;
         const gui::Control::Border noFill {};
