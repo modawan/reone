@@ -347,6 +347,7 @@ void Module::loadInfo(const resource::generated::IFO &ifo) {
     _info.onClientEnter = boost::to_lower_copy(ifo.Mod_OnClientEntr);
     _info.onPlayerLevelUp = boost::to_lower_copy(ifo.Mod_OnPlrLvlUp);
     _onHeartbeat = boost::to_lower_copy(ifo.Mod_OnHeartbeat);
+    _onUserDefined = boost::to_lower_copy(ifo.Mod_OnUsrDefined);
 
     _info.dawnHour = ifo.Mod_DawnHour;
     _info.duskHour = ifo.Mod_DuskHour;
