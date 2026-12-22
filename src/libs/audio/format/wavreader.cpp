@@ -160,6 +160,12 @@ std::unique_ptr<IAudioDecoder> WavReader::load() {
             loadFormat(chunk);
         }
         _wav.seek(chunk.end);
+        // A zero byte follows a chunk of an odd size, which the size leaves
+        // out. Some WAVs lack it. A chunk's name does not open with a zero,
+        // so any other byte is the next chunk's own.
+        if (chunk.size % 2 != 0 && _stream.readByte() != 0) {
+            _wav.seek(chunk.end);
+        }
     }
     return std::move(_decoder);
 }

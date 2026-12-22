@@ -344,8 +344,8 @@ static std::vector<std::string> runsOf(IAudioDecoder &decoder) {
 }
 
 TEST(WavReader, should_give_pcm_in_runs_of_whole_sample_frames_up_to_the_end_of_the_data) {
-    // given ten bytes of data, then a chunk that is not samples
-    auto wavBytes = pcmWav(10, "0123456789LIST");
+    // given nine bytes of data and a pad byte, then a chunk that is not samples
+    auto wavBytes = pcmWav(9, std::string("012345678\0LIST", 14));
     auto wav = MemoryInputStream(wavBytes);
     auto mp3DecoderFactory = MockMp3DecoderFactory();
     // a run of six bytes at most: one sample frame of four
@@ -355,7 +355,7 @@ TEST(WavReader, should_give_pcm_in_runs_of_whole_sample_frames_up_to_the_end_of_
     auto decoder = reader.load();
 
     // then
-    EXPECT_EQ((std::vector<std::string> {"0123", "4567", "89"}), runsOf(*decoder));
+    EXPECT_EQ((std::vector<std::string> {"0123", "4567", "8"}), runsOf(*decoder));
 }
 
 TEST(WavReader, should_give_ima_adpcm_in_runs_of_whole_blocks_with_the_samples_one_run_holds) {
@@ -553,10 +553,10 @@ TEST(WavReader, should_refuse_a_format_chunk_too_small_for_its_fields) {
 
 TEST(WavReader, should_find_the_data_past_a_format_chunk_of_more_than_its_fields_and_a_chunk_of_the_most_a_size_can_say) {
     // given a format chunk with two bytes after its fields, and a LIST chunk
-    // the stream holds all of
+    // the stream holds all of, with its pad byte
     constexpr uint32_t kMost = std::numeric_limits<uint32_t>::max();
     const auto wav = pcmWav(4, "0123").replace(16, 4, sizeBytes(18)).insert(36, 2, '\0');
-    auto stream = SilentWavStream(wav.substr(0, 38) + "LIST" + sizeBytes(kMost), kMost, wav.substr(38));
+    auto stream = SilentWavStream(wav.substr(0, 38) + "LIST" + sizeBytes(kMost), kMost, wav.substr(38).insert(0, 1, '\0'));
     auto mp3DecoderFactory = MockMp3DecoderFactory();
 
     // when
@@ -565,6 +565,43 @@ TEST(WavReader, should_find_the_data_past_a_format_chunk_of_more_than_its_fields
     // then
     ASSERT_TRUE(static_cast<bool>(decoder));
     EXPECT_EQ((std::vector<std::string> {"0123"}), runsOf(*decoder));
+}
+
+TEST(WavReader, should_find_the_data_past_a_chunk_of_an_odd_size_with_its_pad_byte_and_without) {
+    // given a format chunk of 17 bytes, and a LIST chunk of five
+    const auto wav = pcmWav(4, "0123");
+    const auto oddFormat = std::string(wav).replace(16, 4, sizeBytes(17)).insert(36, 1, '\x7f');
+    const auto oddList = std::string(wav).insert(36, "LIST" + sizeBytes(5) + "infos");
+    const std::pair<std::string, size_t> chunks[] {{oddFormat, 37}, {oddList, 49}};
+    for (const auto &[bytes, end] : chunks) {
+        for (const auto &pad : {std::string(1, '\0'), std::string()}) {
+            SCOPED_TRACE(end);
+            SCOPED_TRACE(pad.size());
+            auto wavBytes = std::string(bytes).insert(end, pad);
+            auto stream = MemoryInputStream(wavBytes);
+            auto mp3DecoderFactory = MockMp3DecoderFactory();
+
+            // when
+            auto decoder = WavReader(stream, mp3DecoderFactory).load();
+
+            // then
+            ASSERT_TRUE(static_cast<bool>(decoder));
+            EXPECT_EQ((std::vector<std::string> {"0123"}), runsOf(*decoder));
+        }
+    }
+}
+
+TEST(WavReader, should_give_no_decoder_when_the_stream_ends_at_a_chunk_of_an_odd_size_or_its_pad_byte) {
+    const auto wav = pcmWav(4, "0123").substr(0, 36) + "LIST" + sizeBytes(5) + "infos";
+    for (const auto &pad : {std::string(), std::string(1, '\0')}) {
+        SCOPED_TRACE(pad.size());
+        auto wavBytes = wav + pad;
+        auto stream = MemoryInputStream(wavBytes);
+        auto mp3DecoderFactory = MockMp3DecoderFactory();
+
+        // expect
+        EXPECT_FALSE(static_cast<bool>(WavReader(stream, mp3DecoderFactory).load()));
+    }
 }
 
 TEST(WavReader, should_decode_an_mp3_in_a_wav_from_the_stream_and_start_it_over_at_its_first_frame) {
