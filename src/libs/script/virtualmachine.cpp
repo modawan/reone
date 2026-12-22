@@ -55,105 +55,106 @@ static bool equalFields(const Variable &left, const Variable &right) {
 VirtualMachine::VirtualMachine(std::shared_ptr<ScriptProgram> program, std::unique_ptr<ExecutionContext> context) :
     _context(std::move(context)),
     _program(std::move(program)) {
+}
 
-    static std::unordered_map<InstructionType, std::function<void(VirtualMachine *, const Instruction &)>> g_handlers {
-        {InstructionType::CPDOWNSP, &VirtualMachine::executeCPDOWNSP},
-        {InstructionType::RSADDI, &VirtualMachine::executeRSADDI},
-        {InstructionType::RSADDF, &VirtualMachine::executeRSADDF},
-        {InstructionType::RSADDS, &VirtualMachine::executeRSADDS},
-        {InstructionType::RSADDO, &VirtualMachine::executeRSADDO},
-        {InstructionType::RSADDEFF, &VirtualMachine::executeRSADDEFF},
-        {InstructionType::RSADDEVT, &VirtualMachine::executeRSADDEVT},
-        {InstructionType::RSADDLOC, &VirtualMachine::executeRSADDLOC},
-        {InstructionType::RSADDTAL, &VirtualMachine::executeRSADDTAL},
-        {InstructionType::CPTOPSP, &VirtualMachine::executeCPTOPSP},
-        {InstructionType::CONSTI, &VirtualMachine::executeCONSTI},
-        {InstructionType::CONSTF, &VirtualMachine::executeCONSTF},
-        {InstructionType::CONSTS, &VirtualMachine::executeCONSTS},
-        {InstructionType::CONSTO, &VirtualMachine::executeCONSTO},
-        {InstructionType::ACTION, &VirtualMachine::executeACTION},
-        {InstructionType::LOGANDII, &VirtualMachine::executeLOGANDII},
-        {InstructionType::LOGORII, &VirtualMachine::executeLOGORII},
-        {InstructionType::INCORII, &VirtualMachine::executeINCORII},
-        {InstructionType::EXCORII, &VirtualMachine::executeEXCORII},
-        {InstructionType::BOOLANDII, &VirtualMachine::executeBOOLANDII},
-        {InstructionType::EQUALII, &VirtualMachine::executeEQUALII},
-        {InstructionType::EQUALFF, &VirtualMachine::executeEQUALFF},
-        {InstructionType::EQUALSS, &VirtualMachine::executeEQUALSS},
-        {InstructionType::EQUALOO, &VirtualMachine::executeEQUALOO},
-        {InstructionType::EQUALTT, &VirtualMachine::executeEQUALTT},
-        {InstructionType::EQUALEFFEFF, &VirtualMachine::executeEQUALEFFEFF},
-        {InstructionType::EQUALEVTEVT, &VirtualMachine::executeEQUALEVTEVT},
-        {InstructionType::EQUALLOCLOC, &VirtualMachine::executeEQUALLOCLOC},
-        {InstructionType::EQUALTALTAL, &VirtualMachine::executeEQUALTALTAL},
-        {InstructionType::NEQUALII, &VirtualMachine::executeNEQUALII},
-        {InstructionType::NEQUALFF, &VirtualMachine::executeNEQUALFF},
-        {InstructionType::NEQUALSS, &VirtualMachine::executeNEQUALSS},
-        {InstructionType::NEQUALOO, &VirtualMachine::executeNEQUALOO},
-        {InstructionType::NEQUALTT, &VirtualMachine::executeNEQUALTT},
-        {InstructionType::NEQUALEFFEFF, &VirtualMachine::executeNEQUALEFFEFF},
-        {InstructionType::NEQUALEVTEVT, &VirtualMachine::executeNEQUALEVTEVT},
-        {InstructionType::NEQUALLOCLOC, &VirtualMachine::executeNEQUALLOCLOC},
-        {InstructionType::NEQUALTALTAL, &VirtualMachine::executeNEQUALTALTAL},
-        {InstructionType::GEQII, &VirtualMachine::executeGEQII},
-        {InstructionType::GEQFF, &VirtualMachine::executeGEQFF},
-        {InstructionType::GTII, &VirtualMachine::executeGTII},
-        {InstructionType::GTFF, &VirtualMachine::executeGTFF},
-        {InstructionType::LTII, &VirtualMachine::executeLTII},
-        {InstructionType::LTFF, &VirtualMachine::executeLTFF},
-        {InstructionType::LEQII, &VirtualMachine::executeLEQII},
-        {InstructionType::LEQFF, &VirtualMachine::executeLEQFF},
-        {InstructionType::SHLEFTII, &VirtualMachine::executeSHLEFTII},
-        {InstructionType::SHRIGHTII, &VirtualMachine::executeSHRIGHTII},
-        {InstructionType::USHRIGHTII, &VirtualMachine::executeUSHRIGHTII},
-        {InstructionType::ADDII, &VirtualMachine::executeADDII},
-        {InstructionType::ADDIF, &VirtualMachine::executeADDIF},
-        {InstructionType::ADDFI, &VirtualMachine::executeADDFI},
-        {InstructionType::ADDFF, &VirtualMachine::executeADDFF},
-        {InstructionType::ADDSS, &VirtualMachine::executeADDSS},
-        {InstructionType::ADDVV, &VirtualMachine::executeADDVV},
-        {InstructionType::SUBII, &VirtualMachine::executeSUBII},
-        {InstructionType::SUBIF, &VirtualMachine::executeSUBIF},
-        {InstructionType::SUBFI, &VirtualMachine::executeSUBFI},
-        {InstructionType::SUBFF, &VirtualMachine::executeSUBFF},
-        {InstructionType::SUBVV, &VirtualMachine::executeSUBVV},
-        {InstructionType::MULII, &VirtualMachine::executeMULII},
-        {InstructionType::MULIF, &VirtualMachine::executeMULIF},
-        {InstructionType::MULFI, &VirtualMachine::executeMULFI},
-        {InstructionType::MULFF, &VirtualMachine::executeMULFF},
-        {InstructionType::MULVF, &VirtualMachine::executeMULVF},
-        {InstructionType::MULFV, &VirtualMachine::executeMULFV},
-        {InstructionType::DIVII, &VirtualMachine::executeDIVII},
-        {InstructionType::DIVIF, &VirtualMachine::executeDIVIF},
-        {InstructionType::DIVFI, &VirtualMachine::executeDIVFI},
-        {InstructionType::DIVFF, &VirtualMachine::executeDIVFF},
-        {InstructionType::DIVVF, &VirtualMachine::executeDIVVF},
-        {InstructionType::DIVFV, &VirtualMachine::executeDIVFV},
-        {InstructionType::MODII, &VirtualMachine::executeMODII},
-        {InstructionType::NEGI, &VirtualMachine::executeNEGI},
-        {InstructionType::NEGF, &VirtualMachine::executeNEGF},
-        {InstructionType::MOVSP, &VirtualMachine::executeMOVSP},
-        {InstructionType::JMP, &VirtualMachine::executeJMP},
-        {InstructionType::JSR, &VirtualMachine::executeJSR},
-        {InstructionType::JZ, &VirtualMachine::executeJZ},
-        {InstructionType::RETN, &VirtualMachine::executeRETN},
-        {InstructionType::DESTRUCT, &VirtualMachine::executeDESTRUCT},
-        {InstructionType::NOTI, &VirtualMachine::executeNOTI},
-        {InstructionType::DECISP, &VirtualMachine::executeDECISP},
-        {InstructionType::INCISP, &VirtualMachine::executeINCISP},
-        {InstructionType::JNZ, &VirtualMachine::executeJNZ},
-        {InstructionType::CPDOWNBP, &VirtualMachine::executeCPDOWNBP},
-        {InstructionType::CPTOPBP, &VirtualMachine::executeCPTOPBP},
-        {InstructionType::DECIBP, &VirtualMachine::executeDECIBP},
-        {InstructionType::INCIBP, &VirtualMachine::executeINCIBP},
-        {InstructionType::SAVEBP, &VirtualMachine::executeSAVEBP},
-        {InstructionType::RESTOREBP, &VirtualMachine::executeRESTOREBP},
-        {InstructionType::STORE_STATE, &VirtualMachine::executeSTORE_STATE}};
-    for (auto &pair : g_handlers) {
-        registerHandler(pair.first, pair.second);
-    }
-    _handlers.insert(std::make_pair(InstructionType::NOP, [](auto &) {}));
-    _handlers.insert(std::make_pair(InstructionType::NOP2, [](auto &) {}));
+const std::unordered_map<InstructionType, VirtualMachine::Handler> &VirtualMachine::handlers() {
+    using enum InstructionType;
+    static const std::unordered_map<InstructionType, Handler> kHandlers {
+        {CPDOWNSP, &VirtualMachine::executeCPDOWNSP},
+        {RSADDI, &VirtualMachine::executeRSADDI},
+        {RSADDF, &VirtualMachine::executeRSADDF},
+        {RSADDS, &VirtualMachine::executeRSADDS},
+        {RSADDO, &VirtualMachine::executeRSADDO},
+        {RSADDEFF, &VirtualMachine::executeRSADDEFF},
+        {RSADDEVT, &VirtualMachine::executeRSADDEVT},
+        {RSADDLOC, &VirtualMachine::executeRSADDLOC},
+        {RSADDTAL, &VirtualMachine::executeRSADDTAL},
+        {CPTOPSP, &VirtualMachine::executeCPTOPSP},
+        {CONSTI, &VirtualMachine::executeCONSTI},
+        {CONSTF, &VirtualMachine::executeCONSTF},
+        {CONSTS, &VirtualMachine::executeCONSTS},
+        {CONSTO, &VirtualMachine::executeCONSTO},
+        {ACTION, &VirtualMachine::executeACTION},
+        {LOGANDII, &VirtualMachine::executeLOGANDII},
+        {LOGORII, &VirtualMachine::executeLOGORII},
+        {INCORII, &VirtualMachine::executeINCORII},
+        {EXCORII, &VirtualMachine::executeEXCORII},
+        {BOOLANDII, &VirtualMachine::executeBOOLANDII},
+        {EQUALII, &VirtualMachine::executeEQUALII},
+        {EQUALFF, &VirtualMachine::executeEQUALFF},
+        {EQUALSS, &VirtualMachine::executeEQUALSS},
+        {EQUALOO, &VirtualMachine::executeEQUALOO},
+        {EQUALTT, &VirtualMachine::executeEQUALTT},
+        {EQUALEFFEFF, &VirtualMachine::executeEQUALEFFEFF},
+        {EQUALEVTEVT, &VirtualMachine::executeEQUALEVTEVT},
+        {EQUALLOCLOC, &VirtualMachine::executeEQUALLOCLOC},
+        {EQUALTALTAL, &VirtualMachine::executeEQUALTALTAL},
+        {NEQUALII, &VirtualMachine::executeNEQUALII},
+        {NEQUALFF, &VirtualMachine::executeNEQUALFF},
+        {NEQUALSS, &VirtualMachine::executeNEQUALSS},
+        {NEQUALOO, &VirtualMachine::executeNEQUALOO},
+        {NEQUALTT, &VirtualMachine::executeNEQUALTT},
+        {NEQUALEFFEFF, &VirtualMachine::executeNEQUALEFFEFF},
+        {NEQUALEVTEVT, &VirtualMachine::executeNEQUALEVTEVT},
+        {NEQUALLOCLOC, &VirtualMachine::executeNEQUALLOCLOC},
+        {NEQUALTALTAL, &VirtualMachine::executeNEQUALTALTAL},
+        {GEQII, &VirtualMachine::executeGEQII},
+        {GEQFF, &VirtualMachine::executeGEQFF},
+        {GTII, &VirtualMachine::executeGTII},
+        {GTFF, &VirtualMachine::executeGTFF},
+        {LTII, &VirtualMachine::executeLTII},
+        {LTFF, &VirtualMachine::executeLTFF},
+        {LEQII, &VirtualMachine::executeLEQII},
+        {LEQFF, &VirtualMachine::executeLEQFF},
+        {SHLEFTII, &VirtualMachine::executeSHLEFTII},
+        {SHRIGHTII, &VirtualMachine::executeSHRIGHTII},
+        {USHRIGHTII, &VirtualMachine::executeUSHRIGHTII},
+        {ADDII, &VirtualMachine::executeADDII},
+        {ADDIF, &VirtualMachine::executeADDIF},
+        {ADDFI, &VirtualMachine::executeADDFI},
+        {ADDFF, &VirtualMachine::executeADDFF},
+        {ADDSS, &VirtualMachine::executeADDSS},
+        {ADDVV, &VirtualMachine::executeADDVV},
+        {SUBII, &VirtualMachine::executeSUBII},
+        {SUBIF, &VirtualMachine::executeSUBIF},
+        {SUBFI, &VirtualMachine::executeSUBFI},
+        {SUBFF, &VirtualMachine::executeSUBFF},
+        {SUBVV, &VirtualMachine::executeSUBVV},
+        {MULII, &VirtualMachine::executeMULII},
+        {MULIF, &VirtualMachine::executeMULIF},
+        {MULFI, &VirtualMachine::executeMULFI},
+        {MULFF, &VirtualMachine::executeMULFF},
+        {MULVF, &VirtualMachine::executeMULVF},
+        {MULFV, &VirtualMachine::executeMULFV},
+        {DIVII, &VirtualMachine::executeDIVII},
+        {DIVIF, &VirtualMachine::executeDIVIF},
+        {DIVFI, &VirtualMachine::executeDIVFI},
+        {DIVFF, &VirtualMachine::executeDIVFF},
+        {DIVVF, &VirtualMachine::executeDIVVF},
+        {DIVFV, &VirtualMachine::executeDIVFV},
+        {MODII, &VirtualMachine::executeMODII},
+        {NEGI, &VirtualMachine::executeNEGI},
+        {NEGF, &VirtualMachine::executeNEGF},
+        {MOVSP, &VirtualMachine::executeMOVSP},
+        {JMP, &VirtualMachine::executeJMP},
+        {JSR, &VirtualMachine::executeJSR},
+        {JZ, &VirtualMachine::executeJZ},
+        {RETN, &VirtualMachine::executeRETN},
+        {DESTRUCT, &VirtualMachine::executeDESTRUCT},
+        {NOTI, &VirtualMachine::executeNOTI},
+        {DECISP, &VirtualMachine::executeDECISP},
+        {INCISP, &VirtualMachine::executeINCISP},
+        {JNZ, &VirtualMachine::executeJNZ},
+        {CPDOWNBP, &VirtualMachine::executeCPDOWNBP},
+        {CPTOPBP, &VirtualMachine::executeCPTOPBP},
+        {DECIBP, &VirtualMachine::executeDECIBP},
+        {INCIBP, &VirtualMachine::executeINCIBP},
+        {SAVEBP, &VirtualMachine::executeSAVEBP},
+        {RESTOREBP, &VirtualMachine::executeRESTOREBP},
+        {STORE_STATE, &VirtualMachine::executeSTORE_STATE},
+        {NOP, &VirtualMachine::executeNOP},
+        {NOP2, &VirtualMachine::executeNOP}};
+    return kHandlers;
 }
 
 template <typename Iterator>
@@ -268,6 +269,7 @@ int VirtualMachine::execute(uint32_t insOff) {
         _waiting = true;
         return 0;
     }
+    const auto &knownHandlers = handlers();
     while (insOff < _program->length()) {
         if (++*_context->instructionsRun > kMaxInstructionsPerRun) {
             error(str(boost::format("Script '%s' stopped at %04x: too many instructions") % _program->name() % insOff),
@@ -275,9 +277,9 @@ int VirtualMachine::execute(uint32_t insOff) {
             return 0;
         }
         const Instruction &ins = _program->getInstruction(insOff);
-        auto handler = _handlers.find(ins.type);
+        const auto handler = knownHandlers.find(ins.type);
 
-        if (handler == _handlers.end()) {
+        if (handler == knownHandlers.end()) {
             error(str(boost::format("Instruction not implemented: %04x") % static_cast<int>(ins.type)), LogChannel::Script);
             return 0;
         }
@@ -286,7 +288,7 @@ int VirtualMachine::execute(uint32_t insOff) {
 
         bool halt = false;
         try {
-            handler->second(ins);
+            (this->*handler->second)(ins);
         } catch (const std::exception &ex) {
             error(str(boost::format("Script '%s' halted at %04x: %s") % _program->name() % insOff % ex.what()),
                   LogChannel::Script);
@@ -1167,6 +1169,9 @@ void VirtualMachine::executeSTORE_STATE(const Instruction &ins) {
 
     _savedState.program = _program;
     _savedState.insOffset = ins.offset + 0x10;
+}
+
+void VirtualMachine::executeNOP(const Instruction &) {
 }
 
 int VirtualMachine::getIntFromStack() {
