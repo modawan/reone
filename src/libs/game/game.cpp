@@ -1846,8 +1846,9 @@ void Game::updateFrame(float frameTime) {
     if (_tutorialPopup && _tutorialPopup->isVisible()) {
         _tutorialPopup->update(dt);
     }
-    // The tooltip waits in real time, and not at all in free-look.
-    if (!_freeLook) {
+    // The tooltip waits in real time, and not at all in free-look or while
+    // the mouse turns the camera.
+    if (!_freeLook && !isMouseLooking()) {
         _services.gui.guis.tooltip().update(frameTime);
     }
     // The credits run in real time and hold still while the game is paused.
@@ -6324,8 +6325,9 @@ void Game::renderGUI() {
         renderPopup(_confirmPopup, _messageBoxUnderStation);
     }
     renderPopup(_datapadBox, _datapadUnderStation);
-    // The tooltip shows over the screens, but not in free-look.
-    if (!_freeLook) {
+    // The tooltip shows over the screens, but not in free-look or while the
+    // mouse turns the camera.
+    if (!_freeLook && !isMouseLooking()) {
         _services.gui.guis.tooltip().render();
     }
     // The credits cover everything, the fade included, and hide the pointer.

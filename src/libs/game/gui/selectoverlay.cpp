@@ -388,12 +388,9 @@ bool SelectionOverlay::handleMouseButtonDown(const input::MouseButtonEvent &even
     if (event.button != input::MouseButton::Left)
         return false;
     // The press is on the column under the pointer as it is made, whether or
-    // not the pointer moved since the menu last moved or appeared. While the
-    // mouse turns the camera the pointer is hidden and hovers nothing new.
-    if (!_game.isMouseLooking()) {
-        hoverAt(event.x, event.y);
-        pointMenuAt(glm::ivec2(event.x, event.y));
-    }
+    // not the pointer moved since the menu last moved or appeared.
+    hoverAt(event.x, event.y);
+    pointMenuAt(glm::ivec2(event.x, event.y));
     if (!columnsShown() || _selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size())
         return false;
 
@@ -480,14 +477,11 @@ bool SelectionOverlay::handleMouseWheel(const input::MouseWheelEvent &event) {
     // The wheel turns the column under the pointer as it turns, whether or
     // not the pointer moved since the menu last moved or appeared; in the
     // gaps of the columns' block it turns nothing, and the camera stays as it
-    // is. While the mouse turns the camera the pointer is hidden and hovers
-    // nothing new.
-    if (!_game.isMouseLooking()) {
-        const glm::ivec2 pointer = _game.pointerPosition();
-        pointMenuAt(pointer);
-        if (!hoverAt(pointer.x, pointer.y)) {
-            return pointedPartAt(pointer.x, pointer.y) == TargetMenuPart::Actions;
-        }
+    // is.
+    const glm::ivec2 pointer = _game.pointerPosition();
+    pointMenuAt(pointer);
+    if (!hoverAt(pointer.x, pointer.y)) {
+        return pointedPartAt(pointer.x, pointer.y) == TargetMenuPart::Actions;
     }
     if (!columnsShown() || _selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size())
         return false;
