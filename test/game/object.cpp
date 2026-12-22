@@ -1014,7 +1014,7 @@ public:
     std::vector<std::string> names;
 
     void draw(graphics::Mesh &, graphics::Material &material, const glm::mat4 &, const glm::mat4 &) override {
-        names.push_back(material.mainTexture()->get().name());
+        names.push_back(material.mainTexture()->name());
     }
 
     void drawSkinned(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &) override {}

@@ -64,11 +64,14 @@ void PBRRenderPass::withMaterialAppliedToContext(const Material &material, std::
     }
     auto &program = _shaderRegistry.get(kMatTypeToProgramId.at(material.type));
     _context.useProgram(program);
-    for (const auto &[unit, texture] : material.textures) {
-        _context.bindTexture(texture, unit);
+    const auto &textures = material.textures();
+    for (size_t unit = 0; unit < textures.size(); ++unit) {
+        if (textures[unit]) {
+            _context.bindTexture(*textures[unit], static_cast<int>(unit));
+        }
     }
-    if (material.textures.count(TextureUnits::envMapCube) > 0) {
-        auto &envMap = material.textures.at(TextureUnits::envMapCube).get();
+    if (material.texture<TextureUnits::envMapCube>()) {
+        auto &envMap = *material.texture<TextureUnits::envMapCube>();
         if (_options.pbr) {
             auto layer = _pbrTextures.findEnvMapDerivedLayer(envMap.name());
             if (layer) {
@@ -280,16 +283,16 @@ void PBRRenderPass::applyMaterialToLocals(const Material &material,
     locals.forceSightColor = material.forceSightColor;
     locals.illumination = material.illumination;
     locals.shellOffset = material.shellOffset;
-    if (auto mainTexture = material.mainTexture()) {
-        const auto &mainTex = mainTexture->get();
+    if (const Texture *mainTexture = material.mainTexture()) {
+        const auto &mainTex = *mainTexture;
         if (mainTex.features().waterAlpha != -1.0f) {
             locals.waterAlpha = mainTex.features().waterAlpha;
         }
     }
     locals.mainTexFrame = material.mainTexFrame;
     locals.hologramFrame = material.hologramFrame;
-    if (material.textures.count(TextureUnits::bumpMapArray) > 0) {
-        const auto &bumpmap = material.textures.at(TextureUnits::bumpMapArray).get();
+    if (const Texture *bumpmapTexture = material.texture<TextureUnits::bumpMapArray>()) {
+        const auto &bumpmap = *bumpmapTexture;
         locals.bumpMapFrame = material.bumpMapFrame;
         locals.bumpMapScale = bumpmap.features().bumpMapScaling;
     }
