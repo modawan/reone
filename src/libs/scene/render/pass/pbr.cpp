@@ -50,7 +50,7 @@ void PBRRenderPass::draw(Mesh &mesh,
     });
 }
 
-void PBRRenderPass::withMaterialAppliedToContext(const Material &material, std::function<void(ShaderProgram &)> block) {
+void PBRRenderPass::withMaterialAppliedToContext(const Material &material, FunctionRef<void(ShaderProgram &)> block) {
     static const std::unordered_map<MaterialType, std::string> kMatTypeToProgramId {
         {MaterialType::DirLightShadow, ShaderProgramId::dirLightShadows},     //
         {MaterialType::PointLightShadow, ShaderProgramId::pointLightShadows}, //

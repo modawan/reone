@@ -49,7 +49,7 @@ void RetroRenderPass::draw(Mesh &mesh,
     });
 }
 
-void RetroRenderPass::withMaterialAppliedToContext(const Material &material, std::function<void(ShaderProgram &)> block) {
+void RetroRenderPass::withMaterialAppliedToContext(const Material &material, FunctionRef<void(ShaderProgram &)> block) {
     static const std::unordered_map<MaterialType, std::string> kMatTypeToProgramId {
         {MaterialType::DirLightShadow, ShaderProgramId::dirLightShadows},     //
         {MaterialType::PointLightShadow, ShaderProgramId::pointLightShadows}, //

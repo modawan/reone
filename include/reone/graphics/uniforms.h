@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include "reone/system/functionref.h"
+
 #include "types.h"
 #include "uniformbuffer.h"
 
@@ -241,25 +243,25 @@ class IUniforms {
 public:
     virtual ~IUniforms() = default;
 
-    virtual void setGlobals(const std::function<void(GlobalUniforms &)> &block) = 0;
-    virtual void setLocals(const std::function<void(LocalUniforms &)> &block) = 0;
-    virtual void setBones(const std::function<void(BoneUniforms &)> &block) = 0;
+    virtual void setGlobals(FunctionRef<void(GlobalUniforms &)> block) = 0;
+    virtual void setLocals(FunctionRef<void(LocalUniforms &)> block) = 0;
+    virtual void setBones(FunctionRef<void(BoneUniforms &)> block) = 0;
     /**
      * Uploads the positions of a dangly mesh's vertices, up to
      * kMaxDanglyVertices of them. The rest of the block is left unwritten;
      * the shader does not read it.
      */
     virtual void setDangly(const std::vector<glm::vec4> &positions) = 0;
-    virtual void setParticles(const std::function<void(ParticleUniforms &)> &block) = 0;
-    virtual void setGrass(const std::function<void(GrassUniforms &)> &block) = 0;
-    virtual void setWalkmesh(const std::function<void(WalkmeshUniforms &)> &block) = 0;
+    virtual void setParticles(FunctionRef<void(ParticleUniforms &)> block) = 0;
+    virtual void setGrass(FunctionRef<void(GrassUniforms &)> block) = 0;
+    virtual void setWalkmesh(FunctionRef<void(WalkmeshUniforms &)> block) = 0;
     /**
      * Uploads the first \p count characters of a line of text, up to
      * kMaxTextChars. The rest of the block is left unwritten; the shader does
      * not read it.
      */
-    virtual void setText(const std::function<void(TextUniforms &)> &block, int count) = 0;
-    virtual void setScreenEffect(const std::function<void(ScreenEffectUniforms &)> &block) = 0;
+    virtual void setText(FunctionRef<void(TextUniforms &)> block, int count) = 0;
+    virtual void setScreenEffect(FunctionRef<void(ScreenEffectUniforms &)> block) = 0;
 };
 
 class Uniforms : public IUniforms, boost::noncopyable {
@@ -273,15 +275,15 @@ public:
     void init();
     void deinit();
 
-    void setGlobals(const std::function<void(GlobalUniforms &)> &block) override;
-    void setLocals(const std::function<void(LocalUniforms &)> &block) override;
-    void setBones(const std::function<void(BoneUniforms &)> &block) override;
+    void setGlobals(FunctionRef<void(GlobalUniforms &)> block) override;
+    void setLocals(FunctionRef<void(LocalUniforms &)> block) override;
+    void setBones(FunctionRef<void(BoneUniforms &)> block) override;
     void setDangly(const std::vector<glm::vec4> &positions) override;
-    void setParticles(const std::function<void(ParticleUniforms &)> &block) override;
-    void setGrass(const std::function<void(GrassUniforms &)> &block) override;
-    void setWalkmesh(const std::function<void(WalkmeshUniforms &)> &block) override;
-    void setText(const std::function<void(TextUniforms &)> &block, int count) override;
-    void setScreenEffect(const std::function<void(ScreenEffectUniforms &)> &block) override;
+    void setParticles(FunctionRef<void(ParticleUniforms &)> block) override;
+    void setGrass(FunctionRef<void(GrassUniforms &)> block) override;
+    void setWalkmesh(FunctionRef<void(WalkmeshUniforms &)> block) override;
+    void setText(FunctionRef<void(TextUniforms &)> block, int count) override;
+    void setScreenEffect(FunctionRef<void(ScreenEffectUniforms &)> block) override;
 
 private:
     bool _inited {false};

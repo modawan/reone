@@ -33,6 +33,7 @@ set(SYSTEM_HEADERS
     ${SYSTEM_INCLUDE_DIR}/exception/notimplemented.h
     ${SYSTEM_INCLUDE_DIR}/exception/validation.h
     ${SYSTEM_INCLUDE_DIR}/fileutil.h
+    ${SYSTEM_INCLUDE_DIR}/functionref.h
     ${SYSTEM_INCLUDE_DIR}/framerate.h
     ${SYSTEM_INCLUDE_DIR}/hexutil.h
     ${SYSTEM_INCLUDE_DIR}/jobs.h

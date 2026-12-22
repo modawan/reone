@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include "reone/system/functionref.h"
+
 #include "../pass.h"
 
 namespace reone {
@@ -135,7 +137,7 @@ private:
 
     void applyMaterialToLocals(const graphics::Material &material, graphics::LocalUniforms &locals);
 
-    void withMaterialAppliedToContext(const graphics::Material &material, std::function<void(graphics::ShaderProgram &)> block);
+    void withMaterialAppliedToContext(const graphics::Material &material, FunctionRef<void(graphics::ShaderProgram &)> block);
 };
 
 } // namespace scene
