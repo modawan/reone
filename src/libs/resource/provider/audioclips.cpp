@@ -19,6 +19,7 @@
 
 #include "reone/audio/clip.h"
 #include "reone/audio/format/mp3decoder.h"
+#include "reone/audio/format/opener.h"
 #include "reone/audio/format/wavreader.h"
 #include "reone/resource/resources.h"
 #include "reone/system/clock.h"
@@ -37,31 +38,22 @@ namespace resource {
 
 namespace {
 
-/** The format a clip's bytes are in. */
-enum class ClipFormat {
-    Mp3,
-    Wav
-};
-
-/** A clip's bytes, read and ready to decode. */
+/** A clip's bytes, read and ready to decode, and the format their resource type gives. */
 struct ClipBytes {
-    ClipFormat format {ClipFormat::Wav};
+    SoundFormat format {SoundFormat::Wav};
     ByteBuffer data;
 };
 
 /**
- * Decodes a clip's bytes. It touches nothing else, so it runs on any thread.
- * It gives up between frames once \p stop says the clip is no longer wanted.
+ * Decodes a clip's bytes as what they hold, which their format decides only
+ * where they say nothing clear. It touches nothing else, so it runs on any
+ * thread. It gives up between frames once \p stop says the clip is no longer
+ * wanted.
  */
 std::shared_ptr<AudioClip> decodeClip(ClipBytes bytes, const std::function<bool()> &stop = nullptr) {
-    if (bytes.format == ClipFormat::Mp3) {
-        auto decoder = Mp3Decoder(std::move(bytes.data));
-        return AudioClip::decodeWhole(decoder, stop);
-    }
     auto stream = MemoryInputStream(bytes.data);
     auto mp3DecoderFactory = Mp3DecoderFactory();
-    auto reader = WavReader(stream, mp3DecoderFactory);
-    auto decoder = reader.load();
+    auto decoder = openSound(stream, bytes.format, WavReader::kWholeRun, mp3DecoderFactory);
     return decoder ? AudioClip::decodeWhole(*decoder, stop) : nullptr;
 }
 
@@ -115,13 +107,13 @@ public:
     std::optional<ClipBytes> next(ResourceReads &reads) {
         if (_stage == Stage::Mp3) {
             if (auto mp3 = findClipData(_resources, _streamResources, _resRef, ResType::Mp3, reads, _streamedFailed, _fromStreams)) {
-                return ClipBytes {ClipFormat::Mp3, std::move(mp3->data)};
+                return ClipBytes {SoundFormat::Mp3, std::move(mp3->data)};
             }
             _stage = Stage::Wav;
         }
         if (_stage == Stage::Wav) {
             if (auto wav = findClipData(_resources, _streamResources, _resRef, ResType::Wav, reads, _streamedFailed, _fromStreams)) {
-                return ClipBytes {ClipFormat::Wav, std::move(wav->data)};
+                return ClipBytes {SoundFormat::Wav, std::move(wav->data)};
             }
             _stage = Stage::Done;
         }

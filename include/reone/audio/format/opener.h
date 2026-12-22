@@ -1,0 +1,54 @@
+/*
+ * Copyright (c) 2020-2023 The reone project contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+#include "reone/system/stream/input.h"
+
+#include "../decoder.h"
+
+namespace reone {
+
+namespace audio {
+
+class IMp3DecoderFactory;
+
+/** What a sound is taken to be where its bytes do not say. */
+enum class SoundFormat {
+    Mp3,
+    Wav
+};
+
+/**
+ * A decoder for the sound \p sound holds from where it stands, chosen by what
+ * its first bytes say it is: a WAV, the games' wrapped WAV or an MP3. Where
+ * they say nothing clear, it is taken to be \p assumed. No more than its
+ * first 482 bytes are looked at, and the stream is left where it stood for
+ * the decoder, which reads it alone from then on. The stream must outlive
+ * the decoder.
+ *
+ * @param wavRunSize the most of a WAV's PCM or IMA ADPCM data one run holds,
+ *        as WavReader takes it: WavReader::kWholeRun for the whole sound in
+ *        one run
+ * @return the decoder; null for a WAV with no data chunk
+ * @throws ValidationException when the bytes are of a kind no decoder here reads
+ */
+std::unique_ptr<IAudioDecoder> openSound(IInputStream &sound, SoundFormat assumed, uint32_t wavRunSize, IMp3DecoderFactory &mp3DecoderFactory);
+
+} // namespace audio
+
+} // namespace reone
