@@ -20,6 +20,7 @@
 #include "reone/audio/di/module.h"
 #include "reone/game/di/module.h"
 #include "reone/game/game.h"
+#include "reone/game/positionlog.h"
 #include "reone/graphics/di/module.h"
 #include "reone/graphics/window.h"
 #include "reone/gui/di/module.h"
@@ -96,6 +97,7 @@ private:
     std::deque<std::string> _scriptedCommands;
     int _scriptPauseFrames {0};
     std::optional<CaptureRequest> _captureRequest;
+    std::optional<game::PositionLog> _positionLog;
     bool _scriptQuitRequested {false};
 
     bool _showCursor {true};
@@ -115,6 +117,7 @@ private:
     void initAutomationCommands();
     void processScriptedCommands(bool &quit);
     void captureIfRequested(bool &quit);
+    void capturePositionsIfRequested();
     void captureFrame(const std::filesystem::path &path);
     std::filesystem::path numberedCapturePath(const CaptureRequest &request) const;
 

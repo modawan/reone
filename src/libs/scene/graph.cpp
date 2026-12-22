@@ -220,6 +220,12 @@ void SceneGraph::releaseUnheldNodes() {
     }
 }
 
+void SceneGraph::forEachModelRoot(const std::function<void(const ModelSceneNode &)> &visit) const {
+    for (const auto &root : _modelRoots) {
+        visit(*root);
+    }
+}
+
 void SceneGraph::addRoot(std::shared_ptr<ModelSceneNode> node) {
     _modelRoots.push_back(std::move(node));
 }
