@@ -510,6 +510,9 @@ static constexpr float kMinimumProgressSpeed = kReferenceFrameRate / 100.0f;
 // A walk that sets out within a tenth of a metre of its point steps onto it at
 // once, whatever its range.
 static constexpr float kArrivalSnapDistance2 = 0.01f;
+// How far round a creature off the walkable ground a spot on it is looked for
+// that a walk can set out from.
+static constexpr float kWalkStartSearchRadius = 2.0f;
 static constexpr int kMaximumDamageEffectModifier = 36;
 static constexpr int kMaximumElementalDamageBonus = 108;
 static constexpr int kBaseDamageFlag = 0x4000;
@@ -10206,7 +10209,68 @@ static float remainingPathLength(const std::vector<glm::vec3> &points, uint32_t 
     return length;
 }
 
-bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float dt,
+// How near the moved end of a walk ends it: no farther from the destination
+// than the walk may end.
+static float rangeToMovedEnd(const glm::vec3 &destination, const glm::vec3 &end, float range) {
+    return std::max(0.0f, range - glm::distance(glm::vec2(destination), glm::vec2(end)));
+}
+
+std::optional<glm::vec3> Creature::walkEndNear(Area &area, const glm::vec3 &destination) const {
+    const Pathfinder &pf = area.pathfinder();
+    // A destination above or below walkable ground is walked to on it. One no
+    // path reaches is not walked toward.
+    const glm::vec3 ground {destination.x, destination.y, area.groundHeight(destination, Area::GroundFace::Locating)};
+    if (pathExists(pf, ground, ground)) {
+        return pathExists(pf, _position, ground) ? std::make_optional(ground) : std::nullopt;
+    }
+    const auto nearest = nearestReachablePoint(pf, _position, destination);
+    if (!nearest) {
+        return std::nullopt;
+    }
+    // The creature keeps clear of the edge of the ground where there is room.
+    const glm::vec2 inward {glm::vec2(*nearest) - glm::vec2(destination)};
+    if (glm::dot(inward, inward) > kArrivalSnapDistance2) {
+        glm::vec3 clear {glm::vec2(*nearest) + _personalSpace * glm::normalize(inward), nearest->z};
+        clear.z = area.groundHeight(clear, Area::GroundFace::Locating);
+        if (pathExists(pf, _position, clear)) {
+            return clear;
+        }
+    }
+    return nearest;
+}
+
+bool Creature::planPath(Area &area, const glm::vec3 &destination, float distance) {
+    Pathfinder &pf = area.pathfinder();
+    _movedWalkEnd.reset();
+    _path = createPath(pf, _position, destination);
+    if (_path || pathExists(pf, _position, destination)) {
+        return _path.has_value();
+    }
+    if (!pathExists(pf, _position, _position)) {
+        const auto start = area.computeSafeLocation(_position, kWalkStartSearchRadius, *this, true);
+        if (!start || !pathExists(pf, *start, *start)) {
+            return false;
+        }
+        setPosition(*start);
+        area.determineObjectRoom(*this);
+    }
+    if (!pathExists(pf, _position, destination)) {
+        const auto end = walkEndNear(area, destination);
+        if (!end) {
+            return false;
+        }
+        // A creature already there gets no nearer by walking.
+        const float range = rangeToMovedEnd(destination, *end, distance);
+        if (getSquareDistanceTo(glm::vec2(*end)) <= std::max(range * range, kArrivalSnapDistance2)) {
+            return false;
+        }
+        _movedWalkEnd = MovedWalkEnd {destination, *end};
+    }
+    _path = createPath(pf, _position, _movedWalkEnd ? _movedWalkEnd->end : destination);
+    return _path.has_value();
+}
+
+bool Creature::navigateTo(const glm::vec3 &destination, bool run, float distance, float dt,
                           std::optional<std::reference_wrapper<const Object>> pathTarget,
                           bool straight) {
     R_PROFILE_ZONE("Creature::navigateTo");
@@ -10232,14 +10296,26 @@ bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float
     if (_path && executing && _pathNode.lock() != executing) {
         clearPath();
     }
-    // A destination that has moved well away from where the path leads, as a
-    // creature being walked to or followed walks off, is planned for again.
+    // A destination that has moved well away from the one the path was planned
+    // for, as a creature being walked to or followed walks off, is planned for
+    // again.
     if (_path) {
-        const glm::vec2 plannedTo {getLastPathPoint(pf, *_path)};
-        const float allowance = std::max(kReplanFloor, kReplanShareOfDistance * glm::distance(glm::vec2(_position), glm::vec2(dest)));
-        if (glm::distance2(plannedTo, glm::vec2(dest)) > allowance * allowance) {
+        const glm::vec2 plannedTo {_movedWalkEnd ? _movedWalkEnd->destination : getLastPathPoint(pf, *_path)};
+        const float allowance = std::max(kReplanFloor, kReplanShareOfDistance * glm::distance(glm::vec2(_position), glm::vec2(destination)));
+        if (glm::distance2(plannedTo, glm::vec2(destination)) > allowance * allowance) {
             clearPath();
         }
+    }
+    // A walk toward a destination off the walkable ground is to where its path
+    // leads, and ends no farther from the destination than it may.
+    if (!_path) {
+        _movedWalkEnd.reset();
+    }
+    const float range = distance;
+    glm::vec3 dest {destination};
+    if (_movedWalkEnd) {
+        dest = _movedWalkEnd->end;
+        distance = rangeToMovedEnd(destination, dest, range);
     }
 
     // A creature within reach of the destination but without a clear line to
@@ -10285,12 +10361,9 @@ bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float
     }
 
     if (_path && !updatePath(pf, *_path, position())) {
-        // Lost the path and cannot recalculate: the walk stops.
+        // Lost the path and cannot recalculate: the walk is planned again.
         releasePath(pf, *_path);
         _path = std::nullopt;
-        _navigationFailed = true;
-        setMovementType(MovementType::None);
-        return false;
     }
 
     // Advance on path.
@@ -10421,12 +10494,11 @@ bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float
     // Find a path and start following it.
     _avoidance.bumps = 0;
     _avoidance.walkEnded = false;
-    _path = createPath(pf, position(), dest);
-    if (!_path) {
-        // No path is found either when none reaches the destination or when
-        // every path slot is taken. Only the first is a failure, and the walk
-        // stops: the second plans again next frame.
-        _navigationFailed = !pathExists(pf, position(), dest);
+    if (!planPath(area, destination, _walksOntoPoint ? 0.0f : range)) {
+        // No path is found either when none leads any nearer the destination
+        // or when every path slot is taken. Only the first is a failure, and
+        // the walk stops: the second plans again next frame.
+        _navigationFailed = !_movedWalkEnd && !pathExists(pf, position(), destination);
         if (_navigationFailed) {
             setMovementType(MovementType::None);
         }
@@ -10434,13 +10506,13 @@ bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float
     }
     _pathNode = walkingNode();
     if (straight) {
-        setPathPoints(pf, *_path, {_position, dest}, 1);
+        setPathPoints(pf, *_path, {_position, _movedWalkEnd ? _movedWalkEnd->end : destination}, 1);
     }
     _pathVelocity = {0.0f, 0.0f, 0.0f};
     _attemptedMovementTarget = pathTarget ? _game.getObjectById(pathTarget->get().id()) : nullptr;
     resetBlockingCreature();
 
-    return navigateTo(dest, run, distance, dt, pathTarget, straight);
+    return navigateTo(destination, run, range, dt, pathTarget, straight);
 }
 
 Creature::Bump Creature::bumpIntoCreature(const std::shared_ptr<Creature> &blocker, Pathfinder &pf, const glm::vec2 &stepDir) {
@@ -10670,6 +10742,7 @@ bool Creature::pushAside(Creature &other, glm::vec3 a, glm::vec3 b, const glm::v
 
 void Creature::planStraightPath(const glm::vec3 &point) {
     clearPath();
+    _movedWalkEnd.reset();
     Pathfinder &pf = _game.module()->area()->pathfinder();
     _avoidance.bumps = 0;
     _avoidance.walkEnded = false;

@@ -5531,7 +5531,7 @@ TEST(CreatureBlockedByCreature, a_checked_move_to_an_occupied_spot_ends_against_
 
 // A forced move (ActionForceMoveToObject) that a creature ends short of its
 // target does not end there: it carries on to its deadline and then jumps to
-// the target, as it does when no path reaches it.
+// the target.
 TEST(CreatureBlockedByCreature, a_forced_move_to_an_occupied_spot_runs_to_its_deadline_and_jumps) {
     BlockedDoorFixtureBase fixture;
     testSceneGraph(fixture.engine);
@@ -5934,6 +5934,42 @@ TEST(CreatureNavigationFailure, a_move_to_an_object_in_another_room_no_path_reac
 
     EXPECT_TRUE(npc->navigationFailed());
     EXPECT_TRUE(action->isCompleted());
+}
+
+// An exit waypoint often lies past the edge of the ground. The walk goes as
+// far as the ground does and ends there.
+TEST(CreatureNavigationFailure, a_move_to_a_point_off_the_walkmesh_ends_as_near_it_as_the_ground_goes) {
+    BlockedDoorFixture fixture;
+    loadTwoRoomWalkmesh(*fixture.area);
+    auto npc = fixture.addCreature("k_def_blocked01");
+
+    auto action = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(glm::vec3(6.5f, 0.0f, 0.0f), 0.0f), false);
+    npc->addAction(action);
+    for (int i = 0; i < 200 && !action->isCompleted(); ++i) {
+        action->execute(action, *npc, 0.1f);
+    }
+
+    EXPECT_TRUE(action->isCompleted());
+    EXPECT_FALSE(npc->navigationFailed());
+    EXPECT_GT(npc->position().x, 3.0f);
+    EXPECT_LE(npc->position().x, 5.0f);
+}
+
+// A point a script picks may lie well above or below the ground. The walk goes
+// to the ground at that spot.
+TEST(CreatureNavigationFailure, a_move_to_a_point_under_the_ground_walks_to_the_ground_over_it) {
+    BlockedDoorFixture fixture;
+    loadTwoRoomWalkmesh(*fixture.area);
+    auto npc = fixture.addCreature("k_def_blocked01");
+
+    auto action = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(glm::vec3(3.0f, 0.0f, -5.0f), 0.0f), false);
+    npc->addAction(action);
+    for (int i = 0; i < 200 && !action->isCompleted(); ++i) {
+        action->execute(action, *npc, 0.1f);
+    }
+
+    EXPECT_TRUE(action->isCompleted());
+    EXPECT_NEAR(3.0f, npc->position().x, 0.1f);
 }
 
 namespace {

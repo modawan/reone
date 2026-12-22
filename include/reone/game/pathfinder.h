@@ -122,6 +122,11 @@ void uniwalkFinalize(struct Uniwalk &uni);
 std::optional<Path> createPath(Pathfinder &pf, const glm::vec3 &from, const glm::vec3 &to);
 /** Whether the walkmesh joins two points, without holding a path. */
 bool pathExists(const Pathfinder &pf, const glm::vec3 &from, const glm::vec3 &to);
+/**
+ * The point nearest to \p to, just in from the edge of the ground, that the
+ * walkmesh joins to \p from; none when \p from is off the walkmesh.
+ */
+std::optional<glm::vec3> nearestReachablePoint(const Pathfinder &pf, const glm::vec3 &from, const glm::vec3 &to);
 bool updatePath(Pathfinder &pf, Path p, const glm::vec3 &current);
 void releasePath(Pathfinder &pf, Path path);
 

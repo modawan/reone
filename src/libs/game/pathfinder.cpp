@@ -684,6 +684,65 @@ bool pathExists(const Pathfinder &pf, const glm::vec3 &from, const glm::vec3 &to
     return pf.uni.regions[fromFace] == pf.uni.regions[toFace];
 }
 
+static glm::vec3 nearestPointOnSegment(const glm::vec3 &a, const glm::vec3 &b, const glm::vec3 &point) {
+    const glm::vec3 side {b - a};
+    const float length2 = glm::dot(side, side);
+    return length2 > 0.0f ? a + glm::clamp(glm::dot(point - a, side) / length2, 0.0f, 1.0f) * side : a;
+}
+
+static glm::vec3 nearestPointOnFace(const Uniwalk &uni, const Uniface &face, const glm::vec3 &point) {
+    const glm::vec3 &a = uni.vertices[face.vertices[0]];
+    const glm::vec3 &b = uni.vertices[face.vertices[1]];
+    const glm::vec3 &c = uni.vertices[face.vertices[2]];
+    const glm::vec3 normal {glm::cross(b - a, c - a)};
+    const float length2 = glm::dot(normal, normal);
+    if (length2 > 0.0f) {
+        const glm::vec3 below {point - glm::dot(point - a, normal) / length2 * normal};
+        if (glm::dot(glm::cross(b - a, below - a), normal) >= 0.0f &&
+            glm::dot(glm::cross(c - b, below - b), normal) >= 0.0f &&
+            glm::dot(glm::cross(a - c, below - c), normal) >= 0.0f) {
+            return below;
+        }
+    }
+    glm::vec3 nearest {nearestPointOnSegment(a, b, point)};
+    for (const glm::vec3 &candidate : {nearestPointOnSegment(b, c, point), nearestPointOnSegment(c, a, point)}) {
+        if (glm::distance2(candidate, point) < glm::distance2(nearest, point)) {
+            nearest = candidate;
+        }
+    }
+    return nearest;
+}
+
+// How far in from the edge of its face the end of a walk lies. A step onto the
+// very edge can count as one onto the wall beside the ground, and is refused.
+static constexpr float kWalkEndInset = 0.01f;
+
+std::optional<glm::vec3> nearestReachablePoint(const Pathfinder &pf, const glm::vec3 &from, const glm::vec3 &to) {
+    const uint32_t fromFace = findFaceAt(pf.uni, from);
+    if (fromFace == UINT32_MAX) {
+        return std::nullopt;
+    }
+    std::optional<glm::vec3> nearest;
+    for (size_t i = 0; i < pf.uni.faces.size(); ++i) {
+        if (pf.uni.regions[i] != pf.uni.regions[fromFace]) {
+            continue;
+        }
+        const Uniface &face = pf.uni.faces[i];
+        glm::vec3 candidate {nearestPointOnFace(pf.uni, face, to)};
+        const glm::vec3 inward {face.centroid - candidate};
+        const float length = glm::length(inward);
+        if (length > kWalkEndInset) {
+            candidate += inward * (kWalkEndInset / length);
+        }
+        // No path is found to a point on an upright face, or to one under
+        // another part of the ground.
+        if ((!nearest || glm::distance2(candidate, to) < glm::distance2(*nearest, to)) && pathExists(pf, from, candidate)) {
+            nearest = candidate;
+        }
+    }
+    return nearest;
+}
+
 std::optional<Path> createPath(Pathfinder &pf, const glm::vec3 &from, const glm::vec3 &to) {
     R_PROFILE_ZONE("createPath");
     for (int32_t i = 0; i < pf.paths.size(); ++i) {

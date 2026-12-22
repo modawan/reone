@@ -1547,17 +1547,18 @@ public:
 
     // Pathfinding
     /**
-     * Walk toward \p dest until within \p distance of it. A creature already
-     * within that distance of it, but without a clear line to it, walks all
-     * the way onto it instead, until that walk ends.
+     * Walk toward \p destination until within \p distance of it. A creature
+     * already within that distance of it, but without a clear line to it,
+     * walks all the way onto it instead, until that walk ends. Toward a
+     * destination off the walkable ground it walks as near as it can get.
      * @param pathTarget the object a planned path is recorded as heading for
      * @param straight a new path is planned along the straight line to the
      *        destination, rather than round what lies between
      */
-    bool navigateTo(const glm::vec3 &dest, bool run, float distance, float dt,
+    bool navigateTo(const glm::vec3 &destination, bool run, float distance, float dt,
                     std::optional<std::reference_wrapper<const Object>> pathTarget = std::nullopt,
                     bool straight = false);
-    /** The last navigateTo found no way to its destination. */
+    /** The last navigateTo found no way to its destination, nor any nearer it. */
     bool navigationFailed() const { return _navigationFailed; }
 
     /** Where the creature goes to use an object, and how near that point it must come. */
@@ -2795,6 +2796,12 @@ private:
     bool _navigationFailed {false};
     /** See walkEndedShort. */
     bool _walkEndedShort {false};
+    /** A destination off the walkable ground, or not at its height, and the end there or near it that the path leads to instead. */
+    struct MovedWalkEnd {
+        glm::vec3 destination;
+        glm::vec3 end;
+    };
+    std::optional<MovedWalkEnd> _movedWalkEnd;
     /** The path under way walks all the way onto its destination. */
     bool _walksOntoPoint {false};
     /**
@@ -3151,6 +3158,20 @@ private:
      */
     Avoidance plotPathAroundCreature(const std::shared_ptr<Creature> &blocker, Pathfinder &pf, const glm::vec2 &stepDir,
                                      bool &side);
+    /**
+     * Where a walk toward a destination off the walkable ground, or not at its
+     * height, ends: on the ground at that spot, or as near it as the creature
+     * can walk.
+     */
+    std::optional<glm::vec3> walkEndNear(Area &area, const glm::vec3 &destination) const;
+    /**
+     * Plans the path of a walk that ends within \p distance of a
+     * destination, or in _movedWalkEnd for one off the walkable ground. A
+     * creature off that ground itself is first put on it close by.
+     *
+     * @return whether the creature has a path to walk
+     */
+    bool planPath(Area &area, const glm::vec3 &destination, float distance);
     /** Drop any walk under way and plan one along the straight line to a point. */
     void planStraightPath(const glm::vec3 &point);
     /** Gives the path back once the walk it was planned for has left the queue. */
