@@ -168,14 +168,18 @@ private:
 
     std::unique_ptr<ProjectedBeam> _projectedBeam;
 
+    // Kept between draws, so drawing a skinned or dangly mesh does not allocate.
+    std::vector<glm::mat4> _skinBones;
+    std::vector<glm::vec4> _danglyPositions;
+
     void initTextures();
     void initDanglyMesh();
 
     void refreshAdditionalTextures();
 
     bool isLightingEnabled() const;
-    /** The skinning transforms of the bones, in this node's space. */
-    std::vector<glm::mat4> buildSkinBoneTransforms() const;
+    /** Fills _skinBones with the skinning transforms of the bones, in this node's space. */
+    void buildSkinBoneTransforms();
     /** Draws the mesh, skinned or dangling as it is, with \p material. */
     void drawWithMaterial(IRenderPass &pass, graphics::Material &material);
     /** Adds \p texture to \p material as its main texture, at its current frame if it has frames. */
