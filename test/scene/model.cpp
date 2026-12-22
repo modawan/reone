@@ -1679,6 +1679,45 @@ TEST(ModelSceneNode, should_animate_every_node_of_a_number) {
     EXPECT_NEAR(4.0f, fixture.node->getNodeByName("twin")->localTransform()[3].y, 1e-5);
 }
 
+// A node's pose is its size, then its turn, then its place, in a clip as in a
+// blend into it from a node sized unevenly.
+TEST(ModelSceneNode, should_pose_a_node_by_its_size_turn_and_place) {
+    // Arbitrary poses, turned about different axes.
+    const glm::vec3 fromPlace {1.0f, 2.0f, 3.0f};
+    const glm::quat fromTurn {glm::angleAxis(0.7f, glm::normalize(glm::vec3(1.0f, 2.0f, 3.0f)))};
+    const glm::vec3 fromSize {1.5f, 0.5f, 2.0f};
+    const glm::vec3 toPlace {-2.0f, 0.5f, 4.0f};
+    const glm::quat toTurn {glm::angleAxis(1.1f, glm::normalize(glm::vec3(-1.0f, 0.5f, 2.0f)))};
+    const float toSize = 0.75f;
+    const float transitionTime = 0.5f;
+    auto posed = makeHoldClip("posed", 1.0f, transitionTime, {});
+    auto &arm = *posed->rootNode()->children().front();
+    arm.vectorTracks()[ControllerTypes::position].add(0.0f, toPlace);
+    arm.quaternionTracks()[ControllerTypes::orientation].add(0.0f, toTurn);
+    arm.floatTracks()[ControllerTypes::scale].add(0.0f, toSize);
+    BlendFixture fixture({makeHoldClip("still", 1.0f, 0.0f, {}), posed});
+    auto &shownArm = *fixture.node->getNodeByName("arm");
+    shownArm.setLocalTransform(glm::translate(fromPlace) * glm::mat4_cast(fromTurn) * glm::scale(fromSize));
+    auto expectPose = [&shownArm](const glm::vec3 &place, const glm::quat &turn, const glm::vec3 &size) {
+        const glm::mat4 expected = glm::translate(place) * glm::mat4_cast(turn) * glm::scale(size);
+        for (int column = 0; column < 4; ++column) {
+            for (int row = 0; row < 4; ++row) {
+                EXPECT_NEAR(expected[column][row], shownArm.localTransform()[column][row], 1e-5f) << "column " << column << " row " << row;
+            }
+        }
+    };
+
+    fixture.play("still", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    fixture.play("posed", AnimationFlags::loopBlend);
+    fixture.node->update(kReferenceFrameTime);
+    const float weight = kReferenceFrameTime / transitionTime;
+    expectPose(glm::mix(fromPlace, toPlace, weight), glm::slerp(fromTurn, toTurn, weight), glm::mix(fromSize, glm::vec3(toSize), weight));
+
+    fixture.node->update(transitionTime);
+    expectPose(toPlace, toTurn, glm::vec3(toSize));
+}
+
 // A node's index follows the depth-first order in which a skin names its
 // bones, so a branch comes in full before the next one.
 TEST(ModelSceneNode, should_index_nodes_depth_first) {
