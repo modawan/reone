@@ -115,14 +115,14 @@ public:
         AnimationProperties properties;
         float time {0.0f};
         bool startEventsDue {false}; /**< the channel has yet to move, and passes the events at the end it starts from when it does */
-        std::unordered_map<uint16_t, AnimationState> stateByNodeNumber;
+        std::unordered_map<uint32_t, AnimationState> stateByIndex;
         bool freeze {false};     /**< channel time is not to be updated */
         bool transition {false}; /**< blending in over the channel beneath */
         bool finished {false};   /**< finished channels will be erased from the queue */
         float weight {1.0f};     /**< how far a layer pulls the nodes toward its own state, or how far through its transition a channel blending in is */
         float pull {0.0f};       /**< share of the rest of their way a channel blending in, or a layer over nodes nothing beneath animates, pulls its nodes this frame */
-        std::vector<std::optional<glm::mat4>> shownByNodeNumber; /**< a layer's result last frame at each node it moved, by node number, before newer layers */
-        std::vector<AnimationState> shownValuesByNodeNumber;     /**< a layer's values last frame at each node it keyed them on, by node number, before newer layers */
+        std::vector<std::optional<glm::mat4>> shownByIndex; /**< a layer's result last frame at each node it moved, by the node's index, before newer layers */
+        std::vector<AnimationState> shownValuesByIndex;     /**< a layer's values last frame at each node it keyed them on, by the node's index, before newer layers */
 
         AnimationChannel(graphics::Animation &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties) :
             anim(&anim),
@@ -190,6 +190,9 @@ public:
      */
     bool pointerPassesThrough() const { return _pointerPassesThrough; }
 
+    /** The node made from the model node of \p index (ModelNode::index), or null past the last. */
+    ModelNodeSceneNode *getNodeByIndex(uint32_t index);
+    /** The first node with the number, or null. */
     ModelNodeSceneNode *getNodeByNumber(uint16_t number);
     ModelNodeSceneNode *getNodeByName(const std::string &name);
 
@@ -436,7 +439,7 @@ private:
 
     // Lookups
 
-    std::unordered_map<uint16_t, ModelNodeSceneNode *> _nodeByNumber;
+    std::vector<ModelNodeSceneNode *> _nodes; /**< by index (ModelNode::index) */
     std::unordered_map<std::string, ModelNodeSceneNode *> _nodeByName;
     std::unordered_map<std::string, SceneNode *> _attachments;
 
@@ -455,18 +458,18 @@ private:
     /**
      * Each node's pose beneath the layers last frame: what the base channels
      * gave it or, where nothing animated it, where it stood. Blends pull from
-     * it, so the layers over a node do not feed back into them. By node
-     * number.
+     * it, so the layers over a node do not feed back into them. By the
+     * node's index.
      */
-    std::vector<std::optional<glm::mat4>> _basePoseByNodeNumber;
+    std::vector<std::optional<glm::mat4>> _basePoseByIndex;
 
     /**
      * Each part's values beneath the layers last frame, as its pose is kept
-     * in _basePoseByNodeNumber: what the base channels gave a value or, where
-     * none keyed it, what the part showed. By node number; the transform is
+     * in _basePoseByIndex: what the base channels gave a value or, where none
+     * keyed it, what the part showed. By the node's index; the transform is
      * not used.
      */
-    std::vector<AnimationState> _baseValuesByNodeNumber;
+    std::vector<AnimationState> _baseValuesByIndex;
 
     // END Animation
 
@@ -510,9 +513,9 @@ private:
     void updateAnimationChannel(AnimationChannel &channel, float dt);
     void rearmSingleEmitters(const std::string &animationRoot);
     void computeAnimationStates(AnimationChannel &channel, float time, const graphics::ModelNode &modelNode, const graphics::ModelNode &animNode);
-    void applyAnimationStates(const graphics::ModelNode &modelNode, size_t layers);
-    /** A node's pose beneath the layers last frame (see _basePoseByNodeNumber). */
-    glm::mat4 basePose(uint16_t number, const SceneNode &node) const;
+    void applyAnimationStates(size_t layers);
+    /** A node's pose beneath the layers last frame (see _basePoseByIndex). */
+    glm::mat4 basePose(uint32_t index, const SceneNode &node) const;
     /**
      * Gives \p into every value but the transform that \p from keys; with
      * \p onlyMissing, only those \p into does not key yet.

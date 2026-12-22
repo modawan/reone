@@ -34,10 +34,9 @@ public:
     using KeyframeTrackMap = std::unordered_map<ControllerType, KeyframeTrack<Value>>;
 
     struct Skin {
-        std::vector<uint32_t> boneSerial;     /**< node index per bone in depth-first order */
-        std::vector<uint16_t> boneNodeNumber; /**< node number per bone */
-        std::vector<float> boneMap;           /**< bone index per node in depth-first order */
-        std::vector<glm::mat4> boneMatrices;  /**< each matrix is inverse of bone transform in this node space */
+        std::vector<uint32_t> boneSerial;    /**< node index per bone in depth-first order (ModelNode::index) */
+        std::vector<float> boneMap;          /**< bone index per node in depth-first order */
+        std::vector<glm::mat4> boneMatrices; /**< each matrix is inverse of bone transform in this node space */
     };
 
     struct UVAnimation {
@@ -180,13 +179,21 @@ public:
 
     bool isAnimated() const { return _animated; }
 
+    /** The number by which animations find the node. Nodes of a model can share one. */
     uint16_t number() const { return _number; }
+    /**
+     * Where the node comes among its model's, counted from 0 depth first, so
+     * a node comes after its parent. No other node of the model has it. The
+     * model gives it; the nodes of an animation have none.
+     */
+    uint32_t index() const { return _index; }
     const std::string &name() const { return _name; }
     uint16_t flags() const { return _flags; }
     const ModelNode *parent() const { return _parent; }
     const std::vector<std::shared_ptr<ModelNode>> &children() const { return _children; }
 
     void setFlags(uint16_t flags) { _flags = flags; }
+    void setIndex(uint32_t index) { _index = index; }
 
     // Transformations
 
@@ -247,6 +254,7 @@ public:
 
 private:
     uint16_t _number;
+    uint32_t _index {0};
     std::string _name;
     ModelNode *_parent;
     bool _animated;

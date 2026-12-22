@@ -322,9 +322,9 @@ TEST(MeshSceneNode, should_place_skinned_vertices_by_their_bones_when_the_skin_n
     skinMesh->diffuseMap = "some_texture";
     skinMesh->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
     skinMesh->skin = std::make_shared<ModelNode::Skin>();
-    skinMesh->skin->boneSerial = {0};
-    skinMesh->skin->boneNodeNumber = {1};
-    skinMesh->skin->boneMatrices = {glm::inverse(glm::inverse(skinNode->localTransform()) * bone->localTransform())};
+    // The bone comes right after the root.
+    skinMesh->skin->boneSerial = {1};
+    skinMesh->skin->boneMatrices = {glm::mat4(1.0f), glm::inverse(glm::inverse(skinNode->localTransform()) * bone->localTransform())};
     skinNode->setMesh(skinMesh);
     fixture.rootNode->addChild(skinNode);
     fixture.build();
@@ -344,8 +344,31 @@ TEST(MeshSceneNode, should_place_skinned_vertices_by_their_bones_when_the_skin_n
     // Float rounding over a few matrix products.
     const float tolerance = 1e-5f;
     const glm::vec4 drawn = pass.transform * pass.bones[0] * vertex;
-    const glm::vec4 expected = boneNode.absoluteTransform() * skinMesh->skin->boneMatrices[0] * vertex;
+    const glm::vec4 expected = boneNode.absoluteTransform() * skinMesh->skin->boneMatrices[1] * vertex;
     for (int i = 0; i < 4; ++i) {
         EXPECT_NEAR(expected[i], drawn[i], tolerance) << "component " << i;
     }
+}
+
+// Some bodies number two of their nodes alike; a skin says which is its bone.
+TEST(MeshSceneNode, should_follow_the_bone_a_skin_names_among_nodes_of_one_number) {
+    // given two nodes of one number, the skin's bone the first of them
+    MeshFixture fixture;
+    const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
+    fixture.rootNode->addChild(std::make_shared<ModelNode>(1, "bone", glm::vec3(0.0f, 0.0f, 1.0f), identity, true, fixture.rootNode.get()));
+    fixture.rootNode->addChild(std::make_shared<ModelNode>(1, "twin", glm::vec3(0.0f, 0.0f, 5.0f), identity, true, fixture.rootNode.get()));
+    auto skinMesh = fixture.addMesh(2, "skin", "some_texture");
+    skinMesh->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
+    skinMesh->skin = std::make_shared<ModelNode::Skin>();
+    skinMesh->skin->boneSerial = {1};
+    skinMesh->skin->boneMatrices = {glm::mat4(1.0f), glm::mat4(1.0f)};
+    fixture.build();
+
+    // when
+    SkinnedDrawRecorder pass;
+    fixture.meshNode("skin").render(pass);
+
+    // then
+    ASSERT_FALSE(pass.bones.empty());
+    EXPECT_NEAR(1.0f, (pass.transform * pass.bones[0])[3].z, 1e-5);
 }

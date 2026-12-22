@@ -615,14 +615,10 @@ void MeshSceneNode::buildSkinBoneTransforms() {
     const auto &skin = *_modelNode.mesh()->skin;
     _skinBones.assign(kMaxBones, glm::mat4(1.0f));
     for (size_t i = 0; i < kMaxBones; ++i) {
-        if (i >= skin.boneNodeNumber.size()) {
+        if (i >= skin.boneSerial.size()) {
             break;
         }
-        uint16_t nodeNumber = skin.boneNodeNumber[i];
-        if (nodeNumber == 0xffff) {
-            continue;
-        }
-        auto bone = _model.getNodeByNumber(nodeNumber);
+        auto bone = _model.getNodeByIndex(skin.boneSerial[i]);
         if (!bone) {
             continue;
         }

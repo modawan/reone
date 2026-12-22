@@ -357,8 +357,8 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
         ensureInModel({qBoneArrayDef.offset, numBones}, 4 * sizeof(float));
         ensureInModel({tBoneArrayDef.offset, numBones}, 3 * sizeof(float));
         // Each bone's map entry, rotation and translation as read, its matrix,
-        // and its two entries in the lists filled once the nodes are known.
-        hold(sizeof(ModelNode::Skin) + std::uint64_t {numBones} * ((1 + 4 + 3) * sizeof(float) + sizeof(glm::mat4) + 2 * sizeof(uint16_t)));
+        // and its entry in the list filled once the nodes are known.
+        hold(sizeof(ModelNode::Skin) + std::uint64_t {numBones} * ((1 + 4 + 3) * sizeof(float) + sizeof(glm::mat4) + sizeof(uint32_t)));
 
         std::vector<float> boneMap(_mdl.readFloatArrayAt(kMdlDataOffset + offBones, numBones));
         std::vector<float> qBoneValues(_mdl.readFloatArrayAt(kMdlDataOffset + qBoneArrayDef.offset, 4 * numBones));
@@ -813,13 +813,10 @@ void MdlMdxReader::prepareSkinMeshes() {
                 continue;
             }
             auto boneIdx = static_cast<uint16_t>(skin->boneMap[i]);
-            if (boneIdx >= skin->boneNodeNumber.size()) {
+            if (boneIdx >= skin->boneSerial.size()) {
                 skin->boneSerial.resize(boneIdx + 1);
-                skin->boneNodeNumber.resize(boneIdx + 1);
             }
-            auto boneNode = _nodes[i];
             skin->boneSerial[boneIdx] = i;
-            skin->boneNodeNumber[boneIdx] = boneNode->number();
         }
     }
 }
