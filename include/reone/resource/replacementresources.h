@@ -75,6 +75,7 @@ public:
 
     Resource get(const ResourceId &id) override;
     std::optional<Resource> find(const ResourceId &id) override;
+    std::optional<OpenedResource> open(const ResourceId &id) override;
     std::optional<std::uint64_t> size(const ResourceId &id) const override;
     std::unique_ptr<IResources> detached(const std::set<ResourceOwner> &excludedOwners) const override;
     std::optional<ResourceSourceRef> locate(const ResourceId &id) const override;

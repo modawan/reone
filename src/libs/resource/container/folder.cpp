@@ -17,6 +17,7 @@
 
 #include "reone/resource/container/folder.h"
 
+#include "reone/resource/container/utils.h"
 #include "reone/resource/typeutil.h"
 #include "reone/system/stream/filereader.h"
 
@@ -53,6 +54,19 @@ void FolderResourceContainer::loadDirectory(const std::filesystem::path &path) {
         _resourceIds.insert(resId);
         _idToResource.insert(std::make_pair(resId, std::move(res)));
     }
+}
+
+// The file is opened here and kept open by what is returned: reads go on
+// from that file, as long as it was then, whatever is done since to the
+// folder or to the name the file had in it.
+std::shared_ptr<const IResourceBytes> FolderResourceContainer::openResource(const ResourceId &id) const {
+    auto it = _idToResource.find(id);
+    if (it == _idToResource.end()) {
+        return nullptr;
+    }
+    auto file = std::make_shared<const FileReader>(it->second.path);
+    auto size = file->size();
+    return std::make_shared<ResourceRange<FileReader>>(std::move(file), 0, size, it->second.path.string());
 }
 
 std::optional<ByteBuffer> FolderResourceContainer::findResourceData(const ResourceId &id) const {

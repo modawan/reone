@@ -18,6 +18,7 @@
 #pragma once
 
 #include "../container.h"
+#include "utils.h"
 
 namespace reone {
 
@@ -32,22 +33,30 @@ public:
 
     void add(const ResourceId &id, ByteBuffer data) {
         _resourceIds.insert(id);
-        _idToResource.insert(std::make_pair(id, std::move(data)));
+        _idToResource.insert(std::make_pair(id, std::make_shared<const ByteBuffer>(std::move(data))));
     }
 
     // IResourceContainer
+
+    std::shared_ptr<const IResourceBytes> openResource(const ResourceId &id) const override {
+        auto it = _idToResource.find(id);
+        if (it == _idToResource.end()) {
+            return nullptr;
+        }
+        return std::make_shared<ResourceRange<ByteBuffer>>(it->second, 0, it->second->size(), id.string());
+    }
 
     std::optional<ByteBuffer> findResourceData(const ResourceId &id) const override {
         auto it = _idToResource.find(id);
         if (it == _idToResource.end()) {
             return std::nullopt;
         }
-        return it->second;
+        return *it->second;
     }
 
     std::optional<std::uint64_t> resourceSize(const ResourceId &id) const override {
         auto it = _idToResource.find(id);
-        return it != _idToResource.end() ? std::make_optional<std::uint64_t>(it->second.size()) : std::nullopt;
+        return it != _idToResource.end() ? std::make_optional<std::uint64_t>(it->second->size()) : std::nullopt;
     }
 
     const std::unordered_set<ResourceId> &resourceIds() const override { return _resourceIds; }
@@ -56,7 +65,8 @@ public:
 
 private:
     std::unordered_set<ResourceId> _resourceIds;
-    std::unordered_map<ResourceId, ByteBuffer> _idToResource;
+    /** Each shared with the resources opened on it, which read on after the container goes. */
+    std::unordered_map<ResourceId, std::shared_ptr<const ByteBuffer>> _idToResource;
 };
 
 } // namespace resource

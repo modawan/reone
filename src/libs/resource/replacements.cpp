@@ -17,6 +17,8 @@
 
 #include "reone/resource/replacements.h"
 
+#include "reone/resource/container/utils.h"
+
 namespace reone {
 
 namespace resource {
@@ -48,6 +50,21 @@ std::optional<Resource> ResourceReplacements::findResourceReplacement(const Reso
     source.form = ResourceSourceForm::Replacement;
     source.replacementRevision = revision(id);
     return Resource {*it->second, std::move(source)};
+}
+
+// The payload is shared, never changed: what is opened reads it on after the
+// replacement is set again or removed.
+std::optional<OpenedResource> ResourceReplacements::openResourceReplacement(const ResourceId &id) const {
+    auto it = _resources.find(id);
+    if (it == _resources.end()) {
+        return std::nullopt;
+    }
+    ResourceSourceRef source;
+    source.form = ResourceSourceForm::Replacement;
+    source.replacementRevision = revision(id);
+    return OpenedResource {
+        std::make_shared<ResourceRange<ByteBuffer>>(it->second, 0, it->second->size(), id.string()),
+        std::move(source)};
 }
 
 uint64_t ResourceReplacements::revision(const ResourceId &id) const {

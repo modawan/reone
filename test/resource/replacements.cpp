@@ -138,6 +138,39 @@ TEST_F(ReplacementResourcesTest, setting_or_removing_a_replacement_changes_what_
     EXPECT_TRUE(replaced != _resources->viewIdentity({}));
 }
 
+TEST_F(ReplacementResourcesTest, a_resource_is_opened_from_what_a_read_of_it_is_answered_from) {
+    addMounted("replaced", "mounted");
+    addMounted("mounted", "mounted");
+    _replacements.replaceResource(id("replaced"), bytes("replacement"));
+
+    for (const auto &resRef : {"replaced", "mounted"}) {
+        const auto read = _resources->find(id(resRef));
+        const auto opened = _resources->open(id(resRef));
+        ASSERT_TRUE(static_cast<bool>(opened)) << resRef;
+        // The same source, at the same revision: a value made of either goes stale with the other.
+        EXPECT_EQ(read->source, opened->source) << resRef;
+        ByteBuffer range(opened->bytes->size());
+        opened->bytes->readAt(0, range.data(), range.size());
+        EXPECT_EQ(read->data, range) << resRef;
+    }
+    EXPECT_FALSE(static_cast<bool>(_resources->open(id("missing"))));
+}
+
+TEST_F(ReplacementResourcesTest, an_opened_replacement_reads_on_after_it_is_replaced_and_removed) {
+    _replacements.replaceResource(id("shared"), bytes("first"));
+    const auto opened = _resources->open(id("shared"));
+    ByteBuffer range(3);
+
+    _replacements.replaceResource(id("shared"), bytes("second"));
+    opened->bytes->readAt(2, range.data(), 3);
+    EXPECT_EQ(bytes("rst"), range);
+
+    _replacements.removeResourceReplacement(id("shared"));
+    opened->bytes->readAt(0, range.data(), 3);
+    EXPECT_EQ(bytes("fir"), range);
+    EXPECT_EQ(5u, opened->bytes->size());
+}
+
 TEST_F(ReplacementResourcesTest, removal_restores_the_mounted_resource) {
     addMounted("shared", "mounted");
     _replacements.replaceResource(id("shared"), bytes("replacement"));

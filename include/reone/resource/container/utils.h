@@ -21,6 +21,8 @@
 #include "reone/system/stream/filereader.h"
 #include "reone/system/stream/memoryinput.h"
 
+#include "../container.h"
+
 namespace reone {
 
 namespace resource {
@@ -68,6 +70,63 @@ public:
 private:
     std::unique_ptr<FileReader> _file;
     ByteBuffer _buffer;
+};
+
+inline void readFrom(const Storage &storage, uint64_t offset, char *buf, size_t length) {
+    storage.readAt(offset, buf, length);
+}
+
+inline void readFrom(const FileReader &file, uint64_t offset, char *buf, size_t length) {
+    file.readAt(offset, buf, length);
+}
+
+// A buffer is one resource from end to end, so a range held to the resource
+// is held to the buffer.
+inline void readFrom(const ByteBuffer &buffer, uint64_t offset, char *buf, size_t length) {
+    std::memcpy(buf, buffer.data() + offset, length);
+}
+
+/**
+ * The bytes of one resource within something read by offset: an archive, a
+ * file or a buffer, which it shares with whoever else reads from it.
+ *
+ * A read is bounded by the resource, not by what holds it: the bytes of the
+ * resource next to it in an archive are never given.
+ */
+template <class Source>
+class ResourceRange : public IResourceBytes {
+public:
+    /**
+     * @param offset where the resource starts in the source
+     * @param name names the resource in a failed read
+     */
+    ResourceRange(std::shared_ptr<const Source> source, uint64_t offset, uint64_t size, std::string name) :
+        _source(std::move(source)),
+        _offset(offset),
+        _size(size),
+        _name(std::move(name)) {
+    }
+
+    std::uint64_t size() const override { return _size; }
+
+    void readAt(std::uint64_t offset, char *buf, size_t length) const override {
+        // Compared so that no sum can wrap: a range is within the resource
+        // only if it starts in it and is no longer than what follows.
+        if (offset > _size || length > _size - offset) {
+            throw FileReadException("Cannot read " + std::to_string(length) + " bytes at " +
+                                    std::to_string(offset) + " from " + _name + ": it holds " +
+                                    std::to_string(_size));
+        }
+        if (length > 0) {
+            readFrom(*_source, _offset + offset, buf, length);
+        }
+    }
+
+private:
+    std::shared_ptr<const Source> _source;
+    uint64_t _offset;
+    uint64_t _size;
+    std::string _name;
 };
 
 } // namespace resource
