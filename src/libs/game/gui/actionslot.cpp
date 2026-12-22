@@ -61,6 +61,8 @@ static constexpr uint32_t kRequiredEquipmentMessage = 38615;
 static constexpr uint32_t kMinimumRangeMessage = 42422;
 static constexpr uint32_t kNoOneToHealMessage = 42498;
 static constexpr uint32_t kPlayerCharacterDownMessage = 47936;
+/** TSL's own. */
+static constexpr uint32_t kInsufficientVitalityMessage = 48437;
 /** The seconds a rejection message is shown. */
 static constexpr float kRejectionDuration = 5.0f;
 /** The seconds a form, implant-mode or behaviour selection announces itself. */
@@ -70,7 +72,7 @@ static constexpr float kUnavailableIconOpacity = 0.25f;
 /** The seconds a blinking icon takes to fade out, and again to fade back in. */
 static constexpr float kIconBlinkStepSeconds = 0.1f;
 
-void ActionMenuFeedback::reject(PowerUnavailableReason reason, ServicesView &services) {
+void ActionMenuFeedback::reject(PowerUnavailableReason reason, const Game &game, ServicesView &services) {
     switch (reason) {
     case PowerUnavailableReason::InsufficientForce:
         _message = kInsufficientForceMessage;
@@ -91,9 +93,13 @@ void ActionMenuFeedback::reject(PowerUnavailableReason reason, ServicesView &ser
         _message = kPlayerCharacterDownMessage;
         break;
     case PowerUnavailableReason::InsufficientVitality:
+        if (game.isTSL()) {
+            _message = kInsufficientVitalityMessage;
+        } else {
+            _message.reset();
+        }
+        break;
     case PowerUnavailableReason::None:
-        // These reasons have no message of their own: the last one shows
-        // again, and none before shows an empty line.
         break;
     }
     if (reason != PowerUnavailableReason::None) {

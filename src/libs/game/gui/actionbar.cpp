@@ -24,6 +24,7 @@
 #include "reone/game/action/castspellatobject.h"
 #include "reone/game/action/useskill.h"
 #include "reone/game/combat.h"
+#include "reone/game/contextorder.h"
 #include "reone/game/d20/feat.h"
 #include "reone/game/d20/feats.h"
 #include "reone/game/d20/spell.h"
@@ -316,7 +317,13 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
         ctxAction.availability = leader->powerMenuStatus(*ctxAction.spell);
     }
     if (!ctxAction.availability.available()) {
-        _feedback.reject(ctxAction.availability.reason, _services);
+        _feedback.reject(ctxAction.availability.reason, _game, _services);
+        return;
+    }
+    // The mines slot sets none while the area holds as many as the party may
+    // set, and says so.
+    if (ctxAction.type == ActionType::UseSkill && !_game.module()->area()->playerCanSetMines()) {
+        showMineLimit(_game, _services);
         return;
     }
     _slots[slotIndex].blink.start(ctxAction, _services);
@@ -330,7 +337,7 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
     } else if (_game.isAutoPaused()) {
         // In combat mode an entry taken during an autopause shows its own
         // pause reason.
-        _game.setPaused(true, PauseReason::CombatOrder);
+        _game.setPauseReason(PauseReason::CombatOrder);
     }
     std::function<void()> order;
     // A leader that cannot be commanded takes no power or mine; a form, an
@@ -367,13 +374,10 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
         }
     } else if (ctxAction.type == ActionType::UseSkill) {
         // A mine from the mines slot is set where the leader stands. Using the
-        // kit clears the leader's actions out of combat, and so does setting
-        // the mine whenever the area takes another, unless the leader is busy.
+        // kit clears the leader's actions, unless the leader is busy.
         queue(_game.newAction<UseSkillAction>(ctxAction.skill, leader, 0, ctxAction.item));
-        order = [this, leader, queued = std::move(order)]() {
-            if (!leader->isInCombat() || _game.module()->area()->playerCanSetMines()) {
-                leader->clearOrdersUnlessBusy();
-            }
+        order = [leader, queued = std::move(order)]() {
+            leader->clearOrdersUnlessBusy();
             queued();
         };
     } else {

@@ -8050,7 +8050,9 @@ void Game::requestStealth() {
     if (!leader || !leader->isStealthCapable()) {
         return;
     }
-    if (_party.isSoloMode() || _party.getSize() == 1) {
+    // A leader in a fight is refused stealth, so the companions are not sent
+    // away for it.
+    if (_party.isSoloMode() || _party.getSize() == 1 || leader->isInCombat()) {
         leader->useSkill(SkillType::Stealth, leader);
     } else {
         showSoloModeQuery(true);
@@ -8588,9 +8590,11 @@ void Game::finishTutorialWindow(bool takeAction) {
         break;
     }
     case kSetMineTutorial:
-        // The kit is set where the setter stands, not on the door or placeable it was chosen for.
+        // The kit is set on the door or placeable it was chosen for.
         if (auto item = std::dynamic_pointer_cast<Item>(subject)) {
-            action = newAction<UseSkillAction>(SkillType::Demolitions, actor, 0, item);
+            if (auto target = getObjectById(tutorial.param)) {
+                action = newAction<UseSkillAction>(SkillType::Demolitions, target, 0, item);
+            }
         }
         break;
     case kFriendlyPowerTutorial:

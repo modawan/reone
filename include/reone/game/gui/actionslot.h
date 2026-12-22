@@ -51,8 +51,11 @@ struct ServicesView;
  */
 class ActionMenuFeedback {
 public:
-    /** Sound the rejection and show the message of \p reason; a reason without one keeps the last. */
-    void reject(PowerUnavailableReason reason, ServicesView &services);
+    /**
+     * Sound the rejection and show the message of \p reason, none when the
+     * game has no message for it. No reason only sounds.
+     */
+    void reject(PowerUnavailableReason reason, const Game &game, ServicesView &services);
     /** Sound the acceptance of a selection. */
     void accept(ServicesView &services);
     /** Sound a menu scrolling to another entry. */
