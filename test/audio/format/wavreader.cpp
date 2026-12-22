@@ -20,6 +20,7 @@
 #include "reone/audio/clip.h"
 #include "reone/audio/format/mp3decoder.h"
 #include "reone/audio/format/wavreader.h"
+#include "reone/system/exception/endofstream.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/stringbuilder.h"
@@ -174,6 +175,18 @@ TEST(WavReader, should_read_ima_step_index_as_one_byte) {
     for (int i = 0; i < 9; ++i) {
         EXPECT_EQ(expected[i], samples[i]) << "sample " << i;
     }
+}
+
+// The header of such a WAV is looked for at a fixed place past the prefix.
+TEST(WavReader, should_fail_on_a_prefixed_wav_cut_short_of_its_header) {
+    // given
+    auto wavBytes = ByteBuffer {'\xff', '\xf3', '\x60', '\xc4', 0x00, 0x00, 0x00, 0x00};
+    auto wav = MemoryInputStream(wavBytes);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto reader = WavReader(wav, mp3DecoderFactory);
+
+    // expect
+    EXPECT_THROW(reader.load(), EndOfStreamException);
 }
 
 TEST(WavReader, should_load_obfuscated_mp3) {
