@@ -4164,13 +4164,17 @@ void Creature::followAbilityPool(const EffectInstance &effect, int previousMaxim
     const bool dyingBefore = isTemporarilyDead();
     refreshVitalityConstitution();
     followMaximumHitPoints(previousMaximum);
-    const bool killed = isTemporarilyDead()
-                            ? !dyingBefore
-                            : !partyMember && !deadBefore && hitPointsAtDeathThreshold();
     // A creature whose saved effects are coming back does not die again: its
     // pools follow them once they are all back, and it ends as dead as its
     // record has it.
-    if (!killed || (_poolsAwaitingEffects && isRestoringSavedRuntime())) {
+    if (_poolsAwaitingEffects && isRestoringSavedRuntime()) {
+        standUntilEffectsReturn();
+        return;
+    }
+    const bool killed = isTemporarilyDead()
+                            ? !dyingBefore
+                            : !partyMember && !deadBefore && hitPointsAtDeathThreshold();
+    if (!killed) {
         return;
     }
     auto death = std::make_shared<DeathEffect>(false, true, false);
@@ -4268,15 +4272,17 @@ void Creature::followWornMaxima(const LoadedPools &before) {
     _poolsAwaitingEffects->hitPoints = hitPoints;
 }
 
-void Creature::followLiveMaxima() {
+void Creature::followLiveMaxima(bool effectsBack) {
     const auto pools = std::exchange(_poolsAwaitingEffects, std::nullopt);
     if (!pools) {
         return;
     }
     followWornMaxima(*pools);
     // Saved effects still to come are followed once more.
-    if (!isRestoringSavedRuntime()) {
+    if (effectsBack || !isRestoringSavedRuntime()) {
         _poolsAwaitingEffects.reset();
+    } else {
+        standUntilEffectsReturn();
     }
     // The creature lies as its vitality now has it, without dying again. One
     // that counted as dead only until now gets up, as one raised does; a
@@ -4289,6 +4295,16 @@ void Creature::followLiveMaxima() {
     } else if (isRestoringSavedRuntime() && !liesDead() && (_dead || isTemporarilyDead())) {
         _deathPose = deadPoseOf<DeathPose>(_savedScriptLoop.value_or(kDead1AnimationId));
         _animDirty = true;
+    }
+}
+
+void Creature::standUntilEffectsReturn() {
+    const bool savedLyingDead = _savedScriptLoop == kDeadAnimationId ||
+                                _savedScriptLoop == kDead1AnimationId ||
+                                _savedScriptLoop == kDead3AnimationId;
+    if (currentHitPoints() < 1 && !savedEffects().empty() && !savedLyingDead) {
+        _currentHitPoints = 1;
+        refreshDeath();
     }
 }
 
@@ -12446,13 +12462,6 @@ void Creature::deserializeRecord(
     }
     followWornMaxima(pools);
     countLoadedItems(partyMember);
-    // A reloaded corpse lies, without dying again, in the dead pose it was
-    // saved in; one saved in no dead pose lies in the second.
-    if (_dead) {
-        int32_t animation = kDead1AnimationId;
-        gff.readInt(animation, "Animation");
-        _deathPose = deadPoseOf<DeathPose>(animation);
-    }
     if (int32_t animation = kPauseAnimationId;
         gff.readInt(animation, "Animation") && animation != kPauseAnimationId &&
         animation != kReadyAnimationId && animation != kDamageFlinchAnimationId) {
@@ -12462,6 +12471,16 @@ void Creature::deserializeRecord(
         // creature saved in one of them is not held in it. Whether it lives is
         // known only once its pools are done; the dead keep their pose.
         _savedScriptLoop = animation;
+    }
+    if (isRestoringSavedRuntime()) {
+        standUntilEffectsReturn();
+    }
+    // A reloaded corpse lies, without dying again, in the dead pose it was
+    // saved in; one saved in no dead pose lies in the second.
+    if (_dead) {
+        int32_t animation = kDead1AnimationId;
+        gff.readInt(animation, "Animation");
+        _deathPose = deadPoseOf<DeathPose>(animation);
     }
 
     updateTransform();
@@ -14146,8 +14165,7 @@ void Creature::onEffectsRestored() {
     struct FollowPools {
         Creature &creature;
         ~FollowPools() {
-            creature.followLiveMaxima();
-            creature._poolsAwaitingEffects.reset();
+            creature.followLiveMaxima(true);
         }
     } followPools {*this};
     std::set<const Item *> visited;

@@ -8906,6 +8906,26 @@ TEST(CreatureVitality, saved_constitution_bonus_counts_once_the_effects_are_back
     EXPECT_FALSE(player->liesDead());
 }
 
+TEST(CreatureVitality, saved_poison_stays_on_one_whom_a_saved_constitution_bonus_keeps_alive) {
+    LoadedVitalityFixture fixture;
+    auto poison = Gff::Builder()
+                      .type(2)
+                      .field(Gff::Field::newDword64("Id", 9))
+                      .field(Gff::Field::newWord("Type", SavedEffectTypes::poison))
+                      .field(Gff::Field::newWord("SubType", static_cast<uint16_t>(DurationType::Temporary)))
+                      .field(Gff::Field::newFloat("Duration", 60.0f))
+                      .field(Gff::Field::newDword("CreatorId", kSavedEffectInvalidObjectId))
+                      .build();
+
+    // The poison comes back first, while 5 of 130 is still 15 below nothing.
+    auto player = fixture.loadPlayer(LoadedVitalityFixture::record(
+        5, 130, true, kSavedPause, {poison, savedConstitutionEffect(SavedEffectTypes::abilityIncrease)}));
+
+    EXPECT_TRUE(player->isPoisoned());
+    EXPECT_EQ(5, player->currentHitPoints());
+    EXPECT_FALSE(player->liesDead());
+}
+
 TEST(CreatureVitality, saved_constitution_penalty_leaves_the_dead_dead_without_dying_again) {
     LoadedVitalityFixture fixture;
     TestGameModule::setActiveModule(*fixture.game, true);

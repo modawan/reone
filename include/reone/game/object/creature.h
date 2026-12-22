@@ -1125,8 +1125,10 @@ public:
      * The pools of a creature just read follow their maxima again: once what
      * it wears is live, and once its saved effects are back. A creature read
      * without saved state is done at the first.
+     *
+     * @param effectsBack whether the creature's saved effects are back
      */
-    void followLiveMaxima();
+    void followLiveMaxima(bool effectsBack = false);
     void setCurrentHitPoints(int hitPoints) override;
 
     /**
@@ -3720,6 +3722,12 @@ private:
      * good/evil now calls for; the pools follow the maxima from \p before.
      */
     void renewPureAlignmentPowers(const LoadedPools &before);
+    /**
+     * A creature's saved effects can raise its vitality once they are back.
+     * One without vitality until then stands at 1 hit point, so that it takes
+     * them as the living do, unless it was saved lying dead.
+     */
+    void standUntilEffectsReturn();
     /** The pools as loaded, until followLiveMaxima is done with them. */
     std::optional<LoadedPools> _poolsAwaitingEffects;
     /**
