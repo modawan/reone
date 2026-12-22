@@ -1090,7 +1090,8 @@ std::vector<std::string> drawnTextures(scene::ModelSceneNode &model, int meshCou
 }
 
 // A game whose creatures have a body of two meshes, in the skin and cloth
-// textures, and whose appearance row gives an envmap. Textures are made by the
+// textures, and whose appearance row gives an envmap. A character (model type
+// B) also has a head of one mesh, with a mask hook. Textures are made by the
 // name asked for, except an area's map image and cm_missing. The skin names
 // cm_own as its reflection, and the cloth has alpha and names none.
 struct ReflectionHarness {
@@ -1100,7 +1101,7 @@ struct ReflectionHarness {
     std::unique_ptr<scene::SceneGraph> graph;
     std::unique_ptr<Game> game;
 
-    explicit ReflectionHarness(const std::string &envmap) {
+    explicit ReflectionHarness(const std::string &envmap, const std::string &modelType = "F") {
         engine.init();
         game = std::make_unique<Game>(GameID::KotOR, "", engine.options(), engine.services(), console);
         graph = std::make_unique<scene::SceneGraph>(
@@ -1115,11 +1116,19 @@ struct ReflectionHarness {
         EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
             .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
                 TwoDA::Builder()
-                    .columns({"modeltype", "race", "envmap"})
-                    .row({"F", "body", envmap})
+                    .columns({"modeltype", "race", "modela", "normalhead", "envmap"})
+                    .row({modelType, "body", "body", "0", envmap})
+                    .build())));
+        EXPECT_CALL(engine.resourceModule().twoDas(), get("heads"))
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+                TwoDA::Builder()
+                    .columns({"head"})
+                    .row({"head"})
                     .build())));
         EXPECT_CALL(engine.resourceModule().models(), get("body"))
-            .WillRepeatedly(Return(makeTexturedModel("body", "hook", {"skin", "cloth"})));
+            .WillRepeatedly(Return(makeTexturedModel("body", Creature::kHeadHookNode, {"skin", "cloth"})));
+        EXPECT_CALL(engine.resourceModule().models(), get("head"))
+            .WillRepeatedly(Return(makeTexturedModel("head", "gogglehook", {"skin"})));
         EXPECT_CALL(engine.resourceModule().textures(), get(_, _))
             .WillRepeatedly(Invoke([](const std::string &name, graphics::TextureUsage usage) -> std::shared_ptr<graphics::Texture> {
                 if (usage == graphics::TextureUsage::AreaMap || name == "cm_missing") {
@@ -1154,9 +1163,19 @@ struct ReflectionHarness {
 
     // The reflection the creature's body is drawn with, empty for none.
     static std::string bodyReflection(Creature &creature) {
+        return reflection(*std::static_pointer_cast<scene::ModelSceneNode>(creature.sceneNode()));
+    }
+
+    // The reflection the creature's head is drawn with, empty for none.
+    static std::string headReflection(Creature &creature) {
         auto body = std::static_pointer_cast<scene::ModelSceneNode>(creature.sceneNode());
+        auto head = static_cast<scene::ModelSceneNode *>(body->getAttachment(Creature::kHeadHookNode));
+        return head ? reflection(*head) : "no head";
+    }
+
+    static std::string reflection(scene::ModelSceneNode &model) {
         ReflectionRecorder pass;
-        static_cast<scene::MeshSceneNode *>(body->getNodeByName("mesh0"))->render(pass);
+        static_cast<scene::MeshSceneNode *>(model.getNodeByName("mesh0"))->render(pass);
         return pass.names.empty() ? "not drawn" : pass.names.front();
     }
 };
@@ -1596,6 +1615,15 @@ TEST(Creature, should_reflect_the_default_of_the_area_placing_it_while_that_area
     ASSERT_EQ(1u, creatures.size());
     EXPECT_EQ("cm_unwsand", ReflectionHarness::bodyReflection(static_cast<Creature &>(*creatures.front())));
     EXPECT_EQ(moduleArea.get(), harness.game->buildingArea()) << "the module's area once the load is over";
+}
+
+TEST(Creature, should_give_its_head_the_reflection_its_appearance_gives_its_body) {
+    ReflectionHarness harness("DEFAULT", "B");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea("CM_UnwSand"));
+    auto creature = harness.newCreature();
+
+    EXPECT_EQ("cm_unwsand", ReflectionHarness::bodyReflection(*creature));
+    EXPECT_EQ("cm_unwsand", ReflectionHarness::headReflection(*creature));
 }
 
 // A TSL head wears the alternate texture its row names wherever none of its

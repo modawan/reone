@@ -11660,6 +11660,10 @@ void Creature::finalizeModel(ModelSceneNode &body) {
         if (headModel) {
             std::shared_ptr<ModelSceneNode> headSceneNode(sceneGraph.newModel(headModel, ModelUsage::Creature));
             body.attach(g_headHookNode, *headSceneNode);
+            // The head takes the body's reflection, and a mask on it doesn't.
+            if (envmap) {
+                headSceneNode->setEnvironmentMap(envmap);
+            }
             _headAlignmentTexture.clear();
             applyHeadTexture(*headSceneNode, getHeadAlignmentTextureName());
             // A new head whose good/evil texture doesn't exist shows its
