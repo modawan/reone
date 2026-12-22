@@ -264,7 +264,7 @@ int getObjectReputation(const Object &receiver, const Object &other, const Game 
     }
 
     const auto &reputes = receiver.services().game.reputes;
-    const size_t factionCount = reputes.state().factions.size();
+    const size_t factionCount = reputes.factionCount();
     const auto isNPCFaction = [factionCount](Faction faction) {
         const int id = static_cast<int>(faction);
         return id > 0 && static_cast<size_t>(id) < factionCount;

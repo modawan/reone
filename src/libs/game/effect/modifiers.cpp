@@ -782,7 +782,7 @@ bool isNpcFaction(const Object &object, int faction) {
     if (faction <= static_cast<int>(Faction::Player)) {
         return false;
     }
-    return static_cast<size_t>(faction) < object.services().game.reputes.state().factions.size();
+    return static_cast<size_t>(faction) < object.services().game.reputes.factionCount();
 }
 
 } // namespace
