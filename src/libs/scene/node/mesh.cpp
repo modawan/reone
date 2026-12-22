@@ -150,20 +150,23 @@ void MeshSceneNode::updateDanglyAnimation(float dt, const ModelNode::Danglymesh 
 }
 
 void MeshSceneNode::stepDanglyAnimation(int steps, const ModelNode::Danglymesh &mesh) {
-    glm::vec3 worldPos = origin();
+    const glm::mat4 transform {absoluteTransform()};
+    const glm::vec3 worldPos {transform[3]};
     // The first step starts from where the mesh is.
     if (!_dangly->started) {
-        _dangly->prevWorldPos = worldPos;
+        _dangly->prevTransform = transform;
         _dangly->started = true;
     }
-    glm::vec3 deltaPos {worldPos - _dangly->prevWorldPos};
-    const glm::mat4 toLocal {absoluteTransformInverse()};
-    glm::vec3 objSpaceDeltaPos = toLocal * glm::vec4 {deltaPos, 0.0f};
+    const glm::vec3 deltaPos {worldPos - glm::vec3(_dangly->prevTransform[3])};
     // A mesh that jumped starts again at rest.
     if (glm::length(deltaPos) <= 5.0f) {
-        glm::vec3 objSpaceWind = toLocal * glm::vec4 {graph().windAt(worldPos), 0.0f};
+        // The mesh turns and moves away from its vertices, which stay behind.
+        const glm::mat3 toLocal {absoluteTransformInverse()};
+        const glm::mat3 turn {toLocal * glm::mat3(_dangly->prevTransform)};
+        const glm::vec3 shift {toLocal * -deltaPos};
+        const glm::vec3 objSpaceWind {toLocal * graph().windAt(worldPos)};
         for (int i = 0; i < steps; ++i) {
-            swingDanglyMesh(kDanglyStep, i == 0 ? objSpaceDeltaPos : glm::vec3 {0.0f}, objSpaceWind, mesh);
+            swingDanglyMesh(kDanglyStep, i == 0 ? turn : glm::mat3 {1.0f}, i == 0 ? shift : glm::vec3 {0.0f}, objSpaceWind, mesh);
         }
     } else {
         for (auto &vertex : _dangly->vertices) {
@@ -172,17 +175,18 @@ void MeshSceneNode::stepDanglyAnimation(int steps, const ModelNode::Danglymesh &
             vertex.velocity = glm::vec3 {0.0f};
         }
     }
-    _dangly->prevWorldPos = worldPos;
+    _dangly->prevTransform = transform;
 }
 
-void MeshSceneNode::swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPos, const glm::vec3 &objSpaceWind, const ModelNode::Danglymesh &mesh) {
+void MeshSceneNode::swingDanglyMesh(float step, const glm::mat3 &turn, const glm::vec3 &shift, const glm::vec3 &objSpaceWind, const ModelNode::Danglymesh &mesh) {
     for (size_t i = 0; i < _dangly->vertices.size(); ++i) {
         if (mesh.constraints[i] == 0.0f) {
             continue;
         }
         auto &vertex = _dangly->vertices[i];
         vertex.prevDisplacement = vertex.displacement;
-        auto displacement = vertex.displacement - objSpaceDeltaPos;
+        auto displacement = turn * (vertex.position + vertex.displacement) + shift - vertex.position;
+        vertex.velocity = turn * vertex.velocity;
 
         glm::vec3 acceleration {0.0f};
         acceleration += -displacement * (0.5f * mesh.tightness * mesh.constraints[i]); // spring force
