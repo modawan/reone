@@ -2899,6 +2899,11 @@ bool Game::leaveSourceModule(ModuleLoad &load) {
         (!resourcesCommitted &&
          _services.resource.director.isPreparationStale(
              *prepared.resources, sourceWorkingState))) {
+        // The candidate is let go first, and with it the reading of its
+        // rooms' models: what is queued is called off and what was read is
+        // given back, so the two readings never share the budget. A job
+        // already reading keeps what it holds until it ends.
+        prepared = {};
         try {
             prepared = prepareDestinationModule(
                 name, initialSaveRestore, sourceWorkingState);

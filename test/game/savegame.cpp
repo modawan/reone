@@ -1366,6 +1366,34 @@ TEST_F(TransitionFixture, destination_gone_stale_while_it_waited_is_prepared_aga
     EXPECT_EQ(std::vector<std::string> {"module_b"}, committedModules);
 }
 
+// A destination prepared again lets go of the candidate it replaces first,
+// with the reading of that candidate's room models, so the two readings never
+// hold the budget at once.
+TEST_F(TransitionFixture, destination_prepared_again_lets_go_of_the_candidate_it_replaces_first) {
+    auto &director = engine.resourceModule().director();
+    JobService jobs;
+    auto roomModels = std::make_shared<ModelPreparation>(
+        jobs, std::make_shared<MemoryBudget>(1024), std::make_shared<NiceMock<MockResources>>(), std::vector<std::string> {}, 1);
+    std::weak_ptr<ModelPreparation> replaced = roomModels;
+    std::vector<bool> replacedGone;
+    EXPECT_CALL(director, isPreparationStale(_, _)).WillOnce(Return(true));
+    EXPECT_CALL(director, prepareModuleLoad("module_b", _))
+        .WillOnce(Invoke([&](const std::string &name, std::shared_ptr<const SaveWorkingState>) {
+            replacedGone.push_back(replaced.expired());
+            return PreparedModuleLoadTestFactory::validated(name, destinationIfo, destinationAre, destinationGit);
+        }));
+    stopAtCommit();
+
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    finish(*begun[0]);
+    begun[0]->candidate = PreparedModuleLoadTestFactory::withRoomModels(std::move(begun[0]->candidate), std::move(roomModels));
+    game->update(0.25f);
+
+    EXPECT_EQ(std::vector<bool> {true}, replacedGone);
+    EXPECT_EQ(std::vector<std::string> {"module_b"}, committedModules);
+}
+
 // The leaving work runs authored script. A session that ends in it takes the
 // transition with it at the last point it can be given up: nothing of the
 // destination is published.
