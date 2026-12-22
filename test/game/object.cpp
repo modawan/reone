@@ -3278,7 +3278,7 @@ TEST(GUIExternalRendererGeometry, should_fit_action_icons_to_their_icon_control)
 
     glm::mat4 model;
     ON_CALL(engine.graphicsModule().uniforms(), setLocals(_))
-        .WillByDefault(Invoke([&](const std::function<void(graphics::LocalUniforms &)> &setter) {
+        .WillByDefault(Invoke([&](FunctionRef<void(graphics::LocalUniforms &)> setter) {
             graphics::LocalUniforms locals;
             setter(locals);
             model = locals.model;

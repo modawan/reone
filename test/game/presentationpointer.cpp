@@ -46,7 +46,7 @@ class RecordingUniforms : public Uniforms {
 public:
     using Uniforms::Uniforms;
     LocalUniforms locals;
-    void setLocals(const std::function<void(LocalUniforms &)> &f) override { f(locals); }
+    void setLocals(FunctionRef<void(LocalUniforms &)> f) override { f(locals); }
 };
 class PointerShaders : public ShaderRegistry {
 public:

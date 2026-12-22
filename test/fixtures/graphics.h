@@ -146,15 +146,15 @@ public:
     MockUniforms();
     ~MockUniforms() override;
 
-    MOCK_METHOD(void, setGlobals, (const std::function<void(GlobalUniforms &)> &), (override));
-    MOCK_METHOD(void, setLocals, (const std::function<void(LocalUniforms &)> &), (override));
-    MOCK_METHOD(void, setBones, (const std::function<void(BoneUniforms &)> &), (override));
+    MOCK_METHOD(void, setGlobals, (FunctionRef<void(GlobalUniforms &)>), (override));
+    MOCK_METHOD(void, setLocals, (FunctionRef<void(LocalUniforms &)>), (override));
+    MOCK_METHOD(void, setBones, (FunctionRef<void(BoneUniforms &)>), (override));
     MOCK_METHOD(void, setDangly, (const std::vector<glm::vec4> &), (override));
-    MOCK_METHOD(void, setParticles, (const std::function<void(ParticleUniforms &)> &), (override));
-    MOCK_METHOD(void, setGrass, (const std::function<void(GrassUniforms &)> &), (override));
-    MOCK_METHOD(void, setWalkmesh, (const std::function<void(WalkmeshUniforms &)> &), (override));
-    MOCK_METHOD(void, setText, (const std::function<void(TextUniforms &)> &, int), (override));
-    MOCK_METHOD(void, setScreenEffect, (const std::function<void(ScreenEffectUniforms &)> &), (override));
+    MOCK_METHOD(void, setParticles, (FunctionRef<void(ParticleUniforms &)>), (override));
+    MOCK_METHOD(void, setGrass, (FunctionRef<void(GrassUniforms &)>), (override));
+    MOCK_METHOD(void, setWalkmesh, (FunctionRef<void(WalkmeshUniforms &)>), (override));
+    MOCK_METHOD(void, setText, (FunctionRef<void(TextUniforms &)>, int), (override));
+    MOCK_METHOD(void, setScreenEffect, (FunctionRef<void(ScreenEffectUniforms &)>), (override));
 };
 
 class TestGraphicsModule : boost::noncopyable {
