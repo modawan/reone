@@ -2411,6 +2411,41 @@ TEST(ModelSceneNode, lip_sync_shows_in_full_from_its_first_frame) {
     EXPECT_NEAR(1.0f / 16.0f, root->localTransform()[3].x, 1e-4);
 }
 
+// A talk replayed for the next line goes on with that line's lip shapes. Lip
+// sync takes a node's place and turn from the shape, and leaves its size.
+TEST(ModelSceneNode, should_follow_the_new_lip_sync_of_a_replayed_talk) {
+    // given a talk whose shapes each move and turn the arm by a sixteenth more
+    auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto arm = std::make_shared<ModelNode>(1, "arm", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, root.get());
+    arm->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
+    arm->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 0.0f, 0.0f));
+    arm->quaternionTracks()[ControllerTypes::orientation].add(0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    arm->quaternionTracks()[ControllerTypes::orientation].add(1.0f, glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f)));
+    arm->floatTracks()[ControllerTypes::scale].add(0.0f, 2.0f);
+    root->addChild(arm);
+    BlendFixture fixture({std::make_shared<Animation>("talk", 1.0f, 0.25f, "root_node", root, std::vector<Animation::Event>())});
+    // Each line holds one shape. The shapes are arbitrary, but differ.
+    auto speak = [&fixture](uint8_t shape) {
+        auto line = std::make_shared<LipAnimation>("line", 1.0f, std::vector<LipAnimation::Keyframe> {{0.0f, shape}});
+        fixture.node->playAnimation("talk", line, AnimationProperties::fromFlags(AnimationFlags::layer));
+        fixture.node->update(0.1f);
+    };
+    auto expectShape = [&fixture](uint8_t shape) {
+        const float share = (shape + 1) / 16.0f;
+        const float angle = share * glm::half_pi<float>();
+        const glm::mat4 &shown = fixture.node->getNodeByName("arm")->localTransform();
+        EXPECT_NEAR(share, shown[3].x, 1e-4f);
+        EXPECT_NEAR(std::cos(angle), shown[0].x, 1e-4f);
+        EXPECT_NEAR(std::sin(angle), shown[0].y, 1e-4f);
+    };
+
+    // when, then
+    speak(3);
+    expectShape(3);
+    speak(11);
+    expectShape(11);
+}
+
 TEST(ModelSceneNode, a_look_at_ends_when_a_new_model_has_no_such_bone) {
     // given
     auto graphicsOpt = GraphicsOptions();

@@ -68,16 +68,16 @@ static float layerTransitionTime(const ModelSceneNode::AnimationChannel &channel
     return channel.anim->transitionTime();
 }
 
-// Where the values of the node of an index are kept, made on first use.
-static ModelSceneNode::AnimationState &keptValuesSlot(std::vector<ModelSceneNode::AnimationState> &kept, uint32_t index) {
+// Where the state of the node of an index is kept, made on first use.
+static ModelSceneNode::AnimationState &keptStateSlot(std::vector<ModelSceneNode::AnimationState> &kept, uint32_t index) {
     if (index >= kept.size()) {
         kept.resize(static_cast<size_t>(index) + 1);
     }
     return kept[index];
 }
 
-// The values kept for the node of an index; none are kept for one never seen.
-static const ModelSceneNode::AnimationState &keptValues(const std::vector<ModelSceneNode::AnimationState> &kept, uint32_t index) {
+// The state kept for the node of an index, or one that keys nothing.
+static const ModelSceneNode::AnimationState &keptState(const std::vector<ModelSceneNode::AnimationState> &kept, uint32_t index) {
     static const ModelSceneNode::AnimationState none;
     return index < kept.size() ? kept[index] : none;
 }
@@ -575,11 +575,12 @@ void ModelSceneNode::playBase(Animation &anim, std::shared_ptr<LipAnimation> lip
             // values, where they show beneath the layers, so those the new
             // clip does not key stay there.
             if (replaced.transition) {
-                for (auto &[index, state] : replaced.stateByIndex) {
+                for (uint32_t index = 0; index < replaced.stateByIndex.size(); ++index) {
+                    AnimationState &state = replaced.stateByIndex[index];
                     if (state.flags & AnimationStateFlags::transform) {
                         state.transform = basePose(index, *_nodes[index]);
                     }
-                    const AnimationState &shown = keptValues(_baseValuesByIndex, index);
+                    const AnimationState &shown = keptState(_baseValuesByIndex, index);
                     AnimationState held;
                     takeAnimationStates(held, shown, false);
                     held.floatsKeyed &= state.floatsKeyed;
@@ -1003,13 +1004,9 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
         }
     }
 
-    // Compute animation states only when this model is not culled. An
-    // animation without nodes animates none.
+    // Compute animation states only when this model is not culled.
     if (!_culled) {
-        channel.stateByIndex.clear();
-        if (const auto &animRoot = channel.anim->rootNode()) {
-            computeAnimationStates(channel, channel.time, *_model->rootNode(), *animRoot);
-        }
+        computeAnimationStates(channel);
     }
 
     if (wrapped) {
@@ -1171,81 +1168,130 @@ static void setAnimatedVector(SceneNode &node, ControllerType type, const glm::v
     }
 }
 
+// The track a node has for a controller, or null without one or its keys.
+template <class Value>
+static const KeyframeTrack<Value> *keyedTrack(const ModelNode::KeyframeTrackMap<Value> &tracks, ControllerType type) {
+    auto track = tracks.find(type);
+    return track != tracks.end() && !track->second.keyframes().empty() ? &track->second : nullptr;
+}
+
 // An animation moves the model nodes its node tree pairs with, from the
 // model's animation root down (ModelNode::isAnimated). The root the
 // animation names limited its node tree to that node's branch when it was
 // made, so it limits nothing here: a root the model lacks leaves the
 // animation whole.
-void ModelSceneNode::computeAnimationStates(AnimationChannel &channel, float time, const ModelNode &modelNode, const ModelNode &animNode) {
+void ModelSceneNode::matchTracks(const ModelNode &modelNode, const ModelNode &animNode, std::vector<NodeTracks> &tracks) const {
     if (modelNode.isAnimated()) {
-        AnimationState state;
-        state.flags = 0;
+        NodeTracks node;
+        node.index = modelNode.index();
+        node.restPosition = modelNode.restPosition();
+        node.restOrientation = modelNode.restOrientation();
+        node.position = keyedTrack(animNode.vectorTracks(), ControllerTypes::position);
+        node.orientation = keyedTrack(animNode.quaternionTracks(), ControllerTypes::orientation);
+        node.scale = keyedTrack(animNode.floatTracks(), ControllerTypes::scale);
+        // A part takes the keys of its kind; the kinds share controller
+        // numbers.
+        const AnimatedKeys keys = animatedKeys(_nodes[node.index]->type());
+        for (size_t i = 0; i < keys.floatCount; ++i) {
+            if (auto *track = keyedTrack(animNode.floatTracks(), keys.floats[i])) {
+                node.floats.emplace_back(i, track);
+            }
+        }
+        for (size_t i = 0; i < keys.vectorCount; ++i) {
+            if (auto *track = keyedTrack(animNode.vectorTracks(), keys.vectors[i])) {
+                node.vectors.emplace_back(i, track);
+            }
+        }
+        if (node.position || node.orientation || node.scale || !node.floats.empty() || !node.vectors.empty()) {
+            tracks.push_back(std::move(node));
+        }
+    }
+    for (auto &child : modelNode.children()) {
+        if (const ModelNode *animChild = findPairedAnimationNode(animNode, *child)) {
+            matchTracks(*child, *animChild, tracks);
+        }
+    }
+}
 
-        glm::vec3 position(modelNode.restPosition());
-        glm::quat orientation(modelNode.restOrientation());
+void ModelSceneNode::computeAnimationStates(AnimationChannel &channel) {
+    if (!channel.tracks) {
+        channel.tracks.emplace();
+        // An animation without nodes animates none.
+        if (const auto &animRoot = channel.anim->rootNode()) {
+            matchTracks(*_model->rootNode(), *animRoot, *channel.tracks);
+        }
+    }
+    if (channel.tracks->empty()) {
+        return;
+    }
+    const float time = channel.time;
+
+    // Lip shape n is the talk animation's pose at n + 1 of its sixteenths:
+    // the last shape is its last frame.
+    uint8_t leftShape = 0;
+    uint8_t rightShape = 0;
+    float factor = 0.0f;
+    const bool shaped = channel.lipAnim && channel.lipAnim->getKeyframes(time, leftShape, rightShape, factor);
+    const float shapeLength = channel.anim->length() / static_cast<float>(kNumLipShapes);
+    const float leftShapeTime = (leftShape + 1) * shapeLength;
+    const float rightShapeTime = (rightShape + 1) * shapeLength;
+
+    channel.stateByIndex.resize(_nodes.size());
+    for (const NodeTracks &node : *channel.tracks) {
+        AnimationState &state = channel.stateByIndex[node.index];
+        glm::vec3 position(node.restPosition);
+        glm::quat orientation(node.restOrientation);
         float scale = 1.0f;
-
+        state.flags = 0;
+        state.floatsKeyed = 0;
+        state.vectorsKeyed = 0;
         if (channel.lipAnim) {
-            uint8_t leftShape, rightShape;
-            float factor;
-            if (channel.lipAnim->getKeyframes(time, leftShape, rightShape, factor)) {
-                // Lip shape n is the talk animation's pose at n + 1 of its
-                // sixteenths: the last shape is its last frame.
-                float oneOverNumShapes = 1.0f / static_cast<float>(kNumLipShapes);
-                float leftShapeTime = (leftShape + 1) * oneOverNumShapes * channel.anim->length();
-                float rightShapeTime = (rightShape + 1) * oneOverNumShapes * channel.anim->length();
-                glm::vec3 leftShapePos, rightShapePos;
-                glm::quat leftShapeRot, rightShapeRot;
-                if (animNode.positionAtTime(leftShapeTime, leftShapePos) &&
-                    animNode.positionAtTime(rightShapeTime, rightShapePos)) {
-                    position += channel.properties.scale * glm::mix(leftShapePos, rightShapePos, factor);
-                    state.flags |= AnimationStateFlags::transform;
-                }
-                if (animNode.orientationAtTime(leftShapeTime, leftShapeRot) &&
-                    animNode.orientationAtTime(rightShapeTime, rightShapeRot)) {
-                    orientation = glm::slerp(leftShapeRot, rightShapeRot, factor);
-                    state.flags |= AnimationStateFlags::transform;
-                }
+            if (shaped && node.position) {
+                glm::vec3 left {0.0f};
+                glm::vec3 right {0.0f};
+                node.position->valueAtTime(leftShapeTime, left);
+                node.position->valueAtTime(rightShapeTime, right);
+                position += channel.properties.scale * glm::mix(left, right, factor);
+                state.flags |= AnimationStateFlags::transform;
+            }
+            if (shaped && node.orientation) {
+                glm::quat left {1.0f, 0.0f, 0.0f, 0.0f};
+                glm::quat right {1.0f, 0.0f, 0.0f, 0.0f};
+                node.orientation->valueAtTime(leftShapeTime, left);
+                node.orientation->valueAtTime(rightShapeTime, right);
+                orientation = glm::slerp(left, right, factor);
+                state.flags |= AnimationStateFlags::transform;
             }
         } else {
-            glm::vec3 animPosition;
-            if (animNode.positionAtTime(time, animPosition)) {
-                position += channel.properties.scale * animPosition;
+            if (node.position) {
+                glm::vec3 offset {0.0f};
+                node.position->valueAtTime(time, offset);
+                position += channel.properties.scale * offset;
                 state.flags |= AnimationStateFlags::transform;
             }
-            if (animNode.orientationAtTime(time, orientation)) {
+            if (node.orientation) {
+                node.orientation->valueAtTime(time, orientation);
                 state.flags |= AnimationStateFlags::transform;
             }
-            if (animNode.scaleAtTime(time, scale)) {
+            if (node.scale) {
+                node.scale->valueAtTime(time, scale);
                 state.flags |= AnimationStateFlags::transform;
             }
         }
         // A node's scale sizes the node and what hangs from it, not its
         // place under its parent.
         if (state.flags & AnimationStateFlags::transform) {
-            state.transform *= glm::translate(position);
+            state.transform = glm::translate(position);
             state.transform *= glm::mat4_cast(orientation);
             state.transform *= glm::scale(glm::vec3(scale));
         }
-        // A part takes the keys of its kind; the kinds share controller
-        // numbers.
-        const AnimatedKeys keys = animatedKeys(_nodes[modelNode.index()]->type());
-        for (size_t i = 0; i < keys.floatCount; ++i) {
-            if (animNode.floatValueAtTime(keys.floats[i], time, state.floats[i])) {
-                state.floatsKeyed |= 1u << i;
-            }
+        for (const auto &[i, track] : node.floats) {
+            track->valueAtTime(time, state.floats[i]);
+            state.floatsKeyed |= 1u << i;
         }
-        for (size_t i = 0; i < keys.vectorCount; ++i) {
-            if (animNode.vectorValueAtTime(keys.vectors[i], time, state.vectors[i])) {
-                state.vectorsKeyed |= 1u << i;
-            }
-        }
-        channel.stateByIndex[modelNode.index()] = std::move(state);
-    }
-
-    for (auto &child : modelNode.children()) {
-        if (const ModelNode *animChild = findPairedAnimationNode(animNode, *child)) {
-            computeAnimationStates(channel, time, *child, *animChild);
+        for (const auto &[i, track] : node.vectors) {
+            track->valueAtTime(time, state.vectors[i]);
+            state.vectorsKeyed |= 1u << i;
         }
     }
 }
@@ -1296,6 +1342,10 @@ void ModelSceneNode::takeAnimationStates(AnimationState &into, const AnimationSt
     static_assert(std::size(kLightFloatKeys) <= kMaxAnimatedFloats && std::size(kLightVectorKeys) <= kMaxAnimatedVectors);
     static_assert(std::size(EmitterSceneNode::kAnimatedFloats) <= kMaxAnimatedFloats);
     static_assert(std::size(EmitterSceneNode::kAnimatedVectors) <= kMaxAnimatedVectors);
+    // Clips key no values on most nodes.
+    if (!from.floatsKeyed && !from.vectorsKeyed) {
+        return;
+    }
     for (size_t i = 0; i < kMaxAnimatedFloats; ++i) {
         const uint32_t bit = 1u << i;
         if ((from.floatsKeyed & bit) && !(onlyMissing && (into.floatsKeyed & bit))) {
@@ -1422,19 +1472,11 @@ void ModelSceneNode::applyAnimationStates(size_t layers) {
                 break;
             }
             const AnimationChannel &channel1 = _animChannels[layers];
-            AnimationState state1;
-            auto state1Iter = channel1.stateByIndex.find(index);
-            if (state1Iter != channel1.stateByIndex.end()) {
-                state1 = state1Iter->second;
-            }
+            const AnimationState &state1 = keptState(channel1.stateByIndex, index);
             bool blend = _animBlendMode == AnimationBlendMode::Blend && channel1.transition && _animChannels.size() > layers + 1;
             if (blend) {
                 const AnimationChannel &channel2 = _animChannels[layers + 1];
-                AnimationState state2;
-                auto state2Iter = channel2.stateByIndex.find(index);
-                if (state2Iter != channel2.stateByIndex.end()) {
-                    state2 = state2Iter->second;
-                }
+                const AnimationState &state2 = keptState(channel2.stateByIndex, index);
                 // A channel blending in pulls each node it animates from where
                 // the node is beneath the layers toward its own pose by its
                 // pull, so the node closes most of the way well before the
@@ -1450,7 +1492,7 @@ void ModelSceneNode::applyAnimationStates(size_t layers) {
                 // them last frame; a value only the clip it replaces keys
                 // holds that clip's.
                 takeAnimationStates(combined, state2, false);
-                pullAnimatedValues(combined, state1, keptValues(_baseValuesByIndex, index), *sceneNode, channel1.pull);
+                pullAnimatedValues(combined, state1, keptState(_baseValuesByIndex, index), *sceneNode, channel1.pull);
             } else {
                 if (state1.flags & AnimationStateFlags::transform) {
                     combined.flags |= AnimationStateFlags::transform;
@@ -1462,12 +1504,7 @@ void ModelSceneNode::applyAnimationStates(size_t layers) {
         }
         case AnimationBlendMode::Overlay:
             for (size_t i = layers; i < _animChannels.size(); ++i) {
-                const AnimationChannel &channel = _animChannels[i];
-                auto maybeState = channel.stateByIndex.find(index);
-                if (maybeState == channel.stateByIndex.end()) {
-                    continue;
-                }
-                const AnimationState &state = maybeState->second;
+                const AnimationState &state = keptState(_animChannels[i].stateByIndex, index);
                 if ((state.flags & AnimationStateFlags::transform) && !(combined.flags & AnimationStateFlags::transform)) {
                     combined.flags |= AnimationStateFlags::transform;
                     combined.transform = state.transform;
@@ -1481,7 +1518,7 @@ void ModelSceneNode::applyAnimationStates(size_t layers) {
 
         // The model's root is placed by the newest base clip, or in an overlay
         // by any base clip, that moves it, as a clip of another model placed
-        // on it does (see computeAnimationStates); otherwise it stands at rest,
+        // on it does (see matchTracks); otherwise it stands at rest,
         // not where the last such clip left it. A clip blending in that does
         // not move it pulls it back to rest over its transition.
         if (!modelNode.parent()) {
@@ -1490,9 +1527,7 @@ void ModelSceneNode::applyAnimationStates(size_t layers) {
                 if (i > layers && _animBlendMode != AnimationBlendMode::Overlay) {
                     break;
                 }
-                const auto &states = _animChannels[i].stateByIndex;
-                auto state = states.find(index);
-                moved = state != states.end() && (state->second.flags & AnimationStateFlags::transform);
+                moved = keptState(_animChannels[i].stateByIndex, index).flags & AnimationStateFlags::transform;
             }
             if (!moved) {
                 const glm::mat4 rest = glm::translate(modelNode.restPosition()) * glm::mat4_cast(modelNode.restOrientation());
@@ -1514,11 +1549,7 @@ void ModelSceneNode::applyAnimationStates(size_t layers) {
         // pulls them from where the layer left them last frame by its pull.
         for (size_t i = layers; i-- > 0;) {
             AnimationChannel &channel = _animChannels[i];
-            auto maybeState = channel.stateByIndex.find(index);
-            if (maybeState == channel.stateByIndex.end()) {
-                continue;
-            }
-            const AnimationState &state = maybeState->second;
+            const AnimationState &state = keptState(channel.stateByIndex, index);
             if (state.flags & AnimationStateFlags::transform) {
                 if (channel.weight >= 1.0f) {
                     combined.transform = state.transform;
@@ -1534,13 +1565,13 @@ void ModelSceneNode::applyAnimationStates(size_t layers) {
                 layered = true;
             }
             if (state.floatsKeyed || state.vectorsKeyed) {
-                layerAnimatedValues(combined, state, keptValues(channel.shownValuesByIndex, index),
-                                    keptValues(_baseValuesByIndex, index), *sceneNode, channel.weight, channel.pull);
+                layerAnimatedValues(combined, state, keptState(channel.shownValuesByIndex, index),
+                                    keptState(_baseValuesByIndex, index), *sceneNode, channel.weight, channel.pull);
                 // What the layer left its values at, for the next frame.
                 AnimationState left = combined;
                 left.floatsKeyed &= state.floatsKeyed;
                 left.vectorsKeyed &= state.vectorsKeyed;
-                takeAnimationStates(keptValuesSlot(channel.shownValuesByIndex, index), left, false);
+                takeAnimationStates(keptStateSlot(channel.shownValuesByIndex, index), left, false);
                 layeredFloats |= state.floatsKeyed;
                 layeredVectors |= state.vectorsKeyed;
             }
@@ -1553,7 +1584,7 @@ void ModelSceneNode::applyAnimationStates(size_t layers) {
         if (baseMoved || !layered || !pose) {
             pose = baseTransform;
         }
-        keepBaseValues(keptValuesSlot(_baseValuesByIndex, index), baseValues, layeredFloats, layeredVectors, *sceneNode);
+        keepBaseValues(keptStateSlot(_baseValuesByIndex, index), baseValues, layeredFloats, layeredVectors, *sceneNode);
         if (combined.flags & AnimationStateFlags::transform) {
             sceneNode->setLocalTransformDeferred(combined.transform);
         }
