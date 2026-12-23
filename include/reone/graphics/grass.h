@@ -43,12 +43,21 @@ struct GrassLook {
     float radius;     /**< how far from the camera it is gone */
     float fullRadius; /**< how far from the camera it starts to fade */
     float quadSize;
+    glm::vec4 tops;           /**< how far up each quarter of the texture is drawn (measureGrassTops) */
     glm::vec3 selfIllumColor; /**< lights it where there is no lightmap */
     bool affectedByShadows;
     bool affectedByFog;
     Texture &texture;
     Texture *lightmap; /**< null for none */
 };
+
+/**
+ * How far up each quarter of \p texture its grass reaches, from 0 for a
+ * quarter without any to 1: lower left and right, then upper left and right.
+ * What lies above is clear, or too faint for the retro shader to draw. 1 for
+ * all of a texture without alpha.
+ */
+glm::vec4 measureGrassTops(const Texture &texture);
 
 /** Draws \p instances with \p program, one of the grass programs, all in one draw. */
 void drawGrass(IContext &context,

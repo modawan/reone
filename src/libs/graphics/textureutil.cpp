@@ -165,14 +165,14 @@ int getCycleFrame(const Texture &texture, double time) {
     return static_cast<int>(std::fmod(time * features.fps, static_cast<double>(frameCount)));
 }
 
-std::shared_ptr<Texture> copyFillingHiddenColor(const Texture &texture, Texture::Properties properties) {
+std::shared_ptr<const ByteBuffer> getPixelsWithAlpha(const Texture &texture, PixelFormat &format) {
     const int width = texture.width();
     const int height = texture.height();
     if (!texture.is2D() || width <= 0 || height <= 0 || texture.layers().empty() || !texture.layers().front().pixels) {
         return nullptr;
     }
     Texture::Layer layer {texture.layers().front().pixels, {}};
-    PixelFormat format = texture.pixelFormat();
+    format = texture.pixelFormat();
     if (isCompressed(format)) {
         decompressLayer(width, height, layer, format, format);
     }
@@ -180,7 +180,19 @@ std::shared_ptr<Texture> copyFillingHiddenColor(const Texture &texture, Texture:
     if ((format != PixelFormat::RGBA8 && format != PixelFormat::BGRA8) || layer.pixels->size() < 4 * numPixels) {
         return nullptr;
     }
-    std::vector<uint8_t> pixels(layer.pixels->begin(), layer.pixels->begin() + 4 * numPixels);
+    return layer.pixels;
+}
+
+std::shared_ptr<Texture> copyFillingHiddenColor(const Texture &texture, Texture::Properties properties) {
+    PixelFormat format {PixelFormat::RGBA8};
+    const auto image = getPixelsWithAlpha(texture, format);
+    if (!image) {
+        return nullptr;
+    }
+    const int width = texture.width();
+    const int height = texture.height();
+    const size_t numPixels = static_cast<size_t>(width) * height;
+    std::vector<uint8_t> pixels(image->begin(), image->begin() + 4 * numPixels);
     if (format == PixelFormat::BGRA8) {
         for (size_t i = 0; i < numPixels; ++i) {
             std::swap(pixels[4 * i], pixels[4 * i + 2]);

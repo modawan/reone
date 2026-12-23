@@ -21,14 +21,17 @@ flat out vec3 fragLightmap;
 flat out float fragFade;
 
 void main() {
-    // An upright quad on its bottom edge, whose top edge is as wide as it is high.
-    vec2 size = uGrassQuadSize * vec2(mix(1.0, aClusterHeight, aPosition.y), aClusterHeight);
+    // An upright quad on its bottom edge, whose top edge is as wide as it is
+    // high. It ends where its quarter of the texture has no more grass.
+    float top = uGrassTops[aClusterVariant];
+    vec3 position = vec3(aPosition.x, aPosition.y * top, aPosition.z);
+    vec2 size = uGrassQuadSize * vec2(mix(1.0, aClusterHeight, position.y), aClusterHeight);
     vec3 right = vec3(cos(aClusterTurn), sin(aClusterTurn), 0.0);
 
-    fragPos = vec4(aPosition, 1.0);
+    fragPos = vec4(position, 1.0);
     fragPosWorld = vec4(aClusterPosition +
-                            right * aPosition.x * size.x +
-                            vec3(aClusterSway, size.y) * aPosition.y,
+                            right * position.x * size.x +
+                            vec3(aClusterSway, size.y) * position.y,
                         1.0);
 
     gl_Position = uProjection * uView * fragPosWorld;
@@ -36,7 +39,7 @@ void main() {
     // Lit as the ground is, whichever side is seen.
     fragNormalWorld = vec3(0.0, 0.0, 1.0);
     // A quarter of the texture: lower left and right, then upper left and right.
-    fragUV1 = 0.5 * (aUV1 + vec2(aClusterVariant % 2, aClusterVariant / 2));
+    fragUV1 = 0.5 * (vec2(aUV1.x, aUV1.y * top) + vec2(aClusterVariant % 2, aClusterVariant / 2));
     // The whole cluster is lit as the ground it stands on.
     fragLightmap = isFeatureEnabled(FEATURE_LIGHTMAP) ? textureLod(sLightmap, aClusterLightmapUV, 0.0).rgb : vec3(1.0);
 

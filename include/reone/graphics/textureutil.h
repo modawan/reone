@@ -97,6 +97,13 @@ glm::ivec2 getImageSize(const Texture &texture);
 Texture::Properties getTextureProperties(TextureUsage usage);
 
 /**
+ * The image of the 2D \p texture at four bytes a pixel, alpha last, unpacked
+ * where it is compressed. Stores the format of the pixels in \p format. Null
+ * when the texture is not 2D or has no alpha or no pixels.
+ */
+std::shared_ptr<const ByteBuffer> getPixelsWithAlpha(const Texture &texture, PixelFormat &format);
+
+/**
  * A copy of the 2D \p texture's image in RGBA8, with \p properties, in which
  * every fully transparent pixel takes the colour of the nearest visible
  * pixels, so that the image filtered shows no colour its transparency hides.

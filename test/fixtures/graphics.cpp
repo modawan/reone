@@ -44,6 +44,12 @@ MockTextureRegistry::~MockTextureRegistry() = default;
 MockUniforms::MockUniforms() = default;
 MockUniforms::~MockUniforms() = default;
 
+std::shared_ptr<Texture> makeTexture(int width, int height, PixelFormat format, ByteBuffer pixels) {
+    auto texture = std::make_shared<Texture>("texture", TextureType::TwoDim, Texture::Properties());
+    texture->setPixels(width, height, format, Texture::Layer {.pixels = std::make_shared<ByteBuffer>(std::move(pixels))});
+    return texture;
+}
+
 } // namespace graphics
 
 } // namespace reone
