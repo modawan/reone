@@ -25,7 +25,10 @@ void main() {
 
     vec3 color = mainTexSample.rgb;
     if (isFeatureEnabled(FEATURE_LIGHTMAP)) {
-        color *= min(vec3(1.0), fragLightmap + uGrassSelfIllumColor.rgb);
+        color *= fragLightmap;
+    } else if (uGrassSelfIllumColor.rgb != vec3(0.0)) {
+        // An area that gives no colour leaves the grass as bright as its texture.
+        color *= uGrassSelfIllumColor.rgb;
     }
     if (uForceSight != 0) {
         color = forceSightGrey(color);

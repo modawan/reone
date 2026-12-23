@@ -43,7 +43,7 @@ struct GrassLook {
     float radius;     /**< how far from the camera it is gone */
     float fullRadius; /**< how far from the camera it starts to fade */
     float quadSize;
-    glm::vec3 selfIllumColor;
+    glm::vec3 selfIllumColor; /**< lights it where there is no lightmap */
     bool affectedByFog;
     Texture &texture;
     Texture *lightmap; /**< null for none */
