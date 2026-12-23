@@ -120,7 +120,6 @@ public:
     MOCK_METHOD(std::shared_ptr<MeshSceneNode>, newMesh, (ModelSceneNode & model, graphics::ModelNode &modelNode), (override));
     MOCK_METHOD(std::shared_ptr<LightSceneNode>, newLight, (ModelSceneNode & model, graphics::ModelNode &modelNode), (override));
     MOCK_METHOD(std::shared_ptr<EmitterSceneNode>, newEmitter, (graphics::ModelNode & modelNode), (override));
-    MOCK_METHOD(std::shared_ptr<ParticleSceneNode>, newParticle, (EmitterSceneNode & emitter), (override));
     MOCK_METHOD(std::shared_ptr<GrassSceneNode>, newGrass, (GrassProperties properties, graphics::ModelNode &aabbNode), (override));
 
     MOCK_METHOD(std::shared_ptr<graphics::Camera>, camera, (), (const override));

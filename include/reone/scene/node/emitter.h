@@ -23,10 +23,26 @@
 
 namespace reone {
 
+namespace graphics {
+
+struct ParticleInstance;
+
+}
+
 namespace scene {
 
-class ModelSceneNode;
-class ParticleSceneNode;
+/** A particle, in the space of the emitter that keeps it. */
+struct Particle {
+    glm::vec3 position {0.0f};
+    glm::vec3 velocity {0.0f};
+    glm::vec3 dir {0.0f}; /**< up its picture and in the world, for Linked */
+    glm::vec3 color {1.0f};
+    glm::vec2 size {1.0f};
+    float alpha {1.0f};
+    float lifetime {0.0f};   /**< seconds since it was born, or into its frames if it lives forever */
+    float animLength {0.0f}; /**< seconds its frames take */
+    int frame {0};
+};
 
 class EmitterSceneNode : public ModelNodeSceneNode {
 public:
@@ -49,7 +65,12 @@ public:
 
     void update(float dt) override;
 
-    void renderLeafs(IRenderPass &pass, const std::vector<SceneNode *> &leafs) override;
+    /** Draws the particles that the camera sees. */
+    void render(IRenderPass &pass) const;
+
+    /** Oldest first, but for a bolt's, which run along it. */
+    const std::vector<Particle> &particles() const { return _particles; }
+    glm::vec3 positionInWorld(const Particle &particle) const;
 
     /** An animation keys the birth rate of an emitter. */
     void setBirthrate(float birthrate) {
@@ -94,15 +115,6 @@ public:
      * unsupported modes keep their ordinary lifecycle untouched.
      */
     void prewarmContinuousParticles();
-
-    float getParticleSize(float time) const { return valueAt(time, _particleSize); };
-    glm::vec3 getColor(float time) const { return valueAt(time, _color); };
-    float getAlpha(float time) const { return valueAt(time, _alpha); };
-
-    float lifeExpectancy() const { return _lifeExpectancy; }
-    int frameStart() const { return _frameStart; }
-    int frameEnd() const { return _frameEnd; }
-    float grav() const { return _grav; }
 
 private:
     // A value the model does not key starts at zero.
@@ -168,7 +180,7 @@ private:
     bool _spawned {false};
     int _detonations {0}; /**< bursts waiting for the next update */
 
-    std::deque<ParticleSceneNode *> _particlePool; /**< pre-allocated pool of particles */
+    std::vector<Particle> _particles;
 
     /** The plain member behind a key of kAnimatedFloats or kAnimatedVectors, or null. */
     float *animatedFloatMember(graphics::ControllerType type);
@@ -176,11 +188,25 @@ private:
     glm::vec3 *animatedVectorMember(graphics::ControllerType type);
     const glm::vec3 *animatedVectorMember(graphics::ControllerType type) const;
 
+    bool isExpired(const Particle &particle) const { return particle.lifetime >= _lifeExpectancy; }
+
+    /** Where particles are seen from, and which way is right and up there. */
+    struct Eye {
+        glm::vec3 origin;
+        glm::vec3 right;
+        glm::vec3 up;
+    };
+
+    void removeExpiredParticles();
     void spawnParticles(float dt);
-    void removeExpiredParticles(float dt);
-    ParticleSceneNode *doSpawnParticle();
+    void spawnParticle();
+    glm::vec3 randomBirthplace() const;
+    void restartParticle(Particle &particle) const;
     int fountainSpawnCount(float elapsed);
     void spawnLightningParticles();
+    void updateParticle(Particle &particle, float dt, bool windy) const;
+    void updateLook(Particle &particle) const;
+    graphics::ParticleInstance instanceOf(const Particle &particle, graphics::ModelNode::Emitter::RenderMode mode, const Eye &eye) const;
 };
 
 } // namespace scene

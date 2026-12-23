@@ -17,19 +17,13 @@
 
 #include "reone/scene/node/emitter.h"
 
-#include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
-#include "reone/graphics/mesh.h"
-#include "reone/graphics/meshregistry.h"
 #include "reone/graphics/particles.h"
-#include "reone/graphics/shaderregistry.h"
 #include "reone/graphics/texture.h"
-#include "reone/graphics/uniforms.h"
 #include "reone/resource/di/services.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/node/camera.h"
-#include "reone/scene/node/particle.h"
 #include "reone/scene/particleutil.h"
 #include "reone/scene/render/pass.h"
 #include "reone/system/randomutil.h"
@@ -55,17 +49,6 @@ void EmitterSceneNode::init() {
         }
     }
     _modelNode.floatValueAtTime(ControllerTypes::mass, 0.0f, _mass);
-
-    // Pre-allocate particles
-    int numParticles;
-    if (_modelNode.emitter()->updateMode == ModelNode::Emitter::UpdateMode::Single) {
-        numParticles = 1;
-    } else {
-        numParticles = kMaxParticles;
-    }
-    for (int i = 0; i < numParticles; ++i) {
-        _particlePool.push_back(_sceneGraph.newParticle(*this).get());
-    }
 }
 
 float *EmitterSceneNode::animatedFloatMember(ControllerType type) {
@@ -192,31 +175,23 @@ void EmitterSceneNode::setAnimatedVector(ControllerType type, glm::vec3 value) {
 }
 
 void EmitterSceneNode::update(float dt) {
-    removeExpiredParticles(dt);
+    removeExpiredParticles();
     spawnParticles(dt);
-
+    // A bolt stays as it was laid out until the next one.
+    const auto &emitter = *_modelNode.emitter();
+    if (emitter.updateMode != ModelNode::Emitter::UpdateMode::Lightning) {
+        for (auto &particle : _particles) {
+            updateParticle(particle, dt, emitter.affectedByWind);
+        }
+    }
     for (auto &child : _children) {
         child->update(dt);
     }
 }
 
-void EmitterSceneNode::removeExpiredParticles(float dt) {
-    if (_lifeExpectancy == -1.0f) {
-        return;
-    }
-    std::vector<ParticleSceneNode *> expiredParticles;
-    for (auto &child : _children) {
-        if (child->type() != SceneNodeType::Particle) {
-            continue;
-        }
-        auto particle = static_cast<ParticleSceneNode *>(child);
-        if (particle->isExpired()) {
-            expiredParticles.push_back(particle);
-        }
-    }
-    for (auto &particle : expiredParticles) {
-        removeChild(*particle);
-        _particlePool.push_back(particle);
+void EmitterSceneNode::removeExpiredParticles() {
+    if (!livesForever()) {
+        std::erase_if(_particles, [this](const Particle &particle) { return isExpired(particle); });
     }
 }
 
@@ -229,15 +204,15 @@ void EmitterSceneNode::spawnParticles(float dt) {
             if (_particleAccumulator >= _birthInterval) {
                 int count = fountainSpawnCount(_particleAccumulator);
                 for (int i = 0; i < count; ++i) {
-                    doSpawnParticle();
+                    spawnParticle();
                 }
                 _particleAccumulator = 0.0f;
             }
         }
         break;
     case ModelNode::Emitter::UpdateMode::Single:
-        if (!_spawned || (_children.empty() && emitter->loop)) {
-            doSpawnParticle();
+        if (!_spawned || (_particles.empty() && emitter->loop)) {
+            spawnParticle();
             _spawned = true;
         }
         break;
@@ -252,7 +227,7 @@ void EmitterSceneNode::spawnParticles(float dt) {
         for (; _detonations > 0; --_detonations) {
             const int count = static_cast<int>(_birthrate);
             for (int i = 0; i < count; ++i) {
-                doSpawnParticle();
+                spawnParticle();
             }
         }
         break;
@@ -261,40 +236,36 @@ void EmitterSceneNode::spawnParticles(float dt) {
     }
 }
 
-ParticleSceneNode *EmitterSceneNode::doSpawnParticle() {
-    // kMaxParticles is how many the scene graph has drawn at once, not an
-    // emitter population limit. Retail allocates another particle when its dead list is
-    // empty; SceneGraph likewise owns every particle allocated here and later
-    // splits a large emitter into kMaxParticles-sized draw batches.
-    if (_particlePool.empty()) {
-        _particlePool.push_back(_sceneGraph.newParticle(*this).get());
-    }
-    auto particle = static_cast<ParticleSceneNode *>(_particlePool.front());
-    particle->setLifetime(0.0f);
+void EmitterSceneNode::spawnParticle() {
+    auto &particle = _particles.emplace_back();
+    updateLook(particle);
+    restartParticle(particle);
+}
 
-    float halfW = 0.005f * _size.x;
-    float halfH = 0.005f * _size.y;
+glm::vec3 EmitterSceneNode::randomBirthplace() const {
+    // The sizes are in centimetres.
+    const float halfW = 0.005f * _size.x;
+    const float halfH = 0.005f * _size.y;
     // Braces take the random numbers in order, which parentheses leave to the compiler.
-    glm::vec3 position {randomFloat(-halfW, halfW), randomFloat(-halfH, halfH), 0.0f};
-    particle->setLocalTransform(glm::translate(position));
+    return glm::vec3 {randomFloat(-halfW, halfW), randomFloat(-halfH, halfH), 0.0f};
+}
 
-    float halfSpread = 0.5f * _spread;
-    float angle1 = randomFloat(-halfSpread, halfSpread);
-    float angle2 = randomFloat(-halfSpread, halfSpread);
-    glm::vec3 dir(glm::sin(angle1), glm::sin(angle2), glm::cos(angle1) * glm::cos(angle2));
-    glm::vec3 velocity((_velocity + randomFloat(0.0f, _randomVelocity)) * dir);
-    particle->setVelocity(std::move(velocity));
+// Puts a particle back at its birth, but for its look, which follows at its
+// next update.
+void EmitterSceneNode::restartParticle(Particle &particle) const {
+    particle.lifetime = 0.0f;
+    particle.position = randomBirthplace();
 
-    particle->setFrame(_frameStart);
+    const float halfSpread = 0.5f * _spread;
+    const float angle1 = randomFloat(-halfSpread, halfSpread);
+    const float angle2 = randomFloat(-halfSpread, halfSpread);
+    const glm::vec3 dir(glm::sin(angle1), glm::sin(angle2), glm::cos(angle1) * glm::cos(angle2));
+    particle.velocity = (_velocity + randomFloat(0.0f, _randomVelocity)) * dir;
+
+    particle.frame = _frameStart;
     if (_fps > 0.0f) {
-        particle->setAnimLength((_frameEnd - _frameStart + 1) / _fps);
+        particle.animLength = (_frameEnd - _frameStart + 1) / _fps;
     }
-
-    // Remove particle from pool and append it to emitter
-    _particlePool.pop_front();
-    addChild(*particle);
-
-    return particle;
 }
 
 int EmitterSceneNode::fountainSpawnCount(float elapsed) {
@@ -328,15 +299,12 @@ void EmitterSceneNode::prewarmContinuousParticles() {
     for (int i = 0; i < emissionSlots; ++i) {
         int count = fountainSpawnCount(_birthInterval);
         for (int j = 0; j < count; ++j) {
-            auto particle = doSpawnParticle();
-            if (!particle) {
-                break;
-            }
+            spawnParticle();
             // Age by whole birth intervals, not by an even share of the
             // lifetime: the two agree only when birthrate times life
             // expectancy is a whole number, and elsewhere an even share
             // invents ages the authored cadence could never have produced.
-            particle->update(i * _birthInterval);
+            updateParticle(_particles.back(), i * _birthInterval, emitter->affectedByWind);
         }
     }
 
@@ -352,9 +320,7 @@ void EmitterSceneNode::spawnLightningParticles() {
         return;
     }
 
-    float halfW = 0.005f * _size.x;
-    float halfH = 0.005f * _size.y;
-    glm::vec3 origin {randomFloat(-halfW, halfW), randomFloat(-halfH, halfH), 0.0f};
+    glm::vec3 origin(randomBirthplace());
     glm::vec3 emitterSpaceRefPos(absoluteTransformInverse() * glm::vec4((*ref)->origin(), 1.0f));
     glm::vec3 refToOrigin(emitterSpaceRefPos - origin);
     float distance = glm::abs(refToOrigin.z);
@@ -375,31 +341,14 @@ void EmitterSceneNode::spawnLightningParticles() {
     }
     segments[_lightningSubDiv].second = emitterSpaceRefPos;
 
-    // Return all particles to pool
-    auto firstParticle = std::stable_partition(
-        _children.begin(), _children.end(),
-        [](auto *child) { return child->type() != SceneNodeType::Particle; });
-    for (auto it = firstParticle; it != _children.end(); ++it) {
-        _particlePool.push_back(static_cast<ParticleSceneNode *>(*it));
-    }
-    _children.erase(firstParticle, _children.end());
-
-    for (auto &segment : segments) {
-        // Take particle from the pool, if available
-        if (_particlePool.empty()) {
-            return;
-        }
-        auto particle = _particlePool.front();
-        _particlePool.pop_front();
-        particle->setLifetime(0.0f);
-
-        glm::vec3 endToStart(segment.second - segment.first);
-        glm::vec3 center(0.5f * (segment.first + segment.second));
-        particle->setLocalTransform(glm::translate(center));
-        particle->setDir(_absTransform * glm::vec4(glm::normalize(endToStart), 0.0f));
-        particle->setSize(glm::vec2(_lightningScale, glm::length(endToStart)));
-
-        addChild(*particle);
+    // A new bolt takes the place of the last.
+    _particles.clear();
+    for (const auto &[start, end] : segments) {
+        const glm::vec3 endToStart(end - start);
+        auto &particle = _particles.emplace_back();
+        particle.position = 0.5f * (start + end);
+        particle.dir = _absTransform * glm::vec4(glm::normalize(endToStart), 0.0f);
+        particle.size = glm::vec2(_lightningScale, glm::length(endToStart));
     }
 }
 
@@ -410,99 +359,144 @@ void EmitterSceneNode::detonate() {
 }
 
 void EmitterSceneNode::rearmSingle() {
-    auto emitter = _modelNode.emitter();
-    if (emitter && emitter->updateMode == ModelNode::Emitter::UpdateMode::Single) {
-        for (SceneNode *child : _children) {
-            if (child->type() == SceneNodeType::Particle) {
-                auto *particle = static_cast<ParticleSceneNode *>(child);
-                _particlePool.push_back(particle);
-            }
-        }
-        _children.clear();
-        doSpawnParticle();
+    if (_modelNode.emitter()->updateMode != ModelNode::Emitter::UpdateMode::Single) {
+        return;
+    }
+    if (_particles.empty()) {
+        spawnParticle();
+    } else {
+        restartParticle(_particles.front());
     }
 }
 
-void EmitterSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNode *> &leafs) {
-    if (leafs.empty()) {
+glm::vec3 EmitterSceneNode::positionInWorld(const Particle &particle) const {
+    const auto &at = particle.position;
+    return glm::vec3(_absTransform[0] * at.x + _absTransform[1] * at.y + _absTransform[2] * at.z + _absTransform[3]);
+}
+
+void EmitterSceneNode::updateParticle(Particle &particle, float dt, bool windy) const {
+    if (!livesForever()) {
+        particle.lifetime = glm::min(particle.lifetime + dt, _lifeExpectancy);
+        // One that dies is drawn once more as it last was.
+        if (isExpired(particle)) {
+            return;
+        }
+    } else if (particle.lifetime == particle.animLength) {
+        particle.lifetime = 0.0f;
+    } else {
+        particle.lifetime = glm::min(particle.lifetime + dt, particle.animLength);
+    }
+
+    glm::vec3 wind(0.0f);
+    if (windy) {
+        wind = absoluteTransformInverse() * glm::vec4(_sceneGraph.windAt(positionInWorld(particle)), 0.0f);
+    }
+    particle.position += particle.velocity * dt;
+    particle.position += wind * dt;
+
+    updateLook(particle);
+}
+
+void EmitterSceneNode::updateLook(Particle &particle) const {
+    const float duration = livesForever() ? particle.animLength : _lifeExpectancy;
+    const float factor = duration > 0.0f ? particle.lifetime / duration : 0.0f;
+
+    // A zero authored frame rate is a static atlas selection in Odyssey. It
+    // does not mean that the frame range should be spread over particle life.
+    particle.frame = _frameStart;
+    if (particle.animLength > 0.0f) {
+        particle.frame = static_cast<int>(glm::ceil(_frameStart + factor * (_frameEnd - _frameStart)));
+    }
+    particle.size = glm::vec2(valueAt(factor, _particleSize));
+    particle.color = valueAt(factor, _color);
+    particle.alpha = valueAt(factor, _alpha);
+}
+
+void EmitterSceneNode::render(IRenderPass &pass) const {
+    if (_particles.empty()) {
         return;
     }
-    auto emitter = _modelNode.emitter();
-    auto texture = _resourceSvc.textures.get(emitter->textureName, TextureUsage::Sprite);
+    const auto &cameraNode = _sceneGraph.camera()->get();
+    const auto camera = cameraNode.camera();
+    const auto &view = camera->view();
+    const Eye eye {.origin = cameraNode.origin(),
+                   .right = {view[0][0], view[1][0], view[2][0]},
+                   .up = {view[0][1], view[1][1], view[2][1]}};
+    const auto &emitter = *_modelNode.emitter();
+    static thread_local std::vector<ParticleInstance> instances;
+    instances.clear();
+    for (const auto &particle : _particles) {
+        if (camera->isInFrustum(positionInWorld(particle))) {
+            instances.push_back(instanceOf(particle, emitter.renderMode, eye));
+        }
+    }
+    if (instances.empty()) {
+        return;
+    }
+    const auto texture = _resourceSvc.textures.get(emitter.textureName, TextureUsage::Sprite);
     if (!texture) {
         return;
     }
-    auto emitterRight = glm::vec3(_absTransform[0]);
-    auto emitterUp = glm::vec3(_absTransform[1]);
-    auto emitterForward = glm::vec3(_absTransform[2]);
+    const bool twosided = emitter.twosided || emitter.renderMode == ModelNode::Emitter::RenderMode::MotionBlur;
+    // Any blend but normal and punch-through adds light.
+    const bool additive = emitter.blendMode != ModelNode::Emitter::BlendMode::Normal &&
+                          emitter.blendMode != ModelNode::Emitter::BlendMode::PunchThrough;
+    pass.drawParticles({.texture = *texture,
+                        .gridSize = emitter.gridSize,
+                        .faceCulling = twosided ? FaceCullMode::None : FaceCullMode::Back,
+                        .additive = additive},
+                       instances);
+}
 
-    auto &cameraNode = _sceneGraph.camera()->get();
-    auto view = cameraNode.camera()->view();
-    auto cameraRight = glm::vec3(view[0][0], view[1][0], view[2][0]);
-    auto cameraUp = glm::vec3(view[0][1], view[1][1], view[2][1]);
-    auto cameraForward = glm::vec3(view[0][2], view[1][2], view[2][2]);
-
-    auto particles = std::vector<ParticleInstance>(leafs.size());
-    for (size_t i = 0; i < leafs.size(); ++i) {
-        assert(leafs[i]->type() == SceneNodeType::Particle);
-        const auto particle = static_cast<ParticleSceneNode *>(leafs[i]);
-        particles[i].frame = particle->frame();
-        particles[i].position = particle->origin();
-        particles[i].size = glm::vec2(particle->size());
+ParticleInstance EmitterSceneNode::instanceOf(const Particle &particle, ModelNode::Emitter::RenderMode mode, const Eye &eye) const {
+    ParticleInstance instance {
+        .position = positionInWorld(particle),
+        .frame = particle.frame,
+        .size = particle.size,
         // Colour and alpha are held to 0..1, so that a key outside it, like
         // the Star Map's flares' alpha of -34, neither takes light away nor
         // adds more than full.
-        particles[i].color = glm::clamp(glm::vec4(particle->color(), particle->alpha()), 0.0f, 1.0f);
-        switch (emitter->renderMode) {
-        case ModelNode::Emitter::RenderMode::BillboardToLocalZ:
-            // Flat across the emitter's Z axis, its front the way the axis points.
-            particles[i].right = emitterRight;
-            particles[i].up = emitterUp;
-            break;
-        case ModelNode::Emitter::RenderMode::MotionBlur: {
-            auto basis = particleutil::buildMotionBlurBasis(
-                _absTransform,
-                particle->velocity(),
-                cameraNode.origin() - particle->origin(),
-                cameraRight,
-                cameraUp,
-                particles[i].size.y,
-                _blurLength);
-            particles[i].size.y *= basis.lengthScale;
-            particles[i].right = basis.right;
-            particles[i].up = basis.up;
-            break;
-        }
-        case ModelNode::Emitter::RenderMode::BillboardToWorldZ:
-            // Flat on the ground, its front up.
-            particles[i].right = glm::vec3(1.0f, 0.0f, 0.0f);
-            particles[i].up = glm::vec3(0.0f, 1.0f, 0.0f);
-            break;
-        case ModelNode::Emitter::RenderMode::AlignedToParticleDir:
-            particles[i].right = emitterRight;
-            particles[i].up = emitterForward;
-            break;
-        case ModelNode::Emitter::RenderMode::Linked: {
-            auto particleUp = particle->dir();
-            auto particleForward = glm::cross(particleUp, cameraRight);
-            auto particleRight = glm::cross(particleForward, particleUp);
-            particles[i].right = particleRight;
-            particles[i].up = particleUp;
-            break;
-        }
-        case ModelNode::Emitter::RenderMode::Normal:
-        default:
-            particles[i].right = cameraRight;
-            particles[i].up = cameraUp;
-            break;
-        }
+        .color = glm::clamp(glm::vec4(particle.color, particle.alpha), 0.0f, 1.0f)};
+    switch (mode) {
+    case ModelNode::Emitter::RenderMode::BillboardToLocalZ:
+        // Flat across the emitter's Z axis, its front the way the axis points.
+        instance.right = _absTransform[0];
+        instance.up = _absTransform[1];
+        break;
+    case ModelNode::Emitter::RenderMode::MotionBlur: {
+        const auto basis = particleutil::buildMotionBlurBasis(
+            _absTransform,
+            particle.velocity,
+            eye.origin - instance.position,
+            eye.right,
+            eye.up,
+            instance.size.y,
+            _blurLength);
+        instance.size.y *= basis.lengthScale;
+        instance.right = basis.right;
+        instance.up = basis.up;
+        break;
     }
-    bool twosided = _modelNode.emitter()->twosided || _modelNode.emitter()->renderMode == ModelNode::Emitter::RenderMode::MotionBlur;
-    auto faceCulling = twosided ? FaceCullMode::None : FaceCullMode::Back;
-    // Any blend but normal and punch-through adds light.
-    bool additive = emitter->blendMode != ModelNode::Emitter::BlendMode::Normal &&
-                    emitter->blendMode != ModelNode::Emitter::BlendMode::PunchThrough;
-    pass.drawParticles({.texture = *texture, .gridSize = emitter->gridSize, .faceCulling = faceCulling, .additive = additive}, particles);
+    case ModelNode::Emitter::RenderMode::BillboardToWorldZ:
+        // Flat on the ground, its front up.
+        instance.right = glm::vec3(1.0f, 0.0f, 0.0f);
+        instance.up = glm::vec3(0.0f, 1.0f, 0.0f);
+        break;
+    case ModelNode::Emitter::RenderMode::AlignedToParticleDir:
+        instance.right = _absTransform[0];
+        instance.up = _absTransform[2];
+        break;
+    case ModelNode::Emitter::RenderMode::Linked:
+        instance.right = glm::cross(glm::cross(particle.dir, eye.right), particle.dir);
+        instance.up = particle.dir;
+        break;
+    case ModelNode::Emitter::RenderMode::Normal:
+    default:
+        instance.right = eye.right;
+        instance.up = eye.up;
+        break;
+    }
+    return instance;
 }
 
 } // namespace scene

@@ -9,7 +9,6 @@
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/model.h"
-#include "reone/scene/node/particle.h"
 #include "reone/system/randomutil.h"
 
 #include "../fixtures/scene.h"
@@ -37,18 +36,14 @@ struct SeenParticle {
 /** The particles of \p emitter, in the order it draws them. */
 std::vector<SeenParticle> particlesOf(const EmitterSceneNode &emitter) {
     std::vector<SeenParticle> seen;
-    for (const auto *child : emitter.children()) {
-        if (child->type() != SceneNodeType::Particle) {
-            continue;
-        }
-        const auto &particle = *static_cast<const ParticleSceneNode *>(child);
-        seen.push_back({.origin = particle.origin(),
-                        .velocity = particle.velocity(),
-                        .color = particle.color(),
-                        .size = particle.size(),
-                        .alpha = particle.alpha(),
-                        .lifetime = particle.lifetime(),
-                        .frame = particle.frame()});
+    for (const auto &particle : emitter.particles()) {
+        seen.push_back({.origin = emitter.positionInWorld(particle),
+                        .velocity = particle.velocity,
+                        .color = particle.color,
+                        .size = particle.size,
+                        .alpha = particle.alpha,
+                        .lifetime = particle.lifetime,
+                        .frame = particle.frame});
     }
     return seen;
 }
@@ -264,11 +259,9 @@ struct EmitterScene : TestScene {
         return static_cast<EmitterSceneNode *>(model->getNodeByName("emitter"));
     }
 
-    ParticleDrawRecorder drawOf(EmitterSceneNode &emitter) {
+    static ParticleDrawRecorder drawOf(const EmitterSceneNode &emitter) {
         ParticleDrawRecorder pass;
-        std::vector<SceneNode *> leafs;
-        std::ranges::copy_if(emitter.children(), std::back_inserter(leafs), [](const auto *child) { return child->type() == SceneNodeType::Particle; });
-        emitter.renderLeafs(pass, leafs);
+        emitter.render(pass);
         return pass;
     }
 };
@@ -457,7 +450,7 @@ TEST(EmitterPrewarm, prewarming_leaves_a_single_emitter_alone) {
     EXPECT_EQ(1u, particlesOf(*emitter).size());
 }
 
-TEST(EmitterPrewarm, steady_state_population_can_exceed_one_gpu_particle_batch) {
+TEST(EmitterPrewarm, seeds_a_large_population_whole) {
     EmitterScene fixture;
     auto model = newEmitterModel("large_population", ModelNode::Emitter::UpdateMode::Fountain, 25.0f, 4.0f);
 
@@ -710,6 +703,80 @@ TEST(EmitterParticles, started_again_by_a_looping_clip_keep_their_look_until_the
     EXPECT_FLOAT_EQ(0.375f, again[0].alpha);
     fixture.scene->update(0.0f);
     EXPECT_FLOAT_EQ(1.0f, particlesOf(*emitter).front().alpha);
+}
+
+// The clip comes round in an update that has already removed the dead
+// particle, so the new one has not been updated when it is drawn.
+TEST(EmitterParticles, started_again_by_a_looping_clip_once_dead_look_new_at_once) {
+    auto clip = newClip("default", 1.0f, 0.0f, "root", nullptr, std::vector<Animation::Event>());
+    EmitterScene fixture;
+    auto emitter = fixture.build(newEmitterModel("single", ModelNode::Emitter::UpdateMode::Single, 1.0f, 0.5f, 0.0f, {clip}), false);
+    fixture.model->playAnimation("default", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+
+    for (const float dt : {0.25f, 0.25f, 0.25f}) {
+        fixture.scene->update(dt);
+    }
+    ASSERT_TRUE(particlesOf(*emitter).empty());
+    fixture.scene->update(0.5f);
+
+    const auto particles = particlesOf(*emitter);
+    ASSERT_EQ(1u, particles.size());
+    EXPECT_EQ(0.0f, particles[0].lifetime);
+    EXPECT_EQ(1.0f, particles[0].alpha);
+    EXPECT_EQ(glm::vec3(1.0f, 0.0f, 0.0f), particles[0].color);
+}
+
+TEST(EmitterParticles, without_a_life_are_seen_once_as_they_start) {
+    EmitterScene fixture;
+    auto emitter = fixture.build(newEmitterModel("single", ModelNode::Emitter::UpdateMode::Single, 1.0f, 0.0f), false);
+
+    fixture.scene->update(0.25f);
+
+    const auto particles = particlesOf(*emitter);
+    ASSERT_EQ(1u, particles.size());
+    EXPECT_EQ(1.0f, particles[0].alpha);
+    EXPECT_EQ(glm::vec3(1.0f, 0.0f, 0.0f), particles[0].color);
+    fixture.scene->update(0.25f);
+    EXPECT_TRUE(particlesOf(*emitter).empty());
+}
+
+// As the rings of the Star Map, whose symbols hang from them.
+TEST(EmitterParticles, started_again_by_a_looping_clip_leave_the_emitters_under_theirs_alone) {
+    auto clip = newClip("default", 1.0f, 0.0f, "root", nullptr, std::vector<Animation::Event>());
+    EmitterScene fixture;
+    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 10.0f, 0.0f, {clip});
+    auto ring = source->rootNode()->children().front();
+    addEmitterNode(*ring, 2, "symbol", ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    auto emitter = fixture.build(source, false);
+    const auto &symbol = static_cast<const EmitterSceneNode &>(*fixture.model->getNodeByName("symbol"));
+    fixture.model->playAnimation("default", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+
+    for (int i = 0; i < 5; ++i) {
+        fixture.scene->update(0.5f);
+    }
+
+    EXPECT_EQ(1u, particlesOf(*emitter).size());
+    EXPECT_EQ(1u, particlesOf(symbol).size());
+    ASSERT_EQ(1u, emitter->children().size());
+    EXPECT_EQ(&symbol, emitter->children().front());
+}
+
+TEST(EmitterParticles, of_a_looping_single_emitter_with_a_node_under_it_start_again_once_dead) {
+    EmitterScene fixture;
+    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 1.0f);
+    auto ring = source->rootNode()->children().front();
+    ring->emitter()->loop = true;
+    auto child = std::make_shared<ModelNode>(2, "child", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, ring.get());
+    ring->addChild(child);
+    auto emitter = fixture.build(source, false);
+
+    fixture.scene->update(0.75f);
+    fixture.scene->update(0.75f);
+    fixture.scene->update(0.25f);
+
+    const auto particles = particlesOf(*emitter);
+    ASSERT_EQ(1u, particles.size());
+    EXPECT_EQ(0.25f, particles[0].lifetime);
 }
 
 TEST(EmitterParticles, are_kept_oldest_first_as_the_old_die) {

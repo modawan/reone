@@ -55,9 +55,6 @@ public:
 
     virtual void update(float dt);
 
-    virtual void renderLeafs(IRenderPass &pass, const std::vector<SceneNode *> &leafs) {
-    }
-
     bool isEnabled() const { return _enabled; }
     bool isRendered() const { return _rendered; }
     bool isCulled() const { return _culled; }
