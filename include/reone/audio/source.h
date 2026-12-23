@@ -17,11 +17,13 @@
 
 #pragma once
 
+#include "clip.h"
+#include "types.h"
+
 namespace reone {
 
 namespace audio {
 
-class AudioClip;
 class IPendingClip;
 
 class AudioSource : boost::noncopyable {
@@ -51,6 +53,17 @@ public:
         _loop(loop),
         _position(std::move(position)) {
     }
+
+    /**
+     * A source of a sound decoded as it plays. It counts as playing from
+     * when it is played, and is heard once the device holds enough of it to
+     * start on. It ends when the last of the sound has played, or when the
+     * sound could not be decoded.
+     */
+    AudioSource(std::shared_ptr<IncrementalClip> clip,
+                float gain = 1.0f,
+                bool loop = false,
+                std::optional<glm::vec3> position = std::nullopt);
 
     ~AudioSource() { deinit(); }
 
@@ -83,7 +96,11 @@ public:
     void startPaused();
 
     void setPosition(glm::vec3 position);
-    /** Sets whether the source starts again from the beginning when it ends, also while it plays. */
+    /**
+     * Sets whether the source starts again from the beginning when it ends,
+     * also while it plays: what counts is how it is set when the end is
+     * heard.
+     */
     void setLooping(bool loop);
     /** Scales the gain the source was created with; used to fade it out. */
     void setGainScale(float scale);
@@ -126,8 +143,11 @@ public:
      */
     static bool isWithinRange(const glm::vec3 &position, float cutoffDistance, const glm::vec3 &listener);
 
-    /** How long the clip lasts; 0 while it is still being decoded. */
+    /** How long the clip lasts; 0 while it is still being decoded, and for a sound decoded as it plays. */
     float duration() const;
+
+    /** How much of a sound decoded as it plays the device holds, in bytes of samples. */
+    size_t deviceBytes() const { return _queuedBytes; }
 
 private:
     /** The clip; none while it is still being decoded. */
@@ -157,6 +177,34 @@ private:
     bool _playingDirty {false};
     bool _positionDirty {false};
 
+    /** A device buffer of a sound decoded as it plays, and the chunk it holds. */
+    struct QueuedChunk {
+        uint32_t buffer {0};
+        float seconds {0.0f};
+        size_t bytes {0};
+        /** Which time through the sound it is of. */
+        int pass {0};
+    };
+
+    /** The sound decoded as it plays; none for any other source. */
+    std::shared_ptr<IncrementalClip> _incremental;
+    float _pitch {1.0f};
+    /** What the device holds of the sound and has not played, oldest first. */
+    std::deque<QueuedChunk> _queued;
+    float _queuedSeconds {0.0f};
+    size_t _queuedBytes {0};
+    /** The format of what is queued: the device takes no other until it holds nothing. */
+    SampleFormat _queuedFormat;
+    /** A chunk in another format, kept until the device holds nothing. */
+    std::optional<IncrementalClip::Chunk> _nextFormat;
+    /** Buffers the device no longer plays, to fill again. They hold their chunk until then. */
+    std::vector<QueuedChunk> _freeBuffers;
+    size_t _freeBytes {0};
+    /** The device was found to have played out all it held, and no render has yet seen to that. */
+    bool _playedOut {false};
+    /** The device ran out of the sound and has not started on it again. */
+    bool _ranOut {false};
+
     void deinit();
     /** Gives the clip to the OpenAL source: whole in one buffer, or the first frames queued. */
     void attachClip();
@@ -169,6 +217,27 @@ private:
     bool takePendingClip();
     /** Sets the source's gain from its own, its group's and its fade. */
     void applyGain();
+    /**
+     * Moves a sound decoded as it plays on: takes back the buffers the
+     * device has played, fills the device up from what has been decoded,
+     * asks for more, and starts the device on the sound when it holds
+     * enough of it.
+     */
+    void renderIncremental();
+    /**
+     * Takes back the buffers the device has played: all of them from one
+     * that has stopped, which is then put back to its start.
+     *
+     * @return the device's state as it was found
+     */
+    int takeBackPlayed();
+    /** Pauses the source or goes on with it, as far as that is kept here, and tells a sound decoded as it plays. */
+    void setPaused(bool paused);
+    /** Takes everything back from the device, and gives it again what is still queued. It is left at its start. */
+    void giveQueueAgain();
+    /** Takes back what the device holds of a later time through the sound than \p pass, and plays on from where it was. */
+    void takeBackAfter(int pass);
+    void freeBuffer(const QueuedChunk &chunk);
 };
 
 } // namespace audio

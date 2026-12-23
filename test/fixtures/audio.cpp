@@ -20,6 +20,14 @@
 #include <chrono>
 #include <thread>
 
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+
+#include "al.h"
+#include "alc.h"
+#include "alext.h"
+
 #include "reone/system/threadutil.h"
 
 namespace reone {
@@ -159,9 +167,119 @@ ByteBuffer TestSound::samples() const {
     return samples;
 }
 
+std::function<void(TestDevice::Call)> TestDevice::beforeCall;
+
+bool TestDevice::stepsIn() {
+#ifdef _WIN32
+    return false;
+#else
+    return true;
+#endif
+}
+
+bool TestDevice::open() {
+    if (!alcIsExtensionPresent(nullptr, "ALC_SOFT_loopback")) {
+        return false;
+    }
+    auto openDevice = reinterpret_cast<LPALCLOOPBACKOPENDEVICESOFT>(alcGetProcAddress(nullptr, "alcLoopbackOpenDeviceSOFT"));
+    auto device = openDevice(nullptr);
+    if (!device) {
+        return false;
+    }
+    _device = device;
+    const ALCint attributes[] {
+        ALC_FORMAT_CHANNELS_SOFT, ALC_MONO_SOFT,
+        ALC_FORMAT_TYPE_SOFT, ALC_FLOAT_SOFT,
+        ALC_FREQUENCY, kRate,
+        0};
+    auto context = alcCreateContext(device, attributes);
+    if (!context) {
+        return false;
+    }
+    _context = context;
+    alcMakeContextCurrent(context);
+    markMainThread();
+    return true;
+}
+
+TestDevice::~TestDevice() {
+    beforeCall = nullptr;
+    if (_context) {
+        alcMakeContextCurrent(nullptr);
+        alcDestroyContext(static_cast<ALCcontext *>(_context));
+    }
+    if (_device) {
+        alcCloseDevice(static_cast<ALCdevice *>(_device));
+    }
+}
+
+std::vector<float> TestDevice::play(int samples) {
+    auto render = reinterpret_cast<LPALCRENDERSAMPLESSOFT>(alcGetProcAddress(nullptr, "alcRenderSamplesSOFT"));
+    std::vector<float> played(samples);
+    render(static_cast<ALCdevice *>(_device), played.data(), samples);
+    return played;
+}
+
 MockAudioMixer::MockAudioMixer() = default;
 MockAudioMixer::~MockAudioMixer() = default;
 
 } // namespace audio
 
 } // namespace reone
+
+#ifndef _WIN32
+
+// The test program's own definitions of the calls a source makes of the
+// device that a test may step in before. The engine's code in this program
+// calls these, and each goes on to OpenAL's.
+
+#ifndef AL_API_NOEXCEPT
+#define AL_API_NOEXCEPT
+#endif
+
+namespace {
+
+using reone::audio::TestDevice;
+
+template <class Function>
+Function openAl(const char *name) {
+    return reinterpret_cast<Function>(dlsym(RTLD_NEXT, name));
+}
+
+void before(TestDevice::Call call) {
+    if (TestDevice::beforeCall) {
+        TestDevice::beforeCall(call);
+    }
+}
+
+} // namespace
+
+extern "C" {
+
+AL_API void AL_APIENTRY alGetSourcei(ALuint source, ALenum param, ALint *value) AL_API_NOEXCEPT {
+    static const auto next = openAl<void (*)(ALuint, ALenum, ALint *)>("alGetSourcei");
+    if (param == AL_SOURCE_STATE) {
+        before(TestDevice::Call::State);
+    } else if (param == AL_BUFFERS_PROCESSED) {
+        before(TestDevice::Call::Processed);
+    } else if (param == AL_SAMPLE_OFFSET) {
+        before(TestDevice::Call::Offset);
+    }
+    next(source, param, value);
+}
+
+AL_API void AL_APIENTRY alSourceUnqueueBuffers(ALuint source, ALsizei count, ALuint *buffers) AL_API_NOEXCEPT {
+    static const auto next = openAl<void (*)(ALuint, ALsizei, ALuint *)>("alSourceUnqueueBuffers");
+    before(TestDevice::Call::Unqueue);
+    next(source, count, buffers);
+}
+
+AL_API void AL_APIENTRY alSourceQueueBuffers(ALuint source, ALsizei count, const ALuint *buffers) AL_API_NOEXCEPT {
+    static const auto next = openAl<void (*)(ALuint, ALsizei, const ALuint *)>("alSourceQueueBuffers");
+    before(TestDevice::Call::Queue);
+    next(source, count, buffers);
+}
+
+} // extern "C"
+
+#endif
