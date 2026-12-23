@@ -3094,7 +3094,12 @@ bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_cloc
         // waited for by a step that has a frame to give back: its room is
         // passed over, with its walkmesh read meanwhile, and the step comes
         // back to it. When only such rooms are left the frame is given back.
+        //
+        // The textures the room's meshes name are taken in here as well, as
+        // the workers decode them, and given to the graphics device: one
+        // still being decoded has its room come back to in the same way.
         auto &models = _services.resource.models;
+        auto &textures = _services.resource.textures;
         for (auto room = load.rooms.begin(); room != load.rooms.end();) {
             if (until && std::chrono::steady_clock::now() >= *until) {
                 return true;
@@ -3104,12 +3109,13 @@ bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_cloc
                 room->walkmeshRead = true;
             }
             if (until) {
-                if (!models.poll(room->name)) {
+                auto model = models.poll(room->name);
+                if (!model || (*model && !textures.poll(**model, *until))) {
                     ++room;
                     continue;
                 }
-            } else {
-                models.get(room->name);
+            } else if (auto model = models.get(room->name)) {
+                textures.load(*model);
             }
             room = load.rooms.erase(room);
             showLoadProgress(load.name, _loadScreenProgress);
