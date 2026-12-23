@@ -64,6 +64,7 @@
 #include "reone/game/types.h"
 #include "reone/game/visualeffects.h"
 #include "reone/graphics/di/services.h"
+#include "reone/graphics/grass.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/meshregistry.h"
 #include "reone/graphics/walkmesh.h"
@@ -493,6 +494,9 @@ void Area::loadGrass(const resource::generated::ARE &are) {
     std::string texName(boost::to_lower_copy(are.Grass_TexName));
     if (!texName.empty()) {
         _grass.texture = _services.resource.textures.get(texName, TextureUsage::Sprite);
+        if (_grass.texture) {
+            _grass.tops = measureGrassTops(*_grass.texture);
+        }
     }
     _grass.density = are.Grass_Density;
     _grass.quadSize = are.Grass_QuadSize;

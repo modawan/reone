@@ -20,6 +20,7 @@
 
 #include "../fixtures/engine.h"
 #include "../fixtures/game.h"
+#include "../fixtures/graphics.h"
 #include "../fixtures/scene.h"
 
 #include "reone/game/game.h"
@@ -29,6 +30,7 @@
 #include "reone/game/object/door.h"
 #include "reone/game/object/placeable.h"
 #include "reone/game/room.h"
+#include "reone/graphics/texture.h"
 #include "reone/graphics/walkmesh.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/node/walkmesh.h"
@@ -210,6 +212,34 @@ TEST(Area, gives_grass_the_odds_of_each_quarter_of_its_texture) {
     fixture.load(are);
 
     EXPECT_EQ(glm::vec4(0.1f, 0.2f, 0.3f, 0.4f), fixture.area->grass().probabilities);
+}
+
+TEST(Area, draws_each_quarter_of_its_grass_texture_as_far_up_as_it_has_grass) {
+    AreaFixture fixture;
+    // Solid below and clear above.
+    ByteBuffer pixels(4 * 2 * 1, '\xff');
+    pixels.resize(4 * 2 * 2, '\0');
+    const auto texture = graphics::makeTexture(2, 2, graphics::PixelFormat::RGBA8, pixels);
+    EXPECT_CALL(fixture.engine.resourceModule().textures(), get("grass", graphics::TextureUsage::Sprite))
+        .WillOnce(Return(texture));
+    resource::generated::ARE are;
+    are.Grass_TexName = "Grass";
+    fixture.load(are);
+
+    EXPECT_EQ(texture, fixture.area->grass().texture);
+    EXPECT_EQ(glm::vec4(1.0f, 1.0f, 0.0f, 0.0f), fixture.area->grass().tops);
+}
+
+TEST(Area, loads_without_the_grass_texture_it_names) {
+    AreaFixture fixture;
+    EXPECT_CALL(fixture.engine.resourceModule().textures(), get("missing", graphics::TextureUsage::Sprite))
+        .WillOnce(Return(nullptr));
+    resource::generated::ARE are;
+    are.Grass_TexName = "missing";
+
+    EXPECT_NO_THROW(fixture.load(are));
+
+    EXPECT_FALSE(fixture.area->grass().texture);
 }
 
 TEST(Area, failed_room_attachment_rolls_back_area_ownership) {

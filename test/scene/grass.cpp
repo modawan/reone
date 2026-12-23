@@ -110,6 +110,7 @@ struct Field : TestScene {
         properties.quadSize = 2.0f;
         properties.selfIllumColor = glm::vec3(0.1f, 0.2f, 0.3f);
         properties.probabilities = probabilities;
+        properties.tops = glm::vec4(0.6f, 0.7f, 0.8f, 0.9f);
         properties.materials = {kGrassMaterial};
         properties.texture = texture;
         grass = addRoom(kGroundOffset);
@@ -207,6 +208,7 @@ TEST(GrassSceneNode, is_drawn_with_the_look_the_area_gives_it) {
     EXPECT_EQ(30.0f, draws[0].look.radius);
     EXPECT_EQ(15.0f, draws[0].look.fullRadius);
     EXPECT_EQ(2.0f, draws[0].look.quadSize);
+    EXPECT_EQ(glm::vec4(0.6f, 0.7f, 0.8f, 0.9f), draws[0].look.tops);
     EXPECT_EQ(glm::vec3(0.1f, 0.2f, 0.3f), draws[0].look.selfIllumColor);
     EXPECT_FALSE(draws[0].look.affectedByShadows);
     EXPECT_TRUE(draws[0].look.affectedByFog);

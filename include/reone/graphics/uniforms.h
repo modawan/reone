@@ -190,7 +190,8 @@ struct GrassUniforms {
     glm::vec2 quadSize {0.0f};
     float radius {0.0f};
     float fullRadius {0.0f};
-    alignas(16) glm::vec4 selfIllumColor {0.0f};
+    alignas(16) glm::vec4 tops {1.0f};
+    glm::vec4 selfIllumColor {0.0f};
 };
 
 struct alignas(16) TextUniformsCharacter {

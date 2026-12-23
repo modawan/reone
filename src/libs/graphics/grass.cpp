@@ -21,11 +21,40 @@
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/meshregistry.h"
 #include "reone/graphics/shaderregistry.h"
+#include "reone/graphics/textureutil.h"
 #include "reone/graphics/uniforms.h"
 
 namespace reone {
 
 namespace graphics {
+
+// ALPHA_THRESHOLD of f_rtr_grass, which leaves out this much and less.
+static constexpr float kAlphaThreshold = 0.4f;
+
+glm::vec4 measureGrassTops(const Texture &texture) {
+    const int width = texture.width();
+    const int height = texture.height();
+    PixelFormat format {PixelFormat::RGBA8};
+    const auto pixels = getPixelsWithAlpha(texture, format);
+    if (!pixels || width < 2 || height < 2) {
+        return glm::vec4(1.0f);
+    }
+    glm::vec4 tops(0.0f);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const auto alpha = static_cast<uint8_t>((*pixels)[4 * (static_cast<size_t>(y) * width + x) + 3]);
+            if (alpha <= kAlphaThreshold * 255.0f) {
+                continue;
+            }
+            const int right = 2 * x >= width ? 1 : 0;
+            const int upper = 2 * y >= height ? 1 : 0;
+            // To the end of the row above, which filtering spreads the grass to.
+            const float top = 2.0f * static_cast<float>(y + 2) / static_cast<float>(height) - static_cast<float>(upper);
+            tops[2 * upper + right] = std::min(1.0f, top);
+        }
+    }
+    return tops;
+}
 
 void drawGrass(IContext &context,
                IUniforms &uniforms,
@@ -56,6 +85,7 @@ void drawGrass(IContext &context,
         grass.radius = look.radius;
         grass.fullRadius = look.fullRadius;
         grass.quadSize = glm::vec2(look.quadSize);
+        grass.tops = look.tops;
         grass.selfIllumColor = glm::vec4(look.selfIllumColor, 1.0f);
     });
     auto &mesh = meshRegistry.get(MeshName::grass);

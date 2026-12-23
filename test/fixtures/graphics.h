@@ -157,6 +157,9 @@ public:
     MOCK_METHOD(void, setScreenEffect, (FunctionRef<void(ScreenEffectUniforms &)>), (override));
 };
 
+/** A 2D texture of \p pixels. */
+std::shared_ptr<Texture> makeTexture(int width, int height, PixelFormat format, ByteBuffer pixels);
+
 class TestGraphicsModule : boost::noncopyable {
 public:
     void init() {
