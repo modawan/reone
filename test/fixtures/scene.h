@@ -164,6 +164,9 @@ struct Stance {
 /** A clip that holds nodes of a model in a stance each: one at its root, and each of the rest below the one before it. */
 std::shared_ptr<graphics::Animation> makeStanceClip(const std::string &name, const std::vector<std::pair<const graphics::ModelNode *, Stance>> &chain);
 
+/** How many degrees to the left of north something at a transform faces, along its Y axis. */
+float degreesFaced(const glm::mat4 &transform);
+
 /** Expects two transforms to be the same but for rounding. */
 void expectAt(const glm::mat4 &expected, const glm::mat4 &actual, const std::string &what = "");
 

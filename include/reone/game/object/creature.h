@@ -895,7 +895,8 @@ public:
     void setFacing(float facing) override;
     /**
      * Turns the facing at once and lets the model follow: the facing wanted
-     * and the movement facing become it, and the model takes one step.
+     * and the movement facing become it, and the model takes one step, or in
+     * hostile combat starts to turn.
      */
     void turnTo(float facing);
     void turnToward(const glm::vec3 &point);
@@ -2818,6 +2819,8 @@ private:
     float _presentationFacing {0.0f};
     float _desiredFacing {0.0f};
     float _movementFacing {0.0f};
+    /** The facing taken at once in hostile combat that the model is still turning to. */
+    std::optional<float> _modelCombatFacing;
     /**
      * The time this update covers on the creature's own clock, in
      * milliseconds; 0 while the clock stands still.
@@ -3251,6 +3254,7 @@ private:
     AnimationUpdater animationUpdater() const;
     void updateTurning();
     void rotateStep(float target);
+    void updateCombatTurn();
     bool isHostileCombatTurn() const;
     void playTurnAnimation(float sign);
     void updateFidget();
