@@ -19,6 +19,7 @@
 
 #include "reone/graphics/grass.h"
 #include "reone/graphics/meshregistry.h"
+#include "reone/graphics/particles.h"
 #include "reone/graphics/statistic.h"
 #include "reone/system/threadutil.h"
 
@@ -27,7 +28,16 @@
 using namespace reone;
 using namespace reone::graphics;
 
-TEST(MeshRegistry, gives_the_grass_shader_each_field_of_an_instance_of_grass) {
+namespace {
+
+struct Input {
+    GLint components;
+    size_t offset;
+    bool integer {false};
+};
+
+/** Whether a mesh of the registry gives each instance, of \p size bytes, the \p expected inputs by location. */
+void expectInstanceInputs(size_t size, const std::map<GLuint, Input> &expected) {
     VertexSetupGL gl;
     markMainThread();
     Statistic statistic;
@@ -35,36 +45,51 @@ TEST(MeshRegistry, gives_the_grass_shader_each_field_of_an_instance_of_grass) {
 
     registry.init();
 
-    // Only grass has values that each instance has its own of.
+    // A mesh is told by how many bytes of values each of its instances has.
     std::map<GLuint, VertexSetupGL::Attribute> inputs;
     for (const auto &attribute : gl.attributes) {
-        if (attribute.divisor != 0) {
+        if (attribute.divisor != 0 && attribute.stride == static_cast<GLsizei>(size)) {
             inputs.emplace(attribute.location, attribute);
         }
     }
-    // As v_grass declares them.
-    ASSERT_EQ(6u, inputs.size());
-    const std::map<GLuint, std::pair<GLint, size_t>> expected {
-        {10, {3, offsetof(GrassInstance, position)}},
-        {11, {1, offsetof(GrassInstance, variant)}},
-        {12, {2, offsetof(GrassInstance, lightmapUV)}},
-        {13, {2, offsetof(GrassInstance, sway)}},
-        {14, {1, offsetof(GrassInstance, turn)}},
-        {15, {1, offsetof(GrassInstance, height)}}};
+    ASSERT_EQ(expected.size(), inputs.size());
+    const auto buffer = inputs.begin()->second.buffer;
     for (const auto &[location, input] : inputs) {
-        const auto [components, offset] = expected.at(location);
-        EXPECT_EQ(components, input.components) << "location " << location;
-        EXPECT_EQ(offset, input.offset) << "location " << location;
-        EXPECT_EQ(location == 11, input.integer) << "location " << location;
-        EXPECT_EQ(static_cast<GLenum>(location == 11 ? GL_INT : GL_FLOAT), input.type) << "location " << location;
-        EXPECT_EQ(static_cast<GLsizei>(sizeof(GrassInstance)), input.stride) << "location " << location;
-        EXPECT_EQ(1u, input.divisor) << "location " << location;
-        EXPECT_EQ(inputs.at(10).buffer, input.buffer) << "location " << location;
+        SCOPED_TRACE(location);
+        const auto &[components, offset, integer] = expected.at(location);
+        EXPECT_EQ(components, input.components);
+        EXPECT_EQ(offset, input.offset);
+        EXPECT_EQ(integer, input.integer);
+        EXPECT_EQ(static_cast<GLenum>(integer ? GL_INT : GL_FLOAT), input.type);
+        EXPECT_EQ(1u, input.divisor);
+        EXPECT_EQ(buffer, input.buffer);
     }
     // The mesh's own vertices are in a buffer of theirs.
     for (const auto &attribute : gl.attributes) {
         if (attribute.divisor == 0) {
-            EXPECT_NE(inputs.at(10).buffer, attribute.buffer);
+            EXPECT_NE(buffer, attribute.buffer);
         }
     }
+}
+
+} // namespace
+
+TEST(MeshRegistry, gives_the_grass_shader_each_field_of_an_instance_of_grass) {
+    // As v_grass declares them.
+    expectInstanceInputs(sizeof(GrassInstance), {{10, {3, offsetof(GrassInstance, position)}},
+                                                 {11, {1, offsetof(GrassInstance, variant), true}},
+                                                 {12, {2, offsetof(GrassInstance, lightmapUV)}},
+                                                 {13, {2, offsetof(GrassInstance, sway)}},
+                                                 {14, {1, offsetof(GrassInstance, turn)}},
+                                                 {15, {1, offsetof(GrassInstance, height)}}});
+}
+
+TEST(MeshRegistry, gives_the_particle_shader_each_field_of_a_particle) {
+    // As v_particles declares them.
+    expectInstanceInputs(sizeof(ParticleInstance), {{10, {3, offsetof(ParticleInstance, position)}},
+                                                    {11, {1, offsetof(ParticleInstance, frame), true}},
+                                                    {12, {3, offsetof(ParticleInstance, right)}},
+                                                    {13, {3, offsetof(ParticleInstance, up)}},
+                                                    {14, {2, offsetof(ParticleInstance, size)}},
+                                                    {15, {4, offsetof(ParticleInstance, color)}}});
 }

@@ -20,6 +20,7 @@
 
 #include "reone/graphics/grass.h"
 #include "reone/graphics/mesh.h"
+#include "reone/graphics/particles.h"
 #include "reone/graphics/statistic.h"
 
 namespace reone {
@@ -82,6 +83,17 @@ static const std::vector<Mesh::Vertex> kGrassVertices {
     Mesh::VertexBuilder().position({0.5f, 0.0f, 0.0f}).uv1({1.0f, 0.0f}).build(),
     Mesh::VertexBuilder().position({0.5f, 1.0f, 0.0f}).uv1({1.0f, 1.0f}).build(),
     Mesh::VertexBuilder().position({-0.5f, 1.0f, 0.0f}).uv1({0.0f, 1.0f}).build()};
+
+// The inputs of v_particles, after those a mesh's vertices can have.
+static const Mesh::InstanceLayout kParticleInstanceLayout {
+    .stride = sizeof(ParticleInstance),
+    .attributes {
+        {.location = 10, .components = 3, .integer = false, .offset = offsetof(ParticleInstance, position)},
+        {.location = 11, .components = 1, .integer = true, .offset = offsetof(ParticleInstance, frame)},
+        {.location = 12, .components = 3, .integer = false, .offset = offsetof(ParticleInstance, right)},
+        {.location = 13, .components = 3, .integer = false, .offset = offsetof(ParticleInstance, up)},
+        {.location = 14, .components = 2, .integer = false, .offset = offsetof(ParticleInstance, size)},
+        {.location = 15, .components = 4, .integer = false, .offset = offsetof(ParticleInstance, color)}}};
 
 // The inputs of v_grass, after those a mesh's vertices can have.
 static const Mesh::InstanceLayout kGrassInstanceLayout {
@@ -230,6 +242,7 @@ void MeshRegistry::init() {
     add(MeshName::quads, makeMesh(repeatedQuadVertices(kMaxImageQuads), repeatedQuadFaces(kMaxImageQuads), kPositionUV1VertexLayout, _statistic));
     add(MeshName::quadNDC, makeMesh(kNDCQuadVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
     add(MeshName::billboard, makeMesh(kBillboardVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
+    add(MeshName::particle, makeMesh(kBillboardVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic, kParticleInstanceLayout));
     add(MeshName::grass, makeMesh(kGrassVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic, kGrassInstanceLayout));
     add(MeshName::aabb, makeMesh(kAABBVertices, kAABBFaces, kPositionVertexLayout, _statistic));
     add(MeshName::cubemap, makeMesh(kCubemapVertices, kCubemapFaces, kPositionNormalUV1VertexLayout, _statistic));

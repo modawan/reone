@@ -83,11 +83,7 @@ public:
                        const glm::mat4 &transformInv,
                        std::optional<float> size) override;
 
-    void drawParticles(graphics::Texture &texture,
-                       graphics::FaceCullMode faceCulling,
-                       bool additive,
-                       const glm::ivec2 &gridSize,
-                       const std::vector<ParticleInstance> &particles) override;
+    void drawParticles(const graphics::ParticleLook &look, const std::vector<graphics::ParticleInstance> &instances) override;
 
     void drawProjectedBeam(graphics::Mesh &mesh,
                            const glm::mat4 &transform,

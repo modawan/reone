@@ -21,6 +21,7 @@
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/meshregistry.h"
+#include "reone/graphics/particles.h"
 #include "reone/graphics/shaderregistry.h"
 #include "reone/graphics/texture.h"
 #include "reone/graphics/uniforms.h"
@@ -261,8 +262,8 @@ void EmitterSceneNode::spawnParticles(float dt) {
 }
 
 ParticleSceneNode *EmitterSceneNode::doSpawnParticle() {
-    // kMaxParticles is the size of one GPU uniform batch, not an emitter
-    // population limit. Retail allocates another particle when its dead list is
+    // kMaxParticles is how many the scene graph has drawn at once, not an
+    // emitter population limit. Retail allocates another particle when its dead list is
     // empty; SceneGraph likewise owns every particle allocated here and later
     // splits a large emitter into kMaxParticles-sized draw batches.
     if (_particlePool.empty()) {
@@ -455,8 +456,8 @@ void EmitterSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNod
         switch (emitter->renderMode) {
         case ModelNode::Emitter::RenderMode::BillboardToLocalZ:
             // Flat across the emitter's Z axis, its front the way the axis points.
-            particles[i].right = glm::vec4(emitterRight, 0.0f);
-            particles[i].up = glm::vec4(emitterUp, 0.0f);
+            particles[i].right = emitterRight;
+            particles[i].up = emitterUp;
             break;
         case ModelNode::Emitter::RenderMode::MotionBlur: {
             auto basis = particleutil::buildMotionBlurBasis(
@@ -468,31 +469,31 @@ void EmitterSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNod
                 particles[i].size.y,
                 _blurLength);
             particles[i].size.y *= basis.lengthScale;
-            particles[i].right = glm::vec4(basis.right, 0.0f);
-            particles[i].up = glm::vec4(basis.up, 0.0f);
+            particles[i].right = basis.right;
+            particles[i].up = basis.up;
             break;
         }
         case ModelNode::Emitter::RenderMode::BillboardToWorldZ:
             // Flat on the ground, its front up.
-            particles[i].right = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
-            particles[i].up = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+            particles[i].right = glm::vec3(1.0f, 0.0f, 0.0f);
+            particles[i].up = glm::vec3(0.0f, 1.0f, 0.0f);
             break;
         case ModelNode::Emitter::RenderMode::AlignedToParticleDir:
-            particles[i].right = glm::vec4(emitterRight, 0.0f);
-            particles[i].up = glm::vec4(emitterForward, 0.0f);
+            particles[i].right = emitterRight;
+            particles[i].up = emitterForward;
             break;
         case ModelNode::Emitter::RenderMode::Linked: {
             auto particleUp = particle->dir();
             auto particleForward = glm::cross(particleUp, cameraRight);
             auto particleRight = glm::cross(particleForward, particleUp);
-            particles[i].right = glm::vec4(particleRight, 0.0f);
-            particles[i].up = glm::vec4(particleUp, 0.0f);
+            particles[i].right = particleRight;
+            particles[i].up = particleUp;
             break;
         }
         case ModelNode::Emitter::RenderMode::Normal:
         default:
-            particles[i].right = glm::vec4(cameraRight, 0.0f);
-            particles[i].up = glm::vec4(cameraUp, 0.0f);
+            particles[i].right = cameraRight;
+            particles[i].up = cameraUp;
             break;
         }
     }
@@ -501,7 +502,7 @@ void EmitterSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNod
     // Any blend but normal and punch-through adds light.
     bool additive = emitter->blendMode != ModelNode::Emitter::BlendMode::Normal &&
                     emitter->blendMode != ModelNode::Emitter::BlendMode::PunchThrough;
-    pass.drawParticles(*texture, faceCulling, additive, emitter->gridSize, particles);
+    pass.drawParticles({.texture = *texture, .gridSize = emitter->gridSize, .faceCulling = faceCulling, .additive = additive}, particles);
 }
 
 } // namespace scene

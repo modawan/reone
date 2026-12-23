@@ -59,7 +59,7 @@ TEST(OITParticleShader, lightening_particle_adds_its_colour_weighted_by_its_text
     auto shader = readShader("f_oit_particles.glsl");
     ASSERT_FALSE(shader.empty());
 
-    auto alpha = shader.find("float objectAlpha = uParticles[fragInstanceID].color.a * mainTexSample.a;");
+    auto alpha = shader.find("float objectAlpha = fragParticleColor.a * mainTexSample.a;");
     auto additive = shader.find("if (isFeatureEnabled(FEATURE_ADDITIVE)) {");
     auto writeAdded = shader.find("fragAdditive = vec4(objectColor * objectAlpha, 0.0);");
 

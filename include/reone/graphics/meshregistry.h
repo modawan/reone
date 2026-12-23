@@ -63,6 +63,7 @@ struct MeshName {
     static constexpr char quads[] = "quads";
     static constexpr char quadNDC[] = "quad_ndc";
     static constexpr char billboard[] = "billboard";
+    static constexpr char particle[] = "particle";
     static constexpr char grass[] = "grass";
     static constexpr char aabb[] = "box";
     static constexpr char cubemap[] = "cubemap";
