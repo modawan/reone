@@ -259,6 +259,14 @@ public:
         _entries.emplace(key, std::move(entry));
     }
 
+    /** Calls visit with the key and the entry of everything held, current or not. */
+    template <class Visit>
+    void visit(Visit visit) const {
+        for (const auto &[key, entry] : _entries) {
+            visit(key, entry);
+        }
+    }
+
 private:
     struct Watched {
         const IResources *resources;
