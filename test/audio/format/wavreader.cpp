@@ -649,6 +649,14 @@ std::string bytesOf(uint32_t number, int count) {
 
 constexpr uint16_t kPcm = 1;
 constexpr uint16_t kFloat = 3;
+constexpr uint16_t kExtensible = 0xfffe;
+
+constexpr uint32_t kFrontLeft = 0x1;
+constexpr uint32_t kFrontRight = 0x2;
+constexpr uint32_t kFrontCenter = 0x4;
+
+// What ends the name an extensible format gives a format that has a tag.
+const std::string kSubFormatEnd("\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71", 14);
 
 /** What a WAV's format chunk says. */
 struct WavFormat {
@@ -657,7 +665,19 @@ struct WavFormat {
     uint16_t bitsPerSample {16};
     /** The size of a sample of every channel, unless it is to say otherwise. */
     std::optional<uint16_t> blockAlign;
+    /** What follows the fields every format has. */
+    std::string more;
 };
+
+// What an extensible format adds: its own size, the bits in use, the
+// speakers and the format's name.
+std::string extensionOf(uint16_t validBits, uint32_t speakers, uint16_t subFormat, uint16_t size = 22, const std::string &subFormatEnd = kSubFormatEnd) {
+    return bytesOf(size, 2) + bytesOf(validBits, 2) + bytesOf(speakers, 4) + bytesOf(subFormat, 2) + subFormatEnd;
+}
+
+WavFormat extensibleOf(uint16_t subFormat, uint16_t channels, uint16_t bitsPerSample, uint16_t validBits, uint32_t speakers) {
+    return WavFormat {kExtensible, channels, bitsPerSample, std::nullopt, extensionOf(validBits, speakers, subFormat)};
+}
 
 // A chunk with the pad byte one of an odd size ends with.
 std::string chunkOf(const std::string &id, const std::string &content) {
@@ -668,7 +688,7 @@ std::string chunkOf(const std::string &id, const std::string &content) {
 std::string wavOf(const WavFormat &format, const std::string &data) {
     const uint16_t blockAlign = format.blockAlign.value_or(format.channels * (format.bitsPerSample / 8));
     return "RIFF" + bytesOf(0, 4) + "WAVE" +
-           chunkOf("fmt ", bytesOf(format.tag, 2) + bytesOf(format.channels, 2) + bytesOf(22050, 4) + bytesOf(0, 4) + bytesOf(blockAlign, 2) + bytesOf(format.bitsPerSample, 2)) +
+           chunkOf("fmt ", bytesOf(format.tag, 2) + bytesOf(format.channels, 2) + bytesOf(22050, 4) + bytesOf(0, 4) + bytesOf(blockAlign, 2) + bytesOf(format.bitsPerSample, 2) + format.more) +
            "data" + bytesOf(static_cast<uint32_t>(data.size()), 4) + data;
 }
 
@@ -992,6 +1012,190 @@ TEST(WavReader, should_read_wide_samples_a_piece_at_a_time_however_much_a_run_ho
     }
 }
 
+TEST(WavReader, should_read_an_extensible_format_as_the_format_it_names_whatever_bits_are_in_use) {
+    struct Case {
+        const char *name;
+        WavFormat format;
+        std::string data;
+        SampleType type;
+        /** What is given: the stored bytes, or 16-bit samples. */
+        std::string given;
+    };
+    const std::string plus = bytesOf(4660, 2);
+    const std::string minus = bytesOf(bitsOf(-4660), 2);
+    const std::vector<Case> cases {
+        {"16-bit mono", extensibleOf(kPcm, 1, 16, 16, kFrontCenter), plus, SampleType::Int16, plus},
+        {"8-bit stereo", extensibleOf(kPcm, 2, 8, 8, kFrontLeft | kFrontRight), std::string("\x80\xff", 2), SampleType::Uint8, std::string("\x80\xff", 2)},
+        {"12 bits in 16", extensibleOf(kPcm, 1, 16, 12, kFrontCenter), bytesOf(0x1230, 2), SampleType::Int16, bytesOf(0x1230, 2)},
+        {"24-bit stereo", extensibleOf(kPcm, 2, 24, 24, kFrontLeft | kFrontRight), bytesOf(bitsOf(0x123456), 3) + bytesOf(bitsOf(-0x123456), 3), SampleType::Int16, plus + minus},
+        // the bits in use are the highest: 0x123450 and 0x123456 are the samples
+        {"20 bits in 24", extensibleOf(kPcm, 1, 24, 20, kFrontCenter), bytesOf(bitsOf(0x123450), 3) + bytesOf(bitsOf(-0x123450), 3), SampleType::Int16, plus + minus},
+        {"24 bits in 32", extensibleOf(kPcm, 2, 32, 24, kFrontLeft | kFrontRight), bytesOf(bitsOf(0x12345600), 4) + bytesOf(bitsOf(-0x12345600), 4), SampleType::Int16, plus + minus},
+        {"floating point", extensibleOf(kFloat, 1, 32, 32, kFrontCenter), bytesOf(0x3f000000, 4) + bytesOf(0xbf000000, 4), SampleType::Int16, bytesOf(16384, 2) + bytesOf(bitsOf(-16384), 2)},
+        {"no speakers named", extensibleOf(kPcm, 2, 24, 24, 0), bytesOf(bitsOf(0x123456), 3) + bytesOf(bitsOf(-0x123456), 3), SampleType::Int16, plus + minus},
+        {"more after the format's name", WavFormat {kExtensible, 1, 24, std::nullopt, extensionOf(24, kFrontCenter, kPcm, 24) + "\x01\x02"}, bytesOf(bitsOf(0x123456), 3), SampleType::Int16, plus},
+    };
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    for (const auto &c : cases) {
+        SCOPED_TRACE(c.name);
+        auto wavBytes = wavOf(c.format, c.data);
+        auto wav = MemoryInputStream(wavBytes);
+
+        // when
+        auto decoder = WavReader(wav, mp3DecoderFactory).load();
+        auto run = decoder->decode();
+
+        // then
+        ASSERT_TRUE(run.has_value());
+        EXPECT_EQ(static_cast<int>(c.type), static_cast<int>(run->format.type));
+        EXPECT_EQ(c.format.channels, run->format.channels);
+        EXPECT_EQ(c.given, std::string(run->samples.begin(), run->samples.end()));
+    }
+}
+
+TEST(WavReader, should_refuse_an_extensible_format_that_names_no_format_it_reads_or_says_what_cannot_be) {
+    struct Case {
+        const char *name;
+        WavFormat format;
+    };
+    auto with = [](std::string more) {
+        return WavFormat {kExtensible, 2, 24, std::nullopt, std::move(more)};
+    };
+    auto changed = [](std::string bytes, size_t at) {
+        bytes[at] ^= 1;
+        return bytes;
+    };
+    const uint32_t stereo = kFrontLeft | kFrontRight;
+    const std::vector<Case> cases {
+        // the format's name
+        {"A-law", with(extensionOf(24, stereo, 6))},
+        {"IMA ADPCM", with(extensionOf(24, stereo, 0x11))},
+        {"a name that ends otherwise", with(extensionOf(24, stereo, kPcm, 22, changed(kSubFormatEnd, 13)))},
+        {"a name that goes on otherwise", with(extensionOf(24, stereo, kPcm, 22, changed(kSubFormatEnd, 0)))},
+        // the bits in use
+        {"no bits in use", with(extensionOf(0, stereo, kPcm))},
+        {"more bits in use than there are", with(extensionOf(25, stereo, kPcm))},
+        {"a floating point number in part", extensibleOf(kFloat, 2, 32, 24, stereo)},
+        {"room for a sample that is not whole bytes", extensibleOf(kPcm, 2, 4, 4, stereo)},
+        // the extension's size
+        {"an extension smaller than its fields", with(extensionOf(24, stereo, kPcm, 21))},
+        {"no extension", with(extensionOf(24, stereo, kPcm, 0))},
+        {"an extension larger than the chunk", with(extensionOf(24, stereo, kPcm, 23))},
+        {"a chunk cut short of the format's name", with(extensionOf(24, stereo, kPcm).substr(0, 22))},
+        {"a chunk with no extension", with("")},
+        // the speakers
+        {"two channels, one speaker", with(extensionOf(24, kFrontCenter, kPcm))},
+        {"two channels, three speakers", with(extensionOf(24, stereo | kFrontCenter, kPcm))},
+        {"two channels behind", with(extensionOf(24, 0x10 | 0x20, kPcm))},
+        {"one channel on the left", extensibleOf(kPcm, 1, 24, 24, kFrontLeft)},
+        {"one channel, two speakers", extensibleOf(kPcm, 1, 24, 24, stereo)},
+    };
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    for (const auto &c : cases) {
+        SCOPED_TRACE(c.name);
+        auto wavBytes = wavOf(c.format, std::string(12, '\0'));
+        auto wav = MemoryInputStream(wavBytes);
+
+        // expect
+        EXPECT_THROW(WavReader(wav, mp3DecoderFactory).load(), ValidationException);
+    }
+}
+
+// An extensible format says how big a frame is. Bytes too few for one, where
+// the data stops short, are no samples: no run is given for them, and none
+// that holds nothing.
+TEST(WavReader, should_give_only_the_whole_frames_of_extensible_8_and_16_bit_samples_whatever_the_run_and_again_when_rewound) {
+    struct Case {
+        const char *name;
+        WavFormat format;
+        std::string data;
+        /** How many of the bytes are whole frames. */
+        size_t whole;
+    };
+    const std::string bytes("\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b", 11);
+    const auto mono16 = extensibleOf(kPcm, 1, 16, 16, kFrontCenter);
+    const auto stereo8 = extensibleOf(kPcm, 2, 8, 8, kFrontLeft | kFrontRight);
+    const auto stereo16 = extensibleOf(kPcm, 2, 16, 16, kFrontLeft | kFrontRight);
+    const std::vector<Case> cases {
+        {"16-bit mono and a byte", mono16, bytes.substr(0, 5), 4},
+        {"8-bit stereo and a byte", stereo8, bytes.substr(0, 5), 4},
+        {"16-bit stereo and a byte", stereo16, bytes.substr(0, 9), 8},
+        {"16-bit stereo and two bytes", stereo16, bytes.substr(0, 10), 8},
+        {"16-bit stereo and three bytes", stereo16, bytes.substr(0, 11), 8},
+        {"16-bit stereo, less than a frame", stereo16, bytes.substr(0, 3), 0},
+        {"16-bit mono, less than a sample", mono16, bytes.substr(0, 1), 0},
+    };
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    for (const auto &c : cases) {
+        SCOPED_TRACE(c.name);
+        const uint32_t frameSize = c.format.channels * c.format.bitsPerSample / 8;
+        auto wavBytes = wavOf(c.format, c.data);
+        // in one run, and in runs of a frame, of two, and of a frame and a half
+        for (uint32_t runSize : {WavReader::kWholeRun, 1u, 2 * frameSize, frameSize + frameSize / 2}) {
+            SCOPED_TRACE(runSize);
+            auto wav = MemoryInputStream(wavBytes);
+            auto decoder = WavReader(wav, mp3DecoderFactory, runSize).load();
+            ASSERT_TRUE(static_cast<bool>(decoder));
+
+            // expect, and the same when rewound from the end
+            for (int time = 0; time < 2; ++time) {
+                std::string given;
+                while (auto run = decoder->decode()) {
+                    EXPECT_FALSE(run->samples.empty());
+                    EXPECT_EQ(0u, run->samples.size() % frameSize);
+                    if (runSize != WavReader::kWholeRun) {
+                        EXPECT_LE(run->samples.size(), std::max(runSize / frameSize, 1u) * frameSize);
+                    }
+                    given.append(run->samples.begin(), run->samples.end());
+                }
+                EXPECT_EQ(c.data.substr(0, c.whole), given);
+                decoder->rewind();
+            }
+        }
+    }
+}
+
+// A PCM format of 8 or 16 bits is read whatever its block align says, as it
+// always was. An extensible one says more of itself, and is held to it.
+TEST(WavReader, should_refuse_an_extensible_format_of_8_or_16_bits_whose_block_align_is_not_the_size_of_its_frames) {
+    struct Case {
+        const char *name;
+        uint16_t channels;
+        uint16_t bitsPerSample;
+        uint16_t blockAlign;
+    };
+    const std::vector<Case> cases {
+        {"8-bit stereo, none", 2, 8, 0},
+        {"8-bit stereo, a sample's", 2, 8, 1},
+        {"8-bit stereo, two frames'", 2, 8, 4},
+        {"16-bit mono, none", 1, 16, 0},
+        {"16-bit mono, a byte's", 1, 16, 1},
+        {"16-bit mono, two frames'", 1, 16, 4},
+        {"16-bit stereo, a sample's", 2, 16, 2},
+    };
+    const std::string data("\x01\x02\x03\x04", 4);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    for (const auto &c : cases) {
+        SCOPED_TRACE(c.name);
+        auto extensible = extensibleOf(kPcm, c.channels, c.bitsPerSample, c.bitsPerSample, 0);
+        extensible.blockAlign = c.blockAlign;
+        auto extensibleBytes = wavOf(extensible, data);
+        auto extensibleWav = MemoryInputStream(extensibleBytes);
+        auto ordinaryBytes = wavOf(WavFormat {kPcm, c.channels, c.bitsPerSample, c.blockAlign}, data);
+        auto ordinaryWav = MemoryInputStream(ordinaryBytes);
+
+        // expect
+        EXPECT_THROW(WavReader(extensibleWav, mp3DecoderFactory).load(), ValidationException);
+
+        // and the same said by a format that is not extensible to be read
+        auto decoder = WavReader(ordinaryWav, mp3DecoderFactory).load();
+        ASSERT_TRUE(static_cast<bool>(decoder));
+        auto run = decoder->decode();
+        ASSERT_TRUE(run.has_value());
+        EXPECT_EQ(data, std::string(run->samples.begin(), run->samples.end()));
+    }
+}
+
 TEST(WavReader, should_refuse_samples_it_does_not_read_and_wide_ones_not_laid_out_by_their_size) {
     struct Case {
         const char *name;
@@ -1012,8 +1216,10 @@ TEST(WavReader, should_refuse_samples_it_does_not_read_and_wide_ones_not_laid_ou
         {"24-bit PCM in blocks of four", WavFormat {kPcm, 1, 24, 4}},
         {"32-bit stereo PCM in blocks of four", WavFormat {kPcm, 2, 32, 4}},
         {"floating point with no block align", WavFormat {kFloat, 1, 32, 0}},
+        {"extensible 24-bit PCM in blocks of eight", WavFormat {kExtensible, 2, 24, 8, extensionOf(24, kFrontLeft | kFrontRight, kPcm)}},
         // more channels than are played
         {"three channels", WavFormat {kPcm, 3, 24}},
+        {"six channels", WavFormat {kExtensible, 6, 24, std::nullopt, extensionOf(24, 0x3f, kPcm)}},
     };
     auto mp3DecoderFactory = MockMp3DecoderFactory();
     for (const auto &c : cases) {
