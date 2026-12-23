@@ -68,8 +68,6 @@ private:
     };
 
     Controls _controls;
-    /** The picture stretched over the screen behind the loading screen. */
-    std::shared_ptr<gui::Control> _backdrop;
     /** The loading-screen table, read when the screen is loaded. */
     std::shared_ptr<resource::TwoDA> _loadScreens;
     /** The picture, progress and hint the controls show. */
@@ -82,11 +80,6 @@ protected:
 
 private:
     void onGUILoaded() override;
-    /**
-     * Places the picture behind the screen over the whole screen, the one
-     * made for the screen's height.
-     */
-    void placeBackdrop();
     /** Whether a picture of that name is held, as a TGA or a TPC. */
     bool hasImage(const std::string &resRef) const;
     /**

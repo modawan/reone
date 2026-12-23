@@ -153,6 +153,12 @@ protected:
      *        numbers KotOR's backdrop
      */
     void loadBackground(BackgroundType type, int computerType = 0);
+    /**
+     * Shows KotOR's backdrop of the name's ending \p suffix behind the GUI, in
+     * the smallest of its sizes that reaches the edges of the screen; black
+     * when the game has none of them.
+     */
+    void loadK1Backdrop(const std::string &suffix);
 
     /**
      * Centers the root panel in its authored canvas and reapplies layout. A

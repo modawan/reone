@@ -89,6 +89,7 @@ GalaxyMap::GalaxyMap(Game &game, ServicesView &services) :
 }
 
 void GalaxyMap::onGUILoaded() {
+    loadBackground(BackgroundType::Menu);
     _accept = findControl<gui::Button>("BTN_ACCEPT");
     _back = findControl<gui::Button>("BTN_BACK");
     _name = findControl<gui::Label>("LBL_PLANETNAME");

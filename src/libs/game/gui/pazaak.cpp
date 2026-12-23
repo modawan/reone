@@ -524,7 +524,7 @@ void PazaakSetupGUI::describeCard(std::optional<size_t> collectionIndex) {
 }
 
 void PazaakSetupGUI::onGUILoaded() {
-    loadBackground(BackgroundType::Menu);
+    loadBackground(BackgroundType::Pazaak);
     _gui->setHilightFollowsKeyboard(true);
     auto button = [this](const std::string &tag) {
         auto control = findControl<Button>(tag);
@@ -848,7 +848,7 @@ bool PazaakBoardGUI::handle(const input::Event &event) {
 }
 
 void PazaakBoardGUI::onGUILoaded() {
-    loadBackground(BackgroundType::Menu);
+    loadBackground(BackgroundType::Pazaak);
     _gui->setHilightFollowsKeyboard(true);
     auto button = [this](const std::string &tag) {
         auto control = findControl<Button>(tag);

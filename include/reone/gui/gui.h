@@ -298,7 +298,16 @@ public:
     virtual void setActiveTextColor(ControlType type, std::optional<glm::vec3> color) = 0;
     /** The setting for the text of an active control of \p type (setActiveTextColor); none for a type without one. */
     virtual std::optional<ActiveTextColor> activeTextColor(ControlType type) const = 0;
+    /** Sets the picture drawn behind the controls, over the whole screen in the layout's shape. */
     virtual void setBackground(std::shared_ptr<graphics::Texture> texture) = 0;
+    /**
+     * Sets how many times the layout's width and height the background is.
+     * It is then drawn round the layout at the layout's own scale, so that a
+     * picture that carries the panels' art on past their edges meets it, and
+     * larger only where it would fall short of the screen. With none, as
+     * setBackground leaves it, the background just covers the screen.
+     */
+    virtual void setBackgroundSpan(std::optional<glm::vec2> span) = 0;
     /** Whether a background is drawn behind the controls, covering the whole screen. */
     virtual bool hasBackground() const = 0;
     /**
@@ -308,11 +317,6 @@ public:
      * a panel clipped this way must not hold a 3D view.
      */
     virtual void setClipToRoot(bool clip) = 0;
-    /**
-     * Sets the control drawn over the background and behind every control,
-     * at its extent on the screen, which its owner places; none for none.
-     */
-    virtual void setBackdrop(std::shared_ptr<Control> control) = 0;
 
     /** Whether the texts show the small variants of their fonts rather than the large ones. */
     virtual bool smallFonts() const = 0;
@@ -522,8 +526,8 @@ public:
     }
 
     void setBackground(std::shared_ptr<graphics::Texture> texture) override;
+    void setBackgroundSpan(std::optional<glm::vec2> span) override { _backgroundSpan = std::move(span); }
     bool hasBackground() const override { return static_cast<bool>(_background); }
-    void setBackdrop(std::shared_ptr<Control> control) override { _backdrop = std::move(control); }
 
     void setClipToRoot(bool clip) override {
         _clipToRoot = clip;
@@ -566,10 +570,10 @@ private:
     glm::ivec2 _rootOffset {0};
     glm::ivec2 _controlOffset {0};
     std::shared_ptr<graphics::Texture> _background;
+    /** The background's size in layouts (setBackgroundSpan). */
+    std::optional<glm::vec2> _backgroundSpan;
     /** The controls are drawn clipped to the root control's extent. */
     bool _clipToRoot {false};
-    /** The control drawn between the background and the controls, at its screen extent (setBackdrop). */
-    std::shared_ptr<Control> _backdrop;
     std::unordered_map<std::string, ScalingMode> _scalingByControlTag;
     /** Where the pointer last moved to, in screen coordinates. */
     glm::ivec2 _pointerPosition {0};
