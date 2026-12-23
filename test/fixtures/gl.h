@@ -109,6 +109,41 @@ private:
     decltype(glad_glDeleteBuffers) _deleteBuffers {glad_glDeleteBuffers};
 };
 
+/** A fake driver that takes textures while it lives, and keeps nothing of them. */
+struct TextureSetupGL {
+    TextureSetupGL() {
+        glad_glGenTextures = [](GLsizei, GLuint *names) { *names = 1; };
+        glad_glBindTexture = [](GLenum, GLuint) {};
+        glad_glTexParameteri = [](GLenum, GLenum, GLint) {};
+        glad_glTexParameterf = [](GLenum, GLenum, GLfloat) {};
+        glad_glTexParameterfv = [](GLenum, GLenum, const GLfloat *) {};
+        glad_glTexImage2D = [](GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *) {};
+        glad_glGenerateMipmap = [](GLenum) {};
+        glad_glDeleteTextures = [](GLsizei, const GLuint *) {};
+    }
+
+    ~TextureSetupGL() {
+        glad_glGenTextures = _genTextures;
+        glad_glBindTexture = _bindTexture;
+        glad_glTexParameteri = _texParameteri;
+        glad_glTexParameterf = _texParameterf;
+        glad_glTexParameterfv = _texParameterfv;
+        glad_glTexImage2D = _texImage2D;
+        glad_glGenerateMipmap = _generateMipmap;
+        glad_glDeleteTextures = _deleteTextures;
+    }
+
+private:
+    decltype(glad_glGenTextures) _genTextures {glad_glGenTextures};
+    decltype(glad_glBindTexture) _bindTexture {glad_glBindTexture};
+    decltype(glad_glTexParameteri) _texParameteri {glad_glTexParameteri};
+    decltype(glad_glTexParameterf) _texParameterf {glad_glTexParameterf};
+    decltype(glad_glTexParameterfv) _texParameterfv {glad_glTexParameterfv};
+    decltype(glad_glTexImage2D) _texImage2D {glad_glTexImage2D};
+    decltype(glad_glGenerateMipmap) _generateMipmap {glad_glGenerateMipmap};
+    decltype(glad_glDeleteTextures) _deleteTextures {glad_glDeleteTextures};
+};
+
 } // namespace graphics
 
 } // namespace reone
