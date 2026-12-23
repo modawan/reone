@@ -198,6 +198,33 @@ TEST(JobService, serves_the_worlds_with_jobs_queued_in_turn) {
     EXPECT_EQ((std::vector<std::string> {"a1", "b1", "a2", "a3"}), order.names());
 }
 
+TEST(JobService, is_busy_elsewhere_only_while_every_worker_runs_a_job_and_none_of_the_world_asked_about) {
+    JobServiceOptions options;
+    options.workers = 2;
+    JobService jobs(options);
+    Gate started[2];
+    Gate release;
+    auto hold = [&jobs, &started, &release](int index, std::uint64_t world) {
+        auto job = submitJob(jobs, request("hold", JobPriority::Transition, world), [&started, &release, index](const JobContext &) {
+            started[index].open();
+            release.wait();
+        });
+        started[index].wait();
+        return job;
+    };
+
+    EXPECT_FALSE(jobs.busyElsewhere(3)) << "no worker runs anything";
+    auto first = hold(0, 1);
+    EXPECT_FALSE(jobs.busyElsewhere(3)) << "one is free";
+    auto second = hold(1, 2);
+    EXPECT_TRUE(jobs.busyElsewhere(3));
+    EXPECT_FALSE(jobs.busyElsewhere(1)) << "one is on that world's work";
+    release.open();
+    jobs.wait(first);
+    jobs.wait(second);
+    EXPECT_FALSE(jobs.busyElsewhere(3));
+}
+
 TEST(JobService, never_starts_a_cancelled_job_or_the_jobs_that_follow_it) {
     HeldService held;
     std::atomic_int ran {0};
