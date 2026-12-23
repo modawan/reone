@@ -18,6 +18,7 @@
 #include "reone/scene/graph.h"
 
 #include <algorithm>
+#include <ranges>
 
 #include "reone/audio/context.h"
 #include "reone/audio/di/services.h"
@@ -71,6 +72,7 @@ static const std::vector<float> g_shadowCascadeDivisors {
     0.135f};
 
 void SceneGraph::clear() {
+    _animationEvents.clear();
     _modelRoots.clear();
     _walkmeshRoots.clear();
     _triggerRoots.clear();
@@ -187,6 +189,9 @@ void SceneGraph::releaseUnheldNodes() {
     }
     for (auto *emitter : _emitters) {
         keep(emitter);
+    }
+    for (const auto &event : _animationEvents) {
+        keep(event.model);
     }
     for (auto *meshes : {&_opaqueMeshes, &_transparentMeshes, &_blendedDepthMeshes, &_orderedBlendedMeshes, &_shellMeshes, &_shadowMeshes}) {
         for (auto *mesh : *meshes) {
@@ -309,6 +314,15 @@ void SceneGraph::update(float dt, std::optional<float> rootsDt) {
             root->update(*rootsDt);
         }
     }
+    const size_t numMoved = _modelRoots.size();
+    signalAnimationEvents();
+    // The models that a listener added, such as sparks, take their first step
+    // before they are drawn.
+    if (rootsDt) {
+        for (auto &root : _modelRoots | std::views::drop(numMoved)) {
+            root->update(*rootsDt);
+        }
+    }
     if (!_activeCamera) {
         return;
     }
@@ -320,6 +334,21 @@ void SceneGraph::update(float dt, std::optional<float> rootsDt) {
     updateFlareLights();
     updateSounds();
     prepareTransparentLeafs();
+}
+
+void SceneGraph::queueAnimationEvent(ModelSceneNode &model, const std::string &name) {
+    _animationEvents.push_back({&model, name});
+}
+
+void SceneGraph::signalAnimationEvents() {
+    R_PROFILE_ZONE("SceneGraph::signalAnimationEvents");
+    const auto events = std::exchange(_animationEvents, {});
+    for (const auto &event : events) {
+        // Asked for now, as an earlier event may have taken it away.
+        if (auto *listener = event.model->animationEventListener()) {
+            listener->onEventSignalled(event.name);
+        }
+    }
 }
 
 void SceneGraph::updateGrass(float dt) {

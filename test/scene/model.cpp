@@ -747,6 +747,7 @@ TEST(ModelSceneNode, an_animation_signals_the_events_at_the_end_it_starts_from_o
         fixture.body->update(0.0f);
         fixture.body->update(0.25f);
         fixture.body->update(0.25f);
+        fixture.scene->update(0.0f);
         fixture.body->clearAnimationEventListener();
         return listener.names;
     };

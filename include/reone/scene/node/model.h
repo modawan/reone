@@ -276,6 +276,8 @@ public:
     void setAnimationEventListener(IAnimationEventListener &listener) { _animEventListener = &listener; }
     /** Stops sending animation events to the listener. */
     void clearAnimationEventListener() { _animEventListener = nullptr; }
+    /** Hears of the events its clips reach, once the scene's models have all moved; null when nothing listens. */
+    IAnimationEventListener *animationEventListener() const { return _animEventListener; }
 
     // Animation
 

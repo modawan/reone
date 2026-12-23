@@ -229,7 +229,7 @@ void ModelSceneNode::signalEvent(const std::string &name) {
             }
         }
     } else if (_animEventListener) {
-        _animEventListener->onEventSignalled(name);
+        _sceneGraph.queueAnimationEvent(*this, name);
     }
 }
 

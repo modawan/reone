@@ -45,6 +45,7 @@ public:
 
     MOCK_METHOD(void, update, (float dt), (override));
     MOCK_METHOD(void, update, (float dt, std::optional<float> rootsDt), (override));
+    MOCK_METHOD(void, queueAnimationEvent, (ModelSceneNode & model, const std::string &name), (override));
     MOCK_METHOD(graphics::Texture &, render, (const glm::ivec2 &dim), (override));
 
     MOCK_METHOD(void, clear, (), (override));
