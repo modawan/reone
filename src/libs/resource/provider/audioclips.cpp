@@ -340,6 +340,109 @@ std::shared_ptr<IPendingClip> AudioClips::request(const std::string &key) {
     return pending;
 }
 
+namespace {
+
+/** A resource opened to be read by range, read as a stream. */
+class ResourceBytesStream : public IInputStream {
+public:
+    explicit ResourceBytesStream(std::shared_ptr<const IResourceBytes> bytes) :
+        _bytes(std::move(bytes)),
+        _length(static_cast<size_t>(_bytes->size())) {
+    }
+
+    void seek(int64_t offset, SeekOrigin origin) override {
+        if (origin == SeekOrigin::Begin) {
+            _position = static_cast<size_t>(offset);
+        } else if (origin == SeekOrigin::Current) {
+            _position += offset;
+        } else {
+            _position = _length - offset;
+        }
+    }
+
+    int readByte() override {
+        char byte;
+        return read(&byte, 1) == 1 ? static_cast<unsigned char>(byte) : -1;
+    }
+
+    int read(char *buf, int len) override {
+        // A seek may leave the position past the end, where nothing is left.
+        size_t left = _position < _length ? _length - _position : 0;
+        size_t count = std::min(left, static_cast<size_t>(len));
+        if (count > 0) {
+            _bytes->readAt(_position, buf, count);
+            _position += count;
+        }
+        return static_cast<int>(count);
+    }
+
+    size_t position() override { return _position; }
+    size_t length() override { return _length; }
+
+private:
+    std::shared_ptr<const IResourceBytes> _bytes;
+    size_t _length;
+    size_t _position {0};
+};
+
+/** A decoder with the stream it reads, which it keeps as long as it lives. */
+class OpenedClipDecoder : public IAudioDecoder, boost::noncopyable {
+public:
+    OpenedClipDecoder(std::shared_ptr<const IResourceBytes> bytes, SoundFormat format) :
+        _stream(std::move(bytes)) {
+        // PCM is read in runs of about this many bytes. The size is a choice.
+        static constexpr uint32_t kWavRunSize = 16 * 1024;
+        auto mp3DecoderFactory = Mp3DecoderFactory();
+        _decoder = openSound(_stream, format, kWavRunSize, mp3DecoderFactory);
+        if (!_decoder) {
+            throw std::runtime_error("WAV holds no sound");
+        }
+    }
+
+    std::optional<AudioClip::Frame> decode() override { return _decoder->decode(); }
+    size_t inputBytes() const override { return _decoder->inputBytes(); }
+    void rewind() override { _decoder->rewind(); }
+
+private:
+    ResourceBytesStream _stream;
+    std::unique_ptr<IAudioDecoder> _decoder;
+};
+
+} // namespace
+
+std::shared_ptr<IncrementalClip> AudioClips::open(const std::string &key) {
+    if (!_jobs || !_clock) {
+        return nullptr;
+    }
+    // The MP3 and then the WAV, each from where find would take it. A
+    // streamed MP3 is not answered by an ordinary WAV: if it gives no sound,
+    // the streaming location has failed to give the clip.
+    ResourceReads reads;
+    std::vector<IncrementalClip::Source> sources;
+    bool streamedFailed = false;
+    bool streamedMp3 = false;
+    for (auto format : {SoundFormat::Mp3, SoundFormat::Wav}) {
+        ResourceId id(key, format == SoundFormat::Mp3 ? ResType::Mp3 : ResType::Wav);
+        auto streamed = reads.open(_streamResources, id);
+        streamedFailed = streamedFailed || streamed.unreadable;
+        auto opened = std::move(streamed.resource);
+        if (opened) {
+            streamedMp3 = streamedMp3 || format == SoundFormat::Mp3;
+        } else if (!streamedFailed && !streamedMp3) {
+            opened = reads.open(_resources, id).resource;
+        }
+        if (opened) {
+            sources.push_back([bytes = std::move(opened->bytes), format]() {
+                return std::make_unique<OpenedClipDecoder>(bytes, format);
+            });
+        }
+    }
+    if (sources.empty()) {
+        return nullptr;
+    }
+    return std::make_shared<IncrementalClip>(key, std::move(sources), *_jobs, *_clock);
+}
+
 std::shared_ptr<AudioClip> AudioClips::doGet(const std::string &resRef, ResourceReads &reads) {
     R_PROFILE_ZONE("read audio clip");
     R_PROFILE_ZONE_NAME(resRef);

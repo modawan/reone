@@ -28,6 +28,7 @@ class IJobService;
 namespace audio {
 
 class AudioClip;
+class IncrementalClip;
 class IPendingClip;
 
 }
@@ -51,6 +52,15 @@ public:
      * is ready at once, and one decoded here is kept as get keeps it.
      */
     virtual std::shared_ptr<audio::IPendingClip> request(const std::string &key) = 0;
+
+    /**
+     * The clip opened to be decoded as it plays, for a sound too long to
+     * hold decoded. Its lookups are made here, in the sources as they stand,
+     * and it reads on from what they opened whatever the sources become.
+     * None of its bytes are read here, and it is never kept. None when the
+     * clip is not there, or there are no workers to decode it on.
+     */
+    virtual std::shared_ptr<audio::IncrementalClip> open(const std::string &key) = 0;
 
     /** Whether an MP3 named \p resRef is there, streamed or not; nothing is decoded. */
     virtual bool hasMp3(const std::string &resRef) = 0;
@@ -95,6 +105,7 @@ public:
     }
 
     std::shared_ptr<audio::IPendingClip> request(const std::string &key) override;
+    std::shared_ptr<audio::IncrementalClip> open(const std::string &key) override;
 
     /// The cached clip with the lookups it was read from, for a value built from it.
     const AudioClipCache::Entry &entry(const std::string &key) {

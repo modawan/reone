@@ -263,36 +263,6 @@ std::shared_ptr<audio::AudioClip> pollUntilEnded(audio::IPendingClip &pending) {
     return nullptr;
 }
 
-/// Workers with no room left for a clip: the one worker is held, and the one place at the clip's priority is taken.
-struct NoRoom {
-    test::Gate started;
-    test::Gate release;
-    JobService jobs;
-    std::shared_ptr<JobOf<void>> held;
-    std::shared_ptr<JobOf<void>> queued;
-
-    NoRoom() :
-        jobs([]() {
-            JobServiceOptions options;
-            options.workers = 1;
-            options.maxPending = {1, 1, 1};
-            return options;
-        }()) {
-        held = submitJob(jobs, {}, [this](const JobContext &) {
-            started.open();
-            release.wait();
-        });
-        started.wait();
-        JobRequest demand;
-        demand.priority = JobPriority::Demand;
-        queued = submitJob(jobs, demand, [](const JobContext &) {});
-    }
-
-    ~NoRoom() {
-        release.open();
-    }
-};
-
 JobServiceOptions oneWorker() {
     JobServiceOptions options;
     options.workers = 1;
@@ -550,4 +520,178 @@ TEST(AudioClips, gives_up_a_requested_clip_at_once_when_the_workers_have_shut_do
     EXPECT_EQ(1u, jobs.stats().refused);
     // Whoever asks without workers still gets it.
     EXPECT_TRUE(static_cast<bool>(clips.get("mus")));
+}
+
+// A clip opened to be decoded as it plays.
+
+namespace {
+
+/// Plays an opened clip out with a device that holds nothing: the rate of its sound, none if it gave none.
+std::optional<int> rateOfSoundPlayedOut(audio::IncrementalClip &clip) {
+    std::optional<int> rate;
+    for (int i = 0; i < 5000; ++i) {
+        clip.poll();
+        while (auto chunk = clip.take()) {
+            rate = chunk->format.sampleRate;
+        }
+        clip.refill(0.0f, 1.0f, false);
+        if (clip.ended()) {
+            return rate;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ADD_FAILURE() << "the clip did not end";
+    return rate;
+}
+
+} // namespace
+
+TEST(AudioClips, opens_a_clip_from_the_streaming_location_first_and_ordinary_resources_second) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("amb", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    streams.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kStreamRate)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+
+    auto streamed = clips.open("mus");
+    auto fallback = clips.open("amb");
+
+    ASSERT_TRUE(static_cast<bool>(streamed));
+    ASSERT_TRUE(static_cast<bool>(fallback));
+    EXPECT_EQ(static_cast<int>(kStreamRate), rateOfSoundPlayedOut(*streamed));
+    EXPECT_EQ(static_cast<int>(kOrdinaryRate), rateOfSoundPlayedOut(*fallback));
+}
+
+TEST(AudioClips, knows_an_opened_clip_is_missing_at_once_and_opens_none_without_workers) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+    AudioClips clipsWithoutWorkers(ordinary, streams);
+
+    EXPECT_FALSE(static_cast<bool>(clips.open("nothing")));
+    EXPECT_FALSE(static_cast<bool>(clipsWithoutWorkers.open("mus")));
+    EXPECT_EQ(0u, jobs.stats().done);
+}
+
+TEST(AudioClips, plays_the_wav_of_an_opened_clip_when_the_mp3_gives_no_sound) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Mp3, ByteBuffer {'n', 'o', 't', ' ', 'a', 'n', ' ', 'm', 'p', '3'}), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+
+    auto clip = clips.open("mus");
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(static_cast<int>(kOrdinaryRate), rateOfSoundPlayedOut(*clip));
+}
+
+TEST(AudioClips, does_not_play_the_ordinary_wav_of_an_opened_clip_whose_streamed_mp3_gives_no_sound) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    streams.addMemERF(erfWith("mus", ResType::Mp3, ByteBuffer {'n', 'o', 't', ' ', 'a', 'n', ' ', 'm', 'p', '3'}), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+
+    auto clip = clips.open("mus");
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(std::nullopt, rateOfSoundPlayedOut(*clip));
+}
+
+TEST(AudioClips, counts_what_the_decoder_of_an_opened_clip_holds_of_it_as_stored) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    // Silent MPEG-1 Layer III frames at 128 kbps and 44.1 kHz.
+    ByteBuffer mp3;
+    for (int i = 0; i < 20; ++i) {
+        ByteBuffer frame(417, '\0');
+        frame[0] = '\xff';
+        frame[1] = '\xfb';
+        frame[2] = '\x90';
+        frame[3] = '\xc4';
+        mp3.insert(mp3.end(), frame.begin(), frame.end());
+    }
+    ordinary.addMemERF(erfWith("mus", ResType::Mp3, mp3), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+
+    auto clip = clips.open("mus");
+    ASSERT_TRUE(static_cast<bool>(clip));
+    for (int i = 0; i < 5000 && clip->stats().pendingBytes == 0; ++i) {
+        clip->poll();
+        clip->refill(0.0f, 1.0f, false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    EXPECT_GT(clip->stats().pendingBytes, 0u);
+    EXPECT_GT(clip->stats().inputBytes, 0u);
+}
+
+TEST(AudioClips, gives_no_sound_from_an_opened_wav_that_holds_no_data) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    auto wav = wavBytes(kOrdinaryRate);
+    wav.resize(wav.size() - 10); // all but its data chunk
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wav), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+
+    auto clip = clips.open("mus");
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(std::nullopt, rateOfSoundPlayedOut(*clip));
+}
+
+TEST(AudioClips, gives_no_sound_from_an_opened_wav_whose_chunk_is_said_to_run_past_its_end) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    // A chunk of four thousand bytes, in a file that ends after its header;
+    // a sound follows it in the container.
+    ByteBuffer wav {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'L', 'I', 'S', 'T', '\xa0', '\x0f', 0, 0};
+    ErfWriter writer;
+    writer.add(ErfWriter::Resource {"mus", ResType::Wav, wav});
+    writer.add(ErfWriter::Resource {"other", ResType::Wav, wavBytes(kOrdinaryRate)});
+    ByteBuffer erf;
+    {
+        MemoryOutputStream stream(erf);
+        writer.save(ErfWriter::FileType::ERF, stream);
+    }
+    ordinary.addMemERF(std::move(erf), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+
+    auto clip = clips.open("mus");
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(std::nullopt, rateOfSoundPlayedOut(*clip));
+}
+
+TEST(AudioClips, plays_an_opened_clip_from_what_it_opened_whatever_the_sources_become) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+
+    auto clip = clips.open("mus");
+    ordinary.clear();
+    streams.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kStreamRate)), ResourceOwner::Global);
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(static_cast<int>(kOrdinaryRate), rateOfSoundPlayedOut(*clip));
 }
