@@ -25,7 +25,6 @@
 #include "node/camera.h"
 #include "node/dummy.h"
 #include "node/emitter.h"
-#include "node/grass.h"
 #include "node/light.h"
 #include "node/mesh.h"
 #include "node/model.h"
@@ -60,7 +59,10 @@ struct ResourceServices;
 
 namespace scene {
 
+class GrassSceneNode;
+
 struct Collision;
+struct GrassProperties;
 
 /**
  * Which faces of a room walkmesh a vertical probe through a point meets. Each

@@ -18,12 +18,17 @@
 #pragma once
 
 #include "reone/audio/types.h"
-#include "reone/scene/node/grass.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/walkmesh.h"
 #include "reone/scene/user.h"
 
 namespace reone {
+
+namespace scene {
+
+class GrassSceneNode;
+
+}
 
 namespace game {
 
