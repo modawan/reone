@@ -141,6 +141,17 @@ void put(Gff &record, Gff::Field field) {
     replaceSaveField(record, std::move(field));
 }
 
+// A text is kept as one of the game's language, the only one that is read beside
+// a talk table number.
+Gff::Field locStringField(std::string label, const resource::LocString &text, const Game &game) {
+    std::vector<Gff::LocSubstring> texts;
+    if (!text.str().empty()) {
+        const auto language = static_cast<uint32_t>(game.services().resource.strings.language());
+        texts.push_back({2 * language, text.str()});
+    }
+    return Gff::Field::newCExoLocString(std::move(label), text.id(), std::move(texts));
+}
+
 // Writes back, unchanged, the fields of a loaded record that are not read.
 void putUnknown(Gff &record, const std::vector<Gff::Field> &fields) {
     for (const auto &field : fields) {
@@ -1186,9 +1197,9 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeItem(
         removeSaveField(*result, "ObjectId");
     }
     put(*result, Gff::Field::newInt("BaseItem", item._baseItem));
-    put(*result, Gff::Field::newCExoLocString("LocalizedName", item._localizedName.id(), item._localizedName.str()));
-    put(*result, Gff::Field::newCExoLocString("Description", item._description.id(), item._description.str()));
-    put(*result, Gff::Field::newCExoLocString("DescIdentified", item._descIdentified.id(), item._descIdentified.str()));
+    put(*result, locStringField("LocalizedName", item._localizedName, _game));
+    put(*result, locStringField("Description", item._description, _game));
+    put(*result, locStringField("DescIdentified", item._descIdentified, _game));
     put(*result, Gff::Field::newByte("Charges", item._charges));
     put(*result, Gff::Field::newByte("MaxCharges", item._maxCharges));
     put(*result, Gff::Field::newDword("Cost", item.cost()));
@@ -1320,8 +1331,8 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeCreature(
 void ModuleSnapshotBuilder::writePlayerEntry(Gff &record, const Creature &player) const {
     put(record, Gff::Field::newCExoString("Mod_CommntyName", _game._services.resource.strings.getText(0)));
     put(record, Gff::Field::newByte("Mod_IsPrimaryPlr", 1));
-    put(record, Gff::Field::newCExoLocString("Mod_FirstName", player._firstName.id(), player._firstName.str()));
-    put(record, Gff::Field::newCExoLocString("Mod_LastName", player._lastName.id(), player._lastName.str()));
+    put(record, locStringField("Mod_FirstName", player._firstName, _game));
+    put(record, locStringField("Mod_LastName", player._lastName, _game));
 }
 
 void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &creature) const {
@@ -1335,8 +1346,8 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
     // or template to give its name back. One that holds no name keeps its
     // record's.
     if (!creature._firstName.str().empty() || !creature._lastName.str().empty()) {
-        put(record, Gff::Field::newCExoLocString("FirstName", creature._firstName.id(), creature._firstName.str()));
-        put(record, Gff::Field::newCExoLocString("LastName", creature._lastName.id(), creature._lastName.str()));
+        put(record, locStringField("FirstName", creature._firstName, _game));
+        put(record, locStringField("LastName", creature._lastName, _game));
     }
     put(record, Gff::Field::newByte("IsPC", creature._isPC));
     // The party identity is written by the module's player and party lists
@@ -1723,8 +1734,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeDoor(
     put(*result, Gff::Field::newByte("LinkedToFlags", door._linkedToFlags));
     put(*result, Gff::Field::newCExoString("LinkedTo", door._linkedTo));
     put(*result, Gff::Field::newResRef("LinkedToModule", door._linkedToModule));
-    put(*result, Gff::Field::newCExoLocString(
-        "TransitionDestin", -1, door._transitionDestin.str()));
+    put(*result, locStringField("TransitionDestin", door._transitionDestin, _game));
     put(*result, Gff::Field::newByte("UseTweakColor", door._useTweakColor));
     put(*result, Gff::Field::newDword("TweakColor", door._tweakColor));
     return result;
@@ -1771,8 +1781,8 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writePlaceable(
     // its own fields.
     if (placeable._isBodyBag) {
         put(*result, Gff::Field::newDword("Appearance", placeable._appearance));
-        put(*result, Gff::Field::newCExoLocString("LocName", placeable._locName.id(), placeable._locName.str()));
-        put(*result, Gff::Field::newCExoLocString("Description", placeable._description.id(), placeable._description.str()));
+        put(*result, locStringField("LocName", placeable._locName, _game));
+        put(*result, locStringField("Description", placeable._description, _game));
         put(*result, Gff::Field::newByte("OpenLockDC", placeable.lock().openDC()));
         put(*result, Gff::Field::newByte("Hardness", placeable._hardness));
         put(*result, Gff::Field::newByte("Fort", placeable._fort));
@@ -1797,7 +1807,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeTrigger(
     auto result = objectBase(trigger, ResType::Utt, 1);
     writeObjectState(*result, trigger, ids);
     putTransform(*result, trigger);
-    put(*result, Gff::Field::newCExoLocString("LocalizedName", trigger._locName.id(), trigger._locName.str()));
+    put(*result, locStringField("LocalizedName", trigger._locName, _game));
     put(*result, Gff::Field::newResRef("ScriptOnEnter", trigger._onEnter));
     put(*result, Gff::Field::newResRef("ScriptOnExit", trigger._onExit));
     put(*result, Gff::Field::newResRef("OnClick", trigger._onClick));
@@ -1829,8 +1839,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeTrigger(
     put(*result, Gff::Field::newByte("LinkedToFlags", trigger._linkedToFlags));
     put(*result, Gff::Field::newCExoString("LinkedTo", trigger._linkedTo));
     put(*result, Gff::Field::newResRef("LinkedToModule", trigger._linkedToModule));
-    put(*result, Gff::Field::newCExoLocString(
-                     "TransitionDestin", trigger._transitionDestin.id(), trigger._transitionDestin.str()));
+    put(*result, locStringField("TransitionDestin", trigger._transitionDestin, _game));
     return result;
 }
 
@@ -1963,7 +1972,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeStore(
     const auto direction = glm::vec3(-std::sin(store.getFacing()), std::cos(store.getFacing()), 0.0f);
     put(*result, Gff::Field::newFloat("XOrientation", direction.x));
     put(*result, Gff::Field::newFloat("YOrientation", direction.y));
-    put(*result, Gff::Field::newCExoLocString("LocName", store._locName.id(), store._locName.str()));
+    put(*result, locStringField("LocName", store._locName, _game));
     put(*result, Gff::Field::newInt("MarkDown", store._markDown));
     put(*result, Gff::Field::newInt("MarkUp", store._markUp));
     put(*result, Gff::Field::newResRef("OnOpenStore", store._onOpenStore));
