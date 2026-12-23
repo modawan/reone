@@ -63,6 +63,15 @@ void GUI::load(const Gff &gui) {
     auto rootControl = newControl(type, tag);
     rootControl->load(guiParsed);
 
+    // A layout made for a larger screen than the resolution set is laid out at
+    // its own size: its panel's, or, for a strip as wide as a screen but not
+    // as high, that of a screen of its width.
+    const auto &panel = rootControl->authoredExtent();
+    if (_scaling == ScalingMode::Scaled && panel.left == 0 && panel.top == 0 && panel.width > _resolutionX) {
+        _resolutionY = panel.height > _resolutionY ? panel.height : panel.width * _resolutionY / _resolutionX;
+        _resolutionX = panel.width;
+    }
+
     _rootControl = *rootControl;
     _controls.push_back(std::move(rootControl));
     _tagToControl.insert({tag, _controls.back()});
