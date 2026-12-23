@@ -10,6 +10,11 @@ const vec3 PCF_SAMPLE_OFFSETS[20] = vec3[](
     vec3(1, 0, 1), vec3(-1, 0, 1), vec3(1, 0, -1), vec3(-1, 0, -1),
     vec3(0, 1, 1), vec3(0, -1, 1), vec3(0, -1, -1), vec3(0, 1, -1));
 
+// How many of four texels of a shadow map are nearer to the light than a depth.
+float countShadowed(float depth, vec4 texels) {
+    return dot(vec4(greaterThan(vec4(depth), texels)), vec4(1.0));
+}
+
 float getDirectionalLightShadow(vec3 worldPos, bool soft, sampler2DArray tex) {
     float viewDepth = -(uView * vec4(worldPos, 1.0)).z;
     int cascade = NUM_SHADOW_CASCADES - 1;
@@ -34,17 +39,22 @@ float getDirectionalLightShadow(vec3 worldPos, bool soft, sampler2DArray tex) {
         return currentDepth > depth ? 1.0 : 0.0;
     }
 
-    float shadow = 0.0;
-    vec2 texelSize = 1.0 / vec2(textureSize(tex, 0));
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            float pcfDepth = texture(tex, vec3(projCoords.xy + vec2(x, y) * texelSize, cascade)).r;
-            shadow += currentDepth > pcfDepth ? 1.0 : 0.0;
-        }
-    }
-    shadow /= 9.0;
-
-    return shadow;
+    // A soft one is the share of the nine texels around the fragment that are
+    // in shadow. A gather gives the four that meet at a corner of the
+    // fragment's own texel, x to w being the upper left, upper right, lower
+    // right and lower left of those. It is taken at the corner itself, half a
+    // texel away from where it would change to another four.
+    vec2 mapSize = vec2(textureSize(tex, 0));
+    vec2 texel = floor(projCoords.xy * mapSize);
+    vec4 lowerLeft = textureGather(tex, vec3(texel / mapSize, cascade));
+    vec4 lowerRight = textureGather(tex, vec3((texel + vec2(1.0, 0.0)) / mapSize, cascade));
+    vec4 upperLeft = textureGather(tex, vec3((texel + vec2(0.0, 1.0)) / mapSize, cascade));
+    vec4 upperRight = textureGather(tex, vec3((texel + vec2(1.0, 1.0)) / mapSize, cascade));
+    // Each corner after the first adds only the texels not counted yet.
+    float numShadowed = countShadowed(currentDepth, lowerLeft) +
+                        countShadowed(currentDepth, vec4(lowerRight.yz, upperLeft.xy)) +
+                        float(currentDepth > upperRight.y);
+    return numShadowed / 9.0;
 }
 
 float getPointLightShadow(vec3 worldPos, bool soft, samplerCube tex) {
