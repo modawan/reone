@@ -3,7 +3,6 @@ const int FEATURE_ENVMAP = 1 << 1;
 const int FEATURE_NORMALMAP = 1 << 2;
 const int FEATURE_BUMPMAP = 1 << 3;
 const int FEATURE_SKIN = 1 << 4;
-const int FEATURE_DANGLY = 1 << 5;
 const int FEATURE_SABER = 1 << 6;
 const int FEATURE_SHADOWS = 1 << 7;
 const int FEATURE_WATER = 1 << 8;

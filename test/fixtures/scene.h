@@ -189,7 +189,7 @@ class NullRenderPass : public IRenderPass {
 public:
     void draw(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &) override {}
     void drawSkinned(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &) override {}
-    void drawDangly(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
+    void drawDangly(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec3> &) override {}
     void drawSaber(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
     void drawBillboard(graphics::Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
     void drawParticles(const graphics::ParticleLook &, const std::vector<graphics::ParticleInstance> &) override {}

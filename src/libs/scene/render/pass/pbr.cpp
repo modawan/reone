@@ -140,17 +140,15 @@ void PBRRenderPass::drawDangly(Mesh &mesh,
                                Material &material,
                                const glm::mat4 &transform,
                                const glm::mat4 &transformInv,
-                               const std::vector<glm::vec4> &positions) {
+                               const std::vector<glm::vec3> &positions) {
     withMaterialAppliedToContext(material, [&](auto &program) {
         _uniforms.setLocals([this, &material, &transform, &transformInv](auto &locals) {
             locals.reset();
-            locals.featureMask |= UniformsFeatureFlags::dangly;
             locals.model = transform;
             locals.modelInv = transformInv;
             applyMaterialToLocals(material, locals);
         });
-        _uniforms.setDangly(positions);
-        mesh.draw(_statistic);
+        mesh.drawDeformed(positions, _statistic);
     });
 }
 

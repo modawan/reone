@@ -171,6 +171,8 @@ void Mesh::deinit() {
         return;
     }
     checkMainThread();
+    glDeleteBuffers(1, &_deformedVboId);
+    _deformedVboId = 0;
     glDeleteVertexArrays(1, &_vaoId);
     glDeleteBuffers(1, &_iboId);
     glDeleteBuffers(1, &_vboId);
@@ -186,6 +188,26 @@ void Mesh::draw(IStatistic &statistic) {
         GL_UNSIGNED_SHORT,
         nullptr);
     statistic.incrementDrawCalls();
+}
+
+// The shaders read the positions as they read any mesh's. A uniform block would
+// have room for only so many.
+void Mesh::drawDeformed(const std::vector<glm::vec3> &positions, IStatistic &statistic) {
+    if (positions.empty() || static_cast<int>(positions.size()) < vertexCount()) {
+        draw(statistic);
+        return;
+    }
+    if (!_deformedVboId) {
+        glGenBuffers(1, &_deformedVboId);
+    }
+    streamData(_deformedVboId, std::as_bytes(std::span(positions)));
+    glBindVertexArray(_vaoId);
+    glBindBuffer(GL_ARRAY_BUFFER, _deformedVboId);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
+    draw(statistic);
+    glBindBuffer(GL_ARRAY_BUFFER, _vboId);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, _vertexLayout.stride, nullptr);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
 void Mesh::drawFaces(int count, IStatistic &statistic) {

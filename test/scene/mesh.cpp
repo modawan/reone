@@ -118,9 +118,9 @@ struct TrailFixture : MeshFixture {
         glm::vec3 clothAt {0.0f};
         glm::vec3 trailEnd {0.0f};
 
-        void drawDangly(Mesh &, Material &, const glm::mat4 &transform, const glm::mat4 &, const std::vector<glm::vec4> &positions) override {
+        void drawDangly(Mesh &, Material &, const glm::mat4 &transform, const glm::mat4 &, const std::vector<glm::vec3> &positions) override {
             meshAt = glm::vec3(transform[3]);
-            clothAt = glm::vec3(transform * positions.at(0));
+            clothAt = glm::vec3(transform * glm::vec4(positions.at(0), 1.0f));
         }
         void drawSaber(Mesh &, Material &, const glm::mat4 &transform, const glm::mat4 &, const glm::mat4 &trailEnd) override {
             meshAt = glm::vec3(transform[3]);

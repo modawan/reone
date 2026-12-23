@@ -1,5 +1,4 @@
 #include "u_bones.glsl"
-#include "u_dangly.glsl"
 #include "u_globals.glsl"
 #include "u_locals.glsl"
 #include "u_saber.glsl"
@@ -50,9 +49,6 @@ void main() {
             (uBones[i2] * N) * w2 +
             (uBones[i3] * N) * w3 +
             (uBones[i4] * N) * w4;
-
-    } else if (isFeatureEnabled(FEATURE_DANGLY)) {
-        P = uDanglyPositions[gl_VertexID];
     }
 
     if (isFeatureEnabled(FEATURE_SHELL)) {
