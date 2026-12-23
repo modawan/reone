@@ -330,6 +330,14 @@ public:
 
     std::shared_ptr<script::EngineType> cloneForScript() const override;
     uint64_t scriptValueId() const override { return _saveFacingId; }
+    /**
+     * A variable that was never set is saved as an effect without type or
+     * identity. An icon linked to such an effect has no identity either, but
+     * has a type.
+     */
+    bool equalsUnsetForScript() const override {
+        return _type == EffectType::Invalid && scriptValueId() == kUnassignedEffectId;
+    }
     /** A copy of this effect as its own concrete type. */
     std::shared_ptr<Effect> cloneEffect() const {
         return std::static_pointer_cast<Effect>(cloneForScript());

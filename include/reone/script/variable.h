@@ -31,8 +31,9 @@ class EngineType;
 class ScriptObject;
 
 /**
- * Whether two effect values are the same effect: both none, or with the same
- * identity (CopyableEngineType::scriptValueId), whichever copies they are.
+ * Whether two effect values are the same effect: both unset (none, or equal to
+ * one that was never set), or with the same identity
+ * (CopyableEngineType::scriptValueId), whichever copies they are.
  */
 bool equalEffectValues(const std::shared_ptr<EngineType> &left,
                        const std::shared_ptr<EngineType> &right);

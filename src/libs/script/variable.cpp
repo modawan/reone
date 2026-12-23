@@ -53,8 +53,10 @@ Variable &Variable::operator=(const Variable &other) {
 
 bool equalEffectValues(const std::shared_ptr<EngineType> &left,
                        const std::shared_ptr<EngineType> &right) {
-    if (!left || !right) {
-        return left == right;
+    const bool leftUnset = !left || left->equalsUnsetForScript();
+    const bool rightUnset = !right || right->equalsUnsetForScript();
+    if (leftUnset || rightUnset) {
+        return leftUnset && rightUnset;
     }
     // Effects compare by the identity their copies keep.
     return effectValue(*left).scriptValueId() == effectValue(*right).scriptValueId();
