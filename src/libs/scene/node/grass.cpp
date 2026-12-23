@@ -224,6 +224,7 @@ void GrassSceneNode::render(IRenderPass &pass) {
         .fullRadius = kFullRadius,
         .quadSize = _properties.quadSize,
         .selfIllumColor = _properties.selfIllumColor,
+        .affectedByShadows = _sceneGraph.hasShadowLight(),
         .affectedByFog = _sceneGraph.isFogEnabled(),
         .texture = *_properties.texture,
         .lightmap = lightmap.get()};

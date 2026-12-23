@@ -208,9 +208,22 @@ TEST(GrassSceneNode, is_drawn_with_the_look_the_area_gives_it) {
     EXPECT_EQ(15.0f, draws[0].look.fullRadius);
     EXPECT_EQ(2.0f, draws[0].look.quadSize);
     EXPECT_EQ(glm::vec3(0.1f, 0.2f, 0.3f), draws[0].look.selfIllumColor);
+    EXPECT_FALSE(draws[0].look.affectedByShadows);
     EXPECT_TRUE(draws[0].look.affectedByFog);
     EXPECT_EQ(field.texture.get(), &draws[0].look.texture);
     EXPECT_EQ(field.lightmap.get(), draws[0].look.lightmap);
+}
+
+TEST(GrassSceneNode, is_shaded_while_a_light_casts_shadows_and_the_option_has_them) {
+    Field field({{0.0f}}, 16);
+    field.addShadowLight(glm::vec3(0.0f));
+    field.scene->update(0.0f);
+
+    ASSERT_EQ(1u, field.draws().size());
+    EXPECT_TRUE(field.draws()[0].look.affectedByShadows);
+
+    field.graphicsOpt.shadows = false;
+    EXPECT_FALSE(field.draws()[0].look.affectedByShadows);
 }
 
 TEST(GrassSceneNode, on_ground_without_lightmap_coordinates_is_drawn_without_a_lightmap) {

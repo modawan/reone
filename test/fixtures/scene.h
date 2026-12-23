@@ -19,6 +19,9 @@
 
 #include <gmock/gmock.h>
 
+#include "reone/graphics/animation.h"
+#include "reone/graphics/model.h"
+#include "reone/graphics/modelnode.h"
 #include "reone/graphics/options.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graph.h"
@@ -229,6 +232,18 @@ struct TestScene : boost::noncopyable {
         audioModule.init();
         resourceModule.init();
         scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    }
+
+    /** Adds a white light at \p position that casts shadows and reaches a kilometre. */
+    void addShadowLight(const glm::vec3 &position) {
+        auto light = std::make_shared<graphics::ModelNode::Light>();
+        light->shadow = true;
+        auto root = std::make_shared<graphics::ModelNode>(0, "light", position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        root->setLight(light);
+        root->floatTracks()[graphics::ControllerTypes::radius].add(0.0f, 1000.0f);
+        root->vectorTracks()[graphics::ControllerTypes::color].add(0.0f, glm::vec3(1.0f));
+        auto model = std::make_shared<graphics::Model>("light", 0, root, std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f);
+        scene->addRoot(scene->newModel(model, ModelUsage::Room));
     }
 
     /** Makes a node of this scene that only the caller holds. The graph's own factories keep what they make. */

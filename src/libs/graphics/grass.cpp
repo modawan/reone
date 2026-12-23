@@ -45,6 +45,9 @@ void drawGrass(IContext &context,
         if (look.lightmap) {
             locals.featureMask |= UniformsFeatureFlags::lightmap;
         }
+        if (look.affectedByShadows) {
+            locals.featureMask |= UniformsFeatureFlags::shadows;
+        }
         if (look.affectedByFog) {
             locals.featureMask |= UniformsFeatureFlags::fog;
         }

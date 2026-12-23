@@ -27,7 +27,7 @@ void main() {
     vec3 eyeNormal = transpose(mat3(uViewInv)) * normalize(fragNormalWorld);
     eyeNormal = 0.5 * eyeNormal + 0.5;
 
-    float features = packGeometryFeatures(false, false, isFeatureEnabled(FEATURE_FOG), false, true);
+    float features = packGeometryFeatures(false, isFeatureEnabled(FEATURE_SHADOWS), isFeatureEnabled(FEATURE_FOG), false, true);
 
     fragDiffuseColor = mainTexSample;
     fragLightmapColor = vec4(fragLightmap, features);
