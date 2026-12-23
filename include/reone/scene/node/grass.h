@@ -20,6 +20,7 @@
 #include <array>
 
 #include "reone/graphics/grass.h"
+#include "reone/graphics/mesh.h"
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/types.h"
 
@@ -31,18 +32,15 @@ namespace reone {
 
 namespace graphics {
 
-class Camera;
-
 struct GraphicsServices;
 
 } // namespace graphics
 
 namespace scene {
 
-/**
- * The grass of a room's ground, which grows round the camera. Clusters keep the
- * place they grew at, so the node must not move after that.
- */
+class CameraSceneNode;
+
+/** The grass of a room's ground. It grows round the camera, and in the same places each time. */
 class GrassSceneNode : public SceneNode {
 public:
     GrassSceneNode(
@@ -67,37 +65,35 @@ public:
     void update(float dt) override;
 
     /** Picks the clusters that \p camera sees, which render draws until the next call. */
-    void cullClusters(const graphics::Camera &camera);
+    void cullClusters(const CameraSceneNode &camera);
 
     void render(IRenderPass &pass);
-
-    int getNumClustersInFace(float area) const;
-    int getRandomGrassVariant() const;
 
 private:
     GrassProperties _properties;
     graphics::ModelNode &_aabbNode;
 
-    /** A face of the ground that grass grows on. */
+    /** A face of the ground that grass grows on, in a sphere that holds it and its grass while that stands upright. */
     struct Patch {
         size_t face;
-        float distance2 {0.0f}; /**< from the camera, squared */
-        bool grown {false};
-    };
-
-    struct Cluster {
-        size_t patch;
-        graphics::GrassInstance instance;
+        glm::vec3 centre {0.0f};
+        float radius {0.0f};
+        std::vector<graphics::GrassInstance> clusters; /**< none once it is out of reach */
     };
 
     std::vector<Patch> _patches;
-    std::vector<Cluster> _clusters; /**< those of the grown patches, in the order they grew */
     std::vector<graphics::GrassInstance> _visible;
     bool _hasLightmapUV {true};
     /** How far the tops of the clusters in each square of the wind lean. */
     std::array<std::array<glm::vec2, kNumWindCells>, kNumWindCells> _sway {};
 
+    void onAbsoluteTransformChanged() override;
     void updateSway(float dt);
+
+    size_t numClustersOn(const graphics::Mesh::Face &face) const;
+    std::array<glm::vec3, 3> cornersOf(const Patch &patch) const;
+    std::vector<graphics::GrassInstance> grow(const Patch &patch) const;
+    int variantAt(float random) const;
 };
 
 } // namespace scene

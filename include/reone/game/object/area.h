@@ -34,6 +34,7 @@
 #include "reone/resource/parser/gff/are.h"
 #include "reone/resource/parser/gff/git.h"
 #include "reone/resource/types.h"
+#include "reone/scene/grassproperties.h"
 #include "reone/system/timer.h"
 
 #include "../object.h"
@@ -87,16 +88,6 @@ class Area : public Object {
 public:
     /** How far talk carries: the farthest any talk volume reaches. */
     static constexpr float kTalkRange = 1000.0f;
-
-    struct Grass {
-        std::shared_ptr<graphics::Texture> texture;
-        float density {0.0f};
-        float quadSize {0.0f};
-        int ambient {0};
-        int diffuse {0};
-        uint32_t emissive {0};
-        glm::vec4 probabilities {0.0f};
-    };
 
     /**
      * Background music, battle music and ambient sound of the area: the
@@ -705,7 +696,7 @@ public:
     AreaMapState &mapState() { return _mapState; }
     const AreaMapState &mapState() const { return _mapState; }
     const RoomMap &rooms() const { return _rooms; }
-    const Grass &grass() const { return _grass; }
+    const scene::GrassProperties &grass() const { return _grass; }
     const glm::vec3 &ambientColor() const { return _ambientColor; }
     /**
      * The reflection a creature takes when its appearance asks for the
@@ -1072,7 +1063,7 @@ private:
     bool _unescapable {false};
     /** TSL: whether transit out of the area is disabled, as the area file says. */
     bool _transitDisabled {false};
-    Grass _grass;
+    scene::GrassProperties _grass;
     /** The rooms' grass has been made: grass has been shown in the area. */
     bool _grassBuilt {false};
     std::optional<MinigameSpec> _miniGameSpec;

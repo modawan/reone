@@ -34,11 +34,14 @@ struct GrassInstance {
     int variant {0}; /**< which quarter of the texture it shows */
     glm::vec2 lightmapUV {0.0f};
     glm::vec2 sway {0.0f}; /**< how far the top leans along x and y */
+    float turn {0.0f};     /**< round the vertical, in radians */
+    float height {1.0f};   /**< of the quad, and how wide its top is, in quad sizes */
 };
 
 /** How a room's grass looks, the same for all of it. */
 struct GrassLook {
-    float radius; /**< how far from the camera it grows */
+    float radius;     /**< how far from the camera it is gone */
+    float fullRadius; /**< how far from the camera it starts to fade */
     float quadSize;
     glm::vec3 selfIllumColor;
     bool affectedByFog;

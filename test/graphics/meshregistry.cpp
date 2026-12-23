@@ -43,12 +43,14 @@ TEST(MeshRegistry, gives_the_grass_shader_each_field_of_an_instance_of_grass) {
         }
     }
     // As v_grass declares them.
-    ASSERT_EQ(4u, inputs.size());
+    ASSERT_EQ(6u, inputs.size());
     const std::map<GLuint, std::pair<GLint, size_t>> expected {
         {10, {3, offsetof(GrassInstance, position)}},
         {11, {1, offsetof(GrassInstance, variant)}},
         {12, {2, offsetof(GrassInstance, lightmapUV)}},
-        {13, {2, offsetof(GrassInstance, sway)}}};
+        {13, {2, offsetof(GrassInstance, sway)}},
+        {14, {1, offsetof(GrassInstance, turn)}},
+        {15, {1, offsetof(GrassInstance, height)}}};
     for (const auto &[location, input] : inputs) {
         const auto [components, offset] = expected.at(location);
         EXPECT_EQ(components, input.components) << "location " << location;

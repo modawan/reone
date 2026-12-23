@@ -495,13 +495,9 @@ void Area::loadGrass(const resource::generated::ARE &are) {
     }
     _grass.density = are.Grass_Density;
     _grass.quadSize = are.Grass_QuadSize;
-    _grass.ambient = are.Grass_Ambient;
-    _grass.diffuse = are.Grass_Diffuse;
-    _grass.emissive = are.Grass_Emissive;
-    _grass.probabilities[0] = are.Grass_Prob_UL;
-    _grass.probabilities[1] = are.Grass_Prob_UR;
-    _grass.probabilities[2] = are.Grass_Prob_LL;
-    _grass.probabilities[3] = are.Grass_Prob_LR;
+    _grass.selfIllumColor = Gff::colorFromUint32(are.Grass_Emissive);
+    _grass.materials = _services.game.surfaces.getGrassSurfaces();
+    _grass.probabilities = glm::vec4(are.Grass_Prob_LL, are.Grass_Prob_LR, are.Grass_Prob_UL, are.Grass_Prob_UR);
 }
 
 void Area::loadFog(const resource::generated::ARE &are) {
@@ -1041,20 +1037,13 @@ void Area::buildGrass() {
     if (!_grass.texture) {
         return;
     }
-    GrassProperties properties;
-    properties.density = _grass.density;
-    properties.quadSize = _grass.quadSize;
-    properties.selfIllumColor = Gff::colorFromUint32(_grass.emissive);
-    properties.probabilities = _grass.probabilities;
-    properties.materials = _services.game.surfaces.getGrassSurfaces();
-    properties.texture = _grass.texture;
     auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     for (auto *room : _roomOrder) {
         auto aabbNode = room->model() ? room->model()->model().getAABBNode() : nullptr;
         if (!aabbNode) {
             continue;
         }
-        auto grass = sceneGraph.newGrass(properties, *aabbNode);
+        auto grass = sceneGraph.newGrass(_grass, *aabbNode);
         grass->setLocalTransform(glm::translate(room->position()) * aabbNode->absoluteTransform());
         sceneGraph.addRoot(grass);
         room->setGrass(std::move(grass));

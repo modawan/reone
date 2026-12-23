@@ -13,19 +13,15 @@ in vec4 fragPos;
 in vec4 fragPosWorld;
 in vec3 fragNormalWorld;
 in vec2 fragUV1;
-flat in int fragVariant;
 flat in vec3 fragLightmap;
+flat in float fragFade;
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragHilights;
 
 void main() {
-    vec2 uv = vec2(0.5) * fragUV1;
-    uv.y += 0.5 * (fragVariant / 2);
-    uv.x += 0.5 * (fragVariant % 2);
-
-    vec4 mainTexSample = texture(sMainTex, uv);
-    hashedAlphaTest(mainTexSample.a, fragPos.xyz);
+    vec4 mainTexSample = texture(sMainTex, fragUV1);
+    hashedAlphaTest(mainTexSample.a * fragFade, fragPos.xyz);
 
     vec3 color = mainTexSample.rgb;
     if (isFeatureEnabled(FEATURE_LIGHTMAP)) {

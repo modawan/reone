@@ -73,27 +73,40 @@ void addWall(graphics::Walkmesh &walkmesh, float x) {
     walkmesh.materials.insert(walkmesh.materials.end(), 2, kWallMaterial);
 }
 
+/** A game with an area that has nothing in it. */
+struct AreaFixture {
+    TestEngine engine;
+    NiceMock<scene::MockSceneGraph> sceneGraph;
+    StubConsole console;
+    std::unique_ptr<Game> game;
+    std::shared_ptr<Area> area;
+
+    AreaFixture() {
+        engine.init();
+        ON_CALL(engine.sceneModule().graphs(), get(_))
+            .WillByDefault(ReturnRef(sceneGraph));
+        game = std::make_unique<Game>(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+        area = game->newArea();
+    }
+
+    void load(const resource::generated::ARE &are) {
+        TestGameModule::loadAreaARE(*area, are);
+    }
+};
+
 // A room with a wall across a walk from the origin along x, and a door with
 // its own wall across it, each at a distance. The walk is settled as one
 // stretch over the room, at ground level.
-struct WallsFixture {
-    TestEngine engine;
-    NiceMock<scene::MockSceneGraph> sceneGraph;
+struct WallsFixture : AreaFixture {
     Room room {"room", glm::vec3(0.0f), nullptr, nullptr};
     std::shared_ptr<graphics::Walkmesh> roomWalkmesh {std::make_shared<graphics::Walkmesh>()};
     std::shared_ptr<graphics::Walkmesh> doorWalkmesh {std::make_shared<graphics::Walkmesh>()};
     std::shared_ptr<scene::WalkmeshSceneNode> roomNode;
     std::shared_ptr<scene::WalkmeshSceneNode> doorNode;
-    StubConsole console;
-    std::unique_ptr<Game> game;
-    std::shared_ptr<Area> area;
     std::shared_ptr<Door> door;
     std::shared_ptr<Creature> walker;
 
     WallsFixture(float roomWallAt, float doorWallAt) {
-        engine.init();
-        ON_CALL(engine.sceneModule().graphs(), get(_))
-            .WillByDefault(ReturnRef(sceneGraph));
         auto &surfaces = dynamic_cast<MockSurfaces &>(engine.services().game.surfaces);
         ON_CALL(surfaces, getWalkableSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial}));
         ON_CALL(surfaces, getWalkcheckSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial, kWallMaterial}));
@@ -112,8 +125,6 @@ struct WallsFixture {
                 return scene::RoomWalkEnd::Dest;
             }));
 
-        game = std::make_unique<Game>(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
-        area = game->newArea();
         door = game->newDoor();
         doorNode->setUser(*door);
         TestGameModule::setDoorClosedWalkmesh(*door, doorNode);
@@ -179,20 +190,26 @@ TEST(Area, get_object_by_tag_should_keep_insertion_order) {
 // Scripts compare an area's tag: the sonic emitter on the Manaan sea floor
 // acts only where GetTag(GetArea(...)) is "manm28ab" or "manm28ad".
 TEST(Area, takes_its_tag_from_the_are) {
-    TestEngine engine;
-    engine.init();
-    StubConsole console;
-    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
-    NiceMock<scene::MockSceneGraph> sceneGraph;
-    ON_CALL(engine.sceneModule().graphs(), get(_))
-        .WillByDefault(ReturnRef(sceneGraph));
-    auto area = game.newArea();
-
+    AreaFixture fixture;
     resource::generated::ARE are;
     are.Tag = "manm28ab";
-    TestGameModule::loadAreaARE(*area, are);
+    fixture.load(are);
 
-    EXPECT_EQ("manm28ab", area->tag());
+    EXPECT_EQ("manm28ab", fixture.area->tag());
+}
+
+// The area file names the quarters of the grass's texture as they lie in the
+// picture, and the grass takes them from the lower left.
+TEST(Area, gives_grass_the_odds_of_each_quarter_of_its_texture) {
+    AreaFixture fixture;
+    resource::generated::ARE are;
+    are.Grass_Prob_LL = 0.1f;
+    are.Grass_Prob_LR = 0.2f;
+    are.Grass_Prob_UL = 0.3f;
+    are.Grass_Prob_UR = 0.4f;
+    fixture.load(are);
+
+    EXPECT_EQ(glm::vec4(0.1f, 0.2f, 0.3f, 0.4f), fixture.area->grass().probabilities);
 }
 
 TEST(Area, failed_room_attachment_rolls_back_area_ownership) {

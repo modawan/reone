@@ -67,6 +67,7 @@ TEST(DrawGrass, gives_the_shader_the_look_and_draws_all_the_grass_at_once) {
     EXPECT_CALL(draw.context, bindTexture(Ref(lightmap), TextureUnits::lightmap));
 
     draw.draw({.radius = 30.0f,
+               .fullRadius = 15.0f,
                .quadSize = 2.0f,
                .selfIllumColor = glm::vec3(0.1f, 0.2f, 0.3f),
                .affectedByFog = false,
@@ -75,6 +76,7 @@ TEST(DrawGrass, gives_the_shader_the_look_and_draws_all_the_grass_at_once) {
               std::vector<GrassInstance>(3));
 
     EXPECT_EQ(30.0f, draw.grass.radius);
+    EXPECT_EQ(15.0f, draw.grass.fullRadius);
     EXPECT_EQ(glm::vec2(2.0f), draw.grass.quadSize);
     EXPECT_EQ(glm::vec3(0.1f, 0.2f, 0.3f), glm::vec3(draw.grass.selfIllumColor));
     EXPECT_EQ(UniformsFeatureFlags::lightmap, draw.locals.featureMask);
