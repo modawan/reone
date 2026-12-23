@@ -52,7 +52,7 @@ static constexpr int kReturnToBaseTutorial = 39;
 static constexpr char kMapStaticResRef[] = "lbl_static";
 
 void MapMenu::onGUILoaded() {
-    loadBackground(BackgroundType::Map);
+    loadBackground(BackgroundType::Menu);
     bindControls();
     _mapFill = _controls.LBL_Map->border().fill;
     _mapFillStyle = _controls.LBL_Map->border().fillStyle;
