@@ -296,7 +296,8 @@ void PBRRenderPipeline::initSSAOSamples() {
         for (int i = 0; i < kNumSSAOSamples; ++i) {
             float scale = i / static_cast<float>(kNumSSAOSamples);
             scale = glm::mix(0.1f, 1.0f, scale * scale);
-            auto sample = glm::vec3(signedUnit(generator), signedUnit(generator), unit(generator));
+            // In braces, which take the numbers in order.
+            auto sample = glm::vec3 {signedUnit(generator), signedUnit(generator), unit(generator)};
             sample = glm::normalize(sample);
             sample *= scale;
             screenEffect.ssaoSamples[i] = glm::vec4(std::move(sample), 0.0f);
