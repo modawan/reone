@@ -30,7 +30,7 @@ namespace scene {
 struct GrassProperties {
     float density {0.0f}; /**< clusters on a square metre */
     float quadSize {0.0f};
-    glm::vec3 selfIllumColor {0.0f}; /**< the grass's own glow */
+    glm::vec3 selfIllumColor {0.0f}; /**< lights grass on ground without a lightmap */
     glm::vec4 probabilities {0.0f};  /**< of the texture's quarters: lower left and right, upper left and right */
     std::set<uint32_t> materials;
     std::shared_ptr<graphics::Texture> texture;

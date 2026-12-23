@@ -32,6 +32,6 @@ void main() {
     fragDiffuseColor = mainTexSample;
     fragLightmapColor = vec4(fragLightmap, features);
 
-    fragSelfIllumColor = vec4(uGrassSelfIllumColor.rgb, 0.0);
+    fragSelfIllumColor = isFeatureEnabled(FEATURE_LIGHTMAP) ? vec4(0.0) : vec4(uGrassSelfIllumColor.rgb, 0.0);
     fragEyeNormal = vec4(eyeNormal, 0.0);
 }
