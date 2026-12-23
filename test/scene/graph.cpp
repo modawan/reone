@@ -106,7 +106,7 @@ public:
     void drawSkinned(Mesh &mesh, Material &material, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &) override {
         draws.emplace_back(&mesh, material.type);
     }
-    void drawDangly(Mesh &mesh, Material &material, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {
+    void drawDangly(Mesh &mesh, Material &material, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec3> &) override {
         draws.emplace_back(&mesh, material.type);
     }
 };

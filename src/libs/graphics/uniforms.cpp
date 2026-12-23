@@ -31,7 +31,6 @@ void Uniforms::init() {
     static GlobalUniforms defaultGlobals;
     static LocalUniforms defaultLocals;
     static BoneUniforms defaultBones;
-    static DanglyUniforms defaultDangly;
     static ParticleUniforms defaultParticles;
     static GrassUniforms defaultGrass;
     static WalkmeshUniforms defaultWalkmesh;
@@ -41,7 +40,6 @@ void Uniforms::init() {
     _ubGlobals = initBuffer(&defaultGlobals, sizeof(GlobalUniforms));
     _ubLocals = initBuffer(&defaultLocals, sizeof(LocalUniforms));
     _ubBones = initBuffer(&defaultBones, sizeof(BoneUniforms));
-    _ubDangly = initBuffer(&defaultDangly, sizeof(DanglyUniforms));
     _ubParticles = initBuffer(&defaultParticles, sizeof(ParticleUniforms));
     _ubGrass = initBuffer(&defaultGrass, sizeof(GrassUniforms));
     _ubWalkmesh = initBuffer(&defaultWalkmesh, sizeof(WalkmeshUniforms));
@@ -51,7 +49,6 @@ void Uniforms::init() {
     _context.bindUniformBuffer(*_ubGlobals, UniformBlockBindingPoints::globals);
     _context.bindUniformBuffer(*_ubLocals, UniformBlockBindingPoints::locals);
     _context.bindUniformBuffer(*_ubBones, UniformBlockBindingPoints::bones);
-    _context.bindUniformBuffer(*_ubDangly, UniformBlockBindingPoints::dangly);
     _context.bindUniformBuffer(*_ubParticles, UniformBlockBindingPoints::particles);
     _context.bindUniformBuffer(*_ubGrass, UniformBlockBindingPoints::grass);
     _context.bindUniformBuffer(*_ubWalkmesh, UniformBlockBindingPoints::walkmesh);
@@ -69,7 +66,6 @@ void Uniforms::deinit() {
     _ubGlobals.reset();
     _ubLocals.reset();
     _ubBones.reset();
-    _ubDangly.reset();
     _ubParticles.reset();
     _ubGrass.reset();
     _ubWalkmesh.reset();
@@ -95,14 +91,6 @@ void Uniforms::setBones(FunctionRef<void(BoneUniforms &)> block) {
     block(_bones);
     _ubBones->setData(&_bones, sizeof(BoneUniforms));
     _context.bindUniformBuffer(*_ubBones, UniformBlockBindingPoints::bones);
-}
-
-void Uniforms::setDangly(const std::vector<glm::vec4> &positions) {
-    const size_t count = std::min(positions.size(), static_cast<size_t>(kMaxDanglyVertices));
-    std::copy_n(positions.begin(), count, _dangly.positions);
-    // The whole block is 12 KB, and the shader reads only the mesh's own vertices.
-    _ubDangly->setData(&_dangly, static_cast<ptrdiff_t>(count * sizeof(glm::vec4)));
-    _context.bindUniformBuffer(*_ubDangly, UniformBlockBindingPoints::dangly);
 }
 
 void Uniforms::setParticles(FunctionRef<void(ParticleUniforms &)> block) {

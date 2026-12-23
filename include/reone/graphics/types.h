@@ -34,7 +34,6 @@ constexpr int kNumSaberSegmentVertices = 4;
 constexpr int kNumLipShapes = 16;
 
 constexpr int kMaxBones = 24;
-constexpr int kMaxDanglyVertices = 768;
 constexpr int kMaxLights = 32;
 constexpr int kMaxTextChars = 128;
 constexpr int kMaxWalkmeshMaterials = 32;

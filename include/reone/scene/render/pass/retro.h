@@ -67,7 +67,7 @@ public:
                     graphics::Material &material,
                     const glm::mat4 &transform,
                     const glm::mat4 &transformInv,
-                    const std::vector<glm::vec4> &positions) override;
+                    const std::vector<glm::vec3> &positions) override;
 
     void drawSaber(graphics::Mesh &mesh,
                    graphics::Material &material,

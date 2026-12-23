@@ -620,10 +620,10 @@ void MeshSceneNode::drawWithMaterial(IRenderPass &pass, Material &material) {
         pass.drawSkinned(*mesh->mesh, material, transform, transformInv, skinBoneTransforms());
     } else if (_modelNode.isDanglymesh()) {
         // One for all meshes, as a thread draws one at a time.
-        static thread_local std::vector<glm::vec4> positions;
+        static thread_local std::vector<glm::vec3> positions;
         positions.clear();
         for (const auto &vertex : _dangly->vertices) {
-            positions.emplace_back(vertex.position + glm::mix(vertex.prevDisplacement, vertex.displacement, _dangly->stepFraction), 1.0f);
+            positions.push_back(vertex.position + glm::mix(vertex.prevDisplacement, vertex.displacement, _dangly->stepFraction));
         }
         pass.drawDangly(*mesh->mesh,
                         material,

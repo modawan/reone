@@ -152,7 +152,6 @@ public:
     MOCK_METHOD(void, setGlobals, (FunctionRef<void(GlobalUniforms &)>), (override));
     MOCK_METHOD(void, setLocals, (FunctionRef<void(LocalUniforms &)>), (override));
     MOCK_METHOD(void, setBones, (FunctionRef<void(BoneUniforms &)>), (override));
-    MOCK_METHOD(void, setDangly, (const std::vector<glm::vec4> &), (override));
     MOCK_METHOD(void, setParticles, (FunctionRef<void(ParticleUniforms &)>), (override));
     MOCK_METHOD(void, setGrass, (FunctionRef<void(GrassUniforms &)>), (override));
     MOCK_METHOD(void, setWalkmesh, (FunctionRef<void(WalkmeshUniforms &)>), (override));

@@ -239,7 +239,6 @@ TEST(Uniforms, should_bind_each_block_to_the_values_it_was_last_set_to) {
         {UniformBlockBindingPoints::globals, [&]() { uniforms.setGlobals(set); }},
         {UniformBlockBindingPoints::locals, [&]() { uniforms.setLocals(set); }},
         {UniformBlockBindingPoints::bones, [&]() { uniforms.setBones(set); }},
-        {UniformBlockBindingPoints::dangly, [&]() { uniforms.setDangly({glm::vec4(glm::intBitsToFloat(value))}); }},
         {UniformBlockBindingPoints::particles, [&]() { uniforms.setParticles(set); }},
         {UniformBlockBindingPoints::grass, [&]() { uniforms.setGrass(set); }},
         {UniformBlockBindingPoints::walkmesh, [&]() { uniforms.setWalkmesh(set); }},

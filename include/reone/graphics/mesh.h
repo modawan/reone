@@ -291,6 +291,8 @@ public:
     /** Draws the mesh's first \p count faces. */
     void drawFaces(int count, IStatistic &statistic);
     void drawInstanced(int count, IStatistic &statistic);
+    /** Draws the mesh with its vertices at \p positions, one for each of them, in place of their own. */
+    void drawDeformed(const std::vector<glm::vec3> &positions, IStatistic &statistic);
 
     std::vector<glm::vec3> vertexCoords() const;
     glm::vec2 faceUV1(const Face &face, const glm::vec3 &baryPosition) const;
@@ -327,6 +329,8 @@ private:
     uint32_t _instanceVboId {0}; /**< only with an instance layout */
     uint32_t _iboId {0};
     uint32_t _vaoId {0};
+    /** The positions of the vertices when drawn deformed, made with the first such draw. */
+    uint32_t _deformedVboId {0};
 
     // END OpenGL
 

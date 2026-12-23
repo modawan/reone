@@ -30,7 +30,6 @@ struct UniformBlockBindingPoints {
     static constexpr int globals = 0;
     static constexpr int locals = 1;
     static constexpr int bones = 2;
-    static constexpr int dangly = 3;
     static constexpr int saber = 4;
     static constexpr int particles = 5;
     static constexpr int grass = 6;
@@ -45,7 +44,6 @@ struct UniformsFeatureFlags {
     static constexpr int normalmap = 1 << 2;
     static constexpr int bumpmap = 1 << 3;
     static constexpr int skin = 1 << 4;
-    static constexpr int dangly = 1 << 5;
     static constexpr int saber = 1 << 6;
     static constexpr int shadows = 1 << 7;
     static constexpr int water = 1 << 8;
@@ -168,10 +166,6 @@ struct BoneUniforms {
     glm::mat4 bones[kMaxBones] {glm::mat4(1.0f)};
 };
 
-struct DanglyUniforms {
-    glm::vec4 positions[kMaxDanglyVertices] {glm::vec4(0.0f)};
-};
-
 struct alignas(16) ParticleUniforms {
     glm::ivec2 gridSize {0};
 };
@@ -231,12 +225,6 @@ public:
     virtual void setGlobals(FunctionRef<void(GlobalUniforms &)> block) = 0;
     virtual void setLocals(FunctionRef<void(LocalUniforms &)> block) = 0;
     virtual void setBones(FunctionRef<void(BoneUniforms &)> block) = 0;
-    /**
-     * Uploads the positions of a dangly mesh's vertices, up to
-     * kMaxDanglyVertices of them. The rest of the block is left unwritten;
-     * the shader does not read it.
-     */
-    virtual void setDangly(const std::vector<glm::vec4> &positions) = 0;
     virtual void setParticles(FunctionRef<void(ParticleUniforms &)> block) = 0;
     virtual void setGrass(FunctionRef<void(GrassUniforms &)> block) = 0;
     virtual void setWalkmesh(FunctionRef<void(WalkmeshUniforms &)> block) = 0;
@@ -263,7 +251,6 @@ public:
     void setGlobals(FunctionRef<void(GlobalUniforms &)> block) override;
     void setLocals(FunctionRef<void(LocalUniforms &)> block) override;
     void setBones(FunctionRef<void(BoneUniforms &)> block) override;
-    void setDangly(const std::vector<glm::vec4> &positions) override;
     void setParticles(FunctionRef<void(ParticleUniforms &)> block) override;
     void setGrass(FunctionRef<void(GrassUniforms &)> block) override;
     void setWalkmesh(FunctionRef<void(WalkmeshUniforms &)> block) override;
@@ -280,7 +267,6 @@ private:
     GlobalUniforms _globals;
     LocalUniforms _locals;
     BoneUniforms _bones;
-    DanglyUniforms _dangly;
     ParticleUniforms _particles;
     GrassUniforms _grass;
     WalkmeshUniforms _walkmesh;
@@ -294,7 +280,6 @@ private:
     std::shared_ptr<UniformBuffer> _ubGlobals;
     std::shared_ptr<UniformBuffer> _ubLocals;
     std::shared_ptr<UniformBuffer> _ubBones;
-    std::shared_ptr<UniformBuffer> _ubDangly;
     std::shared_ptr<UniformBuffer> _ubParticles;
     std::shared_ptr<UniformBuffer> _ubGrass;
     std::shared_ptr<UniformBuffer> _ubWalkmesh;
