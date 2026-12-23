@@ -176,6 +176,7 @@ private:
     void initDanglyMesh();
 
     void refreshAdditionalTextures();
+    std::shared_ptr<graphics::Texture> &nodeTexture(graphics::TextureUsage usage);
 
     bool isLightingEnabled() const;
     /** Fills _skinBones with the skinning transforms of the bones, in this node's space. */
