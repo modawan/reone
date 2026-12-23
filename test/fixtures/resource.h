@@ -173,6 +173,7 @@ public:
     MOCK_METHOD(void, clear, (), (override));
     MOCK_METHOD(std::shared_ptr<audio::AudioClip>, get, (const std::string &key), (override));
     MOCK_METHOD(std::shared_ptr<audio::IPendingClip>, request, (const std::string &key), (override));
+    MOCK_METHOD(std::shared_ptr<audio::IncrementalClip>, open, (const std::string &key), (override));
     MOCK_METHOD(bool, hasMp3, (const std::string &resRef), (override));
 };
 

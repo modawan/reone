@@ -90,6 +90,36 @@ private:
     bool _open {false};
 };
 
+/// Workers with no room left for a job the game waits for: the one worker is held, and the one place at that priority is taken.
+struct NoRoom {
+    Gate started;
+    Gate release;
+    JobService jobs;
+    std::shared_ptr<JobOf<void>> held;
+    std::shared_ptr<JobOf<void>> queued;
+
+    NoRoom() :
+        jobs([]() {
+            JobServiceOptions options;
+            options.workers = 1;
+            options.maxPending = {1, 1, 1};
+            return options;
+        }()) {
+        held = submitJob(jobs, {}, [this](const JobContext &) {
+            started.open();
+            release.wait();
+        });
+        started.wait();
+        JobRequest demand;
+        demand.priority = JobPriority::Demand;
+        queued = submitJob(jobs, demand, [](const JobContext &) {});
+    }
+
+    ~NoRoom() {
+        release.open();
+    }
+};
+
 } // namespace test
 
 } // namespace reone

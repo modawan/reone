@@ -125,20 +125,29 @@ bool Mp3Decoder::readOn(bool onFrame) {
 // The steps and error handling of libmad's own synchronous decoder, a frame
 // per call.
 std::optional<AudioClip::Frame> Mp3Decoder::decode() {
+    int partsRead = 0;
     while (true) {
+        // Two parts read and no frame come to: these are bytes that are no
+        // MP3, however many follow. The caller gets to stop.
+        if (partsRead == 2) {
+            return AudioClip::Frame();
+        }
         if (!_stream.buffer) {
             // The MP3's first byte is taken to open a frame, as libmad takes it.
             if (!readOn(true)) {
                 return std::nullopt;
             }
+            ++partsRead;
         } else if (!_ended && static_cast<size_t>(_stream.bufend - _stream.next_frame) < kLookAhead) {
             readOn(_stream.sync);
+            ++partsRead;
         }
         // libmad forgets it was on a frame when it fails for want of bytes.
         const bool onFrame = _stream.sync;
         if (mad_header_decode(&_frame.header, &_stream) == -1) {
             // The part libmad has ends before the frame does.
             if (_stream.error == MAD_ERROR_BUFLEN && readOn(onFrame)) {
+                ++partsRead;
                 continue;
             }
             if (!MAD_RECOVERABLE(_stream.error)) {

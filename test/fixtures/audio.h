@@ -26,6 +26,8 @@
 #include "reone/audio/format/mp3decoder.h"
 #include "reone/audio/mixer.h"
 
+#include "system.h"
+
 namespace reone {
 
 namespace audio {
@@ -84,6 +86,78 @@ public:
     std::optional<std::shared_ptr<AudioClip>> poll() override { return result; }
 
     std::optional<std::shared_ptr<AudioClip>> result;
+};
+
+/**
+ * A sound for a test to decode: mono, 8 bits. At its default thousand
+ * samples a second a byte of it is a millisecond. Its samples count up, so
+ * that one lost, repeated or out of place shows.
+ */
+class TestSound : public std::enable_shared_from_this<TestSound>, boost::noncopyable {
+public:
+    struct Script {
+        /** How many samples the sound has. */
+        size_t length {0};
+        int sampleRate {1000};
+        /** How many samples a run holds. */
+        size_t runLength {25};
+        /** Decoding throws when it comes to this sample. */
+        std::optional<size_t> failsAt;
+        /** Runs with no samples given before the sound's first sample. */
+        int emptyRunsFirst {0};
+        /** How many times through the sound gives its samples; started over after that, it gives none. */
+        std::optional<int> timesWithSound;
+        /**
+         * At each of these samples, in order, the sound changes between 8
+         * and 16 bits a sample: another format to the device, and the same
+         * sound to the ear.
+         */
+        std::vector<size_t> widthChangesAt;
+        /** What a decoder of the sound says it holds of the sound as stored. */
+        size_t inputBytes {0};
+    };
+
+    explicit TestSound(Script script) :
+        _script(std::move(script)) {
+    }
+
+    /** Opens a decoder of the sound, which keeps the sound. */
+    IncrementalClip::Source source();
+
+    /** The whole sound. */
+    ByteBuffer samples() const;
+
+    /** How far into the sound any decoder of it has come, in samples. */
+    size_t decoded() const { return _decoded; }
+
+    /** While held, a decoder of the sound waits where it is before its next run. */
+    void hold(bool hold) {
+        if (!hold) {
+            _holdAt = 0;
+        }
+        _hold = hold;
+    }
+    /** A decoder of the sound is waiting to be let go. */
+    bool held() const { return _held; }
+    /** At this sample, once, a decoder gives as many runs with no samples as end a job. */
+    void giveNothingAt(size_t sample) { _nothingAt = sample; }
+    /** A decoder that has come to this sample waits there until the sound is no longer held. */
+    void holdAt(size_t sample) {
+        _holdAt = sample;
+        _hold = true;
+    }
+
+    SampleFormat format() const { return SampleFormat {1, _script.sampleRate, SampleType::Uint8}; }
+
+private:
+    class Decoder;
+
+    Script _script;
+    std::atomic<size_t> _decoded {0};
+    std::atomic_bool _hold {false};
+    std::atomic<size_t> _holdAt {0};
+    std::atomic_bool _held {false};
+    std::atomic<size_t> _nothingAt {std::numeric_limits<size_t>::max()};
 };
 
 class MockAudioMixer : public IAudioMixer, boost::noncopyable {

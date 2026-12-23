@@ -123,11 +123,13 @@ ByteBuffer manyMixedFrames() {
     return data;
 }
 
-/** The channels of each run a decoder gives, to its end. */
+/** The channels of each run of samples a decoder gives, to its end. */
 std::vector<int> channelsOfRuns(IAudioDecoder &decoder) {
     std::vector<int> channels;
     while (auto run = decoder.decode()) {
-        channels.push_back(run->format.channels);
+        if (!run->samples.empty()) {
+            channels.push_back(run->format.channels);
+        }
     }
     return channels;
 }
@@ -250,6 +252,45 @@ TEST(Mp3Decoder, should_go_on_to_the_frames_after_what_passes_for_a_frame_too_lo
 
     // The bytes before the frames pass for mono ones.
     EXPECT_EQ(60, std::count(channels.begin(), channels.end(), 2));
+}
+
+// However many bytes that are no MP3 lie before the next frame, one call
+// reads through no more than two parts of them.
+TEST(Mp3Decoder, should_give_its_caller_a_run_of_nothing_now_and_then_through_bytes_that_are_no_frame) {
+    ByteBuffer data = silentFrames(2, true);
+    data.insert(data.end(), 10 * Mp3Decoder::kPartSize, '\x55');
+    append(data, silentFrames(3, true));
+    MemoryInputStream stream(data);
+    auto decoder = Mp3Decoder(stream);
+
+    int frames = 0;
+    size_t mostReadInOneCall = 0;
+    while (true) {
+        size_t before = stream.position();
+        auto run = decoder.decode();
+        mostReadInOneCall = std::max(mostReadInOneCall, stream.position() - before);
+        if (!run) {
+            break;
+        }
+        frames += run->samples.empty() ? 0 : 1;
+    }
+
+    EXPECT_EQ(5, frames);
+    EXPECT_LE(mostReadInOneCall, 2 * Mp3Decoder::kPartSize);
+}
+
+TEST(Mp3Decoder, should_decode_whole_the_frames_either_side_of_bytes_that_are_no_frame) {
+    ByteBuffer data = silentFrames(2, true);
+    data.insert(data.end(), 10 * Mp3Decoder::kPartSize, '\x55');
+    append(data, silentFrames(3, true));
+    auto decoder = Mp3Decoder(data);
+
+    auto clip = AudioClip::decodeWhole(decoder);
+
+    ASSERT_EQ(5, clip->getFrameCount());
+    for (int i = 0; i < 5; ++i) {
+        EXPECT_FALSE(clip->getFrame(i).samples.empty());
+    }
 }
 
 TEST(Mp3Decoder, should_refuse_a_part_too_short_to_look_ahead_in) {

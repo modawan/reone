@@ -64,6 +64,7 @@ public:
 
     std::optional<AudioClip::Frame> decode() override;
     void rewind() override;
+    size_t inputBytes() const override { return _data.size() + _input.size(); }
 
 private:
     ByteBuffer _data;

@@ -31,11 +31,18 @@ class IAudioDecoder {
 public:
     virtual ~IAudioDecoder() = default;
 
-    /** The next run of samples, or nothing once the sound has ended. */
+    /**
+     * The next run of samples, or nothing once the sound has ended. A run
+     * may hold no samples: the decoder has read a good way through the sound
+     * without coming to any, and gives its caller the chance to stop.
+     */
     virtual std::optional<AudioClip::Frame> decode() = 0;
 
     /** Starts the sound over: the next run is its first again. */
     virtual void rewind() = 0;
+
+    /** How many bytes of the sound as it is stored the decoder holds to decode from. */
+    virtual size_t inputBytes() const { return 0; }
 };
 
 } // namespace audio
