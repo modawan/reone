@@ -2410,6 +2410,12 @@ public:
     bool leaveSourceModule(ModuleLoad &load);
     void commitDestination(ModuleLoad &load);
     void buildDestination(ModuleLoad &load);
+    /**
+     * Makes each creature an area's encounters may spawn once, and lets it go
+     * again: what it is made of stays in the resource caches, and a wave that
+     * appears later has nothing to read.
+     */
+    void readEncounterCreatures(Area &area);
     void validatePreparedDestination(
         const PreparedDestinationModule &prepared) const;
     void validatePartyLoad(const resource::Gff *partyTable) const;

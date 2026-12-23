@@ -228,6 +228,14 @@ void Encounter::deserializePendingSpawns(const resource::Gff &gff) {
 
 // Runtime
 
+std::set<std::string> Encounter::creatureTemplates() const {
+    std::set<std::string> templates;
+    for (const auto &creature : _creatures) {
+        templates.insert(creature._resRef);
+    }
+    return templates;
+}
+
 // An encounter creature's points in the first title's wave budget grow by
 // half with each challenge rating; fractional ratings take the fractionalcr
 // thresholds.
