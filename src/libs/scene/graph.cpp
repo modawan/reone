@@ -426,7 +426,7 @@ void SceneGraph::cullGrass() {
     for (auto &root : _grassRoots) {
         root->setCulled(!_graphicsOpt.grass || !root->isEnabled());
         if (!root->isCulled()) {
-            root->cullClusters(*_activeCamera->camera());
+            root->cullClusters(*_activeCamera);
         }
     }
 }

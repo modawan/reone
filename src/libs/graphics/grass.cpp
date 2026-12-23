@@ -51,6 +51,7 @@ void drawGrass(IContext &context,
     });
     uniforms.setGrass([&look](auto &grass) {
         grass.radius = look.radius;
+        grass.fullRadius = look.fullRadius;
         grass.quadSize = glm::vec2(look.quadSize);
         grass.selfIllumColor = glm::vec4(look.selfIllumColor, 1.0f);
     });

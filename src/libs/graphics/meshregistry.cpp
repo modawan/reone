@@ -90,7 +90,9 @@ static const Mesh::InstanceLayout kGrassInstanceLayout {
         {.location = 10, .components = 3, .integer = false, .offset = offsetof(GrassInstance, position)},
         {.location = 11, .components = 1, .integer = true, .offset = offsetof(GrassInstance, variant)},
         {.location = 12, .components = 2, .integer = false, .offset = offsetof(GrassInstance, lightmapUV)},
-        {.location = 13, .components = 2, .integer = false, .offset = offsetof(GrassInstance, sway)}}};
+        {.location = 13, .components = 2, .integer = false, .offset = offsetof(GrassInstance, sway)},
+        {.location = 14, .components = 1, .integer = false, .offset = offsetof(GrassInstance, turn)},
+        {.location = 15, .components = 1, .integer = false, .offset = offsetof(GrassInstance, height)}}};
 
 // END Quads
 

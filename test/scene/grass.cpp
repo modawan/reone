@@ -74,8 +74,8 @@ struct Field : TestScene {
     std::shared_ptr<Texture> texture {std::make_shared<Texture>("grass", TextureType::TwoDim, Texture::Properties())};
     std::shared_ptr<Texture> lightmap {std::make_shared<Texture>("room_lm0", TextureType::TwoDim, Texture::Properties())};
 
-    /** @param clustersPerSquare an even number, since each square is two faces */
-    Field(const std::vector<Square> &squares, int clustersPerSquare, glm::vec4 probabilities = glm::vec4(0.25f), bool withLightmapUV = true) {
+    /** Each square is two faces, which have half of \p clustersPerSquare each. */
+    Field(const std::vector<Square> &squares, float clustersPerSquare, glm::vec4 probabilities = glm::vec4(0.25f), bool withLightmapUV = true) {
         setRandomSeed(1);
         EXPECT_CALL(resourceModule.textures(), get("room_lm0", TextureUsage::Lightmap)).WillRepeatedly(Return(lightmap));
         std::vector<Mesh::Vertex> vertices;
@@ -106,8 +106,7 @@ struct Field : TestScene {
         ground = std::make_shared<ModelNode>(0, "ground", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         ground->setMesh(triangles);
 
-        // A quarter of the density is the clusters on a square metre.
-        properties.density = 4.0f * clustersPerSquare / kSquareArea;
+        properties.density = clustersPerSquare / kSquareArea;
         properties.quadSize = 2.0f;
         properties.selfIllumColor = glm::vec3(0.1f, 0.2f, 0.3f);
         properties.probabilities = probabilities;
@@ -188,7 +187,7 @@ TEST(GrassSceneNode, grows_on_the_ground_of_its_materials_lit_as_the_ground_ther
         const auto place = instance.position - kGroundOffset;
         EXPECT_GE(place.y, 0.0f);
         EXPECT_LE(place.y, kSquareSide);
-        EXPECT_FLOAT_EQ(0.0f, place.z);
+        EXPECT_NEAR(0.0f, place.z, 1e-5f);
         const auto uv = Field::lightmapUVAt(place);
         EXPECT_NEAR(uv.x, instance.lightmapUV.x, 1e-5f);
         EXPECT_NEAR(uv.y, instance.lightmapUV.y, 1e-5f);
@@ -205,7 +204,8 @@ TEST(GrassSceneNode, is_drawn_with_the_look_the_area_gives_it) {
     const auto draws = field.draws();
 
     ASSERT_EQ(1u, draws.size());
-    EXPECT_EQ(32.0f, draws[0].look.radius);
+    EXPECT_EQ(30.0f, draws[0].look.radius);
+    EXPECT_EQ(15.0f, draws[0].look.fullRadius);
     EXPECT_EQ(2.0f, draws[0].look.quadSize);
     EXPECT_EQ(glm::vec3(0.1f, 0.2f, 0.3f), draws[0].look.selfIllumColor);
     EXPECT_TRUE(draws[0].look.affectedByFog);
@@ -251,7 +251,75 @@ TEST(GrassSceneNode, shows_the_quarters_of_its_texture_as_often_as_the_area_says
     EXPECT_EQ(1000, counts[1] + counts[3]);
 }
 
-TEST(GrassSceneNode, grows_within_reach_of_the_camera_and_stays_put_until_out_of_it) {
+// The numbers come from the generator worked by hand: seeded by the sum of the
+// first corner's x, the second's y and the third's z, it gives a cluster three
+// weights, its turn, its quarter and its height, in ten thousandths.
+TEST(GrassSceneNode, is_scattered_over_a_face_by_the_faces_own_numbers) {
+    Field field({{0.0f}}, 8);
+
+    const auto instances = field.updateAndDraw();
+
+    struct Expected {
+        size_t index;
+        glm::vec3 place;
+        float turn;
+        int variant;
+        float height;
+    };
+    // The first two on each of the square's faces.
+    ASSERT_EQ(8u, instances.size());
+    for (const auto &expected : {Expected {0, {7.7411f, 6.2527f, 0.0f}, 3.7379f, 0, 0.8355f},
+                                 Expected {1, {5.5821f, 2.4086f, 0.0f}, 4.8110f, 1, 0.9090f},
+                                 Expected {4, {4.2572f, 7.8245f, 0.0f}, 1.1605f, 3, 1.1813f},
+                                 Expected {5, {3.6624f, 7.0460f, 0.0f}, 2.5183f, 0, 0.8124f}}) {
+        const auto &instance = instances[expected.index];
+        const auto place = instance.position - kGroundOffset;
+        EXPECT_LT(glm::distance(expected.place, place), 1e-3f) << "cluster " << expected.index;
+        EXPECT_NEAR(expected.turn, instance.turn, 1e-3f) << "cluster " << expected.index;
+        EXPECT_EQ(expected.variant, instance.variant) << "cluster " << expected.index;
+        EXPECT_NEAR(expected.height, instance.height, 1e-3f) << "cluster " << expected.index;
+    }
+}
+
+// As above, for a room turned on its side at negative coordinates, whose corners
+// add up to less than nothing and each have a height of their own.
+TEST(GrassSceneNode, is_scattered_by_where_a_face_is_in_the_world) {
+    Field field({{0.0f}}, 8);
+    const auto offset = glm::vec3(-300.0f, -100.0f, 5.0f);
+    field.grass->setLocalTransform(glm::translate(offset) * glm::rotate(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f)));
+    field.camera->setLocalTransform(glm::translate(offset));
+
+    const auto instances = field.updateAndDraw();
+
+    ASSERT_EQ(8u, instances.size());
+    EXPECT_LT(glm::distance(glm::vec3(-292.9478f, -100.0f, 6.1383f), instances[0].position), 1e-3f);
+    EXPECT_NEAR(5.5380f, instances[0].turn, 1e-3f);
+    EXPECT_EQ(1, instances[0].variant);
+    EXPECT_NEAR(0.8899f, instances[0].height, 1e-3f);
+}
+
+TEST(GrassSceneNode, rounds_what_a_face_grows_with_halves_to_the_even_number) {
+    // Two and a half, three and a half and less than a half on each face.
+    EXPECT_EQ(4u, Field({{0.0f}}, 5.0f).updateAndDraw().size());
+    EXPECT_EQ(8u, Field({{0.0f}}, 7.0f).updateAndDraw().size());
+    EXPECT_EQ(0u, Field({{0.0f}}, 0.8f).updateAndDraw().size());
+}
+
+TEST(GrassSceneNode, shows_the_lower_left_quarter_where_the_area_gives_no_odds) {
+    for (const auto &instance : Field({{0.0f}}, 16, glm::vec4(0.0f)).updateAndDraw()) {
+        EXPECT_EQ(0, instance.variant);
+    }
+}
+
+TEST(GrassSceneNode, is_drawn_on_a_face_whose_middle_is_out_of_view) {
+    Field field({{0.0f}}, 16);
+    // The middles of the faces are 4 metres along.
+    field.seeWithin(2.0f);
+
+    EXPECT_EQ(16u, field.updateAndDraw().size());
+}
+
+TEST(GrassSceneNode, grows_within_reach_of_the_camera_and_comes_back_as_it_was) {
     Field field({{0.0f}, {48.0f}}, 16);
 
     const auto first = field.updateAndDraw();
@@ -261,32 +329,43 @@ TEST(GrassSceneNode, grows_within_reach_of_the_camera_and_stays_put_until_out_of
     field.lookFrom(28.0f);
     const auto both = field.updateAndDraw();
     ASSERT_EQ(32u, both.size());
-    EXPECT_EQ(16u, countOnSquare(both, 0.0f));
-    EXPECT_EQ(16u, countOnSquare(both, 48.0f));
     EXPECT_EQ(positionsOf(first), positionsOf({both.begin(), both.begin() + 16}));
 
     field.lookFrom(48.0f);
-    const auto last = field.updateAndDraw();
-    EXPECT_EQ(positionsOf({both.begin() + 16, both.end()}), positionsOf(last));
+    EXPECT_EQ(positionsOf({both.begin() + 16, both.end()}), positionsOf(field.updateAndDraw()));
+
+    field.lookFrom(0.0f);
+    EXPECT_EQ(positionsOf(first), positionsOf(field.updateAndDraw()));
 }
 
-TEST(GrassSceneNode, grows_on_the_nearest_ground_first_where_there_is_more_than_a_room_may_have) {
-    // The far square comes first in the room's model.
-    Field field({{16.0f}, {8.0f}, {0.0f}}, 900);
+TEST(GrassSceneNode, is_drawn_only_as_far_as_it_reaches_on_a_face_that_goes_on) {
+    Field field({{0.0f}}, 1000);
+    field.lookFrom(-26.0f);
 
     const auto instances = field.updateAndDraw();
-    EXPECT_EQ(2048u, instances.size());
-    EXPECT_EQ(900u, countOnSquare(instances, 0.0f));
-    EXPECT_EQ(900u, countOnSquare(instances, 8.0f));
-    EXPECT_EQ(248u, countOnSquare(instances, 16.0f));
 
-    // Grass that goes out of reach leaves its share to the faces that have
-    // none. The face cut off at 248 stays as it is.
-    field.lookFrom(38.0f);
-    const auto later = field.updateAndDraw();
-    EXPECT_EQ(0u, countOnSquare(later, 0.0f));
-    EXPECT_EQ(900u, countOnSquare(later, 8.0f));
-    EXPECT_EQ(698u, countOnSquare(later, 16.0f));
+    EXPECT_GT(instances.size(), 0u);
+    EXPECT_LT(instances.size(), 1000u);
+    for (const auto &instance : instances) {
+        EXPECT_LT(glm::distance(field.camera->origin(), instance.position), 30.0f);
+    }
+}
+
+TEST(GrassSceneNode, grows_as_thick_as_the_area_says_however_much_that_is) {
+    Field field({{0.0f}, {8.0f}, {16.0f}}, 4000);
+
+    EXPECT_EQ(12000u, field.updateAndDraw().size());
+}
+
+TEST(GrassSceneNode, takes_nothing_from_the_games_random_numbers) {
+    setRandomSeed(2);
+    const float expected = randomFloat(0.0f, 1.0f);
+    Field field({{0.0f}}, 16);
+    setRandomSeed(2);
+
+    field.updateAndDraw();
+
+    EXPECT_EQ(expected, randomFloat(0.0f, 1.0f));
 }
 
 TEST(GrassSceneNode, is_drawn_all_at_once_where_the_camera_looks) {
@@ -298,7 +377,7 @@ TEST(GrassSceneNode, is_drawn_all_at_once_where_the_camera_looks) {
     EXPECT_EQ(1200u, draws[0].instances.size());
 
     // The view ends between the squares.
-    field.seeWithin(12.0f);
+    field.seeWithin(9.0f);
     const auto seen = field.updateAndDraw();
     EXPECT_EQ(600u, seen.size());
     EXPECT_EQ(600u, countOnSquare(seen, 0.0f));
@@ -310,29 +389,27 @@ TEST(GrassSceneNode, does_not_grow_where_the_area_gives_it_a_negative_density) {
     EXPECT_TRUE(field.updateAndDraw().empty());
 }
 
-TEST(GrassSceneNode, has_a_limit_and_draws_of_its_own_in_each_room) {
-    Field field({{0.0f}, {8.0f}, {16.0f}}, 900);
+TEST(GrassSceneNode, is_drawn_by_itself_in_each_room) {
+    Field field({{0.0f}}, 16);
     const float nextRoomY = kGroundOffset.y + 10.0f;
     field.addRoom({kGroundOffset.x, nextRoomY, kGroundOffset.z});
-    const auto countInNextRoom = [nextRoomY](const auto &instances) {
-        return static_cast<size_t>(std::ranges::count_if(instances, [nextRoomY](const auto &instance) { return instance.position.y >= nextRoomY; }));
-    };
-
-    const auto both = field.updateAndDraw();
-    EXPECT_EQ(4096u, both.size());
-    EXPECT_EQ(2048u, countInNextRoom(both));
+    field.scene->update(0.0f);
 
     const auto draws = field.draws();
+
     ASSERT_EQ(2u, draws.size());
-    EXPECT_EQ(0u, countInNextRoom(draws[0].instances));
-    EXPECT_EQ(2048u, countInNextRoom(draws[1].instances));
+    const auto isInNextRoom = [nextRoomY](const auto &instance) { return instance.position.y >= nextRoomY; };
+    EXPECT_EQ(16u, draws[0].instances.size());
+    EXPECT_TRUE(std::ranges::none_of(draws[0].instances, isInNextRoom));
+    EXPECT_EQ(16u, draws[1].instances.size());
+    EXPECT_TRUE(std::ranges::all_of(draws[1].instances, isInNextRoom));
 }
 
 TEST(GrassSceneNode, is_drawn_as_the_view_changes_while_the_game_is_paused) {
     Field field({{0.0f}, {16.0f}}, 16);
     EXPECT_EQ(32u, field.updateAndDraw().size());
 
-    field.seeWithin(12.0f);
+    field.seeWithin(9.0f);
     field.scene->update(0.0f, std::nullopt);
 
     const auto draws = field.draws();

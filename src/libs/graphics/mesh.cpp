@@ -331,16 +331,6 @@ std::vector<glm::vec3> Mesh::vertexCoords() const {
     return coords;
 }
 
-std::vector<glm::vec3> Mesh::faceVertexCoords(const Face &face) const {
-    std::vector<glm::vec3> coords;
-    coords.reserve(3);
-    for (int i = 0; i < 3; ++i) {
-        const auto &vertex = _vertices[face.vertices[i]];
-        coords.push_back(vertex.position);
-    }
-    return coords;
-}
-
 glm::vec2 Mesh::faceUV1(const Face &face, const glm::vec3 &baryPosition) const {
     checkNotEqual("UV offset", _vertexLayout.offUV1, 1);
     std::vector<glm::vec2> uv;

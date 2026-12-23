@@ -45,12 +45,11 @@ void Camera::updateFrustum() {
 }
 
 bool Camera::isInFrustum(const glm::vec3 &point) const {
-    for (const auto &plane : _frustum.planes) {
-        if (plane.distanceTo(point) < 0.0f) {
-            return false;
-        }
-    }
-    return true;
+    return isInFrustum(point, 0.0f);
+}
+
+bool Camera::isInFrustum(const glm::vec3 &centre, float radius) const {
+    return std::ranges::none_of(_frustum.planes, [&](const auto &plane) { return plane.distanceTo(centre) < -radius; });
 }
 
 bool Camera::isInFrustum(const AABB &aabb) const {
