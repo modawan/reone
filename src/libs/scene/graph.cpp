@@ -18,6 +18,7 @@
 #include "reone/scene/graph.h"
 
 #include <algorithm>
+#include <memory_resource>
 
 #include "reone/audio/context.h"
 #include "reone/audio/di/services.h"
@@ -72,6 +73,7 @@ static const std::vector<float> g_shadowCascadeDivisors {
     0.135f};
 
 void SceneGraph::clear() {
+    _nextNodeSweep = 0;
     _modelRoots.clear();
     _walkmeshRoots.clear();
     _triggerRoots.clear();
@@ -107,7 +109,9 @@ void SceneGraph::releaseUnheldNodes() {
     // node another needs from one nothing needs. It lets nodes go a group at
     // a time instead: nodes joined by any pointer form a group, and a group
     // goes only when nothing outside the graph holds any node of it.
-    std::unordered_map<const SceneNode *, size_t> indices;
+    // Release the temporary index in bulk, avoiding a heap allocation per node.
+    std::pmr::monotonic_buffer_resource scratch;
+    std::pmr::unordered_map<const SceneNode *, size_t> indices {&scratch};
     indices.reserve(_nodes.size());
     for (auto &node : _nodes) {
         indices.emplace(node.get(), indices.size());
@@ -748,6 +752,18 @@ Texture &SceneGraph::render(const glm::ivec2 &dim) {
     }
     auto &pipeline = *_renderPipeline;
     pipeline.reset();
+
+    // Shots and impacts leave the scene long before the area is unloaded.
+    // The previous frame is done and the current draw lists keep their nodes.
+    // Count growth from the first frame and then from the survivors of each
+    // sweep so a large, steady scene pays nothing for its size.
+    if (_nodes.size() >= _nextNodeSweep) {
+        if (_nextNodeSweep != 0) {
+            releaseUnheldNodes();
+        }
+        constexpr size_t kNodeGrowthBeforeSweep = 2048;
+        _nextNodeSweep = _nodes.size() + kNodeGrowthBeforeSweep;
+    }
 
     auto cameraNode = this->camera();
     if (cameraNode) {

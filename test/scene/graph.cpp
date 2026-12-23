@@ -63,7 +63,7 @@ struct GraphFixture {
     }
 
     // A model of a root with a mesh, a light and an emitter under it.
-    std::shared_ptr<ModelSceneNode> newModel(const std::string &name) {
+    std::shared_ptr<ModelSceneNode> newModel(const std::string &name, ModelUsage usage = ModelUsage::Placeable) {
         auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         auto mesh = std::make_shared<ModelNode>(1, "mesh_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
         mesh->setMesh(std::make_shared<ModelNode::TriangleMesh>());
@@ -75,7 +75,7 @@ struct GraphFixture {
         emitter->setEmitter(std::make_shared<ModelNode::Emitter>());
         root->addChild(emitter);
         models.push_back(root);
-        return scene->newModel(std::make_shared<Model>(name, 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Placeable);
+        return scene->newModel(std::make_shared<Model>(name, 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), usage);
     }
     std::vector<std::shared_ptr<ModelNode>> models;
 
@@ -679,6 +679,50 @@ TEST(SceneGraph, a_cleared_graph_lets_go_of_the_models_nothing_holds_and_keeps_t
     EXPECT_TRUE(released.expired());
     EXPECT_TRUE(rootHeld.expired());
     EXPECT_EQ(static_cast<int>(SceneNodeType::Mesh), static_cast<int>(kept->getNodeByName("mesh_node")->type()));
+}
+
+TEST(SceneGraph, finished_effects_and_their_particles_go_while_the_area_stays) {
+    PassFixture fixture;
+    auto &scene = *fixture.scene;
+    std::weak_ptr<ModelSceneNode> body = fixture.newModel("body");
+    scene.addRoot(body.lock());
+    auto *hook = body.lock()->getNodeByName("root_node");
+    fixture.render();
+
+    // A flash hangs from a hook. A projectile is a root of its own.
+    std::weak_ptr<ModelSceneNode> flash = fixture.newModel("flash", ModelUsage::Projectile);
+    hook->addChild(*flash.lock());
+    auto shot = fixture.newModel("shot", ModelUsage::Projectile);
+    scene.addRoot(shot);
+    auto &emitter = static_cast<EmitterSceneNode &>(*shot->getNodeByName("emitter_node"));
+    std::weak_ptr<ParticleSceneNode> particle = scene.newParticle(emitter);
+    scene.removeRoot(*shot);
+
+    // Keep making and finishing impacts across several frames, without
+    // clearing the scene or asking it to release nodes explicitly.
+    auto impacts = [&]() {
+        for (int i = 0; i < 64; ++i) {
+            auto impact = fixture.newModel("impact", ModelUsage::Projectile);
+            scene.addRoot(impact);
+            auto &source = static_cast<EmitterSceneNode &>(*impact->getNodeByName("emitter_node"));
+            for (int j = 0; j < 32; ++j) {
+                scene.newParticle(source);
+            }
+            scene.removeRoot(*impact);
+        }
+        scene.update(0.0f);
+        scene.render(glm::ivec2(64, 48));
+    };
+    impacts();
+    ASSERT_FALSE(flash.expired());
+    EXPECT_FALSE(particle.expired());
+
+    hook->removeChild(*flash.lock());
+    shot.reset();
+    impacts();
+    EXPECT_TRUE(flash.expired());
+    EXPECT_TRUE(particle.expired());
+    EXPECT_FALSE(body.expired());
 }
 
 TEST(SceneGraph, nodes_joined_to_one_something_holds_stay) {

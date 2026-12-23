@@ -407,6 +407,29 @@ const ParticleSceneNode *oldestParticle(const EmitterSceneNode &emitter) {
 
 } // namespace
 
+TEST(EmitterSceneNode, fountains_and_explosions_allocate_particles_as_they_spawn_and_reuse_them) {
+    for (auto mode : {ModelNode::Emitter::UpdateMode::Fountain, ModelNode::Emitter::UpdateMode::Explosion}) {
+        PrewarmScene scene;
+        MockSceneGraph graph;
+        auto model = newEmitterModel("burst", mode, 2.0f, 0.25f);
+        EmitterSceneNode emitter(*model->getNodeByName("emitter"), graph, scene.graphicsModule.services(),
+                                 scene.audioModule.services(), scene.resourceModule.services());
+        int made = 0;
+        EXPECT_CALL(graph, newParticle(_)).WillRepeatedly([&](EmitterSceneNode &source) {
+            ++made;
+            return scene.graph->newParticle(source);
+        });
+        emitter.init();
+        ASSERT_EQ(0, made);
+        for (int i = 0; i < 2; ++i) {
+            emitter.detonate();
+            emitter.update(1.0f);
+            EXPECT_EQ(2u, emitter.children().size());
+            EXPECT_EQ(2, made);
+        }
+    }
+}
+
 TEST(EmitterPrewarm, a_gui_scene_that_does_not_opt_in_starts_its_fountain_cold) {
     PrewarmScene scene;
     auto model = newEmitterModel("cold", ModelNode::Emitter::UpdateMode::Fountain, 10.0f, 2.0f);

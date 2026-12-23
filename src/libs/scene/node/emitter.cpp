@@ -55,15 +55,15 @@ void EmitterSceneNode::init() {
     }
     _modelNode.floatValueAtTime(ControllerTypes::mass, 0.0f, _mass);
 
-    // Pre-allocate particles
-    int numParticles;
-    if (_modelNode.emitter()->updateMode == ModelNode::Emitter::UpdateMode::Single) {
-        numParticles = 1;
-    } else {
-        numParticles = kMaxParticles;
-    }
-    for (int i = 0; i < numParticles; ++i) {
+    // Lightning takes its segments straight from the pool. Fountains and
+    // explosions grow theirs in doSpawnParticle as particles are needed.
+    const auto mode = _modelNode.emitter()->updateMode;
+    if (mode == ModelNode::Emitter::UpdateMode::Single) {
         _particlePool.push_back(_sceneGraph.newParticle(*this).get());
+    } else if (mode == ModelNode::Emitter::UpdateMode::Lightning) {
+        for (int i = 0; i < kMaxParticles; ++i) {
+            _particlePool.push_back(_sceneGraph.newParticle(*this).get());
+        }
     }
 }
 

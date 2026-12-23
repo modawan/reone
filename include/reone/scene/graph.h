@@ -158,7 +158,7 @@ public:
      * go together or not at all: a model with its parts and attachments, an
      * emitter with its particles, grass with its clusters, a beam with the
      * node it is cast from. What the graph itself still points to, such as
-     * its camera, stays. Until then the graph keeps every node it made.
+     * its camera, stays. The graph also does this as it grows between frames.
      */
     virtual void releaseUnheldNodes() = 0;
 
@@ -586,6 +586,7 @@ private:
 
     /** Every node the graph made, until releaseUnheldNodes lets it go. */
     std::set<std::shared_ptr<SceneNode>> _nodes;
+    size_t _nextNodeSweep {0};
     /**
      * The emitter or grass that made each particle and grass cluster, which
      * keep them only by pointer and need not be their parent.
