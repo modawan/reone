@@ -2,7 +2,6 @@
 
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
-#include "reone/graphics/options.h"
 #include "reone/graphics/texture.h"
 #include "reone/gui/sceneinitializer.h"
 #include "reone/scene/graph.h"
@@ -12,32 +11,17 @@
 #include "reone/scene/node/particle.h"
 #include "reone/system/randomutil.h"
 
-#include "../fixtures/audio.h"
-#include "../fixtures/graphics.h"
-#include "../fixtures/resource.h"
 #include "../fixtures/scene.h"
 
 using namespace reone;
 using namespace reone::graphics;
-using namespace reone::audio;
 using namespace reone::scene;
-using namespace reone::resource;
 
 using testing::_;
 using testing::Return;
 
 TEST(EmitterSceneNode, looping_model_animation_rearms_single_emitter_after_particle_expires) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
     auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto emitter = std::make_shared<ModelNode::Emitter>();
     emitter->updateMode = ModelNode::Emitter::UpdateMode::Single;
@@ -51,35 +35,25 @@ TEST(EmitterSceneNode, looping_model_animation_rearms_single_emitter_after_parti
     animations.push_back(std::make_shared<Animation>("default", 0.0f, 0.0f, "", nullptr, std::vector<Animation::Event>()));
     auto model = std::make_shared<Model>("single_loop", 0, rootNode, animations, "", 1.0f);
     model->init();
-    auto sceneModel = scene->newModel(model, ModelUsage::GUI);
+    auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);
     sceneModel->init();
-    scene->addRoot(sceneModel);
+    test.scene->addRoot(sceneModel);
 
     auto single = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("single"));
     ASSERT_TRUE(single);
 
-    scene->update(0.0f);
+    test.scene->update(0.0f);
     ASSERT_EQ(1, single->children().size());
 
-    scene->update(0.1f);
+    test.scene->update(0.1f);
     EXPECT_EQ(1, single->children().size());
 
-    scene->update(0.0f);
+    test.scene->update(0.0f);
     EXPECT_EQ(1, single->children().size());
 }
 
 TEST(EmitterSceneNode, non_looping_model_animation_does_not_rearm_single_emitter) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
     auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto emitter = std::make_shared<ModelNode::Emitter>();
     emitter->updateMode = ModelNode::Emitter::UpdateMode::Single;
@@ -92,34 +66,24 @@ TEST(EmitterSceneNode, non_looping_model_animation_does_not_rearm_single_emitter
     auto animation = std::make_shared<Animation>("once", 0.1f, 0.0f, "", nullptr, std::vector<Animation::Event>());
     auto model = std::make_shared<Model>("single_once", 0, rootNode, std::vector<std::shared_ptr<Animation>> {animation}, "", 1.0f);
     model->init();
-    auto sceneModel = scene->newModel(model, ModelUsage::GUI);
+    auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);
     sceneModel->init();
     sceneModel->playAnimation(*animation, nullptr, AnimationProperties());
-    scene->addRoot(sceneModel);
+    test.scene->addRoot(sceneModel);
 
     auto single = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("single"));
     ASSERT_TRUE(single);
 
-    scene->update(0.0f);
+    test.scene->update(0.0f);
     ASSERT_EQ(1, single->children().size());
 
-    scene->update(0.1f);
-    scene->update(0.0f);
+    test.scene->update(0.1f);
+    test.scene->update(0.0f);
     EXPECT_TRUE(single->children().empty());
 }
 
 TEST(EmitterSceneNode, unrelated_looping_overlay_does_not_rearm_single_emitter) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
     auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto loopingBranch = std::make_shared<ModelNode>(1, "looping_branch", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
     auto singleBranch = std::make_shared<ModelNode>(2, "single_branch", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
@@ -138,36 +102,26 @@ TEST(EmitterSceneNode, unrelated_looping_overlay_does_not_rearm_single_emitter) 
     auto looping = std::make_shared<Animation>("unrelated_loop", 0.05f, 0.0f, "looping_branch", nullptr, std::vector<Animation::Event>());
     auto model = std::make_shared<Model>("concurrent_single", 0, rootNode, std::vector<std::shared_ptr<Animation>> {nonLooping, looping}, "", 1.0f);
     model->init();
-    auto sceneModel = scene->newModel(model, ModelUsage::GUI);
+    auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);
     sceneModel->init();
     sceneModel->playAnimation(*nonLooping, nullptr, AnimationProperties::fromFlags(AnimationFlags::overlay));
     sceneModel->playAnimation(*looping, nullptr, AnimationProperties::fromFlags(AnimationFlags::loopOverlay));
-    scene->addRoot(sceneModel);
+    test.scene->addRoot(sceneModel);
 
     auto single = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("single"));
     ASSERT_TRUE(single);
 
-    scene->update(0.0f);
+    test.scene->update(0.0f);
     ASSERT_EQ(2, sceneModel->animationChannels().size());
     ASSERT_EQ(1, single->children().size());
 
-    scene->update(0.1f);
-    scene->update(0.0f);
+    test.scene->update(0.1f);
+    test.scene->update(0.0f);
     EXPECT_TRUE(single->children().empty());
 }
 
 TEST(EmitterSceneNode, each_detonation_bursts_an_explosion_emitter_once_from_the_start_of_a_clip_and_within_one_update) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
     auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     uint16_t number = 1;
     for (const auto &[name, updateMode] : {std::make_pair("explosion", ModelNode::Emitter::UpdateMode::Explosion),
@@ -186,8 +140,8 @@ TEST(EmitterSceneNode, each_detonation_bursts_an_explosion_emitter_once_from_the
     animations.push_back(std::make_shared<Animation>("impact", 1.0f, 0.0f, "", nullptr, std::vector<Animation::Event> {{0.0f, "detonate"}, {0.05f, "detonate"}}));
     auto model = std::make_shared<Model>("blast", 0, rootNode, animations, "", 1.0f);
     model->init();
-    auto sceneModel = scene->newModel(model, ModelUsage::Projectile);
-    scene->addRoot(sceneModel);
+    auto sceneModel = test.scene->newModel(model, ModelUsage::Projectile);
+    test.scene->addRoot(sceneModel);
     sceneModel->playAnimation("impact");
 
     auto explosion = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("explosion"));
@@ -196,24 +150,14 @@ TEST(EmitterSceneNode, each_detonation_bursts_an_explosion_emitter_once_from_the
     ASSERT_TRUE(fountain);
 
     for (int i = 0; i < 4; ++i) {
-        scene->update(0.1f);
+        test.scene->update(0.1f);
     }
     EXPECT_EQ(40, explosion->children().size());
     EXPECT_EQ(0, fountain->children().size());
 }
 
 TEST(EmitterSceneNode, rearming_single_does_not_affect_fountain_emission) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
     auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto emitter = std::make_shared<ModelNode::Emitter>();
     emitter->updateMode = ModelNode::Emitter::UpdateMode::Fountain;
@@ -227,19 +171,19 @@ TEST(EmitterSceneNode, rearming_single_does_not_affect_fountain_emission) {
     auto animation = std::make_shared<Animation>("loop", 0.05f, 0.0f, "root", nullptr, std::vector<Animation::Event>());
     auto model = std::make_shared<Model>("fountain_loop", 0, rootNode, std::vector<std::shared_ptr<Animation>> {animation}, "", 1.0f);
     model->init();
-    auto sceneModel = scene->newModel(model, ModelUsage::GUI);
+    auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);
     sceneModel->init();
     sceneModel->playAnimation(*animation, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
-    scene->addRoot(sceneModel);
+    test.scene->addRoot(sceneModel);
 
     auto fountain = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("fountain"));
     ASSERT_TRUE(fountain);
 
-    scene->update(0.05f);
+    test.scene->update(0.05f);
     ASSERT_TRUE(fountain->children().empty());
-    scene->update(0.05f);
+    test.scene->update(0.05f);
     ASSERT_EQ(1, fountain->children().size());
-    scene->update(0.05f);
+    test.scene->update(0.05f);
     EXPECT_EQ(1, fountain->children().size());
 }
 
@@ -248,17 +192,7 @@ TEST(EmitterSceneNode, a_lightning_bolt_is_cut_into_its_subdivisions_and_one_seg
     const std::vector<std::pair<float, size_t>> cases {{-1.0f, 1}, {0.0f, 1}, {2.0f, 3}};
     for (const auto &[subdivisions, segments] : cases) {
         SCOPED_TRACE(subdivisions);
-        auto graphicsOpt = GraphicsOptions();
-        auto pipelineFactory = MockRenderPipelineFactory();
-
-        auto graphicsModule = TestGraphicsModule();
-        graphicsModule.init();
-        auto audioModule = TestAudioModule();
-        audioModule.init();
-        auto resourceModule = TestResourceModule();
-        resourceModule.init();
-
-        auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        TestScene test;
         auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         auto emitter = std::make_shared<ModelNode::Emitter>();
         emitter->updateMode = ModelNode::Emitter::UpdateMode::Lightning;
@@ -273,13 +207,13 @@ TEST(EmitterSceneNode, a_lightning_bolt_is_cut_into_its_subdivisions_and_one_seg
         emitterNode->addChild(target);
         auto model = std::make_shared<Model>("lightning_bolt", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
         model->init();
-        auto sceneModel = scene->newModel(model, ModelUsage::GUI);
+        auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);
         sceneModel->init();
-        scene->addRoot(sceneModel);
+        test.scene->addRoot(sceneModel);
 
         auto bolt = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("lightning"));
         ASSERT_TRUE(bolt);
-        scene->update(0.1f);
+        test.scene->update(0.1f);
 
         size_t particles = 0;
         for (auto &child : bolt->children()) {
@@ -293,32 +227,13 @@ TEST(EmitterSceneNode, a_lightning_bolt_is_cut_into_its_subdivisions_and_one_seg
 
 namespace {
 
-/** The engine modules and scene graph a GUI model scene needs to exist. */
-struct PrewarmScene {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    TestAudioModule audioModule;
-    TestResourceModule resourceModule;
-    std::unique_ptr<SceneGraph> graph;
+/** A scene to build a GUI model with one emitter in. */
+struct PrewarmScene : TestScene {
     std::shared_ptr<ModelSceneNode> model;
-
-    PrewarmScene() {
-        graphicsModule.init();
-        audioModule.init();
-        resourceModule.init();
-        graph = std::make_unique<SceneGraph>(
-            "test",
-            pipelineFactory,
-            graphicsOpt,
-            graphicsModule.services(),
-            audioModule.services(),
-            resourceModule.services());
-    }
 
     /** Build the GUI scene and hand back its one emitter. */
     EmitterSceneNode *build(std::shared_ptr<Model> source, bool prewarm) {
-        gui::SceneInitializer initializer(*graph);
+        gui::SceneInitializer initializer(*scene);
         initializer.modelSupplier([this, &source](ISceneGraph &graph) {
             model = graph.newModel(source, ModelUsage::GUI);
             return model;
@@ -408,31 +323,31 @@ const ParticleSceneNode *oldestParticle(const EmitterSceneNode &emitter) {
 } // namespace
 
 TEST(EmitterPrewarm, a_gui_scene_that_does_not_opt_in_starts_its_fountain_cold) {
-    PrewarmScene scene;
+    PrewarmScene fixture;
     auto model = newEmitterModel("cold", ModelNode::Emitter::UpdateMode::Fountain, 10.0f, 2.0f);
 
-    auto emitter = scene.build(model, false);
+    auto emitter = fixture.build(model, false);
 
     ASSERT_TRUE(emitter);
     EXPECT_TRUE(emitter->children().empty());
 }
 
 TEST(EmitterPrewarm, opting_in_seeds_a_fountain_at_its_steady_state_population) {
-    PrewarmScene scene;
+    PrewarmScene fixture;
     // Ten a second, each living two seconds: twenty alive once it is running.
     auto model = newEmitterModel("warm", ModelNode::Emitter::UpdateMode::Fountain, 10.0f, 2.0f);
 
-    auto emitter = scene.build(model, true);
+    auto emitter = fixture.build(model, true);
 
     ASSERT_TRUE(emitter);
     EXPECT_EQ(20u, emitter->children().size());
 }
 
 TEST(EmitterPrewarm, seeded_particle_ages_are_spread_across_the_authored_lifetime) {
-    PrewarmScene scene;
+    PrewarmScene fixture;
     auto model = newEmitterModel("spread", ModelNode::Emitter::UpdateMode::Fountain, 2.0f, 2.0f);
 
-    auto emitter = scene.build(model, true);
+    auto emitter = fixture.build(model, true);
     ASSERT_TRUE(emitter);
 
     // Four particles over a two second life: one per half-second birth interval.
@@ -447,10 +362,10 @@ TEST(EmitterPrewarm, seeded_particle_ages_are_spread_across_the_authored_lifetim
 }
 
 TEST(EmitterPrewarm, a_seeded_particle_looks_like_one_that_lived_that_long) {
-    PrewarmScene scene;
+    PrewarmScene fixture;
     auto model = newEmitterModel("aged", ModelNode::Emitter::UpdateMode::Fountain, 1.0f, 2.0f);
 
-    auto emitter = scene.build(model, true);
+    auto emitter = fixture.build(model, true);
     ASSERT_TRUE(emitter);
     ASSERT_EQ(2u, emitter->children().size());
 
@@ -466,37 +381,37 @@ TEST(EmitterPrewarm, a_seeded_particle_looks_like_one_that_lived_that_long) {
 }
 
 TEST(EmitterPrewarm, prewarming_leaves_a_single_emitter_alone) {
-    PrewarmScene scene;
+    PrewarmScene fixture;
     auto model = newEmitterModel("single", ModelNode::Emitter::UpdateMode::Single, 10.0f, 2.0f);
 
-    auto emitter = scene.build(model, true);
+    auto emitter = fixture.build(model, true);
 
     ASSERT_TRUE(emitter);
     // Its one particle is still the ordinary lifecycle's to create.
     EXPECT_TRUE(emitter->children().empty());
 
-    scene.graph->update(0.0f);
+    fixture.scene->update(0.0f);
     EXPECT_EQ(1u, emitter->children().size());
 }
 
 TEST(EmitterPrewarm, steady_state_population_can_exceed_one_gpu_particle_batch) {
-    PrewarmScene scene;
+    PrewarmScene fixture;
     auto model = newEmitterModel("large_population", ModelNode::Emitter::UpdateMode::Fountain, 25.0f, 4.0f);
 
-    auto emitter = scene.build(model, true);
+    auto emitter = fixture.build(model, true);
 
     ASSERT_TRUE(emitter);
     EXPECT_EQ(100u, emitter->children().size());
 }
 
 TEST(EmitterPrewarm, appearance_uses_the_authored_lifecycle_percentages) {
-    PrewarmScene scene;
+    PrewarmScene fixture;
     auto model = newEmitterModel("early_midpoint", ModelNode::Emitter::UpdateMode::Fountain, 1.0f, 10.0f);
     auto sourceEmitter = model->rootNode()->children().front();
     sourceEmitter->floatTracks().erase(ControllerTypes::percentMid);
     sourceEmitter->floatTracks()[ControllerTypes::percentMid].add(0.0f, 0.1f);
 
-    auto emitter = scene.build(model, true);
+    auto emitter = fixture.build(model, true);
 
     ASSERT_TRUE(emitter);
     auto oneSecondOldIt = std::find_if(emitter->children().begin(), emitter->children().end(), [](auto child) {
@@ -511,14 +426,14 @@ TEST(EmitterPrewarm, appearance_uses_the_authored_lifecycle_percentages) {
 }
 
 TEST(EmitterPrewarm, zero_fps_keeps_the_authored_start_frame) {
-    PrewarmScene scene;
+    PrewarmScene fixture;
     auto model = newEmitterModel("static_atlas_frame", ModelNode::Emitter::UpdateMode::Fountain, 1.0f, 2.0f);
     auto sourceEmitter = model->rootNode()->children().front();
     sourceEmitter->floatTracks().erase(ControllerTypes::frameStart);
     sourceEmitter->floatTracks()[ControllerTypes::frameStart].add(0.0f, 3.0f);
     sourceEmitter->floatTracks()[ControllerTypes::fps].add(0.0f, 0.0f);
 
-    auto emitter = scene.build(model, true);
+    auto emitter = fixture.build(model, true);
 
     ASSERT_TRUE(emitter);
     auto oldest = oldestParticle(*emitter);
@@ -528,7 +443,7 @@ TEST(EmitterPrewarm, zero_fps_keeps_the_authored_start_frame) {
 
 TEST(EmitterPrewarm, random_birthrate_changes_the_authored_fountain_population) {
     setRandomSeed(0x4b324d4du);
-    PrewarmScene scene;
+    PrewarmScene fixture;
     auto model = newEmitterModel(
         "random_birthrate",
         ModelNode::Emitter::UpdateMode::Fountain,
@@ -536,7 +451,7 @@ TEST(EmitterPrewarm, random_birthrate_changes_the_authored_fountain_population) 
         10.0f,
         9.0f);
 
-    auto emitter = scene.build(model, true);
+    auto emitter = fixture.build(model, true);
 
     ASSERT_TRUE(emitter);
     EXPECT_GT(emitter->children().size(), 0u);
@@ -544,25 +459,25 @@ TEST(EmitterPrewarm, random_birthrate_changes_the_authored_fountain_population) 
 }
 
 TEST(EmitterPrewarm, emission_carries_on_at_the_authored_cadence_after_prewarming) {
-    PrewarmScene scene;
+    PrewarmScene fixture;
     auto model = newEmitterModel("cadence", ModelNode::Emitter::UpdateMode::Fountain, 2.0f, 2.0f);
 
-    auto emitter = scene.build(model, true);
+    auto emitter = fixture.build(model, true);
     ASSERT_TRUE(emitter);
     ASSERT_EQ(4u, emitter->children().size());
 
     // A tick well short of the half-second birth interval must not add one: a
     // birth timer left at zero by prewarming would fire straight away.
-    scene.graph->update(0.1f);
+    fixture.scene->update(0.1f);
     EXPECT_EQ(4u, emitter->children().size());
 
     // Reaching the interval emits exactly one more, and nothing has expired yet.
-    scene.graph->update(0.4f);
+    fixture.scene->update(0.4f);
     EXPECT_EQ(5u, emitter->children().size());
 }
 
 TEST(EmitterPrewarm, seeded_ages_follow_the_birth_interval_not_an_even_share_of_the_lifetime) {
-    PrewarmScene scene;
+    PrewarmScene fixture;
     // Two a second for three quarters of a second: the product is 1.5, so an
     // even share of the lifetime and the authored cadence disagree. A running
     // emitter holds the newborn and the one emitted half a second before it;
@@ -570,7 +485,7 @@ TEST(EmitterPrewarm, seeded_ages_follow_the_birth_interval_not_an_even_share_of_
     // emission at this cadence could ever have produced.
     auto model = newEmitterModel("cadence_phase", ModelNode::Emitter::UpdateMode::Fountain, 2.0f, 0.75f);
 
-    auto emitter = scene.build(model, true);
+    auto emitter = fixture.build(model, true);
     ASSERT_TRUE(emitter);
 
     auto lifetimes = particleLifetimes(*emitter);
@@ -581,12 +496,12 @@ TEST(EmitterPrewarm, seeded_ages_follow_the_birth_interval_not_an_even_share_of_
 }
 
 TEST(EmitterPrewarm, a_fractional_birthrate_still_seeds_whole_birth_intervals) {
-    PrewarmScene scene;
+    PrewarmScene fixture;
     // Two and a half a second for a second: three alive, spaced four tenths
     // apart, the oldest still short of the end of its life.
     auto model = newEmitterModel("fractional", ModelNode::Emitter::UpdateMode::Fountain, 2.5f, 1.0f);
 
-    auto emitter = scene.build(model, true);
+    auto emitter = fixture.build(model, true);
     ASSERT_TRUE(emitter);
 
     auto lifetimes = particleLifetimes(*emitter);
@@ -610,10 +525,10 @@ TEST(EmitterPrewarm, no_seeded_particle_is_born_already_expired) {
         {7.0f, 0.3f}   // 2.1
     };
     for (const auto &[birthrate, lifeExpectancy] : cases) {
-        PrewarmScene scene;
+        PrewarmScene fixture;
         auto model = newEmitterModel("expiry", ModelNode::Emitter::UpdateMode::Fountain, birthrate, lifeExpectancy);
 
-        auto emitter = scene.build(model, true);
+        auto emitter = fixture.build(model, true);
         ASSERT_TRUE(emitter);
 
         auto lifetimes = particleLifetimes(*emitter);
@@ -624,7 +539,7 @@ TEST(EmitterPrewarm, no_seeded_particle_is_born_already_expired) {
         // Nothing is dropped by the first update, so the field it opens with is
         // the field it keeps.
         auto seeded = emitter->children().size();
-        scene.graph->update(0.0f);
+        fixture.scene->update(0.0f);
         EXPECT_EQ(seeded, emitter->children().size())
             << "birthrate " << birthrate << " life " << lifeExpectancy;
     }
@@ -650,13 +565,7 @@ public:
  * A scene with a camera and one single emitter of the given blend, whose one
  * particle is keyed with the given colour and alpha for its whole life.
  */
-struct ParticleDrawScene {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    TestAudioModule audioModule;
-    TestResourceModule resourceModule;
-    std::unique_ptr<SceneGraph> graph;
+struct ParticleDrawScene : TestScene {
     std::shared_ptr<CameraSceneNode> camera;
     std::shared_ptr<ModelSceneNode> model;
     EmitterSceneNode *emitter {nullptr};
@@ -665,21 +574,11 @@ struct ParticleDrawScene {
                       ModelNode::Emitter::RenderMode renderMode = ModelNode::Emitter::RenderMode::Normal,
                       glm::quat orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                       int classification = MdlClassification::other) {
-        graphicsModule.init();
-        audioModule.init();
-        resourceModule.init();
-        graph = std::make_unique<SceneGraph>(
-            "test",
-            pipelineFactory,
-            graphicsOpt,
-            graphicsModule.services(),
-            audioModule.services(),
-            resourceModule.services());
         auto texture = std::make_shared<Texture>("fx_spark", TextureType::TwoDim, Texture::Properties());
         EXPECT_CALL(resourceModule.textures(), get(_, _)).WillRepeatedly(Return(texture));
-        camera = graph->newCamera();
+        camera = scene->newCamera();
         camera->setOrthographicProjection(-1.0f, 1.0f, -1.0f, 1.0f, 0.0f, -3.0f);
-        graph->setActiveCamera(camera.get());
+        scene->setActiveCamera(camera.get());
 
         auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         auto emitterData = std::make_shared<ModelNode::Emitter>();
@@ -700,13 +599,13 @@ struct ParticleDrawScene {
         auto modelData = std::make_shared<Model>("particle_draw", classification, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
         modelData->init();
 
-        model = graph->newModel(modelData, ModelUsage::GUI);
+        model = scene->newModel(modelData, ModelUsage::GUI);
         model->init();
-        graph->addRoot(model);
+        scene->addRoot(model);
         emitter = static_cast<EmitterSceneNode *>(model->getNodeByName("emitter"));
         // The first update spawns the particle, the second gives it its keys.
-        graph->update(0.0f);
-        graph->update(0.0f);
+        scene->update(0.0f);
+        scene->update(0.0f);
     }
 
     ParticleDrawRecorder draw() {
@@ -722,9 +621,9 @@ struct ParticleDrawScene {
         // and the model kept in whatever its bounds.
         model->setCullingEnabled(false);
         camera->setOrthographicProjection(-1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f);
-        graph->update(0.0f);
+        scene->update(0.0f);
         ParticleDrawRecorder pass;
-        graph->renderTransparent(pass);
+        scene->renderTransparent(pass);
         return pass;
     }
 };
@@ -739,10 +638,10 @@ TEST(EmitterParticleDraw, only_normal_and_punch_through_blends_cover_what_is_beh
         {ModelNode::Emitter::BlendMode::Invalid, true}};
     for (const auto &[blendMode, additive] : blends) {
         SCOPED_TRACE(static_cast<int>(blendMode));
-        ParticleDrawScene scene(blendMode, glm::vec3(1.0f), 1.0f);
-        ASSERT_TRUE(scene.emitter);
+        ParticleDrawScene fixture(blendMode, glm::vec3(1.0f), 1.0f);
+        ASSERT_TRUE(fixture.emitter);
 
-        auto pass = scene.draw();
+        auto pass = fixture.draw();
 
         ASSERT_TRUE(pass.drawn);
         EXPECT_EQ(additive, pass.additive);
@@ -751,37 +650,27 @@ TEST(EmitterParticleDraw, only_normal_and_punch_through_blends_cover_what_is_beh
 
 TEST(EmitterParticleDraw, a_colour_and_alpha_below_0_are_drawn_as_0) {
     // The Star Map's sun flares are keyed with an alpha of about -34.
-    ParticleDrawScene scene(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(-0.5f, 0.25f, -2.0f), -34.0f);
-    ASSERT_TRUE(scene.emitter);
+    ParticleDrawScene fixture(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(-0.5f, 0.25f, -2.0f), -34.0f);
+    ASSERT_TRUE(fixture.emitter);
 
-    auto pass = scene.draw();
+    auto pass = fixture.draw();
 
     ASSERT_EQ(1, pass.particles.size());
     EXPECT_EQ(glm::vec4(0.0f, 0.25f, 0.0f, 0.0f), pass.particles[0].color);
 }
 
 TEST(EmitterParticleDraw, a_colour_and_alpha_above_1_are_drawn_as_1) {
-    ParticleDrawScene scene(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(1.5f, 0.75f, 3.0f), 2.0f);
-    ASSERT_TRUE(scene.emitter);
+    ParticleDrawScene fixture(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(1.5f, 0.75f, 3.0f), 2.0f);
+    ASSERT_TRUE(fixture.emitter);
 
-    auto pass = scene.draw();
+    auto pass = fixture.draw();
 
     ASSERT_EQ(1, pass.particles.size());
     EXPECT_EQ(glm::vec4(1.0f, 0.75f, 1.0f, 1.0f), pass.particles[0].color);
 }
 
 TEST(EmitterSceneNode, wind_carries_particles_of_emitters_it_affects) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
     auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     uint16_t number = 1;
     for (const std::string name : {"windy", "still"}) {
@@ -796,20 +685,20 @@ TEST(EmitterSceneNode, wind_carries_particles_of_emitters_it_affects) {
     }
     auto model = std::make_shared<Model>("wind", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
     model->init();
-    auto sceneModel = scene->newModel(model, ModelUsage::Room);
+    auto sceneModel = test.scene->newModel(model, ModelUsage::Room);
     sceneModel->init();
-    scene->addRoot(sceneModel);
+    test.scene->addRoot(sceneModel);
     const auto particlePosition = [&sceneModel](const std::string &name) {
         return sceneModel->getNodeByName(name)->children().front()->origin();
     };
 
-    scene->update(1.0f);
+    test.scene->update(1.0f);
     EXPECT_FLOAT_EQ(0.0f, particlePosition("windy").x);
 
     WindProperties wind;
     wind.velocity = glm::vec3(2.0f, 0.0f, 0.0f);
-    scene->setWind(wind);
-    scene->update(1.0f);
+    test.scene->setWind(wind);
+    test.scene->update(1.0f);
     EXPECT_GT(particlePosition("windy").x, 0.0f);
     EXPECT_LT(particlePosition("windy").x, 2.0f);
     EXPECT_FLOAT_EQ(0.0f, particlePosition("still").x);
@@ -820,11 +709,11 @@ TEST(EmitterSceneNode, wind_carries_particles_of_emitters_it_affects) {
 TEST(EmitterParticleDraw, a_quad_flat_across_the_emitters_z_axis_faces_the_way_the_axis_points) {
     // The emitter's Z axis points down the world's -Y, as a thruster's points back.
     auto back = glm::angleAxis(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
-    ParticleDrawScene scene(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(1.0f), 1.0f,
-                            ModelNode::Emitter::RenderMode::BillboardToLocalZ, back);
-    ASSERT_TRUE(scene.emitter);
+    ParticleDrawScene fixture(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(1.0f), 1.0f,
+                              ModelNode::Emitter::RenderMode::BillboardToLocalZ, back);
+    ASSERT_TRUE(fixture.emitter);
 
-    auto pass = scene.draw();
+    auto pass = fixture.draw();
 
     ASSERT_EQ(1, pass.particles.size());
     auto front = glm::cross(glm::vec3(pass.particles[0].right), glm::vec3(pass.particles[0].up));
@@ -835,11 +724,11 @@ TEST(EmitterParticleDraw, a_quad_flat_across_the_emitters_z_axis_faces_the_way_t
 
 TEST(EmitterParticleDraw, a_quad_flat_on_the_ground_faces_up) {
     auto back = glm::angleAxis(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
-    ParticleDrawScene scene(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(1.0f), 1.0f,
-                            ModelNode::Emitter::RenderMode::BillboardToWorldZ, back);
-    ASSERT_TRUE(scene.emitter);
+    ParticleDrawScene fixture(ModelNode::Emitter::BlendMode::Lighten, glm::vec3(1.0f), 1.0f,
+                              ModelNode::Emitter::RenderMode::BillboardToWorldZ, back);
+    ASSERT_TRUE(fixture.emitter);
 
-    auto pass = scene.draw();
+    auto pass = fixture.draw();
 
     ASSERT_EQ(1, pass.particles.size());
     auto front = glm::cross(glm::vec3(pass.particles[0].right), glm::vec3(pass.particles[0].up));
@@ -850,9 +739,9 @@ TEST(EmitterParticleDraw, a_quad_flat_on_the_ground_faces_up) {
 // distortion models. Their textures steer the bending and are not pictures.
 TEST(EmitterParticleDraw, a_distortion_models_particles_are_not_drawn_as_sprites) {
     auto drawn = [](int classification) {
-        ParticleDrawScene scene(ModelNode::Emitter::BlendMode::PunchThrough, glm::vec3(1.0f), 1.0f,
-                                ModelNode::Emitter::RenderMode::Normal, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), classification);
-        return scene.drawScene().drawn;
+        ParticleDrawScene fixture(ModelNode::Emitter::BlendMode::PunchThrough, glm::vec3(1.0f), 1.0f,
+                                  ModelNode::Emitter::RenderMode::Normal, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), classification);
+        return fixture.drawScene().drawn;
     };
     EXPECT_TRUE(drawn(MdlClassification::effect));
     EXPECT_FALSE(drawn(MdlClassification::distortion));

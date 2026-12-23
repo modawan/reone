@@ -19,11 +19,16 @@
 
 #include <gmock/gmock.h>
 
+#include "reone/graphics/options.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/graphs.h"
 #include "reone/scene/render/pass.h"
 #include "reone/scene/render/pipeline.h"
+
+#include "audio.h"
+#include "graphics.h"
+#include "resource.h"
 
 namespace reone {
 
@@ -208,6 +213,29 @@ private:
     std::unique_ptr<MockRenderPipelineFactory> _renderPipelineFactory;
 
     std::unique_ptr<SceneServices> _services;
+};
+
+/** A scene graph over mocked graphics, audio and resources, for a test of what is in a scene. */
+struct TestScene : boost::noncopyable {
+    graphics::GraphicsOptions graphicsOpt;
+    MockRenderPipelineFactory pipelineFactory;
+    graphics::TestGraphicsModule graphicsModule;
+    audio::TestAudioModule audioModule;
+    resource::TestResourceModule resourceModule;
+    std::unique_ptr<SceneGraph> scene;
+
+    TestScene() {
+        graphicsModule.init();
+        audioModule.init();
+        resourceModule.init();
+        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    }
+
+    /** Makes a node of this scene that only the caller holds. The graph's own factories keep what they make. */
+    template <class Node, class... Args>
+    std::shared_ptr<Node> makeNode(Args &&...args) {
+        return std::make_shared<Node>(std::forward<Args>(args)..., *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    }
 };
 
 } // namespace scene

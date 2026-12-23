@@ -8,7 +8,6 @@
 #include "reone/graphics/material.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
-#include "reone/graphics/options.h"
 #include "reone/graphics/texture.h"
 #include "reone/graphics/uniforms.h"
 #include "reone/graphics/walkmesh.h"
@@ -21,15 +20,10 @@
 #include "reone/scene/node/walkmesh.h"
 #include "reone/system/threadutil.h"
 
-#include "../fixtures/audio.h"
-#include "../fixtures/graphics.h"
-#include "../fixtures/resource.h"
 #include "../fixtures/scene.h"
 
 using namespace reone;
-using namespace reone::audio;
 using namespace reone::graphics;
-using namespace reone::resource;
 using namespace reone::scene;
 
 using testing::_;
@@ -41,25 +35,12 @@ using testing::ReturnRef;
 
 namespace {
 
-struct GraphFixture {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    TestAudioModule audioModule;
-    TestResourceModule resourceModule;
-    std::unique_ptr<SceneGraph> scene;
+struct GraphFixture : TestScene {
     std::shared_ptr<Walkmesh> walkmesh {std::make_shared<Walkmesh>()};
 
     GraphFixture() {
         // The graph's update checks it runs on the main thread.
         markMainThread();
-        graphicsModule.init();
-        audioModule.init();
-        resourceModule.init();
-        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt,
-                                             graphicsModule.services(),
-                                             audioModule.services(),
-                                             resourceModule.services());
     }
 
     // A model of a root with a mesh, a light and an emitter under it.
@@ -608,10 +589,7 @@ TEST(SceneGraph, a_blended_model_hung_from_another_is_drawn_by_its_own_kind) {
 TEST(SceneGraph, walkmesh_revision_moves_on_when_a_walkmesh_comes_goes_switches_or_moves) {
     GraphFixture fixture;
     // Made directly, as newWalkmesh would also upload a mesh to draw.
-    auto node = std::make_shared<WalkmeshSceneNode>(fixture.walkmesh, *fixture.scene,
-                                                    fixture.graphicsModule.services(),
-                                                    fixture.audioModule.services(),
-                                                    fixture.resourceModule.services());
+    auto node = fixture.makeNode<WalkmeshSceneNode>(fixture.walkmesh);
     fixture.scene->addRoot(node);
     uint32_t revision = fixture.revisionAfterUpdate();
     EXPECT_EQ(fixture.revisionAfterUpdate(), revision);
