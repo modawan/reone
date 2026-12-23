@@ -186,17 +186,10 @@ struct ParticleUniforms {
     ParticleUniformsParticle particles[kMaxParticles];
 };
 
-struct alignas(16) GrassUniformsCluster {
-    glm::vec4 positionVariant {0.0f}; /**< fourth component is a variant (0-3) */
-    glm::vec2 lightmapUV {0.0f};
-    glm::vec2 sway {0.0f};
-};
-
 struct GrassUniforms {
     glm::vec2 quadSize {0.0f};
     float radius {0.0f};
     alignas(16) glm::vec4 selfIllumColor {0.0f};
-    GrassUniformsCluster clusters[kMaxGrassClusters];
 };
 
 struct alignas(16) TextUniformsCharacter {

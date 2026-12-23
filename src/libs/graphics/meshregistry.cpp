@@ -18,6 +18,7 @@
 
 #include "reone/graphics/meshregistry.h"
 
+#include "reone/graphics/grass.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/statistic.h"
 
@@ -81,6 +82,15 @@ static const std::vector<Mesh::Vertex> kGrassVertices {
     Mesh::VertexBuilder().position({0.5f, 0.0f, 0.0f}).uv1({1.0f, 0.0f}).build(),
     Mesh::VertexBuilder().position({0.5f, 1.0f, 0.0f}).uv1({1.0f, 1.0f}).build(),
     Mesh::VertexBuilder().position({-0.5f, 1.0f, 0.0f}).uv1({0.0f, 1.0f}).build()};
+
+// The inputs of v_grass, after those a mesh's vertices can have.
+static const Mesh::InstanceLayout kGrassInstanceLayout {
+    .stride = sizeof(GrassInstance),
+    .attributes = {
+        {.location = 10, .components = 3, .integer = false, .offset = offsetof(GrassInstance, position)},
+        {.location = 11, .components = 1, .integer = true, .offset = offsetof(GrassInstance, variant)},
+        {.location = 12, .components = 2, .integer = false, .offset = offsetof(GrassInstance, lightmapUV)},
+        {.location = 13, .components = 2, .integer = false, .offset = offsetof(GrassInstance, sway)}}};
 
 // END Quads
 
@@ -199,11 +209,13 @@ static std::vector<Mesh::Face> repeatedQuadFaces(int count) {
 static std::unique_ptr<Mesh> makeMesh(std::vector<Mesh::Vertex> vertices,
                                       std::vector<Mesh::Face> faces,
                                       Mesh::VertexLayout vertexLayout,
-                                      Statistic &statistic) {
+                                      Statistic &statistic,
+                                      Mesh::InstanceLayout instanceLayout = {}) {
     auto mesh = std::make_unique<Mesh>(
         std::move(vertices),
         std::move(vertexLayout),
-        std::move(faces));
+        std::move(faces),
+        std::move(instanceLayout));
     mesh->init();
     return mesh;
 }
@@ -216,7 +228,7 @@ void MeshRegistry::init() {
     add(MeshName::quads, makeMesh(repeatedQuadVertices(kMaxImageQuads), repeatedQuadFaces(kMaxImageQuads), kPositionUV1VertexLayout, _statistic));
     add(MeshName::quadNDC, makeMesh(kNDCQuadVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
     add(MeshName::billboard, makeMesh(kBillboardVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
-    add(MeshName::grass, makeMesh(kGrassVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
+    add(MeshName::grass, makeMesh(kGrassVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic, kGrassInstanceLayout));
     add(MeshName::aabb, makeMesh(kAABBVertices, kAABBFaces, kPositionVertexLayout, _statistic));
     add(MeshName::cubemap, makeMesh(kCubemapVertices, kCubemapFaces, kPositionNormalUV1VertexLayout, _statistic));
     _inited = true;

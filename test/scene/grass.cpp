@@ -44,19 +44,13 @@ constexpr uint32_t kDirtMaterial = 1;
 class GrassDrawRecorder : public NullRenderPass {
 public:
     struct Draw {
-        float radius;
-        float quadSize;
-        glm::vec3 selfIllumColor;
-        bool affectedByFog;
-        const Texture *texture;
-        const Texture *lightmap;
+        GrassLook look;
         std::vector<GrassInstance> instances;
     };
     std::vector<Draw> draws;
 
-    void drawGrass(float radius, float quadSize, const glm::vec3 &selfIllumColor, bool affectedByFog, Texture &texture,
-                   std::optional<std::reference_wrapper<Texture>> &lightmap, const std::vector<GrassInstance> &instances) override {
-        draws.push_back({radius, quadSize, selfIllumColor, affectedByFog, &texture, lightmap ? &lightmap->get() : nullptr, instances});
+    void drawGrass(const GrassLook &look, const std::vector<GrassInstance> &instances) override {
+        draws.push_back({.look = look, .instances = instances});
     }
 };
 
@@ -155,7 +149,7 @@ struct Field : TestScene {
         return pass.draws;
     }
 
-    /** What is drawn after an update, whatever number of draws it takes. */
+    /** What is drawn after an update, in all rooms. */
     std::vector<GrassInstance> updateAndDraw(float dt = 0.0f) {
         scene->update(dt);
         std::vector<GrassInstance> instances;
@@ -211,12 +205,12 @@ TEST(GrassSceneNode, is_drawn_with_the_look_the_area_gives_it) {
     const auto draws = field.draws();
 
     ASSERT_EQ(1u, draws.size());
-    EXPECT_EQ(32.0f, draws[0].radius);
-    EXPECT_EQ(2.0f, draws[0].quadSize);
-    EXPECT_EQ(glm::vec3(0.1f, 0.2f, 0.3f), draws[0].selfIllumColor);
-    EXPECT_TRUE(draws[0].affectedByFog);
-    EXPECT_EQ(field.texture.get(), draws[0].texture);
-    EXPECT_EQ(field.lightmap.get(), draws[0].lightmap);
+    EXPECT_EQ(32.0f, draws[0].look.radius);
+    EXPECT_EQ(2.0f, draws[0].look.quadSize);
+    EXPECT_EQ(glm::vec3(0.1f, 0.2f, 0.3f), draws[0].look.selfIllumColor);
+    EXPECT_TRUE(draws[0].look.affectedByFog);
+    EXPECT_EQ(field.texture.get(), &draws[0].look.texture);
+    EXPECT_EQ(field.lightmap.get(), draws[0].look.lightmap);
 }
 
 TEST(GrassSceneNode, on_ground_without_lightmap_coordinates_is_drawn_without_a_lightmap) {
@@ -227,7 +221,19 @@ TEST(GrassSceneNode, on_ground_without_lightmap_coordinates_is_drawn_without_a_l
 
     ASSERT_EQ(1u, draws.size());
     EXPECT_EQ(16u, draws[0].instances.size());
-    EXPECT_EQ(nullptr, draws[0].lightmap);
+    EXPECT_EQ(nullptr, draws[0].look.lightmap);
+}
+
+TEST(GrassSceneNode, whose_lightmap_is_missing_is_drawn_without_one) {
+    Field field({{0.0f}}, 16);
+    EXPECT_CALL(field.resourceModule.textures(), get("room_lm0", TextureUsage::Lightmap)).WillRepeatedly(Return(nullptr));
+    field.scene->update(0.0f);
+
+    const auto draws = field.draws();
+
+    ASSERT_EQ(1u, draws.size());
+    EXPECT_EQ(16u, draws[0].instances.size());
+    EXPECT_EQ(nullptr, draws[0].look.lightmap);
 }
 
 TEST(GrassSceneNode, shows_the_quarters_of_its_texture_as_often_as_the_area_says) {
@@ -283,15 +289,13 @@ TEST(GrassSceneNode, grows_on_the_nearest_ground_first_where_there_is_more_than_
     EXPECT_EQ(698u, countOnSquare(later, 16.0f));
 }
 
-TEST(GrassSceneNode, is_drawn_where_the_camera_looks_and_no_more_at_once_than_a_draw_holds) {
+TEST(GrassSceneNode, is_drawn_all_at_once_where_the_camera_looks) {
     Field field({{0.0f}, {16.0f}}, 600);
     field.scene->update(0.0f);
 
-    std::vector<size_t> sizes;
-    for (const auto &draw : field.draws()) {
-        sizes.push_back(draw.instances.size());
-    }
-    EXPECT_EQ((std::vector<size_t> {256, 256, 256, 256, 176}), sizes);
+    const auto draws = field.draws();
+    ASSERT_EQ(1u, draws.size());
+    EXPECT_EQ(1200u, draws[0].instances.size());
 
     // The view ends between the squares.
     field.seeWithin(12.0f);
@@ -318,14 +322,10 @@ TEST(GrassSceneNode, has_a_limit_and_draws_of_its_own_in_each_room) {
     EXPECT_EQ(4096u, both.size());
     EXPECT_EQ(2048u, countInNextRoom(both));
 
-    // Only the first square of each room is in view, whose clusters don't
-    // come to a whole number of draws.
-    field.seeWithin(8.0f);
-    EXPECT_EQ(1800u, field.updateAndDraw().size());
-    for (const auto &draw : field.draws()) {
-        const auto numNext = countInNextRoom(draw.instances);
-        EXPECT_TRUE(numNext == 0 || numNext == draw.instances.size());
-    }
+    const auto draws = field.draws();
+    ASSERT_EQ(2u, draws.size());
+    EXPECT_EQ(0u, countInNextRoom(draws[0].instances));
+    EXPECT_EQ(2048u, countInNextRoom(draws[1].instances));
 }
 
 TEST(GrassSceneNode, is_drawn_as_the_view_changes_while_the_game_is_paused) {

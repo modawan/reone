@@ -100,6 +100,21 @@ void Mesh::init() {
         glVertexAttribPointer(9, 1, GL_FLOAT, GL_FALSE, _vertexLayout.stride, reinterpret_cast<void *>(static_cast<size_t>(_vertexLayout.offMaterial)));
     }
 
+    if (!_instanceLayout.attributes.empty()) {
+        glGenBuffers(1, &_instanceVboId);
+        glBindBuffer(GL_ARRAY_BUFFER, _instanceVboId);
+        for (const auto &attribute : _instanceLayout.attributes) {
+            const auto offset = reinterpret_cast<void *>(attribute.offset);
+            glEnableVertexAttribArray(attribute.location);
+            if (attribute.integer) {
+                glVertexAttribIPointer(attribute.location, attribute.components, GL_INT, _instanceLayout.stride, offset);
+            } else {
+                glVertexAttribPointer(attribute.location, attribute.components, GL_FLOAT, GL_FALSE, _instanceLayout.stride, offset);
+            }
+            glVertexAttribDivisor(attribute.location, 1);
+        }
+    }
+
     glBindVertexArray(0);
 
     // END OpenGL
@@ -133,14 +148,22 @@ void Mesh::update(const std::vector<Vertex> &vertices, const std::vector<Face> &
     glBindVertexArray(0);
 }
 
-void Mesh::streamVertexData(const std::vector<float> &data) {
+static void streamData(uint32_t bufferId, std::span<const std::byte> data) {
     checkMainThread();
     if (data.empty()) {
         return;
     }
-    glBindBuffer(GL_ARRAY_BUFFER, _vboId);
-    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(data.size() * sizeof(float)), data.data(), GL_STREAM_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, bufferId);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(data.size()), data.data(), GL_STREAM_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void Mesh::streamVertexData(const std::vector<float> &data) {
+    streamData(_vboId, std::as_bytes(std::span(data)));
+}
+
+void Mesh::streamInstanceData(std::span<const std::byte> data) {
+    streamData(_instanceVboId, data);
 }
 
 void Mesh::deinit() {
@@ -151,6 +174,7 @@ void Mesh::deinit() {
     glDeleteVertexArrays(1, &_vaoId);
     glDeleteBuffers(1, &_iboId);
     glDeleteBuffers(1, &_vboId);
+    glDeleteBuffers(1, &_instanceVboId);
     _inited = false;
 }
 

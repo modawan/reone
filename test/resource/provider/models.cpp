@@ -36,6 +36,7 @@
 #include "reone/system/stream/memoryoutput.h"
 #include "reone/system/threadutil.h"
 
+#include "../../fixtures/gl.h"
 #include "../../fixtures/modelfiles.h"
 #include "../../fixtures/resource.h"
 #include "../../fixtures/system.h"
@@ -1139,18 +1140,8 @@ TEST_F(ModelsReadAhead, a_model_the_budget_cannot_hold_is_given_up_without_looki
 namespace {
 
 // A driver that notes the thread each buffer is made on.
-struct BufferThreadsGL {
+struct BufferThreadsGL : VertexSetupGL {
     static std::vector<std::thread::id> made;
-
-    decltype(glad_glGenBuffers) genBuffers {glad_glGenBuffers};
-    decltype(glad_glGenVertexArrays) genVertexArrays {glad_glGenVertexArrays};
-    decltype(glad_glBindVertexArray) bindVertexArray {glad_glBindVertexArray};
-    decltype(glad_glBindBuffer) bindBuffer {glad_glBindBuffer};
-    decltype(glad_glBufferData) bufferData {glad_glBufferData};
-    decltype(glad_glEnableVertexAttribArray) enableAttribute {glad_glEnableVertexAttribArray};
-    decltype(glad_glVertexAttribPointer) attributePointer {glad_glVertexAttribPointer};
-    decltype(glad_glDeleteVertexArrays) deleteVertexArrays {glad_glDeleteVertexArrays};
-    decltype(glad_glDeleteBuffers) deleteBuffers {glad_glDeleteBuffers};
 
     BufferThreadsGL() {
         made.clear();
@@ -1158,26 +1149,6 @@ struct BufferThreadsGL {
             made.push_back(std::this_thread::get_id());
             *names = 1;
         };
-        glad_glGenVertexArrays = [](GLsizei, GLuint *names) { *names = 1; };
-        glad_glBindVertexArray = [](GLuint) {};
-        glad_glBindBuffer = [](GLenum, GLuint) {};
-        glad_glBufferData = [](GLenum, GLsizeiptr, const void *, GLenum) {};
-        glad_glEnableVertexAttribArray = [](GLuint) {};
-        glad_glVertexAttribPointer = [](GLuint, GLint, GLenum, GLboolean, GLsizei, const void *) {};
-        glad_glDeleteVertexArrays = [](GLsizei, const GLuint *) {};
-        glad_glDeleteBuffers = [](GLsizei, const GLuint *) {};
-    }
-
-    ~BufferThreadsGL() {
-        glad_glGenBuffers = genBuffers;
-        glad_glGenVertexArrays = genVertexArrays;
-        glad_glBindVertexArray = bindVertexArray;
-        glad_glBindBuffer = bindBuffer;
-        glad_glBufferData = bufferData;
-        glad_glEnableVertexAttribArray = enableAttribute;
-        glad_glVertexAttribPointer = attributePointer;
-        glad_glDeleteVertexArrays = deleteVertexArrays;
-        glad_glDeleteBuffers = deleteBuffers;
     }
 };
 

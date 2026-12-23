@@ -19,12 +19,12 @@
 
 #include <array>
 
+#include "reone/graphics/grass.h"
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/types.h"
 
 #include "../grassproperties.h"
 #include "../node.h"
-#include "../render/pass.h"
 #include "../windproperties.h"
 
 namespace reone {
@@ -87,12 +87,12 @@ private:
 
     struct Cluster {
         size_t patch;
-        GrassInstance instance;
+        graphics::GrassInstance instance;
     };
 
     std::vector<Patch> _patches;
     std::vector<Cluster> _clusters; /**< those of the grown patches, in the order they grew */
-    std::vector<GrassInstance> _visible;
+    std::vector<graphics::GrassInstance> _visible;
     bool _hasLightmapUV {true};
     /** How far the tops of the clusters in each square of the wind lean. */
     std::array<std::array<glm::vec2, kNumWindCells>, kNumWindCells> _sway {};

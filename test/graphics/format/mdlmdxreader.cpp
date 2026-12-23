@@ -32,6 +32,7 @@
 #include "reone/system/stringbuilder.h"
 #include "reone/system/threadutil.h"
 
+#include "../../fixtures/gl.h"
 #include "../../fixtures/graphics.h"
 #include "../../fixtures/modelfiles.h"
 
@@ -399,57 +400,6 @@ TEST(MdlReader, should_read_compressed_orientation_keys) {
     EXPECT_NEAR(0.25f, keyframes[1].value.z, tolerance);
 }
 
-namespace {
-
-// A fake driver that counts vertex attributes given a negative stride, which
-// GL refuses.
-struct VertexSetupGL {
-    static int negativeStrides;
-
-    decltype(glad_glGenBuffers) genBuffers {glad_glGenBuffers};
-    decltype(glad_glGenVertexArrays) genVertexArrays {glad_glGenVertexArrays};
-    decltype(glad_glBindVertexArray) bindVertexArray {glad_glBindVertexArray};
-    decltype(glad_glBindBuffer) bindBuffer {glad_glBindBuffer};
-    decltype(glad_glBufferData) bufferData {glad_glBufferData};
-    decltype(glad_glEnableVertexAttribArray) enableAttribute {glad_glEnableVertexAttribArray};
-    decltype(glad_glVertexAttribPointer) attributePointer {glad_glVertexAttribPointer};
-    decltype(glad_glDeleteVertexArrays) deleteVertexArrays {glad_glDeleteVertexArrays};
-    decltype(glad_glDeleteBuffers) deleteBuffers {glad_glDeleteBuffers};
-
-    VertexSetupGL() {
-        negativeStrides = 0;
-        glad_glGenBuffers = [](GLsizei, GLuint *names) { *names = 1; };
-        glad_glGenVertexArrays = [](GLsizei, GLuint *names) { *names = 1; };
-        glad_glBindVertexArray = [](GLuint) {};
-        glad_glBindBuffer = [](GLenum, GLuint) {};
-        glad_glBufferData = [](GLenum, GLsizeiptr, const void *, GLenum) {};
-        glad_glEnableVertexAttribArray = [](GLuint) {};
-        glad_glVertexAttribPointer = [](GLuint, GLint, GLenum, GLboolean, GLsizei stride, const void *) {
-            if (stride < 0) {
-                ++negativeStrides;
-            }
-        };
-        glad_glDeleteVertexArrays = [](GLsizei, const GLuint *) {};
-        glad_glDeleteBuffers = [](GLsizei, const GLuint *) {};
-    }
-
-    ~VertexSetupGL() {
-        glad_glGenBuffers = genBuffers;
-        glad_glGenVertexArrays = genVertexArrays;
-        glad_glBindVertexArray = bindVertexArray;
-        glad_glBindBuffer = bindBuffer;
-        glad_glBufferData = bufferData;
-        glad_glEnableVertexAttribArray = enableAttribute;
-        glad_glVertexAttribPointer = attributePointer;
-        glad_glDeleteVertexArrays = deleteVertexArrays;
-        glad_glDeleteBuffers = deleteBuffers;
-    }
-};
-
-int VertexSetupGL::negativeStrides = 0;
-
-} // namespace
-
 // Some room models have a mesh with no vertices or faces, which gives its MDX
 // vertex size and every MDX offset as -1.
 TEST(MdlReader, should_set_up_a_mesh_with_no_vertices_without_a_negative_stride) {
@@ -515,7 +465,7 @@ TEST(MdlReader, should_set_up_a_mesh_with_no_vertices_without_a_negative_stride)
     meshNode->mesh()->mesh->init();
 
     // then
-    EXPECT_EQ(0, VertexSetupGL::negativeStrides);
+    EXPECT_TRUE(std::ranges::all_of(gl.attributes, [](const auto &attribute) { return attribute.stride >= 0; }));
 }
 
 // The model's root holds 4096 controller values, which are read as floats
