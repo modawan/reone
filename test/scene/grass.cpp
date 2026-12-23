@@ -23,7 +23,6 @@
 #include "reone/scene/graph.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/grass.h"
-#include "reone/system/randomutil.h"
 
 #include "../fixtures/scene.h"
 
@@ -76,7 +75,6 @@ struct Field : TestScene {
 
     /** Each square is two faces, which have half of \p clustersPerSquare each. */
     Field(const std::vector<Square> &squares, float clustersPerSquare, glm::vec4 probabilities = glm::vec4(0.25f), bool withLightmapUV = true) {
-        setRandomSeed(1);
         EXPECT_CALL(resourceModule.textures(), get("room_lm0", TextureUsage::Lightmap)).WillRepeatedly(Return(lightmap));
         std::vector<Mesh::Vertex> vertices;
         std::vector<Mesh::Face> faces;
@@ -372,15 +370,10 @@ TEST(GrassSceneNode, grows_as_thick_as_the_area_says_however_much_that_is) {
     EXPECT_EQ(12000u, field.updateAndDraw().size());
 }
 
-TEST(GrassSceneNode, takes_nothing_from_the_games_random_numbers) {
-    setRandomSeed(2);
-    const float expected = randomFloat(0.0f, 1.0f);
+TEST(GrassSceneNode, leaves_the_games_dice_alone) {
     Field field({{0.0f}}, 16);
-    setRandomSeed(2);
 
-    field.updateAndDraw();
-
-    EXPECT_EQ(expected, randomFloat(0.0f, 1.0f));
+    EXPECT_TRUE(leavesDiceAlone([&field]() { field.updateAndDraw(); }));
 }
 
 TEST(GrassSceneNode, is_drawn_all_at_once_where_the_camera_looks) {

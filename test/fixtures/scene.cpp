@@ -17,6 +17,8 @@
 
 #include "scene.h"
 
+#include "reone/system/randomutil.h"
+
 namespace reone {
 
 namespace scene {
@@ -48,6 +50,15 @@ std::shared_ptr<graphics::ModelNode> addEmitterNode(graphics::ModelNode &parent,
     node->floatTracks()[graphics::ControllerTypes::lifeExp].add(0.0f, lifeExpectancy);
     parent.addChild(node);
     return node;
+}
+
+bool leavesDiceAlone(const std::function<void()> &block) {
+    // The seed is arbitrary.
+    setRandomSeed(2);
+    const float next = randomFloat(0.0f, 1.0f);
+    setRandomSeed(2);
+    block();
+    return randomFloat(0.0f, 1.0f) == next;
 }
 
 } // namespace scene

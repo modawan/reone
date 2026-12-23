@@ -241,7 +241,7 @@ foreach ($game in $games) {
                 $lines.Add($(if ($frame -eq 0) { "skipmovie" } else { "pause $($readyFrame - $frame)" }))
                 $frame = $readyFrame
             }
-            # A batch is one process and one generator, so seeding only once per run lets drift
+            # A batch is one process, with one generator for what the game rolls, so seeding only once lets drift
             # accumulate. Two builds then disagree on list contents while every frame and baseline
             # still matches to the pixel.
             #

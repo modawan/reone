@@ -9,7 +9,6 @@
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/model.h"
-#include "reone/system/randomutil.h"
 
 #include "../fixtures/scene.h"
 
@@ -324,15 +323,16 @@ std::optional<SeenParticle> oldestParticle(const EmitterSceneNode &emitter) {
 /** The turn that points the Z axis down the world's -Y. */
 const glm::quat kBack {glm::angleAxis(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f))};
 
-/** A scene with a straight bolt, struck each half a second from an emitter turned by kBack to the dummy 2 m along its Z axis. */
+/** A scene with a bolt, struck each half a second from an emitter turned by kBack to the dummy 2 m along its Z axis, whose bends stray by up to half of \p radius. */
 struct BoltScene : EmitterScene {
     EmitterSceneNode *bolt;
 
-    explicit BoltScene(float subdivisions) {
+    explicit BoltScene(float subdivisions, float radius = 0.0f) {
         auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         auto emitterNode = addEmitterNode(*rootNode, 1, "emitter", ModelNode::Emitter::UpdateMode::Lightning, 10.0f, glm::vec3(0.0f), kBack);
         emitterNode->emitter()->renderMode = ModelNode::Emitter::RenderMode::Linked;
         emitterNode->floatTracks()[ControllerTypes::lightingSubDiv].add(0.0f, subdivisions);
+        emitterNode->floatTracks()[ControllerTypes::lightingRadius].add(0.0f, radius);
         emitterNode->floatTracks()[ControllerTypes::lightingDelay].add(0.0f, 0.5f);
         emitterNode->floatTracks()[ControllerTypes::lightingScale].add(0.0f, 0.25f);
         emitterNode->addChild(std::make_shared<ModelNode>(2, "target", glm::vec3(0.0f, 0.0f, 2.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, emitterNode.get()));
@@ -495,7 +495,6 @@ TEST(EmitterPrewarm, zero_fps_keeps_the_authored_start_frame) {
 }
 
 TEST(EmitterPrewarm, random_birthrate_changes_the_authored_fountain_population) {
-    setRandomSeed(0x4b324d4du);
     EmitterScene fixture;
     auto model = newEmitterModel(
         "random_birthrate",
@@ -598,44 +597,83 @@ TEST(EmitterPrewarm, no_seeded_particle_is_born_already_expired) {
     }
 }
 
-// The game's other rolls come from the same numbers, so how many an emitter
-// takes, and in what order, decides those as well.
-TEST(EmitterParticles, take_a_place_two_angles_and_a_speed_from_the_random_numbers_in_that_order) {
-    EmitterScene fixture;
-    auto source = newEmitterModel("fountain", ModelNode::Emitter::UpdateMode::Fountain, 10.0f, 10.0f);
-    auto &tracks = source->rootNode()->children().front()->floatTracks();
+namespace {
+
+/** The emitter, which keeps its model, of a fountain of ten particles a second whose place, way and speed are all left to its random numbers. */
+std::shared_ptr<ModelNode> newRandomFountain(float randomBirthrate = 0.0f) {
+    const auto source = newEmitterModel("fountain", ModelNode::Emitter::UpdateMode::Fountain, 10.0f, 10.0f, randomBirthrate);
+    auto &node = *source->rootNode()->children().front();
+    auto &tracks = node.floatTracks();
+    // In centimetres, across.
     tracks[ControllerTypes::xSize].add(0.0f, 200.0f);
     tracks[ControllerTypes::ySize].add(0.0f, 100.0f);
     tracks[ControllerTypes::spread].add(0.0f, 1.0f);
     tracks[ControllerTypes::velocity].add(0.0f, 2.0f);
     tracks[ControllerTypes::randVel].add(0.0f, 3.0f);
-    auto emitter = fixture.build(source, false);
+    return {source, &node};
+}
 
-    // Half a second at ten a second. The sizes are in centimetres, across.
+} // namespace
+
+TEST(EmitterParticles, take_a_place_two_angles_and_a_speed_from_the_random_numbers_in_that_order) {
+    TestScene test;
+    const auto fountain = newRandomFountain();
     // The seed is arbitrary.
-    setRandomSeed(7);
-    std::vector<std::pair<glm::vec3, glm::vec3>> births;
-    for (int i = 0; i < 5; ++i) {
-        const float x = randomFloat(-1.0f, 1.0f);
-        const float y = randomFloat(-0.5f, 0.5f);
-        const float a = randomFloat(-0.5f, 0.5f);
-        const float b = randomFloat(-0.5f, 0.5f);
-        const float speed = 2.0f + randomFloat(0.0f, 3.0f);
-        births.emplace_back(glm::vec3(x, y, 0.0f), speed * glm::vec3(glm::sin(a), glm::sin(b), glm::cos(a) * glm::cos(b)));
-    }
-    const float after = randomFloat(0.0f, 1.0f);
-    setRandomSeed(7);
-    fixture.scene->update(0.5f);
+    auto emitter = test.makeNode<EmitterSceneNode>(*fountain, VisualRandom(7));
+    emitter->init();
 
+    emitter->update(0.5f);
+
+    VisualRandom random(7);
     const auto particles = particlesOf(*emitter);
-    ASSERT_EQ(births.size(), particles.size());
-    for (size_t i = 0; i < births.size(); ++i) {
-        SCOPED_TRACE(i);
-        const auto &[place, velocity] = births[i];
-        EXPECT_LT(glm::distance(velocity, particles[i].velocity), 1e-5f);
-        EXPECT_LT(glm::distance(place + 0.5f * velocity, particles[i].origin), 1e-5f);
+    ASSERT_EQ(5u, particles.size());
+    for (const auto &particle : particles) {
+        const float x = random.nextFloat(-1.0f, 1.0f);
+        const float y = random.nextFloat(-0.5f, 0.5f);
+        const float a = random.nextFloat(-0.5f, 0.5f);
+        const float b = random.nextFloat(-0.5f, 0.5f);
+        const float speed = 2.0f + random.nextFloat(0.0f, 3.0f);
+        const auto velocity = speed * glm::vec3(glm::sin(a), glm::sin(b), glm::cos(a) * glm::cos(b));
+        EXPECT_LT(glm::distance(velocity, particle.velocity), 1e-5f);
+        EXPECT_LT(glm::distance(glm::vec3(x, y, 0.0f) + 0.5f * velocity, particle.origin), 1e-5f);
     }
-    EXPECT_EQ(after, randomFloat(0.0f, 1.0f));
+}
+
+TEST(EmitterParticles, differ_between_emitters_but_not_by_which_is_updated_first_or_the_wind) {
+    const auto fountain = newRandomFountain();
+    const auto velocities = [&fountain](bool windyAndSecondFirst) {
+        TestScene test;
+        if (windyAndSecondFirst) {
+            test.scene->setWind({.velocity = glm::vec3(2.0f, 0.0f, 0.0f)});
+        }
+        std::array emitters {test.scene->newEmitter(*fountain), test.scene->newEmitter(*fountain)};
+        emitters[windyAndSecondFirst ? 1 : 0]->update(0.5f);
+        emitters[windyAndSecondFirst ? 0 : 1]->update(0.5f);
+        std::array<std::vector<glm::vec3>, 2> seen;
+        for (size_t i = 0; i < seen.size(); ++i) {
+            std::ranges::transform(particlesOf(*emitters[i]), std::back_inserter(seen[i]), &SeenParticle::velocity);
+        }
+        return seen;
+    };
+
+    const auto seen = velocities(false);
+
+    EXPECT_EQ(5u, seen[0].size());
+    EXPECT_NE(seen[0], seen[1]);
+    EXPECT_EQ(seen, velocities(true));
+}
+
+TEST(EmitterParticles, and_the_wind_leave_the_games_dice_alone) {
+    TestScene test;
+    const auto node = newRandomFountain(5.0f);
+    const auto fountain = test.scene->newEmitter(*node);
+    BoltScene crooked(2.0f, 1.0f);
+
+    EXPECT_TRUE(leavesDiceAlone([&]() { test.scene->setWind({.velocity = glm::vec3(2.0f, 0.0f, 0.0f)}); }));
+    EXPECT_TRUE(leavesDiceAlone([&]() { fountain->update(0.5f); }));
+    EXPECT_TRUE(leavesDiceAlone([&]() { crooked.scene->update(0.1f); }));
+    EXPECT_FALSE(particlesOf(*fountain).empty());
+    EXPECT_NE(0.0f, particlesOf(*crooked.bolt).front().origin.x);
 }
 
 // A model's nodes are updated before its animation, so the keys of a frame

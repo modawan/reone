@@ -19,6 +19,7 @@
 
 #include <array>
 
+#include "reone/graphics/visualrandom.h"
 #include "reone/scene/render/pipeline.h"
 
 #include "fogproperties.h"
@@ -600,6 +601,9 @@ private:
     };
     std::vector<AnimationEvent> _animationEvents; /**< in the order models and their clips are stepped, until their listeners hear of them */
 
+    /** Gives the wind and each emitter random numbers of their own. The seed is arbitrary. */
+    graphics::VisualRandom _random {1};
+
     /** Every node the graph made, until releaseUnheldNodes lets it go. */
     std::set<std::shared_ptr<SceneNode>> _nodes;
 
@@ -686,10 +690,11 @@ private:
     /** How strong the wind is in each square, from 0 to 1. */
     using WindField = std::array<std::array<float, kNumWindCells>, kNumWindCells>;
 
-    static WindField randomWindField();
+    WindField randomWindField();
 
     void updateWind(float dt);
 
+    graphics::VisualRandom _windRandom {_random.split()};
     WindProperties _wind;
     /** The wind passes from the first field to the second over each gust. */
     std::array<WindField, 2> _windFields {};
