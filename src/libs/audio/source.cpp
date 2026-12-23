@@ -434,12 +434,20 @@ void AudioSource::renderIncremental() {
 }
 
 // A source whose clip is still being decoded starts when the clip comes, and
-// one of a sound decoded as it plays when the device holds enough of it.
+// one of a sound decoded as it plays when the device holds enough of it. One
+// of those paused part way through goes on from there, as any source does:
+// its render starts only a device that is not paused.
 void AudioSource::play() {
     if (!_source) {
         return;
     }
-    if (!_pending && !_incremental) {
+    if (_incremental) {
+        ALint state = 0;
+        alGetSourcei(_source, AL_SOURCE_STATE, &state);
+        if (state == AL_PAUSED) {
+            alSourcePlay(_source);
+        }
+    } else if (!_pending) {
         alSourcePlay(_source);
     }
     _playing = true;

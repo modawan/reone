@@ -1025,6 +1025,34 @@ TEST_F(IncrementalSource, paused_and_then_played_is_decoded_and_heard_as_one_gon
     EXPECT_TRUE(playedSound(*mus, firstSound(), 0, samplesIn(0.5f)));
 }
 
+TEST_F(IncrementalSource, paused_part_way_through_and_then_played_goes_on_from_its_place) {
+    auto mus = sound(60.0f);
+    play(mus);
+    frames(1.0f);
+    auto start = firstSound();
+
+    _source->pause();
+    auto paused = _played.size();
+    frames(1.0f);
+    EXPECT_TRUE(nothingFrom(paused + kFade));
+
+    _source->play();
+    auto played = _played.size();
+    frames(1.0f);
+
+    // Once it has faded in, the sound goes on from a sample no further on
+    // than the two fades.
+    size_t wentOnFrom = 0;
+    for (size_t sample = paused - start; sample <= paused - start + 2 * kFade; ++sample) {
+        if (playedSound(*mus, played + kFade, sample, samplesIn(0.9f))) {
+            wentOnFrom = sample;
+        }
+    }
+    EXPECT_NE(0u, wentOnFrom);
+    EXPECT_TRUE(_source->isPlaying());
+    EXPECT_EQ(0, _clip->stats().underruns);
+}
+
 TEST_F(IncrementalSource, paused_while_its_first_job_decodes_takes_what_that_job_decodes_and_has_no_more_decoded) {
     auto mus = sound(60.0f);
     mus->holdAt(samplesIn(0.2f));
