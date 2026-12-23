@@ -271,6 +271,10 @@ public:
     virtual bool sceneRenderEnabled() const = 0;
 
     virtual void setEventListener(IGUIEventListener &listener) = 0;
+    /**
+     * The size of the screen the layout is made for. Loading a layout in the
+     * Scaled mode with a panel wider than this takes the layout's own size.
+     */
     virtual void setResolution(int x, int y) = 0;
     virtual void setScaling(ScalingMode scaling) = 0;
     virtual void setTextScale(float scale) = 0;

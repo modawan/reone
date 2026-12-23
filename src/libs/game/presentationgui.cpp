@@ -416,8 +416,8 @@ void PresentationGUI::useSkillEntryHeight(ListBox &listBox) const {
 void PresentationGUI::centerRootInCanvas(int canvasWidth, int canvasHeight) {
     auto &root = _gui->rootControl();
     auto authored = root.authoredExtent();
-    authored.left = (canvasWidth - authored.width) / 2;
-    authored.top = (canvasHeight - authored.height) / 2;
+    authored.left = std::max(0, (canvasWidth - authored.width) / 2);
+    authored.top = std::max(0, (canvasHeight - authored.height) / 2);
     root.setAuthoredExtent(std::move(authored));
     _gui->refreshLayout();
 }

@@ -154,7 +154,10 @@ protected:
      */
     void loadBackground(BackgroundType type, int computerType = 0);
 
-    /** Centers the root panel in its authored canvas and reapplies layout. */
+    /**
+     * Centers the root panel in its authored canvas and reapplies layout. A
+     * panel as large as the canvas or larger stays where it is.
+     */
     void centerRootInCanvas(int canvasWidth, int canvasHeight);
 
     /**
