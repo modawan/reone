@@ -18,6 +18,7 @@
 #include "reone/scene/node/grass.h"
 
 #include "reone/graphics/barycentricutil.h"
+#include "reone/graphics/camera.h"
 #include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/mesh.h"
@@ -29,8 +30,6 @@
 #include "reone/resource/di/services.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/scene/graph.h"
-#include "reone/scene/node/grasscluster.h"
-#include "reone/scene/render/pipeline.h"
 
 using namespace reone::graphics;
 
@@ -38,7 +37,8 @@ namespace reone {
 
 namespace scene {
 
-static constexpr int kNumClustersInPool = 2048;
+// The most clusters a room has at once. Arbitrary, and big fields reach it.
+static constexpr size_t kMaxClustersInRoom = 2048;
 static constexpr float kGrassDensityFactor = 0.25f;
 
 static constexpr float kMaxClusterDistance = 32.0f;
@@ -46,21 +46,16 @@ static constexpr float kMaxClusterDistance2 = kMaxClusterDistance * kMaxClusterD
 
 void GrassSceneNode::init() {
     // Compute grass faces
-    auto faces = _aabbNode.mesh()->mesh->faces();
+    const auto &faces = _aabbNode.mesh()->mesh->faces();
     for (size_t faceIdx = 0; faceIdx < faces.size(); ++faceIdx) {
         auto &face = faces[faceIdx];
         if (_properties.materials.count(face.material) == 0) {
             continue;
         }
-        _grassFaces.push_back(static_cast<int>(faceIdx));
+        _patches.push_back({.face = faceIdx});
         if (!_aabbNode.mesh()->mesh->tryFaceUV2(face, glm::vec3(1.0f, 0.0f, 0.0f))) {
             _hasLightmapUV = false;
         }
-    }
-
-    // Pre-allocate grass clusters
-    for (int i = 0; i < kNumClustersInPool; ++i) {
-        _clusterPool.push(_sceneGraph.newGrassCluster(*this).get());
     }
 }
 
@@ -85,111 +80,82 @@ void GrassSceneNode::update(float dt) {
     if (!camera) {
         return;
     }
-    auto mesh = _aabbNode.mesh()->mesh;
-    auto &faces = mesh->faces();
-    auto cameraPos = camera->get().origin();
-    glm::vec3 meshSpaceCameraPos(absoluteTransformInverse() * glm::vec4(cameraPos, 1.0f));
+    const auto &mesh = *_aabbNode.mesh()->mesh;
+    const auto &faces = mesh.faces();
+    const glm::vec3 meshSpaceCameraPos(absoluteTransformInverse() * glm::vec4(camera->get().origin(), 1.0f));
 
-    // Return grass clusters in out-of-distance faces, to the pool
-    std::set<int> outOfDistance;
-    for (auto &pair : _materializedClusters) {
-        auto faceIdx = pair.first;
-        auto &face = faces[faceIdx];
-        float distance2 = glm::distance2(face.centroid, meshSpaceCameraPos);
-        if (distance2 <= kMaxClusterDistance2) {
-            continue;
+    // Faces out of reach lose their grass
+    for (auto &patch : _patches) {
+        patch.distance2 = glm::distance2(faces[patch.face].centroid, meshSpaceCameraPos);
+        if (patch.distance2 > kMaxClusterDistance2) {
+            patch.grown = false;
         }
-        outOfDistance.insert(faceIdx);
     }
-    if (!outOfDistance.empty()) {
-        // Removed in one sweep, as erasing ordered children one at a time is
-        // quadratic in the clusters on screen.
-        std::unordered_set<SceneNode *> returning;
-        for (auto &faceIdx : outOfDistance) {
-            auto &clusters = _materializedClusters.find(faceIdx)->second;
-            for (auto &cluster : clusters) {
-                returning.insert(cluster);
-                _clusterPool.push(cluster);
-            }
-            _materializedClusters.erase(faceIdx);
-        }
-        _children.erase(
-            std::remove_if(_children.begin(), _children.end(),
-                           [&returning](auto *child) { return returning.count(child) > 0; }),
-            _children.end());
-    }
+    std::erase_if(_clusters, [this](const auto &cluster) { return !_patches[cluster.patch].grown; });
 
-    // Cannot materialize any more grass clusters
-    if (_clusterPool.empty()) {
+    if (_clusters.size() == kMaxClustersInRoom) {
         return;
     }
 
-    // Sort grass faces by distance to camera
-    std::multimap<float, int> closestFaces;
-    for (size_t faceIdx = 0; faceIdx < faces.size(); ++faceIdx) {
-        auto &face = faces[faceIdx];
-        if (_properties.materials.count(face.material) == 0) {
-            continue;
+    // Bare faces within reach grow theirs, the closest first
+    std::vector<size_t> bare;
+    for (size_t i = 0; i < _patches.size(); ++i) {
+        if (!_patches[i].grown && _patches[i].distance2 <= kMaxClusterDistance2) {
+            bare.push_back(i);
         }
-        float distance2 = glm::distance2(face.centroid, meshSpaceCameraPos);
-        if (distance2 > kMaxClusterDistance2) {
-            continue;
-        }
-        closestFaces.insert(std::make_pair(distance2, static_cast<int>(faceIdx)));
     }
-
-    // Materialize grass clusters in closest faces, from the pool
-    for (auto &pair : closestFaces) {
-        auto faceIdx = pair.second;
-        if (_materializedClusters.count(faceIdx) > 0) {
-            continue;
+    std::ranges::stable_sort(bare, {}, [this](size_t i) { return _patches[i].distance2; });
+    for (auto i : bare) {
+        const int numFree = static_cast<int>(kMaxClustersInRoom - _clusters.size());
+        if (numFree == 0) {
+            return;
         }
-        auto &face = faces[faceIdx];
-        auto verts = mesh->faceVertexCoords(face);
-        for (int i = 0; i < getNumClustersInFace(face.area); ++i) {
-            if (_clusterPool.empty()) {
-                return;
-            }
-            glm::vec3 baryPosition(getRandomBarycentric());
-            glm::vec3 position(barycentricToCartesian(verts[0], verts[1], verts[2], baryPosition));
-            glm::vec2 lightmapUV {0.0f};
+        _patches[i].grown = true;
+        const auto &face = faces[_patches[i].face];
+        const auto verts = mesh.faceVertexCoords(face);
+        const int numClusters = std::min(getNumClustersInFace(face.area), numFree);
+        for (int j = 0; j < numClusters; ++j) {
+            const auto baryPosition = getRandomBarycentric();
+            GrassInstance instance;
+            instance.position = absoluteTransform() * glm::vec4(barycentricToCartesian(verts[0], verts[1], verts[2], baryPosition), 1.0f);
+            instance.variant = getRandomGrassVariant();
             if (_hasLightmapUV) {
-                lightmapUV = *mesh->tryFaceUV2(face, baryPosition);
+                instance.lightmapUV = *mesh.tryFaceUV2(face, baryPosition);
             }
-            auto cluster = _clusterPool.top();
-            _clusterPool.pop();
-            cluster->setLocalTransform(glm::translate(position));
-            cluster->setVariant(getRandomGrassVariant());
-            cluster->setLightmapUV(std::move(lightmapUV));
-            addChild(*cluster);
-            _materializedClusters[faceIdx].push_back(cluster);
+            _clusters.push_back({.patch = i, .instance = instance});
         }
     }
 }
 
-void GrassSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNode *> &leafs) {
-    if (leafs.empty()) {
+void GrassSceneNode::cullClusters(const Camera &camera) {
+    _visible.clear();
+    for (const auto &cluster : _clusters) {
+        if (!camera.isInFrustum(cluster.instance.position)) {
+            continue;
+        }
+        auto &instance = _visible.emplace_back(cluster.instance);
+        instance.sway = _sway[windCell(instance.position.x)][windCell(instance.position.y)];
+    }
+}
+
+void GrassSceneNode::render(IRenderPass &pass) {
+    if (_visible.empty()) {
         return;
     }
     std::optional<std::reference_wrapper<Texture>> lightmap;
     if (_hasLightmapUV && !_aabbNode.mesh()->lightmap.empty()) {
         lightmap = *_resourceSvc.textures.get(_aabbNode.mesh()->lightmap, TextureUsage::Lightmap);
     }
-    auto instances = std::vector<GrassInstance>(leafs.size());
-    for (size_t i = 0; i < leafs.size(); ++i) {
-        const auto cluster = static_cast<GrassClusterSceneNode *>(leafs[i]);
-        instances[i].position = cluster->origin();
-        instances[i].variant = cluster->variant();
-        instances[i].lightmapUV = cluster->lightmapUV();
-        instances[i].sway = _sway[windCell(instances[i].position.x)][windCell(instances[i].position.y)];
+    for (size_t first = 0; first < _visible.size(); first += kMaxGrassClusters) {
+        const auto count = std::min<size_t>(kMaxGrassClusters, _visible.size() - first);
+        pass.drawGrass(kMaxClusterDistance,
+                       _properties.quadSize,
+                       _properties.selfIllumColor,
+                       _sceneGraph.isFogEnabled(),
+                       *_properties.texture,
+                       lightmap,
+                       std::vector<GrassInstance>(_visible.begin() + first, _visible.begin() + first + count));
     }
-    pass.drawGrass(kMaxClusterDistance,
-                   _properties.quadSize,
-                   _properties.selfIllumColor,
-                   _sceneGraph.isFogEnabled(),
-                   *_properties.texture,
-                   lightmap,
-                   instances);
 }
 
 int GrassSceneNode::getNumClustersInFace(float area) const {

@@ -156,9 +156,9 @@ public:
      * Lets go of the nodes this graph made that nothing outside it holds.
      * Nodes point to one another only by pointer, so nodes joined that way
      * go together or not at all: a model with its parts and attachments, an
-     * emitter with its particles, grass with its clusters, a beam with the
-     * node it is cast from. What the graph itself still points to, such as
-     * its camera, stays. Until then the graph keeps every node it made.
+     * emitter with its particles, a beam with the node it is cast from.
+     * What the graph itself still points to, such as its camera, stays.
+     * Until then the graph keeps every node it made.
      */
     virtual void releaseUnheldNodes() = 0;
 
@@ -358,7 +358,6 @@ public:
     virtual std::shared_ptr<EmitterSceneNode> newEmitter(graphics::ModelNode &modelNode) = 0;
     virtual std::shared_ptr<ParticleSceneNode> newParticle(EmitterSceneNode &emitter) = 0;
     virtual std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode) = 0;
-    virtual std::shared_ptr<GrassClusterSceneNode> newGrassCluster(GrassSceneNode &grass) = 0;
 
     // END Factory methods
 };
@@ -559,7 +558,6 @@ public:
     std::shared_ptr<ParticleSceneNode> newParticle(EmitterSceneNode &emitter) override;
 
     std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode) override;
-    std::shared_ptr<GrassClusterSceneNode> newGrassCluster(GrassSceneNode &grass) override;
 
     // END Factory methods
 
@@ -592,8 +590,8 @@ private:
     /** Every node the graph made, until releaseUnheldNodes lets it go. */
     std::set<std::shared_ptr<SceneNode>> _nodes;
     /**
-     * The emitter or grass that made each particle and grass cluster, which
-     * keep them only by pointer and need not be their parent.
+     * The emitter that made each particle, which keeps it only by pointer
+     * and need not be its parent.
      */
     std::unordered_map<const SceneNode *, const SceneNode *> _makers;
 
@@ -647,7 +645,6 @@ private:
     std::vector<LightSceneNode *> _lights;
     std::vector<EmitterSceneNode *> _emitters;
 
-    std::vector<std::pair<SceneNode *, std::vector<SceneNode *>>> _opaqueLeafs;
     std::vector<std::pair<SceneNode *, std::vector<SceneNode *>>> _transparentLeafs;
 
     // END Leafs
@@ -710,6 +707,7 @@ private:
 
     void cullRoots();
     void updateGrass(float dt);
+    void cullGrass();
 
     /** Which walkmeshes a line-of-sight test considers. */
     enum class LineOfSightScope {
@@ -752,7 +750,6 @@ private:
     void updateFlareLights();
     void updateSounds();
 
-    void prepareOpaqueLeafs();
     void prepareTransparentLeafs();
 
     void computeLightSpaceMatrices();
