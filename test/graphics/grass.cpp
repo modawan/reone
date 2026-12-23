@@ -19,14 +19,10 @@
 #include <gtest/gtest.h>
 
 #include "reone/graphics/grass.h"
-#include "reone/graphics/meshregistry.h"
-#include "reone/graphics/shaderprogram.h"
-#include "reone/graphics/statistic.h"
 #include "reone/graphics/texture.h"
-#include "reone/system/threadutil.h"
 
-#include "../fixtures/gl.h"
 #include "../fixtures/graphics.h"
+#include "../fixtures/instanceddraw.h"
 
 using namespace reone;
 using namespace reone::graphics;
@@ -54,23 +50,15 @@ std::shared_ptr<Texture> bladesOf(const glm::ivec4 &heights, uint8_t alpha = 255
 }
 
 /** One drawGrass, and what the uniforms and the driver are given by it. */
-struct GrassDraw {
-    VertexSetupGL gl;
-    NiceMock<MockContext> context;
-    NiceMock<MockShaderRegistry> shaders;
-    NiceMock<MockUniforms> uniforms;
-    Statistic statistic;
-    ShaderProgram program {{}};
-    LocalUniforms locals;
+struct GrassDraw : InstancedDraw {
     GrassUniforms grass;
 
-    void draw(const GrassLook &look, const std::vector<GrassInstance> &instances) {
-        markMainThread();
-        MeshRegistry meshes(statistic);
-        meshes.init();
-        ON_CALL(shaders, get("a grass program")).WillByDefault(ReturnRef(program));
-        ON_CALL(uniforms, setLocals(_)).WillByDefault(Invoke([this](auto block) { block(locals); }));
+    GrassDraw() :
+        InstancedDraw("a grass program") {
         ON_CALL(uniforms, setGrass(_)).WillByDefault(Invoke([this](auto block) { block(grass); }));
+    }
+
+    void draw(const GrassLook &look, const std::vector<GrassInstance> &instances) {
         drawGrass(context, uniforms, shaders, meshes, statistic, "a grass program", look, instances);
     }
 };
@@ -103,6 +91,7 @@ TEST(DrawGrass, gives_the_shader_the_look_and_draws_all_the_grass_at_once) {
     EXPECT_EQ(glm::vec3(0.1f, 0.2f, 0.3f), glm::vec3(draw.grass.selfIllumColor));
     EXPECT_EQ(UniformsFeatureFlags::lightmap | UniformsFeatureFlags::shadows, draw.locals.featureMask);
     EXPECT_EQ(static_cast<GLsizeiptr>(3 * sizeof(GrassInstance)), draw.gl.lastBufferSize);
+    EXPECT_EQ(static_cast<GLsizei>(sizeof(GrassInstance)), draw.gl.lastInstanceSize);
     EXPECT_EQ(std::vector<GLsizei> {3}, draw.gl.instancesDrawn);
 }
 

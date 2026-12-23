@@ -8,7 +8,8 @@
 uniform sampler2D sMainTex;
 
 in vec2 fragUV1;
-flat in int fragInstanceID;
+flat in int fragFrame;
+flat in vec4 fragParticleColor;
 
 layout(location = 0) out vec4 fragColor1;
 layout(location = 1) out vec4 fragColor2;
@@ -22,18 +23,17 @@ void main() {
     uv.x *= oneOverGridX;
     uv.y *= oneOverGridY;
 
-    int frame = int(uParticles[fragInstanceID].positionFrame.w);
-    if (frame > 0) {
-        uv.y += oneOverGridY * (frame / uGridSize.x);
-        uv.x += oneOverGridX * (frame % uGridSize.x);
+    if (fragFrame > 0) {
+        uv.y += oneOverGridY * (fragFrame / uGridSize.x);
+        uv.x += oneOverGridX * (fragFrame % uGridSize.x);
     }
 
     vec4 mainTexSample = texture(sMainTex, uv);
-    vec3 objectColor = uParticles[fragInstanceID].color.rgb * mainTexSample.rgb;
+    vec3 objectColor = fragParticleColor.rgb * mainTexSample.rgb;
     if (uForceSight != 0) {
         objectColor = forceSightGrey(objectColor);
     }
-    float objectAlpha = uParticles[fragInstanceID].color.a * mainTexSample.a;
+    float objectAlpha = fragParticleColor.a * mainTexSample.a;
     if (objectAlpha == 0.0) {
         discard;
     }

@@ -8,6 +8,7 @@
 #include "reone/graphics/material.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
+#include "reone/graphics/particles.h"
 #include "reone/graphics/texture.h"
 #include "reone/graphics/uniforms.h"
 #include "reone/graphics/walkmesh.h"
@@ -274,7 +275,7 @@ TEST(SceneGraph, particles_in_view_are_drawn_after_the_transparent_meshes_in_the
         std::vector<std::string> drawn;
 
         void draw(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &) override { drawn.emplace_back("mesh"); }
-        void drawParticles(Texture &, FaceCullMode, bool, const glm::ivec2 &, const std::vector<ParticleInstance> &particles) override {
+        void drawParticles(const ParticleLook &, const std::vector<ParticleInstance> &particles) override {
             for (const auto &particle : particles) {
                 drawn.push_back("particle at " + std::to_string(static_cast<int>(particle.position.x)));
             }

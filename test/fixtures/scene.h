@@ -165,7 +165,7 @@ public:
     void drawDangly(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
     void drawSaber(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
     void drawBillboard(graphics::Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
-    void drawParticles(graphics::Texture &, graphics::FaceCullMode, bool, const glm::ivec2 &, const std::vector<ParticleInstance> &) override {}
+    void drawParticles(const graphics::ParticleLook &, const std::vector<graphics::ParticleInstance> &) override {}
     void drawProjectedBeam(graphics::Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
     void drawGrass(const graphics::GrassLook &, const std::vector<graphics::GrassInstance> &) override {}
     void drawAABB(const std::vector<glm::vec4> &) override {}

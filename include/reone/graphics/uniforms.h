@@ -172,17 +172,8 @@ struct DanglyUniforms {
     glm::vec4 positions[kMaxDanglyVertices] {glm::vec4(0.0f)};
 };
 
-struct alignas(16) ParticleUniformsParticle {
-    glm::vec4 positionFrame {0.0f};
-    glm::vec4 right {1.0f, 0.0f, 0.0f, 0.0f};
-    glm::vec4 up {0.0f, 0.0f, 1.0f, 0.0f};
-    glm::vec4 color {1.0f};
-    glm::vec2 size {1.0f};
-};
-
-struct ParticleUniforms {
+struct alignas(16) ParticleUniforms {
     glm::ivec2 gridSize {0};
-    ParticleUniformsParticle particles[kMaxParticles];
 };
 
 struct GrassUniforms {

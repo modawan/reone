@@ -23,6 +23,7 @@
 #include "reone/graphics/material.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/meshregistry.h"
+#include "reone/graphics/particles.h"
 #include "reone/graphics/shaderregistry.h"
 #include "reone/graphics/statistic.h"
 #include "reone/graphics/texture.h"
@@ -180,39 +181,8 @@ void RetroRenderPass::drawBillboard(Texture &texture,
     _context.popBlendMode();
 }
 
-void RetroRenderPass::drawParticles(Texture &texture,
-                                    FaceCullMode faceCulling,
-                                    bool additive,
-                                    const glm::ivec2 &gridSize,
-                                    const std::vector<ParticleInstance> &particles) {
-    _context.useProgram(_shaderRegistry.get(ShaderProgramId::oitParticles));
-    _context.bindTexture(texture, TextureUnits::mainTex);
-    _uniforms.setLocals([&additive](auto &locals) {
-        locals.reset();
-        if (additive) {
-            locals.featureMask |= UniformsFeatureFlags::additive;
-        }
-    });
-    _uniforms.setParticles([&gridSize, &particles](auto &p) {
-        p.gridSize = gridSize;
-        for (size_t i = 0; i < particles.size(); ++i) {
-            const auto &particle = particles[i];
-            p.particles[i].positionFrame = glm::vec4(particle.position, static_cast<float>(particle.frame));
-            p.particles[i].size = particle.size;
-            p.particles[i].color = particle.color;
-            p.particles[i].right = glm::vec4(particle.right, 0.0f);
-            p.particles[i].up = glm::vec4(particle.up, 0.0f);
-        }
-    });
-    auto prevFaceCulling = _context.faceCullMode();
-    if (faceCulling != prevFaceCulling) {
-        _context.pushFaceCullMode(faceCulling);
-    }
-    _meshRegistry.get(MeshName::billboard).drawInstanced(particles.size(), _statistic);
-    _statistic.addParticles(static_cast<int>(particles.size()));
-    if (faceCulling != prevFaceCulling) {
-        _context.popFaceCullMode();
-    }
+void RetroRenderPass::drawParticles(const ParticleLook &look, const std::vector<ParticleInstance> &instances) {
+    graphics::drawParticles(_context, _uniforms, _shaderRegistry, _meshRegistry, _statistic, look, instances);
 }
 
 void RetroRenderPass::drawProjectedBeam(Mesh &mesh,

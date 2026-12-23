@@ -37,6 +37,8 @@ class Texture;
 struct GraphicsOptions;
 struct GrassInstance;
 struct GrassLook;
+struct ParticleInstance;
+struct ParticleLook;
 struct LocalUniforms;
 struct Material;
 
@@ -66,15 +68,6 @@ enum class ImageAlphaMode {
     Sharpen,
     /** The image's colours are already multiplied by its alpha, as a 3D view's picture is. */
     Premultiplied
-};
-
-struct ParticleInstance {
-    int frame {0};
-    glm::vec3 position {0.0f};
-    glm::vec2 size {0.0f};
-    glm::vec4 color {1.0f};
-    glm::vec3 right {0.0f};
-    glm::vec3 up {0.0f};
 };
 
 class IRenderPass {
@@ -110,11 +103,7 @@ public:
                                const glm::mat4 &transformInv,
                                std::optional<float> size) = 0;
 
-    virtual void drawParticles(graphics::Texture &texture,
-                               graphics::FaceCullMode faceCulling,
-                               bool additive,
-                               const glm::ivec2 &gridSize,
-                               const std::vector<ParticleInstance> &particles) = 0;
+    virtual void drawParticles(const graphics::ParticleLook &look, const std::vector<graphics::ParticleInstance> &instances) = 0;
 
     /** Draws a projected beam's geometry in a flat translucent colour. */
     virtual void drawProjectedBeam(graphics::Mesh &mesh,

@@ -54,6 +54,7 @@ set(GRAPHICS_HEADERS
     ${GRAPHICS_INCLUDE_DIR}/modelnode.h
     ${GRAPHICS_INCLUDE_DIR}/options.h
     ${GRAPHICS_INCLUDE_DIR}/pbrtextures.h
+    ${GRAPHICS_INCLUDE_DIR}/particles.h
     ${GRAPHICS_INCLUDE_DIR}/pixelutil.h
     ${GRAPHICS_INCLUDE_DIR}/renderbuffer.h
     ${GRAPHICS_INCLUDE_DIR}/shader.h
@@ -101,6 +102,7 @@ set(GRAPHICS_SOURCES
     ${GRAPHICS_SOURCE_DIR}/model.cpp
     ${GRAPHICS_SOURCE_DIR}/modelnode.cpp
     ${GRAPHICS_SOURCE_DIR}/pbrtextures.cpp
+    ${GRAPHICS_SOURCE_DIR}/particles.cpp
     ${GRAPHICS_SOURCE_DIR}/pixelutil.cpp
     ${GRAPHICS_SOURCE_DIR}/renderbuffer.cpp
     ${GRAPHICS_SOURCE_DIR}/shader.cpp

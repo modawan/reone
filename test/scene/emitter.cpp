@@ -2,6 +2,7 @@
 
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
+#include "reone/graphics/particles.h"
 #include "reone/graphics/texture.h"
 #include "reone/gui/sceneinitializer.h"
 #include "reone/scene/graph.h"
@@ -61,12 +62,12 @@ public:
     glm::ivec2 gridSize {0};
     std::vector<ParticleInstance> particles;
 
-    void drawParticles(Texture &, FaceCullMode faceCulling, bool additive, const glm::ivec2 &gridSize, const std::vector<ParticleInstance> &particles) override {
+    void drawParticles(const ParticleLook &look, const std::vector<ParticleInstance> &instances) override {
         drawn = true;
-        this->additive = additive;
-        this->faceCulling = faceCulling;
-        this->gridSize = gridSize;
-        this->particles = particles;
+        additive = look.additive;
+        faceCulling = look.faceCulling;
+        gridSize = look.gridSize;
+        particles = instances;
     }
 };
 
