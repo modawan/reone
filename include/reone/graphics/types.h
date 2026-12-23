@@ -38,7 +38,6 @@ constexpr int kMaxDanglyVertices = 768;
 constexpr int kMaxLights = 32;
 constexpr int kMaxParticles = 64;
 constexpr int kMaxTextChars = 128;
-constexpr int kMaxGrassClusters = 256;
 constexpr int kMaxWalkmeshMaterials = 32;
 
 /** A mode the display can show: its size in pixels and its refresh rate in whole hertz. */

@@ -18,6 +18,7 @@
 #include "reone/scene/render/pass/retro.h"
 
 #include "reone/graphics/context.h"
+#include "reone/graphics/grass.h"
 #include "reone/graphics/imagequad.h"
 #include "reone/graphics/material.h"
 #include "reone/graphics/mesh.h"
@@ -228,40 +229,8 @@ void RetroRenderPass::drawProjectedBeam(Mesh &mesh,
     mesh.draw(_statistic);
 }
 
-void RetroRenderPass::drawGrass(float radius,
-                                float quadSize,
-                                const glm::vec3 &selfIllumColor,
-                                bool affectedByFog,
-                                Texture &texture,
-                                std::optional<std::reference_wrapper<Texture>> &lightmap,
-                                const std::vector<GrassInstance> &instances) {
-    _context.useProgram(_shaderRegistry.get(ShaderProgramId::retroGrass));
-    _context.bindTexture(texture, TextureUnits::mainTex);
-    if (lightmap) {
-        _context.bindTexture(lightmap->get(), TextureUnits::lightmap);
-    }
-    _uniforms.setLocals([&lightmap, &affectedByFog](auto &locals) {
-        locals.reset();
-        locals.featureMask |= UniformsFeatureFlags::hashedalphatest;
-        if (lightmap) {
-            locals.featureMask |= UniformsFeatureFlags::lightmap;
-        }
-        if (affectedByFog) {
-            locals.featureMask |= UniformsFeatureFlags::fog;
-        }
-    });
-    _uniforms.setGrass([&radius, &quadSize, &selfIllumColor, &instances](auto &grass) {
-        grass.radius = radius;
-        grass.quadSize = glm::vec2(quadSize);
-        grass.selfIllumColor = glm::vec4(selfIllumColor, 1.0f);
-        for (size_t i = 0; i < instances.size(); ++i) {
-            const auto &instance = instances[i];
-            grass.clusters[i].positionVariant = glm::vec4(instance.position, static_cast<float>(instance.variant));
-            grass.clusters[i].lightmapUV = instance.lightmapUV;
-            grass.clusters[i].sway = instance.sway;
-        }
-    });
-    _meshRegistry.get(MeshName::grass).drawInstanced(instances.size(), _statistic);
+void RetroRenderPass::drawGrass(const GrassLook &look, const std::vector<GrassInstance> &instances) {
+    graphics::drawGrass(_context, _uniforms, _shaderRegistry, _meshRegistry, _statistic, ShaderProgramId::retroGrass, look, instances);
 }
 
 void RetroRenderPass::drawAABB(const std::vector<glm::vec4> &corners) {

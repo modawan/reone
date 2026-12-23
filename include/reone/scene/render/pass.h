@@ -35,6 +35,8 @@ class Mesh;
 class Texture;
 
 struct GraphicsOptions;
+struct GrassInstance;
+struct GrassLook;
 struct LocalUniforms;
 struct Material;
 
@@ -73,13 +75,6 @@ struct ParticleInstance {
     glm::vec4 color {1.0f};
     glm::vec3 right {0.0f};
     glm::vec3 up {0.0f};
-};
-
-struct GrassInstance {
-    int variant {0};
-    glm::vec3 position {0.0f};
-    glm::vec2 lightmapUV {0.0f};
-    glm::vec2 sway {0.0f}; /**< how far the top leans along x and y */
 };
 
 class IRenderPass {
@@ -127,13 +122,7 @@ public:
                                    const glm::mat4 &transformInv,
                                    const glm::vec4 &color) = 0;
 
-    virtual void drawGrass(float radius,
-                           float quadSize,
-                           const glm::vec3 &selfIllumColor,
-                           bool affectedByFog,
-                           graphics::Texture &texture,
-                           std::optional<std::reference_wrapper<graphics::Texture>> &lightmap,
-                           const std::vector<GrassInstance> &instances) = 0;
+    virtual void drawGrass(const graphics::GrassLook &look, const std::vector<graphics::GrassInstance> &instances) = 0;
 
     virtual void drawAABB(const std::vector<glm::vec4> &corners) = 0;
 

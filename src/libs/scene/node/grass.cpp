@@ -30,6 +30,7 @@
 #include "reone/resource/di/services.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/render/pass.h"
 
 using namespace reone::graphics;
 
@@ -142,20 +143,18 @@ void GrassSceneNode::render(IRenderPass &pass) {
     if (_visible.empty()) {
         return;
     }
-    std::optional<std::reference_wrapper<Texture>> lightmap;
+    std::shared_ptr<Texture> lightmap;
     if (_hasLightmapUV && !_aabbNode.mesh()->lightmap.empty()) {
-        lightmap = *_resourceSvc.textures.get(_aabbNode.mesh()->lightmap, TextureUsage::Lightmap);
+        lightmap = _resourceSvc.textures.get(_aabbNode.mesh()->lightmap, TextureUsage::Lightmap);
     }
-    for (size_t first = 0; first < _visible.size(); first += kMaxGrassClusters) {
-        const auto count = std::min<size_t>(kMaxGrassClusters, _visible.size() - first);
-        pass.drawGrass(kMaxClusterDistance,
-                       _properties.quadSize,
-                       _properties.selfIllumColor,
-                       _sceneGraph.isFogEnabled(),
-                       *_properties.texture,
-                       lightmap,
-                       std::vector<GrassInstance>(_visible.begin() + first, _visible.begin() + first + count));
-    }
+    const GrassLook look {
+        .radius = kMaxClusterDistance,
+        .quadSize = _properties.quadSize,
+        .selfIllumColor = _properties.selfIllumColor,
+        .affectedByFog = _sceneGraph.isFogEnabled(),
+        .texture = *_properties.texture,
+        .lightmap = lightmap.get()};
+    pass.drawGrass(look, _visible);
 }
 
 int GrassSceneNode::getNumClustersInFace(float area) const {

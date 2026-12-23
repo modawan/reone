@@ -92,13 +92,7 @@ public:
                            const glm::mat4 &transformInv,
                            const glm::vec4 &color) override;
 
-    void drawGrass(float radius,
-                   float quadSize,
-                   const glm::vec3 &selfIllumColor,
-                   bool affectedByFog,
-                   graphics::Texture &texture,
-                   std::optional<std::reference_wrapper<graphics::Texture>> &lightmap,
-                   const std::vector<GrassInstance> &instances) override;
+    void drawGrass(const graphics::GrassLook &look, const std::vector<graphics::GrassInstance> &instances) override;
 
     void drawAABB(const std::vector<glm::vec4> &corners) override;
 
