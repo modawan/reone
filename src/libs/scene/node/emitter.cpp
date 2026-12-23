@@ -195,8 +195,7 @@ void EmitterSceneNode::update(float dt) {
     spawnParticles(dt);
 
     for (auto &child : _children) {
-        auto particle = static_cast<ParticleSceneNode *>(child);
-        particle->update(dt);
+        child->update(dt);
     }
 }
 
@@ -412,8 +411,10 @@ void EmitterSceneNode::rearmSingle() {
     auto emitter = _modelNode.emitter();
     if (emitter && emitter->updateMode == ModelNode::Emitter::UpdateMode::Single) {
         for (SceneNode *child : _children) {
-            auto *particle = static_cast<ParticleSceneNode *>(child);
-            _particlePool.push_back(particle);
+            if (child->type() == SceneNodeType::Particle) {
+                auto *particle = static_cast<ParticleSceneNode *>(child);
+                _particlePool.push_back(particle);
+            }
         }
         _children.clear();
         doSpawnParticle();
@@ -441,6 +442,7 @@ void EmitterSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNod
 
     auto particles = std::vector<ParticleInstance>(leafs.size());
     for (size_t i = 0; i < leafs.size(); ++i) {
+        assert(leafs[i]->type() == SceneNodeType::Particle);
         const auto particle = static_cast<ParticleSceneNode *>(leafs[i]);
         particles[i].frame = particle->frame();
         particles[i].position = particle->origin();
