@@ -159,6 +159,29 @@ TEST(SoundOpener, should_take_the_wrapped_wav_only_with_both_its_riff_and_its_wa
     }
 }
 
+TEST(SoundOpener, should_decode_a_wrapped_wav_from_where_the_stream_stands_and_start_it_over_there) {
+    // given a wrapped WAV with sixteen bytes before it
+    auto bytes = std::string(16, '\x7f') + wrappedWav("\x10\x20\x30");
+    auto sound = MemoryInputStream(bytes);
+    sound.seek(16, SeekOrigin::Begin);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    EXPECT_CALL(mp3DecoderFactory, create(_)).Times(0);
+
+    // when
+    auto decoder = openSound(sound, SoundFormat::Wav, WavReader::kWholeRun, mp3DecoderFactory);
+
+    // then
+    ASSERT_TRUE(static_cast<bool>(decoder));
+    for (int i = 0; i < 2; ++i) {
+        SCOPED_TRACE(i);
+        auto run = decoder->decode();
+        ASSERT_TRUE(run.has_value());
+        EXPECT_EQ("\x10\x20\x30", std::string(run->samples.begin(), run->samples.end()));
+        EXPECT_FALSE(decoder->decode().has_value());
+        decoder->rewind();
+    }
+}
+
 TEST(SoundOpener, should_refuse_ogg_and_flac_whatever_the_format_assumed) {
     // given
     auto ogg = std::string("OggS") + std::string(60, '\0');

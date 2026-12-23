@@ -36,10 +36,13 @@ enum class SoundFormat {
 /**
  * A decoder for the sound \p sound holds from where it stands, chosen by what
  * its first bytes say it is: a WAV, the games' wrapped WAV or an MP3. Where
- * they say nothing clear, it is taken to be \p assumed. No more than its
- * first 482 bytes are looked at, and the stream is left where it stood for
- * the decoder, which reads it alone from then on. The stream must outlive
- * the decoder.
+ * they say nothing clear, it is taken to be \p assumed.
+ *
+ * No more than its first 482 bytes are looked at to choose, and the stream is
+ * then put back where it stood. Making the decoder may read on from there, as
+ * a WAV is read up to its samples, so where the stream stands on return
+ * depends on the decoder. The decoder alone reads the stream from then on,
+ * and the stream must outlive it.
  *
  * @param wavRunSize the most of a WAV's PCM or IMA ADPCM data one run holds,
  *        as WavReader takes it: WavReader::kWholeRun for the whole sound in

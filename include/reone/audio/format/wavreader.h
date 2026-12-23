@@ -51,8 +51,9 @@ public:
     }
 
     /**
-     * Reads the WAV up to its samples and gives a decoder for them, or nothing
-     * when it has no data chunk. An MP3 in a WAV is decoded as an MP3.
+     * Reads the WAV from where the stream stands up to its samples and gives a
+     * decoder for them, or nothing when it has no data chunk. An MP3 in a WAV
+     * is decoded as an MP3.
      *
      * The decoder reads the samples from the stream a run at a time, as it
      * is asked for them. The stream is then read by the decoder alone and
