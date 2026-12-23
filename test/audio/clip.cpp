@@ -284,6 +284,45 @@ TEST(IncrementalClip, turned_from_looping_and_back_starts_over_from_its_first_sa
     EXPECT_EQ(expected, samples);
 }
 
+TEST(IncrementalClip, turned_from_looping_and_back_before_its_end_was_decoded_goes_on_into_the_next_time_through) {
+    JobService jobs(workers(1));
+    MockClock clock;
+    auto sound = std::make_shared<TestSound>(soundOf(600));
+    IncrementalClip clip("mus", {sound->source()}, jobs, clock);
+    clip.setLooping(true, 0);
+    pollUntil(clip, [&]() {
+        clip.refill(0.0f, 1.0f, false);
+        return clip.stats().pendingBytes >= 500;
+    });
+    auto samples = takeAll(clip);
+
+    // The decoder is a hundred samples short of the end of the first time
+    // through: nothing of the next has been decoded, and nothing is dropped.
+    clip.setLooping(false, 0);
+    clip.setLooping(true, 0);
+    std::vector<int> passes;
+    pollUntil(clip, [&]() {
+        while (auto chunk = clip.take()) {
+            samples.insert(samples.end(), chunk->samples.begin(), chunk->samples.end());
+            if (passes.empty() || passes.back() != chunk->pass) {
+                passes.push_back(chunk->pass);
+            }
+        }
+        clip.refill(0.0f, 1.0f, false);
+        return samples.size() >= 1300;
+    });
+
+    auto once = sound->samples();
+    ByteBuffer expected;
+    while (expected.size() < samples.size()) {
+        expected.insert(expected.end(), once.begin(), once.end());
+    }
+    expected.resize(samples.size());
+    EXPECT_EQ(expected, samples);
+    // A time through that was decoded and thrown away would be missing here.
+    EXPECT_EQ((std::vector<int> {0, 1, 2}), passes);
+}
+
 TEST(IncrementalClip, does_not_start_a_looping_sound_over_again_once_it_has_started_over_and_given_nothing) {
     JobService jobs(workers(1));
     MockClock clock;
