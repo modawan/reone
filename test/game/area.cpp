@@ -30,9 +30,12 @@
 #include "reone/game/object/door.h"
 #include "reone/game/object/placeable.h"
 #include "reone/game/room.h"
+#include "reone/graphics/animation.h"
+#include "reone/graphics/model.h"
 #include "reone/graphics/texture.h"
 #include "reone/graphics/walkmesh.h"
 #include "reone/scene/collision.h"
+#include "reone/scene/node/model.h"
 #include "reone/scene/node/walkmesh.h"
 #include "reone/system/exception/validation.h"
 
@@ -54,6 +57,10 @@ bool reone::game::TestGameModule::isSafeLocationPoint(const Area &area, const gl
 
 glm::vec3 reone::game::TestGameModule::placedCreaturePosition(const Area &area, const glm::vec3 &position, const Creature &creature) {
     return area.placedCreaturePosition(position, creature);
+}
+
+void reone::game::TestGameModule::updateReleasedPresentation(Area &area, float dt) {
+    area.updateReleasedPresentation(dt);
 }
 
 namespace {
@@ -134,6 +141,30 @@ struct WallsFixture : AreaFixture {
         walker = game->newCreature();
     }
 };
+
+TEST(Area, a_released_effect_goes_once_the_last_particle_of_its_emitter_has) {
+    AreaFixture fixture;
+    scene::TestScene effects;
+    auto root = std::make_shared<graphics::ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    scene::addEmitterNode(*root, 1, "OmenEmitter01", graphics::ModelNode::Emitter::UpdateMode::Single, 1.0f);
+    auto effect = effects.scene->newModel(
+        std::make_shared<graphics::Model>("omen", 0, root, std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f), scene::ModelUsage::Projectile);
+    effect->update(0.5f);
+    fixture.area->releaseEffectModel(effect);
+
+    EXPECT_CALL(fixture.sceneGraph, removeRoot(An<scene::ModelSceneNode &>())).Times(0);
+    TestGameModule::updateReleasedPresentation(*fixture.area, 0.0f);
+    // The particle dies in the first of these, and is taken away in the next.
+    effect->update(0.5f);
+    TestGameModule::updateReleasedPresentation(*fixture.area, 0.0f);
+    Mock::VerifyAndClearExpectations(&fixture.sceneGraph);
+
+    EXPECT_CALL(fixture.sceneGraph, removeRoot(Matcher<scene::ModelSceneNode &>(Ref(*effect))));
+    effect->update(0.0f);
+    TestGameModule::updateReleasedPresentation(*fixture.area, 0.0f);
+    // Checked here, since the area also removes what it still has as it goes.
+    Mock::VerifyAndClearExpectations(&fixture.sceneGraph);
+}
 
 TEST(Area, get_object_by_tag_should_keep_insertion_order) {
     TestEngine engine;

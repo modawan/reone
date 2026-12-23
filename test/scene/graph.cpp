@@ -268,6 +268,43 @@ TEST(SceneGraph, blended_meshes_that_write_depth_are_drawn_once_and_apart_from_t
     EXPECT_EQ((Draws {{&roomAdditive, MaterialType::TransparentModel}}), fixture.drawnBy(RenderPassName::TransparentGeometry));
 }
 
+// Models with a Single emitter each at x, and one at 0 with a see-through mesh.
+TEST(SceneGraph, particles_in_view_are_drawn_after_the_transparent_meshes_in_the_order_of_their_emitters) {
+    struct Recorder : NullRenderPass {
+        std::vector<std::string> drawn;
+
+        void draw(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &) override { drawn.emplace_back("mesh"); }
+        void drawParticles(Texture &, FaceCullMode, bool, const glm::ivec2 &, const std::vector<ParticleInstance> &particles) override {
+            for (const auto &particle : particles) {
+                drawn.push_back("particle at " + std::to_string(static_cast<int>(particle.position.x)));
+            }
+        }
+    };
+    PassFixture fixture;
+    for (const float x : {2.0f, 1000.0f, 1.0f}) {
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        addEmitterNode(*root, 1, "emitter_node", ModelNode::Emitter::UpdateMode::Single, 1.0f, glm::vec3(x, 0.0f, 0.0f))->emitter()->textureName = "additive";
+        fixture.models.push_back(root);
+        auto model = fixture.scene->newModel(std::make_shared<Model>("sparks", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Placeable);
+        model->setCullingEnabled(false);
+        fixture.scene->addRoot(model);
+    }
+    fixture.addModel("window", ModelUsage::Room, "additive");
+    auto camera = fixture.scene->newCamera();
+    camera->setOrthographicProjection(-10.0f, 10.0f, -10.0f, 10.0f, -10.0f, 10.0f);
+    fixture.scene->setActiveCamera(camera.get());
+    const auto drawn = [&fixture]() {
+        fixture.scene->update(0.0f);
+        Recorder pass;
+        fixture.scene->renderTransparent(pass);
+        return pass.drawn;
+    };
+
+    EXPECT_EQ((std::vector<std::string> {"mesh", "particle at 2", "particle at 1"}), drawn());
+    fixture.graphicsOpt.particles = false;
+    EXPECT_EQ((std::vector<std::string> {"mesh"}), drawn());
+}
+
 TEST(SceneGraph, a_scene_with_no_blended_mesh_that_writes_depth_draws_no_pass_for_them) {
     PassFixture fixture;
     fixture.addModel("room_opaque", ModelUsage::Room, "opaque");
