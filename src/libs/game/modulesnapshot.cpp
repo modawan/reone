@@ -751,6 +751,14 @@ std::optional<SerializedScriptSituation> exportScriptSituation(
         case script::VariableType::Effect: {
             auto effect = std::dynamic_pointer_cast<SavedEffectValue>(value.engineType);
             auto liveEffect = std::dynamic_pointer_cast<Effect>(value.engineType);
+            if (!value.engineType) {
+                // An effect variable that was never set is saved as an effect of no type or creator.
+                EffectInstance unset;
+                unset.creatorId = kSavedEffectInvalidObjectId;
+                saved.type = static_cast<int8_t>(SavedVmStackType::Effect);
+                saved.payload = std::move(unset);
+                break;
+            }
             if (!liveEffect) {
                 error = "live VM effect has an unsupported engine value";
                 return std::nullopt;

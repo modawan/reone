@@ -1211,7 +1211,9 @@ void EffectInstance::materialize() {
 
 EffectInstance EffectInstance::linkedChild(const std::shared_ptr<Effect> &child) const {
     EffectInstance result = child->saveFacingInstance();
-    if (!std::dynamic_pointer_cast<SavedEffectValue>(child)) {
+    // A saved member is built again from its record. One of no type has nothing
+    // to build, and is rejected like any other effect of no type.
+    if (!std::dynamic_pointer_cast<SavedEffectValue>(child) || result.serializedType == 0) {
         result.effect = child;
     }
     result.id = id;
