@@ -136,11 +136,13 @@ ModelPreparation::ModelPreparation(IJobService &jobs,
                                    const std::vector<std::string> &names,
                                    std::uint64_t world,
                                    const std::function<bool(const std::string &)> &held,
-                                   std::shared_ptr<const Held> heldSuperModels) :
+                                   std::shared_ptr<const Held> heldSuperModels,
+                                   std::shared_ptr<TexturePreparation> textures) :
     _jobs(jobs),
     _budget(std::move(budget)),
     _world(world),
     _heldSuperModels(std::move(heldSuperModels)),
+    _textures(std::move(textures)),
     _state(std::make_shared<State>()) {
     std::vector<std::string> asked;
     std::unordered_set<std::string> heldNames;
@@ -171,6 +173,12 @@ ModelPreparation::~ModelPreparation() {
             _jobs.cancel(job);
         }
     }
+    // The textures decoded ahead with the models are let go with them. A
+    // job still reading a model holds them to ask of them, and would keep
+    // what they made until it ends.
+    if (_textures) {
+        _textures->close();
+    }
     // A job still running keeps the table its slot is in: what the others
     // made is let go now, off the lock, and not when that job ends.
     std::vector<std::unique_ptr<Parsed>> made;
@@ -187,8 +195,8 @@ std::shared_ptr<Job> ModelPreparation::submit(const std::string &name, std::shar
     request.name = "read model " + name;
     request.priority = priority;
     request.world = _world;
-    auto job = submitJob(_jobs, std::move(request), [state = _state, view, budget = _budget, held = _heldSuperModels, name](const JobContext &context) mutable {
-        read(*state, *view, budget, held.get(), name, context);
+    auto job = submitJob(_jobs, std::move(request), [state = _state, view, budget = _budget, held = _heldSuperModels, textures = _textures, name](const JobContext &context) mutable {
+        read(*state, view, budget, held.get(), textures.get(), name, context);
         view.reset();
     });
     _reading.push_back(job);
@@ -200,16 +208,17 @@ std::shared_ptr<Job> ModelPreparation::submit(const std::string &name, std::shar
 // one not started takes it from under its job, and the job leaves it. The
 // asker has in hand a model it holds as the view would read it.
 void ModelPreparation::read(State &state,
-                            IResources &view,
+                            const std::shared_ptr<IResources> &view,
                             const std::shared_ptr<MemoryBudget> &budget,
                             const Held *heldSuperModels,
+                            TexturePreparation *textures,
                             std::string name,
                             const JobContext &context) {
     bool named = true;
     while (!name.empty() && !context.cancelled()) {
         if (!named && heldSuperModels) {
             auto held = heldSuperModels->find(name);
-            if (held != heldSuperModels->end() && ResourceReads().adopt(view, held->second)) {
+            if (held != heldSuperModels->end() && ResourceReads().adopt(*view, held->second)) {
                 std::lock_guard<std::mutex> lock {state.mutex};
                 ++state.stats.superModelsHeld;
                 return;
@@ -229,7 +238,9 @@ void ModelPreparation::read(State &state,
             slot->progress = Slot::Progress::Running;
         }
 
-        name = readClaimed(state, *slot, view, budget, name);
+        // A scene shows the meshes of the model that was named, and none of
+        // a model it is built on: only its textures are asked for.
+        name = readClaimed(state, *slot, view, budget, named ? textures : nullptr, name);
         named = false;
     }
 }
@@ -240,8 +251,9 @@ void ModelPreparation::read(State &state,
 // running would be waited for, or come back to, for ever.
 std::string ModelPreparation::readClaimed(State &state,
                                           Slot &slot,
-                                          IResources &view,
+                                          const std::shared_ptr<IResources> &view,
                                           const std::shared_ptr<MemoryBudget> &budget,
+                                          TexturePreparation *textures,
                                           const std::string &name) {
     struct Outcome {
         State &state;
@@ -267,26 +279,40 @@ std::string ModelPreparation::readClaimed(State &state,
             }
             state.changed.notify_all();
         }
-    } outcome {state, slot};
+    };
 
-    try {
-        outcome.parsed = std::make_unique<Parsed>();
-        outcome.parsed->memory = MemoryReservation(budget);
-        ResourceReads reads;
-        outcome.parsed->model = readModel(view, name, reads, outcome.parsed->failure, &outcome.parsed->memory);
-        outcome.parsed->reads = reads.records();
-        auto builtOn = outcome.parsed->model ? outcome.parsed->model->superModelName() : std::string();
-        outcome.progress = Slot::Progress::Read;
-        return builtOn;
-    } catch (const MemoryBudgetExceededException &e) {
-        // Too large for the budget ever to hold when what it needed by then
-        // passes the limit; otherwise there was no room for it this time.
-        outcome.leftFor = e.needed() > budget->limit() ? Slot::LeftFor::Oversized : Slot::LeftFor::NoRoom;
-        outcome.needed = e.needed();
-    } catch (...) {
-        // Whoever asks for the model reads it, and meets the failure there.
+    std::string builtOn;
+    {
+        Outcome outcome {state, slot};
+        try {
+            outcome.parsed = std::make_unique<Parsed>();
+            outcome.parsed->memory = MemoryReservation(budget);
+            ResourceReads reads;
+            outcome.parsed->model = readModel(*view, name, reads, outcome.parsed->failure, &outcome.parsed->memory);
+            outcome.parsed->reads = reads.records();
+            if (outcome.parsed->model) {
+                builtOn = outcome.parsed->model->superModelName();
+                if (textures) {
+                    // Before the model is anyone else's to take: whoever
+                    // takes it finds its textures asked for. Asking looks
+                    // nothing up.
+                    textures->request(*outcome.parsed->model, view);
+                }
+            }
+            outcome.progress = Slot::Progress::Read;
+        } catch (const MemoryBudgetExceededException &e) {
+            // Too large for the budget ever to hold when what it needed by then
+            // passes the limit; otherwise there was no room for it this time.
+            outcome.leftFor = e.needed() > budget->limit() ? Slot::LeftFor::Oversized : Slot::LeftFor::NoRoom;
+            outcome.needed = e.needed();
+        } catch (...) {
+            // Whoever asks for the model reads it, and meets the failure there.
+        }
+        if (outcome.progress != Slot::Progress::Read) {
+            return std::string();
+        }
     }
-    return std::string();
+    return builtOn;
 }
 
 ModelPreparation::Look ModelPreparation::look(const std::string &name, bool wait, const IResources *sources) {
@@ -457,6 +483,7 @@ void Models::clear() {
     _superModels.clear();
     _preparation.reset();
     _waiting.reset();
+    _textures.endPreparation();
 }
 
 std::shared_ptr<ModelPreparation> Models::readAhead(std::shared_ptr<IResources> view,
@@ -479,20 +506,26 @@ std::shared_ptr<ModelPreparation> Models::readAhead(std::shared_ptr<IResources> 
         }
     }
     const IResources &sources = *view;
+    // The textures the models' meshes name are decoded ahead with them,
+    // through the same list and against the same budget.
+    auto textures = _textures.readAhead(world, _preparationMemory);
     return std::make_shared<ModelPreparation>(
         *_jobs, _preparationMemory, std::move(view), names, world, [this, &sources](const std::string &name) {
             auto cached = _cache.find(name);
             return cached && cached->reads.currentIn(sources);
         },
-        std::move(heldSuperModels));
+        std::move(heldSuperModels),
+        std::move(textures));
 }
 
 void Models::adopt(std::shared_ptr<ModelPreparation> preparation) {
     endPreparation();
+    _textures.adopt(preparation ? preparation->textures() : nullptr);
     _preparation = std::move(preparation);
 }
 
 void Models::endPreparation() {
+    _textures.endPreparation();
     if (!_preparation) {
         return;
     }

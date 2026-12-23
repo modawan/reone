@@ -37,6 +37,7 @@ class Model;
 
 namespace resource {
 
+class TexturePreparation;
 class Textures;
 
 class IModels {
@@ -82,6 +83,9 @@ public:
  * the thread that asked reads it, and the job finds it claimed and leaves it.
  * What that thread reads is its own and never kept here. Models judges whether
  * the game would read each model from the same sources before it takes it.
+ *
+ * A model that was named has the textures its meshes name asked for as it
+ * is read, where textures are decoded ahead with it.
  *
  * What is read is held against a memory budget from before its files are
  * read until it is taken or let go. A model the budget has no room for is
@@ -145,6 +149,9 @@ public:
      * already, which it is asked about here and now. A model found to be
      * built on one of heldSuperModels is not read either, when the view would
      * read that one from the sources it was read from: the asker has it.
+     *
+     * @param textures where the textures the models named name are asked
+     *                 for, each as its model is read; none are without it
      */
     ModelPreparation(IJobService &jobs,
                      std::shared_ptr<MemoryBudget> budget,
@@ -152,8 +159,12 @@ public:
                      const std::vector<std::string> &names,
                      std::uint64_t world,
                      const std::function<bool(const std::string &)> &held = nullptr,
-                     std::shared_ptr<const Held> heldSuperModels = nullptr);
+                     std::shared_ptr<const Held> heldSuperModels = nullptr,
+                     std::shared_ptr<TexturePreparation> textures = nullptr);
     ~ModelPreparation();
+
+    /** The textures decoded ahead with the models, if any are. */
+    const std::shared_ptr<TexturePreparation> &textures() const { return _textures; }
 
     // What follows is for the thread that owns the models.
 
@@ -228,23 +239,25 @@ private:
     std::shared_ptr<MemoryBudget> _budget;
     std::uint64_t _world;
     std::shared_ptr<const Held> _heldSuperModels;
+    std::shared_ptr<TexturePreparation> _textures;
     std::shared_ptr<State> _state;
     /** Jobs that may not have ended: for the thread that owns the models. */
     std::vector<std::shared_ptr<Job>> _reading;
 
     std::shared_ptr<Job> submit(const std::string &name, std::shared_ptr<IResources> view, JobPriority priority);
 
-    static void read(State &state, IResources &view, const std::shared_ptr<MemoryBudget> &budget, const Held *heldSuperModels, std::string name, const JobContext &context);
-    static std::string readClaimed(State &state, Slot &slot, IResources &view, const std::shared_ptr<MemoryBudget> &budget, const std::string &name);
+    static void read(State &state, const std::shared_ptr<IResources> &view, const std::shared_ptr<MemoryBudget> &budget, const Held *heldSuperModels, TexturePreparation *textures, std::string name, const JobContext &context);
+    static std::string readClaimed(State &state, Slot &slot, const std::shared_ptr<IResources> &view, const std::shared_ptr<MemoryBudget> &budget, TexturePreparation *textures, const std::string &name);
 };
 
 class Models : public IModels, boost::noncopyable {
 public:
     /**
      * The most that models being read ahead, and those read and not yet
-     * asked for, may hold at once. A choice: several times what the rooms of
-     * the largest areas come to, so that a whole area is read ahead, and
-     * small beside the memory the game has to run in.
+     * asked for, may hold at once, together with the textures decoded ahead
+     * for them. A choice: several times what the rooms of the largest areas
+     * come to, so that a whole area is read ahead, and small beside the
+     * memory the game has to run in.
      */
     static constexpr std::uint64_t kPreparationMemoryLimit = 128ull * 1024 * 1024;
 
