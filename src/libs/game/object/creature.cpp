@@ -7013,14 +7013,13 @@ bool Creature::detectsBySight(const Creature &target, bool invisible, bool repor
     const int run = _movementType == MovementType::Run ? kRunningAwarenessPenalty : 0;
     total += run;
     int facing = 0;
-    auto leader = _game.party().getLeader();
     const glm::vec3 toTarget {target._position - _position};
     const float yaw = getFacing();
     const glm::vec3 forward {-std::sin(yaw), std::cos(yaw), 0.0f};
     const float cosine = glm::dot(glm::length(toTarget) > 0.0f ? glm::normalize(toTarget) : toTarget, forward);
-    // An NPC is worse at spotting the controlled creature behind it: TSL
-    // has a rear blind spot, KotOR a rear arc.
-    if (leader.get() != this && leader.get() == &target) {
+    // Every creature is worse at spotting one behind it, whoever hides or
+    // looks: TSL has a rear blind spot, KotOR a rear arc.
+    if (toTarget != glm::vec3(0.0f)) {
         if (_game.isTSL()) {
             const float angle = glm::degrees(std::acos(std::clamp(cosine, -1.0f, 1.0f)));
             if (angle >= std::max(0.0f, 180.0f - _blindSpot / 2.0f)) {
@@ -7043,6 +7042,7 @@ bool Creature::detectsBySight(const Creature &target, bool invisible, bool repor
         return false;
     }
 
+    const auto leader = _game.party().getLeader();
     if (report && (leader.get() == this || leader.get() == &target)) {
         reportStealthDetection(target, _perceptionRolls.spot, hide, aware, rank,
                                observerStill, targetStill, -distance, facing, run, combat);
