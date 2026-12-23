@@ -45,7 +45,6 @@
 #include "reone/scene/render/pipeline.h"
 #include "reone/system/logutil.h"
 #include "reone/system/profilezone.h"
-#include "reone/system/randomutil.h"
 
 using namespace reone::graphics;
 
@@ -367,7 +366,7 @@ SceneGraph::WindField SceneGraph::randomWindField() {
     for (const auto &[size, strength] : kLayers) {
         for (int x = 0; x < kNumWindCells; x += size) {
             for (int y = 0; y < kNumWindCells; y += size) {
-                const float value = randomFloat(0.0f, strength);
+                const float value = _windRandom.nextFloat(0.0f, strength);
                 for (int i = x; i < x + size; ++i) {
                     for (int j = y; j < y + size; ++j) {
                         field[i][j] += value;
@@ -1046,8 +1045,8 @@ void SceneGraph::renderTransparent(IRenderPass &pass) {
     for (auto *mesh : _transparentMeshes) {
         mesh->render(pass);
     }
-    // Particles are left out here and not where they move, so that emitters
-    // take the same random numbers with the option off.
+    // Particles are left out here and not where they move, so that they are
+    // under way when the option is turned on again.
     if (_graphicsOpt.particles) {
         R_PROFILE_ZONE("particles");
         for (const auto *emitter : _emitters) {
@@ -2025,7 +2024,7 @@ std::shared_ptr<TriggerSceneNode> SceneGraph::newTrigger(std::vector<glm::vec3> 
 }
 
 std::shared_ptr<EmitterSceneNode> SceneGraph::newEmitter(ModelNode &modelNode) {
-    auto node = newSceneNode<EmitterSceneNode, ModelNode &>(modelNode);
+    auto node = newSceneNode<EmitterSceneNode, ModelNode &, VisualRandom>(modelNode, _random.split());
     node->init();
     return std::move(node);
 }

@@ -26,7 +26,6 @@
 #include "reone/scene/node/camera.h"
 #include "reone/scene/particleutil.h"
 #include "reone/scene/render/pass.h"
-#include "reone/system/randomutil.h"
 
 using namespace reone::graphics;
 
@@ -242,25 +241,25 @@ void EmitterSceneNode::spawnParticle() {
     restartParticle(particle);
 }
 
-glm::vec3 EmitterSceneNode::randomBirthplace() const {
+glm::vec3 EmitterSceneNode::randomBirthplace() {
     // The sizes are in centimetres.
     const float halfW = 0.005f * _size.x;
     const float halfH = 0.005f * _size.y;
     // Braces take the random numbers in order, which parentheses leave to the compiler.
-    return glm::vec3 {randomFloat(-halfW, halfW), randomFloat(-halfH, halfH), 0.0f};
+    return glm::vec3 {_random.nextFloat(-halfW, halfW), _random.nextFloat(-halfH, halfH), 0.0f};
 }
 
 // Puts a particle back at its birth, but for its look, which follows at its
 // next update.
-void EmitterSceneNode::restartParticle(Particle &particle) const {
+void EmitterSceneNode::restartParticle(Particle &particle) {
     particle.lifetime = 0.0f;
     particle.position = randomBirthplace();
 
     const float halfSpread = 0.5f * _spread;
-    const float angle1 = randomFloat(-halfSpread, halfSpread);
-    const float angle2 = randomFloat(-halfSpread, halfSpread);
+    const float angle1 = _random.nextFloat(-halfSpread, halfSpread);
+    const float angle2 = _random.nextFloat(-halfSpread, halfSpread);
     const glm::vec3 dir(glm::sin(angle1), glm::sin(angle2), glm::cos(angle1) * glm::cos(angle2));
-    particle.velocity = (_velocity + randomFloat(0.0f, _randomVelocity)) * dir;
+    particle.velocity = (_velocity + _random.nextFloat(0.0f, _randomVelocity)) * dir;
 
     particle.frame = _frameStart;
     if (_fps > 0.0f) {
@@ -272,8 +271,8 @@ int EmitterSceneNode::fountainSpawnCount(float elapsed) {
     float effectiveRate = _birthrate;
     int randomRange = static_cast<int>(glm::round(_randomBirthrate));
     if (randomRange > 0) {
-        bool add = randomInt(0, 1) != 0;
-        int variation = randomInt(0, randomRange - 1);
+        bool add = _random.nextInt(0, 1) != 0;
+        int variation = _random.nextInt(0, randomRange - 1);
         effectiveRate += add ? variation : -variation;
         effectiveRate = glm::max(0.0f, effectiveRate);
     }
@@ -333,8 +332,8 @@ void EmitterSceneNode::spawnLightningParticles() {
     for (int i = 1; i < _lightningSubDiv + 1; ++i) {
         glm::vec3 dir(glm::normalize(emitterSpaceRefPos - segments[i - 1].first));
         glm::vec3 offset {
-            randomFloat(-halfRadius, halfRadius),
-            randomFloat(-halfRadius, halfRadius),
+            _random.nextFloat(-halfRadius, halfRadius),
+            _random.nextFloat(-halfRadius, halfRadius),
             0.0f};
         segments[i - 1].second = segments[i - 1].first + segmentLength * dir + offset;
         segments[i].first = segments[i - 1].second;

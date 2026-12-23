@@ -148,6 +148,9 @@ std::shared_ptr<graphics::ModelNode> addEmitterNode(graphics::ModelNode &parent,
                                                     const glm::vec3 &position = glm::vec3(0.0f),
                                                     const glm::quat &orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 
+/** Whether \p block takes none of the random numbers that the game rolls by. */
+bool leavesDiceAlone(const std::function<void()> &block);
+
 /** Keeps the names of the events it hears. */
 class EventRecorder : public IAnimationEventListener {
 public:

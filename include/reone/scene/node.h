@@ -141,8 +141,7 @@ protected:
     SceneNode *_parent {nullptr};
     /**
      * In insertion order, so children update and draw in the same order on
-     * every run. Emitters draw from the shared random generator as they spawn
-     * particles, and transparent geometry is composited in this order.
+     * every run. Transparent geometry is composited in this order.
      */
     std::vector<SceneNode *> _children;
 

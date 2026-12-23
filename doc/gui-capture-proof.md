@@ -40,12 +40,13 @@ first pass exists only under the temporary runtime folder used for comparison.
 By default the scene is on. Pass `-NoWorld` when comparing captures between
 builds: it emits `graphics off` so world rendering does not enter the
 comparison. In that mode the harness also emits `seed 1337` before every state.
-Each game-and-resolution batch runs in one engine process with one random
-generator, so seeding only once per run lets drift accumulate from earlier
-states. The visible symptom can be two builds disagreeing on the contents of a
-list while every frame, baseline, margin and alignment axis still matches to
-the pixel. Reseeding per state prevents that earlier-state exposure; it does not
-identify the ultimate source of any irreproducibility.
+Each game-and-resolution batch runs in one engine process, and everything the
+game rolls comes from one generator, so seeding only once per run lets drift
+accumulate from earlier states. The visible symptom can be two builds
+disagreeing on the contents of a list while every frame, baseline, margin and
+alignment axis still matches to the pixel. Reseeding per state prevents that
+earlier-state exposure; it does not identify the ultimate source of any
+irreproducibility.
 
 The matrix covers both games at 1024x768 and 3440x1440: startup movie frames,
 main menu, every character-generation window, the gameplay HUD and populated

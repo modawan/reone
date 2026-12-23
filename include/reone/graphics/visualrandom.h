@@ -40,6 +40,18 @@ public:
         return (_state >> 16) & 0x7fff;
     }
 
+    /** From \p min up to \p max. */
+    float nextFloat(float min, float max) { return min + (max - min) * (static_cast<float>(next()) / 32768.0f); }
+
+    /** From \p min to \p max, both included, where \p max is not the lower and less than 32768 away. */
+    int nextInt(int min, int max) { return min + static_cast<int>(next() % static_cast<uint32_t>(max - min + 1)); }
+
+    /** A sequence for another user, seeded by the next numbers of this one. */
+    VisualRandom split() {
+        const uint32_t high = next();
+        return VisualRandom((high << 15) | next());
+    }
+
 private:
     uint32_t _state;
 };

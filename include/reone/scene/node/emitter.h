@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "reone/graphics/visualrandom.h"
 #include "reone/system/timer.h"
 
 #include "modelnode.h"
@@ -48,6 +49,7 @@ class EmitterSceneNode : public ModelNodeSceneNode {
 public:
     EmitterSceneNode(
         graphics::ModelNode &modelNode,
+        graphics::VisualRandom random,
         ISceneGraph &sceneGraph,
         graphics::GraphicsServices &graphicsSvc,
         audio::AudioServices &audioSvc,
@@ -58,7 +60,8 @@ public:
             sceneGraph,
             graphicsSvc,
             audioSvc,
-            resourceSvc) {
+            resourceSvc),
+        _random(random) {
     }
 
     void init();
@@ -181,6 +184,7 @@ private:
     int _detonations {0}; /**< bursts waiting for the next update */
 
     std::vector<Particle> _particles;
+    graphics::VisualRandom _random; /**< its own, so that the order emitters are updated in does not matter */
 
     /** The plain member behind a key of kAnimatedFloats or kAnimatedVectors, or null. */
     float *animatedFloatMember(graphics::ControllerType type);
@@ -200,8 +204,8 @@ private:
     void removeExpiredParticles();
     void spawnParticles(float dt);
     void spawnParticle();
-    glm::vec3 randomBirthplace() const;
-    void restartParticle(Particle &particle) const;
+    glm::vec3 randomBirthplace();
+    void restartParticle(Particle &particle);
     int fountainSpawnCount(float elapsed);
     void spawnLightningParticles();
     void updateParticle(Particle &particle, float dt, bool windy) const;

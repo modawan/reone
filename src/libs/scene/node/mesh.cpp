@@ -38,7 +38,6 @@
 #include "reone/scene/render/pipeline.h"
 #include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
-#include "reone/system/randomutil.h"
 
 using namespace reone::graphics;
 
