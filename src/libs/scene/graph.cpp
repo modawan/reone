@@ -308,13 +308,7 @@ void SceneGraph::update(float dt, std::optional<float> rootsDt) {
         for (auto &root : _modelRoots) {
             root->update(*rootsDt);
         }
-        // Grass is kept round the camera only while the option shows it; it
-        // grows back where the camera is once the option is turned on again.
-        if (_graphicsOpt.grass) {
-            for (auto &root : _grassRoots) {
-                root->update(*rootsDt);
-            }
-        }
+        updateGrass(*rootsDt);
         for (auto &root : _soundRoots) {
             root->update(*rootsDt);
         }
@@ -330,6 +324,18 @@ void SceneGraph::update(float dt, std::optional<float> rootsDt) {
     updateSounds();
     prepareOpaqueLeafs();
     prepareTransparentLeafs();
+}
+
+void SceneGraph::updateGrass(float dt) {
+    R_PROFILE_ZONE("SceneGraph::updateGrass");
+    // Grass is kept round the camera only while the option shows it; it
+    // grows back where the camera is once the option is turned on again.
+    if (!_graphicsOpt.grass) {
+        return;
+    }
+    for (auto &root : _grassRoots) {
+        root->update(dt);
+    }
 }
 
 void SceneGraph::setWind(WindProperties wind) {
@@ -889,8 +895,11 @@ void SceneGraph::renderOpaque(IRenderPass &pass) {
         mesh->render(pass);
     }
     // Draw opaque leafs
-    for (auto &[node, leafs] : _opaqueLeafs) {
-        node->renderLeafs(pass, leafs);
+    {
+        R_PROFILE_ZONE("grass");
+        for (auto &[node, leafs] : _opaqueLeafs) {
+            node->renderLeafs(pass, leafs);
+        }
     }
 
     if (_renderAABB) {

@@ -709,6 +709,7 @@ private:
     // END Surfaces
 
     void cullRoots();
+    void updateGrass(float dt);
 
     /** Which walkmeshes a line-of-sight test considers. */
     enum class LineOfSightScope {
