@@ -491,27 +491,34 @@ std::shared_ptr<ModelPreparation> Models::readAhead(std::shared_ptr<IResources> 
     // A model the cache holds as the view would read it is served by the
     // cache once the game reads from the view: reading it again would make
     // what is already made.
-    //
-    // So is a model found to be built on one the cache holds that way: the
-    // workers are given the lookups of each supermodel the cache holds, and
-    // never the cache itself.
+    const IResources &sources = *view;
+    auto held = [this, &sources](const std::string &name) {
+        auto cached = _cache.find(name);
+        return cached && cached->reads.currentIn(sources);
+    };
+    // With every model named held that way there is nothing to read ahead,
+    // and so no reading: no worker would be given a model, nor a texture by
+    // one. The game asks for each room as it does with no worker to read it.
+    if (std::all_of(names.begin(), names.end(), [&held](const std::string &name) {
+            return name.empty() || held(boost::to_lower_copy(name));
+        })) {
+        debug(LogChannel::Loading, "Models read ahead: none, the %d named are held already", static_cast<int>(names.size()));
+        return nullptr;
+    }
+    // A model found to be built on one the cache holds that way is served
+    // by the cache too: the workers are given the lookups of each supermodel
+    // the cache holds, and never the cache itself.
     auto heldSuperModels = std::make_shared<ModelPreparation::Held>();
     for (const auto &name : _superModels) {
         if (auto cached = _cache.find(name)) {
             heldSuperModels->emplace(name, cached->reads.records());
         }
     }
-    const IResources &sources = *view;
     // The textures the models' meshes name are decoded ahead with them,
     // through the same list and against the same budget.
     auto textures = _textures.readAhead(world, _preparationMemory);
     return std::make_shared<ModelPreparation>(
-        *_jobs, _preparationMemory, std::move(view), names, world, [this, &sources](const std::string &name) {
-            auto cached = _cache.find(name);
-            return cached && cached->reads.currentIn(sources);
-        },
-        std::move(heldSuperModels),
-        std::move(textures));
+        *_jobs, _preparationMemory, std::move(view), names, world, held, std::move(heldSuperModels), std::move(textures));
 }
 
 void Models::adopt(std::shared_ptr<ModelPreparation> preparation) {

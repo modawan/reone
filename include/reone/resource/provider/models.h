@@ -283,7 +283,8 @@ public:
      * Starts reading the models named ahead through a list of sources, for
      * the world given: all but those this provider holds as the list would
      * read them, which it goes on serving once the game reads from the list.
-     * For the thread that owns the models. None without workers.
+     * For the thread that owns the models. None without workers, and none
+     * when it holds every one of them: there is then nothing to read.
      */
     std::shared_ptr<ModelPreparation> readAhead(std::shared_ptr<IResources> view,
                                                 const std::vector<std::string> &names,

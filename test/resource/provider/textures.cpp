@@ -35,6 +35,7 @@
 #include "reone/system/threadutil.h"
 
 #include "../../fixtures/audio.h"
+#include "../../fixtures/gl.h"
 #include "../../fixtures/graphics.h"
 #include "../../fixtures/resource.h"
 #include "../../fixtures/scene.h"
@@ -130,19 +131,10 @@ std::uint64_t pixelsHeld(uint16_t width, uint16_t height) {
 
 // Stands in for the graphics device while a test gives textures to it, and
 // keeps the thread each was given on.
-struct TextureThreadsGL {
+struct TextureThreadsGL : TextureSetupGL {
     static std::vector<std::thread::id> made;
     /// Run as each texture is given to the device.
     static std::function<void()> given;
-
-    decltype(glad_glGenTextures) genTextures {glad_glGenTextures};
-    decltype(glad_glBindTexture) bindTexture {glad_glBindTexture};
-    decltype(glad_glTexParameteri) texParameteri {glad_glTexParameteri};
-    decltype(glad_glTexParameterf) texParameterf {glad_glTexParameterf};
-    decltype(glad_glTexParameterfv) texParameterfv {glad_glTexParameterfv};
-    decltype(glad_glTexImage2D) texImage2D {glad_glTexImage2D};
-    decltype(glad_glGenerateMipmap) generateMipmap {glad_glGenerateMipmap};
-    decltype(glad_glDeleteTextures) deleteTextures {glad_glDeleteTextures};
 
     TextureThreadsGL() {
         made.clear();
@@ -154,24 +146,6 @@ struct TextureThreadsGL {
                 given();
             }
         };
-        glad_glBindTexture = [](GLenum, GLuint) {};
-        glad_glTexParameteri = [](GLenum, GLenum, GLint) {};
-        glad_glTexParameterf = [](GLenum, GLenum, GLfloat) {};
-        glad_glTexParameterfv = [](GLenum, GLenum, const GLfloat *) {};
-        glad_glTexImage2D = [](GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *) {};
-        glad_glGenerateMipmap = [](GLenum) {};
-        glad_glDeleteTextures = [](GLsizei, const GLuint *) {};
-    }
-
-    ~TextureThreadsGL() {
-        glad_glGenTextures = genTextures;
-        glad_glBindTexture = bindTexture;
-        glad_glTexParameteri = texParameteri;
-        glad_glTexParameterf = texParameterf;
-        glad_glTexParameterfv = texParameterfv;
-        glad_glTexImage2D = texImage2D;
-        glad_glGenerateMipmap = generateMipmap;
-        glad_glDeleteTextures = deleteTextures;
     }
 };
 

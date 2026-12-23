@@ -311,6 +311,50 @@ TEST_F(ModelsReadAhead, a_model_the_cache_holds_as_the_destination_would_read_it
     EXPECT_EQ(1, reading->stats().taken);
 }
 
+// A destination the game has been to has every room of it held: nothing is
+// read ahead, so no reading is begun and no worker is given anything.
+TEST_F(ModelsReadAhead, a_destination_whose_every_room_the_cache_holds_is_given_no_reading) {
+    mountGlobal({model("room_a"), model("room_b")});
+    auto heldA = _models->get("room_a");
+    auto heldB = _models->get("room_b");
+    _readThroughGame.clear();
+    const auto done = _jobs.stats().done;
+
+    auto reading = readAhead({"room_a", "ROOM_B"}, view());
+    settle();
+
+    EXPECT_FALSE(reading);
+    EXPECT_EQ(done + 1, _jobs.stats().done) << "the workers ran the job that waits for them, and no other";
+    _models->adopt(reading);
+    auto roomA = _models->poll("room_a");
+    auto roomB = _models->poll("room_b");
+    ASSERT_TRUE(roomA && roomB) << "a room the cache holds is not come back for";
+    EXPECT_EQ(heldA, *roomA);
+    EXPECT_EQ(heldB, *roomB);
+    EXPECT_TRUE(_readThroughGame.empty());
+    EXPECT_EQ(0u, _models->preparationMemory().reserved());
+}
+
+// With no reading there is no worker to give a room to: one held when the
+// destination was prepared and replaced before it is asked for is read where
+// it is asked for, and not come back for.
+TEST_F(ModelsReadAhead, a_room_held_when_nothing_was_read_ahead_and_replaced_since_is_read_where_it_is_asked_for) {
+    mountGlobal({model("room_a")});
+    ASSERT_TRUE(_models->get("room_a"));
+    auto reading = readAhead({"room_a"}, view());
+    ASSERT_FALSE(reading);
+    _models->adopt(reading);
+    _replacements.replaceResource(ResourceId("room_a", ResType::Mdl), test::modelFiles("replaced_a").mdl);
+    _readThroughGame.clear();
+
+    auto room = _models->poll("room_a");
+
+    ASSERT_TRUE(room);
+    ASSERT_TRUE(*room);
+    EXPECT_EQ("replaced_a", (*room)->name());
+    EXPECT_EQ(1, readThroughGame("room_a", ResType::Mdl));
+}
+
 TEST_F(ModelsReadAhead, a_model_whose_file_was_replaced_since_is_read_again) {
     mountGlobal({model("room_a"), model("room_b")});
     auto reading = readAhead({"room_a", "room_b"}, view());
@@ -1155,6 +1199,49 @@ struct BufferThreadsGL : VertexSetupGL {
 std::vector<std::thread::id> BufferThreadsGL::made;
 
 } // namespace
+
+// No worker reads a room the cache holds, and so none is asked for its
+// textures: one that changed since the room was last shown is decoded as the
+// game reads it now, by the thread that takes the room in.
+TEST_F(ModelsReadAhead, a_room_the_cache_holds_is_taken_in_with_a_texture_that_changed_since) {
+    BufferThreadsGL gl;
+    TextureSetupGL textureGl;
+    auto tga = [](uint8_t width) {
+        std::string file(18 + 3 * width, '\0');
+        file[2] = 2;
+        file[12] = static_cast<char>(width);
+        file[14] = 1;
+        file[16] = 24;
+        return file;
+    };
+    mountGlobal({NamedModel {"room_a", test::modelFiles("room_a", "NULL", 0, 3, "wall")}});
+    _sources.addMemERF(erfWith("wall", ResType::Tga, tga(1)), ResourceOwner::Global);
+    auto room = _models->get("room_a");
+    ASSERT_TRUE(room);
+    _textures.load(*room);
+    ASSERT_EQ(1, _textures.get("wall", TextureUsage::MainTex)->width());
+
+    // The destination's module has a wall of its own.
+    auto prepared = view();
+    auto firstMount = prepared->mountToken();
+    prepared->addMemERF(erfWith("wall", ResType::Tga, tga(2)), ResourceOwner::ActiveModule);
+    _moduleMounts = prepared->mountsSince(firstMount);
+    auto reading = readAhead({"room_a"}, prepared);
+    adoptModule();
+    _models->adopt(reading);
+
+    auto taken = _models->poll("room_a");
+    ASSERT_TRUE(taken);
+    EXPECT_EQ(room, *taken);
+    EXPECT_TRUE(_textures.poll(**taken, std::chrono::steady_clock::now() + std::chrono::seconds(10)));
+    auto wall = _textures.get("wall", TextureUsage::MainTex);
+    ASSERT_TRUE(wall);
+    EXPECT_EQ(2, wall->width()) << "the wall the destination's module holds";
+    EXPECT_EQ(2, readThroughGame("wall", ResType::Tga)) << "once when the room was first shown, once now";
+    // While the stand-ins for the device are there to let go of them on.
+    _models->clear();
+    _textures.clear();
+}
 
 TEST_F(ModelsReadAhead, a_model_read_ahead_has_its_buffers_made_by_the_thread_that_asks_for_it) {
     BufferThreadsGL gl;
