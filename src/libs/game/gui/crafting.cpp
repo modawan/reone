@@ -296,6 +296,7 @@ void CraftingPanel::onClick(const std::string &control) {
 
 void CraftingPanel::update(float dt) {
     GameGUI::update(dt);
+    followCharacter();
     const int row = currentList().selectedItemIndex();
     // Accept acts silently on a row the selection moves to.
     if (row != _acceptRow) {
@@ -305,6 +306,31 @@ void CraftingPanel::update(float dt) {
     // The selected row is described.
     if (row >= 0 && _describedRow != row) {
         describe(row);
+    }
+}
+
+// A container a script opens over the station can add to the count, and take
+// or give items.
+void CraftingPanel::followCharacter() {
+    const auto character = _character.resolve();
+    if (!character) {
+        return;
+    }
+    auto &party = _game.party();
+    const int count = std::max(0, party.creatureCount(*character, _count));
+    if (count != _shownCount) {
+        setShownCount(count);
+    }
+    const auto holder = party.sharedInventoryReceiver(character);
+    if (_carried.matches(*holder)) {
+        return;
+    }
+    _carried = HeldItems(*holder);
+    if (_view == View::Create) {
+        // The selected entry's stock is counted again.
+        _describedRow.reset();
+    } else {
+        fillBreakdownList(currentList().selectedItemIndex());
     }
 }
 
@@ -503,6 +529,7 @@ void CraftingPanel::addCreatable(const std::shared_ptr<Item> &item, int row) {
 }
 
 void CraftingPanel::fillBreakdownList(int keepRow) {
+    _carried = HeldItems(*_game.party().sharedInventoryReceiver(_character.resolve()));
     _breakable.clear();
     _controls.LB_INVITEMS->clearItems();
     useItemEntryLayout(*_controls.LB_INVITEMS);
@@ -2142,11 +2169,7 @@ void ItemUpgradePanel::swapLightsaber(int crystalRow) {
     _item = lightsaber;
 }
 
-// An item upgraded where it lies leaves its holder as it ceases to exist.
 void ItemUpgradePanel::destroyItem() {
-    if (const auto holder = _game.getObjectById(_item->owner())) {
-        holder->removeItemStack(_item);
-    }
     _game.destroyRuntimeObjectGraph(_item);
 }
 
@@ -2421,6 +2444,7 @@ void UpgradeSelectionGUI::open(UpgradeScreenRequest request) {
     }
     _filter = UpgradeFilter::All;
     _rows.clear();
+    _carried.reset();
     // The upgrade panel's 3D views are made with the workbench.
     _upgrade->build3DViews();
     const bool tsl = _game.isTSL();
@@ -2527,7 +2551,13 @@ std::vector<UpgradableItem> UpgradeSelectionGUI::upgradableItems(std::optional<U
     return items;
 }
 
+HeldItems UpgradeSelectionGUI::carriedItems() const {
+    auto &party = _game.party();
+    return HeldItems(*party.sharedInventoryReceiver(party.getLeader()));
+}
+
 void UpgradeSelectionGUI::showKinds() {
+    _carried = carriedItems();
     _kindsHeld.clear();
     for (const auto &entry : upgradableItems(std::nullopt)) {
         _kindsHeld.insert(entry.type);
@@ -2588,6 +2618,8 @@ void UpgradeSelectionGUI::openItems(UpgradableType kind, const std::shared_ptr<I
             beginUpgrade(entry, false);
         },
         [this]() {
+            // The kind taken up stays, whatever was upgraded.
+            _carried = carriedItems();
             _openPanel = OpenPanel::None;
         });
 }
@@ -2613,6 +2645,7 @@ void UpgradeSelectionGUI::populate() {
     for (const auto &[filter, button] : _filterButtons) {
         button->setTextColor(filter == _filter ? kTSLColorNewHighlight : kTSLColorUpgradeText);
     }
+    _carried = carriedItems();
     _rows = upgradableItems(kindOf(_filter));
     auto &list = *_controls.LB_UPGRADELIST;
     list.clearItems();
@@ -2663,29 +2696,35 @@ void UpgradeSelectionGUI::beginUpgrade(const UpgradableItem &entry, bool direct)
             wearer->takeEquippedItem(item);
         }
     } else {
-        // An item the party doesn't carry is upgraded where it is, or one
-        // split off its stack there, and goes back to what holds it.
+        // An item the party doesn't carry leaves what holds it in the same
+        // way, so that a container opened over the workbench can't hand it
+        // over, and goes back there. One nothing holds is upgraded where it
+        // lies, or one split off its stack there.
         if (auto taken = takeEquipmentCandidate(_game, *_game.party().sharedInventoryReceiver(_game.party().getLeader()), item)) {
             item = std::move(taken);
-        } else {
-            if (const auto holder = _game.getObjectById(item->owner())) {
-                _origin.holder = holder;
-            }
+        } else if (const auto holder = _game.getObjectById(item->owner())) {
+            _origin.holder = holder;
+            item = takeEquipmentCandidate(_game, *holder, item);
+        } else if (item->stackSize() > 1) {
             // The one split off keeps the stack's plot flag and its stolen,
             // dropable and pickpocketable marks, which a copy doesn't take.
-            if (item->stackSize() > 1) {
-                item->setStackSize(item->stackSize() - 1);
-                auto split = _game.newItemClone(*item);
-                split->setStackSize(1);
-                split->keepMarksOf(*item);
-                item = std::move(split);
-            }
+            item->setStackSize(item->stackSize() - 1);
+            auto split = _game.newItemClone(*item);
+            split->setStackSize(1);
+            split->keepMarksOf(*item);
+            item = std::move(split);
         }
     }
     _openPanel = OpenPanel::Upgrade;
     _upgrade->open(item, entry.type, _origin.wearer.resolve(), [this](std::shared_ptr<Item> result) {
         finishUpgrade(std::move(result));
     });
+}
+
+void UpgradeSelectionGUI::cancelUpgrade() {
+    if (_openPanel == OpenPanel::Upgrade) {
+        _upgrade->cancel();
+    }
 }
 
 void UpgradeSelectionGUI::finishUpgrade(std::shared_ptr<Item> item) {
@@ -2707,18 +2746,22 @@ void UpgradeSelectionGUI::finishUpgrade(std::shared_ptr<Item> item) {
 std::shared_ptr<Item> UpgradeSelectionGUI::putBack(const std::shared_ptr<Item> &item) {
     auto inventory = _game.party().sharedInventoryReceiver(_game.party().getLeader());
     if (!_origin.slot) {
-        // An item the party doesn't carry stays with what holds it, or goes
-        // back there when it was split off or replaced; the party gains no
-        // copy of it.
+        // An item the party didn't carry goes back to what held it, while
+        // that is there.
         if (const auto holder = _origin.holder.resolve()) {
-            if (item->owner() == holder->id()) {
-                return item;
-            }
             return holder->addItem(item);
         }
         return inventory->addItem(item);
     }
     const auto wearer = _origin.wearer.resolve();
+    // A script can destroy the wearer meanwhile; the party then keeps what it
+    // wore, the other hand's weapon too.
+    if (!wearer) {
+        if (const auto other = _origin.otherHand.resolve()) {
+            inventory->addItem(other);
+        }
+        return inventory->addItem(item);
+    }
     if (_game.isTSL()) {
         wearer->setCombatState(true, CombatActivation::Indirect);
     }
@@ -2882,6 +2925,14 @@ void UpgradeSelectionGUI::update(float dt) {
         return;
     case OpenPanel::None:
         break;
+    }
+    // A container a script opens over the workbench can take or give items.
+    if (_carried && !_carried->matches(*_game.party().sharedInventoryReceiver(_game.party().getLeader()))) {
+        if (_game.isTSL()) {
+            populate();
+        } else {
+            showKinds();
+        }
     }
     if (!_game.isTSL()) {
         return;

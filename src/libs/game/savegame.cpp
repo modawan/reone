@@ -889,9 +889,11 @@ void Game::updateScriptAutoSave() {
     // One asked for with a module change, or as a module is left or entered,
     // waits until the party has arrived, the enter scripts have run and any
     // movie they play is over. It waits for a turret's fight and a conversation
-    // to end too, which a save does not take up again.
+    // to end too, which a save does not take up again, and for the workbench
+    // to close, as an item being upgraded is nowhere a save would find it.
     if (!_scriptAutoSavePending || _pendingSave || isModuleTransitionScheduled() || _fadeArrival || _turret.isActive() ||
-        isConversationActive() || saveEligibility() != SaveEligibilityReason::None) {
+        isConversationActive() || _stationReturnScreens.count(Screen::UpgradeSelection) > 0 ||
+        saveEligibility() != SaveEligibilityReason::None) {
         return;
     }
     _scriptAutoSavePending = false;

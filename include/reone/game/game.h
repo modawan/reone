@@ -920,8 +920,8 @@ public:
     /** KotOR's examine box: a message box dismissed with Close. */
     void showExamineBox(const std::string &message);
     /**
-     * Leaves the container screen: the conversation it was opened over comes
-     * back while it runs, otherwise the world.
+     * Leaves the container screen: the station it was opened over comes back
+     * while it is open, or the conversation while it runs, otherwise the world.
      */
     void closeContainerScreen();
     /** Opens party selection over what is shown; it takes the menus' input class. */
@@ -974,6 +974,12 @@ public:
      * has ended meanwhile.
      */
     void closeStation(Screen station);
+    /**
+     * Closes every open station, for play, for a conversation, which gives
+     * way to play when it ends, or as the module is left. An item being
+     * upgraded goes back where it was.
+     */
+    void closeStations();
     /** Whether a conversation's next step waits: a screen that pauses the world is shown over it. */
     bool holdsConversation() const;
 
@@ -1219,6 +1225,8 @@ public:
 
     /** The container screen is shown over a conversation that is still running. */
     bool isContainerOverConversation() const;
+    /** What closing the container screen returns to. */
+    Screen screenUnderContainer() const;
 
     /** The conversation running is an animated cutscene, whatever screen is open over it. */
     bool isAnimatedCutsceneShowing() const;
@@ -1272,6 +1280,8 @@ public:
     }
     /** Moves the pointer, and the system cursor with it, to \p position. */
     void movePointerTo(glm::ivec2 position);
+    /** Puts the pointer back where it was before the container screen, if it is still to go there. */
+    void returnContainerPointer();
     /**
      * Moves the pointer to \p position for a screen or panel that opens with
      * it there, and returns where it is to go back to as that closes: where

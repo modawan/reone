@@ -307,8 +307,7 @@ bool Game::isConversationActive() const {
 }
 
 bool Game::isContainerOverConversation() const {
-    return _screen == Screen::Container && _containerUnderneath == Screen::Conversation && _conversation &&
-           _conversation->isRunning();
+    return _screen == Screen::Container && screenUnderContainer() == Screen::Conversation;
 }
 
 bool Game::isAnimatedCutsceneShowing() const {
@@ -2699,10 +2698,6 @@ void Game::endSourceSession(const std::string &destination) {
     // The HUD that conversation's camera left hidden is drawn in the module
     // arrived in.
     _hudDrawn = true;
-    // A station open across the change has nothing to return to; left
-    // listed, it could not be opened again until a load.
-    _stationReturnScreens.clear();
-    releasePopupsUnderStation();
     // Every module starts the conversation's top panel afresh.
     if (_dialog) {
         _dialog->resetTopPanel();
@@ -3196,6 +3191,9 @@ bool Game::leaveSourceModule(ModuleLoad &load) {
         error("Source module leave script failed: " + std::string(e.what()), LogChannel::Loading);
     }
     clearDepartingActions();
+    // A station open across the change has nothing to return to. It closes
+    // before the module is stored, which has an item being upgraded again.
+    closeStations();
     sourceWorkingState = prepareCurrentModuleWorkingState(name);
     if (!sourceWorkingState) {
         return false;
@@ -10893,20 +10891,45 @@ void Game::openContainer(const std::shared_ptr<Object> &container) {
     // The screen pauses the area unless a conversation is under way.
     _containerPausesArea = !_dialogUnderWay;
     if (_screen != Screen::Container) {
+        // The screen shows one container at a time: one waiting under a
+        // station goes, and the station closes to what was under it.
+        for (auto &[station, underneath] : _stationReturnScreens) {
+            if (underneath == Screen::Container) {
+                underneath = screenUnderContainer();
+            }
+        }
         _containerUnderneath = _screen;
     }
     changeScreen(Screen::Container);
     setInputClass(InputClass::Menu);
 }
 
+Game::Screen Game::screenUnderContainer() const {
+    if (_stationReturnScreens.count(_containerUnderneath) > 0) {
+        return _containerUnderneath;
+    }
+    const bool conversation = _containerUnderneath == Screen::Conversation && _conversation && _conversation->isRunning();
+    return conversation ? Screen::Conversation : gameplayScreen();
+}
+
 // Closing gives play the keys, over a conversation too for the rest of it;
-// outside one, a running minigame takes them.
+// outside one, a running minigame takes them. A station keeps the menus'.
 void Game::closeContainerScreen() {
+    const Screen underneath = screenUnderContainer();
+    if (isStationScreen(underneath)) {
+        _container->clearSelection();
+        returnContainerPointer();
+        changeScreen(underneath);
+        return;
+    }
     if (isContainerOverConversation()) {
         changeScreen(Screen::Conversation);
         setInputClass(InputClass::Play);
         return;
     }
+    // A station under another screen the container covered, such as a store,
+    // goes with that screen.
+    closeStations();
     openInGame();
     setInputClass(returningInputClass());
 }
@@ -11264,6 +11287,19 @@ void Game::closeStation(Screen station) {
         _screen = underneath;
     }
     setInputClass(returningInputClass());
+}
+
+void Game::closeStations() {
+    const bool workbenchOpen = _stationReturnScreens.count(Screen::UpgradeSelection) > 0;
+    while (_stationReturnScreens.count(_screen) > 0) {
+        closeStation(_screen);
+    }
+    _stationReturnScreens.clear();
+    releasePopupsUnderStation();
+    // An item left on the workbench would be lost with it.
+    if (workbenchOpen) {
+        _upgradeSelection->cancelUpgrade();
+    }
 }
 
 bool Game::holdsConversation() const {
@@ -12188,6 +12224,7 @@ bool Game::startDialog(const std::shared_ptr<Object> &owner, const std::string &
         if (_screen == Screen::Container) {
             closeContainerScreen();
         }
+        closeStations();
         changeScreen(Screen::Conversation);
     });
     return true;
@@ -12479,13 +12516,19 @@ void Game::changeScreen(Screen screen) {
         _tutorialPopup->hide();
         finishTutorialWindow(false);
     }
-    if (_screen == Screen::Container && screen != Screen::Container && _containerPointerReturn) {
-        movePointerTo(*_containerPointerReturn);
-        _containerPointerReturn.reset();
+    if (_screen == Screen::Container && screen != Screen::Container) {
+        returnContainerPointer();
     }
     _screen = screen;
     if (auto opened = getScreenGUI()) {
         opened->hoverOnOpening(pointerPosition());
+    }
+}
+
+void Game::returnContainerPointer() {
+    if (_containerPointerReturn) {
+        movePointerTo(*_containerPointerReturn);
+        _containerPointerReturn.reset();
     }
 }
 

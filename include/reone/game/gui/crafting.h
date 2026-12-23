@@ -32,6 +32,7 @@
 #include "reone/gui/control/listbox.h"
 
 #include "../gui.h"
+#include "../helditems.h"
 #include "../runtimeref.h"
 #include "../types.h"
 
@@ -262,6 +263,8 @@ private:
     std::vector<Creatable> _creatable;
     /** The breakdown list's items, by list row. */
     std::vector<RuntimeObjectRef<Item>> _breakable;
+    /** What the character carried when the panel last read it. */
+    HeldItems _carried;
     /** The list row described; none while the list is empty. */
     std::optional<int> _describedRow;
     /** The current list's row Accept's action is set for; none while no row is selected. */
@@ -301,6 +304,8 @@ private:
     void fillBreakdownList(int keepRow);
     /** Chooses and describes a row of the current list, the nearest one if it is past the end. */
     void showList(int row);
+    /** Shows the character's count and items as they are now, when they changed under the panel. */
+    void followCharacter();
     /** Clears the cost, stock and descriptions. */
     void clearFocus();
 
@@ -576,6 +581,8 @@ public:
               UpgradableType type,
               const std::shared_ptr<Creature> &wearer,
               std::function<void(std::shared_ptr<Item>)> onClose);
+    /** Restores the item and every upgrade moved, and closes. */
+    void cancel();
 
     /** upgrade.2da, as the panel read it when it loaded, which tells what an item's upgrades fit. */
     const resource::TwoDA &upgradeTable() const { return *_upgradeTable; }
@@ -809,7 +816,7 @@ private:
     void fillSlot(const Candidate &candidate);
     /** Replaces the lightsaber with the template of an upcrystals.2da row's colour, keeping its upgrades. */
     void swapLightsaber(int crystalRow);
-    /** The item ceases to exist, leaving the holder it was upgraded in. */
+    /** The item ceases to exist. */
     void destroyItem();
     /** Takes one upgrade off a party stack. */
     std::shared_ptr<Item> take(const std::shared_ptr<Item> &stack);
@@ -817,8 +824,6 @@ private:
     void giveBack(const std::shared_ptr<Item> &upgrade);
     /** Keeps the item as it is now and closes. */
     void assemble();
-    /** Restores the item and every upgrade moved, and closes. */
-    void cancel();
     /** Disposes of the slots' upgrades and hands the item on. */
     void finish();
 };
@@ -852,6 +857,8 @@ public:
      * opening over it.
      */
     void open(UpgradeScreenRequest request);
+    /** Puts an item being upgraded back as it was, as Back does, for a workbench that closes without the player. */
+    void cancelUpgrade();
 
 protected:
     /** TSL: clicking the lists is silent. */
@@ -890,8 +897,8 @@ private:
         /** The item came from the script; closing its panel closes the workbench. */
         bool direct {false};
         /**
-         * What holds a script's item the party doesn't carry, which goes back
-         * there, or the one item split off its stack there; none otherwise.
+         * What held a script's item the party didn't carry, which goes back
+         * there; none otherwise.
          */
         RuntimeObjectRef<Object> holder;
         /** The item's kind, whose list KotOR shows again. */
@@ -933,6 +940,8 @@ private:
     std::vector<UpgradableItem> _rows;
     /** TSL: the list row described; none while the list is empty. */
     std::optional<int> _describedRow;
+    /** What the party carried when the selection was last filled; none while a script's item leaves it unfilled. */
+    std::optional<HeldItems> _carried;
     /** KotOR: Upgrade Items' text colour in the layout. */
     glm::vec3 _upgradeItemsTextColor {1.0f};
 
@@ -963,6 +972,8 @@ private:
     void onGUILoaded() override;
     /** The party's upgradable items, worn first and then carried; with a kind, only that kind's. */
     std::vector<UpgradableItem> upgradableItems(std::optional<UpgradableType> kind) const;
+    /** What the party carries now. */
+    HeldItems carriedItems() const;
     /** KotOR offers each kind the party has an item of. */
     void showKinds();
     /** KotOR: the kind's button becomes the active one, holding the keyboard, and Upgrade Items takes up the kind, showing whether the party has an item of it. */
