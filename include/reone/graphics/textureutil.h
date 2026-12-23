@@ -19,11 +19,49 @@
 
 #include "reone/system/memorybudget.h"
 
+#include "modelnode.h"
 #include "texture.h"
 
 namespace reone {
 
 namespace graphics {
+
+/**
+ * Calls \p visit with the name of each texture \p mesh names to be drawn
+ * with, and the use it is drawn for. What makes a mesh's material and what
+ * loads its textures ahead of that both ask here, so that they cannot come
+ * to differ. The one drawn as MainTex names more: see visitCompanionTextures.
+ */
+template <class Visit>
+void visitMeshTextures(const ModelNode::TriangleMesh &mesh, const Visit &visit) {
+    if (!mesh.diffuseMap.empty()) {
+        visit(mesh.diffuseMap, TextureUsage::MainTex);
+    }
+    if (!mesh.lightmap.empty()) {
+        visit(mesh.lightmap, TextureUsage::Lightmap);
+    }
+    if (!mesh.bumpmap.empty()) {
+        visit(mesh.bumpmap, TextureUsage::BumpMap);
+    }
+}
+
+/**
+ * Calls \p visit with the name of each texture that a mesh's main texture,
+ * by its \p features, names for the mesh to be drawn with as well, and the
+ * use it is drawn for. An environment map named as one comes before one
+ * named for a bumpy shine.
+ */
+template <class Visit>
+void visitCompanionTextures(const Texture::Features &features, const Visit &visit) {
+    if (!features.envmapTexture.empty()) {
+        visit(features.envmapTexture, TextureUsage::EnvironmentMap);
+    } else if (!features.bumpyShinyTexture.empty()) {
+        visit(features.bumpyShinyTexture, TextureUsage::EnvironmentMap);
+    }
+    if (!features.bumpmapTexture.empty()) {
+        visit(features.bumpmapTexture, TextureUsage::BumpMap);
+    }
+}
 
 /**
  * Makes a texture of one image that holds a grid of frames a texture of

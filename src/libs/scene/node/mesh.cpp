@@ -72,20 +72,31 @@ void MeshSceneNode::initTextures() {
     if (!mesh) {
         return;
     }
-    if (!mesh->diffuseMap.empty()) {
-        _nodeTextures.diffuse = _resourceSvc.textures.get(mesh->diffuseMap, TextureUsage::MainTex);
-    } else if (_model.usage() == ModelUsage::Room) {
+    visitMeshTextures(*mesh, [this](const std::string &name, TextureUsage usage) {
+        nodeTexture(usage) = _resourceSvc.textures.get(name, usage);
+    });
+    if (mesh->diffuseMap.empty() && _model.usage() == ModelUsage::Room) {
         // A room's mesh that names no texture shows in its own colour, lit as
         // any other. An object's may be waiting for its skin.
         _nodeTextures.diffuse = _graphicsSvc.textureRegistry.get(TextureName::white2dRgb);
     }
-    if (!mesh->lightmap.empty()) {
-        _nodeTextures.lightmap = _resourceSvc.textures.get(mesh->lightmap, TextureUsage::Lightmap);
-    }
-    if (!mesh->bumpmap.empty()) {
-        _nodeTextures.bumpmap = _resourceSvc.textures.get(mesh->bumpmap, TextureUsage::BumpMap);
-    }
     refreshAdditionalTextures();
+}
+
+// The texture the mesh is drawn with in one of the uses a mesh has.
+std::shared_ptr<Texture> &MeshSceneNode::nodeTexture(TextureUsage usage) {
+    switch (usage) {
+    case TextureUsage::MainTex:
+        return _nodeTextures.diffuse;
+    case TextureUsage::Lightmap:
+        return _nodeTextures.lightmap;
+    case TextureUsage::EnvironmentMap:
+        return _nodeTextures.envmap;
+    case TextureUsage::BumpMap:
+        return _nodeTextures.bumpmap;
+    default:
+        throw std::invalid_argument("usage");
+    }
 }
 
 void MeshSceneNode::refreshAdditionalTextures() {
@@ -93,15 +104,9 @@ void MeshSceneNode::refreshAdditionalTextures() {
     if (!_nodeTextures.diffuse) {
         return;
     }
-    const Texture::Features &features = _nodeTextures.diffuse->features();
-    if (!features.envmapTexture.empty()) {
-        _nodeTextures.envmap = _resourceSvc.textures.get(features.envmapTexture, TextureUsage::EnvironmentMap);
-    } else if (!features.bumpyShinyTexture.empty()) {
-        _nodeTextures.envmap = _resourceSvc.textures.get(features.bumpyShinyTexture, TextureUsage::EnvironmentMap);
-    }
-    if (!features.bumpmapTexture.empty()) {
-        _nodeTextures.bumpmap = _resourceSvc.textures.get(features.bumpmapTexture, TextureUsage::BumpMap);
-    }
+    visitCompanionTextures(_nodeTextures.diffuse->features(), [this](const std::string &name, TextureUsage usage) {
+        nodeTexture(usage) = _resourceSvc.textures.get(name, usage);
+    });
 }
 
 void MeshSceneNode::update(float dt) {
