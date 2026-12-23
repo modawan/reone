@@ -80,7 +80,7 @@ void main() {
         }
     }
     float shadow = isFeatureEnabled(FEATURE_SHADOWS)
-                       ? getShadow(viewPos, fragPosWorld.xyz, normal, sShadowMap, sShadowMapCube)
+                       ? getShadow(viewPos, fragPosWorld.xyz, normal, uShadowSoft != 0, sShadowMap, sShadowMapCube)
                        : 0.0;
     vec3 lighting = min(vec3(1.0), (ambient + (1.0 - shadow) * max(vec3(0.0), diffuse)));
     if (uIllumination.a > 0.0) {

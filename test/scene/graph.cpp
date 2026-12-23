@@ -749,19 +749,7 @@ TEST(SceneGraph, new_lights_reach_the_shader_in_the_order_they_rank) {
 // distances of ordinary play all the same, so a cascade's texels are as fine.
 TEST(SceneGraph, shadow_cascades_span_the_distances_of_ordinary_play_however_far_a_camera_sees) {
     GraphFixture fixture;
-    auto rootNode = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    auto sun = std::make_shared<ModelNode::Light>();
-    sun->shadow = true;
-    auto sunNode = std::make_shared<ModelNode>(1, "sun", glm::vec3(0.0f, 0.0f, 500.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
-    sunNode->setLight(sun);
-    sunNode->floatTracks()[ControllerTypes::radius].add(0.0f, 1000.0f);
-    sunNode->vectorTracks()[ControllerTypes::color].add(0.0f, glm::vec3(1.0f));
-    rootNode->addChild(sunNode);
-    auto modelData = std::make_shared<Model>("track", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
-    modelData->init();
-    auto room = fixture.scene->newModel(modelData, ModelUsage::Room);
-    room->init();
-    fixture.scene->addRoot(room);
+    fixture.addShadowLight(glm::vec3(0.0f, 0.0f, 500.0f));
     auto camera = fixture.scene->newCamera();
     camera->setPerspectiveProjection(glm::radians(65.0f), 16.0f / 9.0f, 0.1f, 40000.0f);
     fixture.scene->setActiveCamera(camera.get());

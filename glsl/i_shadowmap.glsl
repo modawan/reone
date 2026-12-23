@@ -10,7 +10,7 @@ const vec3 PCF_SAMPLE_OFFSETS[20] = vec3[](
     vec3(1, 0, 1), vec3(-1, 0, 1), vec3(1, 0, -1), vec3(-1, 0, -1),
     vec3(0, 1, 1), vec3(0, -1, 1), vec3(0, -1, -1), vec3(0, 1, -1));
 
-float getDirectionalLightShadow(vec3 viewPos, vec3 worldPos, sampler2DArray tex) {
+float getDirectionalLightShadow(vec3 viewPos, vec3 worldPos, bool soft, sampler2DArray tex) {
     int cascade = NUM_SHADOW_CASCADES - 1;
     for (int i = 0; i < NUM_SHADOW_CASCADES; ++i) {
         if (abs(viewPos.z) < uShadowCascadeFarPlanes[i]) {
@@ -28,7 +28,7 @@ float getDirectionalLightShadow(vec3 viewPos, vec3 worldPos, sampler2DArray tex)
         return 0.0;
 
     // A hard shadow takes its edge from the one sample under the fragment.
-    if (uShadowSoft == 0) {
+    if (!soft) {
         float depth = texture(tex, vec3(projCoords.xy, cascade)).r;
         return currentDepth > depth ? 1.0 : 0.0;
     }
@@ -46,12 +46,12 @@ float getDirectionalLightShadow(vec3 viewPos, vec3 worldPos, sampler2DArray tex)
     return shadow;
 }
 
-float getPointLightShadow(vec3 worldPos, samplerCube tex) {
+float getPointLightShadow(vec3 worldPos, bool soft, samplerCube tex) {
     vec3 fragToLight = worldPos - uShadowLightPosition.xyz;
     float currentDepth = length(fragToLight);
 
     float shadow = 0.0;
-    if (uShadowSoft == 0) {
+    if (!soft) {
         float closestDepth = 2500.0 * texture(tex, fragToLight).r;
         shadow = currentDepth > closestDepth ? 1.0 : 0.0;
     } else {
@@ -66,11 +66,11 @@ float getPointLightShadow(vec3 worldPos, samplerCube tex) {
     return shadow;
 }
 
-float getShadow(vec3 viewPos, vec3 worldPos, vec3 normal,
+float getShadow(vec3 viewPos, vec3 worldPos, vec3 normal, bool soft,
                 sampler2DArray tex, samplerCube cubeTex) {
     float shadow = (uShadowLightPosition.w == 0.0)
-                       ? getDirectionalLightShadow(viewPos, worldPos, tex)
-                       : getPointLightShadow(worldPos, cubeTex);
+                       ? getDirectionalLightShadow(viewPos, worldPos, soft, tex)
+                       : getPointLightShadow(worldPos, soft, cubeTex);
     shadow *= uShadowStrength;
     return shadow;
 }

@@ -70,6 +70,7 @@ TEST(DrawGrass, gives_the_shader_the_look_and_draws_all_the_grass_at_once) {
                .fullRadius = 15.0f,
                .quadSize = 2.0f,
                .selfIllumColor = glm::vec3(0.1f, 0.2f, 0.3f),
+               .affectedByShadows = true,
                .affectedByFog = false,
                .texture = texture,
                .lightmap = &lightmap},
@@ -79,7 +80,7 @@ TEST(DrawGrass, gives_the_shader_the_look_and_draws_all_the_grass_at_once) {
     EXPECT_EQ(15.0f, draw.grass.fullRadius);
     EXPECT_EQ(glm::vec2(2.0f), draw.grass.quadSize);
     EXPECT_EQ(glm::vec3(0.1f, 0.2f, 0.3f), glm::vec3(draw.grass.selfIllumColor));
-    EXPECT_EQ(UniformsFeatureFlags::lightmap, draw.locals.featureMask);
+    EXPECT_EQ(UniformsFeatureFlags::lightmap | UniformsFeatureFlags::shadows, draw.locals.featureMask);
     EXPECT_EQ(static_cast<GLsizeiptr>(3 * sizeof(GrassInstance)), draw.gl.lastBufferSize);
     EXPECT_EQ(std::vector<GLsizei> {3}, draw.gl.instancesDrawn);
 }
@@ -90,7 +91,7 @@ TEST(DrawGrass, without_a_lightmap_leaves_it_out) {
     EXPECT_CALL(draw.context, bindTexture(_, _)).Times(0);
     EXPECT_CALL(draw.context, bindTexture(Ref(texture), TextureUnits::mainTex));
 
-    draw.draw({.affectedByFog = true, .texture = texture, .lightmap = nullptr}, std::vector<GrassInstance>(1));
+    draw.draw({.affectedByShadows = false, .affectedByFog = true, .texture = texture, .lightmap = nullptr}, std::vector<GrassInstance>(1));
 
     EXPECT_EQ(UniformsFeatureFlags::fog, draw.locals.featureMask);
 }
