@@ -35,7 +35,6 @@
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/grass.h"
-#include "reone/scene/node/grasscluster.h"
 #include "reone/scene/node/light.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
@@ -94,7 +93,6 @@ void SceneGraph::clear() {
     refresh();
     // These also point into the scene, and update() rebuilds them only once a
     // camera is active.
-    _opaqueLeafs.clear();
     _transparentLeafs.clear();
     _flareLights.clear();
     _shadowLight = nullptr;
@@ -195,12 +193,10 @@ void SceneGraph::releaseUnheldNodes() {
             keep(mesh);
         }
     }
-    for (auto *leafs : {&_opaqueLeafs, &_transparentLeafs}) {
-        for (auto &[parent, children] : *leafs) {
-            keep(parent);
-            for (auto *child : children) {
-                keep(child);
-            }
+    for (auto &[parent, children] : _transparentLeafs) {
+        keep(parent);
+        for (auto *child : children) {
+            keep(child);
         }
     }
     std::vector<bool> groupHeld(held.size(), false);
@@ -317,12 +313,12 @@ void SceneGraph::update(float dt, std::optional<float> rootsDt) {
         return;
     }
     cullRoots();
+    cullGrass();
     refresh();
     updateLighting();
     updateShadowLight(dt);
     updateFlareLights();
     updateSounds();
-    prepareOpaqueLeafs();
     prepareTransparentLeafs();
 }
 
@@ -421,6 +417,17 @@ void SceneGraph::cullRoots() {
 
         bool culled = (distanceToCamera > drawDistance) || (!_activeCamera->isInFrustum(*root));
         root->setCulled(culled);
+    }
+}
+
+void SceneGraph::cullGrass() {
+    R_PROFILE_ZONE("SceneGraph::cullGrass");
+    // The grass option decides each frame whether grass is drawn.
+    for (auto &root : _grassRoots) {
+        root->setCulled(!_graphicsOpt.grass || !root->isEnabled());
+        if (!root->isCulled()) {
+            root->cullClusters(*_activeCamera->camera());
+        }
     }
 }
 
@@ -640,40 +647,6 @@ void SceneGraph::refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool
     }
 }
 
-void SceneGraph::prepareOpaqueLeafs() {
-    R_PROFILE_ZONE("SceneGraph::prepareOpaqueLeafs");
-    _opaqueLeafs.clear();
-
-    std::vector<SceneNode *> bucket;
-    auto camera = _activeCamera->camera();
-
-    // Group grass clusters into buckets without sorting. The grass option
-    // decides each frame whether grass is drawn.
-    for (auto &grass : _grassRoots) {
-        if (!_graphicsOpt.grass || !grass->isEnabled()) {
-            continue;
-        }
-        for (auto &child : grass->children()) {
-            if (child->type() != SceneNodeType::GrassCluster) {
-                continue;
-            }
-            auto cluster = static_cast<GrassClusterSceneNode *>(child);
-            if (!camera->isInFrustum(cluster->origin())) {
-                continue;
-            }
-            if (bucket.size() >= kMaxGrassClusters) {
-                _opaqueLeafs.push_back(std::make_pair(grass.get(), bucket));
-                bucket.clear();
-            }
-            bucket.push_back(cluster);
-        }
-        if (!bucket.empty()) {
-            _opaqueLeafs.push_back(std::make_pair(grass.get(), bucket));
-            bucket.clear();
-        }
-    }
-}
-
 bool SceneGraph::hasShadowLight() const {
     return _graphicsOpt.shadows && _shadowLight;
 }
@@ -720,8 +693,6 @@ void SceneGraph::prepareTransparentLeafs() {
             int maxCount = 1;
             if (parent->type() == SceneNodeType::Emitter) {
                 maxCount = kMaxParticles;
-            } else if (parent->type() == SceneNodeType::Grass) {
-                maxCount = kMaxGrassClusters;
             }
             if (bucketParent != parent || bucket.size() >= maxCount) {
                 _transparentLeafs.push_back(std::make_pair(bucketParent, bucket));
@@ -894,11 +865,12 @@ void SceneGraph::renderOpaque(IRenderPass &pass) {
     for (auto &mesh : _opaqueMeshes) {
         mesh->render(pass);
     }
-    // Draw opaque leafs
     {
         R_PROFILE_ZONE("grass");
-        for (auto &[node, leafs] : _opaqueLeafs) {
-            node->renderLeafs(pass, leafs);
+        for (auto &grass : _grassRoots) {
+            if (!grass->isCulled()) {
+                grass->render(pass);
+            }
         }
     }
 
@@ -2100,12 +2072,6 @@ std::shared_ptr<ParticleSceneNode> SceneGraph::newParticle(EmitterSceneNode &emi
 std::shared_ptr<GrassSceneNode> SceneGraph::newGrass(GrassProperties properties, ModelNode &aabbNode) {
     auto node = newSceneNode<GrassSceneNode, GrassProperties, ModelNode &>(properties, aabbNode);
     node->init();
-    return std::move(node);
-}
-
-std::shared_ptr<GrassClusterSceneNode> SceneGraph::newGrassCluster(GrassSceneNode &grass) {
-    auto node = newSceneNode<GrassClusterSceneNode>();
-    _makers.emplace(node.get(), &grass);
     return std::move(node);
 }
 
