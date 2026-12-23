@@ -93,6 +93,11 @@ std::shared_ptr<graphics::Animation> makeStanceClip(const std::string &name, con
     return graphics::newClip(name, 1.0f, 0.0f, "root", root, std::vector<graphics::Animation::Event>());
 }
 
+float degreesFaced(const glm::mat4 &transform) {
+    const glm::vec3 ahead {transform[1]};
+    return glm::degrees(std::atan2(-ahead.x, ahead.y));
+}
+
 void expectAt(const glm::mat4 &expected, const glm::mat4 &actual, const std::string &what) {
     // Float rounding over a few matrix products.
     const float tolerance = 1e-5f;

@@ -2818,6 +2818,7 @@ void Creature::update(float dt) {
     updateStateHeartbeat();
     updateFidget();
     updateTurning();
+    updateCombatTurn();
     if (_weaponDrawPending && !_game.isPaused()) {
         playWeaponDraw();
     }
@@ -4848,6 +4849,7 @@ static float facingToward(const glm::vec3 &from, const glm::vec3 &to) {
 
 void Creature::setFacing(float facing) {
     _presentationFacing = _desiredFacing = _movementFacing = wrapFacing(facing);
+    _modelCombatFacing.reset();
     Object::setFacing(facing);
 }
 
@@ -4980,26 +4982,22 @@ bool Creature::isHostileCombatTurn() const {
 }
 
 // One frame's turn of the model toward a facing. A dead creature, or one
-// held by a state, does not turn. In hostile combat the facing itself turns,
-// by up to 900 degrees a millisecond, and the model with it. Otherwise the
-// model turns at 2.2 to 4 radians a second, faster the farther off it is
-// (reaching full speed sooner running), and settles once within a step.
+// held by a state, does not turn. In hostile combat the facing itself turns at
+// once, and the model follows it (updateCombatTurn). Otherwise the model turns
+// at 2.2 to 4 radians a second, faster the farther off it is (reaching full
+// speed sooner running), and settles once within a step.
 void Creature::rotateStep(float target) {
-    static constexpr float kCombatTurnSpeed = 900.0f; // degrees per millisecond
     if (isDead() || isDebilitated()) {
         return;
     }
     target = wrapFacing(target);
-    const float milliseconds = static_cast<float>(_frameMilliseconds);
     if (isHostileCombatTurn()) {
-        const float cap = kCombatTurnSpeed * milliseconds;
-        const float turn = glm::clamp(glm::degrees(wrapFacing(target - getFacing())), -cap, cap);
-        const float facing = wrapFacing(getFacing() + glm::radians(turn));
-        _orientation = glm::quat(glm::vec3(0.0f, 0.0f, facing));
-        _presentationFacing = _desiredFacing = _movementFacing = facing;
-        updateTransform();
+        _orientation = glm::quat(glm::vec3(0.0f, 0.0f, target));
+        _desiredFacing = _movementFacing = target;
+        _modelCombatFacing = target;
         return;
     }
+    _modelCombatFacing.reset();
     const float theta = wrapFacing(target - _presentationFacing);
     const float dot = std::cos(theta);
     const float sign = theta >= 0.0f ? 1.0f : -1.0f;
@@ -5012,7 +5010,7 @@ void Creature::rotateStep(float target) {
         speed += speed;
     }
     speed = speed <= 0.55f ? 0.55f : std::min(speed, 1.0f);
-    const float step = milliseconds * speed * 4000.0f / 1000000.0f;
+    const float step = static_cast<float>(_frameMilliseconds) * speed * 4000.0f / 1000000.0f;
     const float facing = static_cast<double>(dot) >= std::cos(static_cast<double>(step))
                              ? target
                              : wrapFacing(_presentationFacing + sign * step);
@@ -5020,6 +5018,25 @@ void Creature::rotateStep(float target) {
         return;
     }
     _presentationFacing = facing;
+    updateTransform();
+}
+
+// The model turns to a facing taken in hostile combat at 900 degrees a second,
+// once a frame however often the facing was set, until it is there or its own
+// turn takes over.
+void Creature::updateCombatTurn() {
+    static constexpr float kCombatTurnRate = glm::radians(900.0f);
+    if (!_modelCombatFacing || isDead() || isDebilitated()) {
+        return;
+    }
+    const float off = wrapFacing(*_modelCombatFacing - _presentationFacing);
+    const float step = kCombatTurnRate * static_cast<float>(_frameMilliseconds) / 1000.0f;
+    if (std::abs(off) > step) {
+        _presentationFacing = wrapFacing(_presentationFacing + std::copysign(step, off));
+    } else {
+        _presentationFacing = *_modelCombatFacing;
+        _modelCombatFacing.reset();
+    }
     updateTransform();
 }
 

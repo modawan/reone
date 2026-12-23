@@ -30,6 +30,7 @@
 #include "reone/game/action/opendoor.h"
 #include "reone/game/action/startconversation.h"
 #include "reone/game/action/unlockobject.h"
+#include "reone/game/action/wait.h"
 #include "reone/game/d20/class.h"
 #include "reone/game/d20/classes.h"
 #include "reone/game/effect/abilityincrease.h"
@@ -1115,6 +1116,12 @@ struct ReflectionHarness {
             }));
     }
 
+    /** Has a creature live through a frame of \p dt seconds. */
+    void passFrame(Creature &creature, float dt) {
+        TestGameModule::advanceWorldTime(*game, dt);
+        creature.update(dt);
+    }
+
     std::shared_ptr<Area> newArea(const std::string &defaultEnvMap) {
         auto area = game->newArea();
         resource::generated::ARE are;
@@ -1691,6 +1698,11 @@ struct RampHarness {
         area->add(creature);
     }
 
+    void passFrame(float dt) { harness.passFrame(*creature, dt); }
+
+    /** How many degrees to the left of north the model faces. */
+    float modelTurn() const { return scene::degreesFaced(creature->transform()); }
+
     glm::vec3 modelUp() const { return glm::vec3(creature->sceneNode()->absoluteTransform()[2]); }
 };
 
@@ -1713,6 +1725,33 @@ TEST(Creature, tilts_its_model_to_its_ground) {
     ASSERT_EQ(glm::vec3(0.0f, 0.0f, 1.0f), ramp.modelUp());
     creature.setPlacedAtOrigin(false);
     EXPECT_NEAR(0.0f, glm::distance(ramp.normal, ramp.modelUp()), 1e-5f);
+}
+
+// A creature that takes on an enemy faces it at once, and its model comes round
+// at 900 degrees a second, however often it is told to.
+TEST(Creature, turns_its_model_to_an_enemy_in_combat_at_a_set_speed) {
+    RampHarness ramp;
+    auto &game = *ramp.harness.game;
+    auto &creature = *ramp.creature;
+    const auto enemy = game.newCreature();
+    // The neutral don't fight, and one with nothing to do forgets its enemy.
+    creature.setFaction(Faction::Friendly1);
+    enemy->setFaction(Faction::Hostile1);
+    creature.addAction(game.newAction<WaitAction>(10.0f));
+    creature.setFacing(0.0f);
+    creature.setCombatState(true);
+    creature.setAttemptedAttackTarget(enemy->id());
+    creature.update(0.0f);
+
+    creature.turnTo(glm::half_pi<float>());
+    creature.turnTo(glm::half_pi<float>());
+
+    EXPECT_NEAR(glm::half_pi<float>(), creature.getFacing(), 1e-4f);
+    EXPECT_NEAR(0.0f, ramp.modelTurn(), 0.01f);
+    ramp.passFrame(0.05f);
+    EXPECT_NEAR(45.0f, ramp.modelTurn(), 1.0f);
+    ramp.passFrame(0.1f);
+    EXPECT_NEAR(90.0f, ramp.modelTurn(), 0.01f);
 }
 
 TEST(Creature, moved_in_a_cutscene_that_holds_it_at_the_origin_stands_there_once_that_ends) {
