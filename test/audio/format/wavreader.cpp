@@ -493,6 +493,13 @@ private:
     size_t _position {0};
 };
 
+// The most silence such a WAV is given: as much as a chunk's size can say, or
+// a little less where a size_t could not then say how long the WAV is. Either
+// way it is more than one read can hold, and odd.
+constexpr uint32_t kMostSilence = static_cast<uint32_t>(std::min<uint64_t>(
+    std::numeric_limits<uint32_t>::max(),
+    std::numeric_limits<size_t>::max() - 1024));
+
 } // namespace
 
 TEST(WavReader, should_read_data_larger_than_one_read_can_hold_only_in_bounded_runs) {
@@ -510,9 +517,8 @@ TEST(WavReader, should_read_data_larger_than_one_read_can_hold_only_in_bounded_r
         EXPECT_THROW(WavReader(more, mp3DecoderFactory).load(), ValidationException);
         EXPECT_EQ(44ll, more.position());
 
-        // and as many as a size can say to be read in bounded runs
-        constexpr uint32_t kMostASizeSays = std::numeric_limits<uint32_t>::max();
-        auto all = SilentWavStream(withDataSize(header, kMostASizeSays), kMostASizeSays);
+        // and the most there can be to be read in bounded runs
+        auto all = SilentWavStream(withDataSize(header, kMostSilence), kMostSilence);
         auto decoder = WavReader(all, mp3DecoderFactory, 16 * 1024).load();
         ASSERT_TRUE(static_cast<bool>(decoder));
         ASSERT_TRUE(decoder->decode().has_value());
@@ -551,12 +557,11 @@ TEST(WavReader, should_refuse_a_format_chunk_too_small_for_its_fields) {
     EXPECT_THROW(WavReader(stream, mp3DecoderFactory).load(), ValidationException);
 }
 
-TEST(WavReader, should_find_the_data_past_a_format_chunk_of_more_than_its_fields_and_a_chunk_of_the_most_a_size_can_say) {
+TEST(WavReader, should_find_the_data_past_a_format_chunk_of_more_than_its_fields_and_a_chunk_of_more_than_one_read_can_hold) {
     // given a format chunk with two bytes after its fields, and a LIST chunk
     // the stream holds all of, with its pad byte
-    constexpr uint32_t kMost = std::numeric_limits<uint32_t>::max();
     const auto wav = pcmWav(4, "0123").replace(16, 4, sizeBytes(18)).insert(36, 2, '\0');
-    auto stream = SilentWavStream(wav.substr(0, 38) + "LIST" + sizeBytes(kMost), kMost, wav.substr(38).insert(0, 1, '\0'));
+    auto stream = SilentWavStream(wav.substr(0, 38) + "LIST" + sizeBytes(kMostSilence), kMostSilence, wav.substr(38).insert(0, 1, '\0'));
     auto mp3DecoderFactory = MockMp3DecoderFactory();
 
     // when
