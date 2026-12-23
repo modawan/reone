@@ -229,6 +229,13 @@ public:
     virtual void wait(const std::shared_ptr<Job> &job) = 0;
 
     virtual JobServiceStats stats() const = 0;
+
+    /**
+     * Whether every worker is running a job, and none of them one of this
+     * world: a job queued for it waits for work that is not its own. Asked
+     * by one who would then rather do the work itself than come back for it.
+     */
+    virtual bool busyElsewhere(std::uint64_t world) const = 0;
 };
 
 /** Makes a job from a callable taking the JobContext, and submits it. */
@@ -265,6 +272,7 @@ public:
     void promote(const std::shared_ptr<Job> &job, JobPriority priority) override;
     void wait(const std::shared_ptr<Job> &job) override;
     JobServiceStats stats() const override;
+    bool busyElsewhere(std::uint64_t world) const override;
 
 private:
     /**

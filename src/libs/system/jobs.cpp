@@ -239,6 +239,12 @@ JobServiceStats JobService::stats() const {
     return stats;
 }
 
+bool JobService::busyElsewhere(std::uint64_t world) const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return static_cast<int>(_running.size()) >= _options.workers &&
+           std::none_of(_running.begin(), _running.end(), [world](const auto &job) { return job->_world == world; });
+}
+
 bool JobService::hasRoom(int lane) const {
     return _accepting && _stats.pending[lane] < _options.maxPending[lane];
 }
