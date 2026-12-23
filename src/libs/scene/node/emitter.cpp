@@ -273,7 +273,8 @@ ParticleSceneNode *EmitterSceneNode::doSpawnParticle() {
 
     float halfW = 0.005f * _size.x;
     float halfH = 0.005f * _size.y;
-    glm::vec3 position(randomFloat(-halfW, halfW), randomFloat(-halfH, halfH), 0.0f);
+    // Braces take the random numbers in order, which parentheses leave to the compiler.
+    glm::vec3 position {randomFloat(-halfW, halfW), randomFloat(-halfH, halfH), 0.0f};
     particle->setLocalTransform(glm::translate(position));
 
     float halfSpread = 0.5f * _spread;
@@ -352,7 +353,7 @@ void EmitterSceneNode::spawnLightningParticles() {
 
     float halfW = 0.005f * _size.x;
     float halfH = 0.005f * _size.y;
-    glm::vec3 origin(randomFloat(-halfW, halfW), randomFloat(-halfH, halfH), 0.0f);
+    glm::vec3 origin {randomFloat(-halfW, halfW), randomFloat(-halfH, halfH), 0.0f};
     glm::vec3 emitterSpaceRefPos(absoluteTransformInverse() * glm::vec4((*ref)->origin(), 1.0f));
     glm::vec3 refToOrigin(emitterSpaceRefPos - origin);
     float distance = glm::abs(refToOrigin.z);
@@ -364,10 +365,10 @@ void EmitterSceneNode::spawnLightningParticles() {
     segments[0].first = origin;
     for (int i = 1; i < _lightningSubDiv + 1; ++i) {
         glm::vec3 dir(glm::normalize(emitterSpaceRefPos - segments[i - 1].first));
-        glm::vec3 offset(
+        glm::vec3 offset {
             randomFloat(-halfRadius, halfRadius),
             randomFloat(-halfRadius, halfRadius),
-            0.0f);
+            0.0f};
         segments[i - 1].second = segments[i - 1].first + segmentLength * dir + offset;
         segments[i].first = segments[i - 1].second;
     }
