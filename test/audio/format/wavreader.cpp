@@ -471,6 +471,7 @@ public:
     }
 
     int read(char *buf, int len) override {
+        _mostAskedForAtOnce = std::max(_mostAskedForAtOnce, len);
         const size_t count = std::min<size_t>(len, _position < _length ? _length - _position : 0);
         for (size_t i = 0; i < count; ++i, ++_position) {
             if (_position < _opening.size()) {
@@ -485,12 +486,16 @@ public:
     size_t position() override { return _position; }
     size_t length() override { return _length; }
 
+    /** The most bytes one read has asked it for. */
+    int mostAskedForAtOnce() const { return _mostAskedForAtOnce; }
+
 private:
     std::string _opening;
     std::string _ending;
     size_t _endingStart;
     size_t _length;
     size_t _position {0};
+    int _mostAskedForAtOnce {0};
 };
 
 // The most silence such a WAV is given: as much as a chunk's size can say, or
@@ -627,4 +632,396 @@ TEST(WavReader, should_decode_an_mp3_in_a_wav_from_the_stream_and_start_it_over_
     EXPECT_EQ(2ll, runsOf(*decoder).size());
     decoder->rewind();
     EXPECT_EQ(2ll, runsOf(*decoder).size());
+}
+
+// Samples stored in more than 16 bits, or as floating point numbers.
+
+namespace {
+
+// A number's bytes, the lowest first.
+std::string bytesOf(uint32_t number, int count) {
+    std::string bytes;
+    for (int i = 0; i < count; ++i) {
+        bytes.push_back(static_cast<char>(number >> (8 * i)));
+    }
+    return bytes;
+}
+
+constexpr uint16_t kPcm = 1;
+constexpr uint16_t kFloat = 3;
+
+/** What a WAV's format chunk says. */
+struct WavFormat {
+    uint16_t tag {kPcm};
+    uint16_t channels {1};
+    uint16_t bitsPerSample {16};
+    /** The size of a sample of every channel, unless it is to say otherwise. */
+    std::optional<uint16_t> blockAlign;
+};
+
+// A chunk with the pad byte one of an odd size ends with.
+std::string chunkOf(const std::string &id, const std::string &content) {
+    return id + bytesOf(static_cast<uint32_t>(content.size()), 4) + content + std::string(content.size() % 2, '\0');
+}
+
+// A WAV at 22,050 Hz in the format, holding the data.
+std::string wavOf(const WavFormat &format, const std::string &data) {
+    const uint16_t blockAlign = format.blockAlign.value_or(format.channels * (format.bitsPerSample / 8));
+    return "RIFF" + bytesOf(0, 4) + "WAVE" +
+           chunkOf("fmt ", bytesOf(format.tag, 2) + bytesOf(format.channels, 2) + bytesOf(22050, 4) + bytesOf(0, 4) + bytesOf(blockAlign, 2) + bytesOf(format.bitsPerSample, 2)) +
+           "data" + bytesOf(static_cast<uint32_t>(data.size()), 4) + data;
+}
+
+// A run's 16-bit samples as numbers.
+std::vector<int> samplesOf(const AudioClip::Frame &run) {
+    std::vector<int> samples;
+    for (size_t i = 0; i + 1 < run.samples.size(); i += 2) {
+        const int low = static_cast<uint8_t>(run.samples[i]);
+        const int high = static_cast<int8_t>(run.samples[i + 1]);
+        samples.push_back(high * 256 + low);
+    }
+    return samples;
+}
+
+// The 16-bit samples of a WAV, read in runs of the size given.
+std::vector<int> samplesOfWav(std::string wavBytes, uint32_t runSize = WavReader::kWholeRun) {
+    auto wav = MemoryInputStream(wavBytes);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto decoder = WavReader(wav, mp3DecoderFactory, runSize).load();
+    std::vector<int> samples;
+    while (auto run = decoder->decode()) {
+        EXPECT_EQ(static_cast<int>(SampleType::Int16), static_cast<int>(run->format.type));
+        EXPECT_EQ(22050, run->format.sampleRate);
+        auto more = samplesOf(*run);
+        samples.insert(samples.end(), more.begin(), more.end());
+    }
+    return samples;
+}
+
+/** A sample as it is stored and the 16-bit sample it is to be given as. */
+struct Sample {
+    uint32_t stored;
+    int given;
+};
+
+std::vector<int> givenOf(const std::vector<Sample> &samples) {
+    std::vector<int> given;
+    for (const auto &sample : samples) {
+        given.push_back(sample.given);
+    }
+    return given;
+}
+
+std::string storedOf(const std::vector<Sample> &samples, int size) {
+    std::string stored;
+    for (const auto &sample : samples) {
+        stored += bytesOf(sample.stored, size);
+    }
+    return stored;
+}
+
+// A signed number as its bits stand.
+constexpr uint32_t bitsOf(int64_t number) {
+    return static_cast<uint32_t>(number);
+}
+
+} // namespace
+
+TEST(WavReader, should_give_24_bit_samples_as_the_nearest_16_bit_ones_and_the_higher_of_two_as_near) {
+    // given samples a 16-bit step of which is 256, each next to one unlike it
+    const std::vector<Sample> samples {
+        {bitsOf(0), 0},
+        {bitsOf(1), 0},
+        {bitsOf(-1), 0},
+        // either side of half a step, and half a step itself
+        {bitsOf(127), 0},
+        {bitsOf(-127), 0},
+        {bitsOf(128), 1},
+        {bitsOf(-128), 0},
+        {bitsOf(129), 1},
+        {bitsOf(-129), -1},
+        // and of a step and a half
+        {bitsOf(383), 1},
+        {bitsOf(-383), -1},
+        {bitsOf(384), 2},
+        {bitsOf(-384), -1},
+        {bitsOf(-385), -2},
+        // what is left out matters: 4660 steps and 86 parts in 256, or 160
+        {bitsOf(0x123456), 4660},
+        {bitsOf(-0x123456), -4660},
+        {bitsOf(0x1234a0), 4661},
+        {bitsOf(-0x1234a0), -4661},
+        // where one byte carries into the next
+        {bitsOf(0x00ffff), 256},
+        {bitsOf(-0x010000), -256},
+        {bitsOf(0x008000), 128},
+        {bitsOf(-0x008000), -128},
+        // the top: the last sample below half a step from it, then those held to it
+        {bitsOf(0x7fff7f), 32767},
+        {bitsOf(0x7fff80), 32767},
+        {bitsOf(0x7fffff), 32767},
+        // the bottom: nothing is held
+        {bitsOf(-0x7fff80), -32767},
+        {bitsOf(-0x7fff81), -32768},
+        {bitsOf(-0x800000), -32768},
+    };
+
+    // expect
+    EXPECT_EQ(givenOf(samples), samplesOfWav(wavOf(WavFormat {kPcm, 1, 24}, storedOf(samples, 3))));
+}
+
+TEST(WavReader, should_give_32_bit_samples_as_the_nearest_16_bit_ones_and_the_higher_of_two_as_near) {
+    // given samples a 16-bit step of which is 65,536
+    const std::vector<Sample> samples {
+        {bitsOf(0), 0},
+        {bitsOf(1), 0},
+        {bitsOf(-1), 0},
+        {bitsOf(32767), 0},
+        {bitsOf(-32767), 0},
+        {bitsOf(32768), 1},
+        {bitsOf(-32768), 0},
+        {bitsOf(-32769), -1},
+        {bitsOf(98303), 1},
+        {bitsOf(98304), 2},
+        {bitsOf(-98304), -1},
+        {bitsOf(-98305), -2},
+        // 4660 steps and 22,136 parts in 65,536, or 43,981
+        {bitsOf(0x12345678), 4660},
+        {bitsOf(-0x12345678), -4660},
+        {bitsOf(0x1234abcd), 4661},
+        {bitsOf(-0x1234abcd), -4661},
+        {bitsOf(0x0000ffff), 1},
+        {bitsOf(-0x00010000), -1},
+        {bitsOf(0x00800000), 128},
+        {bitsOf(-0x00800000), -128},
+        {bitsOf(0x7fff7fff), 32767},
+        {bitsOf(0x7fff8000), 32767},
+        {bitsOf(0x7fffffff), 32767},
+        {bitsOf(-0x7fff8000), -32767},
+        {bitsOf(-0x7fff8001), -32768},
+        {bitsOf(-0x80000000ll), -32768},
+    };
+
+    // expect
+    EXPECT_EQ(givenOf(samples), samplesOfWav(wavOf(WavFormat {kPcm, 1, 32}, storedOf(samples, 4))));
+}
+
+TEST(WavReader, should_give_floating_point_samples_as_the_nearest_16_bit_ones_held_within_what_16_bits_say) {
+    // given numbers as their bits stand; a 16-bit step is one part in 32,768
+    const std::vector<Sample> samples {
+        {0x00000000, 0},      // 0
+        {0x80000000, 0},      // -0
+        {0x3f000000, 16384},  // 0.5
+        {0xbf000000, -16384}, // -0.5
+        {0x3e800000, 8192},   // 0.25
+        {0x3dcccccd, 3277},   // 0.1: 3276.8 steps
+        {0xbdcccccd, -3277},  // -0.1
+        {0x3f333333, 22938},  // 0.7: 22,937.6 steps
+        {0x38000000, 1},      // one step
+        {0xb8000000, -1},     // one step down
+        // half a step, and the numbers next to it on either side
+        {0x377fffff, 0},
+        {0x37800000, 1},
+        {0x37800001, 1},
+        {0xb77fffff, 0},
+        {0xb7800000, 0},
+        {0xb7800001, -1},
+        // a step and a half
+        {0x38400000, 2},
+        {0xb8400000, -1},
+        // the top: half a step under the highest sample, half a step over it,
+        // the number next below one, one, and the number next above it
+        {0x3f7ffd00, 32767},
+        {0x3f7fff00, 32767},
+        {0x3f7fffff, 32767},
+        {0x3f800000, 32767},
+        {0x3f800001, 32767},
+        // the bottom: the number next above minus one, minus one, and the
+        // number next below it
+        {0xbf7fffff, -32768},
+        {0xbf800000, -32768},
+        {0xbf800001, -32768},
+        // well past full scale, as far as a number goes, and without end
+        {0x40000000, 32767},  // 2
+        {0xc0000000, -32768}, // -2
+        {0x7f7fffff, 32767},
+        {0xff7fffff, -32768},
+        {0x7f800000, 32767},
+        {0xff800000, -32768},
+        // not numbers
+        {0x7fc00000, 0},
+        {0xffc00000, 0},
+        {0x7f800001, 0},
+        // too small to be whole numbers of anything
+        {0x00000001, 0},
+        {0x80000001, 0},
+        {0x007fffff, 0},
+        {0x807fffff, 0},
+    };
+
+    // expect
+    EXPECT_EQ(givenOf(samples), samplesOfWav(wavOf(WavFormat {kFloat, 1, 32}, storedOf(samples, 4))));
+}
+
+TEST(WavReader, should_give_wide_samples_in_runs_of_whole_frames_left_before_right_and_none_for_bytes_too_few_for_a_frame) {
+    // given three frames of 24-bit stereo, the left unlike the right, and two bytes more
+    const std::string data = bytesOf(bitsOf(0x010000), 3) + bytesOf(bitsOf(-0x010000), 3) +
+                             bytesOf(bitsOf(0x020000), 3) + bytesOf(bitsOf(-0x020000), 3) +
+                             bytesOf(bitsOf(0x030000), 3) + bytesOf(bitsOf(-0x030000), 3) +
+                             std::string("\x00\x7f", 2);
+    auto wavBytes = wavOf(WavFormat {kPcm, 2, 24}, data);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto runsOfSize = [&](uint32_t runSize) {
+        auto wav = MemoryInputStream(wavBytes);
+        auto decoder = WavReader(wav, mp3DecoderFactory, runSize).load();
+        std::vector<std::vector<int>> runs;
+        while (auto run = decoder->decode()) {
+            EXPECT_EQ(2, run->format.channels);
+            runs.push_back(samplesOf(*run));
+        }
+        return runs;
+    };
+    using Runs = std::vector<std::vector<int>>;
+
+    // expect a run of 13 bytes at most to be two frames of six, and the last to stop with the last whole frame
+    EXPECT_EQ((Runs {{256, -256, 512, -512}, {768, -768}}), runsOfSize(13));
+    // and one of less than a frame to be a frame, with no run for the two bytes
+    EXPECT_EQ((Runs {{256, -256}, {512, -512}, {768, -768}}), runsOfSize(1));
+    // and the whole in one
+    EXPECT_EQ((Runs {{256, -256, 512, -512, 768, -768}}), runsOfSize(WavReader::kWholeRun));
+}
+
+TEST(WavReader, should_give_the_same_wide_samples_whatever_the_run_and_again_from_the_first_when_rewound) {
+    // given a thousand frames of stereo in each kind, no two samples alike
+    std::string numbers;
+    uint32_t number = 1;
+    for (int i = 0; i < 2000; ++i) {
+        number = number * 1664525 + 1013904223;
+        numbers += bytesOf(number, 4);
+    }
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    for (const auto &format : {WavFormat {kPcm, 2, 24}, WavFormat {kPcm, 2, 32}, WavFormat {kFloat, 2, 32}}) {
+        SCOPED_TRACE(format.tag);
+        SCOPED_TRACE(format.bitsPerSample);
+        // 24-bit frames are six bytes: the numbers go in whole
+        auto wavBytes = wavOf(format, numbers.substr(0, numbers.size() / 6 * 6));
+        auto whole = samplesOfWav(wavBytes);
+        // 7,998 bytes of them: of 32 bits, six bytes short of a last frame
+        ASSERT_EQ(7998u / (format.bitsPerSample / 8) / 2 * 2, whole.size());
+
+        // expect
+        for (uint32_t runSize : {1u, 7u, 100u, 4096u, 16u * 1024}) {
+            SCOPED_TRACE(runSize);
+            EXPECT_EQ(whole, samplesOfWav(wavBytes, runSize));
+        }
+
+        // and when rewound part of the way in, and from the end, twice over
+        auto wav = MemoryInputStream(wavBytes);
+        auto decoder = WavReader(wav, mp3DecoderFactory, 100).load();
+        decoder->decode();
+        decoder->decode();
+        for (int time = 0; time < 3; ++time) {
+            decoder->rewind();
+            std::vector<int> again;
+            while (auto run = decoder->decode()) {
+                auto more = samplesOf(*run);
+                again.insert(again.end(), more.begin(), more.end());
+            }
+            EXPECT_EQ(whole, again);
+        }
+    }
+}
+
+// A WAV whose stream gives fewer bytes than it says it holds, as a file does
+// that was cut short after it was opened.
+class CutShortWavStream : public MemoryInputStream {
+public:
+    CutShortWavStream(std::string &given, size_t missing) :
+        MemoryInputStream(given),
+        _missing(missing) {
+    }
+
+    size_t length() override { return MemoryInputStream::length() + _missing; }
+
+private:
+    size_t _missing;
+};
+
+TEST(WavReader, should_fail_on_wide_samples_the_stream_stops_short_of_and_give_none_for_what_it_read) {
+    // given four 24-bit samples said, of which the stream gives two and a byte
+    auto wavBytes = withDataSize(wavOf(WavFormat {kPcm, 1, 24}, ""), 12) + std::string(7, '\x01');
+    auto wav = CutShortWavStream(wavBytes, 5);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto decoder = WavReader(wav, mp3DecoderFactory).load();
+    ASSERT_TRUE(static_cast<bool>(decoder));
+
+    // expect
+    EXPECT_THROW(decoder->decode(), EndOfStreamException);
+}
+
+TEST(WavReader, should_read_wide_samples_a_piece_at_a_time_however_much_a_run_holds) {
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    for (const auto &format : {WavFormat {kPcm, 2, 24}, WavFormat {kPcm, 2, 32}, WavFormat {kFloat, 1, 32}}) {
+        SCOPED_TRACE(format.tag);
+        SCOPED_TRACE(format.bitsPerSample);
+        const uint32_t frameSize = format.channels * format.bitsPerSample / 8;
+        // the most read at once: 16 KiB, in whole frames
+        const uint32_t pieceSize = 16 * 1024 / frameSize * frameSize;
+        const auto header = wavOf(format, "");
+
+        // expect a megabyte and more in one run to be asked for a piece at a time
+        constexpr uint32_t kSize = 1200000;
+        auto whole = SilentWavStream(withDataSize(header, kSize), kSize);
+        auto decoder = WavReader(whole, mp3DecoderFactory).load();
+        auto run = decoder->decode();
+        ASSERT_TRUE(run.has_value());
+        EXPECT_EQ(kSize / (format.bitsPerSample / 8) * 2, run->samples.size());
+        EXPECT_EQ(static_cast<int>(pieceSize), whole.mostAskedForAtOnce());
+        EXPECT_EQ(pieceSize, decoder->inputBytes());
+        EXPECT_FALSE(decoder->decode().has_value());
+
+        // and the most there can be to be read in bounded runs, each of whole frames
+        auto all = SilentWavStream(withDataSize(header, kMostSilence), kMostSilence);
+        auto bounded = WavReader(all, mp3DecoderFactory, 4096).load();
+        ASSERT_TRUE(static_cast<bool>(bounded));
+        run = bounded->decode();
+        ASSERT_TRUE(run.has_value());
+        EXPECT_EQ(44ll + 4096 / frameSize * frameSize, all.position());
+        EXPECT_EQ(4096 / frameSize * format.channels * 2, run->samples.size());
+        EXPECT_EQ(4096 / frameSize * frameSize, bounded->inputBytes());
+    }
+}
+
+TEST(WavReader, should_refuse_samples_it_does_not_read_and_wide_ones_not_laid_out_by_their_size) {
+    struct Case {
+        const char *name;
+        WavFormat format;
+    };
+    const std::vector<Case> cases {
+        // compressed, and never read as PCM
+        {"MS ADPCM", WavFormat {2, 1, 4}},
+        {"A-law", WavFormat {6, 1, 8}},
+        {"mu-law", WavFormat {7, 1, 8}},
+        {"MPEG Layer III with data", WavFormat {0x55, 1, 16}},
+        // sizes of sample
+        {"64-bit floating point", WavFormat {kFloat, 1, 64}},
+        {"16-bit floating point in blocks of four", WavFormat {kFloat, 1, 16, 4}},
+        {"64-bit PCM", WavFormat {kPcm, 1, 64}},
+        {"20-bit PCM", WavFormat {kPcm, 1, 20, 3}},
+        // 24 bits kept in four bytes, and frames that are not a sample of every channel
+        {"24-bit PCM in blocks of four", WavFormat {kPcm, 1, 24, 4}},
+        {"32-bit stereo PCM in blocks of four", WavFormat {kPcm, 2, 32, 4}},
+        {"floating point with no block align", WavFormat {kFloat, 1, 32, 0}},
+        // more channels than are played
+        {"three channels", WavFormat {kPcm, 3, 24}},
+    };
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    for (const auto &c : cases) {
+        SCOPED_TRACE(c.name);
+        auto wavBytes = wavOf(c.format, std::string(48, '\0'));
+        auto wav = MemoryInputStream(wavBytes);
+
+        // expect
+        EXPECT_THROW(WavReader(wav, mp3DecoderFactory).load(), ValidationException);
+    }
 }

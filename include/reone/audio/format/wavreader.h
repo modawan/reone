@@ -28,6 +28,7 @@ namespace audio {
 
 enum class WavAudioFormat {
     PCM = 1,
+    IEEEFloat = 3,
     IMAADPCM = 0x11
 };
 
@@ -58,6 +59,10 @@ public:
      * The decoder reads the samples from the stream a run at a time, as it
      * is asked for them. The stream is then read by the decoder alone and
      * must outlive it.
+     *
+     * PCM samples of 8 and 16 bits are given as they are stored. Those of 24
+     * and 32 bits, and 32-bit floating point samples, are given as 16-bit
+     * samples.
      */
     std::unique_ptr<IAudioDecoder> load();
 

@@ -17,6 +17,10 @@
 
 #include "reone/audio/format/wavreader.h"
 
+#include <cmath>
+
+#include <boost/core/bit.hpp>
+
 #include "reone/audio/clip.h"
 #include "reone/audio/format/mp3decoder.h"
 #include "reone/system/exception/endofstream.h"
@@ -58,12 +62,12 @@ public:
             return std::nullopt;
         }
         // The last run may stop short of a whole unit, where the chunk does.
-        ByteBuffer data(BinaryReader(_wav).readBytes(static_cast<int>(std::min(_size - _read, _runSize))));
-        _read += static_cast<uint32_t>(data.size());
+        const uint32_t size = std::min(_size - _read, _runSize);
 
         AudioClip::Frame run;
         run.format = _format;
-        run.samples = samplesOf(std::move(data));
+        run.samples = readSamples(_wav, size);
+        _read += size;
         return run;
     }
 
@@ -73,7 +77,8 @@ public:
     }
 
 protected:
-    virtual ByteBuffer samplesOf(ByteBuffer data) = 0;
+    /** Reads the next \p size bytes of the chunk and gives the samples they hold. */
+    virtual ByteBuffer readSamples(IInputStream &wav, uint32_t size) = 0;
 
 private:
     IInputStream &_wav;
@@ -91,8 +96,128 @@ public:
     }
 
 protected:
-    ByteBuffer samplesOf(ByteBuffer data) override {
-        return data;
+    ByteBuffer readSamples(IInputStream &wav, uint32_t size) override {
+        return BinaryReader(wav).readBytes(static_cast<int>(size));
+    }
+};
+
+/** How a sample is stored that is given as one of 16 bits. */
+enum class StoredSample {
+    Int24,
+    Int32,
+    Float32
+};
+
+constexpr uint32_t sizeOf(StoredSample stored) {
+    return stored == StoredSample::Int24 ? 3 : 4;
+}
+
+// A stored sample is given as the 16-bit sample of the same level: a signed
+// number of N bits is 2^(N-16) times that sample, and a floating point
+// number, whose full scale is one, is that sample over 32768. What comes of
+// it is taken to the nearest whole sample, to the higher of two as near, and
+// held to the highest sample, 32767, or the lowest, -32768, where it is
+// beyond them.
+//
+// So a level is given the same sample however it was stored, and a 16-bit
+// sample stored in more bits comes back as it was. A whole number is held
+// only within half a step of the top. A floating point number is held from
+// full scale up, and from past full scale down.
+
+/**
+ * A signed sample of \p bits bits as one of 16. It comes as its bits stand,
+ * in the low bits of an unsigned number.
+ */
+int16_t toInt16(uint32_t sample, int bits) {
+    // Counted up from the lowest sample there is, no sample is negative, and
+    // none of the arithmetic here is of signed numbers.
+    const uint32_t fromLowest = sample ^ (1u << (bits - 1));
+    const int dropped = bits - 16;
+    const uint32_t nearest = (fromLowest >> dropped) + ((fromLowest >> (dropped - 1)) & 1);
+    return static_cast<int16_t>(static_cast<int32_t>(std::min<uint32_t>(nearest, 0xffff)) - 0x8000);
+}
+
+/** A floating point sample as one of 16 bits. One that is not a number is silence. */
+int16_t toInt16(float sample) {
+    if (std::isnan(sample)) {
+        return 0;
+    }
+    // As a double, the level takes the half without being rounded, so one
+    // just short of half way between two samples is not taken for half way.
+    // An infinite one stays infinite, and is held to the highest or lowest.
+    const double nearest = std::floor(static_cast<double>(sample) * 32768.0 + 0.5);
+    return static_cast<int16_t>(std::clamp(nearest, -32768.0, 32767.0));
+}
+
+/**
+ * PCM samples stored in more than 16 bits, or as floating point numbers,
+ * given as 16-bit samples: the device is given no others. A run's samples
+ * are read a piece at a time into room of a set size, so a run is never held
+ * twice over, however much of the sound it is.
+ */
+class WidePcmDecoder : public DataChunkDecoder {
+public:
+    // Bytes too few for a sample of every channel, where the chunk stops
+    // short, hold no samples: the chunk is read up to its last whole frame.
+    WidePcmDecoder(IInputStream &wav, SampleFormat format, StoredSample stored, uint32_t size, uint32_t runSize) :
+        DataChunkDecoder(wav, format, size - size % (format.channels * sizeOf(stored)), format.channels * sizeOf(stored), runSize),
+        _stored(stored),
+        _frameSize(format.channels * sizeOf(stored)),
+        _piece(std::min({size, std::max(runSize, _frameSize), kMostReadAtOnce}) / _frameSize * _frameSize) {
+    }
+
+    size_t inputBytes() const override {
+        return _piece.size();
+    }
+
+protected:
+    ByteBuffer readSamples(IInputStream &wav, uint32_t size) override {
+        ByteBuffer samples(static_cast<size_t>(size / sizeOf(_stored)) * sizeof(int16_t));
+        auto given = reinterpret_cast<unsigned char *>(samples.data());
+        for (uint32_t read = 0; read < size;) {
+            const auto pieceSize = std::min(size - read, static_cast<uint32_t>(_piece.size()));
+            if (wav.read(_piece.data(), static_cast<int>(pieceSize)) != static_cast<int>(pieceSize)) {
+                throw EndOfStreamException();
+            }
+            given = give(pieceSize, given);
+            read += pieceSize;
+        }
+        return samples;
+    }
+
+private:
+    /** The most of the chunk read at once, in bytes. The size is a choice. */
+    static constexpr uint32_t kMostReadAtOnce = 16 * 1024;
+
+    StoredSample _stored;
+    uint32_t _frameSize;
+    ByteBuffer _piece;
+
+    /** Writes the samples the first \p size bytes of the piece hold at \p given; returns where the next go. */
+    unsigned char *give(uint32_t size, unsigned char *given) const {
+        auto stored = reinterpret_cast<const unsigned char *>(_piece.data());
+        auto put = [&given](int16_t sample) {
+            boost::endian::store_little_s16(given, sample);
+            given += sizeof(int16_t);
+        };
+        switch (_stored) {
+        case StoredSample::Int24:
+            for (uint32_t i = 0; i < size; i += 3) {
+                put(toInt16(boost::endian::load_little_u24(stored + i), 24));
+            }
+            break;
+        case StoredSample::Int32:
+            for (uint32_t i = 0; i < size; i += 4) {
+                put(toInt16(boost::endian::load_little_u32(stored + i), 32));
+            }
+            break;
+        case StoredSample::Float32:
+            for (uint32_t i = 0; i < size; i += 4) {
+                put(toInt16(boost::core::bit_cast<float>(boost::endian::load_little_u32(stored + i))));
+            }
+            break;
+        }
+        return given;
     }
 };
 
@@ -119,7 +244,9 @@ public:
     }
 
 protected:
-    ByteBuffer samplesOf(ByteBuffer chunk) override;
+    ByteBuffer readSamples(IInputStream &wav, uint32_t size) override {
+        return samplesOf(BinaryReader(wav).readBytes(static_cast<int>(size)));
+    }
 
 private:
     struct IMA {
@@ -131,6 +258,7 @@ private:
     uint16_t _blockAlign;
     IMA _ima[2];
 
+    ByteBuffer samplesOf(ByteBuffer chunk);
     int16_t getIMASample(int channel, uint8_t nibble);
     void getIMASamples(int channel, uint8_t nibbles, int16_t &sample1, int16_t &sample2);
 };
@@ -206,7 +334,9 @@ void WavReader::loadFormat(ChunkHeader chunk) {
         throw ValidationException("WAV: invalid format chunk size: " + std::to_string(chunk.size));
     }
     _audioFormat = static_cast<WavAudioFormat>(_wav.readUint16());
-    if (_audioFormat != WavAudioFormat::PCM && _audioFormat != WavAudioFormat::IMAADPCM) {
+    if (_audioFormat != WavAudioFormat::PCM &&
+        _audioFormat != WavAudioFormat::IEEEFloat &&
+        _audioFormat != WavAudioFormat::IMAADPCM) {
         throw ValidationException("WAV: unsupported audio format: " + std::to_string(static_cast<int>(_audioFormat)));
     }
     _channelCount = _wav.readUint16();
@@ -220,7 +350,7 @@ void WavReader::loadFormat(ChunkHeader chunk) {
     _blockAlign = _wav.readUint16();
     _bitsPerSample = _wav.readUint16();
 
-    if (_bitsPerSample != 4 && _bitsPerSample != 8 && _bitsPerSample != 16) {
+    if (_bitsPerSample != 4 && _bitsPerSample != 8 && _bitsPerSample != 16 && _bitsPerSample != 24 && _bitsPerSample != 32) {
         throw ValidationException("WAV: invalid bits per sample: " + std::to_string(_bitsPerSample));
     }
 }
@@ -231,18 +361,34 @@ void WavReader::loadData(ChunkHeader chunk) {
         return;
     }
 
-    switch (_audioFormat) {
-    case WavAudioFormat::PCM:
-        loadPCM(chunk.size);
-        break;
-    case WavAudioFormat::IMAADPCM:
+    if (_audioFormat == WavAudioFormat::IMAADPCM) {
         loadIMAADPCM(chunk.size);
-        break;
+    } else {
+        loadPCM(chunk.size);
     }
 }
 
 void WavReader::loadPCM(uint32_t chunkSize) {
-    _decoder = std::make_unique<PcmDecoder>(_stream, getSampleFormat(), chunkSize, _runSize);
+    auto format = getSampleFormat();
+    std::optional<StoredSample> stored;
+    if (_audioFormat == WavAudioFormat::IEEEFloat) {
+        stored = StoredSample::Float32;
+    } else if (_bitsPerSample == 24) {
+        stored = StoredSample::Int24;
+    } else if (_bitsPerSample == 32) {
+        stored = StoredSample::Int32;
+    }
+    if (!stored) {
+        _decoder = std::make_unique<PcmDecoder>(_stream, format, chunkSize, _runSize);
+        return;
+    }
+    // These samples are found by their size. A block align that is not the
+    // size of a sample of every channel says they are laid out some other
+    // way: read by their size all the same, they would be noise.
+    if (_blockAlign != _channelCount * sizeOf(*stored)) {
+        throw ValidationException("WAV: invalid block align: " + std::to_string(_blockAlign));
+    }
+    _decoder = std::make_unique<WidePcmDecoder>(_stream, format, *stored, chunkSize, _runSize);
 }
 
 void WavReader::loadIMAADPCM(uint32_t chunkSize) {
@@ -327,9 +473,19 @@ SampleFormat WavReader::getSampleFormat() const {
             return SampleFormat {_channelCount, static_cast<int>(_sampleRate), SampleType::Int16};
         case 8:
             return SampleFormat {_channelCount, static_cast<int>(_sampleRate), SampleType::Uint8};
+        case 24:
+        case 32:
+            // Given as 16-bit samples.
+            return SampleFormat {_channelCount, static_cast<int>(_sampleRate), SampleType::Int16};
         default:
             throw ValidationException("WAV: PCM: invalid bits per sample: " + std::to_string(_bitsPerSample));
         }
+    case WavAudioFormat::IEEEFloat:
+        if (_bitsPerSample != 32) {
+            throw ValidationException("WAV: floating point: invalid bits per sample: " + std::to_string(_bitsPerSample));
+        }
+        // Given as 16-bit samples.
+        return SampleFormat {_channelCount, static_cast<int>(_sampleRate), SampleType::Int16};
     case WavAudioFormat::IMAADPCM:
         if (_bitsPerSample != 4) {
             throw ValidationException("WAV: IMA ADPCM: invalid bits per sample: " + std::to_string(_bitsPerSample));
