@@ -180,7 +180,7 @@ enum class BackgroundType {
     Store,
     /** The upgrade bench's panels: the menu backdrop, which TSL looks for too. */
     Upgrade,
-    Map,
+    GalaxyMap,
     Pazaak,
     Load
 };

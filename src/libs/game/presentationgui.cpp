@@ -228,7 +228,7 @@ void PresentationGUI::loadBackground(BackgroundType type, int computerType) {
     if (isTSL()) {
         switch (type) {
         case BackgroundType::Menu:
-        case BackgroundType::Map:
+        case BackgroundType::GalaxyMap:
         case BackgroundType::Pazaak:
         case BackgroundType::Load:
             // TSL's pause-menu plate is transparent outside its authored
@@ -266,7 +266,7 @@ void PresentationGUI::loadBackground(BackgroundType type, int computerType) {
         case BackgroundType::Store:
             loadK1Backdrop("store");
             return;
-        case BackgroundType::Map:
+        case BackgroundType::GalaxyMap:
             loadK1Backdrop("map");
             return;
         case BackgroundType::Pazaak:
