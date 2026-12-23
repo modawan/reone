@@ -36,7 +36,6 @@ set(SCENE_HEADERS
     ${SCENE_INCLUDE_DIR}/node/mesh.h
     ${SCENE_INCLUDE_DIR}/node/model.h
     ${SCENE_INCLUDE_DIR}/node/modelnode.h
-    ${SCENE_INCLUDE_DIR}/node/particle.h
     ${SCENE_INCLUDE_DIR}/node/sound.h
     ${SCENE_INCLUDE_DIR}/node/trigger.h
     ${SCENE_INCLUDE_DIR}/node/walkmesh.h
@@ -64,7 +63,6 @@ set(SCENE_SOURCES
     ${SCENE_SOURCE_DIR}/node/mesh.cpp
     ${SCENE_SOURCE_DIR}/node/model.cpp
     ${SCENE_SOURCE_DIR}/node/modelnode.cpp
-    ${SCENE_SOURCE_DIR}/node/particle.cpp
     ${SCENE_SOURCE_DIR}/node/sound.cpp
     ${SCENE_SOURCE_DIR}/node/trigger.cpp
     ${SCENE_SOURCE_DIR}/node/walkmesh.cpp

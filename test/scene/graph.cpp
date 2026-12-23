@@ -17,7 +17,6 @@
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/model.h"
-#include "reone/scene/node/particle.h"
 #include "reone/scene/node/walkmesh.h"
 #include "reone/system/threadutil.h"
 
@@ -698,9 +697,6 @@ TEST(SceneGraph, nodes_joined_to_one_something_holds_stay) {
     std::weak_ptr<ModelSceneNode> mount = fixture.newModel("mount");
     auto gun = fixture.newModel("gun");
     mount.lock()->attach("root_node", *gun);
-    // A particle hangs on its emitter by pointer only.
-    auto &emitter = static_cast<EmitterSceneNode &>(*body->getNodeByName("emitter_node"));
-    std::weak_ptr<ParticleSceneNode> particle = fixture.scene->newParticle(emitter);
     // The graph's camera stays while it is the camera.
     std::weak_ptr<CameraSceneNode> camera = fixture.scene->newCamera();
     fixture.scene->setActiveCamera(camera.lock().get());
@@ -711,7 +707,6 @@ TEST(SceneGraph, nodes_joined_to_one_something_holds_stay) {
     EXPECT_FALSE(head.expired());
     EXPECT_EQ(head.lock().get(), body->getAttachment("root_node"));
     EXPECT_FALSE(mount.expired());
-    EXPECT_FALSE(particle.expired());
     EXPECT_FALSE(camera.expired());
     EXPECT_TRUE(unused.expired());
 
@@ -722,7 +717,6 @@ TEST(SceneGraph, nodes_joined_to_one_something_holds_stay) {
     fixture.scene->releaseUnheldNodes();
     EXPECT_TRUE(head.expired());
     EXPECT_TRUE(mount.expired());
-    EXPECT_TRUE(particle.expired());
     EXPECT_TRUE(camera.expired());
 }
 

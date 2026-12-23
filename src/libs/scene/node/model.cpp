@@ -200,12 +200,6 @@ void ModelSceneNode::update(float dt) {
     _skipTransitions = false;
 }
 
-void ModelSceneNode::renderLeafs(IRenderPass &pass, const std::vector<SceneNode *> &leafs) {
-    for (auto &leaf : leafs) {
-        static_cast<MeshSceneNode *>(leaf)->render(pass);
-    }
-}
-
 void ModelSceneNode::renderAABB(IRenderPass &pass) {
     auto aabbWorld = _aabb * _absTransform;
     std::vector<glm::vec4> corners;
@@ -239,22 +233,15 @@ void ModelSceneNode::signalEvent(const std::string &name) {
 }
 
 void ModelSceneNode::prewarmEmitters() {
-    // Collect first: prewarming gives an emitter particle children, and the
-    // walk should not be reading a list it has just grown.
-    std::vector<EmitterSceneNode *> emitters;
-    std::function<void(SceneNode &)> collect = [&collect, &emitters](SceneNode &node) {
+    std::function<void(SceneNode &)> prewarm = [&prewarm](SceneNode &node) {
         if (node.type() == SceneNodeType::Emitter) {
-            emitters.push_back(static_cast<EmitterSceneNode *>(&node));
+            static_cast<EmitterSceneNode &>(node).prewarmContinuousParticles();
         }
         for (auto &child : node.children()) {
-            collect(*child);
+            prewarm(*child);
         }
     };
-    collect(*this);
-
-    for (auto *emitter : emitters) {
-        emitter->prewarmContinuousParticles();
-    }
+    prewarm(*this);
 }
 
 void ModelSceneNode::attach(const std::string &parentName, SceneNode &node) {

@@ -1659,7 +1659,7 @@ void Turret::onDeath(Follower &follower, bool apply) {
             follower.trackNode->setAnimationSpeed(follower.trackAnimation, 0.0f);
         }
     } else {
-        // Particles are children of the emitter that made them, so a wreck
+        // Particles go where the emitter that keeps them goes, so a wreck
         // still riding its rail carries its whole explosion along with it. Take
         // the fighter off the rail first, keeping it where it died, and the
         // blast stays at the kill instead of sailing across the sky.

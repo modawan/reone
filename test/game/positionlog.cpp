@@ -29,10 +29,12 @@
 #include "reone/graphics/options.h"
 #include "reone/resource/gff.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/node/emitter.h"
 #include "reone/scene/node/model.h"
 
 #include "../fixtures/engine.h"
 #include "../fixtures/game.h"
+#include "../fixtures/scene.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -146,6 +148,29 @@ TEST(PositionLog, tells_a_moved_object_from_one_with_a_moved_part) {
     EXPECT_EQ(partsIn(lines[0]), partsIn(lines[2])) << "nothing moved";
     EXPECT_NE(partsIn(lines[2]), partsIn(lines[4])) << "a part of a part moved";
     EXPECT_EQ("0", partsIn(lines[1])) << "a waypoint has no parts";
+}
+
+TEST(PositionLog, tells_when_a_particle_has_moved) {
+    LogFixture fixture;
+    graphics::ModelNode root(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    auto modelNode = scene::addEmitterNode(root, 1, "emitter", graphics::ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    modelNode->floatTracks()[graphics::ControllerTypes::velocity].add(0.0f, 1.0f);
+    auto emitter = fixture.graph->newEmitter(*modelNode);
+    fixture.part->addChild(*emitter);
+    emitter->update(0.0f);
+    {
+        PositionLog log(fixture.path);
+        log.writeFrame(fixture.objects, *fixture.graph);
+        emitter->update(0.0f);
+        log.writeFrame(fixture.objects, *fixture.graph);
+        emitter->update(0.5f);
+        log.writeFrame(fixture.objects, *fixture.graph);
+    }
+
+    const auto lines = fixture.read();
+    ASSERT_EQ(6u, lines.size());
+    EXPECT_EQ(partsIn(lines[0]), partsIn(lines[2]));
+    EXPECT_NE(partsIn(lines[2]), partsIn(lines[4]));
 }
 
 TEST(PositionLog, says_whether_an_object_and_its_parts_are_shown) {

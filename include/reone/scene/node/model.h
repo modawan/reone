@@ -178,7 +178,6 @@ public:
 
     void update(float dt) override;
 
-    void renderLeafs(IRenderPass &pass, const std::vector<SceneNode *> &leafs) override;
     void renderAABB(IRenderPass &pass);
 
     void computeAABB();

@@ -556,10 +556,10 @@ private:
      * Take a destroyed enemy off its flight rail, keeping the world pose it
      * died in, and re-root it alongside the tracks.
      *
-     * Emitter particles are children of the emitter that spawned them, so a
-     * wreck still attached to the looping rail hook carries its whole explosion
-     * with it. Detaching stops the rail translating the fighter; the authored
-     * "die" animation still plays on top. Safe to call twice.
+     * Particles go where the emitter that keeps them goes, so a wreck still
+     * attached to the looping rail hook carries its whole explosion with it.
+     * Detaching stops the rail translating the fighter; the authored "die"
+     * animation still plays on top. Safe to call twice.
      */
     void detachFromTrack(Follower &follower);
     /** Mounts each bank's gun on the first of \p models that carries the bank's hook. */

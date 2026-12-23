@@ -86,6 +86,7 @@
 #include "reone/scene/collision.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/node/emitter.h"
 #include "reone/scene/node/grass.h"
 #include "reone/scene/node/light.h"
 #include "reone/scene/node/model.h"
@@ -2094,9 +2095,8 @@ void Area::updateReleasedPresentation(float dt) {
     }
     // A released effect model goes once its emitter has no live particles.
     for (auto it = _releasedEffectModels.begin(); it != _releasedEffectModels.end();) {
-        auto *emitter = (*it)->getNodeByName("OmenEmitter01");
-        const bool live = emitter && std::any_of(emitter->children().begin(), emitter->children().end(),
-                                                 [](const SceneNode *child) { return child->type() == SceneNodeType::Particle; });
+        const auto *emitter = (*it)->getNodeByName("OmenEmitter01");
+        const bool live = emitter && emitter->type() == SceneNodeType::Emitter && !static_cast<const EmitterSceneNode *>(emitter)->particles().empty();
         if (live) {
             ++it;
         } else {

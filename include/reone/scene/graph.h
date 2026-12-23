@@ -163,8 +163,8 @@ public:
     /**
      * Lets go of the nodes this graph made that nothing outside it holds.
      * Nodes point to one another only by pointer, so nodes joined that way
-     * go together or not at all: a model with its parts and attachments, an
-     * emitter with its particles, a beam with the node it is cast from.
+     * go together or not at all: a model with its parts and attachments, a
+     * beam with the node it is cast from.
      * What the graph itself still points to, such as its camera, stays.
      * Until then the graph keeps every node it made.
      */
@@ -364,7 +364,6 @@ public:
     virtual std::shared_ptr<MeshSceneNode> newMesh(ModelSceneNode &model, graphics::ModelNode &modelNode) = 0;
     virtual std::shared_ptr<LightSceneNode> newLight(ModelSceneNode &model, graphics::ModelNode &modelNode) = 0;
     virtual std::shared_ptr<EmitterSceneNode> newEmitter(graphics::ModelNode &modelNode) = 0;
-    virtual std::shared_ptr<ParticleSceneNode> newParticle(EmitterSceneNode &emitter) = 0;
     virtual std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode) = 0;
 
     // END Factory methods
@@ -564,7 +563,6 @@ public:
     std::shared_ptr<LightSceneNode> newLight(ModelSceneNode &model, graphics::ModelNode &modelNode) override;
 
     std::shared_ptr<EmitterSceneNode> newEmitter(graphics::ModelNode &modelNode) override;
-    std::shared_ptr<ParticleSceneNode> newParticle(EmitterSceneNode &emitter) override;
 
     std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode) override;
 
@@ -604,11 +602,6 @@ private:
 
     /** Every node the graph made, until releaseUnheldNodes lets it go. */
     std::set<std::shared_ptr<SceneNode>> _nodes;
-    /**
-     * The emitter that made each particle, which keeps it only by pointer
-     * and need not be its parent.
-     */
-    std::unordered_map<const SceneNode *, const SceneNode *> _makers;
 
     CameraSceneNode *_activeCamera {nullptr};
     std::vector<LightSceneNode *> _flareLights;
@@ -659,8 +652,6 @@ private:
     std::vector<MeshSceneNode *> _shadowMeshes;
     std::vector<LightSceneNode *> _lights;
     std::vector<EmitterSceneNode *> _emitters;
-
-    std::vector<std::pair<SceneNode *, std::vector<SceneNode *>>> _transparentLeafs;
 
     // END Leafs
 
@@ -765,8 +756,6 @@ private:
     void updateShadowLight(float dt);
     void updateFlareLights();
     void updateSounds();
-
-    void prepareTransparentLeafs();
 
     void computeLightSpaceMatrices();
 

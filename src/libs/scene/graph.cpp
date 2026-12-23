@@ -39,7 +39,6 @@
 #include "reone/scene/node/light.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
-#include "reone/scene/node/particle.h"
 #include "reone/scene/node/sound.h"
 #include "reone/scene/node/trigger.h"
 #include "reone/scene/node/walkmesh.h"
@@ -95,7 +94,6 @@ void SceneGraph::clear() {
     refresh();
     // These also point into the scene, and update() rebuilds them only once a
     // camera is active.
-    _transparentLeafs.clear();
     _flareLights.clear();
     _shadowLight = nullptr;
     _shadowActive = false;
@@ -169,9 +167,6 @@ void SceneGraph::releaseUnheldNodes() {
         default:
             break;
         }
-        if (auto maker = _makers.find(node.get()); maker != _makers.end()) {
-            join(index, maker->second);
-        }
         ++index;
     }
     // What the graph itself still points to stays. After clear, that is at
@@ -198,12 +193,6 @@ void SceneGraph::releaseUnheldNodes() {
             keep(mesh);
         }
     }
-    for (auto &[parent, children] : _transparentLeafs) {
-        keep(parent);
-        for (auto *child : children) {
-            keep(child);
-        }
-    }
     std::vector<bool> groupHeld(held.size(), false);
     for (size_t i = 0; i < held.size(); ++i) {
         if (held[i]) {
@@ -216,7 +205,6 @@ void SceneGraph::releaseUnheldNodes() {
             ++it;
             continue;
         }
-        _makers.erase(it->get());
         it = _nodes.erase(it);
     }
 }
@@ -333,7 +321,6 @@ void SceneGraph::update(float dt, std::optional<float> rootsDt) {
     updateShadowLight(dt);
     updateFlareLights();
     updateSounds();
-    prepareTransparentLeafs();
 }
 
 void SceneGraph::queueAnimationEvent(ModelSceneNode &model, const std::string &name) {
@@ -678,62 +665,6 @@ void SceneGraph::refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool
 
 bool SceneGraph::hasShadowLight() const {
     return _graphicsOpt.shadows && _shadowLight;
-}
-
-void SceneGraph::prepareTransparentLeafs() {
-    R_PROFILE_ZONE("SceneGraph::prepareTransparentLeafs");
-    _transparentLeafs.clear();
-
-    auto camera = _activeCamera->camera();
-
-    // Add meshes and emitters to transparent leafs
-    std::vector<SceneNode *> leafs;
-    for (auto &mesh : _transparentMeshes) {
-        leafs.push_back(mesh);
-    }
-    // Particles are dropped here rather than at the emitter, so the emitters
-    // still simulate and still advance the shared random sequence. A switch
-    // that also stopped the simulation would move every later draw's noise and
-    // make two builds disagree for a reason that is not what is being compared.
-    if (_graphicsOpt.particles) {
-        for (auto &emitter : _emitters) {
-            for (auto &child : emitter->children()) {
-                if (child->type() != SceneNodeType::Particle) {
-                    continue;
-                }
-                auto particle = static_cast<ParticleSceneNode *>(child);
-                if (!camera->isInFrustum(particle->origin())) {
-                    continue;
-                }
-                leafs.push_back(particle);
-            }
-        }
-    }
-
-    // Group transparent leafs into buckets
-    SceneNode *bucketParent = nullptr;
-    std::vector<SceneNode *> bucket;
-    for (auto leaf : leafs) {
-        SceneNode *parent = leaf->parent();
-        if (leaf->type() == SceneNodeType::Mesh) {
-            parent = &static_cast<MeshSceneNode *>(leaf)->model();
-        }
-        if (!bucket.empty()) {
-            int maxCount = 1;
-            if (parent->type() == SceneNodeType::Emitter) {
-                maxCount = kMaxParticles;
-            }
-            if (bucketParent != parent || bucket.size() >= maxCount) {
-                _transparentLeafs.push_back(std::make_pair(bucketParent, bucket));
-                bucket.clear();
-            }
-        }
-        bucketParent = parent;
-        bucket.push_back(leaf);
-    }
-    if (bucketParent && !bucket.empty()) {
-        _transparentLeafs.push_back(std::make_pair(bucketParent, bucket));
-    }
 }
 
 static const glm::vec3 kForceSightFogLuminance {0.30f, 0.59f, 0.11f};
@@ -1112,9 +1043,16 @@ void SceneGraph::renderTransparent(IRenderPass &pass) {
     if (!_activeCamera || _renderWalkmeshes) {
         return;
     }
-    // Draw transparent leafs (incl. meshes)
-    for (auto &[node, leafs] : _transparentLeafs) {
-        node->renderLeafs(pass, leafs);
+    for (auto *mesh : _transparentMeshes) {
+        mesh->render(pass);
+    }
+    // Particles are left out here and not where they move, so that emitters
+    // take the same random numbers with the option off.
+    if (_graphicsOpt.particles) {
+        R_PROFILE_ZONE("particles");
+        for (const auto *emitter : _emitters) {
+            emitter->render(pass);
+        }
     }
     for (auto &mesh : _shellMeshes) {
         auto &model = mesh->model();
@@ -2089,12 +2027,6 @@ std::shared_ptr<TriggerSceneNode> SceneGraph::newTrigger(std::vector<glm::vec3> 
 std::shared_ptr<EmitterSceneNode> SceneGraph::newEmitter(ModelNode &modelNode) {
     auto node = newSceneNode<EmitterSceneNode, ModelNode &>(modelNode);
     node->init();
-    return std::move(node);
-}
-
-std::shared_ptr<ParticleSceneNode> SceneGraph::newParticle(EmitterSceneNode &emitter) {
-    auto node = newSceneNode<ParticleSceneNode, EmitterSceneNode &>(emitter);
-    _makers.emplace(node.get(), &emitter);
     return std::move(node);
 }
 

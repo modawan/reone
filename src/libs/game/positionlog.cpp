@@ -29,6 +29,7 @@
 #include "reone/game/object.h"
 #include "reone/graphics/model.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/node/emitter.h"
 #include "reone/scene/node/model.h"
 
 using namespace reone::scene;
@@ -54,12 +55,23 @@ static bool isShown(const SceneNode &node) {
 }
 
 static void hashParts(const SceneNode &node, size_t &hash) {
-    for (const auto *child : node.children()) {
-        boost::hash_combine(hash, isShown(*child));
-        visitTransform(child->absoluteTransform(), [&hash](float value) {
+    const auto hashPart = [&hash](bool shown, const glm::mat4 &transform) {
+        boost::hash_combine(hash, shown);
+        visitTransform(transform, [&hash](float value) {
             boost::hash_combine(hash, std::bit_cast<uint32_t>(value));
         });
+    };
+    for (const auto *child : node.children()) {
+        hashPart(isShown(*child), child->absoluteTransform());
         hashParts(*child, hash);
+    }
+    if (node.type() == SceneNodeType::Emitter) {
+        const auto &emitter = static_cast<const EmitterSceneNode &>(node);
+        auto transform = emitter.absoluteTransform();
+        for (const auto &particle : emitter.particles()) {
+            transform[3] = glm::vec4(emitter.positionInWorld(particle), 1.0f);
+            hashPart(true, transform);
+        }
     }
 }
 
