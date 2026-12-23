@@ -1370,6 +1370,21 @@ TEST(SoundObject, activating_forgets_the_audibility_found_while_inactive) {
     EXPECT_FALSE(node->isAudibilityKnown());
 }
 
+TEST(SoundObject, plays_from_its_elevation_above_its_position) {
+    ReflectionHarness harness("");
+    auto record = Gff::Builder()
+                      .field(Gff::Field::newByte("Positional", 0))
+                      .field(Gff::Field::newFloat("Elevation", 2.0f))
+                      .build();
+    auto sound = harness.game->newSound();
+    sound->deserialize(*record, SerializedIdentityContext::templateResource());
+
+    sound->setPosition(glm::vec3(1.0f, 2.0f, 3.0f));
+
+    ASSERT_TRUE(sound->sceneNode());
+    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 5.0f), sound->sceneNode()->origin());
+}
+
 TEST(Conversation, should_finish_active_presentation_before_starting_replacement) {
     TestEngine &engine = testEngine();
     StubConsole console;
@@ -1624,6 +1639,109 @@ TEST(Creature, should_give_its_head_the_reflection_its_appearance_gives_its_body
 
     EXPECT_EQ("cm_unwsand", ReflectionHarness::bodyReflection(*creature));
     EXPECT_EQ("cm_unwsand", ReflectionHarness::headReflection(*creature));
+}
+
+namespace {
+
+// Counts how often it is placed.
+class PlacedCounter : public scene::SceneNode {
+public:
+    int count {0};
+
+    PlacedCounter(scene::ISceneGraph &graph, ServicesView &services) :
+        SceneNode(scene::SceneNodeType::Dummy, graph, services.graphics, services.audio, services.resource) {
+    }
+
+protected:
+    void onAbsoluteTransformChanged() override { ++count; }
+};
+
+// A creature whose appearance tilts with the ground, on a ramp that climbs
+// along x. A living creature follows a slope this steep.
+struct RampHarness {
+    static constexpr float kSlopeDegrees = 30.0f;
+
+    ReflectionHarness harness {""};
+    glm::vec3 normal {0.0f};
+    std::shared_ptr<Creature> creature;
+
+    RampHarness() {
+        EXPECT_CALL(harness.engine.resourceModule().twoDas(), get("appearance"))
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+                TwoDA::Builder()
+                    .columns({"modeltype", "race", "modela", "groundtilt"})
+                    .row({"F", "body", "body", "1"})
+                    .build())));
+        const float rise = std::tan(glm::radians(kSlopeDegrees));
+        normal = glm::normalize(glm::vec3(-rise, 0.0f, 1.0f));
+        auto ramp = std::make_shared<graphics::Walkmesh>();
+        ramp->vertices = {
+            {-10.0f, -10.0f, -10.0f * rise},
+            {10.0f, -10.0f, 10.0f * rise},
+            {10.0f, 10.0f, 10.0f * rise},
+            {-10.0f, 10.0f, -10.0f * rise}};
+        ramp->faces = {{{0, 1, 2}}, {{0, 2, 3}}};
+        ramp->materials = {0, 0};
+        ramp->normals = {normal, normal};
+        auto &services = harness.engine.services();
+        auto &graph = *harness.graph;
+        graph.setWalkcheckSurfaces({0});
+        graph.setWalkableSurfaces({0});
+        graph.setRoomWalkmeshes({std::make_shared<scene::WalkmeshSceneNode>(
+            ramp, graph, services.graphics, services.audio, services.resource)});
+
+        auto area = harness.newArea("");
+        TestGameModule::setActiveModuleArea(*harness.game, area);
+        creature = harness.newCreature();
+        area->add(creature);
+    }
+
+    glm::vec3 modelUp() const { return glm::vec3(creature->sceneNode()->absoluteTransform()[2]); }
+};
+
+} // namespace
+
+// The model tilts, and comes back so from a cutscene that places it at the
+// origin. The creature itself stays upright.
+TEST(Creature, tilts_its_model_to_its_ground) {
+    RampHarness ramp;
+    auto &creature = *ramp.creature;
+    // Long enough for the model to come to the slope.
+    for (int i = 0; i < 10; ++i) {
+        TestGameModule::advanceWorldTime(*ramp.harness.game, 0.1f);
+        creature.update(0.1f);
+    }
+    EXPECT_NEAR(0.0f, glm::distance(ramp.normal, ramp.modelUp()), 1e-5f);
+    EXPECT_EQ(glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(creature.transform()[2]));
+
+    creature.setPlacedAtOrigin(true);
+    ASSERT_EQ(glm::vec3(0.0f, 0.0f, 1.0f), ramp.modelUp());
+    creature.setPlacedAtOrigin(false);
+    EXPECT_NEAR(0.0f, glm::distance(ramp.normal, ramp.modelUp()), 1e-5f);
+}
+
+TEST(Creature, moving_it_places_its_model_once) {
+    ReflectionHarness harness("");
+    auto creature = harness.newCreature();
+    PlacedCounter counter(*harness.graph, harness.engine.services());
+    creature->sceneNode()->addChild(counter);
+    counter.count = 0;
+
+    creature->setPosition(glm::vec3(1.0f, 2.0f, 3.0f));
+
+    EXPECT_EQ(1, counter.count);
+    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), counter.origin());
+
+    // Leaving a cutscene that held it at the origin places it where it now
+    // stands.
+    creature->setPlacedAtOrigin(true);
+    creature->setPosition(glm::vec3(4.0f, 5.0f, 6.0f));
+    counter.count = 0;
+    creature->setPlacedAtOrigin(false);
+
+    EXPECT_EQ(1, counter.count) << "leaving a cutscene";
+    EXPECT_EQ(glm::vec3(4.0f, 5.0f, 6.0f), counter.origin());
+    creature->sceneNode()->removeChild(counter);
 }
 
 // A TSL head wears the alternate texture its row names wherever none of its

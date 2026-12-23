@@ -2120,7 +2120,7 @@ void Object::updateTransform() {
     _transform *= glm::mat4_cast(presentedOrientation());
 
     if (_sceneNode && !_stunt) {
-        _sceneNode->setLocalTransform(_transform);
+        _sceneNode->setLocalTransform(sceneNodeTransform());
     }
 }
 
@@ -2311,7 +2311,7 @@ void Object::stopStuntMode() {
         return;
 
     if (_sceneNode) {
-        _sceneNode->setLocalTransform(_transform);
+        _sceneNode->setLocalTransform(sceneNodeTransform());
         _sceneNode->setCullingEnabled(true);
         if (_sceneNode->type() == SceneNodeType::Model) {
             std::static_pointer_cast<ModelSceneNode>(_sceneNode)->skipTransitions();
@@ -2325,7 +2325,6 @@ void Object::setPlacedAtOrigin(bool placed) {
         if (_placedAtOrigin) {
             stopStuntMode();
             _placedAtOrigin = false;
-            updateTransform();
         }
         return;
     }
