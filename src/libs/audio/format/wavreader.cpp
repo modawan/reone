@@ -140,7 +140,14 @@ private:
 std::unique_ptr<IAudioDecoder> WavReader::load() {
     std::string sign(_wav.readString(4));
     if (sign == "\xff\xf3\x60\xc4") {
-        _wav.seek(0x1da);
+        // The WAV goes on past its own "RIFF", 0x1da bytes from where the sound
+        // starts. That may be part of the way into the stream, so the way
+        // there is counted from here, past the four bytes just read.
+        constexpr size_t kToRiffSize = 0x1da - 4;
+        if (_wav.bytesLeft() < kToRiffSize) {
+            throw EndOfStreamException();
+        }
+        _wav.seek(kToRiffSize, SeekOrigin::Current);
     } else if (sign != "RIFF") {
         throw ValidationException("WAV: invalid file signature: " + sign);
     }
