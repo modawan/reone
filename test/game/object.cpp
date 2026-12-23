@@ -4430,6 +4430,19 @@ TEST(DoorLifecycle, should_treat_an_unsupported_authored_open_state_as_closed) {
     EXPECT_TRUE(doorwayBlocks(*door));
 }
 
+TEST(DoorLifecycle, an_opening_door_stops_blocking_at_the_event_of_its_swing) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    auto door = makeLifecycleDoor(game, engine, /*openState=*/0);
+    door->open();
+    ASSERT_TRUE(doorwayBlocks(*door));
+
+    door->onEventSignalled("door");
+
+    EXPECT_FALSE(doorwayBlocks(*door));
+}
+
 // B. Keep the closed walkmesh active until the opening animation completes.
 TEST(DoorLifecycle, should_keep_blocking_the_doorway_until_the_open_completes) {
     TestEngine &engine = testEngine();
