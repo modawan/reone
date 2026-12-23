@@ -12,20 +12,13 @@
 #include "reone/game/turret.h"
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
-#include "reone/graphics/options.h"
-#include "reone/scene/graph.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
 
-#include "../fixtures/audio.h"
-#include "../fixtures/graphics.h"
-#include "../fixtures/resource.h"
 #include "../fixtures/scene.h"
 
-using namespace reone::audio;
 using namespace reone::game;
 using namespace reone::graphics;
-using namespace reone::resource;
 using namespace reone::scene;
 
 TEST(MinigameGunTimer, first_shot_is_free_then_the_rate_of_fire_gates) {
@@ -485,14 +478,7 @@ namespace {
 // A fighter shaped like mgf_sithfighter: a hull mesh, an explosion emitter, a
 // reference node the loader hangs an engine flare on, and a plain hook the
 // minigame attaches a gun bank model to.
-struct FighterFixture {
-    MockRenderPipelineFactory pipelineFactory;
-    GraphicsOptions graphicsOpt;
-    TestGraphicsModule graphicsModule;
-    TestAudioModule audioModule;
-    TestResourceModule resourceModule;
-    std::unique_ptr<SceneGraph> scene;
-
+struct FighterFixture : TestScene {
     std::shared_ptr<ModelNode> root;
     std::shared_ptr<Model> model;
     std::shared_ptr<ModelSceneNode> node;
@@ -503,14 +489,6 @@ struct FighterFixture {
     std::shared_ptr<ModelSceneNode> gun;
 
     FighterFixture() {
-        graphicsModule.init();
-        audioModule.init();
-        resourceModule.init();
-        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt,
-                                             graphicsModule.services(),
-                                             audioModule.services(),
-                                             resourceModule.services());
-
         root = std::make_shared<ModelNode>(0, "fighter", glm::vec3(0.0f),
                                            glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
 
@@ -558,10 +536,7 @@ struct FighterFixture {
     }
 
     std::shared_ptr<ModelSceneNode> makeModelSceneNode(std::shared_ptr<Model> m) {
-        auto n = std::make_shared<ModelSceneNode>(m, ModelUsage::Creature, *scene,
-                                                  graphicsModule.services(),
-                                                  audioModule.services(),
-                                                  resourceModule.services());
+        auto n = makeNode<ModelSceneNode>(m, ModelUsage::Creature);
         n->init();
         return n;
     }

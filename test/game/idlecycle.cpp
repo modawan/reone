@@ -20,42 +20,24 @@
 #include "reone/game/gui/idlecycle.h"
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
-#include "reone/graphics/options.h"
-#include "reone/scene/graph.h"
 #include "reone/scene/node/model.h"
 
-#include "../fixtures/audio.h"
-#include "../fixtures/graphics.h"
-#include "../fixtures/resource.h"
 #include "../fixtures/scene.h"
 
 using namespace reone;
-using namespace reone::audio;
 using namespace reone::game;
 using namespace reone::graphics;
-using namespace reone::resource;
 using namespace reone::scene;
 
 namespace {
 
 // A character with a one-second pause and two half-second gestures, idling
 // with a gesture due every 1.5 seconds.
-struct IdleFixture {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    TestAudioModule audioModule;
-    TestResourceModule resourceModule;
-    std::unique_ptr<SceneGraph> scene;
+struct IdleFixture : TestScene {
     std::shared_ptr<ModelSceneNode> character;
     float time {0.0f};
 
     IdleFixture() {
-        graphicsModule.init();
-        audioModule.init();
-        resourceModule.init();
-        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
-
         auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         auto animation = [](const std::string &name, float length) {
             auto animRoot = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
@@ -66,7 +48,7 @@ struct IdleFixture {
         auto animations = std::vector<std::shared_ptr<Animation>> {
             animation("pause", 1.0f), animation("gesture_a", 0.5f), animation("gesture_b", 0.5f)};
         auto model = std::make_shared<Model>("character", 0, rootNode, animations, "", 1.0f);
-        character = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        character = makeNode<ModelSceneNode>(model, ModelUsage::Creature);
         character->init();
     }
 

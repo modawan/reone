@@ -5,13 +5,9 @@
 #include "reone/game/room.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
-#include "reone/graphics/options.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/node/model.h"
 
-#include "../fixtures/audio.h"
-#include "../fixtures/graphics.h"
-#include "../fixtures/resource.h"
 #include "../fixtures/scene.h"
 
 using namespace reone;
@@ -23,20 +19,10 @@ namespace {
 
 // A room model named "room" whose root holds its walls and, when animated, an
 // animation root holding a screen.
-struct RoomModelFixture {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    audio::TestAudioModule audioModule;
-    resource::TestResourceModule resourceModule;
-    std::unique_ptr<SceneGraph> scene;
+struct RoomModelFixture : TestScene {
     std::shared_ptr<ModelSceneNode> model;
 
     explicit RoomModelFixture(bool animated) {
-        graphicsModule.init();
-        audioModule.init();
-        resourceModule.init();
-        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
         const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
         auto root = std::make_shared<ModelNode>(0, "room", glm::vec3(0.0f), identity, false);
         root->addChild(std::make_shared<ModelNode>(1, "walls", glm::vec3(0.0f), identity, false, root.get()));

@@ -21,35 +21,20 @@
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
-#include "reone/graphics/options.h"
-#include "reone/scene/graphs.h"
 #include "reone/scene/node/model.h"
 
-#include "../fixtures/audio.h"
-#include "../fixtures/graphics.h"
-#include "../fixtures/resource.h"
 #include "../fixtures/scene.h"
 
 using namespace reone;
-using namespace reone::audio;
 using namespace reone::game;
 using namespace reone::graphics;
-using namespace reone::resource;
 using namespace reone::scene;
 
 // The swoop bike's lean is a pose held under the layers the scripts play: the
 // gear clip goes on running while the lean changes clip, and a bike without a
 // clip for the level pose just rests.
 TEST(MinigameAnimator, a_pose_sits_under_the_script_layers_and_replaces_the_last_clip) {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    TestAudioModule audioModule;
-    TestResourceModule resourceModule;
-    graphicsModule.init();
-    audioModule.init();
-    resourceModule.init();
-    SceneGraph scene("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     std::vector<std::shared_ptr<Animation>> animations;
@@ -58,7 +43,8 @@ TEST(MinigameAnimator, a_pose_sits_under_the_script_layers_and_replaces_the_last
         animations.push_back(std::make_shared<Animation>(name, 0.0f, 0.0f, "", animRoot, std::vector<Animation::Event>()));
     }
     auto model = std::make_shared<Model>("bike", 0, rootNode, animations, "", 1.0f);
-    ModelSceneNode bike(model, ModelUsage::Placeable, scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    const auto bikeNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Placeable);
+    auto &bike = *bikeNode;
     bike.init();
 
     MinigameAnimator animator;

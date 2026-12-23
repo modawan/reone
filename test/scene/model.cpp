@@ -26,7 +26,6 @@
 #include "reone/graphics/format/bwmreader.h"
 #include "reone/graphics/lipanimation.h"
 #include "reone/graphics/mesh.h"
-#include "reone/graphics/options.h"
 #include "reone/gui/sceneinitializer.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/graphs.h"
@@ -37,15 +36,10 @@
 #include "reone/system/framerate.h"
 #include "reone/system/stream/memoryinput.h"
 
-#include "../fixtures/audio.h"
-#include "../fixtures/graphics.h"
-#include "../fixtures/resource.h"
 #include "../fixtures/scene.h"
 
 using namespace reone;
-using namespace reone::audio;
 using namespace reone::graphics;
-using namespace reone::resource;
 using namespace reone::scene;
 
 using testing::_;
@@ -57,28 +51,20 @@ public:
 };
 
 TEST(SceneInitializer, defaults_to_orthographic_projection_and_default_depth) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto model = std::make_shared<Model>("gui_model", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
     model->init();
 
-    gui::SceneInitializer(*scene)
+    gui::SceneInitializer(*test.scene)
         .aspect(2.5f)
         .modelSupplier([&model](ISceneGraph &graph) {
             return graph.newModel(model, ModelUsage::GUI);
         })
         .invoke();
 
-    auto maybeCameraNode = scene->camera();
+    auto maybeCameraNode = test.scene->camera();
     ASSERT_TRUE(maybeCameraNode);
     auto camera = maybeCameraNode->get().camera();
     ASSERT_TRUE(camera);
@@ -88,22 +74,14 @@ TEST(SceneInitializer, defaults_to_orthographic_projection_and_default_depth) {
 }
 
 TEST(SceneInitializer, perspective_uses_requested_fov_aspect_and_depth) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto model = std::make_shared<Model>("gui_model", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
     model->init();
     constexpr float kVerticalFov = glm::radians(35.0f);
 
-    gui::SceneInitializer(*scene)
+    gui::SceneInitializer(*test.scene)
         .aspect(2.5f)
         .depth(0.1f, 10000.0f)
         .perspective(kVerticalFov)
@@ -112,7 +90,7 @@ TEST(SceneInitializer, perspective_uses_requested_fov_aspect_and_depth) {
         })
         .invoke();
 
-    auto maybeCameraNode = scene->camera();
+    auto maybeCameraNode = test.scene->camera();
     ASSERT_TRUE(maybeCameraNode);
     auto camera = std::dynamic_pointer_cast<PerspectiveCamera>(maybeCameraNode->get().camera());
     ASSERT_TRUE(camera);
@@ -123,15 +101,7 @@ TEST(SceneInitializer, perspective_uses_requested_fov_aspect_and_depth) {
 }
 
 TEST(SceneInitializer, camera_tracks_authored_model_hook_after_initialization) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto cameraHook = std::make_shared<ModelNode>(1, "camerahook", glm::vec3(3.0f, 4.0f, 5.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
@@ -140,7 +110,7 @@ TEST(SceneInitializer, camera_tracks_authored_model_hook_after_initialization) {
     model->init();
     std::shared_ptr<ModelSceneNode> sceneModel;
 
-    gui::SceneInitializer(*scene)
+    gui::SceneInitializer(*test.scene)
         .modelSupplier([&model, &sceneModel](ISceneGraph &graph) {
             sceneModel = graph.newModel(model, ModelUsage::GUI);
             return sceneModel;
@@ -148,7 +118,7 @@ TEST(SceneInitializer, camera_tracks_authored_model_hook_after_initialization) {
         .cameraFromModelNode("camerahook")
         .invoke();
 
-    auto maybeCameraNode = scene->camera();
+    auto maybeCameraNode = test.scene->camera();
     ASSERT_TRUE(maybeCameraNode);
     auto camera = maybeCameraNode->get().camera();
     ASSERT_TRUE(camera);
@@ -161,15 +131,7 @@ TEST(SceneInitializer, camera_tracks_authored_model_hook_after_initialization) {
 }
 
 TEST(SceneInitializer, static_camera_hook_preserves_local_camera_transform) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto cameraHook = std::make_shared<ModelNode>(1, "camerahook", glm::vec3(3.0f, 4.0f, 5.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
@@ -177,7 +139,7 @@ TEST(SceneInitializer, static_camera_hook_preserves_local_camera_transform) {
     auto model = std::make_shared<Model>("gui_model", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
     model->init();
 
-    gui::SceneInitializer(*scene)
+    gui::SceneInitializer(*test.scene)
         .modelSupplier([&model](ISceneGraph &graph) {
             return graph.newModel(model, ModelUsage::GUI);
         })
@@ -185,7 +147,7 @@ TEST(SceneInitializer, static_camera_hook_preserves_local_camera_transform) {
         .cameraTransform(glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f)))
         .invoke();
 
-    auto maybeCameraNode = scene->camera();
+    auto maybeCameraNode = test.scene->camera();
     ASSERT_TRUE(maybeCameraNode);
     auto camera = maybeCameraNode->get().camera();
     ASSERT_TRUE(camera);
@@ -194,19 +156,7 @@ TEST(SceneInitializer, static_camera_hook_preserves_local_camera_transform) {
 
 TEST(ModelSceneNode, should_build_from_model) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
 
@@ -226,13 +176,7 @@ TEST(ModelSceneNode, should_build_from_model) {
     rootNode->addChild(emitterNode);
 
     auto model = std::make_shared<Model>("some_model", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
 
     // when
     modelSceneNode->init();
@@ -264,26 +208,13 @@ namespace {
 // A model carrying several zero-length animations on disjoint nodes, which is
 // the shape of the shipped minigame HUD: one heading pose plus a contact loop
 // per fighter, all needing to run at once.
-struct OverlayModelFixture {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    TestAudioModule audioModule;
-    TestResourceModule resourceModule;
-    std::unique_ptr<SceneGraph> scene;
+struct OverlayModelFixture : TestScene {
     std::shared_ptr<ModelNode> rootNode;
     std::vector<std::shared_ptr<Animation>> animations;
     std::shared_ptr<Model> model;
     std::shared_ptr<ModelSceneNode> node;
 
     explicit OverlayModelFixture(const std::vector<std::string> &names) {
-        graphicsModule.init();
-        audioModule.init();
-        resourceModule.init();
-        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt,
-                                             graphicsModule.services(),
-                                             audioModule.services(),
-                                             resourceModule.services());
         rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f),
                                                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         for (const auto &name : names) {
@@ -293,10 +224,7 @@ struct OverlayModelFixture {
                 name, 0.0f, 0.0f, "", animRoot, std::vector<Animation::Event>()));
         }
         model = std::make_shared<Model>("hud_model", 0, rootNode, animations, "", 1.0f);
-        node = std::make_shared<ModelSceneNode>(model, ModelUsage::Placeable, *scene,
-                                                graphicsModule.services(),
-                                                audioModule.services(),
-                                                resourceModule.services());
+        node = makeNode<ModelSceneNode>(model, ModelUsage::Placeable);
         node->init();
     }
 
@@ -383,19 +311,7 @@ TEST(ModelSceneNode, replacing_a_pose_keeps_the_channel_count_bounded) {
 
 TEST(ModelSceneNode, should_play_single_fire_forget_animation) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
 
@@ -408,13 +324,7 @@ TEST(ModelSceneNode, should_play_single_fire_forget_animation) {
 
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
 
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
 
     // when
     modelSceneNode->init();
@@ -434,23 +344,10 @@ TEST(ModelSceneNode, should_play_single_fire_forget_animation) {
     EXPECT_NEAR(3.0f, rootPosition.z, 1e-5);
 }
 
-
 TEST(ModelSceneNode, should_retarget_external_animation_root_to_live_model_root) {
     // given: retail stunt animations carry placement on a proxy model root,
     // while the live participant uses its appearance model's root name.
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto liveRoot = std::make_shared<ModelNode>(
         0, "pmbbs", glm::vec3(0.0f),
@@ -467,13 +364,7 @@ TEST(ModelSceneNode, should_retarget_external_animation_root_to_live_model_root)
     auto model = std::make_shared<Model>(
         "pmbbs", 0, liveRoot,
         std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
 
     // when: a clip of another model carries that model's scale
     modelSceneNode->init();
@@ -495,19 +386,7 @@ TEST(ModelSceneNode, should_animate_whole_model_when_animation_root_names_a_miss
     // given: TSL's planet_04 was copied from planet_03: its animations are
     // still rooted at planet_03, a node planet_04 does not contain, and their
     // node tree, copied with them, is still named after it.
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(
         0, "planet_04", glm::vec3(0.0f),
@@ -521,13 +400,7 @@ TEST(ModelSceneNode, should_animate_whole_model_when_animation_root_names_a_miss
     auto animations = std::vector<std::shared_ptr<Animation>> {
         std::make_shared<Animation>("zoomin", 1.0f, 0.0f, "planet_03", animRootNode, std::vector<Animation::Event>())};
     auto model = std::make_shared<Model>("planet_04", 0, rootNode, animations, "", 1.0f);
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Placeable,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Placeable);
 
     // when
     modelSceneNode->init();
@@ -547,19 +420,7 @@ TEST(ModelSceneNode, should_animate_only_the_branch_an_animation_tree_holds) {
     // given: an animation rooted at "arm" holds, as a made animation does,
     // only the branch from the root down to "arm" and below it, with tracks
     // on "arm" and its child "hand"; the model also has a "leg".
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto makeNode = [](uint16_t number, const std::string &name, bool animated, ModelNode *parent) {
         auto node = std::make_shared<ModelNode>(
@@ -589,13 +450,7 @@ TEST(ModelSceneNode, should_animate_only_the_branch_an_animation_tree_holds) {
     auto animations = std::vector<std::shared_ptr<Animation>> {
         std::make_shared<Animation>("wave", 1.0f, 0.0f, "arm", animRootNode, std::vector<Animation::Event>())};
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
 
     // when
     modelSceneNode->init();
@@ -623,19 +478,7 @@ TEST(ModelSceneNode, should_animate_only_the_branch_an_animation_tree_holds) {
 TEST(ModelSceneNode, should_not_animate_nodes_above_the_models_animation_root) {
     // given: a model whose animation root is its "body", below its root; the
     // animation carries tracks on both.
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto makeNode = [](uint16_t number, const std::string &name, bool animated, ModelNode *parent) {
         auto node = std::make_shared<ModelNode>(
@@ -662,13 +505,7 @@ TEST(ModelSceneNode, should_not_animate_nodes_above_the_models_animation_root) {
     auto animations = std::vector<std::shared_ptr<Animation>> {
         std::make_shared<Animation>("move", 1.0f, 0.0f, "", animRootNode, std::vector<Animation::Event>())};
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
 
     // when
     modelSceneNode->init();
@@ -691,19 +528,7 @@ TEST(ModelSceneNode, should_not_animate_nodes_above_the_models_animation_root) {
 TEST(ModelSceneNode, should_apply_external_stunt_tracks_to_an_attached_appearance_head) {
     // given: Game 5's cut003w proxy has no local clip on pmhb05, but carries
     // matching facial nodes whose tracks close the player's eyes.
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>(
-        "test", pipelineFactory, graphicsOpt,
-        graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto bodyRoot = std::make_shared<ModelNode>(
         0, "pmbbs", glm::vec3(0.0f),
@@ -757,15 +582,9 @@ TEST(ModelSceneNode, should_apply_external_stunt_tracks_to_an_attached_appearanc
     auto accessoryModel = std::make_shared<Model>(
         "unrelated_creature_attachment", 0, accessoryRoot,
         std::vector<std::shared_ptr<Animation>> {accessoryOverlay}, "", 1.0f);
-    auto body = std::make_shared<ModelSceneNode>(
-        bodyModel, ModelUsage::Creature, *scene,
-        graphicsModule.services(), audioModule.services(), resourceModule.services());
-    auto head = std::make_shared<ModelSceneNode>(
-        headModel, ModelUsage::Creature, *scene,
-        graphicsModule.services(), audioModule.services(), resourceModule.services());
-    auto accessory = std::make_shared<ModelSceneNode>(
-        accessoryModel, ModelUsage::Creature, *scene,
-        graphicsModule.services(), audioModule.services(), resourceModule.services());
+    auto body = test.makeNode<ModelSceneNode>(bodyModel, ModelUsage::Creature);
+    auto head = test.makeNode<ModelSceneNode>(headModel, ModelUsage::Creature);
+    auto accessory = test.makeNode<ModelSceneNode>(accessoryModel, ModelUsage::Creature);
 
     // when
     body->init();
@@ -799,15 +618,7 @@ TEST(ModelSceneNode, should_apply_external_stunt_tracks_to_an_attached_appearanc
 }
 
 TEST(SceneInitializer, turns_the_room_half_round_about_the_up_axis) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto model = std::make_shared<Model>("gui_model", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
@@ -815,9 +626,9 @@ TEST(SceneInitializer, turns_the_room_half_round_about_the_up_axis) {
     auto roomRootNode = std::make_shared<ModelNode>(0, "room_root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto roomModel = std::make_shared<Model>("gui_room", 0, roomRootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
     roomModel->init();
-    auto room = scene->newModel(roomModel, ModelUsage::Room);
+    auto room = test.scene->newModel(roomModel, ModelUsage::Room);
 
-    gui::SceneInitializer(*scene)
+    gui::SceneInitializer(*test.scene)
         .room(room)
         .modelSupplier([&model](ISceneGraph &graph) {
             return graph.newModel(model, ModelUsage::GUI);
@@ -838,15 +649,7 @@ TEST(SceneInitializer, turns_the_room_half_round_about_the_up_axis) {
 }
 
 TEST(ModelSceneNode, a_loop_started_past_its_length_starts_that_far_round_it) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
@@ -855,13 +658,7 @@ TEST(ModelSceneNode, a_loop_started_past_its_length_starts_that_far_round_it) {
     auto animations = std::vector<std::shared_ptr<Animation>> {
         std::make_shared<Animation>("some_animation", 1.0f, 0.5f, "root_node", animRootNode, std::vector<Animation::Event>())};
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
     modelSceneNode->init();
 
     // A loop asked to start two and a half lengths in starts half way round.
@@ -879,21 +676,11 @@ namespace {
 
 // A model with one second-long animation moving its root, and a second model
 // of the same build to attach to it.
-struct LoopingModelFixture {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    TestAudioModule audioModule;
-    TestResourceModule resourceModule;
-    std::unique_ptr<SceneGraph> scene;
+struct LoopingModelFixture : TestScene {
     std::shared_ptr<ModelSceneNode> body;
     std::shared_ptr<ModelSceneNode> head;
 
     LoopingModelFixture() {
-        graphicsModule.init();
-        audioModule.init();
-        resourceModule.init();
-        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
         body = newModel("some_body", true);
         head = newModel("some_head", false);
     }
@@ -909,7 +696,7 @@ struct LoopingModelFixture {
         auto animations = std::vector<std::shared_ptr<Animation>> {
             std::make_shared<Animation>("some_animation", 1.0f, 0.5f, "root_node", animRootNode, std::vector<Animation::Event>())};
         auto model = std::make_shared<Model>(name, 0, rootNode, animations, "", 1.0f);
-        auto node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        auto node = makeNode<ModelSceneNode>(model, ModelUsage::Creature);
         node->init();
         return node;
     }
@@ -994,19 +781,7 @@ TEST(ModelSceneNode, a_finished_blended_animation_that_does_not_hold_is_let_go) 
 
 TEST(ModelSceneNode, should_play_single_looping_animation) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
 
@@ -1018,13 +793,7 @@ TEST(ModelSceneNode, should_play_single_looping_animation) {
         std::make_shared<Animation>("some_animation", 1.0f, 0.5f, "root_node", animRootNode, std::vector<Animation::Event>())};
 
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
 
     // when
     modelSceneNode->init();
@@ -1046,19 +815,7 @@ TEST(ModelSceneNode, should_play_single_looping_animation) {
 
 TEST(ModelSceneNode, should_compose_world_transforms_of_animated_chain_and_attachment) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>(
-        "test", pipelineFactory, graphicsOpt,
-        graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto root = std::make_shared<ModelNode>(
         0, "root", glm::vec3(0.0f),
@@ -1097,12 +854,8 @@ TEST(ModelSceneNode, should_compose_world_transforms_of_animated_chain_and_attac
     auto propModel = std::make_shared<Model>(
         "prop", 0, propRoot,
         std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
-    auto body = std::make_shared<ModelSceneNode>(
-        bodyModel, ModelUsage::Creature, *scene,
-        graphicsModule.services(), audioModule.services(), resourceModule.services());
-    auto prop = std::make_shared<ModelSceneNode>(
-        propModel, ModelUsage::Creature, *scene,
-        graphicsModule.services(), audioModule.services(), resourceModule.services());
+    auto body = test.makeNode<ModelSceneNode>(bodyModel, ModelUsage::Creature);
+    auto prop = test.makeNode<ModelSceneNode>(propModel, ModelUsage::Creature);
 
     // when
     body->init();
@@ -1137,15 +890,7 @@ TEST(ModelSceneNode, should_compose_world_transforms_of_animated_chain_and_attac
 }
 
 TEST(ModelSceneNode, should_restart_a_completed_queued_animation_explicitly) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto animRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
@@ -1155,7 +900,7 @@ TEST(ModelSceneNode, should_restart_a_completed_queued_animation_explicitly) {
     auto model = std::make_shared<Model>("animated_model", 0, rootNode, std::vector<std::shared_ptr<Animation>> {animation}, "", 1.0f);
     model->init();
 
-    auto modelSceneNode = scene->newModel(model, ModelUsage::GUI);
+    auto modelSceneNode = test.scene->newModel(model, ModelUsage::GUI);
     modelSceneNode->init();
     modelSceneNode->playAnimation("presentation");
     modelSceneNode->update(1.0f);
@@ -1177,15 +922,7 @@ TEST(ModelSceneNode, should_restart_a_completed_queued_animation_explicitly) {
 }
 
 TEST(ModelSceneNode, should_not_restart_an_animation_that_is_not_queued) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto queued = std::make_shared<Animation>("queued", 1.0f, 0.0f, "root_node", nullptr, std::vector<Animation::Event>());
@@ -1193,7 +930,7 @@ TEST(ModelSceneNode, should_not_restart_an_animation_that_is_not_queued) {
     auto model = std::make_shared<Model>("animated_model", 0, rootNode, std::vector<std::shared_ptr<Animation>> {queued, notQueued}, "", 1.0f);
     model->init();
 
-    auto modelSceneNode = scene->newModel(model, ModelUsage::GUI);
+    auto modelSceneNode = test.scene->newModel(model, ModelUsage::GUI);
     modelSceneNode->init();
     modelSceneNode->playAnimation("queued");
     modelSceneNode->update(0.25f);
@@ -1205,15 +942,7 @@ TEST(ModelSceneNode, should_not_restart_an_animation_that_is_not_queued) {
 }
 
 TEST(ModelSceneNode, should_restart_only_the_requested_overlay_channel) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto first = std::make_shared<Animation>("first", 2.0f, 0.0f, "root_node", nullptr, std::vector<Animation::Event>());
@@ -1221,7 +950,7 @@ TEST(ModelSceneNode, should_restart_only_the_requested_overlay_channel) {
     auto model = std::make_shared<Model>("animated_model", 0, rootNode, std::vector<std::shared_ptr<Animation>> {first, second}, "", 1.0f);
     model->init();
 
-    auto modelSceneNode = scene->newModel(model, ModelUsage::GUI);
+    auto modelSceneNode = test.scene->newModel(model, ModelUsage::GUI);
     modelSceneNode->init();
     auto overlay = AnimationProperties::fromFlags(AnimationFlags::loopOverlay);
     modelSceneNode->playAnimation("first", nullptr, overlay);
@@ -1238,19 +967,7 @@ TEST(ModelSceneNode, should_restart_only_the_requested_overlay_channel) {
 
 TEST(ModelSceneNode, should_play_two_overlayed_animations) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto dummyNode = std::make_shared<ModelNode>(1, "dummy_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
@@ -1271,13 +988,7 @@ TEST(ModelSceneNode, should_play_two_overlayed_animations) {
         std::make_shared<Animation>("animation2", 2.0f, 0.5f, "root_node", anim2RootNode, std::vector<Animation::Event>())};
 
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
 
     // when
     modelSceneNode->init();
@@ -1310,19 +1021,7 @@ TEST(ModelSceneNode, should_play_two_overlayed_animations) {
 // place under its parent.
 TEST(ModelSceneNode, a_scale_key_leaves_a_node_where_it_is) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, true, nullptr);
@@ -1333,7 +1032,7 @@ TEST(ModelSceneNode, a_scale_key_leaves_a_node_where_it_is) {
         std::make_shared<Animation>("grow", 1.0f, 0.0f, "root_node", animRoot, std::vector<Animation::Event>())};
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
     model->init();
-    auto modelSceneNode = scene->newModel(model, ModelUsage::Creature);
+    auto modelSceneNode = test.scene->newModel(model, ModelUsage::Creature);
 
     // when
     modelSceneNode->playAnimation("grow", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
@@ -1347,19 +1046,7 @@ TEST(ModelSceneNode, a_scale_key_leaves_a_node_where_it_is) {
 
 TEST(ModelSceneNode, hould_transition_between_two_animations) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
 
@@ -1376,13 +1063,7 @@ TEST(ModelSceneNode, hould_transition_between_two_animations) {
         std::make_shared<Animation>("animation2", 2.0f, 0.5f, "root_node", anim2RootNode, std::vector<Animation::Event>())};
 
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
 
     // when
     modelSceneNode->init();
@@ -1406,15 +1087,7 @@ TEST(ModelSceneNode, hould_transition_between_two_animations) {
 }
 
 TEST(ModelSceneNode, should_blend_a_clip_in_alike_at_any_frame_rate) {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    graphicsModule.init();
-    TestAudioModule audioModule;
-    audioModule.init();
-    TestResourceModule resourceModule;
-    resourceModule.init();
-    SceneGraph scene("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     // "from" holds the root at the origin, and "to" holds it at (1, 0, 0)
     // and blends in over a quarter of a second.
@@ -1438,7 +1111,7 @@ TEST(ModelSceneNode, should_blend_a_clip_in_alike_at_any_frame_rate) {
     }
     // A sixth of a second is a whole number of frames at each rate.
     for (int rate : {30, 60, 120, 144, 240}) {
-        auto node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        auto node = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
         node->init();
         const float frameTime = 1.0f / static_cast<float>(rate);
         node->playAnimation("from", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
@@ -1460,15 +1133,7 @@ TEST(ModelSceneNode, should_blend_a_clip_in_alike_at_any_frame_rate) {
 // A clip keys an emitter's particle alpha and colour as it keys a position,
 // and blends them in over its transition.
 TEST(ModelSceneNode, should_key_an_emitters_alpha_and_colour_and_blend_them_in) {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    graphicsModule.init();
-    TestAudioModule audioModule;
-    audioModule.init();
-    TestResourceModule resourceModule;
-    resourceModule.init();
-    SceneGraph scene("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     // "from" keys the alpha at 0 and the colour black; "to" keys the alpha at
     // 1 and an arbitrary colour, and blends in over a quarter of a second.
@@ -1491,7 +1156,7 @@ TEST(ModelSceneNode, should_key_an_emitters_alpha_and_colour_and_blend_them_in) 
     auto animations = std::vector<std::shared_ptr<Animation>> {makeClip("from", 0.0f, glm::vec3(0.0f), 0.0f), makeClip("to", 1.0f, toColor, 0.25f)};
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
     model->init();
-    auto node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    auto node = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
     node->init();
     auto &emitter = static_cast<EmitterSceneNode &>(*node->getNodeByName("emitter"));
     const float frameTime = 1.0f / kReferenceFrameRate;
@@ -1523,15 +1188,7 @@ TEST(ModelSceneNode, should_key_an_emitters_alpha_and_colour_and_blend_them_in) 
 // A clip replaced in the frame it started never posed, and the clip that
 // replaced it blends in from the pose the model shows.
 TEST(ModelSceneNode, should_blend_in_past_a_clip_replaced_before_it_posed) {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    graphicsModule.init();
-    TestAudioModule audioModule;
-    audioModule.init();
-    TestResourceModule resourceModule;
-    resourceModule.init();
-    SceneGraph scene("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     // Each clip moves the root from the origin to its end over a second, and
     // blends in over half a second.
@@ -1548,7 +1205,7 @@ TEST(ModelSceneNode, should_blend_in_past_a_clip_replaced_before_it_posed) {
         makeClip("second", glm::vec3(2.0f)),
         makeClip("third", glm::vec3(3.0f))};
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
-    auto node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    auto node = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
     node->init();
     node->playAnimation("first", nullptr, AnimationProperties::fromFlags(AnimationFlags::blend));
     node->update(1.0f);
@@ -1568,24 +1225,14 @@ TEST(ModelSceneNode, should_blend_in_past_a_clip_replaced_before_it_posed) {
 namespace {
 
 // A model with one child node, "arm", under its root.
-struct BlendFixture {
-    GraphicsOptions graphicsOpt;
-    MockRenderPipelineFactory pipelineFactory;
-    TestGraphicsModule graphicsModule;
-    TestAudioModule audioModule;
-    TestResourceModule resourceModule;
-    std::unique_ptr<SceneGraph> scene;
+struct BlendFixture : TestScene {
     std::shared_ptr<ModelSceneNode> node;
 
     explicit BlendFixture(std::vector<std::shared_ptr<Animation>> clips) {
-        graphicsModule.init();
-        audioModule.init();
-        resourceModule.init();
-        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
         auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         root->addChild(std::make_shared<ModelNode>(1, "arm", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get()));
         auto model = std::make_shared<Model>("some_model", 0, root, std::move(clips), "", 1.0f);
-        node = std::make_shared<ModelSceneNode>(model, ModelUsage::Creature, *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        node = makeNode<ModelSceneNode>(model, ModelUsage::Creature);
         node->init();
     }
 
@@ -1957,19 +1604,7 @@ std::shared_ptr<ModelNode> newPickSquare(uint16_t number, ModelNode &parent) {
 
 TEST(ModelSceneNode, pick_model_at) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto dummyNode = std::make_shared<ModelNode>(1, "dummy", glm::vec3(0.0f, 1.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
@@ -1979,26 +1614,14 @@ TEST(ModelSceneNode, pick_model_at) {
     std::vector<std::shared_ptr<Animation>> animations;
     auto dummyModel = std::make_shared<Model>("dummy1", 0, rootNode, animations, "", 1.0f);
 
-    auto dummy1 = std::make_shared<ModelSceneNode>(
-        dummyModel,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto dummy1 = test.makeNode<ModelSceneNode>(dummyModel, ModelUsage::Creature);
 
-    auto dummy2 = std::make_shared<ModelSceneNode>(
-        dummyModel,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto dummy2 = test.makeNode<ModelSceneNode>(dummyModel, ModelUsage::Creature);
 
     dummy1->init();
     dummy2->init();
-    scene->addRoot(dummy1);
-    scene->addRoot(dummy2);
+    test.scene->addRoot(dummy1);
+    test.scene->addRoot(dummy2);
 
     dummy1->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
     dummy2->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 0.0f, 0.0f)));
@@ -2012,7 +1635,7 @@ TEST(ModelSceneNode, pick_model_at) {
     dummy1->setUser(user1);
     dummy2->setUser(user2);
 
-    std::shared_ptr<CameraSceneNode> camera = scene->newCamera();
+    std::shared_ptr<CameraSceneNode> camera = test.scene->newCamera();
 
     glm::mat4 view(
         glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f),
@@ -2020,14 +1643,14 @@ TEST(ModelSceneNode, pick_model_at) {
                     glm::vec3(0.0f, 1.0f, 0.0f)));
     camera->setLocalTransform(view);
     camera->setOrthographicProjection(-1.0f, 1.0f, -1.0f, 1.0f, 0.0f, -3.0f);
-    scene->setActiveCamera(camera.get());
+    test.scene->setActiveCamera(camera.get());
 
     ModelSceneNode *picked2 =
-        scene->pickModelAt(graphicsOpt.width / 2, graphicsOpt.height / 2, dummy1->user());
+        test.scene->pickModelAt(test.graphicsOpt.width / 2, test.graphicsOpt.height / 2, dummy1->user());
     EXPECT_EQ(dummy2.get(), picked2);
 
     ModelSceneNode *picked1 =
-        scene->pickModelAt(graphicsOpt.width / 2, graphicsOpt.height / 2, nullptr);
+        test.scene->pickModelAt(test.graphicsOpt.width / 2, test.graphicsOpt.height / 2, nullptr);
     EXPECT_EQ(dummy1.get(), picked1);
 }
 
@@ -2096,25 +1719,16 @@ enum class Wall {
 // Whether a model straight ahead at x = 2 is picked with a wall at x = 1
 // between it and the camera.
 bool pickModelBehindWall(Wall kind) {
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
-    scene->setLineOfSightSurfaces({7});
+    TestScene test;
+    test.scene->setLineOfSightSurfaces({7});
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     newPickSquare(1, *rootNode);
     std::vector<std::shared_ptr<Animation>> animations;
     auto model = std::make_shared<Model>("target", 0, rootNode, animations, "", 1.0f);
-    auto target = std::make_shared<ModelSceneNode>(
-        model, ModelUsage::Placeable, *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    auto target = test.makeNode<ModelSceneNode>(model, ModelUsage::Placeable);
     target->init();
-    scene->addRoot(target);
+    test.scene->addRoot(target);
     target->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 0.0f, 0.0f)));
     target->setPickable(true);
     MockUser targetUser;
@@ -2124,11 +1738,10 @@ bool pickModelBehindWall(Wall kind) {
     auto walkmesh = loadWallWalkmesh(roomWall);
     EXPECT_EQ(roomWall, walkmesh->isAreaWalkmesh());
     // Built without init(), which would upload a GPU mesh the test does not need.
-    auto wall = std::make_shared<WalkmeshSceneNode>(
-        walkmesh, *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    auto wall = test.makeNode<WalkmeshSceneNode>(walkmesh);
     MockUser wallUser;
     wall->setUser(wallUser);
-    scene->addRoot(wall);
+    test.scene->addRoot(wall);
 
     // The room's geometry over the wall: a square across x = 1, |y| and |z|
     // up to 5, kept on the CPU only.
@@ -2151,22 +1764,21 @@ bool pickModelBehindWall(Wall kind) {
     auto roomModel = std::make_shared<Model>("room", 0, roomRootNode, animations, "", 1.0f);
     std::shared_ptr<ModelSceneNode> room;
     if (kind == Wall::DrawnRoomWall || kind == Wall::UndrawnRoomWall) {
-        room = std::make_shared<ModelSceneNode>(
-            roomModel, ModelUsage::Room, *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());
+        room = test.makeNode<ModelSceneNode>(roomModel, ModelUsage::Room);
         room->init();
-        scene->addRoot(room);
+        test.scene->addRoot(room);
     }
 
-    std::shared_ptr<CameraSceneNode> camera = scene->newCamera();
+    std::shared_ptr<CameraSceneNode> camera = test.scene->newCamera();
     camera->setLocalTransform(glm::lookAt(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
     camera->setOrthographicProjection(-1.0f, 1.0f, -1.0f, 1.0f, 0.0f, -3.0f);
-    scene->setActiveCamera(camera.get());
+    test.scene->setActiveCamera(camera.get());
 
     Collision collision;
-    EXPECT_TRUE(scene->testLineOfSight(glm::vec3(0.0f), glm::vec3(2.0f, 0.0f, 0.0f), collision))
+    EXPECT_TRUE(test.scene->testLineOfSight(glm::vec3(0.0f), glm::vec3(2.0f, 0.0f, 0.0f), collision))
         << "the wall must block line of sight for the test to mean anything";
 
-    return scene->pickModelAt(graphicsOpt.width / 2, graphicsOpt.height / 2, nullptr) == target.get();
+    return test.scene->pickModelAt(test.graphicsOpt.width / 2, test.graphicsOpt.height / 2, nullptr) == target.get();
 }
 
 } // namespace
@@ -2189,19 +1801,7 @@ TEST(ModelSceneNode, pick_model_at_does_not_reach_an_object_behind_a_door_or_pla
 
 TEST(ModelSceneNode, should_propagate_animation_object_to_creature_attachment) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     // body model, with a head hook and no node of its own to animate
     auto bodyRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
@@ -2227,21 +1827,9 @@ TEST(ModelSceneNode, should_propagate_animation_object_to_creature_attachment) {
 
     auto headModel = std::make_shared<Model>("some_head", 0, headRootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
 
-    auto bodySceneNode = std::make_shared<ModelSceneNode>(
-        bodyModel,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto bodySceneNode = test.makeNode<ModelSceneNode>(bodyModel, ModelUsage::Creature);
 
-    auto headSceneNode = std::make_shared<ModelSceneNode>(
-        headModel,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto headSceneNode = test.makeNode<ModelSceneNode>(headModel, ModelUsage::Creature);
 
     // when
     bodySceneNode->init();
@@ -2266,19 +1854,7 @@ TEST(ModelSceneNode, should_propagate_animation_object_to_creature_attachment) {
 
 TEST(ModelSceneNode, should_keep_equipment_attachment_animation_local) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     // body model, with a right hand hook
     auto bodyRootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
@@ -2312,21 +1888,9 @@ TEST(ModelSceneNode, should_keep_equipment_attachment_animation_local) {
 
     auto weaponModel = std::make_shared<Model>("some_weapon", 0, weaponRootNode, weaponAnimations, "", 1.0f);
 
-    auto bodySceneNode = std::make_shared<ModelSceneNode>(
-        bodyModel,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto bodySceneNode = test.makeNode<ModelSceneNode>(bodyModel, ModelUsage::Creature);
 
-    auto weaponSceneNode = std::make_shared<ModelSceneNode>(
-        weaponModel,
-        ModelUsage::Equipment,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto weaponSceneNode = test.makeNode<ModelSceneNode>(weaponModel, ModelUsage::Equipment);
 
     // when
     bodySceneNode->init();
@@ -2353,19 +1917,7 @@ TEST(ModelSceneNode, should_keep_equipment_attachment_animation_local) {
 
 TEST(ModelSceneNode, should_keep_lip_animation_alive_for_channel_lifetime) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
 
@@ -2377,13 +1929,7 @@ TEST(ModelSceneNode, should_keep_lip_animation_alive_for_channel_lifetime) {
         std::make_shared<Animation>("talk", 1.0f, 0.5f, "root_node", animRootNode, std::vector<Animation::Event>())};
 
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
 
     auto lipAnim = std::make_shared<LipAnimation>(
         "talk", 1.0f, std::vector<LipAnimation::Keyframe> {{0.0f, 0}, {1.0f, 1}});
@@ -2413,19 +1959,7 @@ TEST(ModelSceneNode, should_keep_lip_animation_alive_for_channel_lifetime) {
 // holds until its first key.
 TEST(ModelSceneNode, lip_sync_shows_in_full_from_its_first_frame) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, true, nullptr);
@@ -2436,7 +1970,7 @@ TEST(ModelSceneNode, lip_sync_shows_in_full_from_its_first_frame) {
         std::make_shared<Animation>("talk", 1.0f, 0.25f, "root_node", animRootNode, std::vector<Animation::Event>())};
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
     model->init();
-    auto modelSceneNode = scene->newModel(model, ModelUsage::Creature);
+    auto modelSceneNode = test.scene->newModel(model, ModelUsage::Creature);
     auto lipAnim = std::make_shared<LipAnimation>(
         "talk", 1.0f, std::vector<LipAnimation::Keyframe> {{0.5f, 0}, {1.0f, 1}});
 
@@ -2487,19 +2021,7 @@ TEST(ModelSceneNode, should_follow_the_new_lip_sync_of_a_replayed_talk) {
 
 TEST(ModelSceneNode, a_look_at_ends_when_a_new_model_has_no_such_bone) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     // A body with a head bone, swapped mid-look for a suit without one, as a
     // disguise does. The look is only applied while an animation plays.
@@ -2514,7 +2036,7 @@ TEST(ModelSceneNode, a_look_at_ends_when_a_new_model_has_no_such_bone) {
     auto suit = std::make_shared<Model>("suit", 0, suitRoot, suitAnimations, "", 1.0f);
     suit->init();
 
-    auto modelSceneNode = scene->newModel(body, ModelUsage::Creature);
+    auto modelSceneNode = test.scene->newModel(body, ModelUsage::Creature);
     ASSERT_TRUE(modelSceneNode->beginLookAt("hturn_g", 60.0f, 30.0f, false));
     modelSceneNode->setLookAtPoint(glm::vec3(10.0f, 0.0f, 0.0f));
 
@@ -2531,19 +2053,7 @@ TEST(ModelSceneNode, a_look_at_ends_when_a_new_model_has_no_such_bone) {
 // to rest is let go, as one a clip moves goes back to the clip's pose.
 TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     // The body's clip moves its root only.
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
@@ -2555,7 +2065,7 @@ TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
     animations.push_back(std::make_shared<Animation>("default", 1.0f, 0.0f, "body", animRoot, std::vector<Animation::Event>()));
     auto body = std::make_shared<Model>("body", 0, bodyRoot, animations, "", 1.0f);
     body->init();
-    auto modelSceneNode = scene->newModel(body, ModelUsage::Creature);
+    auto modelSceneNode = test.scene->newModel(body, ModelUsage::Creature);
     modelSceneNode->update(1.0f / 60.0f);
     ASSERT_TRUE(modelSceneNode->beginLookAt("hturn_g", 60.0f, 30.0f, false));
     modelSceneNode->setLookAtPoint(glm::vec3(10.0f, 0.0f, 0.0f));
@@ -2581,19 +2091,7 @@ TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
 // quarter second, then eases it into its clip's pose over an eighth.
 TEST(ModelSceneNode, a_look_let_go_through_rest_turns_back_to_rest_then_to_the_clip) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     // The clip holds the head a quarter turn round.
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
@@ -2608,7 +2106,7 @@ TEST(ModelSceneNode, a_look_let_go_through_rest_turns_back_to_rest_then_to_the_c
     animations.push_back(std::make_shared<Animation>("turned", 1.0f, 0.0f, "body", animRoot, std::vector<Animation::Event>()));
     auto body = std::make_shared<Model>("body", 0, bodyRoot, animations, "", 1.0f);
     body->init();
-    auto modelSceneNode = scene->newModel(body, ModelUsage::Creature);
+    auto modelSceneNode = test.scene->newModel(body, ModelUsage::Creature);
     modelSceneNode->playAnimation("turned", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     modelSceneNode->update(1.0f / 60.0f);
     auto head = modelSceneNode->getNodeByName("hturn_g");
@@ -2671,19 +2169,7 @@ TEST(ModelSceneNode, a_look_let_go_through_rest_turns_back_to_rest_then_to_the_c
 // while its clip shrinks it to nothing.
 TEST(ModelSceneNode, a_looking_head_keeps_its_size_and_place) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
     const glm::vec3 neck {0.0f, 0.0f, 1.5f};
@@ -2699,7 +2185,7 @@ TEST(ModelSceneNode, a_looking_head_keeps_its_size_and_place) {
     }
     auto body = std::make_shared<Model>("body", 0, bodyRoot, animations, "", 1.0f);
     body->init();
-    auto modelSceneNode = scene->newModel(body, ModelUsage::Creature);
+    auto modelSceneNode = test.scene->newModel(body, ModelUsage::Creature);
     modelSceneNode->playAnimation("grow", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     modelSceneNode->update(1.0f / 60.0f);
     auto head = modelSceneNode->getNodeByName("hturn_g");
@@ -2731,19 +2217,7 @@ TEST(ModelSceneNode, a_looking_head_keeps_its_size_and_place) {
 
 TEST(ModelSceneNode, children_keep_the_order_the_model_lists_them_in) {
     // given
-    auto graphicsOpt = GraphicsOptions();
-    auto pipelineFactory = MockRenderPipelineFactory();
-
-    auto graphicsModule = TestGraphicsModule();
-    graphicsModule.init();
-
-    auto audioModule = TestAudioModule();
-    audioModule.init();
-
-    auto resourceModule = TestResourceModule();
-    resourceModule.init();
-
-    auto scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    TestScene test;
 
     // Enough children that an order by hash would show.
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
@@ -2753,13 +2227,7 @@ TEST(ModelSceneNode, children_keep_the_order_the_model_lists_them_in) {
         rootNode->addChild(std::make_shared<ModelNode>(number, names.back(), glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get()));
     }
     auto model = std::make_shared<Model>("some_model", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
-    auto modelSceneNode = std::make_shared<ModelSceneNode>(
-        model,
-        ModelUsage::Creature,
-        *scene,
-        graphicsModule.services(),
-        audioModule.services(),
-        resourceModule.services());
+    auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
 
     // when
     modelSceneNode->init();
