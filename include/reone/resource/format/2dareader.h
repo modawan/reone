@@ -48,9 +48,12 @@ private:
 
     std::shared_ptr<TwoDA> _twoDa;
 
+    /** Reads a table that is plain text, the rest of the file. */
+    void loadText();
     void loadRows();
     void loadTable();
 
+    std::string readRest();
     std::vector<std::string> readTokens(int maxCount = std::numeric_limits<int>::max());
 };
 
