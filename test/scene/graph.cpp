@@ -87,7 +87,7 @@ struct GraphFixture {
 };
 
 // Records what each draw drew, and as what.
-class DrawRecorder : public IRenderPass {
+class DrawRecorder : public NullRenderPass {
 public:
     std::vector<std::pair<const Mesh *, MaterialType>> draws;
 
@@ -101,15 +101,6 @@ public:
     void drawDangly(Mesh &mesh, Material &material, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {
         draws.emplace_back(&mesh, material.type);
     }
-    void drawSaber(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
-    void drawBillboard(Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
-    void drawParticles(Texture &, FaceCullMode, bool, const glm::ivec2 &, const std::vector<ParticleInstance> &) override {}
-    void drawProjectedBeam(Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
-    void drawGrass(float, float, const glm::vec3 &, bool, Texture &, std::optional<std::reference_wrapper<Texture>> &, const std::vector<GrassInstance> &) override {}
-    void drawAABB(const std::vector<glm::vec4> &) override {}
-    void drawImage(Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4, ImageAlphaMode, int) override {}
-    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
-    void drawImages(Texture *, const std::vector<ImageQuad> &, glm::vec4, ImageAlphaMode, int) override {}
 };
 
 // A scene of models with one mesh each, rendered once through a pipeline

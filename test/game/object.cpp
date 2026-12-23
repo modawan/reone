@@ -96,13 +96,13 @@
 #include "reone/scene/node/sound.h"
 #include "reone/scene/node/trigger.h"
 #include "reone/scene/node/walkmesh.h"
-#include "reone/scene/render/pass.h"
 #include "reone/script/executioncontext.h"
 #include "reone/script/program.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/framerate.h"
 
 #include "../fixtures/engine.h"
+#include "../fixtures/scene.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -1013,30 +1013,18 @@ std::shared_ptr<graphics::Model> makeModel(
 }
 
 // Records the main texture of each mesh drawn.
-class MainTextureRecorder : public scene::IRenderPass {
+class MainTextureRecorder : public scene::NullRenderPass {
 public:
     std::vector<std::string> names;
 
     void draw(graphics::Mesh &, graphics::Material &material, const glm::mat4 &, const glm::mat4 &) override {
         names.push_back(material.mainTexture()->name());
     }
-
-    void drawSkinned(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &) override {}
-    void drawDangly(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
-    void drawSaber(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
-    void drawBillboard(graphics::Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
-    void drawParticles(graphics::Texture &, graphics::FaceCullMode, bool, const glm::ivec2 &, const std::vector<scene::ParticleInstance> &) override {}
-    void drawProjectedBeam(graphics::Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
-    void drawGrass(float, float, const glm::vec3 &, bool, graphics::Texture &, std::optional<std::reference_wrapper<graphics::Texture>> &, const std::vector<scene::GrassInstance> &) override {}
-    void drawAABB(const std::vector<glm::vec4> &) override {}
-    void drawImage(graphics::Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4, scene::ImageAlphaMode, int) override {}
-    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
-    void drawImages(graphics::Texture *, const std::vector<graphics::ImageQuad> &, glm::vec4, scene::ImageAlphaMode, int) override {}
 };
 
 // Records the reflection of each mesh drawn, as a cube map or a 2D one, and
 // empty for one without.
-class ReflectionRecorder : public scene::IRenderPass {
+class ReflectionRecorder : public scene::NullRenderPass {
 public:
     std::vector<std::string> names;
 
@@ -1045,18 +1033,6 @@ public:
         const auto *envmap = cube ? cube : material.texture<graphics::TextureUnits::envMap>();
         names.push_back(envmap ? envmap->name() : std::string());
     }
-
-    void drawSkinned(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &) override {}
-    void drawDangly(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
-    void drawSaber(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
-    void drawBillboard(graphics::Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
-    void drawParticles(graphics::Texture &, graphics::FaceCullMode, bool, const glm::ivec2 &, const std::vector<scene::ParticleInstance> &) override {}
-    void drawProjectedBeam(graphics::Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
-    void drawGrass(float, float, const glm::vec3 &, bool, graphics::Texture &, std::optional<std::reference_wrapper<graphics::Texture>> &, const std::vector<scene::GrassInstance> &) override {}
-    void drawAABB(const std::vector<glm::vec4> &) override {}
-    void drawImage(graphics::Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4, scene::ImageAlphaMode, int) override {}
-    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
-    void drawImages(graphics::Texture *, const std::vector<graphics::ImageQuad> &, glm::vec4, scene::ImageAlphaMode, int) override {}
 };
 
 // A model of a mesh for each of \p textures, named mesh0 and on, with a hook.

@@ -22,9 +22,9 @@
 #include "reone/gui/gui.h"
 #include "reone/gui/tooltip.h"
 #include "reone/resource/parser/gff/gui.h"
-#include "reone/scene/render/pass.h"
 
 #include "../../fixtures/engine.h"
+#include "../../fixtures/scene.h"
 
 using namespace reone;
 using namespace reone::gui;
@@ -60,30 +60,6 @@ struct FontlessListBox {
         definition.PROTOITEM = std::move(proto);
         listBox.load(definition, false);
     }
-};
-
-class NullRenderPass : public scene::IRenderPass {
-public:
-    void draw(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &) override {}
-    void drawSkinned(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &,
-                     const std::vector<glm::mat4> &) override {}
-    void drawDangly(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &,
-                    const std::vector<glm::vec4> &) override {}
-    void drawSaber(graphics::Mesh &, graphics::Material &, const glm::mat4 &, const glm::mat4 &,
-                   const glm::mat4 &) override {}
-    void drawBillboard(graphics::Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &,
-                       std::optional<float>) override {}
-    void drawParticles(graphics::Texture &, graphics::FaceCullMode, bool, const glm::ivec2 &,
-                       const std::vector<scene::ParticleInstance> &) override {}
-    void drawProjectedBeam(graphics::Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
-    void drawGrass(float, float, const glm::vec3 &, bool, graphics::Texture &, std::optional<std::reference_wrapper<graphics::Texture>> &,
-                   const std::vector<scene::GrassInstance> &) override {}
-    void drawAABB(const std::vector<glm::vec4> &) override {}
-    void drawImage(graphics::Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4,
-                   scene::ImageAlphaMode, int) override {}
-    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
-    void drawImages(graphics::Texture *, const std::vector<graphics::ImageQuad> &, glm::vec4, scene::ImageAlphaMode,
-                    int) override {}
 };
 
 } // namespace
@@ -146,7 +122,7 @@ TEST(ListBox, renders_a_block_of_text_when_the_prototype_has_no_font) {
     EXPECT_CALL(fixture.localGraphics.module.shaderRegistry(), get(graphics::ShaderProgramId::mvpTexture))
         .Times(AnyNumber())
         .WillRepeatedly(ReturnRef(shader));
-    NullRenderPass pass;
+    scene::NullRenderPass pass;
 
     fixture.listBox.render({640, 480}, {0, 0}, pass);
 }
