@@ -22,6 +22,8 @@
 #include "reone/audio/format/wavreader.h"
 #include "reone/resource/resources.h"
 #include "reone/system/clock.h"
+#include "reone/system/exception/endofstream.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/jobs.h"
 #include "reone/system/logutil.h"
 #include "reone/system/profilezone.h"
@@ -315,6 +317,23 @@ private:
     }
 };
 
+/**
+ * Decodes a clip's bytes on the thread that asks for the clip. Bytes refused
+ * as cut off, or as a form not read, give no clip and are reported, as bytes
+ * a worker cannot decode are. Any other failure is not the bytes' and is the
+ * caller's.
+ */
+std::shared_ptr<AudioClip> decodeClipHere(ClipBytes bytes, const std::string &resRef) {
+    try {
+        return decodeClip(std::move(bytes));
+    } catch (const EndOfStreamException &) {
+        error("Audio clip " + resRef + " not decoded: cut off", LogChannel::Audio);
+    } catch (const ValidationException &e) {
+        error("Audio clip " + resRef + " not decoded: " + e.what(), LogChannel::Audio);
+    }
+    return nullptr;
+}
+
 } // namespace
 
 std::shared_ptr<IPendingClip> AudioClips::request(const std::string &key) {
@@ -334,7 +353,7 @@ std::shared_ptr<AudioClip> AudioClips::doGet(const std::string &resRef, Resource
     R_PROFILE_ZONE_NAME(resRef);
     ClipLookup lookup(resRef, _resources, _streamResources);
     while (auto bytes = lookup.next(reads)) {
-        lookup.decoded(decodeClip(std::move(*bytes)));
+        lookup.decoded(decodeClipHere(std::move(*bytes), resRef));
     }
     return lookup.clip();
 }

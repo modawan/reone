@@ -40,6 +40,7 @@ public:
 
     virtual void clear() = 0;
 
+    /** The clip; none when it is not there, or its bytes cannot be read or decoded, which is reported. */
     virtual std::shared_ptr<audio::AudioClip> get(const std::string &key) = 0;
 
     /**

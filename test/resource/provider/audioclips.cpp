@@ -211,6 +211,15 @@ ByteBuffer undecodableMp3() {
     return ByteBuffer(64, '\x55');
 }
 
+/// WAVs the reader refuses: one that ends before its samples do, and one of an encoding it does not read.
+std::vector<std::pair<std::string, ByteBuffer>> refusedWavs() {
+    auto cut = wavBytes(kStreamRate);
+    cut.pop_back();
+    auto floats = wavBytes(kStreamRate);
+    floats[20] = '\x03';
+    return {{"cut", cut}, {"float", floats}};
+}
+
 } // namespace
 
 TEST(AudioClips, plays_the_wav_when_the_mp3_does_not_decode) {
@@ -290,6 +299,17 @@ JobServiceOptions oneWorker() {
     return options;
 }
 
+/// A clip by get, by a request decoded on a worker, and by a request where there are no workers.
+std::vector<std::pair<std::string, std::shared_ptr<audio::AudioClip>>> askedEachWay(Resources &ordinary, Resources &streams, const std::string &key) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    AudioClips withWorkers(ordinary, streams, &jobs, &clock);
+    AudioClips withoutWorkers(ordinary, streams);
+    return {{"get", AudioClips(ordinary, streams).get(key)},
+            {"request", pollUntilEnded(*withWorkers.request(key))},
+            {"request without workers", pollUntilEnded(*withoutWorkers.request(key))}};
+}
+
 } // namespace
 
 TEST(AudioClips, decodes_a_requested_clip_on_a_worker_going_on_to_the_wav_when_the_mp3_does_not_decode) {
@@ -319,6 +339,47 @@ TEST(AudioClips, knows_a_requested_clip_is_missing_at_once) {
 
     ASSERT_TRUE(clip.has_value());
     EXPECT_FALSE(static_cast<bool>(*clip));
+}
+
+TEST(AudioClips, gives_no_clip_for_a_wav_the_reader_refuses_however_it_is_asked_for) {
+    for (const auto &[what, wav] : refusedWavs()) {
+        Resources ordinary;
+        Resources streams;
+        ordinary.addMemERF(erfWith("sfx", ResType::Wav, wav), ResourceOwner::Global);
+
+        for (const auto &[way, clip] : askedEachWay(ordinary, streams, "sfx")) {
+            EXPECT_FALSE(static_cast<bool>(clip)) << what << ", " << way;
+        }
+    }
+}
+
+TEST(AudioClips, does_not_play_the_ordinary_copy_of_a_streamed_wav_the_reader_refuses) {
+    // The streaming location is the authority for what it holds, as it is
+    // for a streamed copy that cannot be read.
+    for (const auto &[what, wav] : refusedWavs()) {
+        Resources ordinary;
+        Resources streams;
+        ordinary.addMemERF(erfWith("vo", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+        streams.addMemERF(erfWith("vo", ResType::Wav, wav), ResourceOwner::Global);
+
+        for (const auto &[way, clip] : askedEachWay(ordinary, streams, "vo")) {
+            EXPECT_FALSE(static_cast<bool>(clip)) << what << ", " << way;
+        }
+    }
+}
+
+TEST(AudioClips, plays_a_wav_that_takes_the_place_of_one_the_reader_refused) {
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("sfx", ResType::Wav, refusedWavs().front().second), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams);
+    ASSERT_FALSE(static_cast<bool>(clips.get("sfx")));
+
+    streams.addMemERF(erfWith("sfx", ResType::Wav, wavBytes(kStreamRate)), ResourceOwner::Global);
+    auto clip = clips.get("sfx");
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(kStreamRate, clip->getFrame(0).format.sampleRate);
 }
 
 TEST(AudioClips, does_not_keep_a_requested_clip_whose_sources_changed_while_it_was_decoded) {
