@@ -141,3 +141,101 @@ TEST(AnimationEvents, can_add_a_model_that_is_stepped_and_culled_with_the_rest_i
     EXPECT_EQ(0.5f, spark->animationChannels().front().time);
     EXPECT_TRUE(spark->isCulled());
 }
+
+TEST(AnimationEvents, are_heard_once_every_model_has_its_pose_of_the_update) {
+    SwingScene test;
+    auto fighter = test.newSwinger({"hit"});
+    auto target = test.newSwinger({});
+    test.scene->addRoot(fighter);
+    test.scene->addRoot(target);
+    std::vector<float> hands;
+    test.listenWith(*fighter, [&](const std::string &) {
+        for (auto &model : {fighter, target}) {
+            hands.push_back(model->getNodeByName("hand")->origin().x);
+        }
+    });
+
+    test.scene->update(0.5f);
+
+    EXPECT_EQ((std::vector<float> {0.5f, 0.5f}), hands);
+}
+
+// As a hit makes its target flinch.
+TEST(AnimationEvents, start_a_clip_the_same_way_whichever_model_comes_first) {
+    for (const bool targetFirst : {false, true}) {
+        SCOPED_TRACE(targetFirst);
+        SwingScene test;
+        auto fighter = test.newSwinger({"hit"});
+        auto target = test.newSwinger({});
+        test.listenWith(*fighter, [&](const std::string &) {
+            target->playAnimation("swing", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+        });
+        test.scene->addRoot(targetFirst ? target : fighter);
+        test.scene->addRoot(targetFirst ? fighter : target);
+
+        test.scene->update(0.5f);
+
+        EXPECT_EQ(0.0f, target->animationChannels().front().time);
+    }
+}
+
+TEST(AnimationEvents, are_not_heard_by_a_listener_that_an_earlier_event_took_away) {
+    SwingScene test;
+    auto first = test.newSwinger({"first"});
+    auto second = test.newSwinger({"second"});
+    test.hear(*second);
+    test.listenWith(*first, [&](const std::string &name) {
+        test.heard.push_back(name);
+        second->clearAnimationEventListener();
+    });
+    test.scene->addRoot(first);
+    test.scene->addRoot(second);
+
+    test.scene->update(0.5f);
+
+    EXPECT_EQ(std::vector<std::string> {"first"}, test.heard);
+}
+
+// While time is stopped the game moves the few it leaves out by itself.
+TEST(AnimationEvents, of_a_model_moved_by_itself_are_heard_once_in_the_scenes_next_update) {
+    SwingScene test;
+    auto excluded = test.newSwinger({"hit"});
+    test.hear(*excluded);
+    test.scene->addRoot(excluded);
+
+    excluded->update(0.5f);
+    EXPECT_TRUE(test.heard.empty());
+    test.scene->update(0.5f, std::nullopt);
+    test.scene->update(0.5f, std::nullopt);
+
+    EXPECT_EQ(std::vector<std::string> {"hit"}, test.heard);
+}
+
+TEST(AnimationEvents, of_a_model_moved_by_itself_are_forgotten_when_the_scene_is_cleared) {
+    SwingScene test;
+    auto excluded = test.newSwinger({"hit"});
+    test.hear(*excluded);
+    test.scene->addRoot(excluded);
+    excluded->update(0.5f);
+
+    test.scene->clear();
+    test.scene->update(0.5f);
+
+    EXPECT_TRUE(test.heard.empty());
+}
+
+TEST(AnimationEvents, keep_their_model_in_the_scene_until_they_are_heard) {
+    SwingScene test;
+    auto excluded = test.newSwinger({"hit"});
+    test.hear(*excluded);
+    excluded->update(0.5f);
+    const std::weak_ptr<ModelSceneNode> model = excluded;
+    excluded.reset();
+
+    test.scene->releaseUnheldNodes();
+    EXPECT_FALSE(model.expired());
+    test.scene->update(0.0f);
+    EXPECT_EQ(std::vector<std::string> {"hit"}, test.heard);
+    test.scene->releaseUnheldNodes();
+    EXPECT_TRUE(model.expired());
+}

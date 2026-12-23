@@ -1793,10 +1793,9 @@ void Turret::setGunModel(Follower &follower, GunBank &gunBank, const std::string
     gunBank.modelNode = std::move(model);
 }
 
-// The scene raises animation events while it steps the animations, where a
-// script playing an animation on the same model would change the animations
-// being stepped. They wait for the turret's next update and run in the order
-// they came, each on the actor it came from if that is still there.
+// The scripts that answer animation events run at a set point of the turret's
+// update. The events wait for the next one and run in the order they came,
+// each on the actor it came from if that is still there.
 void Turret::queueAnimationEvent(const Actor &actor, const std::string &modelName, const std::string &event) {
     _pendingAnimationEvents.push_back({actor.id(), modelName, event});
 }

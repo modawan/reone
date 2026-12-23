@@ -151,6 +151,12 @@ public:
      * \p rootsDt, or not at all for none.
      */
     virtual void update(float dt, std::optional<float> rootsDt) = 0;
+    /**
+     * Keeps an event that a clip of \p model has reached for the model's
+     * listener, which hears of it in the scene's update, once every model has
+     * moved and before what is drawn is picked out.
+     */
+    virtual void queueAnimationEvent(ModelSceneNode &model, const std::string &name) = 0;
     virtual graphics::Texture &render(const glm::ivec2 &dim) = 0;
 
     virtual void clear() = 0;
@@ -383,6 +389,7 @@ public:
 
     void update(float dt) override { update(dt, dt); }
     void update(float dt, std::optional<float> rootsDt) override;
+    void queueAnimationEvent(ModelSceneNode &model, const std::string &name) override;
     graphics::Texture &render(const glm::ivec2 &dim) override;
     /**
      * Takes over \p other's render pipeline, and the size it was made for,
@@ -589,6 +596,12 @@ private:
     bool _renderWalkmeshes {false};
     bool _renderTriggers {false};
 
+    struct AnimationEvent {
+        ModelSceneNode *model;
+        std::string name;
+    };
+    std::vector<AnimationEvent> _animationEvents; /**< in the order models and their clips are stepped, until their listeners hear of them */
+
     /** Every node the graph made, until releaseUnheldNodes lets it go. */
     std::set<std::shared_ptr<SceneNode>> _nodes;
     /**
@@ -708,6 +721,7 @@ private:
     // END Surfaces
 
     void cullRoots();
+    void signalAnimationEvents();
     void updateGrass(float dt);
     void cullGrass();
 
