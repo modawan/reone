@@ -178,6 +178,11 @@ IncrementalClip::Stats IncrementalClip::stats() const {
 void IncrementalClip::setLooping(bool loop, int heard) {
     _loop = loop;
     if (loop) {
+        if (!_atEnd) {
+            // Nothing was dropped: the decoder goes on into the next time
+            // through, and that is given out.
+            _lastPass.reset();
+        }
         startOverIfLooping();
         return;
     }
