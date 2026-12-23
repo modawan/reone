@@ -21,6 +21,7 @@
 #include "reone/graphics/camera.h"
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/texture.h"
+#include "reone/graphics/visualrandom.h"
 #include "reone/resource/di/services.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/scene/graph.h"
@@ -45,27 +46,11 @@ static constexpr float kMaxDensity = 100.0f;
 static constexpr float kMinHeight = 0.8f;
 static constexpr float kMaxHeight = 1.2f;
 
-namespace {
-
-/** The numbers grass is scattered by, which are the same on every machine and leave the game's dice alone. */
-class ScatterRandom {
-public:
-    explicit ScatterRandom(uint32_t seed) :
-        _state(seed) {
-    }
-
-    /** From 0 up to 1, in steps of a ten thousandth. */
-    float next() {
-        // The generator of Microsoft's C library, which gives bits 16 to 30.
-        _state = 214013u * _state + 2531011u;
-        return static_cast<float>(((_state >> 16) & 0x7fff) % 10000) / 10000.0f;
-    }
-
-private:
-    uint32_t _state;
-};
-
-} // namespace
+// From 0 up to 1, in steps of a ten thousandth. The lowest come up more often
+// than the rest, which is part of how grass is scattered.
+static float nextShare(VisualRandom &random) {
+    return static_cast<float>(random.next() % 10000) / 10000.0f;
+}
 
 void GrassSceneNode::init() {
     const auto &mesh = *_aabbNode.mesh()->mesh;
@@ -154,17 +139,17 @@ std::vector<GrassInstance> GrassSceneNode::grow(const Patch &patch) const {
     }
     // Seeded by the face, so that its grass comes back as it was and does not
     // depend on what grew before it.
-    ScatterRandom random(static_cast<uint32_t>(std::lrint(corners[0].x + corners[1].y + corners[2].z)));
+    VisualRandom random(static_cast<uint32_t>(std::lrint(corners[0].x + corners[1].y + corners[2].z)));
     std::vector<GrassInstance> clusters(numClustersOn(face));
     for (auto &cluster : clusters) {
         // In braces, which take the numbers in order.
-        const glm::vec3 weights {random.next(), random.next(), random.next()};
+        const glm::vec3 weights {nextShare(random), nextShare(random), nextShare(random)};
         const float sum = weights.x + weights.y + weights.z;
         const auto baryPosition = sum > 0.0f ? weights / sum : glm::vec3(1.0f / 3.0f);
         cluster.position = barycentricToCartesian(corners[0], corners[1], corners[2], baryPosition);
-        cluster.turn = glm::two_pi<float>() * random.next();
-        cluster.variant = variantAt(random.next());
-        cluster.height = glm::mix(kMinHeight, kMaxHeight, random.next());
+        cluster.turn = glm::two_pi<float>() * nextShare(random);
+        cluster.variant = variantAt(nextShare(random));
+        cluster.height = glm::mix(kMinHeight, kMaxHeight, nextShare(random));
         cluster.lightmapUV = barycentricToCartesian(lightmapUVs[0], lightmapUVs[1], lightmapUVs[2], baryPosition);
     }
     return clusters;

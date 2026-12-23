@@ -159,6 +159,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/graphics/lipanimation.cpp
     ${TESTS_SOURCE_DIR}/graphics/particles.cpp
     ${TESTS_SOURCE_DIR}/graphics/textureutil.cpp
+    ${TESTS_SOURCE_DIR}/graphics/visualrandom.cpp
     ${TESTS_SOURCE_DIR}/graphics/walkmesh.cpp
     ${TESTS_SOURCE_DIR}/gui/control/listbox.cpp
     ${TESTS_SOURCE_DIR}/gui/control/imagebutton.cpp
