@@ -695,3 +695,61 @@ TEST(AudioClips, plays_an_opened_clip_from_what_it_opened_whatever_the_sources_b
     ASSERT_TRUE(static_cast<bool>(clip));
     EXPECT_EQ(static_cast<int>(kOrdinaryRate), rateOfSoundPlayedOut(*clip));
 }
+
+TEST(AudioClips, gives_the_same_samples_of_a_wav_stored_in_more_than_16_bits_whole_and_as_it_plays) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    // Ten thousand frames of 24-bit stereo, no two alike: more than is read
+    // of a WAV at once as it plays.
+    std::string samples;
+    uint32_t number = 1;
+    for (int i = 0; i < 20000; ++i) {
+        number = number * 1664525 + 1013904223;
+        samples.push_back(static_cast<char>(number >> 8));
+        samples.push_back(static_cast<char>(number >> 16));
+        samples.push_back(static_cast<char>(number >> 24));
+    }
+    auto wav = StringBuilder()
+                   .append("RIFF")
+                   .append("\x00\x00\x00\x00", 4)
+                   .append("WAVE")
+                   .append("fmt ")
+                   .append("\x10\x00\x00\x00", 4)
+                   .append("\x01\x00", 2)
+                   .append("\x02\x00", 2)
+                   .append("\x22\x56\x00\x00", 4)
+                   .append("\x00\x00\x00\x00", 4)
+                   .append("\x06\x00", 2)
+                   .append("\x18\x00", 2)
+                   .append("data")
+                   .append("\x60\xea\x00\x00", 4)
+                   .append(samples)
+                   .string();
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, ByteBuffer(wav.begin(), wav.end())), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+
+    auto whole = clips.get("mus");
+    auto clip = clips.open("mus");
+    ASSERT_TRUE(static_cast<bool>(whole));
+    ASSERT_TRUE(static_cast<bool>(clip));
+    ByteBuffer played;
+    size_t mostHeldAsStored = 0;
+    for (int i = 0; i < 5000 && !clip->ended(); ++i) {
+        clip->poll();
+        mostHeldAsStored = std::max(mostHeldAsStored, clip->stats().inputBytes);
+        while (auto chunk = clip->take()) {
+            EXPECT_EQ((audio::SampleFormat {2, 22050, audio::SampleType::Int16}), chunk->format);
+            played.insert(played.end(), chunk->samples.begin(), chunk->samples.end());
+        }
+        clip->refill(0.0f, 1.0f, false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    ASSERT_EQ(1, whole->getFrameCount());
+    EXPECT_EQ(40000u, played.size());
+    EXPECT_EQ(whole->getFrame(0).samples, played);
+    // As it plays it is read 16 KiB at a time, in whole frames of six bytes.
+    EXPECT_EQ(16380u, mostHeldAsStored);
+}

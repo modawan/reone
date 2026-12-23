@@ -234,3 +234,52 @@ TEST(SoundOpener, should_give_a_wavs_samples_in_runs_of_the_size_asked_for) {
     EXPECT_EQ(1, runsOf(WavReader::kWholeRun));
     EXPECT_EQ(2, runsOf(2));
 }
+
+TEST(SoundOpener, should_decode_a_floating_point_wav_named_as_an_mp3_past_the_chunks_it_comes_with_in_runs_of_whole_frames) {
+    // given two frames of stereo at 11,025 Hz, with the chunks such a WAV is
+    // written with: a format chunk that says it adds nothing, how many frames
+    // there are, and one of an odd size
+    auto bytes = StringBuilder()
+                     .append("RIFF")
+                     .append("\x00\x00\x00\x00", 4)
+                     .append("WAVE")
+                     .append("fmt ")
+                     .append("\x12\x00\x00\x00", 4)
+                     .append("\x03\x00", 2)         // floating point
+                     .append("\x02\x00", 2)         // stereo
+                     .append("\x11\x2b\x00\x00", 4) // sample rate
+                     .append("\x00\x00\x00\x00", 4) // byte rate
+                     .append("\x08\x00", 2)         // block align
+                     .append("\x20\x00", 2)         // bits per sample
+                     .append("\x00\x00", 2)         // nothing added
+                     .append("fact")
+                     .append("\x04\x00\x00\x00", 4)
+                     .append("\x02\x00\x00\x00", 4)
+                     .append("PEAK")
+                     .append("\x03\x00\x00\x00", 4)
+                     .append("\x01\x02\x03\x00", 4) // and its pad byte
+                     .append("data")
+                     .append("\x10\x00\x00\x00", 4)
+                     .append("\x00\x00\x00\x3f", 4) // 0.5
+                     .append("\x00\x00\x00\xbf", 4) // -0.5
+                     .append("\x00\x00\x80\x3e", 4) // 0.25
+                     .append("\x00\x00\x80\xbf", 4) // -1
+                     .string();
+    auto sound = MemoryInputStream(bytes);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    EXPECT_CALL(mp3DecoderFactory, create(_)).Times(0);
+
+    // when asked for runs of twelve bytes at most: one frame of eight
+    auto decoder = openSound(sound, SoundFormat::Mp3, 12, mp3DecoderFactory);
+
+    // then each is that frame as 16-bit samples, the left before the right
+    ASSERT_TRUE(static_cast<bool>(decoder));
+    auto first = decoder->decode();
+    auto second = decoder->decode();
+    ASSERT_TRUE(first.has_value());
+    ASSERT_TRUE(second.has_value());
+    EXPECT_FALSE(decoder->decode().has_value());
+    EXPECT_EQ((SampleFormat {2, 11025, SampleType::Int16}), first->format);
+    EXPECT_EQ(std::string("\x00\x40\x00\xc0", 4), std::string(first->samples.begin(), first->samples.end()));
+    EXPECT_EQ(std::string("\x00\x20\x00\x80", 4), std::string(second->samples.begin(), second->samples.end()));
+}
