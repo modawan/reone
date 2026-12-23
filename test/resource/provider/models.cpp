@@ -209,14 +209,59 @@ protected:
     std::vector<ResourceContainerPair> _moduleMounts;
 
     GraphicsOptions _options;
-    resource::Textures _textures {_options, _game};
     JobService _jobs {[]() {
         JobServiceOptions options;
         options.workers = 1;
         return options;
     }()};
+    resource::Textures _textures {_options, _game, &_jobs};
     std::unique_ptr<Models> _models;
 };
+
+TEST_F(ModelsReadAhead, the_textures_a_room_read_ahead_is_drawn_with_are_decoded_ahead_with_it) {
+    mountGlobal({NamedModel {"room_a", test::modelFiles("room_a", "NULL", 0, 3, "wall")}});
+    // An uncompressed TGA of one pixel.
+    std::string tga(18 + 3, '\0');
+    tga[2] = 2;
+    tga[12] = 1;
+    tga[14] = 1;
+    tga[16] = 24;
+    _sources.addMemERF(erfWith("wall", ResType::Tga, tga), ResourceOwner::Global);
+
+    auto reading = readAhead({"room_a"}, view());
+    settle();
+    settle();
+
+    ASSERT_TRUE(reading->textures());
+    auto stats = reading->textures()->stats();
+    EXPECT_EQ(1, stats.textures);
+    EXPECT_EQ(1, stats.untaken) << "decoded by the time the room is asked for";
+    const auto held = _models->preparationMemory().reserved();
+    _models->adopt(reading);
+    _models->endPreparation();
+    EXPECT_EQ(held - heapBytes(3), _models->preparationMemory().reserved()) << "ending the reading lets go of the textures nobody took";
+}
+
+TEST_F(ModelsReadAhead, a_reading_let_go_of_lets_go_of_its_textures_though_a_job_reading_a_model_holds_them_still) {
+    mountGlobal({NamedModel {"room_a", test::modelFiles("room_a", "NULL", 0, 3, "wall")}});
+    // An uncompressed TGA of one pixel.
+    std::string tga(18 + 3, '\0');
+    tga[2] = 2;
+    tga[12] = 1;
+    tga[14] = 1;
+    tga[16] = 24;
+    _sources.addMemERF(erfWith("wall", ResType::Tga, tga), ResourceOwner::Global);
+    auto reading = readAhead({"room_a"}, view());
+    settle();
+    settle();
+    // Held as a job in the middle of a model holds them.
+    auto textures = reading->textures();
+    ASSERT_EQ(1, textures->stats().untaken);
+
+    reading.reset();
+
+    EXPECT_EQ(0u, _models->preparationMemory().reserved());
+}
 
 TEST_F(ModelsReadAhead, a_model_read_ahead_is_taken_without_being_read_again) {
     mountGlobal({model("room_a")});

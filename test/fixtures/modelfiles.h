@@ -38,11 +38,13 @@ struct ModelFiles {
  *
  * @param name the name the model gives itself, which need not be its resref
  * @param builtOn the model it is built on, or none
+ * @param texture the texture the mesh is drawn with, or none
  */
 inline ModelFiles modelFiles(const std::string &name,
                              const std::string &builtOn = "NULL",
                              uint32_t controllerValues = 0,
-                             uint16_t vertices = 0) {
+                             uint16_t vertices = 0,
+                             const std::string &texture = "") {
     static constexpr uint32_t kNodeBytes = 80;
     const bool mesh = vertices > 0;
     const uint32_t offNames = 196 + (mesh ? 8 : 4);
@@ -108,7 +110,8 @@ inline ModelFiles modelFiles(const std::string &name,
         writer.write(2 * 4, 0);                     // mesh function pointers
         arrayDefinition(writer, 0, 0);              // faces
         writer.write(6 * 4 + 4 + 3 * 3 * 4 + 4, 0); // bounding box, radius, average, diffuse, ambient, transparency
-        writer.write(32 + 32 + 12 + 12, 0);         // textures
+        writer.writeString(texture);                // textures
+        writer.write(32 - static_cast<int>(texture.size()) + 32 + 12 + 12, 0);
         arrayDefinition(writer, 0, 0);              // indices count
         arrayDefinition(writer, 0, 0);              // indices offset
         arrayDefinition(writer, 0, 0);              // inverted counter
