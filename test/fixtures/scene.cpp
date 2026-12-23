@@ -33,6 +33,23 @@ MockRenderPipeline::~MockRenderPipeline() = default;
 MockRenderPipelineFactory::MockRenderPipelineFactory() = default;
 MockRenderPipelineFactory::~MockRenderPipelineFactory() = default;
 
+std::shared_ptr<graphics::ModelNode> addEmitterNode(graphics::ModelNode &parent,
+                                                    uint16_t number,
+                                                    const std::string &name,
+                                                    graphics::ModelNode::Emitter::UpdateMode updateMode,
+                                                    float lifeExpectancy,
+                                                    const glm::vec3 &position,
+                                                    const glm::quat &orientation) {
+    auto emitter = std::make_shared<graphics::ModelNode::Emitter>();
+    emitter->updateMode = updateMode;
+    emitter->renderMode = graphics::ModelNode::Emitter::RenderMode::Normal;
+    auto node = std::make_shared<graphics::ModelNode>(number, name, position, orientation, true, &parent);
+    node->setEmitter(std::move(emitter));
+    node->floatTracks()[graphics::ControllerTypes::lifeExp].add(0.0f, lifeExpectancy);
+    parent.addChild(node);
+    return node;
+}
+
 } // namespace scene
 
 } // namespace reone

@@ -1121,12 +1121,7 @@ TEST(ModelSceneNode, should_key_an_emitters_alpha_and_colour_and_blend_them_in) 
         return newClip(name, 1.0f, transition, "root_node", root, std::vector<Animation::Event>());
     };
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    auto emitterData = std::make_shared<ModelNode::Emitter>();
-    emitterData->updateMode = ModelNode::Emitter::UpdateMode::Fountain;
-    emitterData->renderMode = ModelNode::Emitter::RenderMode::Normal;
-    auto emitterNode = std::make_shared<ModelNode>(1, "emitter", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
-    emitterNode->setEmitter(emitterData);
-    rootNode->addChild(emitterNode);
+    addEmitterNode(*rootNode, 1, "emitter", ModelNode::Emitter::UpdateMode::Fountain, 1.0f);
     auto animations = std::vector<std::shared_ptr<Animation>> {makeClip("from", 0.0f, glm::vec3(0.0f), 0.0f), makeClip("to", 1.0f, toColor, 0.25f)};
     auto model = std::make_shared<Model>("some_model", 0, rootNode, animations, "", 1.0f);
     model->init();

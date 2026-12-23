@@ -504,6 +504,7 @@ public:
     static void setDoorClosedWalkmesh(Door &door, std::shared_ptr<scene::WalkmeshSceneNode> walkmesh);
     static void loadAreaARE(Area &area, const resource::generated::ARE &are);
     static bool isSafeLocationPoint(const Area &area, const glm::vec3 &point, const Creature &creature);
+    static void updateReleasedPresentation(Area &area, float dt);
     static glm::vec3 placedCreaturePosition(const Area &area, const glm::vec3 &position, const Creature &creature);
     static void configureSnapshotLinkedDoor(
         Door &door, std::string module, std::string entry);

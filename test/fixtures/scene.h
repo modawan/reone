@@ -140,6 +140,15 @@ public:
     MOCK_METHOD(float, shadowRadius, (), (const override));
 };
 
+/** Adds an emitter to \p parent whose particles are born as \p updateMode says and live for \p lifeExpectancy seconds. */
+std::shared_ptr<graphics::ModelNode> addEmitterNode(graphics::ModelNode &parent,
+                                                    uint16_t number,
+                                                    const std::string &name,
+                                                    graphics::ModelNode::Emitter::UpdateMode updateMode,
+                                                    float lifeExpectancy,
+                                                    const glm::vec3 &position = glm::vec3(0.0f),
+                                                    const glm::quat &orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+
 /** Keeps the names of the events it hears. */
 class EventRecorder : public IAnimationEventListener {
 public:
