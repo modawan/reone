@@ -160,6 +160,49 @@ private:
     std::atomic<size_t> _nothingAt {std::numeric_limits<size_t>::max()};
 };
 
+/**
+ * An OpenAL Soft device that plays only as far as a test tells it to, and
+ * gives the test what it played: mono, kRate samples a second. It needs no
+ * sound hardware. While one is open, OpenAL calls go to it.
+ */
+class TestDevice : boost::noncopyable {
+public:
+    static constexpr int kRate = 8000;
+
+    /** A call a source makes of the device. */
+    enum class Call {
+        State,
+        Processed,
+        Offset,
+        Unqueue,
+        Queue
+    };
+
+    /**
+     * Whether a test can step in between a source's calls of the device, to
+     * have the device play on between two of them. It cannot on Windows,
+     * where those calls do not pass through the test program.
+     */
+    static bool stepsIn();
+    /** Called before each such call a source makes, while it is set. */
+    static std::function<void(Call)> beforeCall;
+
+    ~TestDevice();
+
+    /** False when this OpenAL has no such device, and the test should then skip. */
+    bool open();
+
+    /** Plays on for \p samples samples, and gives them. */
+    std::vector<float> play(int samples);
+
+    /** What the device plays for a sample of a test sound. */
+    static float played(char sample) { return (static_cast<unsigned char>(sample) - 128) / 128.0f; }
+
+private:
+    void *_device {nullptr};
+    void *_context {nullptr};
+};
+
 class MockAudioMixer : public IAudioMixer, boost::noncopyable {
 public:
     MockAudioMixer();

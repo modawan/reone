@@ -42,6 +42,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/audio/clip.cpp
     ${TESTS_SOURCE_DIR}/audio/context.cpp
     ${TESTS_SOURCE_DIR}/audio/mixer.cpp
+    ${TESTS_SOURCE_DIR}/audio/source.cpp
     ${TESTS_SOURCE_DIR}/audio/format/mp3decoder.cpp
     ${TESTS_SOURCE_DIR}/audio/format/opener.cpp
     ${TESTS_SOURCE_DIR}/audio/format/wavreader.cpp
