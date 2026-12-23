@@ -23,6 +23,7 @@
 #include "reone/scene/di/services.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/grassproperties.h"
 #include "reone/scene/render/pass.h"
 #include "reone/scene/render/pipeline.h"
 
