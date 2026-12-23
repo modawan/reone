@@ -3292,6 +3292,17 @@ void Game::commitDestination(ModuleLoad &load) {
     }
 }
 
+void Game::readEncounterCreatures(Area &area) {
+    std::set<std::string> templates;
+    for (const auto &encounter : area.getObjectsByType(ObjectType::Encounter)) {
+        templates.merge(static_cast<const Encounter &>(*encounter).creatureTemplates());
+    }
+    for (const auto &resRef : templates) {
+        destroyRuntimeObjectGraph(newCreatureFromBlueprint(resRef));
+        loadYield();
+    }
+}
+
 void Game::buildDestination(ModuleLoad &load) {
     R_PROFILE_ZONE("Game::buildDestination");
     auto &prepared = load.prepared;
@@ -3426,6 +3437,8 @@ void Game::buildDestination(ModuleLoad &load) {
     }
     signalKeptEquippedOnLoad();
     endPhase("party and saved state");
+    readEncounterCreatures(*destination->area());
+    endPhase("reading the encounters' creatures");
     showLoadProgress(name, _loadScreenProgress);
     loadYield();
 

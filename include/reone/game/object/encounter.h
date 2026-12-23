@@ -94,6 +94,8 @@ public:
     const SavedRuntimeState &savedRuntimeState() const { return _savedRuntimeState; }
     std::shared_ptr<Object> savedAreaObject(size_t index) const;
     const std::vector<PendingSpawn> &pendingSpawns() const { return _pendingSpawns; }
+    /** The templates of the creatures that a wave may be chosen from. */
+    std::set<std::string> creatureTemplates() const;
 
     bool isActive() const { return _active; }
     /** Activating the encounter spawns at once when a hostile creature is already inside. */
