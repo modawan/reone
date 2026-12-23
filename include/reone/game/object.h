@@ -981,6 +981,8 @@ protected:
     void updateSceneNodeEnabled();
     /** The orientation the scene node shows. */
     virtual glm::quat presentedOrientation() const { return _orientation; }
+    /** The scene node's transform, which can differ from the object's. */
+    virtual glm::mat4 sceneNodeTransform() const { return _transform; }
     virtual bool canExecuteActions() const { return true; }
     /**
      * Whether the object takes up its queued actions this frame, each then

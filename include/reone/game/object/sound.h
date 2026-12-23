@@ -157,7 +157,7 @@ private:
         const resource::Gff &gff,
         const SerializedIdentityContext &identityContext);
     void loadAppearance();
-    void updateTransform() override;
+    glm::mat4 sceneNodeTransform() const override;
 };
 
 } // namespace game

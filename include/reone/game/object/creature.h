@@ -3306,7 +3306,7 @@ private:
     /** After its actions, a creature in an area stands on its ground (see Area::groundCreature). */
     void standOnGround();
     void updateGroundTilt();
-    void updateTransform() override;
+    glm::mat4 sceneNodeTransform() const override;
 
     // END Ground tilt
 

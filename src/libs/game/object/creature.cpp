@@ -1622,7 +1622,7 @@ void Creature::loadAppearance() {
         finalizeModel(*modelSceneNode);
         _sceneNode = std::move(modelSceneNode);
         _sceneNode->setUser(*this);
-        _sceneNode->setLocalTransform(_transform);
+        _sceneNode->setLocalTransform(sceneNodeTransform());
         updateSceneNodeEnabled();
         powerHandsOnNewBody();
         _stealthShell.reset();
@@ -2938,11 +2938,8 @@ void Creature::updateGroundTilt() {
 }
 
 // The ground tilt turns the model only; the creature keeps its facing.
-void Creature::updateTransform() {
-    Object::updateTransform();
-    if (_sceneNode && !_stunt) {
-        _sceneNode->setLocalTransform(glm::translate(glm::mat4(1.0f), _position) * glm::mat4_cast(_groundTilt * presentedOrientation()));
-    }
+glm::mat4 Creature::sceneNodeTransform() const {
+    return glm::translate(glm::mat4(1.0f), _position) * glm::mat4_cast(_groundTilt * presentedOrientation());
 }
 
 static constexpr int kPartyMemberDiedTutorial = 15;

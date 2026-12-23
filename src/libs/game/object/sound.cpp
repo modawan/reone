@@ -351,14 +351,8 @@ void Sound::applyGainToPlayingClip() {
     }
 }
 
-void Sound::updateTransform() {
-    Object::updateTransform();
-    if (!_sceneNode) {
-        return;
-    }
-    glm::mat4 transform(_transform);
-    transform *= glm::translate(glm::vec3(0.0f, 0.0f, _elevation));
-    _sceneNode->setLocalTransform(transform);
+glm::mat4 Sound::sceneNodeTransform() const {
+    return _transform * glm::translate(glm::vec3(0.0f, 0.0f, _elevation));
 }
 
 void Sound::setVolume(int volume) {
