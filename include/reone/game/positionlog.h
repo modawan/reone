@@ -61,7 +61,7 @@ private:
     int _frame {0};
 
     /** Writes the line of an object, or of a model, whose scene node is \p node, null for none. */
-    void writeLine(const std::string &id, const scene::SceneNode *node, const glm::mat4 &transform, const std::string &name);
+    void writeLine(const std::string &id, const scene::SceneNode *node, const glm::mat4 &transform, std::string name);
 };
 
 } // namespace game

@@ -17,6 +17,7 @@
 
 #include "reone/game/positionlog.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <iomanip>
@@ -87,13 +88,15 @@ void PositionLog::writeFrame(std::span<const std::shared_ptr<Object>> objects, c
     ++_frame;
 }
 
-void PositionLog::writeLine(const std::string &id, const SceneNode *node, const glm::mat4 &transform, const std::string &name) {
+void PositionLog::writeLine(const std::string &id, const SceneNode *node, const glm::mat4 &transform, std::string name) {
     _out << std::dec << _frame << ' ' << id << ' ' << (node && isShown(*node)) << std::hexfloat;
     visitTransform(transform, [this](float value) { _out << ' ' << value; });
     size_t parts = 0;
     if (node) {
         hashParts(*node, parts);
     }
+    // A line holds one object or model, and a tag can have a line break.
+    std::ranges::replace_if(name, [](char c) { return c == '\r' || c == '\n'; }, ' ');
     _out << ' ' << std::hex << parts << ' ' << name << '\n';
 }
 

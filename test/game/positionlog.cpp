@@ -198,6 +198,21 @@ TEST(PositionLog, holds_the_models_that_are_no_objects) {
     EXPECT_EQ("2", fixture.read()[0][1]);
 }
 
+TEST(PositionLog, keeps_an_object_whose_tag_has_a_line_break_on_one_line) {
+    LogFixture fixture;
+    fixture.objects[0]->setTag("drive\r\nparts");
+    {
+        PositionLog log(fixture.path);
+        log.writeFrame(fixture.objects, *fixture.graph);
+    }
+
+    const auto lines = fixture.read();
+    ASSERT_EQ(2u, lines.size());
+    ASSERT_EQ(18u, lines[0].size());
+    EXPECT_EQ("drive", lines[0][16]);
+    EXPECT_EQ("parts", lines[0][17]);
+}
+
 TEST(PositionLog, counts_the_frames_without_objects) {
     LogFixture fixture;
     {
