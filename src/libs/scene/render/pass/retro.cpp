@@ -230,7 +230,9 @@ void RetroRenderPass::drawProjectedBeam(Mesh &mesh,
 }
 
 void RetroRenderPass::drawGrass(const GrassLook &look, const std::vector<GrassInstance> &instances) {
-    graphics::drawGrass(_context, _uniforms, _shaderRegistry, _meshRegistry, _statistic, ShaderProgramId::retroGrass, look, instances);
+    _context.withBlendMode(BlendMode::Normal, [&]() {
+        graphics::drawGrass(_context, _uniforms, _shaderRegistry, _meshRegistry, _statistic, ShaderProgramId::retroGrass, look, instances);
+    });
 }
 
 void RetroRenderPass::drawAABB(const std::vector<glm::vec4> &corners) {

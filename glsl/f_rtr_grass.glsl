@@ -4,12 +4,9 @@
 
 #include "i_fog.glsl"
 #include "i_forcesight.glsl"
-#include "i_hash.glsl"
-#include "i_hashedalpha.glsl"
 
 uniform sampler2D sMainTex;
 
-in vec4 fragPos;
 in vec4 fragPosWorld;
 in vec3 fragNormalWorld;
 in vec2 fragUV1;
@@ -19,9 +16,15 @@ flat in float fragFade;
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragHilights;
 
+// Below this, a texel is left out and what is behind it is not hidden.
+const float ALPHA_THRESHOLD = 0.4;
+
 void main() {
     vec4 mainTexSample = texture(sMainTex, fragUV1);
-    hashedAlphaTest(mainTexSample.a * fragFade, fragPos.xyz);
+    float alpha = mainTexSample.a * fragFade;
+    if (alpha <= ALPHA_THRESHOLD) {
+        discard;
+    }
 
     vec3 color = mainTexSample.rgb;
     if (isFeatureEnabled(FEATURE_LIGHTMAP)) {
@@ -36,6 +39,6 @@ void main() {
     if (isFeatureEnabled(FEATURE_FOG)) {
         color = mix(color, uFogColor.rgb, getFog(fragPosWorld.xyz));
     }
-    fragColor = vec4(color, 1.0);
-    fragHilights = vec4(0.0);
+    fragColor = vec4(color, alpha);
+    fragHilights = vec4(vec3(0.0), alpha);
 }
