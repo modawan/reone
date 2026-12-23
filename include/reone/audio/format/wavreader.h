@@ -29,7 +29,9 @@ namespace audio {
 enum class WavAudioFormat {
     PCM = 1,
     IEEEFloat = 3,
-    IMAADPCM = 0x11
+    IMAADPCM = 0x11,
+    /** One of the others, named further on in the format chunk. */
+    Extensible = 0xfffe
 };
 
 class IMp3DecoderFactory;
@@ -79,6 +81,8 @@ private:
     uint32_t _runSize;
 
     WavAudioFormat _audioFormat {WavAudioFormat::PCM};
+    /** The format chunk is an extensible one; the audio format is the one it names. */
+    bool _extensible {false};
     uint16_t _channelCount {0};
     uint32_t _sampleRate {0};
     uint16_t _blockAlign {0};
@@ -88,6 +92,7 @@ private:
 
     void loadData(ChunkHeader chunk);
     void loadFormat(ChunkHeader chunk);
+    WavAudioFormat loadFormatExtension(const ChunkHeader &chunk);
     void loadIMAADPCM(uint32_t chunkSize);
     void loadPCM(uint32_t chunkSize);
     bool readChunkHeader(ChunkHeader &chunk);

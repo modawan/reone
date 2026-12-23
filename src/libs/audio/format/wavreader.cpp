@@ -36,6 +36,23 @@ namespace {
 constexpr uint32_t kFormatFieldsSize = 16;
 
 /**
+ * What an extensible format adds to those fields, after the two bytes that
+ * say how much it adds: how many bits of a sample are in use, which speakers
+ * the channels are for and what format the samples are in.
+ */
+constexpr uint32_t kExtensionSize = 22;
+
+/**
+ * How an extensible format names a format that a format chunk can also name
+ * outright: by that name, then these bytes.
+ */
+constexpr std::string_view kSubFormatEnd {"\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71", 14};
+
+/** The speakers an extensible format names: these for one channel, or for two. */
+constexpr uint32_t kFrontCenterSpeaker = 0x4;
+constexpr uint32_t kFrontLeftAndRightSpeakers = 0x1 | 0x2;
+
+/**
  * The samples of a WAV's data chunk, read from the stream a run at a time.
  * What a run is made of is left to the format.
  */
@@ -157,10 +174,9 @@ int16_t toInt16(float sample) {
  */
 class WidePcmDecoder : public DataChunkDecoder {
 public:
-    // Bytes too few for a sample of every channel, where the chunk stops
-    // short, hold no samples: the chunk is read up to its last whole frame.
+    /** @param size that of the chunk's whole frames */
     WidePcmDecoder(IInputStream &wav, SampleFormat format, StoredSample stored, uint32_t size, uint32_t runSize) :
-        DataChunkDecoder(wav, format, size - size % (format.channels * sizeOf(stored)), format.channels * sizeOf(stored), runSize),
+        DataChunkDecoder(wav, format, size, format.channels * sizeOf(stored), runSize),
         _stored(stored),
         _frameSize(format.channels * sizeOf(stored)),
         _piece(std::min({size, std::max(runSize, _frameSize), kMostReadAtOnce}) / _frameSize * _frameSize) {
@@ -336,7 +352,8 @@ void WavReader::loadFormat(ChunkHeader chunk) {
     _audioFormat = static_cast<WavAudioFormat>(_wav.readUint16());
     if (_audioFormat != WavAudioFormat::PCM &&
         _audioFormat != WavAudioFormat::IEEEFloat &&
-        _audioFormat != WavAudioFormat::IMAADPCM) {
+        _audioFormat != WavAudioFormat::IMAADPCM &&
+        _audioFormat != WavAudioFormat::Extensible) {
         throw ValidationException("WAV: unsupported audio format: " + std::to_string(static_cast<int>(_audioFormat)));
     }
     _channelCount = _wav.readUint16();
@@ -353,6 +370,46 @@ void WavReader::loadFormat(ChunkHeader chunk) {
     if (_bitsPerSample != 4 && _bitsPerSample != 8 && _bitsPerSample != 16 && _bitsPerSample != 24 && _bitsPerSample != 32) {
         throw ValidationException("WAV: invalid bits per sample: " + std::to_string(_bitsPerSample));
     }
+    if (_audioFormat == WavAudioFormat::Extensible) {
+        _audioFormat = loadFormatExtension(chunk);
+        _extensible = true;
+    }
+}
+
+// An extensible format is one of the others with more said of it. Its bits
+// per sample are the room a sample is stored in, of which the bits in use
+// are the highest, with zeros below them: a sample is read as all of its
+// room, so how many are in use changes nothing of what is given for it.
+WavAudioFormat WavReader::loadFormatExtension(const ChunkHeader &chunk) {
+    constexpr uint32_t kExtensionStart = kFormatFieldsSize + 2;
+    if (chunk.size < kExtensionStart + kExtensionSize) {
+        throw ValidationException("WAV: extensible: invalid format chunk size: " + std::to_string(chunk.size));
+    }
+    uint16_t extensionSize = _wav.readUint16();
+    if (extensionSize < kExtensionSize || extensionSize > chunk.size - kExtensionStart) {
+        throw ValidationException("WAV: extensible: invalid extension size: " + std::to_string(extensionSize));
+    }
+    uint16_t validBitsPerSample = _wav.readUint16();
+    uint32_t channelMask = _wav.readUint32();
+    auto subFormat = static_cast<WavAudioFormat>(_wav.readUint16());
+    auto subFormatEnd = _wav.readBytes(static_cast<int>(kSubFormatEnd.size()));
+
+    // Formats that are not named this way, and the compressed ones, are not read.
+    if (!std::equal(subFormatEnd.begin(), subFormatEnd.end(), kSubFormatEnd.begin()) ||
+        (subFormat != WavAudioFormat::PCM && subFormat != WavAudioFormat::IEEEFloat)) {
+        throw ValidationException("WAV: extensible: unsupported sub-format: " + std::to_string(static_cast<int>(subFormat)));
+    }
+    // A floating point number has no fewer bits in use than it has.
+    if (validBitsPerSample == 0 || validBitsPerSample > _bitsPerSample ||
+        (subFormat == WavAudioFormat::IEEEFloat && validBitsPerSample != _bitsPerSample)) {
+        throw ValidationException("WAV: extensible: invalid valid bits per sample: " + std::to_string(validBitsPerSample));
+    }
+    // No speakers named leaves the channels in their usual order. Named, they
+    // are to be the ones one channel or two are played through.
+    if (channelMask != 0 && channelMask != (_channelCount == 1 ? kFrontCenterSpeaker : kFrontLeftAndRightSpeakers)) {
+        throw ValidationException("WAV: extensible: unsupported channel layout: " + std::to_string(channelMask));
+    }
+    return subFormat;
 }
 
 void WavReader::loadData(ChunkHeader chunk) {
@@ -378,17 +435,25 @@ void WavReader::loadPCM(uint32_t chunkSize) {
     } else if (_bitsPerSample == 32) {
         stored = StoredSample::Int32;
     }
-    if (!stored) {
+    // PCM of 8 and 16 bits that is not in an extensible format is read as it
+    // always was: whatever its block align says, to the chunk's last byte.
+    if (stored || _extensible) {
+        const uint32_t frameSize = _channelCount * (stored ? sizeOf(*stored) : _bitsPerSample / 8);
+        // The samples are found by their size. A block align that is not the
+        // size of a sample of every channel says they are laid out some other
+        // way: read by their size all the same, they would be noise.
+        if (_blockAlign != frameSize) {
+            throw ValidationException("WAV: invalid block align: " + std::to_string(_blockAlign));
+        }
+        // Bytes too few for a sample of every channel, where the chunk stops
+        // short, hold no samples: it is read up to its last whole frame.
+        chunkSize -= chunkSize % frameSize;
+    }
+    if (stored) {
+        _decoder = std::make_unique<WidePcmDecoder>(_stream, format, *stored, chunkSize, _runSize);
+    } else {
         _decoder = std::make_unique<PcmDecoder>(_stream, format, chunkSize, _runSize);
-        return;
     }
-    // These samples are found by their size. A block align that is not the
-    // size of a sample of every channel says they are laid out some other
-    // way: read by their size all the same, they would be noise.
-    if (_blockAlign != _channelCount * sizeOf(*stored)) {
-        throw ValidationException("WAV: invalid block align: " + std::to_string(_blockAlign));
-    }
-    _decoder = std::make_unique<WidePcmDecoder>(_stream, format, *stored, chunkSize, _runSize);
 }
 
 void WavReader::loadIMAADPCM(uint32_t chunkSize) {

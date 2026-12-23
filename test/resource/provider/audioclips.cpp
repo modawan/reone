@@ -753,3 +753,65 @@ TEST(AudioClips, gives_the_same_samples_of_a_wav_stored_in_more_than_16_bits_who
     // As it plays it is read 16 KiB at a time, in whole frames of six bytes.
     EXPECT_EQ(16380u, mostHeldAsStored);
 }
+
+TEST(AudioClips, gives_only_the_whole_frames_of_an_extensible_16_bit_wav_whole_and_as_it_plays) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    // Ten thousand frames of 16-bit stereo, no two alike, and three bytes
+    // more: more than is read of a WAV at once as it plays.
+    std::string samples;
+    uint32_t number = 1;
+    for (int i = 0; i < 10001; ++i) {
+        number = number * 1664525 + 1013904223;
+        samples.push_back(static_cast<char>(number >> 24));
+        samples.push_back(static_cast<char>(number >> 16));
+        samples.push_back(static_cast<char>(number >> 8));
+        samples.push_back(static_cast<char>(number));
+    }
+    samples.resize(40003);
+    auto wav = StringBuilder()
+                   .append("RIFF")
+                   .append("\x00\x00\x00\x00", 4)
+                   .append("WAVE")
+                   .append("fmt ")
+                   .append("\x28\x00\x00\x00", 4)
+                   .append("\xfe\xff", 2)         // extensible
+                   .append("\x02\x00", 2)         // number of channels
+                   .append("\x22\x56\x00\x00", 4) // sample rate
+                   .append("\x00\x00\x00\x00", 4) // byte rate
+                   .append("\x04\x00", 2)         // block align
+                   .append("\x10\x00", 2)         // bits per sample
+                   .append("\x16\x00", 2)         // extension size
+                   .append("\x10\x00", 2)         // bits in use
+                   .append("\x03\x00\x00\x00", 4) // front left and right
+                   .append("\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71", 16) // PCM
+                   .append("data")
+                   .append("\x43\x9c\x00\x00", 4)
+                   .append(samples)
+                   .append("\x00", 1)
+                   .string();
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, ByteBuffer(wav.begin(), wav.end())), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+
+    auto whole = clips.get("mus");
+    auto clip = clips.open("mus");
+    ASSERT_TRUE(static_cast<bool>(whole));
+    ASSERT_TRUE(static_cast<bool>(clip));
+    ByteBuffer played;
+    for (int i = 0; i < 5000 && !clip->ended(); ++i) {
+        clip->poll();
+        while (auto chunk = clip->take()) {
+            EXPECT_EQ((audio::SampleFormat {2, 22050, audio::SampleType::Int16}), chunk->format);
+            EXPECT_EQ(0u, chunk->samples.size() % 4);
+            played.insert(played.end(), chunk->samples.begin(), chunk->samples.end());
+        }
+        clip->refill(0.0f, 1.0f, false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    ASSERT_EQ(1, whole->getFrameCount());
+    EXPECT_EQ(ByteBuffer(samples.begin(), samples.begin() + 40000), whole->getFrame(0).samples);
+    EXPECT_EQ(whole->getFrame(0).samples, played);
+}
