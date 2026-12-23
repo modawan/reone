@@ -182,7 +182,10 @@ enum class BackgroundType {
     Computer,
     Store,
     /** The upgrade bench's panels: the menu backdrop, which TSL looks for too. */
-    Upgrade
+    Upgrade,
+    Map,
+    Pazaak,
+    Load
 };
 
 enum class WeaponType {

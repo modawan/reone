@@ -29,6 +29,7 @@
 #include "reone/scene/render/pass.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 using namespace reone::audio;
@@ -171,8 +172,8 @@ bool PresentationGUI::coversScreen() const {
     return _gui && _gui->hasBackground();
 }
 
-// A full-screen backdrop is named for the screen height, the largest of the
-// backdrop sizes it reaches.
+// TSL's full-screen backdrop is named for the screen height, the largest of
+// the backdrop sizes it reaches.
 static std::string backdropResolution(int screenHeight) {
     if (screenHeight >= 1200) {
         return "1600x1200";
@@ -189,12 +190,49 @@ static std::string backdropResolution(int screenHeight) {
     return "800x600";
 }
 
+// KotOR's backdrops are made round its 640x480 panels, most going on with the
+// panels' art past their edges and the loading screen's framing its picture,
+// each size in its name reaching further out than the one before, so they are
+// drawn round the layout at its scale. The 800x600 ones are not used: widescreen
+// mods replace them with pictures of another shape.
+void PresentationGUI::loadK1Backdrop(const std::string &suffix) {
+    static constexpr std::array<glm::ivec2, 3> kSizes {{{1024, 768}, {1280, 960}, {1600, 1200}}};
+    static const glm::vec2 kPanelSize {640.0f, 480.0f};
+    const glm::vec2 screen(_graphicsOptions.width, _graphicsOptions.height);
+    const float scale = std::min(screen.x / kPanelSize.x, screen.y / kPanelSize.y) * _graphicsOptions.guiScale;
+    std::shared_ptr<Texture> backdrop;
+    glm::vec2 span(1.0f);
+    for (const glm::ivec2 &size : kSizes) {
+        auto art = _presentation.textures.get(std::to_string(size.x) + "x" + std::to_string(size.y) + suffix, TextureUsage::MainTex);
+        if (!art) {
+            continue;
+        }
+        backdrop = std::move(art);
+        span = glm::vec2(size) / kPanelSize;
+        if (size.x * scale >= screen.x && size.y * scale >= screen.y) {
+            break;
+        }
+    }
+    if (!backdrop) {
+        _gui->setBackground(_presentation.textures.get("blackfill", TextureUsage::MainTex));
+        return;
+    }
+    _gui->setBackground(std::move(backdrop));
+    _gui->setBackgroundSpan(span);
+}
+
 void PresentationGUI::loadBackground(BackgroundType type, int computerType) {
+    if (!_gui) {
+        return;
+    }
     std::string resRef;
 
     if (isTSL()) {
         switch (type) {
         case BackgroundType::Menu:
+        case BackgroundType::Map:
+        case BackgroundType::Pazaak:
+        case BackgroundType::Load:
             // TSL's pause-menu plate is transparent outside its authored
             // frame. TSL's menus put blackfill behind it so the paused world
             // cannot show through at wider aspect ratios.
@@ -207,39 +245,44 @@ void PresentationGUI::loadBackground(BackgroundType type, int computerType) {
             resRef = "black";
             break;
         case BackgroundType::Store:
-        case BackgroundType::Upgrade:
+        case BackgroundType::Upgrade: {
             // The store's backdrop, or the upgrade bench's, or the menus'
             // fill where there is none.
-            if (_gui) {
-                const std::string suffix = type == BackgroundType::Store ? "store" : "back";
-                auto backdrop = _presentation.textures.get(backdropResolution(_graphicsOptions.height) + suffix, TextureUsage::MainTex);
-                _gui->setBackground(backdrop ? backdrop : _presentation.textures.get("blackfill", TextureUsage::MainTex));
-            }
+            const std::string suffix = type == BackgroundType::Store ? "store" : "back";
+            auto backdrop = _presentation.textures.get(backdropResolution(_graphicsOptions.height) + suffix, TextureUsage::MainTex);
+            _gui->setBackground(backdrop ? backdrop : _presentation.textures.get("blackfill", TextureUsage::MainTex));
             return;
+        }
         default:
             return;
         }
     } else {
-        resRef = backdropResolution(_graphicsOptions.height);
         switch (type) {
         case BackgroundType::Menu:
         case BackgroundType::Upgrade:
-            resRef += "back";
-            break;
+            loadK1Backdrop("back");
+            return;
         case BackgroundType::Computer:
-            resRef += "comp" + std::to_string(computerType);
-            break;
+            loadK1Backdrop("comp" + std::to_string(computerType));
+            return;
         case BackgroundType::Store:
-            resRef += "store";
-            break;
+            loadK1Backdrop("store");
+            return;
+        case BackgroundType::Map:
+            loadK1Backdrop("map");
+            return;
+        case BackgroundType::Pazaak:
+            loadK1Backdrop("pazaak");
+            return;
+        case BackgroundType::Load:
+            loadK1Backdrop("load");
+            return;
         default:
             return;
         }
     }
 
-    if (_gui) {
-        _gui->setBackground(_presentation.textures.get(resRef, TextureUsage::MainTex));
-    }
+    _gui->setBackground(_presentation.textures.get(resRef, TextureUsage::MainTex));
 }
 
 void PresentationGUI::useBakedItemSlotArt(ListBox &listBox) {

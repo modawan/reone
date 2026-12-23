@@ -17,14 +17,10 @@
 
 #include "reone/game/gui/loadscreen.h"
 
-#include <algorithm>
-#include <cmath>
-
 #include "reone/game/game.h"
 #include "reone/game/twodautil.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/audioclips.h"
-#include "reone/resource/provider/textures.h"
 #include "reone/resource/resources.h"
 
 using namespace reone::gui;
@@ -41,39 +37,10 @@ void LoadingScreen::preload(IGUI &gui) {
     }
 }
 
-/** The tag of the picture behind the loading screen. */
-static constexpr char kBackdropTag[] = "LBL_LOADBACKDROP";
-
-/** A picture behind the loading screen: its name and the screen size it is made for. */
-struct Backdrop {
-    std::string resRef;
-    glm::ivec2 size;
-};
-
-/**
- * The picture behind the loading screen on a screen \p screenHeight high:
- * the one made for the largest of the screen sizes it names that is no
- * higher.
- */
-static Backdrop backdropFor(int screenHeight) {
-    const glm::ivec2 size {screenHeight >= 1200   ? glm::ivec2(1600, 1200)
-                           : screenHeight >= 1024 ? glm::ivec2(1280, 1024)
-                           : screenHeight >= 960  ? glm::ivec2(1280, 960)
-                           : screenHeight >= 768  ? glm::ivec2(1024, 768)
-                                                  : glm::ivec2(800, 600)};
-    return {std::to_string(size.x) + "x" + std::to_string(size.y) + "load", size};
-}
-
 void LoadingScreen::onGUILoaded() {
     bindControls();
 
-    // Behind the screen is black fill, and over it the screen's picture.
-    _gui->setBackground(_presentation.textures.get("blackfill", graphics::TextureUsage::MainTex));
-    _backdrop = std::shared_ptr<Control>(_gui->newControl(ControlType::Label, kBackdropTag));
-    _backdrop->setBorderFillStyle(Control::Border::FillStyle::Stretch);
-    placeBackdrop();
-    _gui->setBackdrop(_backdrop);
-    _gui->rootControl().setOnLayoutRefreshed([this]() { placeBackdrop(); });
+    loadBackground(BackgroundType::Load);
 
     _controls.LBL_HINT->setTextMessage("");
     // The bar counts the progress in hundredths, whatever maximum the layout
@@ -84,20 +51,6 @@ void LoadingScreen::onGUILoaded() {
     // The bar starts empty, whatever the layout holds.
     _controls.PB_PROGRESS->setCurValue(0);
     _loadScreens = getRequiredTwoDA(_services.resource.twoDas, "loadscreens");
-}
-
-// The picture keeps its shape and the panel's scale on a screen of any shape:
-// it is as large as fits the screen, centred, so its slot for the module's
-// picture stays behind the panel, and the black fill shows round it. With no
-// picture held, as in TSL, which has none, the black fill shows alone.
-void LoadingScreen::placeBackdrop() {
-    const Backdrop backdrop {backdropFor(_graphicsOptions.height)};
-    const float fit {std::min(static_cast<float>(_graphicsOptions.width) / static_cast<float>(backdrop.size.x),
-                              static_cast<float>(_graphicsOptions.height) / static_cast<float>(backdrop.size.y))};
-    const int width {static_cast<int>(std::ceil(static_cast<float>(backdrop.size.x) * fit))};
-    const int height {static_cast<int>(std::ceil(static_cast<float>(backdrop.size.y) * fit))};
-    _backdrop->setExtent({(_graphicsOptions.width - width) / 2, (_graphicsOptions.height - height) / 2, width, height});
-    _backdrop->setBorderFill(hasImage(backdrop.resRef) ? backdrop.resRef : std::string());
 }
 
 bool LoadingScreen::hasImage(const std::string &resRef) const {

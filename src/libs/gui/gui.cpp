@@ -17,6 +17,8 @@
 
 #include "reone/gui/gui.h"
 
+#include <cmath>
+
 #include "reone/graphics/context.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/meshregistry.h"
@@ -98,7 +100,7 @@ float GUI::scaledFactor() const {
     // The interface scales by the limiting axis: content is as large as
     // possible without cropping or changing its authored aspect.
     //
-    // Background artwork is a separate cover layer drawn by renderBackground,
+    // Background artwork is a separate layer drawn by renderBackground,
     // so it does not enter this factor: composite GUIs such as the in-game tab
     // strip and its active tab must share one coordinate space regardless of
     // whether either of them carries a backdrop.
@@ -263,6 +265,7 @@ glm::ivec2 GUI::controlCoordinates(const Control &control, int screenX, int scre
 
 void GUI::setBackground(std::shared_ptr<graphics::Texture> texture) {
     _background = std::move(texture);
+    _backgroundSpan.reset();
 }
 
 GUI::~GUI() {
@@ -860,9 +863,6 @@ void GUI::render() {
         if (_background) {
             renderBackground(pass);
         }
-        if (_backdrop) {
-            _backdrop->render({_options.width, _options.height}, {0, 0}, pass);
-        }
         if (!_rootControl) {
             return;
         }
@@ -937,14 +937,18 @@ void GUI::withRenderPass(const std::function<void(IRenderPass &)> &block) {
 }
 
 void GUI::renderBackground(IRenderPass &pass) {
-    // The outer background is a surround, not part of the control layout. It
-    // covers the viewport without changing aspect, while controls use the
-    // independent limiting-axis factor above.
-    float cover = std::max(_options.width / static_cast<float>(_resolutionX),
-                           _options.height / static_cast<float>(_resolutionY));
-    glm::ivec2 size {
-        static_cast<int>(_resolutionX * cover),
-        static_cast<int>(_resolutionY * cover)};
+    // The background is a surround, not part of the control layout. It covers
+    // the screen without changing its shape: as large as that takes, or, with
+    // a span, at the layout's scale where that is enough.
+    const glm::vec2 span = _backgroundSpan.value_or(glm::vec2(1.0f));
+    float factor = std::max(_options.width / (_resolutionX * span.x),
+                            _options.height / (_resolutionY * span.y));
+    if (_backgroundSpan) {
+        factor = std::max(factor, scaledFactor());
+    }
+    const glm::ivec2 size {
+        static_cast<int>(std::ceil(_resolutionX * span.x * factor)),
+        static_cast<int>(std::ceil(_resolutionY * span.y * factor))};
     pass.drawImage(
         *_background,
         {(_options.width - size.x) / 2, (_options.height - size.y) / 2},
