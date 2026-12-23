@@ -27,22 +27,12 @@ using namespace testing;
 
 namespace {
 
-class RecordingRenderPass : public IRenderPass {
+class RecordingRenderPass : public NullRenderPass {
 public:
-    void draw(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &) override {}
-    void drawSkinned(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &) override {}
-    void drawDangly(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
-    void drawSaber(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
-    void drawBillboard(Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
-    void drawParticles(Texture &, FaceCullMode, bool, const glm::ivec2 &, const std::vector<ParticleInstance> &) override {}
-    void drawProjectedBeam(Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
-    void drawGrass(float, float, const glm::vec3 &, bool, Texture &, std::optional<std::reference_wrapper<Texture>> &, const std::vector<GrassInstance> &) override {}
-    void drawAABB(const std::vector<glm::vec4> &) override {}
     void drawImage(Texture &, const glm::ivec2 &position, const glm::ivec2 &size, glm::vec4, glm::mat3x4, ImageAlphaMode, int) override {
         positions.push_back(position);
         sizes.push_back(size);
     }
-    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
     // Each run of pieces is kept whole, and its pieces are recorded as
     // drawImage records an image.
     void drawImages(Texture *, const std::vector<ImageQuad> &quads, glm::vec4, ImageAlphaMode, int) override {

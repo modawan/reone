@@ -106,7 +106,7 @@ struct MeshFixture {
 };
 
 // Records the transform and bones of the last skinned draw.
-class SkinnedDrawRecorder : public IRenderPass {
+class SkinnedDrawRecorder : public NullRenderPass {
 public:
     glm::mat4 transform {1.0f};
     std::vector<glm::mat4> bones;
@@ -115,18 +115,6 @@ public:
         this->transform = transform;
         this->bones = bones;
     }
-
-    void draw(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &) override {}
-    void drawDangly(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
-    void drawSaber(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
-    void drawBillboard(Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
-    void drawParticles(Texture &, FaceCullMode, bool, const glm::ivec2 &, const std::vector<ParticleInstance> &) override {}
-    void drawProjectedBeam(Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
-    void drawGrass(float, float, const glm::vec3 &, bool, Texture &, std::optional<std::reference_wrapper<Texture>> &, const std::vector<GrassInstance> &) override {}
-    void drawAABB(const std::vector<glm::vec4> &) override {}
-    void drawImage(Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4, ImageAlphaMode, int) override {}
-    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
-    void drawImages(Texture *, const std::vector<ImageQuad> &, glm::vec4, ImageAlphaMode, int) override {}
 };
 
 } // namespace

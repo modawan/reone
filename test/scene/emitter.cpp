@@ -633,7 +633,7 @@ TEST(EmitterPrewarm, no_seeded_particle_is_born_already_expired) {
 namespace {
 
 /** Records the blend and the particles of the last particle draw. */
-class ParticleDrawRecorder : public IRenderPass {
+class ParticleDrawRecorder : public NullRenderPass {
 public:
     bool drawn {false};
     bool additive {false};
@@ -644,18 +644,6 @@ public:
         this->additive = additive;
         this->particles = particles;
     }
-
-    void draw(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &) override {}
-    void drawSkinned(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::mat4> &) override {}
-    void drawDangly(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const std::vector<glm::vec4> &) override {}
-    void drawSaber(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &, const glm::mat4 &) override {}
-    void drawBillboard(Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override {}
-    void drawProjectedBeam(Mesh &, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {}
-    void drawGrass(float, float, const glm::vec3 &, bool, Texture &, std::optional<std::reference_wrapper<Texture>> &, const std::vector<GrassInstance> &) override {}
-    void drawAABB(const std::vector<glm::vec4> &) override {}
-    void drawImage(Texture &, const glm::ivec2 &, const glm::ivec2 &, glm::vec4, glm::mat3x4, ImageAlphaMode, int) override {}
-    void drawQuad(const glm::ivec2 &, const glm::ivec2 &, glm::vec4) override {}
-    void drawImages(Texture *, const std::vector<ImageQuad> &, glm::vec4, ImageAlphaMode, int) override {}
 };
 
 /**
