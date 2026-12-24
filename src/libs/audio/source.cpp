@@ -42,6 +42,9 @@ static int getALFormat(const SampleFormat &format) {
 }
 
 static void fillBuffer(const AudioClip::Frame &frame, uint32_t buffer) {
+    if (frame.samples.size() > kMostBufferSize) {
+        throw std::invalid_argument("Too many samples for one buffer: " + std::to_string(frame.samples.size()) + " bytes");
+    }
     alBufferData(
         buffer,
         getALFormat(frame.format),
@@ -50,29 +53,35 @@ static void fillBuffer(const AudioClip::Frame &frame, uint32_t buffer) {
         frame.format.sampleRate);
 }
 
+std::optional<size_t> sizeInOneBuffer(const AudioClip &clip, size_t most) {
+    size_t size = 0;
+    for (int i = 0; i < clip.getFrameCount(); ++i) {
+        const auto &frame = clip.getFrame(i);
+        if (frame.format != clip.getFrame(0).format || frame.samples.size() > most - size) {
+            return std::nullopt;
+        }
+        size += frame.samples.size();
+    }
+    return size;
+}
+
 // A clip whose frames share one format and rate goes into one buffer whole, so
 // its playback runs on the device's clock whatever the frame rate or however
-// long a load holds the main loop; only a clip that changes format part-way is
-// streamed a few frames at a time.
+// long a load holds the main loop; only a clip that changes format part-way,
+// or that a buffer cannot be told the size of, is streamed a few frames at a
+// time.
 static bool fillWholeClip(const AudioClip &clip, uint32_t buffer) {
     int frameCount = clip.getFrameCount();
     if (frameCount < 2) {
         return false;
     }
-    const auto &first = clip.getFrame(0);
-    size_t size = 0;
-    for (int i = 0; i < frameCount; ++i) {
-        const auto &frame = clip.getFrame(i);
-        if (frame.format != first.format) {
-            return false;
-        }
-        size += frame.samples.size();
-    }
-    if (size == 0) {
+    const auto size = sizeInOneBuffer(clip);
+    if (!size || *size == 0) {
         return false;
     }
+    const auto &first = clip.getFrame(0);
     ByteBuffer samples;
-    samples.reserve(size);
+    samples.reserve(*size);
     for (int i = 0; i < frameCount; ++i) {
         const auto &frame = clip.getFrame(i);
         samples.insert(samples.end(), frame.samples.begin(), frame.samples.end());

@@ -26,6 +26,16 @@ namespace audio {
 
 class IPendingClip;
 
+/** The most one of the device's buffers can hold, in bytes: it is told how much in an int. */
+constexpr size_t kMostBufferSize = std::numeric_limits<int>::max();
+
+/**
+ * How many bytes of samples \p clip comes to, where one buffer can hold them
+ * all. None where its frames are not all of one format and rate, or come to
+ * more than \p most.
+ */
+std::optional<size_t> sizeInOneBuffer(const AudioClip &clip, size_t most = kMostBufferSize);
+
 class AudioSource : boost::noncopyable {
 public:
     AudioSource(std::shared_ptr<AudioClip> clip,
@@ -68,9 +78,9 @@ public:
     ~AudioSource() { deinit(); }
 
     /**
-     * Prepares the sound. A clip whose frames share one format and rate goes
-     * into one buffer whole and plays on the device's clock; any other clip is
-     * streamed a few frames at a time. A clip with no frames is not prepared,
+     * Prepares the sound. A clip that one buffer can hold goes into it whole
+     * and plays on the device's clock; any other clip is streamed a few
+     * frames at a time. A clip with no frames is not prepared,
      * and the source never plays. A clip still being decoded is prepared
      * when it comes.
      */
