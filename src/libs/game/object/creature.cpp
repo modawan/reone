@@ -1719,16 +1719,6 @@ void Creature::updateModel() {
     powerHandsOnNewBody();
     // The new model shows the presented facing and ground tilt.
     updateTransform();
-    // Visual effects and special-attack weapon visuals carry over to the new
-    // model without starting over, and the latest shell covers its new head
-    // and weapons.
-    for (const auto &applied : effects()) {
-        if (auto *visual = dynamic_cast<VisualEffect *>(applied.effect.get())) {
-            visual->reattachToBody(*this, *model);
-        }
-    }
-    _specialAttackVisuals.reattachToBody(*this, *model);
-    VisualEffect::showLatestShell(*this);
     // A head look carries over to the new model, if it has the bone.
     restartLookAt();
     if (talkProperties) {
@@ -1747,6 +1737,14 @@ void Creature::updateModel() {
         updateModelAnimation();
     }
     model->update(0.0f);
+    // Visual effects and the visuals of a cast and of special attacks carry
+    // over to the new model without starting over, and the latest shell covers
+    // its new head and what is worn on it. They come after the pose, which
+    // places some of them.
+    VisualEffect::reattachToBody(*this, *model);
+    _spellCastVisuals.reattachToBody(*model);
+    _specialAttackVisuals.reattachToBody(*this, *model);
+    VisualEffect::showLatestShell(*this);
 }
 
 void Creature::loadTransformFromGIT(const resource::generated::GIT_Creature_List &git) {

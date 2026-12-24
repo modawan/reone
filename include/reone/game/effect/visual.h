@@ -102,11 +102,12 @@ public:
      */
     static void showLatestShell(Object &holder);
     /**
-     * \p body, the rebuilt body of \p object, takes back what the visual shows
-     * on it: its models go to the same nodes as before, carrying on where they
-     * were. A model whose node the new body lacks is not shown.
+     * \p body, the rebuilt body of \p holder, takes back what the visuals on
+     * the holder, kept or shown once, show on it: their models go to the same
+     * nodes as before, carrying on where they were, and a beam that hit runs
+     * to the new body. A model whose node the new body lacks is not shown.
      */
-    void reattachToBody(Object &object, scene::ModelSceneNode &body);
+    static void reattachToBody(Object &holder, scene::ModelSceneNode &body);
 
 private:
     /**
@@ -201,6 +202,8 @@ private:
      */
     float nodeModelsPresentationLength() const;
     void updateNodeModels(float dt);
+    /** Puts the models this visual shows on the body of \p object back on \p body, once that is rebuilt. */
+    void reattachModels(Object &object, scene::ModelSceneNode &body);
     /** Takes every node model off its node or the scene. */
     void removeNodeModels();
     /**
@@ -211,6 +214,8 @@ private:
      */
     std::optional<float> startNodeModelCessation();
     BeamEnds resolveBeamEnds(Object &object, const EffectInstance &instance);
+    /** Puts the beam at its source and turns it to its target; it is not drawn when either end is gone. */
+    void aimBeam(const BeamEnds &ends);
     bool startProgram(int program, Object &object, const EffectInstance &instance);
     /** Ending a shell shows the latest shell left on \p holder, if given. */
     void stopProgram(std::optional<std::reference_wrapper<Object>> holder = std::nullopt);

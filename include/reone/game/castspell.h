@@ -32,6 +32,10 @@
 
 namespace reone {
 
+namespace scene {
+class ModelSceneNode;
+}
+
 namespace game {
 
 class Action;
@@ -343,6 +347,12 @@ public:
     void clear();
     /** Advances the fading visuals by \p dt seconds. */
     void update(float dt);
+    /**
+     * \p body, the caster's rebuilt body, takes back every visual on the same
+     * nodes as before, carrying on where it was. One whose node it lacks is
+     * not shown.
+     */
+    void reattachToBody(scene::ModelSceneNode &body);
 
 private:
     /** A model hanging from a node of the caster's body. */

@@ -664,6 +664,16 @@ void SpellCastVisuals::update(float dt) {
     }
 }
 
+void SpellCastVisuals::reattachToBody(scene::ModelSceneNode &body) {
+    for (auto *set : {&_conjure, &_cast}) {
+        for (size_t index = 0; index < set->size(); ++index) {
+            if (auto &shown = (*set)[index].model) {
+                shown.hangOn(body.findHook(kCastVisualHooks[index]));
+            }
+        }
+    }
+}
+
 void CastPresenter::update(Creature &caster, const Spell &spell, std::optional<int> itemType, std::optional<std::reference_wrapper<Creature>> targetCreature,
                            const glm::vec3 &targetPosition, const SpellSchedule &schedule, SpellSchedule::State state) {
     if (itemType) {

@@ -430,9 +430,7 @@ bool VisualEffect::startProgram(int program, Object &object, const EffectInstanc
         _beamModel->setCullingEnabled(false);
         _beamModel->playAnimation("cast01");
         collectBeamMeshes(*_beamModel, _beamMeshes);
-        for (auto *mesh : _beamMeshes) {
-            mesh->setProjectedBeamTarget(ends.target);
-        }
+        aimBeam(ends);
         return true;
     }
     if (const std::string texture = shieldTextureForProgram(program); !texture.empty()) {
@@ -496,23 +494,38 @@ VisualEffect::BeamEnds VisualEffect::resolveBeamEnds(Object &object, const Effec
     return ends;
 }
 
+void VisualEffect::aimBeam(const BeamEnds &ends) {
+    if (ends.source && _beamModel) {
+        _beamModel->setLocalTransform(ends.source.transform());
+    }
+    for (auto *mesh : _beamMeshes) {
+        mesh->setProjectedBeamTarget(ends.complete() ? ends.target : scene::Hook());
+    }
+}
+
+// Visits the visual effects on an object, each with its application: those kept
+// on it, then those shown once.
+template <class Visit>
+static void forEachVisual(const Object &holder, Visit &&visit) {
+    const auto visitVisual = [&visit](const EffectInstance &applied) {
+        if (auto *visual = dynamic_cast<VisualEffect *>(applied.effect.get())) {
+            visit(*visual, applied);
+        }
+    };
+    std::ranges::for_each(holder.effects(), visitVisual);
+    std::ranges::for_each(holder.shownVisuals(), visitVisual);
+}
+
 void VisualEffect::showLatestShell(Object &holder) {
     const VisualEffect *latest = nullptr;
     uint64_t latestOrder = 0;
-    auto consider = [&](const EffectInstance &applied) {
-        auto *visual = dynamic_cast<const VisualEffect *>(applied.effect.get());
-        if (visual && visual->_shellTexture && !visual->_shellOwner.expired() &&
+    forEachVisual(holder, [&](const VisualEffect &visual, const EffectInstance &applied) {
+        if (visual._shellTexture && !visual._shellOwner.expired() &&
             (!latest || applied.applicationOrder >= latestOrder)) {
-            latest = visual;
+            latest = &visual;
             latestOrder = applied.applicationOrder;
         }
-    };
-    for (const auto &applied : holder.effects()) {
-        consider(applied);
-    }
-    for (const auto &shown : holder.shownVisuals()) {
-        consider(shown.get());
-    }
+    });
     auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(holder.sceneNode());
     // A creature's own shell began after every application ordered before it.
     if (auto *creature = dyn_cast<Creature>(&holder)) {
@@ -611,7 +624,17 @@ void VisualEffect::attachNodeModels(Object &object, scene::ModelSceneNode &body,
     }
 }
 
-void VisualEffect::reattachToBody(Object &object, scene::ModelSceneNode &body) {
+void VisualEffect::reattachToBody(Object &holder, scene::ModelSceneNode &body) {
+    forEachVisual(holder, [&](VisualEffect &visual, const EffectInstance &applied) {
+        visual.reattachModels(holder, body);
+        // A paused game shows the new body before the visual's next update.
+        if (visual._beam) {
+            visual.aimBeam(visual.resolveBeamEnds(holder, applied));
+        }
+    });
+}
+
+void VisualEffect::reattachModels(Object &object, scene::ModelSceneNode &body) {
     for (auto &nodeModel : _nodeModels) {
         if (nodeModel.placement == NodeModel::Placement::AtPoint) {
             continue;
@@ -872,13 +895,7 @@ void VisualEffect::onUpdate(Object &object, const EffectInstance &instance, floa
         _durationSound->setPosition(durationSoundPosition(_location, object));
     }
     if (_beam) {
-        const auto ends = resolveBeamEnds(object, instance);
-        if (ends.source && _beamModel) {
-            _beamModel->setLocalTransform(ends.source.transform());
-        }
-        for (auto *mesh : _beamMeshes) {
-            mesh->setProjectedBeamTarget(ends.complete() ? ends.target : scene::Hook());
-        }
+        aimBeam(resolveBeamEnds(object, instance));
     }
 }
 
