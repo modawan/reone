@@ -1109,6 +1109,12 @@ public:
     LevelUpPreview previewLevelUp(const CreatureAttributes &levelled, int addedHitDie) const;
     /** The Constitution modifier the maximum vitality counts for every level. */
     int vitalityConstitutionModifier() const { return _vitalityConstitutionModifier; }
+    /**
+     * The pools of a creature just read follow their maxima again: once what
+     * it wears is live, and once its saved effects are back. A creature read
+     * without saved state is done at the first.
+     */
+    void followLiveMaxima();
     void setCurrentHitPoints(int hitPoints) override;
 
     /**
@@ -3610,8 +3616,11 @@ private:
      * at -10 or less for a player character, else at 0 or less.
      */
     bool hitPointsAtDeathThreshold() const;
-    void restoreSerializedVitality();
-    /** The pools and their maxima as a loaded creature has them before it wears what its record lists. */
+    /**
+     * The pools and their maxima as a loaded creature has them before it wears
+     * what its record lists. The hit points are those the record gives, which
+     * a creature kept at 1 hit point can show more than.
+     */
     struct LoadedPools {
         int hitPoints {0};
         int maxHitPoints {0};
@@ -3619,6 +3628,8 @@ private:
         int maxForce {0};
     };
     LoadedPools loadedPools() const;
+    /** Rebuilds the pools from the record, and returns them as rebuilt. */
+    LoadedPools restoreSerializedVitality();
     /**
      * Takes the pools up by all that wearing the record's items raised their
      * maxima. A worn ability score moves a pool as it is put on; a feat an
@@ -3627,7 +3638,7 @@ private:
      * back short by the feat's share on every load.
      */
     void followWornMaxima(const LoadedPools &before);
-    /** The pools as loaded, until the creature's effects are back (see followWornMaxima). */
+    /** The pools as loaded, until followLiveMaxima is done with them. */
     std::optional<LoadedPools> _poolsAwaitingEffects;
     /** Takes \p amount from the creature's vitality. */
     void applyHitPointDamage(int amount, const std::shared_ptr<Object> &damager,

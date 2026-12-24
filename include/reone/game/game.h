@@ -3383,8 +3383,9 @@ private:
     std::vector<EquippedOnLoad> commitRuntimeObjectGraphReplacement(
         const std::vector<std::shared_ptr<Object>> &obsoleteObjects);
     /**
-     * Each item a creature was read wearing tells the module, in the order
-     * read. While a module loads, the items wait for their place in the load.
+     * The items creatures were read with are live. Each wearer's pools
+     * follow what it wears, and each item tells the module, in the order
+     * read. While a module loads, the telling waits for its place in the load.
      */
     void releaseEquippedOnLoad(const std::vector<EquippedOnLoad> &equipped);
     /** The live creature wearing equipment read on load, if any. */

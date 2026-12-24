@@ -8251,14 +8251,8 @@ TEST(CreatureVitality, primary_player_publication_preserves_saved_damage) {
     EXPECT_EQ(26, player->serializedCurrentHitPoints());
 }
 
-TEST(CreatureVitality, saved_player_wearing_constitution_loads_as_saved) {
-    TestEngine engine;
-    engine.init();
-    StubConsole console;
-    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
-    VitalityTestClass soldier(10);
-    EXPECT_CALL(engine.gameModule().classes(), get(ClassType::Soldier))
-        .WillRepeatedly(Return(soldier.clazz));
+// The tables a worn item's Constitution of four points is read from.
+static void expectWornConstitutionTables(TestEngine &engine) {
     // The other tables are empty.
     EXPECT_CALL(engine.resourceModule().twoDas(), get(_))
         .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().build())));
@@ -8278,6 +8272,33 @@ TEST(CreatureVitality, saved_player_wearing_constitution_loads_as_saved) {
     EXPECT_CALL(engine.resourceModule().twoDas(), get("iprp_bonuscost"))
         .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
             TwoDA::Builder().columns({"value"}).row({"4"}).build())));
+}
+
+static std::shared_ptr<Gff> wornConstitutionItem() {
+    auto constitution = Gff::Builder()
+                            .field(Gff::Field::newWord("PropertyName", static_cast<uint16_t>(ItemProperty::AbilityBonus)))
+                            .field(Gff::Field::newWord("Subtype", static_cast<uint16_t>(Ability::Constitution)))
+                            .field(Gff::Field::newByte("CostTable", 0))
+                            .field(Gff::Field::newWord("CostValue", 0))
+                            .field(Gff::Field::newByte("ChanceAppear", 100))
+                            .build();
+    return Gff::Builder()
+        .type(1u << InventorySlots::body)
+        .field(Gff::Field::newDword("ObjectId", 218))
+        .field(Gff::Field::newInt("BaseItem", 2))
+        .field(Gff::Field::newList("PropertiesList", {constitution}))
+        .build();
+}
+
+TEST(CreatureVitality, saved_player_wearing_constitution_loads_as_saved) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    VitalityTestClass soldier(10);
+    EXPECT_CALL(engine.gameModule().classes(), get(ClassType::Soldier))
+        .WillRepeatedly(Return(soldier.clazz));
+    expectWornConstitutionTables(engine);
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
@@ -8287,20 +8308,7 @@ TEST(CreatureVitality, saved_player_wearing_constitution_loads_as_saved) {
     // which without the item is past death. A script held the player in a loop.
     auto savedPlayer = vitalityCreatureRecord(
         100, -25, 130, 12, 10, {}, true, std::vector<int>(10, 10));
-    auto constitution = Gff::Builder()
-                            .field(Gff::Field::newWord("PropertyName", static_cast<uint16_t>(ItemProperty::AbilityBonus)))
-                            .field(Gff::Field::newWord("Subtype", static_cast<uint16_t>(Ability::Constitution)))
-                            .field(Gff::Field::newByte("CostTable", 0))
-                            .field(Gff::Field::newWord("CostValue", 0))
-                            .field(Gff::Field::newByte("ChanceAppear", 100))
-                            .build();
-    auto worn = Gff::Builder()
-                    .type(1u << InventorySlots::body)
-                    .field(Gff::Field::newDword("ObjectId", 218))
-                    .field(Gff::Field::newInt("BaseItem", 2))
-                    .field(Gff::Field::newList("PropertiesList", {constitution}))
-                    .build();
-    savedPlayer->fields().push_back(Gff::Field::newList("Equip_ItemList", {worn}));
+    savedPlayer->fields().push_back(Gff::Field::newList("Equip_ItemList", {wornConstitutionItem()}));
     savedPlayer->fields().push_back(Gff::Field::newList("EffectList", {}));
     savedPlayer->fields().push_back(Gff::Field::newInt("Animation", 10156));
     auto ifo = Gff::Builder()
@@ -8320,6 +8328,32 @@ TEST(CreatureVitality, saved_player_wearing_constitution_loads_as_saved) {
     EXPECT_FALSE(player->liesDead());
     EXPECT_EQ(std::optional<int>(10156), TestGameModule::savedScriptLoop(*player));
 }
+
+TEST(CreatureVitality, creature_kept_at_one_hit_point_wearing_constitution_is_read_as_recorded) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    VitalityTestClass soldier(10);
+    EXPECT_CALL(engine.gameModule().classes(), get(ClassType::Soldier))
+        .WillRepeatedly(Return(soldier.clazz));
+    expectWornConstitutionTables(engine);
+    engine.initCombatTables();
+    EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
+
+    // As the saved player's: 5 of 130, and of 110 without the item, where the
+    // creature shows the 1 it is kept at. It has no saved state to wait for.
+    auto record = vitalityCreatureRecord(100, -25, 130, 12, 10);
+    record->fields().push_back(Gff::Field::newByte("Min1HP", 1));
+    record->fields().push_back(Gff::Field::newList("Equip_ItemList", {wornConstitutionItem()}));
+
+    auto creature = game.newCreature(*record, SerializedIdentityContext::templateResource("worn"));
+
+    EXPECT_EQ(130, creature->maxHitPoints());
+    EXPECT_EQ(5, creature->currentHitPoints());
+}
+
 TEST(SavedRuntimeState, keeps_module_owned_items_authoritative_and_detached_inventory_local) {
     TestEngine engine;
     engine.init();
