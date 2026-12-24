@@ -23,6 +23,7 @@ Dependencies:
 * [Dear ImGui](https://github.com/ocornut/imgui) (bundled in `extern/dearimgui`)
 * [OpenAL](https://github.com/kcat/openal-soft)
 * [MAD](https://www.underbit.com/products/mad/)
+* [libFLAC](https://xiph.org/flac/) 1.4.3 or later
 * [FFmpeg](https://ffmpeg.org/download.html#releases) (unless `ENABLE_MOVIE=OFF`)
 * [wxWidgets](https://www.wxwidgets.org/downloads/) (for launcher and toolkit; CI uses 3.2 on Linux)
 * [GoogleTest / GoogleMock](https://github.com/google/googletest) (unless `BUILD_TESTS=OFF`)
@@ -36,7 +37,7 @@ Bundled dependencies do not need to be installed separately. wxWidgets must incl
 1. Install Visual Studio 2022 or later
 1. Install CMake
 1. Install [vcpkg](https://github.com/microsoft/vcpkg)
-1. Install dependencies: `./vcpkg install --triplet x64-windows boost-algorithm boost-endian boost-format boost-functional boost-exception boost-program-options boost-json boost-stacktrace sdl3 openal-soft libmad ffmpeg wxwidgets gtest`
+1. Install dependencies: `./vcpkg install --triplet x64-windows boost-algorithm boost-endian boost-format boost-functional boost-exception boost-program-options boost-json boost-stacktrace sdl3 openal-soft libmad libflac ffmpeg wxwidgets gtest`
 1. Generate project files: `cmake -B build -S . -A x64 -DCMAKE_TOOLCHAIN_FILE=[path to vcpkg]\scripts\buildsystems\vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows`
 1. Build: `cmake --build build --config RelWithDebInfo`
 
@@ -46,7 +47,7 @@ Bundled dependencies do not need to be installed separately. wxWidgets must incl
 
 1. Install Clang or GCC
 1. Install CMake
-1. Install dependencies: `sudo apt install pkg-config libboost-all-dev libsdl3-dev libgl-dev libopenal-dev libmad0-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev libwxgtk3.2-dev libgmock-dev`
+1. Install dependencies: `sudo apt install pkg-config libboost-all-dev libsdl3-dev libgl-dev libopenal-dev libmad0-dev libflac-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev libwxgtk3.2-dev libgmock-dev`
 1. Generate Makefiles: `cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo`
 1. Build: `cmake --build build`
 
@@ -56,7 +57,7 @@ Bundled dependencies do not need to be installed separately. wxWidgets must incl
 
 1. Install Clang or GCC
 1. Install CMake
-1. Install dependencies: `sudo dnf install pkgconf-pkg-config boost-devel SDL3-devel mesa-libGL-devel openal-soft-devel libmad-devel ffmpeg-free-devel wxGTK-devel libatomic gmock-devel`
+1. Install dependencies: `sudo dnf install pkgconf-pkg-config boost-devel SDL3-devel mesa-libGL-devel openal-soft-devel libmad-devel flac-devel ffmpeg-free-devel wxGTK-devel libatomic gmock-devel`
 1. Generate Makefiles: `cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo`
 1. Build: `cmake --build build`
 
@@ -68,7 +69,7 @@ From source:
 
 1. Install Clang or GCC
 1. Install CMake
-1. Install dependencies (Tumbleweed): `sudo zypper in pkg-config boost-devel libboost_program_options-devel libboost_json-devel SDL3-devel Mesa-libGL-devel openal-soft-devel libmad-devel wxWidgets-3_2-devel gmock`
+1. Install dependencies (Tumbleweed): `sudo zypper in pkg-config boost-devel libboost_program_options-devel libboost_json-devel SDL3-devel Mesa-libGL-devel openal-soft-devel libmad-devel flac-devel wxWidgets-3_2-devel gmock`
 1. Generate Makefiles: `cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_MOVIE=OFF`
 1. Build: `cmake --build build`
 
@@ -79,7 +80,7 @@ From source:
 1. Install Xcode Command Line Tools
 1. Install Homebrew
 1. Install CMake
-1. Install dependencies: `brew install boost sdl3 openal-soft mad ffmpeg wxwidgets googletest pkg-config`
+1. Install dependencies: `brew install boost sdl3 openal-soft mad flac ffmpeg wxwidgets googletest pkg-config`
 1. Generate Makefiles: `cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo`
 1. Build: `cmake --build build`
 

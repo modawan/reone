@@ -14,9 +14,9 @@ runs:
       id: vcpkg-installed
       with:
         path: ${{ env.VCPKG_ROOT }}/installed
-        key: ${{ runner.os }}-vcpkg-installed-v4
+        key: ${{ runner.os }}-vcpkg-installed-v5
         restore-keys: |
-          ${{ runner.os }}-vcpkg-installed-v4
+          ${{ runner.os }}-vcpkg-installed-v5
 
     - name: Install dependencies
       shell: bash
@@ -24,7 +24,7 @@ runs:
       run: |-
         vcpkg install --triplet x64-windows \
           boost-algorithm boost-endian boost-format boost-functional boost-program-options boost-json boost-stacktrace \
-          glm sdl2 sdl3 glew openal-soft libmad ffmpeg wxwidgets gtest
+          glm sdl2 sdl3 glew openal-soft libmad libflac ffmpeg wxwidgets gtest
 
     - name: Install ccache
       shell: bash
@@ -64,6 +64,17 @@ runs:
         for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSDIR=%%i
         call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat"
         cmake --build . --config RelWithDebInfo
+
+    # A release is made of what is in bin. The licences are put there here
+    # rather than as it is made, so that every build shows they are found.
+    - name: Put the licences of the FLAC libraries with them
+      shell: bash
+      working-directory: ${{github.workspace}}/build
+      run: |-
+        ls bin/FLAC.dll bin/ogg.dll
+        mkdir -p bin/licenses
+        cp $VCPKG_ROOT/installed/x64-windows/share/libflac/copyright bin/licenses/libflac.txt
+        cp $VCPKG_ROOT/installed/x64-windows/share/libogg/copyright bin/licenses/libogg.txt
 
     - name: Run tests
       shell: bash

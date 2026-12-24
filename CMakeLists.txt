@@ -44,11 +44,17 @@ find_package(Boost REQUIRED COMPONENTS program_options exception json)
 find_package(OpenGL REQUIRED)
 find_package(MAD REQUIRED)
 find_package(OpenAL REQUIRED)
+# libFLAC decodes 32-bit samples from 1.4.0 on. Before 1.4.3, where frames
+# are missing it gives the block after them as silence.
 if(MSVC)
     find_package(SDL3 CONFIG REQUIRED)
+    find_package(FLAC 1.4.3 CONFIG REQUIRED)
+    set(FLAC_TARGET FLAC::FLAC)
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(SDL3 REQUIRED sdl3)
+    pkg_check_modules(FLAC REQUIRED IMPORTED_TARGET flac>=1.4.3)
+    set(FLAC_TARGET PkgConfig::FLAC)
     find_package(Threads REQUIRED)
 endif()
 

@@ -5,7 +5,7 @@ runs:
       - name: Install dependencies
         shell: bash
         run: |-
-            brew install cmake ninja ccache boost sdl3 openal-soft wxwidgets mad pkg-config ffmpeg googletest
+            brew install cmake ninja ccache boost sdl3 openal-soft wxwidgets mad flac pkg-config ffmpeg googletest
 
       - name: Configure ccache
         shell: bash
