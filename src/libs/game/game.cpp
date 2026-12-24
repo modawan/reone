@@ -9493,6 +9493,17 @@ std::shared_ptr<Creature> Game::equippedOnLoadWearer(const EquippedOnLoad &equip
 }
 
 void Game::releaseEquippedOnLoad(const std::vector<EquippedOnLoad> &equipped) {
+    // What a creature was read wearing counts from here.
+    std::set<Creature *> wearers;
+    for (const auto &read : equipped) {
+        if (read.slot == kCarriedOnLoad) {
+            continue;
+        }
+        auto wearer = equippedOnLoadWearer(read);
+        if (wearers.insert(wearer.get()).second) {
+            wearer->followLiveMaxima();
+        }
+    }
     if (_transitionInProgress) {
         _equippedOnLoad.insert(_equippedOnLoad.end(), equipped.begin(), equipped.end());
         return;

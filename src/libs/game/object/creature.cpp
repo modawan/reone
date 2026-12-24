@@ -1459,9 +1459,8 @@ bool Creature::loadFromBlueprint(const std::string &blueprintResRef) {
     // deserialize the same data twice, doubling accumulated class levels.
     deserializeAll(*utc, SerializedIdentityContext::templateResource(resRef));
     captureAuthoredRecord(*utc, *Gff::Builder().build());
-    restoreSerializedVitality();
+    const auto pools = restoreSerializedVitality();
     deserializeHeldCounts(*utc);
-    const auto pools = loadedPools();
     deserializeOwnedItemsAndEquipment(*utc, SerializedIdentityContext::templateResource(resRef), false);
     followWornMaxima(pools);
     countLoadedItems(false);
@@ -4149,15 +4148,16 @@ void Creature::adjustBaseAbilityScore(Ability ability, int amount) {
     followMaximumHitPoints(previousMaximum);
 }
 
-void Creature::restoreSerializedVitality() {
+Creature::LoadedPools Creature::restoreSerializedVitality() {
     // Current vitality and Force points are serialized relative to their
     // maxima (current - maximum + base). Rebuild them once attributes,
     // levels and feats are known and before equipment and effects apply.
     refreshVitalityConstitution();
     const int savedHitPoints = currentHitPointsWithoutTemporary();
     const int savedForce = _currentForce;
+    int hitPoints = 0;
     if (_isPC) {
-        Object::setCurrentHitPoints(savedHitPoints + maxHitPoints() - _hitPoints);
+        hitPoints = savedHitPoints + maxHitPoints() - _hitPoints;
         _currentForce = savedForce + maxForcePoints() - _forcePoints;
     } else {
         // Other creatures take back the ability terms, and with them what
@@ -4169,9 +4169,8 @@ void Creature::restoreSerializedVitality() {
         const auto beyondAbilityTerms = [level](int maximum, int base, int modifier) {
             return level > 0 ? maximum - std::max(level, base + modifier * level) : 0;
         };
-        Object::setCurrentHitPoints(
-            rebuildSavedPool(savedHitPoints, _hitPoints, _vitalityConstitutionModifier, level) +
-            beyondAbilityTerms(maxHitPoints(), _hitPoints, _vitalityConstitutionModifier));
+        hitPoints = rebuildSavedPool(savedHitPoints, _hitPoints, _vitalityConstitutionModifier, level) +
+                    beyondAbilityTerms(maxHitPoints(), _hitPoints, _vitalityConstitutionModifier);
         // A creature without a Force pool has no maximum to count from, and
         // takes back no ability term either: its record holds its points as
         // they are, so adding the term would grow them on every load. The
@@ -4188,7 +4187,13 @@ void Creature::restoreSerializedVitality() {
         _currentForce = rebuildSavedPool(savedForce, _forcePoints, forceModifier, level) +
                         (maximumForce > 0 ? beyondAbilityTerms(maximumForce, _forcePoints, forceModifier) : 0);
     }
+    Object::setCurrentHitPoints(hitPoints);
     updateDeathFromCurrentHitPoints();
+    // A creature kept at 1 hit point shows no less. What it wears and its
+    // saved effects are still to come, and count from what the record gives.
+    auto pools = loadedPools();
+    pools.hitPoints = hitPoints;
+    return pools;
 }
 
 Creature::LoadedPools Creature::loadedPools() const {
@@ -4197,13 +4202,32 @@ Creature::LoadedPools Creature::loadedPools() const {
 
 void Creature::followWornMaxima(const LoadedPools &before) {
     refreshVitalityConstitution();
-    Object::setCurrentHitPoints(before.hitPoints + maxHitPoints() - before.maxHitPoints);
+    const int hitPoints = before.hitPoints + maxHitPoints() - before.maxHitPoints;
+    Object::setCurrentHitPoints(hitPoints);
     _currentForce = before.force + maxForcePoints() - before.maxForce;
     updateDeathFromCurrentHitPoints();
-    // Constitution or a feat an item grants counts only once the item is bound
-    // to its effect, and a saved effect is back only once the creature's state
-    // is published: the pools follow again then.
+    // Constitution or a feat an item grants counts only once the item is live,
+    // and a saved effect is back only once the creature's state is published:
+    // the pools follow again then, from the hit points before any floor.
     _poolsAwaitingEffects = loadedPools();
+    _poolsAwaitingEffects->hitPoints = hitPoints;
+}
+
+void Creature::followLiveMaxima() {
+    const auto pools = std::exchange(_poolsAwaitingEffects, std::nullopt);
+    if (!pools) {
+        return;
+    }
+    followWornMaxima(*pools);
+    // Saved effects still to come are followed once more.
+    if (!isRestoringSavedRuntime()) {
+        _poolsAwaitingEffects.reset();
+    }
+    // One that counted as dead only until now does not lie dead.
+    if (liesDead() && !_dead) {
+        _deathPose.reset();
+        _animDirty = true;
+    }
 }
 
 int Creature::serializedCurrentHitPoints() const {
@@ -12202,8 +12226,7 @@ void Creature::deserializeRecord(
 
     // Vitality is rebuilt from the record before equipment is worn, so worn
     // Constitution, Wisdom and Charisma move the rebuilt pools.
-    restoreSerializedVitality();
-    const auto pools = loadedPools();
+    const auto pools = restoreSerializedVitality();
     if (utc) {
         deserializeOwnedItemsAndEquipment(
             *utc, SerializedIdentityContext::templateResource(templateRes), true);
@@ -12228,7 +12251,7 @@ void Creature::deserializeRecord(
         // once the world it belongs to is published. The pause and the ready
         // stance follow the creature's state, and a flinch has passed, so a
         // creature saved in one of them is not held in it. Whether it lives is
-        // known only once its effects are back; the dead keep their pose.
+        // known only once its pools are done; the dead keep their pose.
         _savedScriptLoop = animation;
     }
 
@@ -13907,15 +13930,8 @@ void Creature::onEffectsRestored() {
     struct FollowPools {
         Creature &creature;
         ~FollowPools() {
-            if (auto pools = std::exchange(creature._poolsAwaitingEffects, std::nullopt)) {
-                creature.followWornMaxima(*pools);
-                creature._poolsAwaitingEffects.reset();
-                // One that counted as dead only without them does not lie dead.
-                if (creature.liesDead() && creature.currentHitPoints() > 0) {
-                    creature._deathPose.reset();
-                    creature._animDirty = true;
-                }
-            }
+            creature.followLiveMaxima();
+            creature._poolsAwaitingEffects.reset();
         }
     } followPools {*this};
     std::set<const Item *> visited;
