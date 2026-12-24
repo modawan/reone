@@ -18,12 +18,15 @@
 #include <gtest/gtest.h>
 
 #include "reone/graphics/animation.h"
+#include "reone/graphics/mesh.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/texture.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
+#include "reone/system/threadutil.h"
 
+#include "../fixtures/gl.h"
 #include "../fixtures/scene.h"
 
 using namespace reone;
@@ -255,6 +258,43 @@ TEST(MeshSceneNode, should_blend_a_hologram_without_a_shadow_and_leave_out_the_m
     EXPECT_TRUE(body.writesBlendedDepth());
     EXPECT_FALSE(body.shouldCastShadows());
     EXPECT_FALSE(hair.shouldRender());
+}
+
+TEST(MeshSceneNode, should_draw_a_beam_from_its_target_until_that_has_gone) {
+    struct BeamRecorder : NullRenderPass {
+        std::vector<glm::vec3> farEnds; /**< the last vertex of each beam */
+        void drawProjectedBeam(Mesh &mesh, const glm::mat4 &, const glm::mat4 &, const glm::vec4 &) override {
+            farEnds.push_back(mesh.vertices().back().position);
+        }
+    } pass;
+    VertexSetupGL gl; // a beam's mesh is made as it is first drawn
+    markMainThread();
+    Mesh::VertexLayout layout;
+    layout.stride = 3 * sizeof(float);
+    layout.offPosition = 0;
+    Mesh::Face face({0, 1, 2});
+    face.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+    face.adjacentFaces = {0xffff, 0xffff, 0xffff}; // none on any side
+    MeshFixture fixture;
+    auto triangle = fixture.addMesh(1, "beam", "");
+    triangle->beaming = true;
+    triangle->mesh = std::make_shared<Mesh>(
+        std::vector<Mesh::Vertex> {{.position = {1.0f, 0.0f, 0.0f}}, {.position = {0.0f, 1.0f, 0.0f}}, {.position = {-1.0f, -1.0f, 0.0f}}}, layout, std::vector<Mesh::Face> {face});
+    fixture.build();
+    auto &beam = fixture.meshNode("beam");
+    auto body = fixture.scene->newModel(makeHookedModel("body", {{"impact", glm::vec3(0.0f, 0.0f, 5.0f)}}), ModelUsage::Creature);
+
+    beam.setProjectedBeamTarget(body->findHook("impact"));
+    ASSERT_TRUE(beam.shouldRender());
+    beam.render(pass);
+    // Twenty metres from the target, through the mesh.
+    EXPECT_EQ(std::vector<glm::vec3> {glm::vec3(0.0f, 0.0f, -15.0f)}, pass.farEnds);
+
+    // As when the body changes after the meshes to draw were collected.
+    body->setModel(makeHookedModel("other", {}));
+    beam.render(pass);
+    EXPECT_FALSE(beam.shouldRender());
+    EXPECT_EQ(1u, pass.farEnds.size());
 }
 
 TEST(MeshSceneNode, should_propagate_runtime_texture_to_every_mesh_of_a_model) {

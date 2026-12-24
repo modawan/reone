@@ -87,7 +87,7 @@ std::string gunBankHookName(uint32_t bankId) {
 ModelSceneNode *gunBankMount(const std::vector<std::shared_ptr<ModelSceneNode>> &models, uint32_t bankId) {
     const auto hook = gunBankHookName(bankId);
     for (const auto &model : models) {
-        if (model->getNodeByName(hook)) {
+        if (model->findHook(hook)) {
             return model.get();
         }
     }
@@ -1127,8 +1127,8 @@ void Turret::checkTrackLoop(Follower &follower) {
 
 void Turret::updateAnchor() {
     if (_player && _player->trackNode) {
-        if (auto hook = _player->trackNode->getNodeByName(kModelHookName)) {
-            _anchorTransform = hook->absoluteTransform();
+        if (auto hook = _player->trackNode->findHook(kModelHookName)) {
+            _anchorTransform = hook.transform();
         } else {
             _anchorTransform = _player->trackNode->absoluteTransform();
         }
@@ -1206,8 +1206,8 @@ void Turret::fire() {
         }
         glm::mat4 muzzle = _turretRoot->absoluteTransform();
         if (bank.modelNode) {
-            if (auto hook = bank.modelNode->getNodeByName(kBulletHookName)) {
-                muzzle = hook->absoluteTransform();
+            if (auto hook = bank.modelNode->findHook(kBulletHookName)) {
+                muzzle = hook.transform();
             } else {
                 muzzle = bank.modelNode->absoluteTransform();
             }
@@ -1258,7 +1258,7 @@ void Turret::updateEnemyFire(Follower &enemy, float dt) {
         bank.timer.update(dt);
         glm::mat4 mount = root.absoluteTransform();
         if (auto mountModel = gunBankMount(enemy.models, bank.spec.bankId)) {
-            mount = mountModel->getNodeByName(gunBankHookName(bank.spec.bankId))->absoluteTransform();
+            mount = mountModel->findHook(gunBankHookName(bank.spec.bankId)).transform();
         }
         if (!targetable) {
             continue;
@@ -1288,8 +1288,8 @@ void Turret::updateEnemyFire(Follower &enemy, float dt) {
         }
         glm::vec3 muzzle = mountOrigin;
         if (bank.modelNode) {
-            if (auto hook = bank.modelNode->getNodeByName(kBulletHookName)) {
-                muzzle = transformOrigin(hook->absoluteTransform());
+            if (auto hook = bank.modelNode->findHook(kBulletHookName)) {
+                muzzle = hook.origin();
             }
             playThenReady(bank.modelNode, "fire", "ready");
         }

@@ -1848,8 +1848,8 @@ void Creature::presentSwingSparks(Object &target) {
     }
     glm::vec3 position {0.0f};
     if (auto body = std::dynamic_pointer_cast<ModelSceneNode>(target.sceneNode())) {
-        if (auto *hook = body->getNodeByName("lookathook")) {
-            position = hook->origin();
+        if (auto hook = body->findHook("lookathook")) {
+            position = hook.origin();
         }
     }
     area->get().presentVisualAt(kLargeSparksVisual, position);
@@ -1974,8 +1974,8 @@ void Creature::presentLightsaberContact() {
     if (!area || !body) {
         return;
     }
-    if (auto *hook = body->getNodeByName("lightsaberhook")) {
-        area->get().presentVisualAt(kMetalParrySparksVisual, hook->origin());
+    if (auto hook = body->findHook("lightsaberhook")) {
+        area->get().presentVisualAt(kMetalParrySparksVisual, hook.origin());
     }
 }
 
@@ -2987,8 +2987,8 @@ const std::vector<std::reference_wrapper<ModelSceneNode>> &Creature::lookAtModel
 static glm::vec3 lookAtAimPoint(const Object &target) {
     auto model = objectModel(target);
     if (model && target.type() == ObjectType::Creature) {
-        if (auto hook = model->getNodeByName(kCameraHookNode)) {
-            return glm::vec3(hook->absoluteTransform()[3]);
+        if (auto hook = model->findHook(kCameraHookNode)) {
+            return hook.origin();
         }
     }
     return model ? glm::vec3(model->absoluteTransform()[3]) : target.position();
@@ -3001,8 +3001,8 @@ float Creature::headTurnHorizontal() const {
 float Creature::headHeight() const {
     auto model = objectModel(*this);
     float headZ = 0.0f;
-    if (auto head = model->getNodeByName(kHeadNode)) {
-        headZ = head->absoluteTransform()[3].z;
+    if (auto head = model->findHook(kHeadNode)) {
+        headZ = head.origin().z;
     }
     if (headZ != 0.0f) {
         const float height = headZ - _position.z;
@@ -3016,8 +3016,8 @@ float Creature::headHeight() const {
 glm::vec3 Creature::freeLookPoint() const {
     if (auto model = objectModel(*this)) {
         for (const auto &name : {kFreeLookHookNode, kCameraHookNode}) {
-            if (auto hook = model->getNodeByName(name)) {
-                return glm::vec3(hook->absoluteTransform()[3]);
+            if (auto hook = model->findHook(name)) {
+                return hook.origin();
             }
         }
     }
@@ -6490,13 +6490,9 @@ glm::vec3 Creature::getSelectablePosition() const {
         return model->getWorldCenterOfAABB();
     }
     auto headModel = static_cast<ModelSceneNode *>(model->getAttachment(g_headHookNode));
-    if (headModel) {
-        auto talkDummy = headModel->getNodeByName(g_talkDummyNode);
-        return talkDummy ? talkDummy->origin() : headModel->getWorldCenterOfAABB();
-    } else {
-        auto talkDummy = model->getNodeByName(g_talkDummyNode);
-        return talkDummy ? talkDummy->origin() : model->getWorldCenterOfAABB();
-    }
+    auto &talker = headModel ? *headModel : *model;
+    auto talkDummy = talker.findHook(g_talkDummyNode);
+    return talkDummy ? talkDummy.origin() : talker.getWorldCenterOfAABB();
 }
 
 void Creature::setAttemptedSpellTarget(uint32_t id) {
@@ -11501,8 +11497,8 @@ void Creature::presentDeathVisual() {
     if (!model || !_spatialArea) {
         return;
     }
-    auto *node = model->getNodeByName(_deathVisualNode);
-    _spatialArea->presentVisualAt(*_deathVisual, node ? node->origin() : _position + glm::vec3(0.0f, 0.0f, 1.0f));
+    const auto hook = model->findHook(_deathVisualNode);
+    _spatialArea->presentVisualAt(*_deathVisual, hook ? hook.origin() : _position + glm::vec3(0.0f, 0.0f, 1.0f));
 }
 
 std::string Creature::getFirstIfCreatureModel(std::string creatureAnim, std::string elseAnim) const {

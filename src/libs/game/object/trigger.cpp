@@ -291,8 +291,8 @@ glm::vec3 Trigger::nearestPoint(const glm::vec3 &from) const {
 // detected far below the ground until then.
 glm::vec3 Trigger::getSelectablePosition() const {
     if (_trapModel) {
-        if (auto *hook = _trapModel->getNodeByName("lookathook")) {
-            return hook->origin();
+        if (auto hook = _trapModel->findHook("lookathook")) {
+            return hook.origin();
         }
     }
     if (_geometry.empty()) {

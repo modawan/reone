@@ -164,8 +164,7 @@ public:
     /**
      * Lets go of the nodes this graph made that nothing outside it holds.
      * Nodes point to one another only by pointer, so nodes joined that way
-     * go together or not at all: a model with its parts and attachments, a
-     * beam with the node it is cast from.
+     * go together or not at all: a model with its parts and attachments.
      * What the graph itself still points to, such as its camera, stays.
      * Until then the graph keeps every node it made.
      */

@@ -53,6 +53,7 @@
 #include "reone/resource/strings.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/light.h"
 #include "reone/scene/node/model.h"
 #include "reone/script/types.h"
@@ -1090,8 +1091,8 @@ graphics::AABB Placeable::collisionBounds() const {
 glm::vec3 Placeable::getSelectablePosition() const {
     if (_isCorpse) {
         auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
-        if (auto *root = model ? model->getNodeByName(kCorpseReticleNode) : nullptr) {
-            return root->origin();
+        if (auto root = model ? model->findHook(kCorpseReticleNode) : Hook()) {
+            return root.origin();
         }
     }
     return Object::getSelectablePosition();

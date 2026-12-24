@@ -36,7 +36,6 @@
 #include "reone/scene/graphs.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/model.h"
-#include "reone/scene/node/modelnode.h"
 
 using namespace reone::audio;
 using namespace reone::graphics;
@@ -108,9 +107,7 @@ bool SwoopRace::start(MinigameSession &session, const MinigameSpec &spec, FirstP
                 root->addChild(*node);
             }
             if (actor.kind == MinigameActorKind::Player && !_cameraHook) {
-                if (auto hook = node->getNodeByName("camerahook")) {
-                    _cameraHook = hook;
-                }
+                _cameraHook = node->findHook("camerahook");
             }
             if (actor.follower()) {
                 slot.events.push_back(std::make_unique<MinigameModelEvents>(
@@ -165,7 +162,7 @@ void SwoopRace::releaseActor(ActorModels &models) {
     models.nodes.clear();
     models.events.clear();
     if (&models == &_actors.front()) {
-        _cameraHook = nullptr;
+        _cameraHook = Hook();
     }
 }
 
@@ -186,7 +183,7 @@ void SwoopRace::stop() {
     _actors.clear();
     _animator.clear();
     _bankAnimation.clear();
-    _cameraHook = nullptr;
+    _cameraHook = Hook();
     _camera = nullptr;
     _session = nullptr;
     _active = false;
@@ -320,7 +317,7 @@ void SwoopRace::updateCamera() {
     }
     glm::mat4 eye;
     if (_cameraHook) {
-        eye = _cameraHook->absoluteTransform();
+        eye = _cameraHook.transform();
     } else {
         // Behind and above the bike, looking down the course.
         const auto &models = _actors.front();

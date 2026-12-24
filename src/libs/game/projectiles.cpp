@@ -46,6 +46,7 @@
 #include "reone/scene/collision.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/model.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/randomutil.h"
@@ -120,33 +121,20 @@ static SavedObjectReference referenceTo(std::optional<std::reference_wrapper<con
     game.bindSavedObjectReference(result);
     return result;
 }
-static glm::vec3 attachmentPosition(const SavedObjectReference &reference, const std::string &hook,
-                                    const glm::vec3 &previous) {
+// Where a hook of an object's body is, or this high above the object's feet
+// when the hook is empty or the body has none of the name. The place before
+// stands once the object is gone.
+static glm::vec3 bodyPlace(const SavedObjectReference &reference, const std::string &hook, float height,
+                           const glm::vec3 &previous) {
     auto object = reference.boundObject();
     if (!object) {
         return previous;
     }
-    auto model = std::dynamic_pointer_cast<scene::ModelSceneNode>(object->sceneNode());
-    if (model)
-        if (auto *node = model->getNodeByName(hook)) {
-            return node->origin();
-        }
-    return object->position() + (hook == "impact" ? glm::vec3(0.0f, 0.0f, kImpactHeight) : glm::vec3(0.0f));
-}
-// A spell projectile leaves its caster's spawn node, or a metre above its feet
-// when the model has no such node.
-static glm::vec3 spellSourcePosition(const SavedObjectReference &reference, const std::string &hook,
-                                     const glm::vec3 &previous) {
-    auto object = reference.boundObject();
-    if (!object) {
-        return previous;
+    auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(object->sceneNode());
+    if (const auto found = body && !hook.empty() ? body->findHook(hook) : scene::Hook()) {
+        return found.origin();
     }
-    auto model = std::dynamic_pointer_cast<scene::ModelSceneNode>(object->sceneNode());
-    if (model)
-        if (auto *node = model->getNodeByName(hook)) {
-            return node->origin();
-        }
-    return object->position() + glm::vec3(0.0f, 0.0f, kSpellSourceHeight);
+    return object->position() + glm::vec3(0.0f, 0.0f, height);
 }
 
 // The node a spell's projectile spawn point names.
@@ -183,35 +171,21 @@ static std::shared_ptr<audio::AudioClip> flightSoundClip(const SavedProjectile &
     return spell ? spell->projectileSound : nullptr;
 }
 
+// A thrown lightsaber flies at the body of each target, and back to the hand
+// of its thrower.
 static glm::vec3 throwTargetPosition(const SavedObjectReference &target,
                                      const SavedObjectReference &caster,
                                      const glm::vec3 &previous) {
-    auto object = target.boundObject();
-    if (!object) {
-        return previous;
-    }
-    if (object == caster.boundObject()) {
-        auto model = std::dynamic_pointer_cast<scene::ModelSceneNode>(object->sceneNode());
-        if (model)
-            if (auto *hand = model->getNodeByName("rhand")) {
-                return hand->origin();
-            }
-    }
-    return object->position() + glm::vec3(0.0f, 0.0f, kImpactHeight);
+    return bodyPlace(target, target.boundObject() == caster.boundObject() ? "rhand" : "", kImpactHeight, previous);
 }
 
-static glm::vec3 safeProjectileTargetPosition(const SavedObjectReference &reference,
-                                              const std::string &hook, const glm::vec3 &previous) {
-    auto object = reference.boundObject();
-    if (!object) {
-        return previous;
-    }
-    auto model = std::dynamic_pointer_cast<scene::ModelSceneNode>(object->sceneNode());
-    if (model && !hook.empty())
-        if (auto *node = model->getNodeByName(hook)) {
-            return node->origin();
-        }
-    return object->position() + glm::vec3(0.0f, 0.0f, kImpactHeight);
+// A thrown lightsaber leaves its thrower's hand, or the thrower's feet when the
+// body has no hand, and then each target it strikes.
+static glm::vec3 throwSourcePosition(const SavedObjectReference &source,
+                                     const SavedObjectReference &caster,
+                                     const glm::vec3 &previous) {
+    return source.boundObject() == caster.boundObject() ? bodyPlace(source, "rhand", 0.0f, previous)
+                                                        : bodyPlace(source, "impact", kImpactHeight, previous);
 }
 
 static glm::vec3 safeLegDestination(const SavedProjectile &, const SavedProjectile::Leg &);
@@ -416,7 +390,7 @@ void Projectiles::launchLightsaberThrow(Creature &caster, const EffectInstance &
         route.activationDelay = deadline / 1000.0f;
         route.released = deadline == 0;
         route.legs.push_back({sourceRef, targetRef,
-                              attachmentPosition(sourceRef, source == casterObject ? "rhand" : "impact", source->position()),
+                              throwSourcePosition(sourceRef, route.caster, source->position()),
                               throwTargetPosition(targetRef, route.caster, target->position()),
                               milliseconds / 1000.0f});
         _active.push_back(active);
@@ -528,8 +502,7 @@ void Projectiles::startLeg(ActiveProjectile &active, Game &game, ServicesView &s
     if (!restoring) {
         s.elapsed = 0.0f;
         if (s.kind == ProjectileKind::LightsaberRoute) {
-            leg.origin = attachmentPosition(leg.source,
-                                            leg.source.boundObject() == s.caster.boundObject() ? "rhand" : "impact", leg.origin);
+            leg.origin = throwSourcePosition(leg.source, s.caster, leg.origin);
             leg.destination = throwTargetPosition(leg.target, s.caster, leg.destination);
             s.position = leg.origin;
             auto source = leg.source.boundObject();
@@ -603,7 +576,7 @@ uint64_t Projectiles::beginSpell(Object &caster, std::optional<std::reference_wr
     s.orientationMode = spell.projectileOrientation == "target" ? 1 : spell.projectileOrientation == "path" ? 2
                                                                                                             : 0;
     s.orientation = glm::angleAxis(caster.getFacing(), glm::vec3(0, 0, 1));
-    s.position = spellSourcePosition(s.caster, s.sourceHook, caster.position());
+    s.position = bodyPlace(s.caster, s.sourceHook, kSpellSourceHeight, caster.position());
     s.clockwise = selectedPath == ProjectilePathType::Spiral && randomInt(0, 1) != 0;
     s.legs.push_back({s.caster, referenceTo(target, game), s.position, position, 0.0f});
     attachPresentation(*active, game, services);
@@ -620,8 +593,8 @@ void Projectiles::releaseSpell(uint64_t id, float duration, Game &game, Services
         s.released = true;
         s.elapsed = 0.0f;
         const auto releaseTarget = s.legs.front().target;
-        const auto origin = spellSourcePosition(s.caster, s.sourceHook, s.position);
-        const auto destination = attachmentPosition(releaseTarget, "impact", s.legs.front().destination);
+        const auto origin = bodyPlace(s.caster, s.sourceHook, kSpellSourceHeight, s.position);
+        const auto destination = bodyPlace(releaseTarget, "impact", kImpactHeight, s.legs.front().destination);
         // Only a spell of item-targeting kind 3 follows its target; any other
         // flies to where the target was at the release.
         const auto spell = services.game.spells.get(static_cast<SpellType>(s.spellId));
@@ -765,27 +738,27 @@ void Projectiles::cancelSpell(uint64_t id) {
                   _active.end());
 }
 
-// The node a shot leaves from: of the body, or of the weapon in the hand; none
+// The hook a shot leaves from: of the body, or of the weapon in the hand; none
 // when neither model has one.
-static const scene::SceneNode *findMuzzle(const Creature &source, int hand) {
+static scene::Hook findMuzzle(const Creature &source, int hand) {
     auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(source.sceneNode());
     if (!body) {
-        return nullptr;
+        return {};
     }
     if (hand == 2) {
-        return body->getNodeByName("impact");
+        return body->findHook("impact");
     }
     const bool offhand = hand == 1;
-    if (auto *hook = body->getNodeByName(offhand ? "lbullet" : "rbullet")) {
+    if (auto hook = body->findHook(offhand ? "lbullet" : "rbullet")) {
         return hook;
     }
     auto *weapon = dynamic_cast<scene::ModelSceneNode *>(body->getAttachment(offhand ? "lhand" : "rhand"));
-    return weapon ? weapon->getNodeByName("bullethook") : nullptr;
+    return weapon ? weapon->findHook("bullethook") : scene::Hook();
 }
 
 static glm::vec3 safeProjectileSourcePosition(const Creature &source, int hand) {
-    const auto *muzzle = findMuzzle(source, hand);
-    return muzzle ? muzzle->origin() : source.position() + glm::vec3(0.0f, 0.0f, kImpactHeight);
+    const auto muzzle = findMuzzle(source, hand);
+    return muzzle ? muzzle.origin() : source.position() + glm::vec3(0.0f, 0.0f, kImpactHeight);
 }
 
 static float safeProjectileShieldRadius(const Object &target, ServicesView &services) {
@@ -819,7 +792,7 @@ static float safeProjectileShieldRadius(const Object &target, ServicesView &serv
 
 static glm::vec3 safeLegDestination(const SavedProjectile &projectile, const SavedProjectile::Leg &leg) {
     const auto &hook = leg.ownsTargetHook ? leg.targetHook : projectile.targetHook;
-    auto endpoint = safeProjectileTargetPosition(leg.target, hook, leg.destination);
+    auto endpoint = bodyPlace(leg.target, hook, kImpactHeight, leg.destination);
     auto approach = leg.origin - endpoint;
     if (leg.stopRadius > 0.0f && glm::length2(approach) > 0.0f) {
         endpoint += glm::normalize(approach) * leg.stopRadius;
@@ -987,8 +960,8 @@ void Projectiles::updateFlashes(float dt) {
         }
         if (isImpactPlaying(flash.remaining)) {
             const auto source = Creature::asCreature(flash.source.boundObject());
-            if (const auto *muzzle = source ? findMuzzle(*source, flash.hand) : nullptr) {
-                flash.model->setLocalTransform(glm::translate(muzzle->origin()));
+            if (const auto muzzle = source ? findMuzzle(*source, flash.hand) : scene::Hook()) {
+                flash.model->setLocalTransform(glm::translate(muzzle.origin()));
             }
         }
         ++it;
@@ -1020,7 +993,7 @@ void Projectiles::update(float dt, Game &game, ServicesView &services) {
         }
         if (!s.released) {
             if (s.kind == ProjectileKind::Spell) {
-                s.position = spellSourcePosition(s.caster, s.sourceHook, s.position);
+                s.position = bodyPlace(s.caster, s.sourceHook, kSpellSourceHeight, s.position);
             }
         } else {
             while (s.leg < s.legs.size()) {
@@ -1032,7 +1005,7 @@ void Projectiles::update(float dt, Game &game, ServicesView &services) {
                 } else if (s.kind == ProjectileKind::AttackBolt) {
                     leg.destination = safeLegDestination(s, leg);
                 } else if (leg.target.boundObject()) {
-                    leg.destination = attachmentPosition(leg.target, "impact", leg.destination - leg.targetOffset) + leg.targetOffset;
+                    leg.destination = bodyPlace(leg.target, "impact", kImpactHeight, leg.destination - leg.targetOffset) + leg.targetOffset;
                 }
                 const glm::vec3 delta = leg.destination - s.position;
                 const glm::vec3 previous = s.position;
