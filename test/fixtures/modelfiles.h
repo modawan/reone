@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include "reone/system/binarywriter.h"
 #include "reone/system/stream/memoryoutput.h"
 
@@ -30,107 +32,100 @@ struct ModelFiles {
     ByteBuffer mdx;
 };
 
+/** Writes the parts of a model's files that tests put together themselves. */
+class ModelFileWriter {
+public:
+    explicit ModelFileWriter(ModelFiles &files) :
+        _files(files),
+        _stream(files.mdl),
+        _mdl(_stream) {
+    }
+
+    BinaryWriter &mdl() { return _mdl; }
+
+    /** Where the next byte of the MDL goes, from the end of the 12-byte file header, as all its offsets are. */
+    uint32_t offset() const { return static_cast<uint32_t>(_files.mdl.size()) - 12; }
+
+    /** A text in a field of a fixed size. */
+    void writeText(const std::string &text, size_t size);
+
+    /** Where an array is and how long it is. */
+    void writeArrayDefinition(uint32_t offset, uint32_t count);
+
+    /** An array of numbers. @return its offset */
+    uint32_t writeArray(const std::vector<uint32_t> &values);
+
+    /**
+     * The header of a mesh without faces, whose vertices have a position and
+     * nothing else, and those vertices, all at the origin.
+     *
+     * @param texture the texture it is drawn with, or none
+     */
+    void writeMesh(uint16_t vertices, const std::string &texture = "");
+
+    /** The header of a mesh without faces or vertices that gives its vertex size and every offset as -1. */
+    void writeEmptyMesh();
+
+    /** Changes a number written before, or an array definition. */
+    void fill(uint32_t offset, uint32_t value);
+    void fillArrayDefinition(uint32_t offset, uint32_t array, uint32_t count);
+
+private:
+    ModelFiles &_files;
+    MemoryOutputStream _stream;
+    BinaryWriter _mdl;
+
+    void writeMeshHeader(uint16_t vertices, const std::string &texture, int32_t vertexSize, int32_t offVertices);
+};
+
+/** What a node of a model or of an animation keys: a controller's rows, first their times and then their values. */
+struct FileTrack {
+    uint32_t controller {0};
+    uint8_t columns {0};
+    uint16_t rows {0};
+    std::vector<float> data {};
+};
+
+/** A node of a model or of an animation. */
+struct FileNode {
+    uint16_t number {0};
+    std::vector<FileTrack> tracks {};
+    std::vector<FileNode> children {};
+    std::string name {};                                 /**< a model's node without one is named after its number, as in "node1" */
+    uint16_t flags {0x1};                                /**< MdlNodeFlags */
+    std::function<void(ModelFileWriter &)> writeKind {}; /**< writes what follows the header of a node of its kind */
+    uint32_t spareValues {0};                            /**< controller values that no track uses */
+};
+
+struct FileAnimation {
+    std::string name;
+    FileNode root;
+};
+
 /**
- * The files of a small model: a root node, with as many controller values as
- * asked for and no controller that uses them, and under it, when vertices are
- * asked for, one mesh of that many vertices that have a position and nothing
- * else.
+ * The files of a model with the given nodes and animations. The model's nodes
+ * are numbered from 0 without gaps.
  *
  * @param name the name the model gives itself, which need not be its resref
  * @param builtOn the model it is built on, or none
+ */
+ModelFiles modelFiles(const std::string &name,
+                      const FileNode &root,
+                      const std::vector<FileAnimation> &animations = {},
+                      const std::string &builtOn = "NULL");
+
+/**
+ * The files of a small model: a root node, with as many controller values as
+ * asked for and no controller that uses them, and under it, when vertices are
+ * asked for, one mesh of that many vertices.
+ *
  * @param texture the texture the mesh is drawn with, or none
  */
-inline ModelFiles modelFiles(const std::string &name,
-                             const std::string &builtOn = "NULL",
-                             uint32_t controllerValues = 0,
-                             uint16_t vertices = 0,
-                             const std::string &texture = "") {
-    static constexpr uint32_t kNodeBytes = 80;
-    const bool mesh = vertices > 0;
-    const uint32_t offNames = 196 + (mesh ? 8 : 4);
-    const uint32_t offRoot = offNames + (mesh ? 10 : 5);
-    const uint32_t offChildren = offRoot + kNodeBytes;
-    const uint32_t offMesh = offChildren + 4;
-    const uint32_t offValues = mesh ? offMesh + kNodeBytes + 332 : offChildren;
-
-    const auto arrayDefinition = [](BinaryWriter &writer, uint32_t offset, uint32_t count) {
-        writer.writeUint32(offset);
-        writer.writeUint32(count);
-        writer.writeUint32(count);
-    };
-    const auto nodeHeader = [&](BinaryWriter &writer, uint16_t flags, uint16_t number, uint32_t children, uint32_t values) {
-        writer.writeUint16(flags);
-        writer.writeUint16(number);
-        writer.writeUint16(number);         // name index
-        writer.write(2 + 4 + 4 + 3 * 4, 0); // padding, root and parent offsets, position
-        writer.writeFloat(1.0f);            // orientation (W)
-        writer.write(3 * 4, 0);             // orientation (X, Y, Z)
-        arrayDefinition(writer, children > 0 ? offChildren : 0, children);
-        arrayDefinition(writer, 0, 0); // controller keys
-        arrayDefinition(writer, values > 0 ? offValues : 0, values);
-    };
-
-    ModelFiles files;
-    MemoryOutputStream mdlStream(files.mdl);
-    BinaryWriter writer(mdlStream);
-    // File Header
-    writer.write(12, 0);
-    // Geometry Header (0)
-    writer.write(2 * 4, 0); // model function pointers
-    writer.writeString(std::string(name).append(32 - name.size(), '\0'));
-    writer.writeUint32(offRoot);
-    writer.writeUint32(mesh ? 2 : 1); // number of nodes
-    writer.write(6 * 4 + 4 + 4, 0);   // unknown, reference counter, model type
-    // Model Header (80)
-    writer.write(4 + 4, 0);          // classification, fog, number of child models
-    arrayDefinition(writer, 0, 0);   // animations
-    writer.write(4 + 6 * 4 + 4, 0);  // supermodel reference, bounding box, radius
-    writer.writeFloat(1.0f);         // animation scale
-    writer.writeString(std::string(builtOn).append(32 - builtOn.size(), '\0'));
-    writer.write(4 * 4, 0); // animation root, unknown, MDX size, MDX offset
-    arrayDefinition(writer, 196, mesh ? 2 : 1);
-    // Name Offsets (196)
-    writer.writeUint32(offNames);
-    if (mesh) {
-        writer.writeUint32(offNames + 5);
-    }
-    // Names
-    writer.writeCString("root");
-    if (mesh) {
-        writer.writeCString("mesh");
-    }
-    // Root Node
-    nodeHeader(writer, 0x1, 0, mesh ? 1 : 0, controllerValues);
-    if (mesh) {
-        // Root Node Children
-        writer.writeUint32(offMesh);
-        // Mesh Node
-        nodeHeader(writer, 0x21, 1, 0, 0);
-        // Mesh Header
-        writer.write(2 * 4, 0);                     // mesh function pointers
-        arrayDefinition(writer, 0, 0);              // faces
-        writer.write(6 * 4 + 4 + 3 * 3 * 4 + 4, 0); // bounding box, radius, average, diffuse, ambient, transparency
-        writer.writeString(texture);                // textures
-        writer.write(32 - static_cast<int>(texture.size()) + 32 + 12 + 12, 0);
-        arrayDefinition(writer, 0, 0);              // indices count
-        arrayDefinition(writer, 0, 0);              // indices offset
-        arrayDefinition(writer, 0, 0);              // inverted counter
-        writer.write(3 * 4 + 8 + 5 * 4, 0);         // unknown, UV animation
-        writer.writeUint32(3 * sizeof(float));      // MDX vertex size
-        writer.writeUint32(0);                      // MDX data flags
-        writer.writeInt32(0);                       // MDX offset to vertices
-        for (int i = 0; i < 7; ++i) {
-            writer.writeInt32(-1); // MDX offsets to normals, colors, texture coordinates and tangent space
-        }
-        writer.write(3 * 4, 0); // unknown
-        writer.writeUint16(vertices);
-        writer.write(2 + 6 + 2 + 4 + 4 + 4 + 4, 0); // texture count, flags, unknown, area, unknown, MDX and vertex offsets
-        files.mdx.resize(size_t {vertices} * 3 * sizeof(float));
-    }
-    // Root Node Controller Values
-    writer.write(static_cast<int>(controllerValues * sizeof(float)), 0);
-    return files;
-}
+ModelFiles modelFiles(const std::string &name,
+                      const std::string &builtOn = "NULL",
+                      uint32_t controllerValues = 0,
+                      uint16_t vertices = 0,
+                      const std::string &texture = "");
 
 } // namespace test
 

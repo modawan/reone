@@ -31,6 +31,7 @@ set(TESTS_HEADERS
     ${TESTS_SOURCE_DIR}/fixtures/graphics.h
     ${TESTS_SOURCE_DIR}/fixtures/gui.h
     ${TESTS_SOURCE_DIR}/fixtures/itempresentation.h
+    ${TESTS_SOURCE_DIR}/fixtures/modelfiles.h
     ${TESTS_SOURCE_DIR}/fixtures/movie.h
     ${TESTS_SOURCE_DIR}/fixtures/resource.h
     ${TESTS_SOURCE_DIR}/fixtures/scene.h
@@ -51,6 +52,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/fixtures/game.cpp
     ${TESTS_SOURCE_DIR}/fixtures/graphics.cpp
     ${TESTS_SOURCE_DIR}/fixtures/gui.cpp
+    ${TESTS_SOURCE_DIR}/fixtures/modelfiles.cpp
     ${TESTS_SOURCE_DIR}/fixtures/movie.cpp
     ${TESTS_SOURCE_DIR}/fixtures/resource.cpp
     ${TESTS_SOURCE_DIR}/fixtures/scene.cpp
