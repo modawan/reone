@@ -9837,6 +9837,96 @@ TEST_F(ShownOnBody, a_visual_shown_once_without_orientation_follows_a_body_built
     EXPECT_EQ(creature->position() + hookPlace("impact"), placeOf("fx_impact"));
 }
 
+TEST_F(ShownOnBody, a_visual_without_orientation_comes_back_where_the_pose_of_a_rebuilt_body_has_its_hook) {
+    const glm::vec3 raised(0.0f, 0.0f, 0.25f); // arbitrary, but not at rest
+    auto clipRoot = graphics::makeNode(0, "root", false, nullptr);
+    clipRoot->vectorTracks()[graphics::ControllerTypes::position].add(0.0f, raised);
+    const std::vector<std::shared_ptr<graphics::Animation>> clips {graphics::newClip("cpause1", 1.0f, 0.0f, "root", clipRoot, std::vector<graphics::Animation::Event>())};
+    const auto body = makeBody("body_b", hooks);
+    serveBodySwap(engine, std::make_shared<graphics::Model>(body->name(), body->classification(), body->rootNode(), clips, "", 1.0f));
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {makeStillClip("impact", 5.0f)});
+    rows[kTestVisual].orientationOff = true;
+    applyVisual(kTestVisual, DurationType::Instant);
+
+    rebuildBody();
+
+    EXPECT_EQ(raised + hookPlace("impact"), placeOf("fx_impact"));
+}
+
+TEST_F(ShownOnBody, a_rebuilt_body_takes_back_the_visuals_of_a_cast_where_they_were) {
+    swapBody(hooks);
+    Spell spell;
+    spell.conjureVisuals = {"", "fx_hand", ""};
+    spell.castVisuals = {"fx_cast", "", ""};
+    serveModel(makeModel("fx_hand", {makeStillClip("fade", 1.0f)}));
+    serveModel(makeModel("fx_cast", {}));
+    auto &visuals = creature->spellCastVisuals();
+    visuals.showConjure(*creature, spell);
+    visuals.showCast(*creature, spell);
+    const auto cast = shown("fx_cast");
+    modelNodeOf(creature)->update(0.6f);
+    visuals.update(0.6f);
+
+    rebuildBody();
+
+    EXPECT_EQ(cast, shown("fx_cast"));
+    EXPECT_EQ(hookPlace("headconjure"), placeOf("fx_cast"));
+    EXPECT_EQ(hookPlace("handconjure"), placeOf("fx_hand"));
+    modelNodeOf(creature)->update(0.6f);
+    visuals.update(0.6f);
+    EXPECT_FALSE(placeOf("fx_hand")) << "its fade was past half way before";
+
+    swapBody({"talkdummy"});
+    EXPECT_FALSE(placeOf("fx_cast"));
+    swapBody(hooks);
+    EXPECT_EQ(hookPlace("headconjure"), placeOf("fx_cast"));
+}
+
+TEST_F(ShownOnBody, a_rebuilt_body_takes_back_what_is_shown_once) {
+    static constexpr int kGlue = 8;   // arbitrary, as the test visual is
+    static constexpr int kResist = 9; // the same
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {makeStillClip("impact", 5.0f)});
+    rows[kGlue].impactModel = makeModel("fx_glue", {makeStillClip("impact", 5.0f)});
+    rows[kGlue].orientationOff = true;
+    rows[kResist].progFXImpact = kResistProgram;
+    serveModel(makeModel("v_fresist_imp", {}));
+    for (int visual : {kTestVisual, kGlue, kResist}) {
+        applyVisual(visual, DurationType::Instant);
+    }
+    const std::vector<std::string> names {"fx_impact", "fx_glue", "v_fresist_imp"};
+    const glm::vec3 away(10.0f, 20.0f, 0.0f);
+
+    // Another body, as a disguise gives.
+    swapBody(hooks);
+    creature->setPosition(away);
+    creature->update(0.1f);
+    for (const auto &name : names) {
+        EXPECT_EQ(away + hookPlace("impact"), placeOf(name)) << name;
+    }
+
+    swapBody({"talkdummy"});
+    for (const auto &name : names) {
+        EXPECT_FALSE(placeOf(name)) << name << " has no hook";
+    }
+    swapBody(hooks);
+    for (const auto &name : names) {
+        EXPECT_EQ(away + hookPlace("impact"), placeOf(name)) << name;
+    }
+}
+
+TEST_F(ShownOnBody, a_rebuilt_body_takes_back_a_visual_that_is_playing_its_end) {
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {makeStillClip("cessation", 5.0f)});
+    applyVisual(kTestVisual, DurationType::Permanent);
+    creature->clearAllEffects();
+    const auto before = shown("fx_impact");
+    ASSERT_EQ(1u, before.size());
+
+    swapBody(hooks);
+
+    EXPECT_EQ(before, shown("fx_impact"));
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_impact"));
+}
+
 TEST_F(ShownOnBody, a_visual_leaves_the_scene_when_its_effect_goes) {
     rows[kTestVisual].impactModel = makeModel("fx_impact", {});
     rows[kTestVisual].headModel = makeModel("fx_head", {});
@@ -10027,12 +10117,16 @@ TEST_F(ShownOnBody, a_beam_runs_from_its_sources_hand_while_both_have_a_body) {
         end->setSceneNode(nullptr);
         creature->update(0.0f);
         EXPECT_FALSE(isBeamDrawn());
+        swapBody(hooks);
+        EXPECT_FALSE(isBeamDrawn()) << "a rebuild does not give it the end it lacks";
         end->setSceneNode(body);
         creature->update(0.0f);
         EXPECT_TRUE(isBeamDrawn());
     }
+    // A body built anew takes it at once, as the game may be paused.
+    swapBody(hooks);
+    EXPECT_TRUE(isBeamDrawn());
     swapBody({"medalhook"});
-    creature->update(0.0f);
     EXPECT_TRUE(isBeamDrawn()) << "a body without the hook still has a root to run to";
 
     creature->clearAllEffects();
@@ -10053,6 +10147,10 @@ TEST_F(ShownOnBody, a_missed_beam_runs_to_a_stand_in_and_both_go) {
     EXPECT_LE(glm::distance(creature->position(), *end), 2.0f);
     EXPECT_TRUE(isBeamDrawn());
 
+    // A body with no node for a beam to run to.
+    serveBodySwap(engine, makeTexturedModel("body_b", "hook", {}));
+    rebuildBody();
+    EXPECT_TRUE(isBeamDrawn()) << "it still runs to the stand-in";
     creature->setSceneNode(nullptr);
     creature->update(1.0f);
     EXPECT_TRUE(isBeamDrawn()) << "the body it missed does not matter";
