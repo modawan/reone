@@ -23,6 +23,7 @@
  */
 
 #include <chrono>
+#include <numeric>
 #include <thread>
 
 #include <gtest/gtest.h>
@@ -270,12 +271,12 @@ JobServiceOptions oneWorker() {
 }
 
 /// A clip by get, by a request decoded on a worker, and by a request where there are no workers.
-std::vector<std::pair<std::string, std::shared_ptr<audio::AudioClip>>> askedEachWay(Resources &ordinary, Resources &streams, const std::string &key) {
+std::vector<std::pair<std::string, std::shared_ptr<audio::AudioClip>>> askedEachWay(Resources &ordinary, Resources &streams, const std::string &key, size_t mostDecoded = audio::AudioClip::kMostDecodedWhole) {
     JobService jobs(oneWorker());
     MockClock clock;
-    AudioClips withWorkers(ordinary, streams, &jobs, &clock);
-    AudioClips withoutWorkers(ordinary, streams);
-    return {{"get", AudioClips(ordinary, streams).get(key)},
+    AudioClips withWorkers(ordinary, streams, &jobs, &clock, mostDecoded);
+    AudioClips withoutWorkers(ordinary, streams, nullptr, nullptr, mostDecoded);
+    return {{"get", AudioClips(ordinary, streams, nullptr, nullptr, mostDecoded).get(key)},
             {"request", pollUntilEnded(*withWorkers.request(key))},
             {"request without workers", pollUntilEnded(*withoutWorkers.request(key))}};
 }
@@ -372,6 +373,146 @@ TEST(AudioClips, takes_an_mp3_refused_for_what_its_bytes_are_as_one_that_does_no
             EXPECT_FALSE(static_cast<bool>(clip)) << what << ", " << way;
         }
     }
+}
+
+// A clip is held decoded, so there is a limit to how long one may be.
+
+namespace {
+
+/// A WAV at a thousand frames a second: \p frames frames of 16-bit stereo, four bytes each.
+ByteBuffer stereoWav(uint32_t frames) {
+    std::string samples;
+    for (uint32_t i = 0; i < 4 * frames; ++i) {
+        samples.push_back(static_cast<char>(i * 7 + i / 256));
+    }
+    auto wav = StringBuilder()
+                   .append("RIFF")
+                   .append("\x00\x00\x00\x00", 4)
+                   .append("WAVE")
+                   .append("fmt ")
+                   .append("\x10\x00\x00\x00", 4)
+                   .append("\x01\x00", 2)
+                   .append("\x02\x00", 2)
+                   .append("\xe8\x03\x00\x00", 4)
+                   .append("\x00\x00\x00\x00", 4)
+                   .append("\x04\x00", 2)
+                   .append("\x10\x00", 2)
+                   .append("data")
+                   .append(std::string {static_cast<char>(4 * frames), static_cast<char>(4 * frames >> 8), '\0', '\0'})
+                   .append(samples)
+                   .string();
+    return ByteBuffer(wav.begin(), wav.end());
+}
+
+/// A mono IMA ADPCM WAV of \p blocks blocks of eight bytes, each of which decodes to 18.
+ByteBuffer imaWav(uint32_t blocks) {
+    auto wav = StringBuilder()
+                   .append("RIFF")
+                   .append("\x00\x00\x00\x00", 4)
+                   .append("WAVE")
+                   .append("fmt ")
+                   .append("\x10\x00\x00\x00", 4)
+                   .append("\x11\x00", 2)
+                   .append("\x01\x00", 2)
+                   .append("\xe8\x03\x00\x00", 4)
+                   .append("\x00\x00\x00\x00", 4)
+                   .append("\x08\x00", 2)
+                   .append("\x04\x00", 2)
+                   .append("data")
+                   .append(std::string {static_cast<char>(8 * blocks), static_cast<char>(8 * blocks >> 8), '\0', '\0'})
+                   .append(std::string(8 * blocks, '\0'))
+                   .string();
+    return ByteBuffer(wav.begin(), wav.end());
+}
+
+/// How many bytes each run of a clip holds.
+std::vector<size_t> runSizes(const audio::AudioClip &clip) {
+    std::vector<size_t> sizes;
+    for (int i = 0; i < clip.getFrameCount(); ++i) {
+        sizes.push_back(clip.getFrame(i).samples.size());
+    }
+    return sizes;
+}
+
+} // namespace
+
+TEST(AudioClips, gives_no_clip_for_a_sound_that_comes_to_more_than_a_clip_may_decoded_however_it_is_asked_for) {
+    // A clip may come to 400 bytes: a hundred frames of the one WAV, or 22
+    // blocks of the other, which is stored in far less.
+    Resources ordinary;
+    Resources streams;
+    for (const auto &[name, wav] : std::vector<std::pair<std::string, ByteBuffer>> {
+             {"under", stereoWav(99)},
+             {"at", stereoWav(100)},
+             {"over", stereoWav(101)},
+             {"ima", imaWav(22)},
+             {"imaover", imaWav(23)}}) {
+        ordinary.addMemERF(erfWith(name, ResType::Wav, wav), ResourceOwner::Global);
+    }
+
+    for (const auto &[name, size] : std::vector<std::pair<std::string, size_t>> {{"under", 396}, {"at", 400}, {"ima", 396}}) {
+        for (const auto &[way, clip] : askedEachWay(ordinary, streams, name, 400)) {
+            ASSERT_TRUE(static_cast<bool>(clip)) << name << ", " << way;
+            auto sizes = runSizes(*clip);
+            EXPECT_EQ(size, std::accumulate(sizes.begin(), sizes.end(), size_t {0})) << name << ", " << way;
+        }
+    }
+    for (const auto &name : {"over", "imaover"}) {
+        for (const auto &[way, clip] : askedEachWay(ordinary, streams, name, 400)) {
+            EXPECT_FALSE(static_cast<bool>(clip)) << name << ", " << way;
+        }
+    }
+}
+
+TEST(AudioClips, decodes_a_wav_in_runs_none_of_which_can_come_to_more_than_a_clip_may) {
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("short", ResType::Wav, stereoWav(25)), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("long", ResType::Wav, stereoWav(26)), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("ima", ResType::Wav, imaWav(22)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, nullptr, nullptr, 400);
+
+    // A run is of a quarter of that as it is stored: a WAV of no more is one.
+    EXPECT_EQ((std::vector<size_t> {100}), runSizes(*clips.get("short")));
+    EXPECT_EQ((std::vector<size_t> {100, 4}), runSizes(*clips.get("long")));
+    // Twelve whole blocks of the 22, and then the rest.
+    EXPECT_EQ((std::vector<size_t> {216, 180}), runSizes(*clips.get("ima")));
+}
+
+TEST(AudioClips, takes_an_mp3_too_long_for_a_clip_as_one_that_does_not_decode) {
+    // The WAV is tried next, but not an ordinary one after a streamed MP3.
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("sfx", ResType::Mp3, stereoWav(101)), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("sfx", ResType::Wav, stereoWav(10)), ResourceOwner::Global);
+    streams.addMemERF(erfWith("vo", ResType::Mp3, stereoWav(101)), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("vo", ResType::Wav, stereoWav(10)), ResourceOwner::Global);
+
+    for (const auto &[way, clip] : askedEachWay(ordinary, streams, "sfx", 400)) {
+        ASSERT_TRUE(static_cast<bool>(clip)) << way;
+        EXPECT_EQ((std::vector<size_t> {40}), runSizes(*clip)) << way;
+    }
+    for (const auto &[way, clip] : askedEachWay(ordinary, streams, "vo", 400)) {
+        EXPECT_FALSE(static_cast<bool>(clip)) << way;
+    }
+}
+
+TEST(AudioClips, keeps_that_a_sound_was_too_long_for_a_clip_and_does_not_decode_it_again) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, stereoWav(101)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock, 400);
+    ASSERT_FALSE(static_cast<bool>(pollUntilEnded(*clips.request("mus"))));
+    ASSERT_EQ(1u, jobs.stats().failed);
+
+    auto again = clips.request("mus")->poll();
+
+    ASSERT_TRUE(again.has_value());
+    EXPECT_FALSE(static_cast<bool>(*again));
+    EXPECT_FALSE(static_cast<bool>(clips.get("mus")));
+    EXPECT_EQ(1u, jobs.stats().failed);
 }
 
 TEST(AudioClips, does_not_keep_a_requested_clip_whose_sources_changed_while_it_was_decoded) {
@@ -637,6 +778,22 @@ TEST(AudioClips, counts_what_the_decoder_of_an_opened_clip_holds_of_it_as_stored
 
     EXPECT_GT(clip->stats().pendingBytes, 0u);
     EXPECT_GT(clip->stats().inputBytes, 0u);
+}
+
+TEST(AudioClips, plays_an_opened_clip_out_however_much_longer_than_a_clip_held_decoded_may_be) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, stereoWav(10000)), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock, 400);
+    ASSERT_FALSE(static_cast<bool>(clips.get("mus")));
+
+    auto clip = clips.open("mus");
+
+    ASSERT_TRUE(static_cast<bool>(clip));
+    EXPECT_EQ(1000, rateOfSoundPlayedOut(*clip));
+    EXPECT_EQ(40000u, clip->stats().takenBytes);
 }
 
 TEST(AudioClips, gives_no_sound_from_an_opened_wav_that_holds_no_data) {

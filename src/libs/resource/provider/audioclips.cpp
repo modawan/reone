@@ -48,13 +48,17 @@ struct ClipBytes {
  * Decodes a clip's bytes as what they hold, which their format decides only
  * where they say nothing clear. It touches nothing else, so it runs on any
  * thread. It gives up between frames once \p stop says the clip is no longer
- * wanted.
+ * wanted. A clip of more than \p mostDecoded bytes of samples is refused.
  */
-std::shared_ptr<AudioClip> decodeClip(ClipBytes bytes, const std::function<bool()> &stop = nullptr) {
+std::shared_ptr<AudioClip> decodeClip(ClipBytes bytes, size_t mostDecoded, const std::function<bool()> &stop = nullptr) {
     auto stream = MemoryInputStream(bytes.data);
     auto mp3DecoderFactory = Mp3DecoderFactory();
-    auto decoder = openSound(stream, bytes.format, WavReader::kWholeRun, mp3DecoderFactory);
-    return decoder ? AudioClip::decodeWhole(*decoder, stop) : nullptr;
+    // A run is decoded before it can be counted, so no run alone is to come
+    // to more than the clip may. A run size is how much of a WAV goes into a
+    // run, and IMA ADPCM comes to up to four times as much decoded.
+    const auto runSize = static_cast<uint32_t>(std::min<size_t>(mostDecoded / 4, WavReader::kWholeRun));
+    auto decoder = openSound(stream, bytes.format, runSize, mp3DecoderFactory);
+    return decoder ? AudioClip::decodeWhole(*decoder, stop, mostDecoded) : nullptr;
 }
 
 std::optional<Resource> findClipData(IResources &resources, IResources &streamResources, const std::string &resRef, ResType type, ResourceReads &reads, bool &streamedFailed, bool &fromStreams) {
@@ -178,14 +182,15 @@ private:
  */
 class PendingClip : public IPendingClip, boost::noncopyable {
 public:
-    PendingClip(std::string key, IResources &resources, IResources &streamResources, std::weak_ptr<AudioClipCache> cache, IJobService &jobs, IClock &clock) :
+    PendingClip(std::string key, IResources &resources, IResources &streamResources, std::weak_ptr<AudioClipCache> cache, IJobService &jobs, IClock &clock, size_t mostDecoded) :
         _key(key),
         _resources(resources.detached({})),
         _streamResources(streamResources.detached({})),
         _lookup(std::move(key), *_resources, *_streamResources),
         _cache(std::move(cache)),
         _jobs(jobs),
-        _clock(clock) {
+        _clock(clock),
+        _mostDecoded(mostDecoded) {
         // Every lookup the clip can be made from, as the sources answer now.
         for (auto type : {ResType::Mp3, ResType::Wav}) {
             _reads.locate(streamResources, ResourceId(_key, type));
@@ -255,6 +260,7 @@ private:
     std::weak_ptr<AudioClipCache> _cache;
     IJobService &_jobs;
     IClock &_clock;
+    size_t _mostDecoded;
 
     /** What the sources the clip was asked of answered then, for the cache. */
     ResourceReads _reads;
@@ -299,9 +305,9 @@ private:
         JobRequest request;
         request.name = "Decode audio clip " + _key;
         request.priority = JobPriority::Demand;
-        _job = submitJob(_jobs, std::move(request), [bytes = _bytes](const JobContext &context) {
+        _job = submitJob(_jobs, std::move(request), [bytes = _bytes, mostDecoded = _mostDecoded](const JobContext &context) {
             // A source stopped while its music decodes gives the worker back.
-            return decodeClip(std::move(*bytes), [&context]() { return context.cancelled(); });
+            return decodeClip(std::move(*bytes), mostDecoded, [&context]() { return context.cancelled(); });
         });
         if (_job->state() == JobState::Refused && !_refusedAt) {
             _refusedAt = _clock.micros();
@@ -311,13 +317,13 @@ private:
 
 /**
  * Decodes a clip's bytes on the thread that asks for the clip. Bytes refused
- * as cut off, or as a form not read, give no clip and are reported, as bytes
- * a worker cannot decode are. Any other failure is not the bytes' and is the
- * caller's.
+ * as cut off, as a form not read or as too much to hold decoded give no clip
+ * and are reported, as bytes a worker cannot decode are. Any other failure is
+ * not the bytes' and is the caller's.
  */
-std::shared_ptr<AudioClip> decodeClipHere(ClipBytes bytes, const std::string &resRef) {
+std::shared_ptr<AudioClip> decodeClipHere(ClipBytes bytes, size_t mostDecoded, const std::string &resRef) {
     try {
-        return decodeClip(std::move(bytes));
+        return decodeClip(std::move(bytes), mostDecoded);
     } catch (const EndOfStreamException &) {
         error("Audio clip " + resRef + " not decoded: cut off", LogChannel::Audio);
     } catch (const ValidationException &e) {
@@ -335,7 +341,7 @@ std::shared_ptr<IPendingClip> AudioClips::request(const std::string &key) {
     if (auto entry = _objects->find(key)) {
         return std::make_shared<DecodedClip>(entry->value);
     }
-    auto pending = std::make_shared<PendingClip>(key, _resources, _streamResources, _objects, *_jobs, *_clock);
+    auto pending = std::make_shared<PendingClip>(key, _resources, _streamResources, _objects, *_jobs, *_clock, _mostDecoded);
     pending->poll();
     return pending;
 }
@@ -448,7 +454,7 @@ std::shared_ptr<AudioClip> AudioClips::doGet(const std::string &resRef, Resource
     R_PROFILE_ZONE_NAME(resRef);
     ClipLookup lookup(resRef, _resources, _streamResources);
     while (auto bytes = lookup.next(reads)) {
-        lookup.decoded(decodeClipHere(std::move(*bytes), resRef));
+        lookup.decoded(decodeClipHere(std::move(*bytes), _mostDecoded, resRef));
     }
     return lookup.clip();
 }

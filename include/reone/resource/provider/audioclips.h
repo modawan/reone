@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include "reone/audio/clip.h"
+
 #include "../decodedcache.h"
 #include "../types.h"
 
@@ -24,14 +26,6 @@ namespace reone {
 
 class IClock;
 class IJobService;
-
-namespace audio {
-
-class AudioClip;
-class IncrementalClip;
-class IPendingClip;
-
-}
 
 namespace resource {
 
@@ -41,7 +35,10 @@ public:
 
     virtual void clear() = 0;
 
-    /** The clip; none when it is not there, or its bytes cannot be read or decoded, which is reported. */
+    /**
+     * The clip; none when it is not there, its bytes cannot be read or
+     * decoded, or it is too long to hold decoded, which is reported.
+     */
     virtual std::shared_ptr<audio::AudioClip> get(const std::string &key) = 0;
 
     /**
@@ -83,12 +80,15 @@ public:
      * \p jobs are the workers a requested clip is decoded on, and \p clock
      * says how long one has been turned away. Without them, as a tool that
      * runs no workers is, a requested clip is decoded where it is asked for.
+     * \p mostDecoded is the most a clip got or requested may come to, in
+     * bytes of samples.
      */
-    AudioClips(IResources &resources, IResources &streamResources, IJobService *jobs = nullptr, IClock *clock = nullptr) :
+    AudioClips(IResources &resources, IResources &streamResources, IJobService *jobs = nullptr, IClock *clock = nullptr, size_t mostDecoded = audio::AudioClip::kMostDecodedWhole) :
         _resources(resources),
         _streamResources(streamResources),
         _jobs(jobs),
-        _clock(clock) {
+        _clock(clock),
+        _mostDecoded(mostDecoded) {
     }
 
     void clear() override {
@@ -119,6 +119,7 @@ private:
     IResources &_streamResources;
     IJobService *_jobs;
     IClock *_clock;
+    size_t _mostDecoded;
 
     /** Shared with the clips being decoded on workers, which keep theirs here when they end, if it is still there. */
     std::shared_ptr<AudioClipCache> _objects {std::make_shared<AudioClipCache>()};

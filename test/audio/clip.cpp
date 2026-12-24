@@ -22,6 +22,7 @@
 
 #include "reone/audio/clip.h"
 #include "reone/audio/decoder.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/jobs.h"
 
 #include "../fixtures/audio.h"
@@ -30,6 +31,49 @@
 using namespace reone;
 using namespace reone::audio;
 using namespace reone::test;
+
+// A sound decoded whole.
+
+TEST(AudioClip, holds_a_sound_decoded_whole_of_as_many_bytes_as_it_may_and_refuses_one_of_more) {
+    // in runs that each come to less than it may, and in one run
+    for (size_t runLength : {25, 1000}) {
+        for (size_t length : {99, 100, 101, 1000}) {
+            SCOPED_TRACE(std::to_string(length) + " bytes in runs of " + std::to_string(runLength));
+            TestSound::Script script;
+            script.length = length;
+            script.runLength = runLength;
+            auto sound = std::make_shared<TestSound>(script);
+            auto decoder = sound->source()();
+
+            if (length > 100) {
+                EXPECT_THROW(AudioClip::decodeWhole(*decoder, nullptr, 100), ValidationException);
+                // no more was decoded than the run that was too much
+                EXPECT_LE(sound->decoded(), 100 + runLength);
+                continue;
+            }
+            auto clip = AudioClip::decodeWhole(*decoder, nullptr, 100);
+            ByteBuffer held;
+            for (int i = 0; i < clip->getFrameCount(); ++i) {
+                const auto &samples = clip->getFrame(i).samples;
+                held.insert(held.end(), samples.begin(), samples.end());
+            }
+            EXPECT_EQ(sound->samples(), held);
+        }
+    }
+}
+
+TEST(AudioClip, stopped_before_its_sound_comes_to_more_than_it_may_is_not_refused) {
+    TestSound::Script script;
+    script.length = 1000;
+    auto sound = std::make_shared<TestSound>(script);
+    auto decoder = sound->source()();
+    int asked = 0;
+
+    auto clip = AudioClip::decodeWhole(*decoder, [&asked]() { return ++asked > 2; }, 100);
+
+    EXPECT_EQ(2, clip->getFrameCount());
+    EXPECT_EQ(50u, sound->decoded());
+}
 
 // A sound decoded as it plays, as the thread that plays it drives it.
 

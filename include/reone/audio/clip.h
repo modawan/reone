@@ -38,8 +38,26 @@ public:
         ByteBuffer samples;
     };
 
-    /** A clip of every run \p decoder gives, or of those it gave before \p stop said to stop. */
-    static std::shared_ptr<AudioClip> decodeWhole(IAudioDecoder &decoder, const std::function<bool()> &stop = nullptr);
+    /**
+     * The most a sound decoded whole may come to, in bytes of samples: 25
+     * minutes of 16-bit stereo at 44.1 kHz. The size is a choice. The
+     * longest sound of either game comes to 79 MiB at that rate, and would
+     * come to 172 MiB at 96 kHz. An IncrementalClip has no such limit.
+     */
+    static constexpr size_t kMostDecodedWhole = 256 * 1024 * 1024;
+
+    /**
+     * A clip of every run \p decoder gives, or of those it gave before
+     * \p stop said to stop. All of it is held decoded, which can be many
+     * times what it is stored in.
+     *
+     * @throws ValidationException when the sound comes to more than \p most
+     *         bytes of samples; nothing is kept of it
+     */
+    static std::shared_ptr<AudioClip> decodeWhole(
+        IAudioDecoder &decoder,
+        const std::function<bool()> &stop = nullptr,
+        size_t most = kMostDecodedWhole);
 
     /** Adds \p frame to the end. A frame with no samples is left out: it has nothing to play. */
     void add(Frame &&frame);

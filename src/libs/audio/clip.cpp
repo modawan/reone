@@ -21,6 +21,7 @@
 
 #include "reone/audio/decoder.h"
 #include "reone/system/clock.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/jobs.h"
 #include "reone/system/logutil.h"
 
@@ -28,13 +29,18 @@ namespace reone {
 
 namespace audio {
 
-std::shared_ptr<AudioClip> AudioClip::decodeWhole(IAudioDecoder &decoder, const std::function<bool()> &stop) {
+std::shared_ptr<AudioClip> AudioClip::decodeWhole(IAudioDecoder &decoder, const std::function<bool()> &stop, size_t most) {
     auto clip = std::make_shared<AudioClip>();
+    size_t size = 0;
     while (!(stop && stop())) {
         auto run = decoder.decode();
         if (!run) {
             break;
         }
+        if (run->samples.size() > most - size) {
+            throw ValidationException("more than " + std::to_string(most) + " bytes of samples to hold at once");
+        }
+        size += run->samples.size();
         clip->add(std::move(*run));
     }
     return clip;
