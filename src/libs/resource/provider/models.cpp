@@ -63,11 +63,7 @@ static std::shared_ptr<Model> readModel(IResources &resources,
             // what was read is what is held, before anything is made of it.
             std::uint64_t readBytes = heldFor(mdlRes ? std::make_optional<std::uint64_t>(mdlRes->data.size()) : std::nullopt) +
                                       heldFor(mdxRes ? std::make_optional<std::uint64_t>(mdxRes->data.size()) : std::nullopt);
-            if (readBytes > fileBytes) {
-                memory->grow(readBytes - fileBytes);
-            } else {
-                memory->shrink(fileBytes - readBytes);
-            }
+            memory->resize(memory->bytes() - fileBytes + readBytes);
             fileBytes = readBytes;
         }
         if (mdlRes && mdxRes) {

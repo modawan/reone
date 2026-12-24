@@ -160,6 +160,19 @@ public:
         }
     }
 
+    /**
+     * Grows or shrinks to that many bytes in all.
+     *
+     * @throws MemoryBudgetExceededException when the budget has no room for them
+     */
+    void resize(std::uint64_t bytes) {
+        if (bytes > _bytes) {
+            grow(bytes - _bytes);
+        } else {
+            shrink(_bytes - bytes);
+        }
+    }
+
     std::uint64_t bytes() const { return _bytes; }
 
 private:

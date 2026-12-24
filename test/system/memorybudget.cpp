@@ -102,3 +102,16 @@ TEST(MemoryReservation, refuses_to_give_back_more_than_it_holds) {
     MemoryReservation empty;
     EXPECT_THROW(empty.shrink(1), ValidationException);
 }
+
+TEST(MemoryReservation, resizes_to_what_it_is_asked_to_hold) {
+    auto budget = std::make_shared<MemoryBudget>(100);
+    MemoryReservation held(budget);
+
+    held.resize(60);
+    EXPECT_EQ(60u, budget->reserved());
+    held.resize(20);
+    EXPECT_EQ(20u, budget->reserved());
+
+    EXPECT_THROW(held.resize(101), MemoryBudgetExceededException);
+    EXPECT_EQ(20u, held.bytes());
+}
