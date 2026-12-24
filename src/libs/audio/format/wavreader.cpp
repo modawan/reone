@@ -26,6 +26,8 @@
 #include "reone/system/exception/endofstream.h"
 #include "reone/system/exception/validation.h"
 
+#include "samples.h"
+
 namespace reone {
 
 namespace audio {
@@ -125,30 +127,9 @@ constexpr uint32_t sizeOf(StoredSample stored) {
     return stored == StoredSample::Int24 ? 3 : 4;
 }
 
-// A stored sample is given as the 16-bit sample of the same level: a signed
-// number of N bits is 2^(N-16) times that sample, and a floating point
-// number, whose full scale is one, is that sample over 32768. What comes of
-// it is taken to the nearest whole sample, to the higher of two as near, and
-// held to the highest sample, 32767, or the lowest, -32768, where it is
-// beyond them.
-//
-// So a level is given the same sample however it was stored, and a 16-bit
-// sample stored in more bits comes back as it was. A whole number is held
-// only within half a step of the top. A floating point number is held from
-// full scale up, and from past full scale down.
-
-/**
- * A signed sample of \p bits bits as one of 16. It comes as its bits stand,
- * in the low bits of an unsigned number.
- */
-int16_t toInt16(uint32_t sample, int bits) {
-    // Counted up from the lowest sample there is, no sample is negative, and
-    // none of the arithmetic here is of signed numbers.
-    const uint32_t fromLowest = sample ^ (1u << (bits - 1));
-    const int dropped = bits - 16;
-    const uint32_t nearest = (fromLowest >> dropped) + ((fromLowest >> (dropped - 1)) & 1);
-    return static_cast<int16_t>(static_cast<int32_t>(std::min<uint32_t>(nearest, 0xffff)) - 0x8000);
-}
+// A whole number as one of 16 bits is in samples.h. It is named here so
+// that the one below, which is nearer, does not hide it.
+using audio::toInt16;
 
 /** A floating point sample as one of 16 bits. One that is not a number is silence. */
 int16_t toInt16(float sample) {
