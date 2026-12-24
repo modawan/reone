@@ -742,3 +742,89 @@ TEST(IncrementalClip, gives_the_worker_back_from_a_sound_that_goes_on_giving_no_
     // A thousand runs of nothing took many jobs, none of them long.
     EXPECT_GE(clip.stats().jobs, 100);
 }
+
+TEST(IncrementalClip, tells_that_a_job_has_finished_only_once_what_it_decoded_is_there_to_take) {
+    JobService jobs(workers(1));
+    MockClock clock;
+    auto sound = std::make_shared<TestSound>(soundOf(60 * 1000));
+    IncrementalClip clip("mus", {sound->source()}, jobs, clock);
+    std::mutex mutex;
+    std::condition_variable changed;
+    int told = 0;
+    clip.tellWhenJobFinished([&]() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            ++told;
+        }
+        changed.notify_all();
+    });
+
+    // Often enough to come between a worker's last run and its job being finished, were it told then.
+    for (int job = 1; job <= 100; ++job) {
+        clip.refill(0.0f, 1.0f, true);
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(10), [&]() { return told == job; }));
+        }
+        // One look is enough: nothing more will say that there is something.
+        clip.poll();
+        ASSERT_FALSE(takeAll(clip).empty()) << "job " << job;
+    }
+}
+
+TEST(IncrementalClip, tells_of_a_job_the_workers_cancel_as_they_shut_down_which_never_ran) {
+    JobService jobs(workers(1));
+    MockClock clock;
+    auto started = std::make_shared<Gate>();
+    auto letGo = std::make_shared<Gate>();
+    auto held = submitJob(jobs, {}, [started, letGo](const JobContext &) {
+        started->open();
+        letGo->wait();
+    });
+    started->wait();
+    auto sound = std::make_shared<TestSound>(soundOf(300));
+    IncrementalClip clip("mus", {sound->source()}, jobs, clock);
+    Gate told;
+    clip.tellWhenJobFinished([&told]() { told.open(); });
+    clip.refill(0.0f, 1.0f, false);
+
+    // Shutting down waits for the worker, which is held.
+    std::thread shutdown([&jobs]() { jobs.shutdown(); });
+    EXPECT_TRUE(told.waitFor(std::chrono::seconds(10)));
+    clip.poll();
+
+    EXPECT_TRUE(clip.ended());
+    EXPECT_EQ(0u, sound->decoded());
+    letGo->open();
+    shutdown.join();
+}
+
+TEST(IncrementalClip, tells_of_a_job_that_failed_and_not_of_one_turned_away_as_it_is_handed_over) {
+    {
+        JobService jobs(workers(1));
+        MockClock clock;
+        Gate told;
+        // What a decoder is not to throw: it ends the job, not the worker.
+        IncrementalClip clip("mus", {[]() -> std::unique_ptr<IAudioDecoder> { throw 1; }}, jobs, clock);
+        clip.tellWhenJobFinished([&told]() { told.open(); });
+
+        clip.refill(0.0f, 1.0f, false);
+        EXPECT_TRUE(told.waitFor(std::chrono::seconds(10)));
+        clip.poll();
+
+        EXPECT_TRUE(clip.ended());
+    }
+    NoRoom workers;
+    MockClock clock;
+    auto sound = std::make_shared<TestSound>(soundOf(300));
+    IncrementalClip clip("mus", {sound->source()}, workers.jobs, clock);
+    int told = 0;
+    clip.tellWhenJobFinished([&told]() { ++told; });
+
+    clip.refill(1.0f, 1.0f, true);
+
+    // Whoever handed it over sees for itself that it was turned away.
+    EXPECT_EQ(0, told);
+    EXPECT_FALSE(clip.ended());
+    workers.release.open();
+}

@@ -209,6 +209,14 @@ public:
      */
     void setPaused(bool paused);
 
+    /**
+     * Has \p tell called each time a job of this sound has finished, and
+     * so there may be something to poll(): by a worker, or by whoever
+     * shuts the workers down. It may be called after the clip is gone, and
+     * must not throw.
+     */
+    void tellWhenJobFinished(std::function<void()> tell) { _jobFinished = std::move(tell); }
+
     /** How much sound waits to go to the device, in seconds at the sound's own rate. */
     float pendingSeconds() const { return _pendingSeconds; }
     /** No more of the sound will come: it has all been taken, could not be decoded, or the clip was closed. */
@@ -250,6 +258,7 @@ private:
     /** The sources and the decoder: a job's alone while it runs. */
     std::shared_ptr<Decoding> _decoding;
     std::shared_ptr<Job> _job;
+    std::function<void()> _jobFinished;
     /** What the job in hand was asked for, to ask again if it was turned away. */
     float _jobSeconds {0.0f};
 
