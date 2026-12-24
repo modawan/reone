@@ -9722,6 +9722,20 @@ TEST_F(ShownOnBody, a_visual_without_orientation_comes_back_on_a_rebuilt_body_to
     EXPECT_EQ(away + hookPlace("impact"), placeOf("fx_impact"));
 }
 
+TEST_F(ShownOnBody, a_visual_shown_once_without_orientation_follows_a_body_built_anew) {
+    swapBody(hooks);
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {makeStillClip("impact", 5.0f)});
+    rows[kTestVisual].orientationOff = true;
+    applyVisual(kTestVisual, DurationType::Instant);
+    ASSERT_TRUE(placeOf("fx_impact"));
+
+    rebuildBody();
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    creature->update(0.1f);
+
+    EXPECT_EQ(creature->position() + hookPlace("impact"), placeOf("fx_impact"));
+}
+
 TEST_F(ShownOnBody, a_visual_leaves_the_scene_when_its_effect_goes) {
     rows[kTestVisual].impactModel = makeModel("fx_impact", {});
     rows[kTestVisual].headModel = makeModel("fx_head", {});
@@ -10007,6 +10021,18 @@ TEST_F(ShownOnBodyInTSL, breath_let_go_stays_where_its_hook_was_until_the_area_d
     swapBody({"impact"});
     creature->clearAllEffects();
     EXPECT_FALSE(placeOf("v_MthMst")) << "one that its body has no hook for is nowhere to stay";
+}
+
+TEST_F(ShownOnBody, a_cast_goes_on_when_a_rebuilt_body_lacks_its_hooks) {
+    Spell spell;
+    spell.conjureVisuals = {"fx_head", "", ""};
+    serveModel(makeModel("fx_head", {}));
+    creature->spellCastVisuals().showConjure(*creature, spell);
+    ASSERT_TRUE(placeOf("fx_head"));
+
+    swapBody({"impact"});
+    EXPECT_FALSE(placeOf("fx_head"));
+    creature->spellCastVisuals().clear();
 }
 
 TEST_F(ShownOnBody, a_projectile_runs_between_hooks_or_heights_above_the_feet) {

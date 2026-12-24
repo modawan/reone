@@ -1714,20 +1714,14 @@ void Creature::updateModel() {
         talkProperties->startTime = talk->time;
         talkProperties->scale = 0.0f;
     }
-    // Visual effects and special-attack weapon visuals carry over to the new
-    // model without starting over, and the latest shell covers its new head
-    // and weapons.
-    for (const auto &applied : effects()) {
-        if (auto *visual = dynamic_cast<VisualEffect *>(applied.effect.get())) {
-            visual->detachFromBody();
-        }
-    }
-    _specialAttackVisuals.detachFromBody();
     model->setModel(replacement);
     finalizeModel(*model);
     powerHandsOnNewBody();
     // The new model shows the presented facing and ground tilt.
     updateTransform();
+    // Visual effects and special-attack weapon visuals carry over to the new
+    // model without starting over, and the latest shell covers its new head
+    // and weapons.
     for (const auto &applied : effects()) {
         if (auto *visual = dynamic_cast<VisualEffect *>(applied.effect.get())) {
             visual->reattachToBody(*this, *model);

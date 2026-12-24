@@ -25,15 +25,12 @@
 
 #include <glm/vec3.hpp>
 
+#include "reone/scene/shownmodel.h"
+
 #include "savedruntime.h"
 #include "types.h"
 
 namespace reone {
-
-namespace scene {
-class ModelSceneNode;
-class ISceneGraph;
-} // namespace scene
 
 namespace game {
 
@@ -338,8 +335,6 @@ struct ItemUsePresentation {
  */
 class SpellCastVisuals {
 public:
-    ~SpellCastVisuals();
-
     /** Shows the spell's conjure visuals on \p caster and plays its conjure sounds. */
     void showConjure(Creature &caster, const Spell &spell);
     /** Shows the spell's cast visuals on \p caster and fades the conjure visuals out. */
@@ -350,20 +345,15 @@ public:
     void update(float dt);
 
 private:
-    /** A model shown on a node of the caster's body. */
+    /** A model hanging from a node of the caster's body. */
     struct Attached {
-        std::weak_ptr<scene::ModelSceneNode> body;
-        /** The name of the body node the model hangs from. */
-        std::string hook;
-        std::shared_ptr<scene::ModelSceneNode> model;
+        scene::ShownModel model;
         bool fading {false};
     };
     using Set = std::array<Attached, 3>;
 
     static void attach(Set &set, Creature &caster, const std::array<std::string, 3> &models,
                        const std::string &animation);
-    static void detach(Attached &attached);
-    static void detach(Set &set);
 
     Set _conjure;
     Set _cast;

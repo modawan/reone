@@ -45,9 +45,9 @@
 #include "reone/resource/provider/models.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/di/services.h"
-#include "reone/scene/graph.h"
 #include "reone/scene/hook.h"
 #include "reone/scene/node/model.h"
+#include "reone/scene/shownmodel.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/randomutil.h"
 
@@ -87,15 +87,12 @@ static constexpr float kSpiralSpeed = 7.5f;
 
 struct Projectiles::ActiveProjectile {
     SavedProjectile saved;
-    std::shared_ptr<scene::ModelSceneNode> model;
+    scene::ShownModel model;
     /** The sound looping above the projectile until it first arrives. */
     std::shared_ptr<audio::AudioSource> flightSound;
     /** The creature that turns the bolt aside has swung at it. */
     bool deflectionShown {false};
     ~ActiveProjectile() {
-        if (model) {
-            model->graph().removeRoot(*model);
-        }
         if (flightSound) {
             flightSound->stop();
         }
@@ -105,15 +102,9 @@ struct Projectiles::ActiveProjectile {
 struct Projectiles::MuzzleFlash {
     SavedObjectReference source;
     int hand {0};
-    std::shared_ptr<scene::ModelSceneNode> model;
+    scene::ShownModel model;
     /** Seconds until the flash goes. */
     float remaining {0.0f};
-
-    ~MuzzleFlash() {
-        if (model) {
-            model->graph().removeRoot(*model);
-        }
-    }
 };
 
 static SavedObjectReference referenceTo(std::optional<std::reference_wrapper<const Object>> object, const Game &game) {
@@ -440,19 +431,17 @@ void Projectiles::attachPresentation(ActiveProjectile &active, Game &game, Servi
         (state.kind == ProjectileKind::LightsaberRoute && !caster->isPresent()) || state.model.empty()) {
         return;
     }
-    auto resource = services.resource.models.get(state.model);
-    if (!resource) {
+    active.model = scene::ShownModel(services.resource.models.get(state.model), body->graph(),
+                                     glm::translate(state.position) * glm::mat4_cast(state.orientation));
+    if (!active.model) {
         return;
     }
-    active.model = body->graph().newModel(resource, scene::ModelUsage::Projectile);
-    active.model->setLocalTransform(glm::translate(state.position) * glm::mat4_cast(state.orientation));
     if (state.kind == ProjectileKind::LightsaberRoute) {
         active.model->playAnimation("throwout");
         active.model->setAnimationTime(state.elapsed);
     } else {
         active.model->playAnimation("travel01", nullptr, scene::AnimationProperties::fromFlags(scene::AnimationFlags::loop));
     }
-    body->graph().addRoot(active.model);
 }
 
 static void initializeMotion(SavedProjectile &s, bool &burstWentLeft) {
@@ -515,10 +504,7 @@ void Projectiles::startLeg(ActiveProjectile &active, Game &game, ServicesView &s
             if (source) {
                 s.orientation = throwOrientation(*source);
             }
-            if (active.model) {
-                active.model->graph().removeRoot(*active.model);
-                active.model.reset();
-            }
+            active.model = scene::ShownModel();
         } else {
             leg.origin = s.position;
             if (s.kind == ProjectileKind::AttackBolt) {
@@ -863,10 +849,8 @@ void Projectiles::launchSafeProjectile(Creature &source, Object &target, const I
             auto flash = std::make_shared<MuzzleFlash>();
             flash->source = s.caster;
             flash->hand = shot.hand;
-            flash->model = body->graph().newModel(ammunition->muzzleFlash, scene::ModelUsage::Projectile);
-            flash->model->setLocalTransform(glm::translate(s.position));
+            flash->model = scene::ShownModel(ammunition->muzzleFlash, body->graph(), glm::translate(s.position));
             flash->remaining = playImpact(*flash->model);
-            body->graph().addRoot(flash->model);
             _flashes.push_back(std::move(flash));
         }
     }

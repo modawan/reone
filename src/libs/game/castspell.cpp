@@ -42,7 +42,7 @@
 #include "reone/game/party.h"
 #include "reone/graphics/model.h"
 #include "reone/resource/provider/models.h"
-#include "reone/scene/graph.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/model.h"
 #include "reone/system/exception/validation.h"
 
@@ -570,11 +570,6 @@ static constexpr std::array<const char *, 3> kCastVisualHooks {"headconjure", "h
 // After the release, each set lasts this long in turn: the conjure visuals, then the cast visuals.
 static constexpr float kCastVisualSeconds = 5.0f;
 
-SpellCastVisuals::~SpellCastVisuals() {
-    detach(_conjure);
-    detach(_cast);
-}
-
 void SpellCastVisuals::attach(Set &set, Creature &caster, const std::array<std::string, 3> &models,
                               const std::string &animation) {
     auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(caster.sceneNode());
@@ -585,30 +580,11 @@ void SpellCastVisuals::attach(Set &set, Creature &caster, const std::array<std::
         if (models[index].empty()) {
             continue;
         }
-        auto model = caster.services().resource.models.get(models[index]);
-        auto *hook = body->getNodeByName(kCastVisualHooks[index]);
-        if (!model || !hook) {
-            continue;
+        auto &shown = set[index].model;
+        shown = scene::ShownModel(caster.services().resource.models.get(models[index]), body->findHook(kCastVisualHooks[index]));
+        if (shown) {
+            shown->playAnimation(animation);
         }
-        auto &attached = set[index];
-        attached.body = body;
-        attached.hook = kCastVisualHooks[index];
-        attached.model = body->graph().newModel(model, scene::ModelUsage::Projectile);
-        hook->addChild(*attached.model);
-        attached.model->playAnimation(animation);
-    }
-}
-
-void SpellCastVisuals::detach(Attached &attached) {
-    if (auto body = attached.body.lock(); body && attached.model) {
-        body->getNodeByName(attached.hook)->removeChild(*attached.model);
-    }
-    attached = Attached {};
-}
-
-void SpellCastVisuals::detach(Set &set) {
-    for (auto &attached : set) {
-        detach(attached);
     }
 }
 
@@ -632,8 +608,8 @@ static void playConjureSounds(Creature &caster, const Spell &spell) {
 }
 
 void SpellCastVisuals::showConjure(Creature &caster, const Spell &spell) {
-    detach(_conjure);
-    detach(_cast);
+    _conjure = Set {};
+    _cast = Set {};
     attach(_conjure, caster, spell.conjureVisuals, "conjure01");
     playConjureSounds(caster, spell);
     _released = false;
@@ -641,7 +617,7 @@ void SpellCastVisuals::showConjure(Creature &caster, const Spell &spell) {
 }
 
 void SpellCastVisuals::showCast(Creature &caster, const Spell &spell) {
-    detach(_cast);
+    _cast = Set {};
     attach(_cast, caster, spell.castVisuals, "cast01");
     // The conjure visuals fade out; one without a fade stays until its time runs out.
     for (auto &attached : _conjure) {
@@ -655,8 +631,8 @@ void SpellCastVisuals::showCast(Creature &caster, const Spell &spell) {
 }
 
 void SpellCastVisuals::clear() {
-    detach(_conjure);
-    detach(_cast);
+    _conjure = Set {};
+    _cast = Set {};
     _released = false;
 }
 
@@ -664,7 +640,7 @@ void SpellCastVisuals::update(float dt) {
     // A faded conjure visual is gone once its fade has played.
     for (auto &attached : _conjure) {
         if (attached.fading && attached.model->isAnimationFinished()) {
-            detach(attached);
+            attached = Attached {};
         }
     }
     if (!_released) {
@@ -673,13 +649,13 @@ void SpellCastVisuals::update(float dt) {
     if (_conjureRemaining > 0.0f) {
         _conjureRemaining -= dt;
         if (_conjureRemaining <= 0.0f) {
-            detach(_conjure);
+            _conjure = Set {};
             _conjureRemaining = 0.0f;
         }
     } else if (_castRemaining > 0.0f) {
         _castRemaining -= dt;
         if (_castRemaining <= 0.0f) {
-            detach(_cast);
+            _cast = Set {};
             _castRemaining = 0.0f;
             _released = false;
         }

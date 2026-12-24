@@ -57,6 +57,7 @@ public:
 
 private:
     friend class ModelSceneNode;
+    friend class ShownModel;
 
     std::weak_ptr<ModelSceneNode> _owner;
     std::weak_ptr<const graphics::Model> _model; /**< what the owner showed when the hook was found */

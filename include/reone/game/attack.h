@@ -30,15 +30,14 @@
 #include "reone/game/effect/damage.h"
 #include "reone/game/runtimeref.h"
 #include "reone/game/types.h"
+#include "reone/scene/shownmodel.h"
 #include "reone/script/types.h"
 #include "reone/system/smallvector.h"
 
 namespace reone {
 
 namespace scene {
-class ModelNodeSceneNode;
 class ModelSceneNode;
-class ISceneGraph;
 } // namespace scene
 
 namespace game {
@@ -1120,8 +1119,6 @@ struct PhysicalAttackSwing {
  */
 class SpecialAttackVisuals {
 public:
-    ~SpecialAttackVisuals();
-
     /** Shows the visual of \p attackType on the attacker's weapons as its swing starts. */
     void show(Creature &attacker, FeatType attackType, bool ranged);
     /** Takes every weapon's visual away. */
@@ -1130,13 +1127,11 @@ public:
     void update();
 
     /**
-     * A rebuilt body takes back each weapon's visual: it comes off the old
-     * weapon model and goes back to the same node of the new one, carrying on
-     * where it was. A visual whose weapon has left the hand, or whose node the
-     * new weapon model lacks, goes.
+     * \p body, the attacker's rebuilt body, takes back each weapon's visual: it
+     * goes to the same node as before, now of the new weapon model, carrying
+     * on where it was. A visual whose weapon has left the hand, or whose node
+     * the new weapon model lacks, goes.
      */
-    void detachFromBody();
-    /** Puts the visuals taken off by detachFromBody on \p body, the attacker's rebuilt body. */
     void reattachToBody(const Creature &attacker, scene::ModelSceneNode &body);
 
 private:
@@ -1146,15 +1141,11 @@ private:
         std::weak_ptr<Item> weapon;
         /** The visual hangs from the weapon's bullet hook rather than its root. */
         bool ranged {false};
-        /** The node of the weapon model the visual hangs from; none while it is off the body. */
-        scene::ModelNodeSceneNode *hook {nullptr};
-        std::shared_ptr<scene::ModelSceneNode> model;
+        scene::ShownModel model;
     };
 
     /** The right hand, then the left. */
     std::array<Attached, 2> _hands;
-
-    static void detach(Attached &attached);
 };
 
 /**

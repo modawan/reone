@@ -38,7 +38,6 @@
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/provider/models.h"
 #include "reone/resource/provider/textures.h"
-#include "reone/scene/graph.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
 #include "reone/system/randomutil.h"
@@ -135,32 +134,21 @@ static std::string visualSiteNode(const Object &object, const scene::ModelSceneN
 
 // The node of a visual site on an object's body. On a creature the head site
 // is on its head model when it has one.
-static std::optional<std::reference_wrapper<scene::SceneNode>> visualSiteHook(const Object &object,
-                                                                              scene::ModelSceneNode &body,
-                                                                              VisualSite site) {
+static scene::Hook visualSiteHook(const Object &object, scene::ModelSceneNode &body, VisualSite site) {
     auto *owner = &body;
     if (site == VisualSite::Head && isa<Creature>(&object)) {
         if (auto *head = dynamic_cast<scene::ModelSceneNode *>(body.getAttachment("headhook"))) {
             owner = head;
         }
     }
-    auto *hook = owner->getNodeByName(visualSiteNode(object, body, site));
-    if (!hook) {
-        return std::nullopt;
-    }
-    return *hook;
+    return owner->findHook(visualSiteNode(object, body, site));
 }
 
 // The node a program's attachment hooks. The breath hooks the head model,
 // and the body only when there is no head model.
-static std::optional<std::reference_wrapper<scene::SceneNode>> attachmentHook(scene::ModelSceneNode &body, int program,
-                                                                              const std::string &name) {
+static scene::Hook attachmentHook(scene::ModelSceneNode &body, int program, const std::string &name) {
     auto *head = program == kBreathProgram ? dynamic_cast<scene::ModelSceneNode *>(body.getAttachment("headhook")) : nullptr;
-    auto *hook = head ? head->getNodeByName(name) : body.getNodeByName(name);
-    if (!hook) {
-        return std::nullopt;
-    }
-    return *hook;
+    return (head ? *head : body).findHook(name);
 }
 
 // The hook of the name, or that of the node named root when the model has none.
@@ -296,24 +284,11 @@ void VisualEffect::endSoundsAndBeams() {
         _durationSound.reset();
     }
     _beamMeshes.clear();
-    if (_node) {
-        _node->graph().removeRoot(*_node);
-        _node.reset();
-    }
-    if (_beamEnd) {
-        _beamEnd->graph().removeRoot(*_beamEnd);
-        _beamEnd.reset();
-    }
+    _beamModel = scene::ShownModel();
+    _beamEnd = scene::ShownModel();
 }
 
 void VisualEffect::removeNodeModels() {
-    for (auto &nodeModel : _nodeModels) {
-        if (nodeModel.hook && !nodeModel.followsPositionOnly) {
-            nodeModel.hook->removeChild(*nodeModel.model);
-        } else {
-            nodeModel.model->graph().removeRoot(*nodeModel.model);
-        }
-    }
     _nodeModels.clear();
     _nodeModelsUnloadRemaining.reset();
 }
@@ -444,20 +419,20 @@ bool VisualEffect::startProgram(int program, Object &object, const EffectInstanc
     const bool tsl = object.game().isTSL();
     if (const auto beamName = beamModelForProgram(program, tsl); !beamName.empty()) {
         const auto ends = resolveBeamEnds(object, instance);
-        auto model = ends.complete() ? _services.resource.models.get(beamName) : nullptr;
-        if (!model) {
+        if (!ends.complete()) {
+            return false;
+        }
+        _beamModel = scene::ShownModel(_services.resource.models.get(beamName), body->graph(), ends.source.transform());
+        if (!_beamModel) {
             return false;
         }
         _beam = true;
-        _node = body->graph().newModel(model, scene::ModelUsage::Projectile);
-        _node->setCullingEnabled(false);
-        _node->setLocalTransform(ends.source.transform());
-        _node->playAnimation("cast01");
-        collectBeamMeshes(*_node, _beamMeshes);
+        _beamModel->setCullingEnabled(false);
+        _beamModel->playAnimation("cast01");
+        collectBeamMeshes(*_beamModel, _beamMeshes);
         for (auto *mesh : _beamMeshes) {
             mesh->setProjectedBeamTarget(ends.target);
         }
-        body->graph().addRoot(_node);
         return true;
     }
     if (const std::string texture = shieldTextureForProgram(program); !texture.empty()) {
@@ -474,27 +449,23 @@ bool VisualEffect::startProgram(int program, Object &object, const EffectInstanc
     if (!attachment) {
         return false;
     }
-    auto model = _services.resource.models.get(attachment->model);
     const auto hook = attachmentHook(*body, program, attachment->hook);
-    if (!model || !hook) {
+    _attached = scene::ShownModel(_services.resource.models.get(attachment->model), hook);
+    if (!_attached) {
         return false;
     }
-    _hookNode = &hook->get();
-    _attachedOwner = body;
     _attachmentProgram = program;
     if (program == kBreathProgram) {
         _releaseArea = object.game().module()->area();
     }
-    _attached = body->graph().newModel(model, scene::ModelUsage::Projectile);
-    _hookNode->addChild(*_attached);
     if (program == kResistProgram) {
         // The resist visual faces its source.
         if (auto source = visualSource(instance)) {
-            const glm::vec3 direction = source->position() - _hookNode->origin();
+            const glm::vec3 direction = source->position() - hook.origin();
             if (glm::length2(direction) >= 1e-4f) {
                 const float facing = glm::half_pi<float>() - glm::atan(direction.x, direction.y);
-                _attached->setLocalTransform(_hookNode->absoluteTransformInverse() *
-                                             glm::translate(_hookNode->origin()) * glm::eulerAngleZ(facing));
+                _attached->setLocalTransform(glm::inverse(hook.transform()) *
+                                             glm::translate(hook.origin()) * glm::eulerAngleZ(facing));
             }
         }
     }
@@ -566,21 +537,14 @@ void VisualEffect::stopProgram(std::optional<std::reference_wrapper<Object>> hol
     // The removed breath holds the first frame of its stop animation where
     // its hook last was, and the area keeps it until its emitter empties.
     auto releaseArea = _attachmentProgram == kBreathProgram ? _releaseArea.lock() : nullptr;
-    if (_hookNode && _attached && releaseArea) {
+    if (_attached.isHanging() && releaseArea) {
         scene::AnimationProperties hold;
         hold.speed = 0.0f;
         _attached->playAnimation("stop", nullptr, hold);
-        const glm::mat4 world = _attached->absoluteTransform();
-        _hookNode->removeChild(*_attached);
-        _attached->setLocalTransform(world);
-        _attached->graph().addRoot(_attached);
+        _attached.standAt(_attached->absoluteTransform());
         releaseArea->releaseEffectModel(std::move(_attached));
-    } else if (_hookNode && _attached) {
-        _hookNode->removeChild(*_attached);
     }
-    _attached.reset();
-    _hookNode = nullptr;
-    _attachedOwner.reset();
+    _attached = scene::ShownModel();
     _attachmentProgram.reset();
     _releaseArea.reset();
     if (_viewAngleHold) {
@@ -608,23 +572,8 @@ void VisualEffect::stopProgram(std::optional<std::reference_wrapper<Object>> hol
 // A node model plays its impact animation. Without one, a kept application
 // goes straight to its looping duration animation and any other holds the
 // model for a second.
-void VisualEffect::startNodeModel(scene::ISceneGraph &graph, std::shared_ptr<graphics::Model> model,
-                                  std::optional<std::reference_wrapper<scene::SceneNode>> hook, VisualSite site,
-                                  bool orientationOff, std::shared_ptr<scene::ModelSceneNode> owner,
-                                  const glm::vec3 &position, bool restoring) {
-    NodeModel nodeModel;
-    nodeModel.model = graph.newModel(model, scene::ModelUsage::Projectile);
-    nodeModel.owner = std::move(owner);
-    nodeModel.site = site;
-    nodeModel.hook = hook ? &hook->get() : nullptr;
-    nodeModel.followsPositionOnly = hook && orientationOff;
-    if (hook && !nodeModel.followsPositionOnly) {
-        hook->get().addChild(*nodeModel.model);
-    } else {
-        graph.addRoot(nodeModel.model);
-        nodeModel.model->setLocalTransform(glm::translate(hook ? hook->get().origin() : position));
-    }
-    auto impact = restoring ? nullptr : model->getAnimation("impact");
+void VisualEffect::startNodeModel(NodeModel nodeModel, bool restoring) {
+    auto impact = restoring ? nullptr : nodeModel.model->model().getAnimation("impact");
     if (impact) {
         nodeModel.model->playAnimation("impact");
         nodeModel.impactRemaining = impact->length();
@@ -640,59 +589,43 @@ void VisualEffect::startNodeModel(scene::ISceneGraph &graph, std::shared_ptr<gra
 // model to its impact node and the head model to its head: on a creature, the
 // talk dummy of its head model when it has one. A model whose node is missing
 // is not shown.
-void VisualEffect::attachNodeModels(Object &object, const std::shared_ptr<scene::ModelSceneNode> &body,
-                                    const VisualEffectDesc &desc, bool restoring) {
+void VisualEffect::attachNodeModels(Object &object, scene::ModelSceneNode &body, const VisualEffectDesc &desc, bool restoring) {
     const std::pair<const std::shared_ptr<graphics::Model> *, VisualSite> models[] = {
         {&desc.rootModel(visualTargetSize(object)).model, VisualSite::Root},
         {&desc.impactModel, VisualSite::Impact},
         {&desc.headModel, VisualSite::Head}};
     for (const auto &[model, site] : models) {
-        if (!*model) {
+        const auto hook = visualSiteHook(object, body, site);
+        if (!*model || !hook) {
             continue;
         }
-        const auto hook = visualSiteHook(object, *body, site);
-        if (!hook) {
-            continue;
-        }
-        startNodeModel(body->graph(), *model, hook, site, desc.orientationOff, body, glm::vec3 {0.0f}, restoring);
-    }
-}
-
-void VisualEffect::detachFromBody() {
-    for (auto &nodeModel : _nodeModels) {
-        // A model standing at a point in the world is on no body, nor is one
-        // whose node an earlier body lacked.
-        if (!nodeModel.owner || !nodeModel.hook) {
-            continue;
-        }
-        if (nodeModel.followsPositionOnly) {
-            nodeModel.model->graph().removeRoot(*nodeModel.model);
+        if (desc.orientationOff) {
+            startNodeModel({.model = scene::ShownModel(*model, body.graph(), glm::translate(hook.origin())),
+                            .site = site,
+                            .placement = NodeModel::Placement::Following,
+                            .followed = hook},
+                           restoring);
         } else {
-            nodeModel.hook->removeChild(*nodeModel.model);
+            startNodeModel({.model = scene::ShownModel(*model, hook), .site = site, .placement = NodeModel::Placement::Hanging}, restoring);
         }
-        nodeModel.hook = nullptr;
     }
-    if (_hookNode && _attached) {
-        _hookNode->removeChild(*_attached);
-    }
-    _hookNode = nullptr;
 }
 
 void VisualEffect::reattachToBody(Object &object, scene::ModelSceneNode &body) {
     for (auto &nodeModel : _nodeModels) {
-        if (!nodeModel.owner) {
+        if (nodeModel.placement == NodeModel::Placement::AtPoint) {
             continue;
         }
         const auto hook = visualSiteHook(object, body, nodeModel.site);
-        if (!hook) {
+        if (nodeModel.placement == NodeModel::Placement::Hanging) {
+            nodeModel.model.hangOn(hook);
             continue;
         }
-        nodeModel.hook = &hook->get();
-        if (nodeModel.followsPositionOnly) {
-            nodeModel.model->setLocalTransform(glm::translate(nodeModel.hook->origin()));
-            body.graph().addRoot(nodeModel.model);
+        nodeModel.followed = hook;
+        if (hook) {
+            nodeModel.model.standAt(glm::translate(hook.origin()));
         } else {
-            nodeModel.hook->addChild(*nodeModel.model);
+            nodeModel.model.takeOff();
         }
     }
     if (_attached) {
@@ -704,18 +637,15 @@ void VisualEffect::reattachToBody(Object &object, scene::ModelSceneNode &body) {
             attachment = modelAttachmentForProgram(program, object.game().isTSL());
         }
         assert(attachment && "attached model of a program without an attachment");
-        if (const auto hook = attachmentHook(body, program, attachment->hook)) {
-            _hookNode = &hook->get();
-            _hookNode->addChild(*_attached);
-        }
+        _attached.hangOn(attachmentHook(body, program, attachment->hook));
     }
 }
 
 void VisualEffect::updateNodeModels(float dt) {
     for (auto &nodeModel : _nodeModels) {
         // A model whose node its body lacks has no place to follow.
-        if (nodeModel.followsPositionOnly && nodeModel.hook) {
-            nodeModel.model->setLocalTransform(glm::translate(nodeModel.hook->origin()));
+        if (nodeModel.followed) {
+            nodeModel.model->setLocalTransform(glm::translate(nodeModel.followed.origin()));
         }
         if (nodeModel.impactRemaining > 0.0f) {
             nodeModel.impactRemaining -= dt;
@@ -844,11 +774,8 @@ EffectApplicationResult VisualEffect::present(Object &object, EffectInstance &in
             caster ? std::optional<std::reference_wrapper<const Object>>(*caster) : std::nullopt, object);
         if (beamRow) {
             _missedBeam = true;
-            auto standIn = graph ? _services.resource.models.get(kBeamStandInModel) : nullptr;
-            if (standIn) {
-                _beamEnd = graph->newModel(standIn, scene::ModelUsage::Projectile);
-                graph->addRoot(_beamEnd);
-                _beamEnd->setLocalTransform(glm::translate(missPoint));
+            if (graph) {
+                _beamEnd = scene::ShownModel(_services.resource.models.get(kBeamStandInModel), *graph, glm::translate(missPoint));
             }
         } else {
             _location = missPoint;
@@ -880,11 +807,10 @@ EffectApplicationResult VisualEffect::present(Object &object, EffectInstance &in
         if (!_beam && (!instance.restoring || _kept)) {
             if (_location) {
                 if (desc.locationModel) {
-                    startNodeModel(*graph, desc.locationModel, std::nullopt, VisualSite::Root, desc.orientationOff,
-                                   nullptr, position, instance.restoring);
+                    startNodeModel({.model = scene::ShownModel(desc.locationModel, *graph, glm::translate(position))}, instance.restoring);
                 }
             } else if (body) {
-                attachNodeModels(object, body, desc, instance.restoring);
+                attachNodeModels(object, *body, desc, instance.restoring);
             }
         }
         if (!_kept) {
@@ -947,8 +873,8 @@ void VisualEffect::onUpdate(Object &object, const EffectInstance &instance, floa
     }
     if (_beam) {
         const auto ends = resolveBeamEnds(object, instance);
-        if (ends.source && _node) {
-            _node->setLocalTransform(ends.source.transform());
+        if (ends.source && _beamModel) {
+            _beamModel->setLocalTransform(ends.source.transform());
         }
         for (auto *mesh : _beamMeshes) {
             mesh->setProjectedBeamTarget(ends.complete() ? ends.target : scene::Hook());

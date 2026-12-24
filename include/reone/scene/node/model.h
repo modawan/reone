@@ -215,6 +215,8 @@ public:
     ModelNodeSceneNode *getNodeByName(const std::string &name);
     /** The hook at the node of the name, or one that is gone when there is no such node. */
     Hook findHook(const std::string &name);
+    /** The hook at the model's root node. */
+    Hook rootHook();
 
     /**
      * Where the segment from \p from to \p to first meets a triangle of the
