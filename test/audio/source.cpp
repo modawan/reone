@@ -31,6 +31,22 @@ using namespace reone;
 using namespace reone::audio;
 using namespace reone::test;
 
+TEST(AudioSource, puts_a_clip_in_one_buffer_only_where_its_frames_are_alike_and_come_to_no_more_than_one_holds) {
+    // Three frames of ten samples of 16-bit stereo: 120 bytes.
+    const SampleFormat format {2, 44100, SampleType::Int16};
+    AudioClip clip;
+    for (int i = 0; i < 3; ++i) {
+        clip.add(AudioClip::Frame {format, ByteBuffer(40, '\0')});
+    }
+
+    EXPECT_EQ(120u, sizeInOneBuffer(clip));
+    EXPECT_EQ(120u, sizeInOneBuffer(clip, 120));
+    EXPECT_EQ(std::nullopt, sizeInOneBuffer(clip, 116));
+
+    clip.add(AudioClip::Frame {SampleFormat {2, 22050, SampleType::Int16}, ByteBuffer(40, '\0')});
+    EXPECT_EQ(std::nullopt, sizeInOneBuffer(clip));
+}
+
 // A sound decoded as it plays, heard on a device that plays only as far as
 // the test tells it to. A frame here is what the engine does in one: the
 // source is rendered, and then the device plays for the frame's length.
