@@ -84,6 +84,12 @@ public:
         _changed.wait(lock, [this]() { return _open; });
     }
 
+    /** Waits no longer than \p time. @return whether it was opened */
+    bool waitFor(std::chrono::milliseconds time) {
+        std::unique_lock<std::mutex> lock(_mutex);
+        return _changed.wait_for(lock, time, [this]() { return _open; });
+    }
+
 private:
     std::mutex _mutex;
     std::condition_variable _changed;

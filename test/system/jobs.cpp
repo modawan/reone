@@ -447,3 +447,183 @@ TEST(JobService, picks_default_workers_from_the_hardware_threads_keeping_two_bac
     EXPECT_EQ(2, defaultJobWorkers(4));
     EXPECT_EQ(8, defaultJobWorkers(64));
 }
+
+TEST(JobService, tells_whoever_asked_that_a_job_is_finished_once_its_state_and_value_are_there_to_read) {
+    HeldService held;
+    std::shared_ptr<JobOf<int>> job;
+    int told = 0;
+    JobState stateWhenTold = JobState::Waiting;
+    int valueWhenTold = 0;
+    int runningWhenTold = -1;
+    Gate toldOnce;
+    auto asked = request("sum");
+    asked.finished = [&]() {
+        stateWhenTold = job->state();
+        valueWhenTold = job->value();
+        // It is told with nothing of the service's held: the service can be asked.
+        runningWhenTold = held.jobs.stats().running;
+        ++told;
+        toldOnce.open();
+    };
+
+    // The worker is held, so the job is not run before it is kept here.
+    job = submitJob(held.jobs, std::move(asked), [](const JobContext &) { return 2 + 3; });
+    held.release();
+    EXPECT_TRUE(toldOnce.waitFor(std::chrono::seconds(10)));
+    held.jobs.shutdown();
+
+    EXPECT_EQ(1, told);
+    EXPECT_EQ(JobState::Done, stateWhenTold);
+    EXPECT_EQ(5, valueWhenTold);
+    EXPECT_EQ(0, runningWhenTold);
+}
+
+TEST(JobService, tells_of_a_job_that_failed_or_was_cancelled_as_of_one_that_is_done_and_not_of_one_it_turned_away) {
+    auto options = HeldService::oneWorker();
+    options.maxPending = {4, 1, 4};
+    HeldService held(options);
+    std::mutex mutex;
+    std::vector<std::string> told;
+    auto asked = [&](std::string name, const std::shared_ptr<Job> *job) {
+        auto asked = request(name);
+        asked.finished = [&mutex, &told, name, job]() {
+            std::lock_guard<std::mutex> lock(mutex);
+            told.push_back(name + ((*job)->finished() ? " finished" : " not finished"));
+        };
+        return asked;
+    };
+    std::shared_ptr<Job> cancelled, refused, failed;
+    const auto here = std::this_thread::get_id();
+    std::thread::id cancelledToldOn;
+
+    cancelled = std::make_shared<JobOf<void>>([](const JobContext &) {});
+    auto cancelledAsked = asked("cancelled", &cancelled);
+    cancelledAsked.finished = [inner = cancelledAsked.finished, &cancelledToldOn]() {
+        cancelledToldOn = std::this_thread::get_id();
+        inner();
+    };
+    held.jobs.submit(cancelled, std::move(cancelledAsked));
+    refused = std::make_shared<JobOf<void>>([](const JobContext &) {});
+    // The one place at its priority is the first job's.
+    held.jobs.submit(refused, asked("refused", &refused));
+    held.jobs.cancel(cancelled);
+    failed = std::make_shared<JobOf<void>>([](const JobContext &) { throw std::runtime_error("no such thing"); });
+    held.jobs.submit(failed, asked("failed", &failed));
+    held.release();
+    held.jobs.wait(failed);
+    // A worker tells of the job it ran after whoever waits for it is let go.
+    held.jobs.shutdown();
+
+    std::lock_guard<std::mutex> lock(mutex);
+    EXPECT_EQ((std::vector<std::string> {"cancelled finished", "failed finished"}), told);
+    EXPECT_EQ(JobState::Refused, refused->state());
+    EXPECT_EQ(JobState::Cancelled, cancelled->state());
+    EXPECT_EQ(JobState::Failed, failed->state());
+    // It is told of by the thread that ended it, as that returns.
+    EXPECT_EQ(here, cancelledToldOn);
+}
+
+TEST(JobService, keeps_nothing_of_whom_to_tell_of_a_job_it_turned_away) {
+    auto options = HeldService::oneWorker();
+    options.maxPending = {4, 1, 4};
+    HeldService held(options);
+    auto first = submitJob(held.jobs, request("first"), [](const JobContext &) {});
+    std::weak_ptr<int> watched;
+    // Made where it is handed over, so that nothing here holds a copy: a
+    // function moved from may keep what it held.
+    auto asked = [&watched]() {
+        auto kept = std::make_shared<int>(0);
+        watched = kept;
+        auto asked = request("turned away");
+        asked.finished = [kept]() {};
+        return asked;
+    };
+
+    auto refused = submitJob(held.jobs, asked(), [](const JobContext &) {});
+
+    EXPECT_EQ(JobState::Refused, refused->state());
+    // What it was to be told with went with the request.
+    EXPECT_TRUE(watched.expired());
+    held.release();
+}
+
+TEST(JobService, tells_the_others_of_the_jobs_it_cancels_together_though_one_told_throws) {
+    auto held = std::make_unique<HeldService>();
+    std::atomic_int told {0};
+    Gate bothTold;
+    auto counted = [&](std::string name) {
+        auto asked = request(std::move(name));
+        asked.finished = [&told, &bothTold]() {
+            if (++told == 2) {
+                bothTold.open();
+            }
+        };
+        return asked;
+    };
+    auto first = submitJob(held->jobs, counted("first"), [](const JobContext &) {});
+    auto throwing = request("throws");
+    throwing.finished = []() { throw std::runtime_error("broken"); };
+    auto second = submitJob(held->jobs, std::move(throwing), [](const JobContext &) {});
+    auto third = submitJob(held->jobs, counted("third"), [](const JobContext &) {});
+
+    // All three are cancelled as one, and told of as that lets go.
+    std::thread shutdown([&held]() { held->jobs.shutdown(); });
+    EXPECT_TRUE(bothTold.waitFor(std::chrono::seconds(10)));
+    held->release();
+    shutdown.join();
+
+    EXPECT_EQ(2, told);
+    EXPECT_EQ(JobState::Cancelled, second->state());
+}
+
+TEST(JobService, goes_on_with_its_work_after_a_finished_call_that_throws) {
+    JobService jobs(HeldService::oneWorker());
+    auto throwing = request("throws");
+    throwing.finished = []() { throw std::runtime_error("broken"); };
+    auto first = submitJob(jobs, std::move(throwing), [](const JobContext &) {});
+    jobs.wait(first);
+
+    auto second = submitJob(jobs, request("second"), [](const JobContext &) { return 7; });
+    jobs.wait(second);
+
+    EXPECT_EQ(JobState::Done, second->state());
+    EXPECT_EQ(7, second->value());
+    jobs.shutdown();
+}
+
+TEST(JobService, lets_a_finished_call_hand_over_and_cancel_jobs) {
+    HeldService held;
+    Gate nextRan;
+    std::shared_ptr<Job> later;
+    std::shared_ptr<Job> next;
+    auto asked = request("first");
+    asked.finished = [&]() {
+        held.jobs.cancel(later);
+        next = submitJob(held.jobs, request("next"), [&nextRan](const JobContext &) { nextRan.open(); });
+    };
+    // The worker is held, so the first job runs before the later one, which is less urgent.
+    later = submitJob(held.jobs, request("later", JobPriority::Speculative), [](const JobContext &) {});
+    auto first = submitJob(held.jobs, std::move(asked), [](const JobContext &) {});
+
+    held.release();
+
+    EXPECT_TRUE(nextRan.waitFor(std::chrono::seconds(10)));
+    EXPECT_EQ(JobState::Cancelled, later->state());
+    held.jobs.shutdown();
+}
+
+TEST(JobService, tells_of_the_jobs_it_cancels_as_it_shuts_down_before_it_waits_for_its_workers) {
+    auto held = std::make_unique<HeldService>();
+    Gate told;
+    auto asked = request("queued");
+    asked.finished = [&told]() { told.open(); };
+    auto queued = submitJob(held->jobs, std::move(asked), [](const JobContext &) {});
+
+    // Shutting down waits for the worker, which is held.
+    std::thread shutdown([&held]() { held->jobs.shutdown(); });
+    EXPECT_TRUE(told.waitFor(std::chrono::seconds(10)));
+
+    EXPECT_EQ(JobState::Cancelled, queued->state());
+    held->release();
+    shutdown.join();
+}

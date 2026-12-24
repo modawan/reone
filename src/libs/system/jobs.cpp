@@ -17,6 +17,7 @@
 
 #include "reone/system/jobs.h"
 
+#include "reone/system/logutil.h"
 #include "reone/system/profilezone.h"
 #include "reone/system/threadutil.h"
 
@@ -127,12 +128,15 @@ void JobService::submit(std::shared_ptr<Job> job, JobRequest request) {
 
     auto lane = laneOf(job->_priority);
     if (!hasRoom(lane)) {
+        // What it was to be told with is not kept: it goes with the request
+        // as this returns, the lock let go.
         _givenUp.push_back(std::move(job->_run));
         job->_run = nullptr;
         job->_state.store(JobState::Refused, std::memory_order_release);
         ++_stats.refused;
         return;
     }
+    job->_finished = std::move(request.finished);
     ++_stats.pending[lane];
     _unstarted.insert(job);
 
@@ -326,6 +330,7 @@ void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
     // This store is what hands the value and the failure to whoever reads
     // state(): both are written before it, and must stay before it.
     job->_state.store(outcome, std::memory_order_release);
+    tellFinished(*job);
     switch (outcome) {
     case JobState::Done:
         ++_stats.done;
@@ -351,6 +356,28 @@ void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
     letGo(followers);
     _letGo.push_back(std::move(job));
     _jobFinished.notify_all();
+}
+
+// A call that throws breaks its contract. It is made as a lock is let go,
+// where an exception would end the program, and on a worker, where there is
+// nobody to catch one: it is caught here and logged, and the others told.
+void JobService::tell(const std::vector<std::function<void()>> &calls) noexcept {
+    for (const auto &call : calls) {
+        try {
+            call();
+        } catch (const std::exception &e) {
+            error(std::string("A job's finished call threw: ") + e.what());
+        } catch (...) {
+            error("A job's finished call threw");
+        }
+    }
+}
+
+void JobService::tellFinished(Job &job) {
+    if (job._finished) {
+        _toTell.push_back(std::move(job._finished));
+        job._finished = nullptr;
+    }
 }
 
 void JobService::workerLoop() {
