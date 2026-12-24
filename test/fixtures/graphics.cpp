@@ -50,6 +50,14 @@ std::shared_ptr<Texture> makeTexture(int width, int height, PixelFormat format, 
     return texture;
 }
 
+std::shared_ptr<ModelNode> makeNode(uint16_t number, const std::string &name, bool animated, ModelNode *parent) {
+    auto node = std::make_shared<ModelNode>(number, name, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), animated, parent);
+    if (parent) {
+        parent->addChild(node);
+    }
+    return node;
+}
+
 } // namespace graphics
 
 } // namespace reone

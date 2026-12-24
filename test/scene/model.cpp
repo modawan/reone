@@ -416,25 +416,16 @@ TEST(ModelSceneNode, should_animate_whole_model_when_animation_root_names_a_miss
     EXPECT_NEAR(1.5f, rootPosition.z, 1e-5);
 }
 
+static void addPositionTrack(ModelNode &node, glm::vec3 end) {
+    node.vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
+    node.vectorTracks()[ControllerTypes::position].add(1.0f, end);
+}
+
 TEST(ModelSceneNode, should_animate_only_the_branch_an_animation_tree_holds) {
     // given: an animation rooted at "arm" holds, as a made animation does,
     // only the branch from the root down to "arm" and below it, with tracks
     // on "arm" and its child "hand"; the model also has a "leg".
     TestScene test;
-
-    auto makeNode = [](uint16_t number, const std::string &name, bool animated, ModelNode *parent) {
-        auto node = std::make_shared<ModelNode>(
-            number, name, glm::vec3(0.0f),
-            glm::quat(1.0f, 0.0f, 0.0f, 0.0f), animated, parent);
-        if (parent) {
-            parent->addChild(node);
-        }
-        return node;
-    };
-    auto addPositionTrack = [](ModelNode &node, glm::vec3 end) {
-        node.vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
-        node.vectorTracks()[ControllerTypes::position].add(1.0f, end);
-    };
 
     auto rootNode = makeNode(0, "root_node", true, nullptr);
     auto arm = makeNode(1, "arm", true, rootNode.get());
@@ -479,20 +470,6 @@ TEST(ModelSceneNode, should_not_animate_nodes_above_the_models_animation_root) {
     // given: a model whose animation root is its "body", below its root; the
     // animation carries tracks on both.
     TestScene test;
-
-    auto makeNode = [](uint16_t number, const std::string &name, bool animated, ModelNode *parent) {
-        auto node = std::make_shared<ModelNode>(
-            number, name, glm::vec3(0.0f),
-            glm::quat(1.0f, 0.0f, 0.0f, 0.0f), animated, parent);
-        if (parent) {
-            parent->addChild(node);
-        }
-        return node;
-    };
-    auto addPositionTrack = [](ModelNode &node, glm::vec3 end) {
-        node.vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
-        node.vectorTracks()[ControllerTypes::position].add(1.0f, end);
-    };
 
     auto rootNode = makeNode(0, "root_node", false, nullptr);
     makeNode(1, "body", true, rootNode.get());
@@ -1321,6 +1298,54 @@ TEST(ModelSceneNode, should_animate_every_node_of_a_number) {
     EXPECT_NEAR(shown, fixture.x("arm"), 1e-5);
     EXPECT_NEAR(shown, fixture.x("twin"), 1e-5);
     EXPECT_NEAR(4.0f, fixture.node->getNodeByName("twin")->localTransform()[3].y, 1e-5);
+}
+
+// A clip's node moves the node of its number under the node its parent moves,
+// so one number under two parents is two nodes. Of two in the clip under one
+// parent the first moves it. Nothing moves a node below one the clip lacks, or
+// one whose track has no keys.
+TEST(ModelSceneNode, should_match_a_node_under_the_parent_its_clip_has_it_under) {
+    const auto addKeyed = [](ModelNode &parent, uint16_t number, float x) {
+        auto node = makeNode(number, "", true, &parent);
+        node->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(x, 0.0f, 0.0f));
+        return node;
+    };
+    // The model has the clip's branches the other way round, and one more.
+    auto root = makeNode(0, "root", true, nullptr);
+    auto modelTail = makeNode(3, "tail", true, root.get());
+    makeNode(5, "tail_tip", true, modelTail.get());
+    auto modelRight = makeNode(2, "right", true, root.get());
+    makeNode(5, "right_tip", true, modelRight.get());
+    auto modelLeft = makeNode(1, "left", true, root.get());
+    makeNode(5, "left_tip", true, modelLeft.get());
+    makeNode(2, "left_other", true, modelLeft.get()); // the number of the clip's next branch
+    makeNode(6, "loose", true, root.get());
+    auto clipRoot = makeNode(0, "root", true, nullptr);
+    auto left = addKeyed(*clipRoot, 1, 10.0f);
+    addKeyed(*addKeyed(*left, 4, 20.0f), 5, 30.0f);
+    addKeyed(*left, 5, 1.0f);
+    auto right = addKeyed(*clipRoot, 2, 11.0f);
+    addKeyed(*right, 5, 2.0f);
+    addKeyed(*right, 5, 3.0f);
+    makeNode(6, "", true, clipRoot.get())->vectorTracks()[ControllerTypes::position];
+    auto clip = std::make_shared<Animation>("clip", 1.0f, 0.0f, "", clipRoot, std::vector<Animation::Event>());
+    TestScene test;
+    auto node = test.makeNode<ModelSceneNode>(std::make_shared<Model>("some_model", 0, root, std::vector<std::shared_ptr<Animation>> {clip}, "", 1.0f), ModelUsage::Creature);
+    node->init();
+    node->getNodeByName("loose")->setLocalTransform(glm::translate(glm::vec3(7.0f, 0.0f, 0.0f)));
+
+    node->playAnimation("clip", nullptr, AnimationProperties());
+    node->update(kReferenceFrameTime);
+
+    const auto x = [&node](const std::string &name) { return node->getNodeByName(name)->localTransform()[3].x; };
+    EXPECT_EQ(10.0f, x("left"));
+    EXPECT_EQ(1.0f, x("left_tip"));
+    EXPECT_EQ(0.0f, x("left_other"));
+    EXPECT_EQ(11.0f, x("right"));
+    EXPECT_EQ(2.0f, x("right_tip"));
+    EXPECT_EQ(0.0f, x("tail"));
+    EXPECT_EQ(0.0f, x("tail_tip"));
+    EXPECT_EQ(7.0f, x("loose"));
 }
 
 // A node's pose is its size, then its turn, then its place, in a clip as in a

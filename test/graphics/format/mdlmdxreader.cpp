@@ -127,6 +127,8 @@ TEST(MdlReader, should_load_mdl) {
 
 namespace {
 
+constexpr uint8_t kCurved = 16; // the flag of a controller whose rows carry handles
+
 std::shared_ptr<Model> readModel(test::ModelFiles files, MemoryReservation *memory = nullptr) {
     MemoryInputStream mdl(files.mdl);
     MemoryInputStream mdx(files.mdx);
@@ -135,10 +137,35 @@ std::shared_ptr<Model> readModel(test::ModelFiles files, MemoryReservation *memo
     return reader.model();
 }
 
+/** The numbers of a node and of those below it, in brackets after it. */
+std::string outline(const ModelNode &node) {
+    std::string result = std::to_string(node.number());
+    if (!node.children().empty()) {
+        result += "(";
+        for (const auto &child : node.children()) {
+            result += (child == node.children().front() ? "" : " ") + outline(*child);
+        }
+        result += ")";
+    }
+    return result;
+}
+
 /** What a clip gives a node at a time, or none where it keys no such value. */
 std::optional<glm::vec3> vectorAt(const Animation &clip, uint16_t number, ControllerType controller, float time) {
     glm::vec3 value;
     return clip.getNodeByNumber(number)->vectorValueAtTime(controller, time, value) ? std::make_optional(value) : std::nullopt;
+}
+
+std::optional<float> floatAt(const Animation &clip, uint16_t number, ControllerType controller, float time) {
+    float value;
+    return clip.getNodeByNumber(number)->floatValueAtTime(controller, time, value) ? std::make_optional(value) : std::nullopt;
+}
+
+std::optional<glm::quat> turnAt(const Animation &clip, uint16_t number, float time) {
+    const auto &tracks = clip.getNodeByNumber(number)->quaternionTracks();
+    const auto track = tracks.find(ControllerTypes::orientation);
+    glm::quat value;
+    return track != tracks.end() && track->second.valueAtTime(time, value) ? std::make_optional(value) : std::nullopt;
 }
 
 } // namespace
@@ -157,6 +184,53 @@ TEST(MdlReader, should_keep_unkeyed_animation_parents_and_sample_child_tracks) {
     glm::vec3 position;
     ASSERT_TRUE(model->getNodeByNumber(1));
     EXPECT_FALSE(model->getNodeByNumber(1)->vectorValueAtTime(ControllerTypes::position, 0.5f, position));
+}
+
+// Two clips of one model: each keeps its own nodes, nested as the file has
+// them, and each node its own tracks, whatever the nodes around it key.
+TEST(MdlReader, should_read_each_clip_with_its_own_nodes_and_tracks) {
+    // The values are arbitrary and all differ, so that no track passes for
+    // another.
+    // A place takes three numbers, so one that has a single number is none.
+    const test::FileNode finger {3,
+                                 {{ControllerTypes::position, 1, 1, {0.0f, /* */ 1.0f}},
+                                  {ControllerTypes::orientation, 4, 2, {0.0f, 1.0f, /* */ 0.0f, 0.0f, 0.0f, 1.0f, /* */ 1.0f, 0.0f, 0.0f, 0.0f}}},
+                                 {}};
+    const test::FileNode hand {2, {}, {finger}};
+    const test::FileNode arm {1, {{ControllerTypes::position, 3, 2, {0.0f, 1.0f, /* */ 0.0f, 2.0f, 4.0f, /* */ 2.0f, 4.0f, 8.0f}}}, {hand}};
+    const test::FileNode leg {4,
+                              {{ControllerTypes::alpha, 1, 3, {0.0f, 0.5f, 1.0f, /* */ 1.0f, 0.25f, 0.75f}},
+                               {ControllerTypes::selfIllumColor, 3 | kCurved, 1, {0.0f, /* */ 0.1f, 0.2f, 0.3f, 6.0f, 6.0f, 6.0f, 6.0f, 6.0f, 6.0f}},
+                               {ControllerTypes::position, 3 | kCurved, 2, {0.0f, 1.0f, /* */ 0.0f, 0.0f, 0.0f, 9.0f, 9.0f, 9.0f, 0.0f, 4.0f, 0.0f, /* */ 8.0f, 0.0f, 0.0f, 0.0f, 0.0f, 4.0f, 9.0f, 9.0f, 9.0f}}},
+                              {}};
+    const test::FileNode otherLeg {4, {{ControllerTypes::position, 3, 1, {0.0f, /* */ 5.0f, 6.0f, 7.0f}}}, {}};
+    const test::FileNode bare {0, {}, {{1, {}, {{2, {}, {{3, {}, {}}}}}}, {4, {}, {}}}};
+    const auto model = readModel(test::modelFiles("body", bare, {{"wave", {0, {}, {arm, leg}}}, {"kick", {0, {}, {otherLeg}}}}));
+    const auto wave = model->getAnimation("wave");
+    const auto kick = model->getAnimation("kick");
+    ASSERT_TRUE(wave);
+    ASSERT_TRUE(kick);
+
+    EXPECT_EQ("0(1(2(3)) 4)", outline(*wave->rootNode()));
+    EXPECT_EQ("0(4)", outline(*kick->rootNode()));
+
+    EXPECT_EQ(glm::vec3(1.0f, 3.0f, 6.0f), vectorAt(*wave, 1, ControllerTypes::position, 0.5f));
+    EXPECT_FALSE(turnAt(*wave, 1, 0.5f));
+    EXPECT_FALSE(vectorAt(*wave, 2, ControllerTypes::position, 0.5f));
+    EXPECT_FALSE(vectorAt(*wave, 3, ControllerTypes::position, 0.5f));
+    const auto turn = turnAt(*wave, 3, 0.5f);
+    ASSERT_TRUE(turn);
+    EXPECT_NEAR(std::sqrt(0.5f), turn->x, 1e-5f); // half way from no turn to half a turn about x
+    EXPECT_NEAR(std::sqrt(0.5f), turn->w, 1e-5f);
+
+    EXPECT_EQ(0.625f, floatAt(*wave, 4, ControllerTypes::alpha, 0.25f));
+    // Half way along the curve from (0, 0, 0) to (8, 0, 0), three eighths of
+    // the way to each handle: the first key's outgoing and the last one's
+    // incoming.
+    EXPECT_EQ(glm::vec3(4.0f, 1.5f, 1.5f), vectorAt(*wave, 4, ControllerTypes::position, 0.5f));
+
+    EXPECT_EQ(glm::vec3(5.0f, 6.0f, 7.0f), vectorAt(*kick, 4, ControllerTypes::position, 0.5f));
+    EXPECT_FALSE(floatAt(*kick, 4, ControllerTypes::alpha, 0.5f));
 }
 
 TEST(MdlReader, should_map_only_skin_bone_map_entries_that_are_bones) {
@@ -335,6 +409,20 @@ TEST(MdlReader, should_hold_what_a_model_is_read_into_and_give_up_when_there_is_
     EXPECT_THROW(reader.load(), MemoryBudgetExceededException);
     EXPECT_FALSE(reader.model());
     EXPECT_LE(tight->reserved(), tight->limit());
+}
+
+TEST(MdlReader, should_hold_the_keys_of_an_animation_too) {
+    constexpr uint16_t kKeys = 1000; // enough to outweigh the rest of the model
+    const auto held = [](const std::vector<test::FileTrack> &tracks) {
+        MemoryReservation reservation(std::make_shared<MemoryBudget>(1024 * 1024));
+        EXPECT_TRUE(readModel(test::modelFiles("body", test::FileNode {}, {{"wave", {0, tracks, {}}}}), &reservation));
+        return reservation.bytes();
+    };
+
+    // A key of a curved place is a time, a place and two handles.
+    constexpr size_t kCurvedKey = 1 + 3 * 3;
+    const auto curved = held({{ControllerTypes::position, 3 | kCurved, kKeys, std::vector<float>(kKeys * kCurvedKey)}}) - held({});
+    EXPECT_GE(curved, kKeys * kCurvedKey * sizeof(float));
 }
 
 namespace {
