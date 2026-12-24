@@ -565,6 +565,15 @@ static constexpr int kRunTurnRightAnimationId = 10087;
 static constexpr int kDeadAnimationId = 10006;
 static constexpr int kDead1AnimationId = 10008;
 static constexpr int kDead3AnimationId = 10156;
+
+// The dead pose an animation ID names: the second, when it names none.
+template <class Pose>
+static Pose deadPoseOf(int animation) {
+    return animation == kDeadAnimationId    ? Pose::Dead
+           : animation == kDead3AnimationId ? Pose::Dead3
+                                            : Pose::Dead1;
+}
+
 static constexpr int kHeadTurnLeftAnimationId = 10053;
 static constexpr int kHeadTurnRightAnimationId = 10054;
 static constexpr int kPauseScratchHeadAnimationId = 10055;
@@ -4130,7 +4139,10 @@ void Creature::followAbilityPool(const EffectInstance &effect, int previousMaxim
     const bool killed = isTemporarilyDead()
                             ? !dyingBefore
                             : !partyMember && !deadBefore && hitPointsAtDeathThreshold();
-    if (!killed) {
+    // A creature whose saved effects are coming back does not die again: its
+    // pools follow them once they are all back, and it ends as dead as its
+    // record has it.
+    if (!killed || (_poolsAwaitingEffects && isRestoringSavedRuntime())) {
         return;
     }
     auto death = std::make_shared<DeathEffect>(false, true, false);
@@ -4231,9 +4243,16 @@ void Creature::followLiveMaxima() {
     if (!isRestoringSavedRuntime()) {
         _poolsAwaitingEffects.reset();
     }
-    // One that counted as dead only until now does not lie dead.
-    if (liesDead() && !_dead) {
-        _deathPose.reset();
+    // The creature lies as its vitality now has it, without dying again. One
+    // that counted as dead only until now gets up, as one raised does; a
+    // saved one that turns out dead or downed lies in the pose it was saved in.
+    if (currentHitPoints() > 0) {
+        if (liesDead()) {
+            _deathPose.reset();
+            _animDirty = true;
+        }
+    } else if (isRestoringSavedRuntime() && !liesDead() && (_dead || isTemporarilyDead())) {
+        _deathPose = deadPoseOf<DeathPose>(_savedScriptLoop.value_or(kDead1AnimationId));
         _animDirty = true;
     }
 }
@@ -12245,9 +12264,7 @@ void Creature::deserializeRecord(
     if (_dead) {
         int32_t animation = kDead1AnimationId;
         gff.readInt(animation, "Animation");
-        _deathPose = animation == kDeadAnimationId    ? DeathPose::Dead
-                     : animation == kDead3AnimationId ? DeathPose::Dead3
-                                                      : DeathPose::Dead1;
+        _deathPose = deadPoseOf<DeathPose>(animation);
     }
     if (int32_t animation = kPauseAnimationId;
         gff.readInt(animation, "Animation") && animation != kPauseAnimationId &&
