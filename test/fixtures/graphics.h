@@ -23,6 +23,7 @@
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/framebuffer.h"
 #include "reone/graphics/meshregistry.h"
+#include "reone/graphics/modelnode.h"
 #include "reone/graphics/pbrtextures.h"
 #include "reone/graphics/shaderregistry.h"
 #include "reone/graphics/statistic.h"
@@ -212,6 +213,9 @@ private:
 
     std::unique_ptr<GraphicsServices> _services;
 };
+
+/** A node of a model or of an animation at rest at its parent's place and added to the parent, when given. */
+std::shared_ptr<ModelNode> makeNode(uint16_t number, const std::string &name, bool animated, ModelNode *parent);
 
 } // namespace graphics
 

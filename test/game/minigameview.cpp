@@ -67,3 +67,45 @@ TEST(MinigameAnimator, a_pose_sits_under_the_script_layers_and_replaces_the_last
     // The script's layer ran through all of it.
     EXPECT_TRUE(bike.isAnimationPlaying("gear1"));
 }
+
+// A dashboard's readouts: a clip a script plays takes the place of one that
+// moves the same nodes, and runs beside one that moves others. Each has every
+// node, moved or not.
+TEST(MinigameAnimator, a_clip_replaces_only_one_that_moves_the_same_nodes) {
+    TestScene test;
+
+    const auto makeClip = [](const std::string &name, bool dial, bool radar) {
+        auto root = makeNode(0, "root_node", true, nullptr);
+        auto dialNode = makeNode(1, "dial", true, root.get());
+        auto radarNode = makeNode(2, "radar", true, root.get());
+        if (dial) {
+            dialNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(1.0f));
+        }
+        if (radar) {
+            radarNode->quaternionTracks()[ControllerTypes::orientation].add(0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        }
+        return std::make_shared<Animation>(name, 1.0f, 0.0f, "", root, std::vector<Animation::Event>());
+    };
+    auto root = makeNode(0, "root_node", true, nullptr);
+    makeNode(1, "dial", true, root.get());
+    makeNode(2, "radar", true, root.get());
+    std::vector<std::shared_ptr<Animation>> clips {makeClip("secone3", true, false), makeClip("secone4", true, false),
+                                                   makeClip("hudrot_010", false, true), makeClip("both", true, true)};
+    const auto hudNode = test.makeNode<ModelSceneNode>(std::make_shared<Model>("hud", 0, root, clips, "", 1.0f), ModelUsage::Placeable);
+    auto &hud = *hudNode;
+    hud.init();
+
+    MinigameAnimator animator;
+    animator.play(hud, "SecOne3", true, false, true);
+    animator.play(hud, "HudRot_010", true, false, true);
+    EXPECT_TRUE(hud.isAnimationPlaying("secone3"));
+
+    animator.play(hud, "SecOne4", true, false, true);
+    EXPECT_FALSE(hud.isAnimationPlaying("secone3"));
+    EXPECT_TRUE(hud.isAnimationPlaying("secone4"));
+    EXPECT_TRUE(hud.isAnimationPlaying("hudrot_010"));
+
+    // It moves the nodes of both, which neither does alone.
+    animator.play(hud, "both", true, false, true);
+    EXPECT_EQ(hud.animationChannelCount(), 3u);
+}
