@@ -48,10 +48,6 @@ constexpr uint32_t kExtensionSize = 22;
  */
 constexpr std::string_view kSubFormatEnd {"\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71", 14};
 
-/** The speakers an extensible format names: these for one channel, or for two. */
-constexpr uint32_t kFrontCenterSpeaker = 0x4;
-constexpr uint32_t kFrontLeftAndRightSpeakers = 0x1 | 0x2;
-
 /**
  * The samples of a WAV's data chunk, read from the stream a run at a time.
  * What a run is made of is left to the format.
@@ -390,7 +386,11 @@ WavAudioFormat WavReader::loadFormatExtension(const ChunkHeader &chunk) {
         throw ValidationException("WAV: extensible: invalid extension size: " + std::to_string(extensionSize));
     }
     uint16_t validBitsPerSample = _wav.readUint16();
-    uint32_t channelMask = _wav.readUint32();
+    // Which speakers the channels are for is not looked at. One channel is
+    // played as one whichever speaker it names: each half of a stereo sound
+    // split in two names its own side. Two are left and right in the order
+    // they are stored, as in a format that names none.
+    _wav.skipBytes(4);
     auto subFormat = static_cast<WavAudioFormat>(_wav.readUint16());
     auto subFormatEnd = _wav.readBytes(static_cast<int>(kSubFormatEnd.size()));
 
@@ -403,11 +403,6 @@ WavAudioFormat WavReader::loadFormatExtension(const ChunkHeader &chunk) {
     if (validBitsPerSample == 0 || validBitsPerSample > _bitsPerSample ||
         (subFormat == WavAudioFormat::IEEEFloat && validBitsPerSample != _bitsPerSample)) {
         throw ValidationException("WAV: extensible: invalid valid bits per sample: " + std::to_string(validBitsPerSample));
-    }
-    // No speakers named leaves the channels in their usual order. Named, they
-    // are to be the ones one channel or two are played through.
-    if (channelMask != 0 && channelMask != (_channelCount == 1 ? kFrontCenterSpeaker : kFrontLeftAndRightSpeakers)) {
-        throw ValidationException("WAV: extensible: unsupported channel layout: " + std::to_string(channelMask));
     }
     return subFormat;
 }
