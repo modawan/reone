@@ -327,6 +327,7 @@ void IncrementalClip::submit() {
     JobRequest request;
     request.name = "Decode sound " + _name;
     request.priority = JobPriority::Demand;
+    request.finished = _jobFinished;
     ++_stats.jobs;
     _job = submitJob(_jobs, std::move(request), [decoding = _decoding, name = _name, seconds = _jobSeconds, loop = _loop, startOver = _startOver](const JobContext &context) {
         // How many runs with no samples a job takes from a decoder before
