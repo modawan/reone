@@ -33,9 +33,11 @@
 #include "reone/game/d20/class.h"
 #include "reone/game/d20/classes.h"
 #include "reone/game/effect/abilityincrease.h"
+#include "reone/game/effect/beam.h"
 #include "reone/game/effect/bonusfeat.h"
 #include "reone/game/effect/invisibility.h"
 #include "reone/game/effect/trueseeing.h"
+#include "reone/game/effect/visual.h"
 #include "reone/game/equipmentrules.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/actionbar.h"
@@ -66,6 +68,7 @@
 #include "reone/game/object/waypoint.h"
 #include "reone/game/pathfinder.h"
 #include "reone/game/player.h"
+#include "reone/game/projectiles.h"
 #include "reone/game/reputes.h"
 #include "reone/game/room.h"
 #include "reone/game/saveprovenance.h"
@@ -88,6 +91,7 @@
 #include "reone/resource/gff.h"
 #include "reone/resource/layout.h"
 #include "reone/resource/parser/gff/are.h"
+#include "reone/resource/provider/2das.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/dummy.h"
@@ -2281,8 +2285,7 @@ struct ShownConversation {
 };
 
 // Appearance 1 gives a creature model "body_b", the replacement given here.
-void expectBodySwap(TestEngine &engine, const std::shared_ptr<graphics::Model> &replacement) {
-    testSceneGraph(engine);
+void serveBodySwap(TestEngine &engine, const std::shared_ptr<graphics::Model> &replacement) {
     TwoDA::Builder appearances;
     appearances.columns({"modeltype", "walkdist", "rundist", "footsteptype", "envmap", "race", "racetex"});
     appearances.row({"S", "1", "1", "-1", "", "body_a", ""});
@@ -2292,6 +2295,11 @@ void expectBodySwap(TestEngine &engine, const std::shared_ptr<graphics::Model> &
         .WillRepeatedly(Return(std::shared_ptr<TwoDA>(appearances.build())));
     EXPECT_CALL(engine.resourceModule().models(), get("body_b"))
         .WillRepeatedly(Return(replacement));
+}
+
+void expectBodySwap(TestEngine &engine, const std::shared_ptr<graphics::Model> &replacement) {
+    testSceneGraph(engine);
+    serveBodySwap(engine, replacement);
 }
 
 // The dialoganimations.2da rows as the animations owner gives them: 227 rows,
@@ -9590,4 +9598,581 @@ TEST(Item, should_fall_back_to_the_base_items_default_model_and_icon) {
     EXPECT_EQ(defaultIcon, withoutItsOwn->icon());
     EXPECT_EQ("w_blaster_002", withItsOwn->modelResRef());
     EXPECT_EQ(ownIcon, withItsOwn->icon());
+}
+
+static constexpr int kTestVisual = 7; // arbitrary, not a row that code treats apart
+// Visual programs that hang a model on a body.
+static constexpr int kResistProgram = 1202;
+static constexpr int kMedalProgram = 1700;
+
+// What the game shows on a body for a while, in a scene of its own: the models
+// of visual effects, sparks, and the visuals of casts and special attacks.
+class ShownOnBody : public testing::Test {
+public:
+    explicit ShownOnBody(GameID gameId = GameID::KotOR) {
+        engine.init();
+        game = std::make_unique<Game>(gameId, "", engine.options(), engine.services(), console);
+        scene = std::make_unique<DialogAnimScene>(engine);
+        EXPECT_CALL(engine.sceneModule().graphs(), get(_))
+            .Times(AnyNumber())
+            .WillRepeatedly(ReturnRef(scene->graph));
+        EXPECT_CALL(engine.gameModule().visualEffects(), get(_))
+            .Times(AnyNumber())
+            .WillRepeatedly(Invoke([this](uint32_t id) -> std::optional<std::reference_wrapper<const VisualEffectDesc>> {
+                const auto row = rows.find(id);
+                return row != rows.end() ? std::make_optional(std::cref(row->second)) : std::nullopt;
+            }));
+        area = game->newArea();
+        TestGameModule::setActiveModuleArea(*game, area);
+        creature = scene->newCreature(*game, engine, 1, "target", makeBody("body_a", hooks));
+        scene->graph.addRoot(modelNodeOf(creature));
+        creature->setPosition(glm::vec3(0.0f));
+    }
+
+    // A body with these hooks, each at its own place.
+    static std::shared_ptr<graphics::Model> makeBody(std::string name, const std::vector<std::string> &hooks) {
+        std::vector<std::pair<std::string, glm::vec3>> places;
+        for (const auto &hook : hooks) {
+            places.emplace_back(hook, hookPlace(hook));
+        }
+        return scene::makeHookedModel(std::move(name), places);
+    }
+
+    // The heights are arbitrary, and differ so that no hook passes for another.
+    static glm::vec3 hookPlace(const std::string &hook) {
+        static const std::map<std::string, float> heights {{"impact", 1.0f}, {"talkdummy", 1.75f}, {"headconjure", 2.0f}, {"handconjure", 1.25f}, {"rhand", 0.75f}, {"bullethook", 0.25f}, {"medalhook", 1.5f}, {"maskhook", 1.875f}, {"head_g", 1.625f}, {"freelookhook", 1.6875f}, {"camerahook", 1.5625f}};
+        return glm::vec3(0.0f, 0.5f, heights.at(hook));
+    }
+
+    static void collect(const scene::SceneNode &node, const std::string &name, std::vector<const scene::SceneNode *> &found) {
+        if (node.type() == scene::SceneNodeType::Model && static_cast<const scene::ModelSceneNode &>(node).model().name() == name) {
+            found.push_back(&node);
+        }
+        for (const auto *child : node.children()) {
+            collect(*child, name, found);
+        }
+    }
+
+    // The nodes of the scene that show the model of that name.
+    std::vector<const scene::SceneNode *> shown(const std::string &name) const {
+        std::vector<const scene::SceneNode *> found;
+        for (const auto *root : scene::standingModels(scene->graph)) {
+            collect(*root, name, found);
+        }
+        return found;
+    }
+
+    // Where the one model of that name stands, or none when it isn't in the scene.
+    std::optional<glm::vec3> placeOf(const std::string &name) const {
+        const auto found = shown(name);
+        EXPECT_LE(found.size(), 1u) << name;
+        return found.empty() ? std::nullopt : std::make_optional(found.front()->origin());
+    }
+
+    // The way it faces, along its Y axis.
+    glm::vec3 facingOf(const std::string &name) const {
+        const auto found = shown(name);
+        return found.empty() ? glm::vec3(0.0f) : glm::vec3(found.front()->absoluteTransform()[1]);
+    }
+
+    // A clip that moves nothing, so that where a model stands is its hook's doing.
+    static std::shared_ptr<graphics::Animation> makeStillClip(std::string name, float length) {
+        return graphics::newClip(std::move(name), length, 0.0f, "", nullptr, std::vector<graphics::Animation::Event>());
+    }
+
+    // Builds the creature's body anew, as when it takes up a weapon, from the
+    // model last swapped in.
+    void rebuildBody() {
+        creature->changeAppearance(1);
+    }
+
+    void swapBody(const std::vector<std::string> &newHooks) {
+        serveBodySwap(engine, makeBody("body_b", newHooks));
+        rebuildBody();
+    }
+
+    // Serves a model under its own name.
+    void serveModel(const std::shared_ptr<graphics::Model> &model) {
+        EXPECT_CALL(engine.resourceModule().models(), get(model->name())).WillRepeatedly(Return(model));
+    }
+
+    // Puts a weapon with a bullet hook, which fires bolts with a muzzle flash,
+    // in the creature's right hand.
+    std::shared_ptr<Item> armRightHand() {
+        TwoDA::Builder baseItems;
+        baseItems.columns({"equipableslots", "itemclass", "ammunitiontype"});
+        baseItems.row({"48", "w_blaster", "1"}); // either hand
+        EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(baseItems.build())));
+        TwoDA::Builder ammunition;
+        ammunition.columns({"model", "muzzleflash"});
+        ammunition.row({"", ""});
+        ammunition.row({"fx_bolt", "fx_flash"});
+        EXPECT_CALL(engine.resourceModule().twoDas(), get("ammunitiontypes"))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(ammunition.build())));
+        serveModel(makeModel("fx_bolt", {}));
+        serveModel(makeModel("fx_flash", {makeStillClip("impact", 1.0f)}));
+        serveModel(makeBody("w_blaster_001", {"bullethook"}));
+        auto weapon = makeItem(*game, "g_w_blaster", 0, 1);
+        EXPECT_TRUE(creature->equip(InventorySlots::rightWeapon, weapon));
+        return weapon;
+    }
+
+    // Makes the test visual a beam, of one mesh.
+    void serveBeam() {
+        static constexpr int kLightningProgram = 608;
+        rows[kTestVisual].progFXDuration = kLightningProgram;
+        auto beam = makeTexturedModel("v_lightns_dur", "hook", {""});
+        beam->getNodeByName("mesh0")->mesh()->beaming = true;
+        serveModel(beam);
+    }
+
+    bool isBeamDrawn() const {
+        // Its root, and the mesh after the hook on it.
+        const auto &parts = shown("v_lightns_dur").front()->children().front()->children();
+        return static_cast<const scene::MeshSceneNode *>(parts.back())->shouldRender();
+    }
+
+    void applyVisual(int id, DurationType type, const std::shared_ptr<Object> &source = nullptr) {
+        auto visual = std::make_shared<VisualEffect>(id, false, engine.services());
+        if (source) {
+            visual->setSaveFacingCreator(source);
+        }
+        creature->applyEffect(visual, type);
+    }
+
+    TestEngine engine;
+    StubConsole console;
+    std::unique_ptr<DialogAnimScene> scene; // outlives the game, whose objects stand in it
+    std::unique_ptr<Game> game;
+    std::map<uint32_t, VisualEffectDesc> rows;
+    const std::vector<std::string> hooks {"impact", "talkdummy", "headconjure", "handconjure", "rhand", "medalhook", "maskhook"};
+    std::shared_ptr<Area> area;
+    std::shared_ptr<TestCreature> creature;
+};
+
+TEST_F(ShownOnBody, the_models_of_a_visual_go_and_turn_with_the_hooks_they_hang_from) {
+    rows[kTestVisual].rootMediumModel = {.named = true, .model = makeModel("fx_root", {})};
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {});
+    rows[kTestVisual].headModel = makeModel("fx_head", {});
+
+    applyVisual(kTestVisual, DurationType::Permanent);
+
+    EXPECT_EQ(glm::vec3(0.0f), placeOf("fx_root"));
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_impact"));
+    EXPECT_EQ(hookPlace("talkdummy"), placeOf("fx_head"));
+
+    // Turned to face along -X, a hook ahead of the body is on that side of it.
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    creature->setFacing(glm::half_pi<float>());
+    const auto moved = placeOf("fx_impact");
+    ASSERT_TRUE(moved);
+    EXPECT_LT(glm::distance(glm::vec3(9.5f, 20.0f, 1.0f), *moved), 1e-4f);
+    EXPECT_LT(glm::distance(glm::vec3(-1.0f, 0.0f, 0.0f), facingOf("fx_impact")), 1e-4f);
+}
+
+TEST_F(ShownOnBody, a_visual_without_orientation_follows_the_place_of_its_hook_alone) {
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {});
+    rows[kTestVisual].orientationOff = true;
+    applyVisual(kTestVisual, DurationType::Permanent);
+
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    creature->setFacing(glm::half_pi<float>());
+    creature->update(0.0f);
+
+    const auto moved = placeOf("fx_impact");
+    ASSERT_TRUE(moved);
+    EXPECT_LT(glm::distance(glm::vec3(9.5f, 20.0f, 1.0f), *moved), 1e-4f);
+    EXPECT_LT(glm::distance(glm::vec3(0.0f, 1.0f, 0.0f), facingOf("fx_impact")), 1e-4f);
+}
+
+TEST_F(ShownOnBody, a_rebuilt_body_takes_a_visual_back_on_the_hooks_it_has) {
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {});
+    rows[kTestVisual].headModel = makeModel("fx_head", {});
+    applyVisual(kTestVisual, DurationType::Permanent);
+    const auto before = shown("fx_impact");
+    ASSERT_EQ(1u, before.size());
+
+    swapBody({"impact"});
+
+    EXPECT_EQ(before, shown("fx_impact")) << "the same one, carrying on where it was";
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_impact"));
+    EXPECT_FALSE(placeOf("fx_head")) << "the new body has no such hook";
+
+    swapBody(hooks);
+    EXPECT_EQ(hookPlace("talkdummy"), placeOf("fx_head")) << "a later body has it again";
+}
+
+TEST_F(ShownOnBody, a_visual_without_orientation_comes_back_on_a_rebuilt_body_too) {
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {});
+    rows[kTestVisual].orientationOff = true;
+    applyVisual(kTestVisual, DurationType::Permanent);
+
+    swapBody({"talkdummy"});
+    EXPECT_FALSE(placeOf("fx_impact"));
+    creature->update(0.0f);
+    EXPECT_FALSE(placeOf("fx_impact"));
+
+    swapBody(hooks);
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_impact"));
+    const glm::vec3 away(10.0f, 20.0f, 0.0f);
+    creature->setPosition(away);
+    creature->update(0.0f);
+    EXPECT_EQ(away + hookPlace("impact"), placeOf("fx_impact"));
+}
+
+TEST_F(ShownOnBody, a_visual_leaves_the_scene_when_its_effect_goes) {
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {});
+    rows[kTestVisual].headModel = makeModel("fx_head", {});
+    applyVisual(kTestVisual, DurationType::Permanent);
+    ASSERT_TRUE(placeOf("fx_impact"));
+
+    creature->clearAllEffects();
+    // Without a cessation clip its models go at once or after a hold of a few
+    // seconds.
+    for (int i = 0; i < 10; ++i) {
+        creature->update(1.0f);
+    }
+
+    EXPECT_FALSE(placeOf("fx_impact"));
+    EXPECT_FALSE(placeOf("fx_head"));
+}
+
+TEST_F(ShownOnBody, a_spark_keeps_its_turn_and_follows_its_hook_while_it_plays) {
+    rows[kTestVisual].impactModel = makeModel("fx_spark", {makeStillClip("impact", 1.0f)});
+    area->presentHitSpark(*creature, kTestVisual, glm::vec3(1.0f, 0.0f, 0.0f), "impact");
+    const auto facing = facingOf("fx_spark");
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_spark"));
+
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    creature->setFacing(glm::half_pi<float>());
+    TestGameModule::updateReleasedPresentation(*area, 0.5f);
+    const auto followed = placeOf("fx_spark");
+    ASSERT_TRUE(followed);
+    EXPECT_LT(glm::distance(glm::vec3(9.5f, 20.0f, 1.0f), *followed), 1e-4f);
+    EXPECT_LT(glm::distance(facing, facingOf("fx_spark")), 1e-4f);
+
+    // Its clip over, what is left in the air stays there, for a while.
+    TestGameModule::updateReleasedPresentation(*area, 0.75f);
+    creature->setPosition(glm::vec3(0.0f));
+    TestGameModule::updateReleasedPresentation(*area, 0.25f);
+    EXPECT_EQ(followed, placeOf("fx_spark"));
+    TestGameModule::updateReleasedPresentation(*area, kImpactModelHold);
+    EXPECT_FALSE(placeOf("fx_spark"));
+}
+
+TEST_F(ShownOnBody, a_spark_stays_where_it_is_when_a_rebuilt_body_lacks_its_hook) {
+    rows[kTestVisual].impactModel = makeModel("fx_spark", {makeStillClip("impact", 1.0f)});
+    area->presentHitSpark(*creature, kTestVisual, glm::vec3(1.0f, 0.0f, 0.0f), "impact");
+
+    swapBody({"talkdummy"});
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    TestGameModule::updateReleasedPresentation(*area, 0.25f);
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_spark"));
+
+    swapBody(hooks);
+    TestGameModule::updateReleasedPresentation(*area, 0.25f);
+    EXPECT_EQ(glm::vec3(10.0f, 20.0f, 0.0f) + hookPlace("impact"), placeOf("fx_spark")) << "a later body has it again";
+}
+
+TEST_F(ShownOnBody, what_an_area_shows_leaves_the_scene_with_it) {
+    rows[kTestVisual].impactModel = makeModel("fx_spark", {});
+    rows[kTestVisual].locationModel = makeModel("fx_point", {});
+    auto leaving = std::make_shared<Area>(game->newArea()->id(), "", *game, engine.services());
+    leaving->presentHitSpark(*creature, kTestVisual, glm::vec3(1.0f, 0.0f, 0.0f), "impact");
+    leaving->presentVisualAt(kTestVisual, glm::vec3(1.0f, 2.0f, 3.0f));
+    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), placeOf("fx_point"));
+    ASSERT_TRUE(placeOf("fx_spark"));
+
+    leaving.reset();
+
+    EXPECT_FALSE(placeOf("fx_point"));
+    EXPECT_FALSE(placeOf("fx_spark"));
+}
+
+TEST_F(ShownOnBody, the_visuals_of_a_cast_hang_from_head_hand_and_root_in_turn) {
+    Spell spell;
+    spell.conjureVisuals = {"fx_head", "fx_hand", ""};
+    spell.castVisuals = {"", "", "fx_cast"};
+    serveModel(makeModel("fx_head", {}));
+    serveModel(makeModel("fx_hand", {makeStillClip("fade", 1.0f)}));
+    serveModel(makeModel("fx_cast", {}));
+    auto &visuals = creature->spellCastVisuals();
+
+    visuals.showConjure(*creature, spell);
+    EXPECT_EQ(hookPlace("headconjure"), placeOf("fx_head"));
+    EXPECT_EQ(hookPlace("handconjure"), placeOf("fx_hand"));
+
+    // The one with a fade goes once it has played, the other after a while.
+    visuals.showCast(*creature, spell);
+    EXPECT_EQ(glm::vec3(0.0f), placeOf("fx_cast"));
+    modelNodeOf(creature)->update(1.5f);
+    visuals.update(0.1f);
+    EXPECT_FALSE(placeOf("fx_hand"));
+    EXPECT_TRUE(placeOf("fx_head"));
+
+    visuals.clear();
+    EXPECT_FALSE(placeOf("fx_head"));
+    EXPECT_FALSE(placeOf("fx_cast"));
+}
+
+TEST_F(ShownOnBody, the_visual_of_a_special_attack_hangs_from_the_weapon_and_goes_with_it) {
+    static constexpr int kImprovedPowerBlastVisual = 4013;
+    rows[kImprovedPowerBlastVisual].impactModel = makeModel("fx_attack", {makeStillClip("impact", 1.0f)});
+    swapBody(hooks);
+    const auto weapon = armRightHand();
+    auto &visuals = creature->specialAttackVisuals();
+    const glm::vec3 grip = hookPlace("rhand");
+
+    visuals.show(*creature, FeatType::ImprovedPowerBlast, false);
+    EXPECT_EQ(grip, placeOf("fx_attack")) << "the weapon's root";
+    visuals.show(*creature, FeatType::ImprovedPowerBlast, true);
+    EXPECT_EQ(grip + hookPlace("bullethook"), placeOf("fx_attack")) << "one a weapon, now at its muzzle";
+
+    const auto before = shown("fx_attack");
+    rebuildBody();
+    EXPECT_EQ(before, shown("fx_attack")) << "carried over a rebuilt body";
+    EXPECT_EQ(grip + hookPlace("bullethook"), placeOf("fx_attack"));
+
+    modelNodeOf(creature)->update(1.5f);
+    visuals.update();
+    EXPECT_FALSE(placeOf("fx_attack")) << "its clip has played";
+
+    visuals.show(*creature, FeatType::ImprovedPowerBlast, true);
+    ASSERT_TRUE(placeOf("fx_attack"));
+    serveModel(makeBody("w_blaster_001", {}));
+    rebuildBody();
+    EXPECT_FALSE(placeOf("fx_attack")) << "the weapon has no muzzle now";
+    serveModel(makeBody("w_blaster_001", {"bullethook"}));
+    rebuildBody();
+    EXPECT_FALSE(placeOf("fx_attack")) << "one that went does not come back";
+
+    visuals.show(*creature, FeatType::ImprovedPowerBlast, true);
+    ASSERT_TRUE(placeOf("fx_attack"));
+    creature->takeEquippedItem(weapon);
+    EXPECT_FALSE(placeOf("fx_attack")) << "the weapon has left the hand";
+}
+
+TEST_F(ShownOnBody, a_bolt_leaves_the_muzzle_and_its_flash_keeps_to_it_while_it_plays) {
+    swapBody(hooks);
+    const auto weapon = armRightHand();
+    const auto target = scene->newCreature(*game, engine, 2, "other", makeBody("body_c", hooks));
+    const glm::vec3 muzzle = hookPlace("rhand") + hookPlace("bullethook");
+    SafeProjectileShot shot;
+    shot.endpoint = muzzle + glm::vec3(0.0f, 16.0f, 0.0f);
+    shot.delayMilliseconds = 2000;
+    TwoDAs twoDas(engine.services().resource.resources); // never read: only discharges look anything up
+    Projectiles projectiles(twoDas);
+
+    projectiles.launchSafeProjectile(*creature, *target, *weapon, shot, *game, engine.services());
+    EXPECT_EQ(muzzle, placeOf("fx_bolt"));
+    EXPECT_EQ(muzzle, placeOf("fx_flash"));
+
+    const glm::vec3 away(10.0f, 20.0f, 0.0f);
+    creature->setPosition(away);
+    projectiles.update(0.5f, *game, engine.services());
+    EXPECT_EQ(muzzle + glm::vec3(0.0f, 4.0f, 0.0f), placeOf("fx_bolt")) << "a quarter of the way";
+    EXPECT_EQ(away + muzzle, placeOf("fx_flash"));
+
+    // Its clip over, what is left in the air stays there, for a while.
+    projectiles.update(0.75f, *game, engine.services());
+    creature->setPosition(glm::vec3(0.0f));
+    projectiles.update(0.25f, *game, engine.services());
+    EXPECT_EQ(away + muzzle, placeOf("fx_flash"));
+    projectiles.update(kImpactModelHold, *game, engine.services());
+    EXPECT_FALSE(placeOf("fx_flash"));
+    EXPECT_FALSE(placeOf("fx_bolt"));
+
+    projectiles.launchSafeProjectile(*creature, *target, *weapon, shot, *game, engine.services());
+    ASSERT_TRUE(placeOf("fx_bolt"));
+    projectiles.clear();
+    EXPECT_FALSE(placeOf("fx_flash"));
+    EXPECT_FALSE(placeOf("fx_bolt"));
+}
+
+TEST_F(ShownOnBody, a_beam_runs_from_its_sources_hand_while_both_have_a_body) {
+    serveBeam();
+    rows[kTestVisual].progFXCessation = kMedalProgram;
+    serveModel(makeModel("v_medal_dur", {}));
+    const auto source = scene->newCreature(*game, engine, 2, "source", makeBody("body_c", hooks));
+    source->setPosition(glm::vec3(0.0f, -10.0f, 0.0f));
+
+    creature->applyEffect(std::make_shared<BeamEffect>(kTestVisual, source, BodyNode::Hand, false), DurationType::Permanent);
+    EXPECT_EQ(source->position() + hookPlace("handconjure"), placeOf("v_lightns_dur"));
+    EXPECT_TRUE(isBeamDrawn());
+
+    source->setPosition(glm::vec3(5.0f, -10.0f, 0.0f));
+    creature->update(0.0f);
+    EXPECT_EQ(source->position() + hookPlace("handconjure"), placeOf("v_lightns_dur"));
+
+    // With no body at an end, it has nowhere to run from or to.
+    for (const auto &end : {creature, source}) {
+        const auto body = modelNodeOf(end);
+        end->setSceneNode(nullptr);
+        creature->update(0.0f);
+        EXPECT_FALSE(isBeamDrawn());
+        end->setSceneNode(body);
+        creature->update(0.0f);
+        EXPECT_TRUE(isBeamDrawn());
+    }
+    swapBody({"medalhook"});
+    creature->update(0.0f);
+    EXPECT_TRUE(isBeamDrawn()) << "a body without the hook still has a root to run to";
+
+    creature->clearAllEffects();
+    EXPECT_TRUE(placeOf("v_medal_dur")) << "the effect shows its end";
+    EXPECT_FALSE(placeOf("v_lightns_dur"));
+}
+
+TEST_F(ShownOnBody, a_missed_beam_runs_to_a_stand_in_and_both_go) {
+    serveBeam();
+    serveModel(makeBody("c_dummy", {"impact"}));
+    const auto source = scene->newCreature(*game, engine, 2, "source", makeBody("body_c", hooks));
+    source->setPosition(glm::vec3(0.0f, -20.0f, 0.0f));
+
+    creature->applyEffect(std::make_shared<BeamEffect>(kTestVisual, source, BodyNode::Hand, true), DurationType::Temporary, 2.0f);
+    const auto end = placeOf("c_dummy");
+    ASSERT_TRUE(end);
+    EXPECT_NE(creature->position(), *end);
+    EXPECT_LE(glm::distance(creature->position(), *end), 2.0f);
+    EXPECT_TRUE(isBeamDrawn());
+
+    creature->setSceneNode(nullptr);
+    creature->update(1.0f);
+    EXPECT_TRUE(isBeamDrawn()) << "the body it missed does not matter";
+
+    creature->update(1.5f);
+    EXPECT_FALSE(placeOf("c_dummy"));
+    EXPECT_FALSE(placeOf("v_lightns_dur"));
+}
+
+TEST_F(ShownOnBody, what_a_program_attaches_hangs_from_its_hook_over_a_rebuilt_body) {
+    rows[kTestVisual].progFXDuration = kMedalProgram;
+    serveModel(makeModel("v_medal_dur", {}));
+    applyVisual(kTestVisual, DurationType::Permanent);
+    const auto before = shown("v_medal_dur");
+    EXPECT_EQ(hookPlace("medalhook"), placeOf("v_medal_dur"));
+
+    swapBody({"impact"});
+    EXPECT_FALSE(placeOf("v_medal_dur"));
+    swapBody(hooks);
+    EXPECT_EQ(before, shown("v_medal_dur"));
+    EXPECT_EQ(hookPlace("medalhook"), placeOf("v_medal_dur"));
+
+    creature->clearAllEffects();
+    EXPECT_FALSE(placeOf("v_medal_dur"));
+}
+
+TEST_F(ShownOnBody, the_visual_of_a_resisted_power_faces_its_source_and_turns_with_the_body) {
+    rows[kTestVisual].progFXImpact = kResistProgram;
+    serveModel(makeModel("v_fresist_imp", {}));
+    const auto source = scene->newCreature(*game, engine, 2, "source", makeBody("body_c", hooks));
+    source->setPosition(hookPlace("impact") + glm::vec3(10.0f, 0.0f, 0.0f));
+    applyVisual(kTestVisual, DurationType::Instant, source);
+
+    const auto facing = facingOf("v_fresist_imp");
+    EXPECT_EQ(hookPlace("impact"), placeOf("v_fresist_imp"));
+    creature->setFacing(glm::half_pi<float>());
+    EXPECT_LT(glm::distance(glm::vec3(-facing.y, facing.x, 0.0f), facingOf("v_fresist_imp")), 1e-4f) << "a quarter turn on";
+    EXPECT_NEAR(1.0f, std::abs(facing.y), 1e-4f) << "its X axis runs along the line to the source";
+
+    creature->update(1.5f); // the program lasts a second
+    EXPECT_FALSE(placeOf("v_fresist_imp"));
+}
+
+struct ShownOnBodyInTSL : ShownOnBody {
+    ShownOnBodyInTSL() :
+        ShownOnBody(GameID::TSL) {}
+};
+
+TEST_F(ShownOnBodyInTSL, breath_let_go_stays_where_its_hook_was_until_the_area_drops_it) {
+    static constexpr int kBreathProgram = 1703;
+    rows[kTestVisual].progFXDuration = kBreathProgram;
+    const auto breath = makeModel("v_MthMst", {});
+    serveModel(breath);
+    applyVisual(kTestVisual, DurationType::Permanent);
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    const auto place = placeOf("v_MthMst");
+    EXPECT_EQ(creature->position() + hookPlace("maskhook"), place);
+
+    creature->clearAllEffects();
+    creature->setPosition(glm::vec3(0.0f));
+    EXPECT_EQ(place, placeOf("v_MthMst"));
+
+    TestGameModule::updateReleasedPresentation(*area, 0.1f);
+    EXPECT_FALSE(placeOf("v_MthMst")) << "it has no emitter that still has particles";
+
+    applyVisual(kTestVisual, DurationType::Permanent);
+    swapBody({"impact"});
+    creature->clearAllEffects();
+    EXPECT_FALSE(placeOf("v_MthMst")) << "one that its body has no hook for is nowhere to stay";
+}
+
+TEST_F(ShownOnBody, a_projectile_runs_between_hooks_or_heights_above_the_feet) {
+    TwoDAs twoDas(engine.services().resource.resources); // never read: only discharges look anything up
+    const auto hooked = scene->newCreature(*game, engine, 2, "hooked", makeBody("body_c", hooks));
+    const auto bare = scene->newCreature(*game, engine, 3, "bare", makeBody("body_d", {}));
+    hooked->setPosition(glm::vec3(0.0f, 10.0f, 0.0f));
+    bare->setPosition(glm::vec3(0.0f, 20.0f, 0.0f));
+    const glm::vec3 impact(0.0f, 0.0f, 1.25f); // the height it aims at without a hook
+    const auto referenceTo = [this](const Object &object) {
+        auto reference = SavedObjectReference::fromRuntimeId(object.id());
+        game->bindSavedObjectReference(reference);
+        return reference;
+    };
+    // The way between two objects, as the projectile sets out.
+    const auto way = [&](ProjectileKind kind, const Object &caster, const Object &source, const Object &target) {
+        SavedProjectile saved;
+        saved.kind = kind;
+        saved.caster = referenceTo(caster);
+        saved.released = kind != ProjectileKind::LightsaberRoute;
+        saved.legs.push_back({.source = referenceTo(source), .target = referenceTo(target), .duration = 1.0f, .targetHook = "impact", .ownsTargetHook = true});
+        Projectiles projectiles(twoDas);
+        projectiles.restorePresentations({saved}, *game, engine.services());
+        projectiles.update(0.0f, *game, engine.services());
+        const auto leg = projectiles.savePresentations().front().legs.front();
+        return std::make_pair(leg.origin, leg.destination);
+    };
+
+    // A thrown lightsaber leaves the hand and comes back to it, and strikes
+    // at the same height whatever the body.
+    const auto thrown = ProjectileKind::LightsaberRoute;
+    EXPECT_EQ(std::make_pair(hookPlace("rhand"), hooked->position() + impact), way(thrown, *creature, *creature, *hooked));
+    EXPECT_EQ(std::make_pair(hooked->position() + hookPlace("impact"), hookPlace("rhand")), way(thrown, *creature, *hooked, *creature));
+    EXPECT_EQ(std::make_pair(bare->position(), creature->position() + impact), way(thrown, *bare, *bare, *creature));
+    EXPECT_EQ(std::make_pair(creature->position() + hookPlace("impact"), bare->position() + impact), way(thrown, *bare, *creature, *bare));
+    EXPECT_EQ(bare->position() + impact, way(thrown, *creature, *bare, *creature).first);
+
+    for (auto kind : {ProjectileKind::AttackBolt, ProjectileKind::Spell}) {
+        EXPECT_EQ(hooked->position() + hookPlace("impact"), way(kind, *creature, *creature, *hooked).second);
+        EXPECT_EQ(bare->position() + impact, way(kind, *creature, *creature, *bare).second);
+    }
+
+    Spell spell;
+    spell.projectile = true;
+    spell.projModel = makeModel("fx_ball", {});
+    spell.projectileSpawn = "hand";
+    Projectiles projectiles(twoDas);
+    for (const auto &caster : {creature, bare}) {
+        projectiles.beginSpell(*caster, *hooked, hooked->position(), spell, ProjectilePathType::Homing, *game, engine.services());
+    }
+    const auto readied = projectiles.savePresentations();
+    EXPECT_EQ(hookPlace("handconjure"), readied[0].position);
+    EXPECT_EQ(bare->position() + glm::vec3(0.0f, 0.0f, 1.0f), readied[1].position);
+}
+
+TEST_F(ShownOnBody, a_creature_is_marked_and_looked_at_by_the_hooks_of_its_body) {
+    const glm::vec3 away(10.0f, 20.0f, 0.0f);
+    creature->setPosition(away);
+    EXPECT_EQ(away + hookPlace("talkdummy"), creature->getSelectablePosition());
+    EXPECT_EQ(away + glm::vec3(0.0f, 0.0f, 2.0f), creature->freeLookPoint()) << "without either hook";
+
+    swapBody({"head_g", "camerahook"});
+    EXPECT_FLOAT_EQ(hookPlace("head_g").z, creature->headHeight());
+    EXPECT_EQ(away + hookPlace("camerahook"), creature->freeLookPoint());
+
+    swapBody({"freelookhook", "camerahook"});
+    EXPECT_EQ(away + hookPlace("freelookhook"), creature->freeLookPoint());
 }

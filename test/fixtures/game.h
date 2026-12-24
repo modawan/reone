@@ -583,6 +583,7 @@ public:
 
     MockClasses &classes() { return *_classes; }
     MockSpells &spells() { return *_spells; }
+    MockVisualEffects &visualEffects() { return *_visualEffects; }
     MockPortraits &portraits() { return *_portraits; }
     CombatTables &combatTables() { return *_combatTables; }
     Races &races() { return *_races; }
