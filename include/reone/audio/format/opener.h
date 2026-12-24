@@ -35,8 +35,8 @@ enum class SoundFormat {
 
 /**
  * A decoder for the sound \p sound holds from where it stands, chosen by what
- * its first bytes say it is: a WAV, the games' wrapped WAV or an MP3. Where
- * they say nothing clear, it is taken to be \p assumed.
+ * its first bytes say it is: a WAV, the games' wrapped WAV, a FLAC or an MP3.
+ * Where they say nothing clear, it is taken to be \p assumed.
  *
  * No more than its first 482 bytes are looked at to choose, and the stream is
  * then put back where it stood. Making the decoder may read on from there, as
@@ -44,13 +44,14 @@ enum class SoundFormat {
  * depends on the decoder. The decoder alone reads the stream from then on,
  * and the stream must outlive it.
  *
- * @param wavRunSize the most of a WAV's PCM or IMA ADPCM data one run holds,
- *        as WavReader takes it: WavReader::kWholeRun for the whole sound in
- *        one run
+ * @param runSize the most one run holds, in bytes: of a WAV's PCM or IMA
+ *        ADPCM data, as WavReader takes it, and of a FLAC's decoded samples,
+ *        as openFlac takes it. WavReader::kWholeRun for no limit: a WAV's
+ *        whole sound in one run, a FLAC's a block at a time
  * @return the decoder; null for a WAV with no data chunk
  * @throws ValidationException when the bytes are of a kind no decoder here reads
  */
-std::unique_ptr<IAudioDecoder> openSound(IInputStream &sound, SoundFormat assumed, uint32_t wavRunSize, IMp3DecoderFactory &mp3DecoderFactory);
+std::unique_ptr<IAudioDecoder> openSound(IInputStream &sound, SoundFormat assumed, uint32_t runSize, IMp3DecoderFactory &mp3DecoderFactory);
 
 } // namespace audio
 
