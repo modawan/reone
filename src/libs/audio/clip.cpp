@@ -292,13 +292,17 @@ void IncrementalClip::setPaused(bool paused) {
     _paused = paused;
 }
 
-void IncrementalClip::refill(float deviceSeconds, float pitch, bool playing) {
+bool IncrementalClip::turnedAway() const {
+    return !_ended && !_paused && _job && _job->state() == JobState::Refused;
+}
+
+std::optional<float> IncrementalClip::refill(float deviceSeconds, float pitch, bool playing) {
     if (_ended || _atEnd || _paused) {
-        return;
+        return std::nullopt;
     }
     if (_job) {
         if (_job->state() != JobState::Refused) {
-            return;
+            return std::nullopt;
         }
         // Turned away. While the sound is heard, waiting costs nothing.
         if (playing) {
@@ -309,18 +313,22 @@ void IncrementalClip::refill(float deviceSeconds, float pitch, bool playing) {
             warn("Sound " + _name + " ended: the workers have had no room for it", LogChannel::Audio);
             end();
         }
-        return;
+        return std::nullopt;
     }
     const float pendingPlay = _pendingSeconds / pitch;
     const float held = deviceSeconds / pitch + pendingPlay;
-    if (held >= kRefillBelowSeconds || pendingPlay >= kJobSeconds) {
-        return;
+    if (pendingPlay >= kJobSeconds) {
+        return std::nullopt;
+    }
+    if (held >= kRefillBelowSeconds) {
+        return held - kRefillBelowSeconds;
     }
     _jobSeconds = kJobSeconds * pitch;
     submit();
     if (_job->state() == JobState::Refused && !playing) {
         _starvedAt = _clock.micros();
     }
+    return std::nullopt;
 }
 
 void IncrementalClip::submit() {

@@ -98,8 +98,15 @@ public:
      * asks for more, and starts the device on the sound when it holds
      * enough of it. It may be called from one thread while another plays,
      * pauses, stops or changes the source.
+     *
+     * @return in how many seconds the sound next needs this, as things
+     * stand: the device will have played far enough for more to be asked
+     * for or given to it, or will have come to the end of what it holds, or
+     * the workers are to be asked again. None when it needs it only once
+     * something else has happened: a job of its sound has finished, or the
+     * source was played, gone on with or changed.
      */
-    void service();
+    std::optional<float> service();
 
     void play();
     void stop();

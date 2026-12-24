@@ -200,8 +200,16 @@ public:
      * rate the sound is played at, and \p playing whether the device is
      * playing it: a sound that is not heard waits for the workers only so
      * long.
+     *
+     * \p deviceSeconds is of sound the device has yet to play. What it has
+     * played of the buffer it is on is not there to play through anything.
+     *
+     * @return how many seconds of play are left before more would be asked
+     * for; none when more was asked for, or would not be however far the
+     * device plays: a job is in hand, enough waits already, the sound is
+     * paused or no more of it is to come
      */
-    void refill(float deviceSeconds, float pitch, bool playing);
+    std::optional<float> refill(float deviceSeconds, float pitch, bool playing);
     /**
      * While paused, nothing more is handed to the workers, a job they had
      * no room for is not handed over again, and the time a sound waits for
@@ -219,6 +227,8 @@ public:
 
     /** How much sound waits to go to the device, in seconds at the sound's own rate. */
     float pendingSeconds() const { return _pendingSeconds; }
+    /** The workers had no room for the sound's job, and are to be asked again. */
+    bool turnedAway() const;
     /** No more of the sound will come: it has all been taken, could not be decoded, or the clip was closed. */
     bool ended() const { return _pending.empty() && (_ended || (_atEnd && !_loop)); }
     /**

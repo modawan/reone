@@ -828,3 +828,31 @@ TEST(IncrementalClip, tells_of_a_job_that_failed_and_not_of_one_turned_away_as_i
     EXPECT_FALSE(clip.ended());
     workers.release.open();
 }
+
+TEST(IncrementalClip, says_how_much_play_is_left_before_it_asks_for_more_and_nothing_once_it_has_or_never_will) {
+    JobService jobs(workers(1));
+    MockClock clock;
+    auto sound = std::make_shared<TestSound>(soundOf(60 * 1000));
+    IncrementalClip clip("mus", {sound->source()}, jobs, clock);
+
+    auto until = clip.refill(1.8f, 1.0f, true);
+    ASSERT_TRUE(until.has_value());
+    EXPECT_NEAR(0.3f, *until, 1e-4f);
+    // Played at twice its rate, what the device holds lasts half as long.
+    until = clip.refill(3.2f, 2.0f, true);
+    ASSERT_TRUE(until.has_value());
+    EXPECT_NEAR(0.1f, *until, 1e-4f);
+    EXPECT_EQ(0, clip.stats().jobs);
+
+    EXPECT_FALSE(clip.refill(1.4f, 1.0f, true).has_value());
+    EXPECT_EQ(1, clip.stats().jobs);
+    // A job is in hand.
+    EXPECT_FALSE(clip.refill(1.8f, 1.0f, true).has_value());
+
+    pollUntil(clip, [&]() { return clip.pendingSeconds() > 0.0f; });
+    // Enough waits to go to the device: it is the device's turn.
+    EXPECT_FALSE(clip.refill(0.0f, 1.0f, true).has_value());
+    clip.setPaused(true);
+    takeAll(clip);
+    EXPECT_FALSE(clip.refill(1.8f, 1.0f, true).has_value());
+}

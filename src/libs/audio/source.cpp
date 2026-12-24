@@ -29,6 +29,15 @@ namespace audio {
 
 static constexpr int kMaxBufferCount = 8;
 
+// How soon a sound decoded as it plays is looked at again when the workers
+// had no room for its job, and the soonest it is looked at again for
+// anything. The numbers are a choice. The first is how late a job can be
+// handed over once there is room, which is little beside what the device
+// holds. The second is what a device may lag behind the place it reports:
+// it tells of a buffer played out a little after the sound's own time for it.
+static constexpr float kAskWorkersAgainSeconds = 0.05f;
+static constexpr float kSoonestLookSeconds = 0.005f;
+
 static int getALFormat(const SampleFormat &format) {
     bool int16 = format.type == SampleType::Int16;
     switch (format.channels) {
@@ -354,19 +363,35 @@ void AudioSource::takeBackAfter(int pass) {
     _incremental->deviceHolds(_queuedBytes + _freeBytes + (_nextFormat ? _nextFormat->samples.size() : 0));
 }
 
-// Only sound on the device plays through a frame that comes late: what has
-// been decoded and not yet queued waits for this thread. So every level here
-// is of sound on the device.
-void AudioSource::service() {
+// Only sound on the device plays on while nothing looks at the sound: what
+// has been decoded and not yet queued waits for this. So every level here is
+// of sound on the device. The device is filled by what it holds, and more is
+// asked for by what it has yet to play: it holds the buffer it is on until
+// it has played it out, and a buffer can be long.
+std::optional<float> AudioSource::service() {
     std::lock_guard<std::mutex> lock(_incrementalMutex);
     if (!_incremental || !_source) {
-        return;
+        return std::nullopt;
     }
     ALint state = takeBackPlayed();
 
     _incremental->poll();
     const size_t held = _queued.size();
-    while (_queuedSeconds / _pitch < IncrementalClip::kDeviceSeconds) {
+    // How far the device is into the buffer it plays. Its place is asked
+    // before its state is, further on: the place of a device that is
+    // playing afterwards is one it was at, and it has played no less than
+    // that.
+    float played = 0.0f;
+    if (state == AL_PLAYING) {
+        ALint at = 0;
+        alGetSourcei(_source, AL_SAMPLE_OFFSET, &at);
+        played = at / static_cast<float>(_queuedFormat.sampleRate);
+    }
+    // The device is given sound until it has its level of it yet to play.
+    // What it has played of the buffer it is on is not counted: a buffer
+    // that lasts as long as the level would otherwise leave no room for the
+    // next until it had played out, which is too late.
+    while ((_queuedSeconds - played) / _pitch < IncrementalClip::kDeviceSeconds) {
         auto chunk = _nextFormat ? std::exchange(_nextFormat, std::nullopt) : _incremental->take();
         if (!chunk) {
             break;
@@ -407,19 +432,27 @@ void AudioSource::service() {
     // plays it once more. How much that can be is how long the new sound
     // lasts at the pitch it plays at: a last short chunk, the end of a
     // stretch in one format, or a high pitch makes it brief.
-    if (state == AL_PLAYING && _queued.size() > held) {
+    //
+    // A device that was given nothing and has stopped has played out all
+    // it held.
+    if (state == AL_PLAYING) {
         alGetSourcei(_source, AL_SOURCE_STATE, &state);
         if (state == AL_STOPPED) {
+            played = 0.0f;
             for (size_t i = 0; i < held; ++i) {
                 freeBuffer(_queued.front());
                 _queued.pop_front();
+            }
+            if (_queued.empty()) {
+                _queuedSeconds = 0.0f;
             }
             giveQueueAgain();
             _playedOut = true;
         }
     }
+    const float toPlay = std::max(_queuedSeconds - played, 0.0f);
     _incremental->deviceHolds(_queuedBytes + _freeBytes + (_nextFormat ? _nextFormat->samples.size() : 0));
-    _incremental->refill(_queuedSeconds, _pitch, state == AL_PLAYING);
+    const auto untilMoreIsAskedFor = _incremental->refill(toPlay, _pitch, state == AL_PLAYING);
 
     const bool ended = _incremental->ended();
     // If the sound has more to come, the device has run out of it.
@@ -432,23 +465,46 @@ void AudioSource::service() {
         if (ended) {
             _playing = false;
         }
-        return;
+    } else if (_playing && !_paused && state != AL_PLAYING && state != AL_PAUSED &&
+               // A sound does not start, or start again, on a chunk or two:
+               // it would run out at once. It waits for the floor, unless no
+               // more can come to what the device holds: the sound has
+               // ended, or goes on in a format the device takes only once
+               // this has played out.
+               (_queuedSeconds / _pitch >= IncrementalClip::kFloorSeconds || ended || _nextFormat)) {
+        alSourcePlay(_source);
+        state = AL_PLAYING;
+        if (_ranOut) {
+            _ranOut = false;
+            _incremental->recovered();
+        }
     }
-    if (!_playing || _paused || state == AL_PLAYING || state == AL_PAUSED) {
-        return;
+
+    // When the sound next needs this. A device that is not playing uses
+    // nothing up, so there is nothing to be in time for: a sound waiting
+    // to start is moved on when its job has finished.
+    std::optional<float> next;
+    auto by = [&next](float seconds) { next = next ? std::min(*next, seconds) : seconds; };
+    if (state == AL_PLAYING) {
+        // The device comes to the end of what it holds. By then the sound
+        // has ended, goes on in another format, or has run out.
+        by(toPlay / _pitch);
+        if (untilMoreIsAskedFor) {
+            by(*untilMoreIsAskedFor);
+        }
+        if (!_nextFormat && _incremental->pendingSeconds() > 0.0f) {
+            // Sound waits for the device to have room, which it has once
+            // it has less than its level yet to play.
+            by(std::max(toPlay / _pitch - IncrementalClip::kDeviceSeconds, 0.0f));
+        }
     }
-    // A sound does not start, or start again, on a chunk or two: it would
-    // run out at once. It waits for the floor, unless no more can come to
-    // what the device holds: the sound has ended, or goes on in a format
-    // the device takes only once this has played out.
-    if (_queuedSeconds / _pitch < IncrementalClip::kFloorSeconds && !ended && !_nextFormat) {
-        return;
+    if (_incremental->turnedAway()) {
+        by(kAskWorkersAgainSeconds);
     }
-    alSourcePlay(_source);
-    if (_ranOut) {
-        _ranOut = false;
-        _incremental->recovered();
+    if (next) {
+        next = std::max(*next, kSoonestLookSeconds);
     }
+    return next;
 }
 
 // A source whose clip is still being decoded starts when the clip comes, and

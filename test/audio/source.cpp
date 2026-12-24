@@ -1250,3 +1250,232 @@ TEST_F(IncrementalSource, plays_the_same_however_often_it_is_rendered) {
     // Rendering more often decodes no more.
     EXPECT_EQ(jobsEach, _clip->stats().jobs);
 }
+
+// When a sound next needs moving on. Whoever moves it on waits that long, so
+// what is said here is what keeps the device in sound.
+
+namespace {
+
+/** A sound whose runs each last a second, so that each is a buffer of the device's: what a sound at a low rate gives. */
+constexpr float kLongRun = 1.0f;
+
+class IncrementalSourceInLongBuffers : public IncrementalSource {
+protected:
+    std::shared_ptr<TestSound> longRuns(float seconds) {
+        return sound(seconds, [](TestSound::Script &script) { script.runLength = samplesIn(kLongRun); });
+    }
+
+    /** Moves the source on, the workers finishing between, until the device holds \p buffers of its buffers. */
+    void serviceUntilDeviceHolds(size_t buffers) {
+        for (int i = 0; i < 20 && _source->deviceBytes() < buffers * samplesIn(kLongRun); ++i) {
+            letWorkersFinish();
+            _source->service();
+        }
+        ASSERT_EQ(buffers * samplesIn(kLongRun), _source->deviceBytes());
+    }
+};
+
+} // namespace
+
+TEST_F(IncrementalSourceInLongBuffers, asks_for_more_by_what_the_device_has_yet_to_play_and_says_when_it_next_needs_moving_on) {
+    auto mus = longRuns(30.0f);
+    play(mus);
+    serviceUntilDeviceHolds(2);
+    ASSERT_EQ(2, _clip->stats().jobs);
+
+    // Of the two seconds it holds, the device has a second and six tenths to play.
+    stall(samplesIn(0.4f));
+    auto until = _source->service();
+
+    ASSERT_TRUE(until.has_value());
+    EXPECT_NEAR(0.1f, *until, 0.01f);
+    EXPECT_EQ(2, _clip->stats().jobs);
+
+    // It still holds both buffers when it has less than the level to play.
+    stall(samplesIn(0.15f));
+    until = _source->service();
+
+    EXPECT_EQ(3, _clip->stats().jobs);
+    EXPECT_EQ(static_cast<size_t>(2 * samplesIn(kLongRun)), _source->deviceBytes());
+    // With a job in hand, it is the end of what the device holds.
+    ASSERT_TRUE(until.has_value());
+    EXPECT_NEAR(1.45f, *until, 0.01f);
+
+    // The device has room for what the job decoded, though it holds two
+    // buffers already: it is well into the first of them.
+    letWorkersFinish();
+    until = _source->service();
+
+    EXPECT_FLOAT_EQ(0.0f, _clip->pendingSeconds());
+    EXPECT_EQ(static_cast<size_t>(3 * samplesIn(kLongRun)), _source->deviceBytes());
+    ASSERT_TRUE(until.has_value());
+    EXPECT_NEAR(0.95f, *until, 0.01f);
+}
+
+TEST_F(IncrementalSourceInLongBuffers, says_when_the_device_comes_to_the_end_of_a_sound_with_no_more_to_come) {
+    auto mus = longRuns(1.3f);
+    play(mus);
+    for (int i = 0; i < 20 && !_clip->ended(); ++i) {
+        letWorkersFinish();
+        _source->service();
+    }
+    ASSERT_TRUE(_clip->ended());
+
+    // On its first buffer, with the short last one to follow.
+    stall(samplesIn(0.9f));
+    auto until = _source->service();
+    ASSERT_TRUE(until.has_value());
+    EXPECT_NEAR(0.4f, *until, 0.01f);
+
+    // A little before its end.
+    stall(samplesIn(0.37f));
+    until = _source->service();
+    ASSERT_TRUE(until.has_value());
+    EXPECT_NEAR(0.03f, *until, 0.01f);
+    EXPECT_TRUE(_source->isPlaying());
+
+    stall(samplesIn(0.03f) + kTail);
+    until = _source->service();
+    EXPECT_FALSE(until.has_value());
+    EXPECT_FALSE(_source->isPlaying());
+}
+
+TEST_F(IncrementalSourceInLongBuffers, says_sooner_for_a_sound_played_faster_and_asks_for_more_at_once_when_it_is_made_to) {
+    auto mus = longRuns(30.0f);
+    play(mus);
+    serviceUntilDeviceHolds(2);
+    stall(samplesIn(0.4f));
+    auto until = _source->service();
+    ASSERT_TRUE(until.has_value());
+    EXPECT_NEAR(0.1f, *until, 0.01f);
+    ASSERT_EQ(2, _clip->stats().jobs);
+
+    // At twice the rate the second and six tenths are eight tenths of play.
+    _source->setPitch(2.0f);
+    until = _source->service();
+
+    EXPECT_EQ(3, _clip->stats().jobs);
+    ASSERT_TRUE(until.has_value());
+    EXPECT_NEAR(0.8f, *until, 0.01f);
+
+    // At half the rate they are three seconds and two tenths.
+    letWorkersFinish();
+    _source->setPitch(0.5f);
+    until = _source->service();
+    ASSERT_TRUE(until.has_value());
+    // The third buffer waits for room, which comes when the device has two seconds left to play.
+    EXPECT_FLOAT_EQ(kLongRun, _clip->pendingSeconds());
+    EXPECT_NEAR(1.2f, *until, 0.02f);
+}
+
+TEST_F(IncrementalSource, says_the_end_of_what_the_device_holds_while_the_sound_waits_to_go_on_in_another_format) {
+    auto mus = sound(3.0f, [](TestSound::Script &script) { script.widthChangesAt = {static_cast<size_t>(samplesIn(1.0f))}; });
+    play(mus);
+    for (int i = 0; i < 20 && _source->deviceBytes() < static_cast<size_t>(samplesIn(1.0f)); ++i) {
+        letWorkersFinish();
+        _source->service();
+    }
+    letWorkersFinish();
+    _source->service();
+    ASSERT_EQ(static_cast<size_t>(samplesIn(1.0f)), _source->deviceBytes());
+
+    stall(samplesIn(0.3f));
+    letWorkersFinish();
+    auto until = _source->service();
+
+    // Not the end of each buffer on the way: nothing can be given to the device until it has played them all.
+    ASSERT_TRUE(until.has_value());
+    EXPECT_NEAR(0.7f, *until, 0.01f);
+}
+
+TEST_F(IncrementalSource, says_there_is_nothing_to_be_in_time_for_while_it_waits_to_start_is_paused_or_is_stopped) {
+    auto mus = sound(30.0f);
+    mus->hold(true);
+    play(mus);
+
+    // Its first job is in hand: it is moved on when that has finished.
+    EXPECT_FALSE(_source->service().has_value());
+    while (!mus->held()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_FALSE(_source->service().has_value());
+
+    mus->hold(false);
+    while (firstSound() == _played.size()) {
+        frame();
+    }
+    EXPECT_TRUE(_source->service().has_value());
+
+    _source->pause();
+    letWorkersFinish();
+    _source->service();
+    EXPECT_FALSE(_source->service().has_value());
+
+    _source->resume();
+    EXPECT_TRUE(_source->service().has_value());
+
+    _source->stop();
+    EXPECT_FALSE(_source->service().has_value());
+}
+
+TEST_F(IncrementalSourceWithLittleRoom, turned_away_says_to_be_moved_on_again_soon_and_not_while_it_is_paused) {
+    auto mus = sound(30.0f);
+    takeTheRoom();
+    play(mus);
+
+    auto until = _source->service();
+    ASSERT_TRUE(until.has_value());
+    EXPECT_FLOAT_EQ(0.05f, *until);
+
+    _source->pause();
+    EXPECT_FALSE(_source->service().has_value());
+
+    _source->resume();
+    until = _source->service();
+    ASSERT_TRUE(until.has_value());
+    EXPECT_FLOAT_EQ(0.05f, *until);
+}
+
+// Whoever moves a sound on waits as long as it says and for a job of its
+// to finish, and for nothing else. Here the test does exactly that, by the
+// device's count: if what the sound says were ever too late, it would run
+// out.
+class IncrementalSourceMovedOnWhenItSays : public IncrementalSourceInLongBuffers,
+                                           public testing::WithParamInterface<std::tuple<float, float>> {
+};
+
+TEST_P(IncrementalSourceMovedOnWhenItSays, plays_without_a_break) {
+    const float run = std::get<0>(GetParam());
+    const float pitch = std::get<1>(GetParam());
+    auto mus = sound(600.0f, [&](TestSound::Script &script) { script.runLength = samplesIn(run); });
+    play(mus);
+    _source->setPitch(pitch);
+
+    int looks = 0;
+    while (_played.size() < static_cast<size_t>(samplesIn(20.0f))) {
+        auto jobs = _clip->stats().jobs;
+        auto until = _source->service();
+        ++looks;
+        // A job was handed over: its finishing is the next thing it is moved on for.
+        while (_clip->stats().jobs != jobs) {
+            jobs = _clip->stats().jobs;
+            letWorkersFinish();
+            until = _source->service();
+            ++looks;
+        }
+        ASSERT_TRUE(until.has_value());
+        // The device's count of the time said, at the rate it plays the sound at.
+        stall(std::max(1, static_cast<int>(*until * kRate)));
+    }
+
+    EXPECT_EQ(0, _clip->stats().underruns);
+    if (pitch == 1.0f) {
+        const auto start = firstSound();
+        EXPECT_TRUE(playedSound(*mus, start, 0, _played.size() - start));
+    }
+    // And it is not looked at more often than its refills and buffers call for.
+    EXPECT_LE(looks, static_cast<int>(20.0f * pitch / std::min(run, IncrementalClip::kJobSeconds) * 6));
+}
+
+INSTANTIATE_TEST_SUITE_P(RunsAndRates, IncrementalSourceMovedOnWhenItSays,
+                         testing::Combine(testing::Values(0.025f, 0.3f, 1.0f, 1.486f), testing::Values(1.0f, 2.0f, 0.5f)));
