@@ -58,6 +58,35 @@ std::shared_ptr<ModelNode> makeNode(uint16_t number, const std::string &name, bo
     return node;
 }
 
+static void addNodes(AnimationTree &tree, const ModelNode &node) {
+    const uint32_t index = tree.addNode(node.number());
+    const auto addTracks = [&tree](const auto &tracks) {
+        for (const auto &[controller, track] : tracks) {
+            tree.addTrack(controller, track.view());
+        }
+    };
+    addTracks(node.floatTracks());
+    addTracks(node.vectorTracks());
+    addTracks(node.quaternionTracks());
+    for (const auto &child : node.children()) {
+        addNodes(tree, *child);
+    }
+    tree.endBranch(index);
+}
+
+std::shared_ptr<Animation> newClip(std::string name,
+                                   float length,
+                                   float transitionTime,
+                                   std::string root,
+                                   const std::shared_ptr<ModelNode> &rootNode,
+                                   std::vector<Animation::Event> events) {
+    AnimationTree tree;
+    if (rootNode) {
+        addNodes(tree, *rootNode);
+    }
+    return std::make_shared<Animation>(std::move(name), length, transitionTime, std::move(root), tree, std::move(events));
+}
+
 } // namespace graphics
 
 } // namespace reone

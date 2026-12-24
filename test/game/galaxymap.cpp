@@ -134,7 +134,7 @@ std::shared_ptr<Model> newPreviewModel(const std::string &name, bool withCameraH
         0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
     animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(4.0f, 0.0f, 0.0f));
-    auto animation = std::make_shared<Animation>(
+    auto animation = newClip(
         "zoomin", 1.0f, 0.0f, "root_node", animRootNode, std::vector<Animation::Event>());
     auto model = std::make_shared<Model>(
         name, 0, rootNode, std::vector<std::shared_ptr<Animation>> {animation}, "", 1.0f);

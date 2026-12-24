@@ -184,7 +184,7 @@ public:
     /**
      * Where the node comes among its model's, counted from 0 depth first, so
      * a node comes after its parent. No other node of the model has it. The
-     * model gives it; the nodes of an animation have none.
+     * model gives it.
      */
     uint32_t index() const { return _index; }
     const std::string &name() const { return _name; }
@@ -232,6 +232,11 @@ public:
 
     bool floatValueAtTime(ControllerType type, float time, float &value) const;
     bool vectorValueAtTime(ControllerType type, float time, glm::vec3 &value) const;
+
+    /** Adds a track, unless the node has one of such values for the controller. */
+    void addTrack(ControllerType type, KeyframeTrack<float> track) { _floatTracks.emplace(type, std::move(track)); }
+    void addTrack(ControllerType type, KeyframeTrack<glm::vec3> track) { _vectorTracks.emplace(type, std::move(track)); }
+    void addTrack(ControllerType type, KeyframeTrack<glm::quat> track) { _quaternionTracks.emplace(type, std::move(track)); }
 
     KeyframeTrackMap<float> &floatTracks() { return _floatTracks; }
     KeyframeTrackMap<glm::vec3> &vectorTracks() { return _vectorTracks; }

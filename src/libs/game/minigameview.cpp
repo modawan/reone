@@ -26,7 +26,6 @@
 
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
-#include "reone/graphics/modelnode.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/animproperties.h"
 #include "reone/scene/types.h"
@@ -37,22 +36,6 @@ using namespace reone::scene;
 namespace reone {
 
 namespace game {
-
-namespace {
-
-void collectAnimatedNodes(const ModelNode &node, std::set<std::string> &out) {
-    auto &mutableNode = const_cast<ModelNode &>(node);
-    if (!mutableNode.vectorTracks().empty() ||
-        !mutableNode.quaternionTracks().empty() ||
-        !mutableNode.floatTracks().empty()) {
-        out.insert(node.name());
-    }
-    for (const auto &child : node.children()) {
-        collectAnimatedNodes(*child, out);
-    }
-}
-
-} // namespace
 
 namespace {
 
@@ -80,14 +63,16 @@ std::string minigameBankAnimation(float lean) {
     return boost::str(boost::format("%s_%02d") % (lean < 0.0f ? "BankL" : "BankR") % frame);
 }
 
-const std::set<std::string> &MinigameAnimator::nodeSet(const Animation &anim) {
+const std::set<uint16_t> &MinigameAnimator::nodeSet(const Animation &anim) {
     auto it = _nodeSets.find(&anim);
     if (it != _nodeSets.end()) {
         return it->second;
     }
-    std::set<std::string> nodes;
-    if (anim.rootNode()) {
-        collectAnimatedNodes(*anim.rootNode(), nodes);
+    std::set<uint16_t> nodes;
+    for (const auto &node : anim.tree().nodes()) {
+        if (node.numTracks > 0) {
+            nodes.insert(node.number);
+        }
     }
     return _nodeSets.emplace(&anim, std::move(nodes)).first->second;
 }

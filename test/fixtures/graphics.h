@@ -19,6 +19,7 @@
 
 #include <gmock/gmock.h>
 
+#include "reone/graphics/animation.h"
 #include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/framebuffer.h"
@@ -214,8 +215,16 @@ private:
     std::unique_ptr<GraphicsServices> _services;
 };
 
-/** A node of a model or of an animation at rest at its parent's place and added to the parent, when given. */
+/** A node of a model, or of an animation for newClip, at rest at its parent's place and added to the parent, when given. */
 std::shared_ptr<ModelNode> makeNode(uint16_t number, const std::string &name, bool animated, ModelNode *parent);
+
+/** An animation with the nodes and tracks of a tree of model nodes, or with none. */
+std::shared_ptr<Animation> newClip(std::string name,
+                                   float length,
+                                   float transitionTime,
+                                   std::string root,
+                                   const std::shared_ptr<ModelNode> &rootNode,
+                                   std::vector<Animation::Event> events);
 
 } // namespace graphics
 

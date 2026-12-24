@@ -32,7 +32,7 @@ TEST(EmitterSceneNode, looping_model_animation_rearms_single_emitter_after_parti
     rootNode->addChild(emitterNode);
 
     std::vector<std::shared_ptr<Animation>> animations;
-    animations.push_back(std::make_shared<Animation>("default", 0.0f, 0.0f, "", nullptr, std::vector<Animation::Event>()));
+    animations.push_back(newClip("default", 0.0f, 0.0f, "", nullptr, std::vector<Animation::Event>()));
     auto model = std::make_shared<Model>("single_loop", 0, rootNode, animations, "", 1.0f);
     model->init();
     auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);
@@ -63,7 +63,7 @@ TEST(EmitterSceneNode, non_looping_model_animation_does_not_rearm_single_emitter
     emitterNode->floatTracks()[ControllerTypes::lifeExp].add(0.0f, 0.05f);
     rootNode->addChild(emitterNode);
 
-    auto animation = std::make_shared<Animation>("once", 0.1f, 0.0f, "", nullptr, std::vector<Animation::Event>());
+    auto animation = newClip("once", 0.1f, 0.0f, "", nullptr, std::vector<Animation::Event>());
     auto model = std::make_shared<Model>("single_once", 0, rootNode, std::vector<std::shared_ptr<Animation>> {animation}, "", 1.0f);
     model->init();
     auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);
@@ -98,8 +98,8 @@ TEST(EmitterSceneNode, unrelated_looping_overlay_does_not_rearm_single_emitter) 
     emitterNode->floatTracks()[ControllerTypes::lifeExp].add(0.0f, 0.05f);
     singleBranch->addChild(emitterNode);
 
-    auto nonLooping = std::make_shared<Animation>("single_state", 1.0f, 0.0f, "single_branch", nullptr, std::vector<Animation::Event>());
-    auto looping = std::make_shared<Animation>("unrelated_loop", 0.05f, 0.0f, "looping_branch", nullptr, std::vector<Animation::Event>());
+    auto nonLooping = newClip("single_state", 1.0f, 0.0f, "single_branch", nullptr, std::vector<Animation::Event>());
+    auto looping = newClip("unrelated_loop", 0.05f, 0.0f, "looping_branch", nullptr, std::vector<Animation::Event>());
     auto model = std::make_shared<Model>("concurrent_single", 0, rootNode, std::vector<std::shared_ptr<Animation>> {nonLooping, looping}, "", 1.0f);
     model->init();
     auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);
@@ -142,7 +142,7 @@ struct BlastFixture : TestScene {
             emitterNode->floatTracks()[ControllerTypes::lifeExp].add(0.0f, 10.0f);
             rootNode->addChild(emitterNode);
         }
-        std::vector<std::shared_ptr<Animation>> animations {std::make_shared<Animation>("impact", 1.0f, 0.0f, "", nullptr, std::move(events))};
+        std::vector<std::shared_ptr<Animation>> animations {newClip("impact", 1.0f, 0.0f, "", nullptr, std::move(events))};
         auto source = std::make_shared<Model>("blast", 0, rootNode, animations, "", 1.0f);
         source->init();
         model = scene->newModel(source, ModelUsage::Projectile);
@@ -196,7 +196,7 @@ TEST(EmitterSceneNode, rearming_single_does_not_affect_fountain_emission) {
     emitterNode->floatTracks()[ControllerTypes::lifeExp].add(0.0f, 1.0f);
     rootNode->addChild(emitterNode);
 
-    auto animation = std::make_shared<Animation>("loop", 0.05f, 0.0f, "root", nullptr, std::vector<Animation::Event>());
+    auto animation = newClip("loop", 0.05f, 0.0f, "root", nullptr, std::vector<Animation::Event>());
     auto model = std::make_shared<Model>("fountain_loop", 0, rootNode, std::vector<std::shared_ptr<Animation>> {animation}, "", 1.0f);
     model->init();
     auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);

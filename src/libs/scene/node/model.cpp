@@ -421,26 +421,11 @@ void ModelSceneNode::setEnvironmentMap(std::shared_ptr<Texture> texture) {
     }
 }
 
-// An animation's nodes pair with a model's by node number, walking down from
-// the roots, which always pair: a model node takes the track of the animation
-// node with its number among the children of the animation node its parent
-// took. Models record the numbers of the nodes they share with their
-// supermodel, so a node the model adds, even under a supermodel node's name,
-// is never animated by the supermodel's animations.
-static const ModelNode *findPairedAnimationNode(const ModelNode &animParent, const ModelNode &modelNode) {
-    for (auto &child : animParent.children()) {
-        if (child->number() == modelNode.number()) {
-            return child.get();
-        }
-    }
-    return nullptr;
-}
-
 // Whether an animation reaches any node of a model below its root.
 static bool animationReachesModel(const Animation &anim, const ModelNode &modelRoot) {
-    const auto &animRoot = anim.rootNode();
-    return animRoot && std::any_of(modelRoot.children().begin(), modelRoot.children().end(), [&](const auto &child) {
-        return findPairedAnimationNode(*animRoot, *child) != nullptr;
+    const auto &tree = anim.tree();
+    return !tree.empty() && std::ranges::any_of(modelRoot.children(), [&tree](const auto &child) {
+        return tree.findChild(0, child->number()).has_value();
     });
 }
 
@@ -1190,37 +1175,38 @@ static void setAnimatedVector(SceneNode &node, ControllerType type, const glm::v
     }
 }
 
-// The track a node has for a controller, or null without one or its keys.
-template <class Value>
-static const KeyframeTrack<Value> *keyedTrack(const ModelNode::KeyframeTrackMap<Value> &tracks, ControllerType type) {
-    auto track = tracks.find(type);
-    return track != tracks.end() && !track->second.keyframes().empty() ? &track->second : nullptr;
-}
-
+// An animation's nodes pair with a model's by node number, walking down from
+// the roots, which always pair: a model node takes the track of the animation
+// node with its number among the children of the animation node its parent
+// took. Models record the numbers of the nodes they share with their
+// supermodel, so a node the model adds, even under a supermodel node's name,
+// is never animated by the supermodel's animations.
+//
 // An animation moves the model nodes its node tree pairs with, from the
 // model's animation root down (ModelNode::isAnimated). The root the
 // animation names limited its node tree to that node's branch when it was
 // made, so it limits nothing here: a root the model lacks leaves the
 // animation whole.
-void ModelSceneNode::matchTracks(const ModelNode &modelNode, const ModelNode &animNode, std::vector<NodeTracks> &tracks) const {
+void ModelSceneNode::matchTracks(const ModelNode &modelNode, const AnimationTree &animTree, uint32_t animIndex, std::vector<NodeTracks> &tracks) const {
     if (modelNode.isAnimated()) {
+        const auto &animNode = animTree.nodes()[animIndex];
         NodeTracks node;
         node.index = modelNode.index();
         node.restPosition = modelNode.restPosition();
         node.restOrientation = modelNode.restOrientation();
-        node.position = keyedTrack(animNode.vectorTracks(), ControllerTypes::position);
-        node.orientation = keyedTrack(animNode.quaternionTracks(), ControllerTypes::orientation);
-        node.scale = keyedTrack(animNode.floatTracks(), ControllerTypes::scale);
+        node.position = animTree.findTrack<glm::vec3>(animNode, ControllerTypes::position);
+        node.orientation = animTree.findTrack<glm::quat>(animNode, ControllerTypes::orientation);
+        node.scale = animTree.findTrack<float>(animNode, ControllerTypes::scale);
         // A part takes the keys of its kind; the kinds share controller
         // numbers.
         const AnimatedKeys keys = animatedKeys(_nodes[node.index]->type());
         for (size_t i = 0; i < keys.floatCount; ++i) {
-            if (auto *track = keyedTrack(animNode.floatTracks(), keys.floats[i])) {
+            if (auto *track = animTree.findTrack<float>(animNode, keys.floats[i])) {
                 node.floats.emplace_back(i, track);
             }
         }
         for (size_t i = 0; i < keys.vectorCount; ++i) {
-            if (auto *track = keyedTrack(animNode.vectorTracks(), keys.vectors[i])) {
+            if (auto *track = animTree.findTrack<glm::vec3>(animNode, keys.vectors[i])) {
                 node.vectors.emplace_back(i, track);
             }
         }
@@ -1229,18 +1215,19 @@ void ModelSceneNode::matchTracks(const ModelNode &modelNode, const ModelNode &an
         }
     }
     for (auto &child : modelNode.children()) {
-        if (const ModelNode *animChild = findPairedAnimationNode(animNode, *child)) {
-            matchTracks(*child, *animChild, tracks);
+        if (const auto animChild = animTree.findChild(animIndex, child->number())) {
+            matchTracks(*child, animTree, *animChild, tracks);
         }
     }
 }
 
 void ModelSceneNode::computeAnimationStates(AnimationChannel &channel) {
+    const AnimationTree &animTree = channel.anim->tree();
     if (!channel.tracks) {
         channel.tracks.emplace();
         // An animation without nodes animates none.
-        if (const auto &animRoot = channel.anim->rootNode()) {
-            matchTracks(*_model->rootNode(), *animRoot, *channel.tracks);
+        if (!animTree.empty()) {
+            matchTracks(*_model->rootNode(), animTree, 0, *channel.tracks);
         }
     }
     if (channel.tracks->empty()) {
@@ -1271,32 +1258,32 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel) {
             if (shaped && node.position) {
                 glm::vec3 left {0.0f};
                 glm::vec3 right {0.0f};
-                node.position->valueAtTime(leftShapeTime, left);
-                node.position->valueAtTime(rightShapeTime, right);
+                animTree.valueAtTime(*node.position, leftShapeTime, left);
+                animTree.valueAtTime(*node.position, rightShapeTime, right);
                 position += channel.properties.scale * glm::mix(left, right, factor);
                 state.flags |= AnimationStateFlags::transform;
             }
             if (shaped && node.orientation) {
                 glm::quat left {1.0f, 0.0f, 0.0f, 0.0f};
                 glm::quat right {1.0f, 0.0f, 0.0f, 0.0f};
-                node.orientation->valueAtTime(leftShapeTime, left);
-                node.orientation->valueAtTime(rightShapeTime, right);
+                animTree.valueAtTime(*node.orientation, leftShapeTime, left);
+                animTree.valueAtTime(*node.orientation, rightShapeTime, right);
                 orientation = glm::slerp(left, right, factor);
                 state.flags |= AnimationStateFlags::transform;
             }
         } else {
             if (node.position) {
                 glm::vec3 offset {0.0f};
-                node.position->valueAtTime(time, offset);
+                animTree.valueAtTime(*node.position, time, offset);
                 position += channel.properties.scale * offset;
                 state.flags |= AnimationStateFlags::transform;
             }
             if (node.orientation) {
-                node.orientation->valueAtTime(time, orientation);
+                animTree.valueAtTime(*node.orientation, time, orientation);
                 state.flags |= AnimationStateFlags::transform;
             }
             if (node.scale) {
-                node.scale->valueAtTime(time, scale);
+                animTree.valueAtTime(*node.scale, time, scale);
                 state.flags |= AnimationStateFlags::transform;
             }
         }
@@ -1306,11 +1293,11 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel) {
             state.transform = joinNodePose({.translation = position, .rotation = orientation, .scale = glm::vec3(scale)});
         }
         for (const auto &[i, track] : node.floats) {
-            track->valueAtTime(time, state.floats[i]);
+            animTree.valueAtTime(*track, time, state.floats[i]);
             state.floatsKeyed |= 1u << i;
         }
         for (const auto &[i, track] : node.vectors) {
-            track->valueAtTime(time, state.vectors[i]);
+            animTree.valueAtTime(*track, time, state.vectors[i]);
             state.vectorsKeyed |= 1u << i;
         }
     }

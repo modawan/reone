@@ -20,6 +20,7 @@ set(GLAD_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/extern/glad/include)
 set(GRAPHICS_HEADERS
     ${GRAPHICS_INCLUDE_DIR}/aabb.h
     ${GRAPHICS_INCLUDE_DIR}/animation.h
+    ${GRAPHICS_INCLUDE_DIR}/animationtree.h
     ${GRAPHICS_INCLUDE_DIR}/attachment.h
     ${GRAPHICS_INCLUDE_DIR}/barycentricutil.h
     ${GRAPHICS_INCLUDE_DIR}/camera.h
@@ -74,6 +75,7 @@ set(GRAPHICS_SOURCES
     ${CMAKE_SOURCE_DIR}/extern/glad/src/gl.c
     ${GRAPHICS_SOURCE_DIR}/aabb.cpp
     ${GRAPHICS_SOURCE_DIR}/animation.cpp
+    ${GRAPHICS_SOURCE_DIR}/animationtree.cpp
     ${GRAPHICS_SOURCE_DIR}/camera.cpp
     ${GRAPHICS_SOURCE_DIR}/context.cpp
     ${GRAPHICS_SOURCE_DIR}/cursor.cpp

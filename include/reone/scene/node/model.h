@@ -118,11 +118,11 @@ public:
         uint32_t index {0}; /**< the node's (ModelNode::index) */
         glm::vec3 restPosition {0.0f};
         glm::quat restOrientation {1.0f, 0.0f, 0.0f, 0.0f};
-        const graphics::KeyframeTrack<glm::vec3> *position {nullptr};
-        const graphics::KeyframeTrack<glm::quat> *orientation {nullptr};
-        const graphics::KeyframeTrack<float> *scale {nullptr};
-        std::vector<std::pair<size_t, const graphics::KeyframeTrack<float> *>> floats;
-        std::vector<std::pair<size_t, const graphics::KeyframeTrack<glm::vec3> *>> vectors;
+        const graphics::AnimationTree::Track *position {nullptr};
+        const graphics::AnimationTree::Track *orientation {nullptr};
+        const graphics::AnimationTree::Track *scale {nullptr};
+        std::vector<std::pair<size_t, const graphics::AnimationTree::Track *>> floats;
+        std::vector<std::pair<size_t, const graphics::AnimationTree::Track *>> vectors;
     };
 
     struct AnimationChannel {
@@ -531,8 +531,8 @@ private:
     void updateAnimations(float dt);
     void updateAnimationChannel(AnimationChannel &channel, float dt);
     void rearmSingleEmitters(const std::string &animationRoot);
-    /** Adds the tracks \p animNode and the nodes below it have for \p modelNode and those below it. */
-    void matchTracks(const graphics::ModelNode &modelNode, const graphics::ModelNode &animNode, std::vector<NodeTracks> &tracks) const;
+    /** Adds the tracks the animation's node at \p animIndex and those below it have for \p modelNode and those below it. */
+    void matchTracks(const graphics::ModelNode &modelNode, const graphics::AnimationTree &animTree, uint32_t animIndex, std::vector<NodeTracks> &tracks) const;
     void computeAnimationStates(AnimationChannel &channel);
     void applyAnimationStates(size_t layers);
     /** A node's pose beneath the layers last frame (see _basePoseByIndex). */

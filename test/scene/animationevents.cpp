@@ -63,7 +63,7 @@ struct SwingScene : TestScene {
         std::vector<Animation::Event> events;
         std::ranges::transform(names, std::back_inserter(events), [](const auto &name) { return Animation::Event {0.25f, name}; });
         auto model = std::make_shared<Model>(
-            "swinger", 0, root, std::vector<std::shared_ptr<Animation>> {std::make_shared<Animation>("swing", 1.0f, 0.0f, "root_node", clipRoot, std::move(events))}, "", 1.0f);
+            "swinger", 0, root, std::vector<std::shared_ptr<Animation>> {newClip("swing", 1.0f, 0.0f, "root_node", clipRoot, std::move(events))}, "", 1.0f);
         model->init();
         auto node = scene->newModel(model, ModelUsage::Creature);
         // The camera sees none of them, and a model out of view is not posed.

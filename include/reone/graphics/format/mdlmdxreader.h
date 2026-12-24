@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "reone/graphics/animationtree.h"
 #include "reone/graphics/modelnode.h"
 #include "reone/system/binaryreader.h"
 #include "reone/system/memorybudget.h"
@@ -68,6 +69,18 @@ private:
         uint32_t count2 {0};
     };
 
+    /** What a model's node and an animation's alike begin with in the file. */
+    struct NodeHeader {
+        uint16_t flags {0};
+        uint16_t number {0};
+        uint16_t nameIndex {0};
+        glm::vec3 position {0.0f};
+        glm::quat orientation {1.0f, 0.0f, 0.0f, 0.0f};
+        ArrayDefinition children;
+        ArrayDefinition controllers;
+        ArrayDefinition controllerData;
+    };
+
     struct ControllerKey {
         uint32_t type {0};
         uint16_t numRows {0};
@@ -99,10 +112,16 @@ private:
     ArrayDefinition readArrayDefinition();
     void ensureInModel(const ArrayDefinition &array, std::uint64_t elementBytes) const;
     void readNodeNames(const std::vector<uint32_t> &offsets);
-    std::shared_ptr<ModelNode> readNodes(uint32_t offset, ModelNode *parent, bool animated, bool animNode = false);
+    NodeHeader readNodeHeader(uint32_t offset);
+    std::shared_ptr<ModelNode> readNodes(uint32_t offset, ModelNode *parent, bool animated);
+    /** Adds the node at \p offset and all below it to \p tree. */
+    void readAnimationNodes(uint32_t offset, AnimationTree &tree);
     std::vector<std::shared_ptr<Animation>> readAnimations(const std::vector<uint32_t> &offsets);
     std::unique_ptr<Animation> readAnimation(uint32_t offset);
-    void readControllers(uint32_t keyOffset, uint32_t keyCount, const std::vector<float> &data, ModelNode &node);
+    /** Reads a node's controllers and hands \p keep the type and the track of each. */
+    template <class Keep>
+    void readControllers(const NodeHeader &node, Keep keep);
+    std::vector<uint32_t> readChildOffsets(const NodeHeader &node);
 
     std::shared_ptr<ModelNode::Reference> readReference();
     std::shared_ptr<ModelNode::Light> readLight();
@@ -117,17 +136,14 @@ private:
 
     static void readFloatController(const ControllerKey &key,
                                     const std::vector<float> &data,
-                                    ModelNode &node,
                                     KeyframeTrack<float> &track);
 
     static void readVectorController(const ControllerKey &key,
                                      const std::vector<float> &data,
-                                     ModelNode &node,
                                      KeyframeTrack<glm::vec3> &track);
 
     static void readQuaternionController(const ControllerKey &key,
                                          const std::vector<float> &data,
-                                         ModelNode &node,
                                          KeyframeTrack<glm::quat> &track);
 
     // END Controllers
