@@ -24,6 +24,7 @@ namespace reone {
 
 namespace audio {
 
+class IncrementalFeed;
 class IPendingClip;
 
 /** The most one of the device's buffers can hold, in bytes: it is told how much in an int. */
@@ -69,8 +70,13 @@ public:
      * when it is played, and is heard once the device holds enough of it to
      * start on. It ends when the last of the sound has played, or when the
      * sound could not be decoded.
+     *
+     * \p feed moves it on from init() until it is let go of, so that it
+     * plays whatever the thread that owns it is doing. With no feed, its
+     * owner moves it on by calling service().
      */
     AudioSource(std::shared_ptr<IncrementalClip> clip,
+                std::shared_ptr<IncrementalFeed> feed,
                 float gain = 1.0f,
                 bool loop = false,
                 std::optional<glm::vec3> position = std::nullopt);
@@ -90,23 +96,34 @@ public:
      * queue with the sound that follows. A stream that ran out of queued sound
      * since the last refill, because the frame came late, plays on from where
      * it ran out.
+     *
+     * A sound decoded as it plays is not moved on here. Here its owner
+     * learns that it has ended: until then it counts as playing, however
+     * long ago the device played the last of it.
      */
     void render();
     /**
      * Moves a sound decoded as it plays on: takes back the buffers the
      * device has played, fills the device up from what has been decoded,
      * asks for more, and starts the device on the sound when it holds
-     * enough of it. It may be called from one thread while another plays,
-     * pauses, stops or changes the source.
+     * enough of it. The source's feed calls it, from its own thread, while
+     * the thread that owns the source plays, pauses, stops or changes it.
      *
      * @return in how many seconds the sound next needs this, as things
      * stand: the device will have played far enough for more to be asked
      * for or given to it, or will have come to the end of what it holds, or
      * the workers are to be asked again. None when it needs it only once
      * something else has happened: a job of its sound has finished, or the
-     * source was played, gone on with or changed.
+     * source was played, paused, gone on with, stopped or changed.
      */
     std::optional<float> service();
+    /**
+     * For the feed: it has been stopped for good and moves the source on no
+     * more. The sound is closed, the device stopped, and the source counts
+     * as ended at its owner's next render. Called on the thread that owns
+     * the source.
+     */
+    void feedStopped();
 
     void play();
     void stop();
@@ -173,6 +190,8 @@ public:
 
     /** How much of a sound decoded as it plays the device holds, in bytes of samples. */
     size_t deviceBytes() const;
+    /** What is held of a sound decoded as it plays, and what has been done with it. */
+    IncrementalClip::Stats incrementalStats() const;
 
 private:
     /** The clip; none while it is still being decoded. */
@@ -220,6 +239,18 @@ private:
      * Nothing is waited for while it is held.
      */
     mutable std::mutex _incrementalMutex;
+    /** What moves the sound on; none when its owner does. */
+    std::shared_ptr<IncrementalFeed> _feed;
+    /** The feed moves the source on: it took it at init() and the source has not left it. Read and written by the owner's thread. */
+    bool _fed {false};
+    /**
+     * The sound has ended: its last has played, it could not be decoded, or
+     * the device does not play it. The source counts as playing until its
+     * owner's next render.
+     */
+    bool _over {false};
+    /** Times running the device was started on the sound and did not play. */
+    int _startsNotTaken {0};
     float _pitch {1.0f};
     /** What the device holds of the sound and has not played, oldest first. */
     std::deque<QueuedChunk> _queued;
@@ -265,6 +296,14 @@ private:
     /** Takes back what the device holds of a later time through the sound than \p pass, and plays on from where it was. */
     void takeBackAfter(int pass);
     void freeBuffer(const QueuedChunk &chunk);
+    /** What service() does, with _incrementalMutex held. */
+    std::optional<float> moveOn();
+    /** Gives the device sound until it has its level yet to play, \p played being how far it is into the buffer it plays. With _incrementalMutex held. */
+    void giveSound(float played);
+    /** Has the feed look at the source now: it was played, paused, gone on with or changed. Called with _incrementalMutex let go. */
+    void wakeFeed();
+    /** Takes the source out of the feed: it has ended or was stopped, and has no more use of being moved on. Called with _incrementalMutex let go. */
+    void leaveFeed();
 };
 
 } // namespace audio

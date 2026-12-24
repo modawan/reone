@@ -22,6 +22,7 @@
 #include <set>
 
 #include "arbiter.h"
+#include "feed.h"
 #include "options.h"
 #include "source.h"
 #include "types.h"
@@ -203,6 +204,13 @@ public:
         _arbiter.setVoiceCounts(options.voices2D, options.voices3D);
     }
 
+    /**
+     * Ends the moving on of sounds decoded as they play before anything
+     * they play through goes: the device, and whatever decodes them. A
+     * source still held elsewhere is left ended.
+     */
+    ~AudioMixer() override;
+
     void render() override;
     void stop(AudioType type) override;
     void stopAll() override;
@@ -246,6 +254,22 @@ public:
         std::optional<SoundDistances> distances = std::nullopt,
         std::optional<float> pitchVariance = std::nullopt) override;
 
+    /**
+     * Plays a sound decoded as it plays, as play tells. The mixer's feed
+     * keeps it in sound from then on, whatever the thread that renders the
+     * mixer is doing. That thread still decides everything about it, and
+     * learns at a render that it has ended.
+     */
+    std::shared_ptr<AudioSource> playIncremental(
+        std::shared_ptr<IncrementalClip> clip,
+        AudioType type,
+        std::optional<int> group,
+        float gain = 1.0f,
+        bool loop = false,
+        std::optional<glm::vec3> position = std::nullopt,
+        std::optional<SoundDistances> distances = std::nullopt,
+        std::optional<float> pitchVariance = std::nullopt);
+
 private:
     struct ActiveSource {
         std::shared_ptr<AudioSource> source;
@@ -286,6 +310,13 @@ private:
     IContext &_context;
     Clock _clock;
 
+    /**
+     * Moves the sounds decoded as they play on. Its thread starts with the
+     * first of them. Each such source holds it too, so one that outlives
+     * the mixer is still let go of safely; the mixer stops the feed as it
+     * goes, so that no such source is moved on after it.
+     */
+    std::shared_ptr<IncrementalFeed> _feed {std::make_shared<IncrementalFeed>()};
     std::vector<ActiveSource> _sources;
     /** Shares the groups' room and the voices among the sources in a group. */
     SourceArbiter _arbiter;
@@ -387,12 +418,13 @@ private:
     /** Sets the overall gain from the fade under way. */
     void renderFade();
     /**
-     * Starts a source of \p clip, or of \p pending when there is no clip, as
-     * play tells.
+     * Starts a source of \p clip, or of \p pending or \p incremental when
+     * there is no clip, as play tells.
      */
     std::shared_ptr<AudioSource> start(
         std::shared_ptr<AudioClip> clip,
         std::shared_ptr<IPendingClip> pending,
+        std::shared_ptr<IncrementalClip> incremental,
         AudioType type,
         std::optional<int> group,
         float gain,

@@ -186,6 +186,11 @@ public:
     static bool stepsIn();
     /** Called before each such call a source makes, while it is set. */
     static std::function<void(Call)> beforeCall;
+    /**
+     * While set, a source started on the device is not started: what a
+     * device that is no longer there does. Only where a test can step in.
+     */
+    static std::atomic_bool startsNothing;
 
     ~TestDevice();
 

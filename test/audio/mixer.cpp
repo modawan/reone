@@ -478,3 +478,367 @@ TEST(AudioMixer, stopping_a_source_lets_go_of_the_clip_being_decoded) {
 
     EXPECT_TRUE(watched.expired());
 }
+
+// The device here plays by itself, in its own time. Once the sound is
+// heard, nothing is asked of the mixer or of the source until the time is
+// up: what keeps the device in sound is the mixer's feed and nothing else.
+TEST(AudioMixer, sound_decoded_as_it_plays_stays_in_sound_while_the_mixer_is_not_rendered_and_ends_at_a_render) {
+    Context openAL;
+    if (!openTestContext(openAL)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    AudioOptions options;
+    NiceMock<MockContext> context;
+    JobServiceOptions workers;
+    workers.workers = 1;
+    JobService jobs(workers);
+    Clock clock;
+    AudioMixer mixer(options, context);
+    TestSound::Script script;
+    script.length = 44100 * 4;
+    script.sampleRate = 44100;
+    script.runLength = 1152;
+    auto sound = std::make_shared<TestSound>(script);
+    auto clip = std::make_shared<IncrementalClip>("mus", std::vector<IncrementalClip::Source> {sound->source()}, jobs, clock);
+
+    auto source = mixer.playIncremental(clip, AudioType::Music, std::nullopt, 0.0f);
+    ASSERT_TRUE(source);
+    for (int i = 0; i < 2000 && stateOf(*source) != AL_PLAYING; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_EQ(AL_PLAYING, stateOf(*source));
+    const auto before = source->incrementalStats();
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+
+    EXPECT_EQ(AL_PLAYING, stateOf(*source));
+    EXPECT_EQ(0, source->incrementalStats().underruns);
+
+    // The mixer has yet to look as its four seconds end. They end by the
+    // device's time, which falls behind the clock's on a busy machine.
+    for (int i = 0; i < 20000 && stateOf(*source) == AL_PLAYING; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_NE(AL_PLAYING, stateOf(*source));
+    EXPECT_GE(source->incrementalStats().jobs - before.jobs, 3);
+    EXPECT_EQ(0, source->incrementalStats().underruns);
+    EXPECT_TRUE(source->isPlaying());
+    // The feed sees that the device has stopped a little after it has. The
+    // render after that is the one it ends at.
+    for (int i = 0; i < 20000 && source->isPlaying(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        mixer.render();
+    }
+    EXPECT_FALSE(source->isPlaying());
+}
+
+namespace {
+
+// A mixer of sounds decoded as they play, on a device that plays by itself.
+// The sounds are long: nothing ends them but the test.
+class MixerOfSoundsDecodedAsTheyPlay : public testing::Test {
+protected:
+    void SetUp() override {
+        markMainThread();
+        if (!openTestContext(openAL)) {
+            GTEST_SKIP() << "no OpenAL device opens";
+        }
+        ON_CALL(context, listenerPosition()).WillByDefault([this]() { return listener; });
+        JobServiceOptions workers;
+        workers.workers = 1;
+        jobs = std::make_unique<JobService>(workers);
+        mixer = std::make_unique<AudioMixer>(options, context);
+    }
+
+    void TearDown() override {
+        // A worker held in the sound is let go, or the workers never end.
+        if (sound) {
+            sound->hold(false);
+        }
+    }
+
+    std::shared_ptr<IncrementalClip> clip() {
+        TestSound::Script script;
+        script.length = 44100 * 60;
+        script.sampleRate = 44100;
+        script.runLength = 1152;
+        sound = std::make_shared<TestSound>(script);
+        return std::make_shared<IncrementalClip>("mus", std::vector<IncrementalClip::Source> {sound->source()}, *jobs, clock);
+    }
+
+    /**
+     * Moves each source the mixer starts on once, as its feed may at any
+     * time after it has it: before the mixer has set it up and said whether
+     * it plays. Records how many jobs it had handed over by then.
+     */
+    void lookAtEachSourceAsItIsStarted() {
+        ON_CALL(context, setReverbSend(_, _)).WillByDefault([this](AudioSource &source, float) {
+            source.service();
+            jobsAsItWasStarted = source.incrementalStats().jobs;
+        });
+    }
+
+    /** Whether nothing has been decoded for the source, given time for its feed to have looked at it again. */
+    testing::AssertionResult nothingDecoded(const AudioSource &source) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        const auto jobsSoFar = source.incrementalStats().jobs;
+        if (jobsSoFar != 0 || sound->decoded() != 0) {
+            return testing::AssertionFailure() << jobsSoFar << " jobs handed over, " << sound->decoded() << " samples decoded";
+        }
+        return testing::AssertionSuccess();
+    }
+
+    static testing::AssertionResult heard(const AudioSource &source) {
+        for (int i = 0; i < 4000 && stateOf(source) != AL_PLAYING; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (stateOf(source) != AL_PLAYING) {
+            return testing::AssertionFailure() << "not playing after four seconds";
+        }
+        return testing::AssertionSuccess();
+    }
+
+    /** Whether nothing more is decoded for the source, nor asked for, over \p ms. */
+    testing::AssertionResult nothingMoreDecoded(const AudioSource &source, int ms = 1500) {
+        const auto jobsThen = source.incrementalStats().jobs;
+        const auto decodedThen = sound->decoded();
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        const auto jobsNow = source.incrementalStats().jobs;
+        if (jobsNow != jobsThen || sound->decoded() != decodedThen) {
+            return testing::AssertionFailure() << jobsNow - jobsThen << " more jobs, " << sound->decoded() - decodedThen << " more samples decoded";
+        }
+        return testing::AssertionSuccess();
+    }
+
+    /** Waits until the workers have nothing in hand. */
+    void letWorkersFinish() {
+        for (int i = 0; i < 5000 && jobs->stats().running > 0; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        ASSERT_EQ(0, jobs->stats().running);
+    }
+
+    AudioOptions options;
+    Context openAL;
+    NiceMock<MockContext> context;
+    Clock clock;
+    glm::vec3 listener {0.0f};
+    std::unique_ptr<JobService> jobs;
+    std::shared_ptr<TestSound> sound;
+    std::unique_ptr<AudioMixer> mixer;
+    int jobsAsItWasStarted {-1};
+};
+
+} // namespace
+
+// The mixer prepares a source, sets it up, and then plays it or starts it
+// paused. Its feed has it from when it is prepared. Nothing is decoded for
+// it before the mixer has said it plays, and nothing while it waits.
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, sound_looked_at_as_it_is_started_has_nothing_decoded_before_it_is_played) {
+    lookAtEachSourceAsItIsStarted();
+
+    auto source = mixer->playIncremental(clip(), AudioType::Music, std::nullopt);
+
+    ASSERT_TRUE(source);
+    EXPECT_EQ(0, jobsAsItWasStarted);
+    EXPECT_TRUE(heard(*source));
+}
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, sound_started_while_the_window_has_no_focus_has_nothing_decoded_until_it_has) {
+    lookAtEachSourceAsItIsStarted();
+    mixer->setFocusLost(true);
+
+    auto source = mixer->playIncremental(clip(), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(source);
+    EXPECT_TRUE(nothingDecoded(*source));
+
+    mixer->setFocusLost(false);
+    mixer->render();
+    EXPECT_TRUE(heard(*source));
+}
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, sound_started_while_a_movie_holds_sounds_has_nothing_decoded_until_it_is_over) {
+    lookAtEachSourceAsItIsStarted();
+    mixer->setSoundsHeldForMovie(true, nullptr);
+
+    auto source = mixer->playIncremental(clip(), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(source);
+    EXPECT_TRUE(nothingDecoded(*source));
+
+    mixer->setSoundsHeldForMovie(false, nullptr);
+    mixer->render();
+    EXPECT_TRUE(heard(*source));
+}
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, sound_started_while_a_mode_pauses_sounds_has_nothing_decoded_until_they_are_resumed) {
+    lookAtEachSourceAsItIsStarted();
+    mixer->pauseSources({});
+
+    auto source = mixer->playIncremental(clip(), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(source);
+    EXPECT_TRUE(nothingDecoded(*source));
+
+    mixer->resumeSources();
+    mixer->render();
+    EXPECT_TRUE(heard(*source));
+}
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, looping_sound_started_out_of_hearing_has_nothing_decoded_until_the_listener_comes_within_it) {
+    lookAtEachSourceAsItIsStarted();
+    listener = glm::vec3(100.0f, 0.0f, 0.0f);
+
+    auto source = mixer->playIncremental(clip(), AudioType::Sound, std::nullopt, 1.0f, true, glm::vec3(0.0f), SoundDistances {1.0f, 10.0f});
+    ASSERT_TRUE(source);
+    EXPECT_TRUE(nothingDecoded(*source));
+
+    listener = glm::vec3(0.0f);
+    mixer->render();
+    EXPECT_TRUE(heard(*source));
+}
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, sound_stopped_before_it_was_ever_heard_has_nothing_decoded_and_ends) {
+    lookAtEachSourceAsItIsStarted();
+    mixer->setFocusLost(true);
+    auto source = mixer->playIncremental(clip(), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(source);
+
+    source->stop();
+    mixer->render();
+    mixer->setFocusLost(false);
+    mixer->render();
+
+    EXPECT_TRUE(nothingDecoded(*source));
+    EXPECT_FALSE(source->isPlaying());
+}
+
+// Whoever plays a sound may keep its source for as long as it likes. Its
+// mixer's feed is stopped with the mixer all the same: nothing moves a kept
+// source on once the mixer has gone, nothing more is asked of the workers
+// or the device for it, and nothing is decoded for it once a job it had
+// running as the mixer went has stopped, whatever is asked of it. That job
+// is cancelled as the mixer goes and stops once the run it is decoding is
+// done.
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, kept_source_of_a_sound_playing_as_its_mixer_goes_ends_with_it) {
+    auto source = mixer->playIncremental(clip(), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(heard(*source));
+
+    mixer.reset();
+    letWorkersFinish();
+
+    source->render();
+    EXPECT_FALSE(source->isPlaying());
+    EXPECT_NE(AL_PLAYING, stateOf(*source));
+    EXPECT_TRUE(nothingMoreDecoded(*source));
+    source->play();
+    source->setPitch(1.5f);
+    EXPECT_TRUE(nothingMoreDecoded(*source, 200));
+    EXPECT_NE(AL_PLAYING, stateOf(*source));
+}
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, kept_source_of_a_sound_paused_as_its_mixer_goes_ends_and_is_not_gone_on_with) {
+    auto source = mixer->playIncremental(clip(), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(heard(*source));
+    source->pause();
+
+    mixer.reset();
+    letWorkersFinish();
+
+    source->render();
+    EXPECT_FALSE(source->isPlaying());
+    source->resume();
+    EXPECT_TRUE(nothingMoreDecoded(*source, 1000));
+    EXPECT_NE(AL_PLAYING, stateOf(*source));
+}
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, kept_source_of_a_sound_stopped_before_its_mixer_goes_stays_ended) {
+    auto source = mixer->playIncremental(clip(), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(heard(*source));
+    source->stop();
+    mixer->render();
+
+    mixer.reset();
+    letWorkersFinish();
+
+    source->render();
+    EXPECT_FALSE(source->isPlaying());
+    EXPECT_TRUE(nothingMoreDecoded(*source, 500));
+}
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, kept_source_whose_job_is_held_as_its_mixer_goes_has_nothing_more_decoded_once_the_job_is_let_go) {
+    auto source = mixer->playIncremental(clip(), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(heard(*source));
+    // The next job waits in the sound, on its worker.
+    sound->hold(true);
+    for (int i = 0; i < 4000 && !sound->held(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(sound->held());
+    const auto jobsThen = source->incrementalStats().jobs;
+
+    mixer.reset();
+    sound->hold(false);
+    letWorkersFinish();
+
+    source->render();
+    EXPECT_FALSE(source->isPlaying());
+    EXPECT_TRUE(nothingMoreDecoded(*source));
+    EXPECT_EQ(jobsThen, source->incrementalStats().jobs);
+}
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, kept_source_of_a_sound_playing_as_the_workers_shut_down_and_then_its_mixer_goes_ends_with_the_mixer) {
+    auto source = mixer->playIncremental(clip(), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(heard(*source));
+
+    // As the engine goes: its workers first, then its audio.
+    jobs->shutdown();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    mixer.reset();
+
+    source->render();
+    EXPECT_FALSE(source->isPlaying());
+    EXPECT_NE(AL_PLAYING, stateOf(*source));
+}
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, kept_source_asks_nothing_of_the_workers_once_its_mixer_and_they_have_gone) {
+    auto source = mixer->playIncremental(clip(), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(heard(*source));
+
+    mixer.reset();
+    jobs.reset();
+
+    // Its device would have run out and been given more by now.
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    source->resume();
+    source->setPitch(1.5f);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    source->render();
+    EXPECT_FALSE(source->isPlaying());
+    // Let go, it has no job to cancel with workers that are gone.
+    source.reset();
+}
+
+TEST_F(MixerOfSoundsDecodedAsTheyPlay, kept_sources_of_mixer_after_mixer_each_end_with_their_own) {
+    std::vector<std::shared_ptr<AudioSource>> kept;
+    for (int i = 0; i < 20; ++i) {
+        auto shortLived = std::make_unique<AudioMixer>(options, context);
+        kept.push_back(shortLived->playIncremental(clip(), AudioType::Music, std::nullopt));
+        ASSERT_TRUE(kept.back());
+        // Some go as soon as they are started, their first job in hand; others once they are heard.
+        if (i % 2 == 1) {
+            ASSERT_TRUE(heard(*kept.back()));
+        }
+    }
+    std::vector<int> jobsThen;
+    for (auto &source : kept) {
+        source->render();
+        EXPECT_FALSE(source->isPlaying());
+        jobsThen.push_back(source->incrementalStats().jobs);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    for (size_t i = 0; i < kept.size(); ++i) {
+        EXPECT_EQ(jobsThen[i], kept[i]->incrementalStats().jobs) << "source " << i;
+        EXPECT_NE(AL_PLAYING, stateOf(*kept[i])) << "source " << i;
+    }
+}
