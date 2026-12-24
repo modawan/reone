@@ -4196,12 +4196,13 @@ Creature::LoadedPools Creature::loadedPools() const {
 }
 
 void Creature::followWornMaxima(const LoadedPools &before) {
+    refreshVitalityConstitution();
     Object::setCurrentHitPoints(before.hitPoints + maxHitPoints() - before.maxHitPoints);
     _currentForce = before.force + maxForcePoints() - before.maxForce;
     updateDeathFromCurrentHitPoints();
-    // A feat an item grants counts only once the item is bound to its effect,
-    // and a saved effect is back only once the creature's state is published:
-    // the pools follow again then.
+    // Constitution or a feat an item grants counts only once the item is bound
+    // to its effect, and a saved effect is back only once the creature's state
+    // is published: the pools follow again then.
     _poolsAwaitingEffects = loadedPools();
 }
 
@@ -5882,7 +5883,7 @@ void Creature::resumeSavedScriptLoop() {
     const auto animation = getScriptAnimation(*_savedScriptLoop);
     _savedScriptLoop.reset();
     // Only a loop is held; a one-shot has played out.
-    if (animation.loop) {
+    if (animation.loop && !liesDead()) {
         playScriptAnimation(animation, 1.0f);
     }
 }
@@ -12219,13 +12220,15 @@ void Creature::deserializeRecord(
         _deathPose = animation == kDeadAnimationId    ? DeathPose::Dead
                      : animation == kDead3AnimationId ? DeathPose::Dead3
                                                       : DeathPose::Dead1;
-    } else if (int32_t animation = kPauseAnimationId;
-               gff.readInt(animation, "Animation") && animation != kPauseAnimationId &&
-               animation != kReadyAnimationId && animation != kDamageFlinchAnimationId) {
+    }
+    if (int32_t animation = kPauseAnimationId;
+        gff.readInt(animation, "Animation") && animation != kPauseAnimationId &&
+        animation != kReadyAnimationId && animation != kDamageFlinchAnimationId) {
         // A living creature saved holding another animation takes it up again
         // once the world it belongs to is published. The pause and the ready
         // stance follow the creature's state, and a flinch has passed, so a
-        // creature saved in one of them is not held in it.
+        // creature saved in one of them is not held in it. Whether it lives is
+        // known only once its effects are back; the dead keep their pose.
         _savedScriptLoop = animation;
     }
 
@@ -13907,6 +13910,11 @@ void Creature::onEffectsRestored() {
             if (auto pools = std::exchange(creature._poolsAwaitingEffects, std::nullopt)) {
                 creature.followWornMaxima(*pools);
                 creature._poolsAwaitingEffects.reset();
+                // One that counted as dead only without them does not lie dead.
+                if (creature.liesDead() && creature.currentHitPoints() > 0) {
+                    creature._deathPose.reset();
+                    creature._animDirty = true;
+                }
             }
         }
     } followPools {*this};
