@@ -74,13 +74,30 @@ struct JobRequest {
      * for another job: it is simply not started until then.
      */
     std::vector<std::shared_ptr<class Job>> after;
+    /**
+     * Called once a job the service took is finished, however it ended: by
+     * then state() says how, and its value or failure is there to read. For
+     * an owner that waits for something other than the job and is to be
+     * woken, not for doing work. Whichever thread finished the job calls
+     * it, a worker or the caller of submit, cancel or shutdown, with
+     * nothing of the service's held, so it may hand over or cancel jobs.
+     * It must not throw: one that does is logged and otherwise ignored.
+     * Once called, or once the job is turned away, the service keeps
+     * nothing of it.
+     *
+     * A job the service turns away is not told of. Whoever handed it over
+     * has it back Refused as submit returns, and one woken by its own
+     * handing over would hand it over again without a pause.
+     */
+    std::function<void()> finished;
 };
 
 /**
  * One piece of work given to the job service, and afterwards its outcome.
  *
  * The thread that asked reads state() when it likes; nothing is delivered to
- * it. An exception the work throws is kept here and ends nothing else.
+ * it, though it can ask to be told that the job is finished. An exception the
+ * work throws is kept here and ends nothing else.
  */
 class Job : boost::noncopyable {
 public:
@@ -123,6 +140,7 @@ private:
     int _unfinishedBefore {0};
     std::vector<std::shared_ptr<Job>> _after;
     std::vector<std::shared_ptr<Job>> _followers;
+    std::function<void()> _finished;
 };
 
 /** A job and the value it produces. */
@@ -306,8 +324,14 @@ private:
     // Jobs the service has let go of. The last reference to one may be among
     // them, and a job is destroyed with its value, so they go the same way.
     std::vector<std::shared_ptr<Job>> _letGo;
+    // What the jobs finished under the lock asked to be told with. It is
+    // called off the lock too, after the state it tells of is there to read.
+    std::vector<std::function<void()>> _toTell;
 
-    /** Holds the lock; on the way out takes _givenUp and _letGo with it and destroys them unlocked. */
+    /**
+     * Holds the lock; on the way out takes _givenUp, _letGo and _toTell with
+     * it, and unlocked tells those who asked and destroys the rest.
+     */
     class Locked {
     public:
         explicit Locked(JobService &service) :
@@ -317,13 +341,16 @@ private:
         ~Locked() {
             _work.swap(_service._givenUp);
             _jobs.swap(_service._letGo);
+            _tell.swap(_service._toTell);
             _lock.unlock();
+            tell(_tell);
         }
 
     private:
         JobService &_service;
         std::vector<Work> _work;
         std::vector<std::shared_ptr<Job>> _jobs;
+        std::vector<std::function<void()>> _tell;
         std::unique_lock<std::mutex> _lock;
     };
 
@@ -336,6 +363,10 @@ private:
     void unqueue(const std::shared_ptr<Job> &job);
     std::shared_ptr<Job> dequeue();
     void finish(std::shared_ptr<Job> job, JobState outcome);
+    /** Has whoever asked told that the job is finished, once the lock is let go. Called with the lock held, after the job's state is stored. */
+    void tellFinished(Job &job);
+    /** Makes the calls, with no lock held. */
+    static void tell(const std::vector<std::function<void()>> &calls) noexcept;
     void letGo(std::vector<std::shared_ptr<Job>> &jobs);
     void raise(const std::shared_ptr<Job> &job, JobPriority priority);
 };
