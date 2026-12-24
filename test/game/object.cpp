@@ -8424,6 +8424,167 @@ TEST(CreatureVitality, creature_kept_at_one_hit_point_wearing_constitution_is_re
     EXPECT_EQ(5, creature->currentHitPoints());
 }
 
+// A saved temporary effect of four points on Constitution.
+static std::shared_ptr<Gff> savedConstitutionEffect(uint16_t type) {
+    auto integer = [](int value) {
+        return Gff::Builder().type(3).field(Gff::Field::newInt("Value", value)).build();
+    };
+    return Gff::Builder()
+        .type(2)
+        .field(Gff::Field::newDword64("Id", 10))
+        .field(Gff::Field::newWord("Type", type))
+        .field(Gff::Field::newWord("SubType", static_cast<uint16_t>(DurationType::Temporary)))
+        .field(Gff::Field::newFloat("Duration", 60.0f))
+        .field(Gff::Field::newDword("CreatorId", kSavedEffectInvalidObjectId))
+        .field(Gff::Field::newInt("NumIntegers", 2))
+        .field(Gff::Field::newList("IntList", {integer(static_cast<int>(Ability::Constitution)), integer(4)}))
+        .build();
+}
+
+// A TSL game whose soldiers gain ten hit points a level, with the tables a
+// worn item's Constitution is read from. Its creatures have ten levels and
+// Constitution 12: 110 hit points, 130 with four points of Constitution more
+// and 90 with four fewer.
+struct LoadedVitalityFixture {
+    TestEngine engine;
+    StubConsole console;
+    std::unique_ptr<Game> game;
+    std::optional<VitalityTestClass> soldier;
+
+    LoadedVitalityFixture() {
+        engine.init();
+        game = std::make_unique<Game>(GameID::TSL, "", engine.options(), engine.services(), console);
+        soldier.emplace(10);
+        EXPECT_CALL(engine.gameModule().classes(), get(ClassType::Soldier))
+            .WillRepeatedly(Return(soldier->clazz));
+        expectWornConstitutionTables(engine);
+        engine.initCombatTables();
+        EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
+        EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
+    }
+
+    // A record whose saved hit points leave out the \p maximum it was saved with.
+    static std::shared_ptr<Gff> record(int hitPoints, int maximum, bool player, int animation,
+                                       std::vector<std::shared_ptr<Gff>> effects = {}) {
+        auto result = vitalityCreatureRecord(100, hitPoints - maximum + 100, maximum, 12, 10, {}, player,
+                                             player ? std::vector<int>(10, 10) : std::vector<int>());
+        result->fields().push_back(Gff::Field::newList("EffectList", std::move(effects)));
+        result->fields().push_back(Gff::Field::newInt("Animation", animation));
+        return result;
+    }
+
+    // The module's saved player, in the party, once its saved state is published.
+    std::shared_ptr<Creature> loadPlayer(const std::shared_ptr<Gff> &saved) {
+        auto ifo = Gff::Builder()
+                       .field(Gff::Field::newList("Mod_PlayerList", {saved}))
+                       .build();
+        TestGameModule::publishPartyRuntimeState(*game, *ifo, nullptr, nullptr);
+        auto player = game->party().actualPlayer();
+        player->bindSavedRuntimeState();
+        player->publishSavedRuntimeState();
+        return player;
+    }
+
+    // A saved creature outside the party, once its saved state is published.
+    std::shared_ptr<Creature> loadCreature(const Gff &saved) {
+        auto creature = game->newCreature(saved, testModuleIdentity());
+        creature->bindSavedRuntimeState();
+        creature->publishSavedRuntimeState();
+        return creature;
+    }
+};
+
+// The animation IDs of the pause and of the first two dead poses.
+static constexpr int kSavedPause = 10000;
+static constexpr int kSavedDead = 10006;
+static constexpr int kSavedDead1 = 10008;
+
+TEST(CreatureVitality, downed_party_member_loads_downed) {
+    LoadedVitalityFixture fixture;
+
+    auto player = fixture.loadPlayer(LoadedVitalityFixture::record(-11, 110, true, kSavedDead1));
+
+    EXPECT_EQ(-11, player->currentHitPoints());
+    EXPECT_FALSE(player->isDead());
+    EXPECT_TRUE(player->isTemporarilyDead());
+    EXPECT_TRUE(player->liesDead());
+}
+
+TEST(CreatureVitality, dead_creature_outside_the_party_loads_dead) {
+    LoadedVitalityFixture fixture;
+
+    auto creature = fixture.loadCreature(*LoadedVitalityFixture::record(-11, 110, false, kSavedDead));
+
+    EXPECT_EQ(-11, creature->currentHitPoints());
+    EXPECT_TRUE(creature->isDead());
+    EXPECT_TRUE(creature->liesDead());
+}
+
+TEST(CreatureVitality, saved_constitution_bonus_counts_once_the_effects_are_back) {
+    LoadedVitalityFixture fixture;
+
+    // 5 of 130: of the 110 without the bonus, past death.
+    auto player = fixture.loadPlayer(LoadedVitalityFixture::record(
+        5, 130, true, kSavedPause, {savedConstitutionEffect(SavedEffectTypes::abilityIncrease)}));
+
+    EXPECT_EQ(130, player->maxHitPoints());
+    EXPECT_EQ(5, player->currentHitPoints());
+    EXPECT_EQ(-25, player->serializedCurrentHitPoints());
+    EXPECT_FALSE(player->isDead());
+    EXPECT_FALSE(player->liesDead());
+}
+
+TEST(CreatureVitality, saved_constitution_penalty_leaves_the_dead_dead_without_dying_again) {
+    LoadedVitalityFixture fixture;
+    TestGameModule::setActiveModule(*fixture.game, true);
+
+    // A corpse at -11 of 90: of the 110 without the penalty, it stands at 9.
+    auto creature = fixture.loadCreature(*LoadedVitalityFixture::record(
+        -11, 90, false, kSavedDead, {savedConstitutionEffect(SavedEffectTypes::abilityDecrease)}));
+
+    EXPECT_EQ(90, creature->maxHitPoints());
+    EXPECT_EQ(-11, creature->currentHitPoints());
+    EXPECT_TRUE(creature->isDead());
+    EXPECT_TRUE(creature->liesDead());
+    // No death is queued for it.
+    EXPECT_EQ(0u, fixture.game->module()->pendingSavedEventCount());
+}
+
+TEST(CreatureVitality, saved_constitution_penalty_leaves_a_downed_party_member_downed_without_dying_again) {
+    LoadedVitalityFixture fixture;
+    TestGameModule::setActiveModule(*fixture.game, true);
+
+    auto player = fixture.loadPlayer(LoadedVitalityFixture::record(
+        -11, 90, true, kSavedDead1, {savedConstitutionEffect(SavedEffectTypes::abilityDecrease)}));
+
+    EXPECT_EQ(90, player->maxHitPoints());
+    EXPECT_EQ(-11, player->currentHitPoints());
+    EXPECT_FALSE(player->isDead());
+    EXPECT_TRUE(player->isTemporarilyDead());
+    EXPECT_TRUE(player->liesDead());
+    EXPECT_EQ(0u, fixture.game->module()->pendingSavedEventCount());
+}
+
+TEST(CreatureVitality, saved_creature_kept_at_one_hit_point_wearing_constitution_loads_the_same_each_time) {
+    // 5 of 130: of the 110 without the item, where it shows the 1 it is kept at.
+    int hitPoints = 5;
+    int maximum = 130;
+    for (int load = 0; load < 3; ++load) {
+        LoadedVitalityFixture fixture;
+        auto saved = LoadedVitalityFixture::record(hitPoints, maximum, false, kSavedPause);
+        saved->fields().push_back(Gff::Field::newByte("Min1HP", 1));
+        saved->fields().push_back(Gff::Field::newList("Equip_ItemList", {wornConstitutionItem()}));
+
+        auto creature = fixture.loadCreature(*saved);
+
+        hitPoints = creature->currentHitPoints();
+        maximum = creature->maxHitPoints();
+        EXPECT_EQ(5, hitPoints);
+        EXPECT_EQ(130, maximum);
+        EXPECT_EQ(-25, creature->serializedCurrentHitPoints());
+    }
+}
+
 TEST(SavedRuntimeState, keeps_module_owned_items_authoritative_and_detached_inventory_local) {
     TestEngine engine;
     engine.init();
