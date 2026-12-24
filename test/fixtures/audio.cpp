@@ -43,12 +43,20 @@ MockMp3DecoderFactory::~MockMp3DecoderFactory() = default;
 MockContext::MockContext() = default;
 MockContext::~MockContext() = default;
 
-bool openTestContext(Context &context) {
+// OpenAL Soft reads which devices it may open once, at the first call any
+// test makes of it. Each way a test comes to OpenAL says so first, so that
+// whatever order the tests run in, a device a test opens is the silent one
+// that plays by the clock and not whatever the machine has.
+static void useSilentDevices() {
 #ifdef _WIN32
     _putenv_s("ALSOFT_DRIVERS", "null");
 #else
     setenv("ALSOFT_DRIVERS", "null", 1);
 #endif
+}
+
+bool openTestContext(Context &context) {
+    useSilentDevices();
     markMainThread();
     try {
         context.init();
@@ -168,6 +176,7 @@ ByteBuffer TestSound::samples() const {
 }
 
 std::function<void(TestDevice::Call)> TestDevice::beforeCall;
+std::atomic_bool TestDevice::startsNothing {false};
 
 bool TestDevice::stepsIn() {
 #ifdef _WIN32
@@ -178,6 +187,7 @@ bool TestDevice::stepsIn() {
 }
 
 bool TestDevice::open() {
+    useSilentDevices();
     if (!alcIsExtensionPresent(nullptr, "ALC_SOFT_loopback")) {
         return false;
     }
@@ -204,6 +214,7 @@ bool TestDevice::open() {
 
 TestDevice::~TestDevice() {
     beforeCall = nullptr;
+    startsNothing = false;
     if (_context) {
         alcMakeContextCurrent(nullptr);
         alcDestroyContext(static_cast<ALCcontext *>(_context));
@@ -272,6 +283,13 @@ AL_API void AL_APIENTRY alSourceUnqueueBuffers(ALuint source, ALsizei count, ALu
     static const auto next = openAl<void (*)(ALuint, ALsizei, ALuint *)>("alSourceUnqueueBuffers");
     before(TestDevice::Call::Unqueue);
     next(source, count, buffers);
+}
+
+AL_API void AL_APIENTRY alSourcePlay(ALuint source) AL_API_NOEXCEPT {
+    static const auto next = openAl<void (*)(ALuint)>("alSourcePlay");
+    if (!TestDevice::startsNothing) {
+        next(source);
+    }
 }
 
 AL_API void AL_APIENTRY alSourceQueueBuffers(ALuint source, ALsizei count, const ALuint *buffers) AL_API_NOEXCEPT {

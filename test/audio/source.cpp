@@ -16,11 +16,13 @@
  */
 
 #include <chrono>
+#include <random>
 #include <thread>
 
 #include <gtest/gtest.h>
 
 #include "reone/audio/clip.h"
+#include "reone/audio/feed.h"
 #include "reone/audio/source.h"
 #include "reone/system/jobs.h"
 
@@ -48,8 +50,9 @@ TEST(AudioSource, puts_a_clip_in_one_buffer_only_where_its_frames_are_alike_and_
 }
 
 // A sound decoded as it plays, heard on a device that plays only as far as
-// the test tells it to. A frame here is what the engine does in one: the
-// source is rendered, and then the device plays for the frame's length.
+// the test tells it to. A frame here is a step of what moves the source on,
+// taken by the test, after which the device plays for the frame's length:
+// the steps the source's feed takes, at moments the test chooses.
 
 namespace {
 
@@ -111,10 +114,20 @@ protected:
     /** A source of the sound, asked to play. */
     AudioSource &play(const std::shared_ptr<TestSound> &sound, bool loop = false) {
         _clip = std::make_shared<IncrementalClip>("mus", std::vector<IncrementalClip::Source> {sound->source()}, _jobs, _clock);
-        _source = std::make_unique<AudioSource>(_clip, 1.0f, loop);
+        _source = std::make_unique<AudioSource>(_clip, feed(), 1.0f, loop);
         _source->init();
         _source->play();
         return *_source;
+    }
+
+    /** What moves the source on: nothing here, where the test does, a step at a time. */
+    virtual std::shared_ptr<IncrementalFeed> feed() { return nullptr; }
+
+    /** Moves the source on by one step, and has it see whether it has ended, as its owner's render does. */
+    std::optional<float> moveOn() {
+        auto until = _source->service();
+        _source->render();
+        return until;
     }
 
     /** Waits until the workers have done all they were given. */
@@ -140,7 +153,7 @@ protected:
             letWorkersFinish();
         }
         for (int i = 0; i < renders; ++i) {
-            _source->render();
+            moveOn();
         }
         stall(samples);
     }
@@ -905,6 +918,73 @@ protected:
             }
         };
     }
+
+    /**
+     * Has the device play out what it holds, once, as the source asks its
+     * state for the second time in one step: after it has given the device
+     * what it would take, and kept back what comes in another format.
+     */
+    void playOutBeforeSecondLook(int samples) {
+        auto looks = std::make_shared<int>(0);
+        TestDevice::beforeCall = [this, looks, samples](TestDevice::Call made) {
+            if (made == TestDevice::Call::State && ++*looks == 2) {
+                // Letting go of this lets go of what it holds.
+                auto *self = this;
+                const int count = samples;
+                TestDevice::beforeCall = nullptr;
+                self->stall(count);
+            }
+        };
+    }
+
+    /**
+     * Plays the first three seconds of the sound, held where they end, until
+     * the device is 300 samples short of their end; then lets the sound go
+     * on to \p holdAgainAt, or to its end, and the job decoding it finish.
+     * @return where the sound is first heard
+     */
+    size_t playToNearTheEndOfThreeSeconds(TestSound &mus, size_t holdAgainAt = 0) {
+        framesUntilHeld(mus);
+        while (firstSound() == _played.size()) {
+            frame(false);
+        }
+        const auto start = firstSound();
+        const auto end = start + samplesIn(3.0f);
+        while (_played.size() + 1500 < end) {
+            frame(false);
+        }
+        stall(static_cast<int>(end - _played.size()) - 300);
+        if (holdAgainAt) {
+            mus.holdAt(holdAgainAt);
+        } else {
+            mus.hold(false);
+        }
+        letWorkersFinish();
+        return start;
+    }
+
+    /**
+     * Moves the source on only when it says it next needs it, as its feed
+     * would, for \p seconds of play at most; and, if \p jobsFrom is given,
+     * when a job handed over since that many were finishes, as the job
+     * would wake its feed. Stops when nothing would move it on.
+     */
+    void playAsItSays(std::optional<float> until, float seconds, std::optional<int> jobsFrom = std::nullopt) {
+        for (int played = 0; played < samplesIn(seconds);) {
+            while (jobsFrom && _clip->stats().jobs != *jobsFrom) {
+                jobsFrom = _clip->stats().jobs;
+                letWorkersFinish();
+                until = moveOn();
+            }
+            if (!until) {
+                return;
+            }
+            const int samples = std::max(1, static_cast<int>(*until * kRate));
+            stall(samples);
+            played += samples;
+            until = moveOn();
+        }
+    }
 };
 
 TEST_P(IncrementalSourceAsTheDevicePlaysOut, during_a_render_that_has_more_for_it_plays_that_next_and_none_of_it_twice) {
@@ -999,6 +1079,87 @@ TEST_F(IncrementalSourceAsTheDevicePlaysOut, as_the_source_is_set_not_to_loop_ha
     EXPECT_TRUE(nothingFrom(after + kFade));
     EXPECT_FALSE(_source->isPlaying());
     EXPECT_EQ(0, _clip->stats().underruns);
+}
+
+// The device comes to the end of a stretch in one format in the step that
+// keeps back what comes next in another: between its first look at the
+// device and its second. What waits is given to it then, in that step, and
+// not left for something else to move the sound on.
+
+TEST_F(IncrementalSourceAsTheDevicePlaysOut, out_of_one_format_as_the_last_of_the_sound_waits_in_the_next_plays_that_last_and_ends_after_it) {
+    if (!TestDevice::stepsIn()) {
+        GTEST_SKIP() << "no stepping in between the source's calls here";
+    }
+    auto mus = sound(3.05f, [](TestSound::Script &script) { script.widthChangesAt = {static_cast<size_t>(samplesIn(3.0f))}; });
+    mus->holdAt(samplesIn(3.0f));
+    play(mus);
+    const auto start = playToNearTheEndOfThreeSeconds(*mus);
+    const auto end = start + samplesIn(3.0f);
+
+    playOutBeforeSecondLook(300 + kTail);
+    frames(2.0f);
+
+    ASSERT_FALSE(TestDevice::beforeCall);
+    EXPECT_EQ(static_cast<size_t>(samplesIn(3.0f)), soundRun(*mus, start, 0));
+    auto last = whereWentOn(*mus, end, samplesIn(3.0f), samplesIn(0.05f));
+    ASSERT_TRUE(last.has_value());
+    EXPECT_TRUE(nothingFrom(end + kTail, *last));
+    EXPECT_TRUE(nothingFrom(*last + samplesIn(0.05f) + kTail));
+    EXPECT_FALSE(_source->isPlaying());
+    // As when the device plays out one format before it is looked at.
+    EXPECT_EQ(1, _clip->stats().underruns);
+}
+
+TEST_F(IncrementalSourceAsTheDevicePlaysOut, out_of_one_format_as_more_waits_in_the_next_and_no_job_is_to_finish_goes_on_in_that_next_at_once) {
+    if (!TestDevice::stepsIn()) {
+        GTEST_SKIP() << "no stepping in between the source's calls here";
+    }
+    auto mus = sound(60.0f, [](TestSound::Script &script) { script.widthChangesAt = {static_cast<size_t>(samplesIn(3.0f))}; });
+    mus->holdAt(samplesIn(3.0f));
+    play(mus);
+    // The job after the one that brings the next format is held, so no job finishes from here on.
+    const auto start = playToNearTheEndOfThreeSeconds(*mus, samplesIn(3.5f));
+    const auto end = start + samplesIn(3.0f);
+
+    playOutBeforeSecondLook(300 + kTail);
+    const auto until = moveOn();
+
+    ASSERT_FALSE(TestDevice::beforeCall);
+    EXPECT_GT(_source->deviceBytes(), 0u);
+    ASSERT_TRUE(until.has_value());
+    playAsItSays(until, 1.0f);
+    // The job it has asked for since comes, in its own time, to where the
+    // sound holds it, and stays there.
+    for (int i = 0; i < 5000 && !mus->held(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(mus->held());
+    EXPECT_EQ(static_cast<size_t>(samplesIn(3.0f)), soundRun(*mus, start, 0));
+    EXPECT_TRUE(whereWentOn(*mus, end, samplesIn(3.0f), samplesIn(0.4f)).has_value());
+}
+
+TEST_F(IncrementalSourceAsTheDevicePlaysOut, out_of_one_format_as_the_last_of_a_time_through_waits_in_the_next_plays_it_and_goes_on_with_the_next_time_through) {
+    if (!TestDevice::stepsIn()) {
+        GTEST_SKIP() << "no stepping in between the source's calls here";
+    }
+    auto mus = sound(3.05f, [](TestSound::Script &script) { script.widthChangesAt = {static_cast<size_t>(samplesIn(3.0f))}; });
+    mus->holdAt(samplesIn(3.0f));
+    play(mus, true);
+    const auto start = playToNearTheEndOfThreeSeconds(*mus);
+    const auto end = start + samplesIn(3.0f);
+    const auto jobs = _clip->stats().jobs;
+
+    playOutBeforeSecondLook(300 + kTail);
+    const auto until = moveOn();
+
+    ASSERT_FALSE(TestDevice::beforeCall);
+    ASSERT_TRUE(until.has_value());
+    playAsItSays(until, 2.0f, jobs);
+    auto last = whereWentOn(*mus, end, samplesIn(3.0f), samplesIn(0.05f));
+    ASSERT_TRUE(last.has_value());
+    // The next time through starts in the first format again, once the device has played that out.
+    EXPECT_TRUE(whereWentOn(*mus, *last + samplesIn(0.05f), 0, samplesIn(0.5f)).has_value());
+    EXPECT_TRUE(_source->isPlaying());
 }
 
 TEST_F(IncrementalSource, paused_before_it_is_heard_is_not_started_until_it_is_gone_on_with) {
@@ -1335,7 +1496,7 @@ TEST_F(IncrementalSourceInLongBuffers, says_when_the_device_comes_to_the_end_of_
     EXPECT_TRUE(_source->isPlaying());
 
     stall(samplesIn(0.03f) + kTail);
-    until = _source->service();
+    until = moveOn();
     EXPECT_FALSE(until.has_value());
     EXPECT_FALSE(_source->isPlaying());
 }
@@ -1479,3 +1640,688 @@ TEST_P(IncrementalSourceMovedOnWhenItSays, plays_without_a_break) {
 
 INSTANTIATE_TEST_SUITE_P(RunsAndRates, IncrementalSourceMovedOnWhenItSays,
                          testing::Combine(testing::Values(0.025f, 0.3f, 1.0f, 1.486f), testing::Values(1.0f, 2.0f, 0.5f)));
+
+TEST_F(IncrementalSource, ends_a_sound_the_device_does_not_start_after_a_few_tries_and_decodes_no_more_for_it) {
+    if (!TestDevice::stepsIn()) {
+        GTEST_SKIP() << "no test steps in between a source and the device here";
+    }
+    auto mus = sound(600.0f);
+    TestDevice::startsNothing = true;
+    play(mus);
+
+    frames(1.0f);
+
+    EXPECT_FALSE(_source->isPlaying());
+    EXPECT_TRUE(_clip->ended());
+    // No more than fills the device once.
+    EXPECT_LE(_clip->stats().jobs, 4);
+    EXPECT_EQ(0, _clip->stats().underruns);
+    EXPECT_TRUE(nothingFrom(0));
+    const auto decoded = mus->decoded();
+    frames(1.0f);
+    EXPECT_EQ(decoded, mus->decoded());
+}
+
+TEST_F(IncrementalSource, started_once_the_device_plays_again_goes_on_as_if_it_had_not_failed) {
+    if (!TestDevice::stepsIn()) {
+        GTEST_SKIP() << "no test steps in between a source and the device here";
+    }
+    auto mus = sound(600.0f);
+    TestDevice::startsNothing = true;
+    play(mus);
+    // Two tries, one short of giving the sound up.
+    for (int i = 0; i < 20 && _source->deviceBytes() < static_cast<size_t>(samplesIn(0.5f)); ++i) {
+        frame();
+    }
+    frame();
+
+    TestDevice::startsNothing = false;
+    frames(1.0f);
+
+    EXPECT_TRUE(_source->isPlaying());
+    auto start = firstSound();
+    ASSERT_LT(start, _played.size());
+    EXPECT_TRUE(playedSound(*mus, start, 0, _played.size() - start));
+}
+
+// A source its feed moves on. Once it is played the test does nothing but
+// let the device play by the clock: it takes no step, wakes nothing and
+// asks nothing of the source that could move it on. Whatever keeps the
+// device in sound here is what keeps it in sound in the engine.
+
+namespace {
+
+class FedIncrementalSource : public IncrementalSource {
+protected:
+    using IncrementalSource::IncrementalSource;
+
+    std::shared_ptr<IncrementalFeed> feed() override { return _feed; }
+
+    /**
+     * Has the device play for \p seconds as a clock goes, and calls
+     * \p eachTime after each stretch. A test thread that was held up does
+     * not have the device make that up: no device plays faster than the
+     * clock its feed goes by.
+     */
+    void playByTheClock(float seconds, const std::function<void()> &eachTime = nullptr) {
+        using Clock = std::chrono::steady_clock;
+        const int most = samplesIn(0.02f);
+        auto last = Clock::now();
+        for (int played = 0; played < samplesIn(seconds);) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            const auto now = Clock::now();
+            int due = static_cast<int>(std::chrono::duration<float>(now - last).count() * kRate);
+            last = now;
+            due = std::min({due, most, samplesIn(seconds) - played});
+            if (due > 0) {
+                stall(due);
+                played += due;
+                if (eachTime) {
+                    eachTime();
+                }
+            }
+        }
+    }
+
+    /** Plays by the clock until \p reached says so, for ten seconds at most. */
+    testing::AssertionResult playUntil(const std::function<bool()> &reached) {
+        for (int i = 0; i < 500; ++i) {
+            if (reached()) {
+                return testing::AssertionSuccess();
+            }
+            playByTheClock(0.02f);
+        }
+        return testing::AssertionFailure() << "not reached in ten seconds of play";
+    }
+
+    bool heard() const { return firstSound() < _played.size(); }
+
+    std::shared_ptr<IncrementalFeed> _feed {std::make_shared<IncrementalFeed>()};
+};
+
+class FedIncrementalSourceWithLittleRoom : public FedIncrementalSource {
+protected:
+    FedIncrementalSourceWithLittleRoom() :
+        FedIncrementalSource(oneWorker(1)) {
+    }
+
+    void TearDown() override {
+        _letGo->open();
+        FedIncrementalSource::TearDown();
+    }
+
+    std::shared_ptr<Gate> _started {std::make_shared<Gate>()};
+    std::shared_ptr<Gate> _letGo {std::make_shared<Gate>()};
+};
+
+} // namespace
+
+TEST_F(FedIncrementalSource, plays_on_in_order_refill_after_refill_with_nothing_but_its_feed_to_move_it_on) {
+    auto mus = sound(600.0f);
+    play(mus);
+    ASSERT_TRUE(playUntil([this]() { return heard(); }));
+    const auto before = _source->incrementalStats();
+
+    // What the device holds is asked, which moves nothing on.
+    size_t least = std::numeric_limits<size_t>::max();
+    playByTheClock(3.0f, [&]() { least = std::min(least, _source->deviceBytes()); });
+
+    const auto after = _source->incrementalStats();
+    const auto start = firstSound();
+    ASSERT_GE(_played.size() - start, static_cast<size_t>(samplesIn(3.0f)));
+    EXPECT_TRUE(playedSound(*mus, start, 0, _played.size() - start));
+    EXPECT_EQ(0, after.underruns);
+    // Each of several refills was asked for when it was due and taken when it was done.
+    EXPECT_GE(after.jobs - before.jobs, 4);
+    EXPECT_GE(least, static_cast<size_t>(samplesIn(0.75f)));
+    EXPECT_TRUE(_source->isPlaying());
+}
+
+TEST_F(FedIncrementalSource, runs_out_while_its_worker_is_held_and_goes_on_from_there_by_itself_when_the_worker_is_let_go) {
+    auto mus = sound(600.0f);
+    play(mus);
+    ASSERT_TRUE(playUntil([this]() { return heard(); }));
+
+    mus->hold(true);
+    ASSERT_TRUE(playUntil([this]() { return _source->incrementalStats().underruns == 1; }));
+    const auto start = firstSound();
+    const auto ranOutAt = soundRun(*mus, start, 0);
+    playByTheClock(0.3f);
+    mus->hold(false);
+    playByTheClock(1.5f);
+
+    EXPECT_EQ(1, _source->incrementalStats().underruns);
+    EXPECT_TRUE(whereWentOn(*mus, start + ranOutAt, ranOutAt, samplesIn(0.5f)).has_value());
+    EXPECT_TRUE(_source->isPlaying());
+}
+
+TEST_F(FedIncrementalSourceWithLittleRoom, turned_away_is_handed_over_again_by_itself_once_the_workers_have_room) {
+    auto mus = sound(600.0f);
+    letWorkersFinish();
+    auto held = submitJob(_jobs, {}, [started = _started, letGo = _letGo](const JobContext &) {
+        started->open();
+        letGo->wait();
+    });
+    _started->wait();
+    JobRequest demand;
+    demand.priority = JobPriority::Demand;
+    auto queued = submitJob(_jobs, demand, [](const JobContext &) {});
+    play(mus);
+
+    const auto passes = _feed->passes();
+    playByTheClock(0.3f);
+    ASSERT_FALSE(heard());
+    ASSERT_GE(_jobs.stats().refused, 1u);
+    // It asks again every twentieth of a second, not without a pause.
+    EXPECT_LE(_feed->passes() - passes, 12u);
+    EXPECT_GE(_feed->passes() - passes, 3u);
+
+    _letGo->open();
+
+    EXPECT_TRUE(playUntil([this]() { return heard(); }));
+    const auto start = firstSound();
+    playByTheClock(0.5f);
+    EXPECT_TRUE(playedSound(*mus, start, 0, _played.size() - start));
+}
+
+TEST_F(FedIncrementalSource, plays_a_sound_to_its_last_sample_once_and_counts_as_playing_until_its_owner_renders) {
+    auto mus = sound(1.2f);
+    play(mus);
+    ASSERT_TRUE(playUntil([this]() { return heard(); }));
+
+    playByTheClock(2.0f);
+
+    const auto start = firstSound();
+    EXPECT_TRUE(playedSound(*mus, start, 0, samplesIn(1.2f)));
+    EXPECT_TRUE(nothingFrom(start + samplesIn(1.2f) + kTail));
+    // Its owner has not looked.
+    EXPECT_TRUE(_source->isPlaying());
+    _source->render();
+    EXPECT_FALSE(_source->isPlaying());
+}
+
+TEST_F(FedIncrementalSource, is_not_looked_at_while_it_is_paused_or_stopped_or_there_is_none) {
+    EXPECT_EQ(0u, _feed->passes());
+
+    auto mus = sound(600.0f);
+    play(mus);
+    ASSERT_TRUE(playUntil([this]() { return heard(); }));
+
+    // Paused, it is looked at once more, and when a job it had in hand has finished, and then left.
+    _source->pause();
+    letWorkersFinish();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    auto passes = _feed->passes();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT_EQ(passes, _feed->passes());
+
+    _source->resume();
+    playByTheClock(0.3f);
+    EXPECT_GT(_feed->passes(), passes);
+
+    _source->stop();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    passes = _feed->passes();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT_EQ(passes, _feed->passes());
+}
+
+TEST_F(FedIncrementalSource, keeps_two_sounds_in_sound_each_by_its_own_levels_one_of_them_begun_while_the_feed_slept) {
+    auto mus = sound(600.0f);
+    play(mus);
+    ASSERT_TRUE(playUntil([this]() { return heard(); }));
+    // The feed sleeps until the first sound's next refill is due.
+    auto otherSound = std::make_shared<TestSound>([]() {
+        TestSound::Script script;
+        script.length = samplesIn(600.0f);
+        script.sampleRate = kRate;
+        script.runLength = 200;
+        return script;
+    }());
+    auto otherClip = std::make_shared<IncrementalClip>("amb", std::vector<IncrementalClip::Source> {otherSound->source()}, _jobs, _clock);
+    auto other = std::make_unique<AudioSource>(otherClip, _feed, 1.0f, true);
+    other->init();
+    // Twice as fast: it comes due twice as often.
+    other->setPitch(2.0f);
+    other->play();
+
+    size_t least = std::numeric_limits<size_t>::max();
+    size_t otherLeast = std::numeric_limits<size_t>::max();
+    playByTheClock(0.5f);
+    playByTheClock(2.5f, [&]() {
+        least = std::min(least, _source->deviceBytes());
+        otherLeast = std::min(otherLeast, other->deviceBytes());
+    });
+
+    EXPECT_EQ(0, _source->incrementalStats().underruns);
+    EXPECT_EQ(0, other->incrementalStats().underruns);
+    EXPECT_GE(least, static_cast<size_t>(samplesIn(0.75f)));
+    EXPECT_GE(otherLeast, static_cast<size_t>(samplesIn(1.5f)));
+    EXPECT_GE(other->incrementalStats().jobs, 6);
+    other.reset();
+}
+
+TEST_F(FedIncrementalSource, lives_through_being_played_paused_changed_stopped_and_let_go_at_any_moment) {
+    std::mt19937 random(7);
+    for (int life = 0; life < 60; ++life) {
+        auto mus = sound(600.0f, [&](TestSound::Script &script) {
+            if (random() % 5 == 0) {
+                script.failsAt = samplesIn(0.3f);
+            }
+        });
+        play(mus, random() % 2 == 0);
+        const int changes = static_cast<int>(random() % 8);
+        for (int change = 0; change < changes; ++change) {
+            switch (random() % 8) {
+            case 0:
+                _source->pause();
+                break;
+            case 1:
+                _source->resume();
+                break;
+            case 2:
+                _source->setLooping(random() % 2 == 0);
+                break;
+            case 3:
+                _source->setPitch(0.5f + (random() % 4) * 0.5f);
+                break;
+            case 4:
+                _source->stop();
+                break;
+            case 5:
+                _source->play();
+                break;
+            case 6:
+                _source->render();
+                break;
+            default:
+                mus->hold(random() % 2 == 0);
+                break;
+            }
+            stall(static_cast<int>(random() % 400));
+            if (random() % 3 == 0) {
+                std::this_thread::sleep_for(std::chrono::microseconds(random() % 2000));
+            }
+        }
+        // Let go with a job decoding, waiting or finished, as it falls.
+        mus->hold(false);
+        _source.reset();
+        _clip.reset();
+    }
+    SUCCEED();
+}
+
+TEST_F(FedIncrementalSource, is_let_go_safely_after_the_workers_have_shut_down_as_the_engine_ends) {
+    auto mus = sound(600.0f);
+    play(mus);
+    ASSERT_TRUE(playUntil([this]() { return heard(); }));
+    mus->hold(true);
+    ASSERT_TRUE(playUntil([&]() { return mus->held(); }));
+
+    // The workers go first, with a job of the sound's running and the feed waiting on the device.
+    std::thread shutdown([this]() { _jobs.shutdown(); });
+    while (_jobs.stats().accepting) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    mus->hold(false);
+    shutdown.join();
+
+    // The sound ends by itself: there is nothing to decode it.
+    ASSERT_TRUE(playUntil([this]() {
+        _source->render();
+        return !_source->isPlaying();
+    }));
+    _source.reset();
+    _feed.reset();
+}
+
+// Played faster or slower, the device makes new samples of the sound, so
+// what it plays is not the sound's own samples. It is held against the same
+// sound given to the device whole and played at the same rate.
+TEST_F(FedIncrementalSource, played_faster_and_slower_is_heard_as_the_same_sound_given_to_the_device_whole_is) {
+    for (float pitch : {2.0f, 0.5f}) {
+        SCOPED_TRACE(pitch);
+        auto mus = sound(600.0f);
+        _clip = std::make_shared<IncrementalClip>("mus", std::vector<IncrementalClip::Source> {mus->source()}, _jobs, _clock);
+        _source = std::make_unique<AudioSource>(_clip, _feed, 1.0f, false);
+        _source->init();
+        _source->setPitch(pitch);
+        _source->play();
+        ASSERT_TRUE(playUntil([this]() { return heard(); }));
+        playByTheClock(2.0f);
+        EXPECT_EQ(0, _source->incrementalStats().underruns);
+        EXPECT_GE(_source->incrementalStats().jobs, pitch > 1.0f ? 6 : 2);
+        std::vector<float> fed(_played.begin() + firstSound(), _played.end());
+        finish();
+
+        auto whole = std::make_shared<AudioClip>();
+        AudioClip::Frame all;
+        all.format = SampleFormat {1, kRate, SampleType::Uint8};
+        // As much of it as was heard, and what the device looks ahead at.
+        all.samples = mus->samples();
+        all.samples.resize(static_cast<size_t>(fed.size() * pitch) + samplesIn(1.0f));
+        whole->add(std::move(all));
+        AudioSource reference(whole, 1.0f, false);
+        reference.init();
+        reference.setPitch(pitch);
+        reference.play();
+        stall(static_cast<int>(fed.size()));
+        std::vector<float> expected(_played.begin() + firstSound(), _played.end());
+        reference.stop();
+        stall(2 * kFade);
+        _played.clear();
+
+        const size_t compared = std::min(fed.size(), expected.size());
+        ASSERT_GE(compared, static_cast<size_t>(samplesIn(1.9f)));
+        size_t differ = 0;
+        for (size_t i = 0; i < compared; ++i) {
+            if (std::fabs(fed[i] - expected[i]) > 1e-4f) {
+                ++differ;
+            }
+        }
+        EXPECT_EQ(0u, differ) << "of " << compared;
+    }
+}
+
+TEST_F(FedIncrementalSourceWithLittleRoom, turned_away_before_it_is_heard_ends_five_seconds_on_by_the_clock_not_counting_the_time_it_was_paused) {
+    auto mus = sound(600.0f);
+    letWorkersFinish();
+    auto held = submitJob(_jobs, {}, [started = _started, letGo = _letGo](const JobContext &) {
+        started->open();
+        letGo->wait();
+    });
+    _started->wait();
+    JobRequest demand;
+    demand.priority = JobPriority::Demand;
+    auto queued = submitJob(_jobs, demand, [](const JobContext &) {});
+    _clock.now = 60000000;
+    play(mus);
+    const auto lookedAt = [this]() {
+        const auto passes = _feed->passes();
+        for (int i = 0; i < 2000 && _feed->passes() < passes + 2; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        _source->render();
+    };
+    lookedAt();
+    ASSERT_GE(_jobs.stats().refused, 1u);
+
+    // Ten seconds paused: the feed has nothing to look at it for.
+    _source->pause();
+    _clock.now = 70000000;
+    _source->resume();
+    lookedAt();
+    _clock.now = 74999999;
+    lookedAt();
+    EXPECT_TRUE(_source->isPlaying());
+
+    _clock.now = 75000000;
+    lookedAt();
+    EXPECT_FALSE(_source->isPlaying());
+    EXPECT_TRUE(nothingFrom(0));
+}
+
+TEST_F(FedIncrementalSource, a_job_that_finishes_after_its_source_and_the_feed_are_gone_tells_nobody) {
+    auto mus = sound(600.0f);
+    mus->hold(true);
+    play(mus);
+    for (int i = 0; i < 5000 && !mus->held(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(mus->held());
+
+    _source.reset();
+    _clip.reset();
+    _feed.reset();
+    mus->hold(false);
+    letWorkersFinish();
+
+    SUCCEED();
+}
+
+// The feed is woken while it looks at its sources: a job of the first has
+// finished while it is at the second. It is not to sleep on that.
+TEST_F(FedIncrementalSource, woken_while_it_looks_at_another_source_looks_again_before_it_sleeps) {
+    if (!TestDevice::stepsIn()) {
+        GTEST_SKIP() << "no test steps in between a source and the device here";
+    }
+    // The feed asks the device for a source's state first of all when it
+    // looks at it. At the second time it asks in one look, which is for the
+    // second of two sources, the first one's job finishes and the feed is
+    // woken. Set before there is a feed thread to read it.
+    const auto testThread = std::this_thread::get_id();
+    std::atomic_bool armed {false};
+    std::atomic_bool wokenInALook {false};
+    uint64_t look = std::numeric_limits<uint64_t>::max();
+    int calls = 0;
+    std::shared_ptr<TestSound> first;
+    TestDevice::beforeCall = [&](TestDevice::Call call) {
+        if (call != TestDevice::Call::State || std::this_thread::get_id() == testThread || !armed) {
+            return;
+        }
+        if (_feed->passes() != look) {
+            look = _feed->passes();
+            calls = 0;
+        }
+        if (++calls == 2 && !wokenInALook.exchange(true)) {
+            first->hold(false);
+            for (int i = 0; i < 5000 && _jobs.stats().running != 0; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            // The job has told the feed by now; this tells it once more, in case.
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            _feed->wake();
+        }
+    };
+    first = sound(600.0f);
+    first->hold(true);
+    play(first);
+    for (int i = 0; i < 5000 && !first->held(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(first->held());
+
+    // A second source, of a sound that is over: once it is played the feed
+    // looks at it after the first, and finds it over; nothing about it
+    // wakes the feed again.
+    auto otherSound = std::make_shared<TestSound>([]() {
+        TestSound::Script script;
+        script.length = samplesIn(1.0f);
+        script.sampleRate = kRate;
+        script.runLength = 200;
+        return script;
+    }());
+    auto otherClip = std::make_shared<IncrementalClip>("amb", std::vector<IncrementalClip::Source> {otherSound->source()}, _jobs, _clock);
+    otherClip->close();
+    auto other = std::make_unique<AudioSource>(otherClip, _feed, 1.0f, false);
+    armed = true;
+    other->init();
+    other->play();
+
+    // Nothing but the wake that came while it looked can bring the feed back to the first source.
+    EXPECT_TRUE(playUntil([this]() { return heard(); }));
+    EXPECT_TRUE(wokenInALook);
+    TestDevice::beforeCall = nullptr;
+    other.reset();
+}
+
+// The feed takes a source as it is prepared, before whoever owns it has set
+// it up and said whether it plays: the mixer sets its gain, pitch and
+// distances in between, and plays it or starts it paused only then. Until
+// it does one or the other, nothing is decoded for the source and nothing
+// is asked of the device for it.
+
+namespace {
+
+class FedIncrementalSourceNotYetPlayed : public FedIncrementalSource {
+protected:
+    /** Prepares a source of the sound, and has the feed look at it before anything else is done with it. */
+    void prepare(const std::shared_ptr<TestSound> &sound, bool loop = false) {
+        _clip = std::make_shared<IncrementalClip>("mus", std::vector<IncrementalClip::Source> {sound->source()}, _jobs, _clock);
+        _source = std::make_unique<AudioSource>(_clip, _feed, 1.0f, loop);
+        const auto before = _feed->passes();
+        _source->init();
+        // The source is the feed's first: its thread starts with it, so the first look it finishes takes it in.
+        ASSERT_TRUE(lookedSince(before));
+    }
+
+    /** Has the feed look at its sources, and waits until it has. */
+    testing::AssertionResult lookAgain() {
+        const auto before = _feed->passes();
+        _feed->wake();
+        return lookedSince(before);
+    }
+
+    testing::AssertionResult lookedSince(uint64_t before) {
+        for (int i = 0; i < 10000; ++i) {
+            if (_feed->passes() > before) {
+                return testing::AssertionSuccess();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return testing::AssertionFailure() << "the feed did not look in ten seconds";
+    }
+};
+
+} // namespace
+
+TEST_F(FedIncrementalSourceNotYetPlayed, has_nothing_decoded_until_it_is_played) {
+    auto mus = sound(60.0f);
+    prepare(mus);
+    letWorkersFinish();
+    EXPECT_EQ(0, _source->incrementalStats().jobs);
+    EXPECT_EQ(0u, mus->decoded());
+
+    _source->play();
+
+    ASSERT_TRUE(playUntil([this]() { return heard(); }));
+    playByTheClock(0.6f);
+    EXPECT_TRUE(playedSound(*mus, firstSound(), 0, samplesIn(0.5f)));
+}
+
+TEST_F(FedIncrementalSourceNotYetPlayed, started_paused_has_nothing_decoded_until_it_is_gone_on_with) {
+    auto mus = sound(60.0f);
+    // Looping, as a sound that starts out of hearing does.
+    prepare(mus, true);
+    _source->startPaused();
+    ASSERT_TRUE(lookAgain());
+    letWorkersFinish();
+    EXPECT_EQ(0, _source->incrementalStats().jobs);
+    EXPECT_EQ(0u, mus->decoded());
+    EXPECT_TRUE(_source->isPlaying());
+
+    _source->resume();
+
+    ASSERT_TRUE(playUntil([this]() { return heard(); }));
+    playByTheClock(0.6f);
+    EXPECT_TRUE(playedSound(*mus, firstSound(), 0, samplesIn(0.5f)));
+}
+
+TEST_F(FedIncrementalSourceNotYetPlayed, stopped_before_it_was_played_has_nothing_decoded_and_ends) {
+    auto mus = sound(60.0f);
+    prepare(mus);
+
+    _source->stop();
+    _source->render();
+
+    letWorkersFinish();
+    EXPECT_EQ(0, _source->incrementalStats().jobs);
+    EXPECT_EQ(0u, mus->decoded());
+    EXPECT_FALSE(_source->isPlaying());
+    EXPECT_TRUE(_clip->ended());
+}
+
+TEST_F(FedIncrementalSourceNotYetPlayed, set_to_a_pitch_before_it_is_played_has_its_first_job_decoded_for_that_pitch) {
+    auto mus = sound(60.0f);
+    // A job for the sound at twice its speed decodes a second of it: one
+    // that comes to half a second is held there, before its end.
+    mus->holdAt(samplesIn(0.5f));
+    prepare(mus);
+
+    _source->setPitch(2.0f);
+    _source->play();
+
+    for (int i = 0; i < 10000 && !mus->held(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(mus->held());
+    EXPECT_EQ(1, _source->incrementalStats().jobs);
+}
+
+// A source that is stopped is not looked at again, however long whoever
+// stopped it keeps it.
+TEST_F(FedIncrementalSource, stopped_has_nothing_asked_of_the_device_for_it_by_its_feed_however_long_it_is_kept) {
+    if (!TestDevice::stepsIn()) {
+        GTEST_SKIP() << "no test steps in between a source and the device here";
+    }
+    auto mus = sound(60.0f);
+    play(mus);
+    ASSERT_TRUE(playUntil([this]() { return heard(); }));
+    const auto test = std::this_thread::get_id();
+    std::atomic_int asked {0};
+
+    _source->stop();
+    TestDevice::beforeCall = [&](TestDevice::Call) {
+        if (std::this_thread::get_id() != test) {
+            ++asked;
+        }
+    };
+    const auto before = _feed->passes();
+    _feed->wake();
+    for (int i = 0; i < 10000 && _feed->passes() == before; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    EXPECT_GT(_feed->passes(), before);
+    EXPECT_EQ(0, asked);
+    TestDevice::beforeCall = nullptr;
+}
+
+TEST_F(FedIncrementalSource, stopped_or_ended_is_out_of_its_feed_however_long_it_is_kept) {
+    auto mus = sound(60.0f);
+    play(mus);
+    EXPECT_EQ(1u, _feed->sources());
+
+    _source->stop();
+    EXPECT_EQ(0u, _feed->sources());
+
+    // One that ends leaves the feed as its owner learns that it has.
+    auto blip = sound(0.3f);
+    play(blip);
+    EXPECT_EQ(1u, _feed->sources());
+    ASSERT_TRUE(playUntil([this]() {
+        _source->render();
+        return !_source->isPlaying();
+    }));
+    EXPECT_EQ(0u, _feed->sources());
+}
+
+TEST_F(FedIncrementalSource, whose_feed_has_stopped_is_moved_on_no_more_and_ends) {
+    auto mus = sound(60.0f);
+    play(mus);
+    ASSERT_TRUE(playUntil([this]() { return heard(); }));
+
+    _feed->stop();
+
+    _source->render();
+    EXPECT_FALSE(_source->isPlaying());
+    EXPECT_TRUE(_clip->ended());
+    EXPECT_EQ(0u, _feed->sources());
+    letWorkersFinish();
+    const auto decoded = mus->decoded();
+    const auto passes = _feed->passes();
+    playByTheClock(0.5f);
+    EXPECT_EQ(decoded, mus->decoded());
+    EXPECT_EQ(passes, _feed->passes());
+
+    // A stopped feed takes no source: one prepared now is not moved on, and ends.
+    auto later = sound(60.0f);
+    play(later);
+    EXPECT_EQ(0u, _feed->sources());
+    playByTheClock(0.2f);
+    letWorkersFinish();
+    EXPECT_EQ(0, _clip->stats().jobs);
+    EXPECT_EQ(passes, _feed->passes());
+    _source->render();
+    EXPECT_FALSE(_source->isPlaying());
+}

@@ -42,7 +42,7 @@ public:
     }
 
     /** The time it tells, in microseconds, until a test moves it on. */
-    uint64_t now {0};
+    std::atomic<uint64_t> now {0};
 };
 
 class TestSystemModule : boost::noncopyable {

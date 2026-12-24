@@ -20,6 +20,7 @@
 #include "al.h"
 
 #include "reone/audio/clip.h"
+#include "reone/audio/feed.h"
 #include "reone/system/logutil.h"
 #include "reone/system/threadutil.h"
 
@@ -37,6 +38,12 @@ static constexpr int kMaxBufferCount = 8;
 // it tells of a buffer played out a little after the sound's own time for it.
 static constexpr float kAskWorkersAgainSeconds = 0.05f;
 static constexpr float kSoonestLookSeconds = 0.005f;
+
+// How many times running a device may be started on a sound decoded as it
+// plays and not play, before the sound is ended. The number is a choice. A
+// device that is gone answers so every time; one that works can answer so
+// when it has played out a few samples before it is asked.
+static constexpr int kMostStartsNotTaken = 3;
 
 static int getALFormat(const SampleFormat &format) {
     bool int16 = format.type == SampleType::Int16;
@@ -104,11 +111,12 @@ static bool fillWholeClip(const AudioClip &clip, uint32_t buffer) {
     return true;
 }
 
-AudioSource::AudioSource(std::shared_ptr<IncrementalClip> clip, float gain, bool loop, std::optional<glm::vec3> position) :
+AudioSource::AudioSource(std::shared_ptr<IncrementalClip> clip, std::shared_ptr<IncrementalFeed> feed, float gain, bool loop, std::optional<glm::vec3> position) :
     _gain(gain),
     _loop(loop),
     _position(std::move(position)),
-    _incremental(std::move(clip)) {
+    _incremental(std::move(clip)),
+    _feed(std::move(feed)) {
     _incremental->setLooping(loop, 0);
 }
 
@@ -134,6 +142,15 @@ void AudioSource::init() {
         attachClip();
     }
     _inited = true;
+    if (_incremental && _feed) {
+        _incremental->tellWhenJobFinished(_feed->waker());
+        _fed = _feed->add(*this);
+        if (!_fed) {
+            // Its owner has gone: nothing would move it on.
+            _incremental->close();
+            _over = true;
+        }
+    }
 }
 
 void AudioSource::attachClip() {
@@ -192,7 +209,39 @@ std::unique_lock<std::mutex> AudioSource::lockIncremental() const {
     return _incremental ? std::unique_lock<std::mutex>(_incrementalMutex) : std::unique_lock<std::mutex>();
 }
 
+void AudioSource::wakeFeed() {
+    if (_fed) {
+        _feed->wake();
+    }
+}
+
+void AudioSource::leaveFeed() {
+    if (_fed) {
+        _feed->remove(*this);
+        _fed = false;
+    }
+}
+
+// The feed's thread has ended, so nothing but this is in the source. Its
+// sound is decoded by workers that may be gone by the time its owner lets go
+// of it: the sound is closed now, while they are there, and the device
+// stopped, while it is there.
+void AudioSource::feedStopped() {
+    std::lock_guard<std::mutex> lock(_incrementalMutex);
+    _fed = false;
+    if (_incremental) {
+        _incremental->close();
+    }
+    _over = true;
+    if (_source) {
+        alSourceStop(_source);
+    }
+}
+
 void AudioSource::deinit() {
+    // The feed is out of the source for good before any of it is let go.
+    // Its mutex is not held for that: the feed may be waiting for it.
+    leaveFeed();
     auto lock = lockIncremental();
     _pending.reset();
     if (_incremental) {
@@ -223,7 +272,18 @@ void AudioSource::render() {
         return;
     }
     if (_incremental) {
-        service();
+        bool over = false;
+        {
+            std::lock_guard<std::mutex> lock(_incrementalMutex);
+            over = _over;
+            if (over) {
+                _playing = false;
+            }
+        }
+        // One that has ended is looked at no more, however long it is kept.
+        if (over) {
+            leaveFeed();
+        }
         return;
     }
     if (_pending && !takePendingClip()) {
@@ -353,7 +413,7 @@ void AudioSource::takeBackAfter(int pass) {
                 _queuedSeconds = 0.0f;
             } else {
                 alSourcei(_source, AL_SAMPLE_OFFSET, at);
-                // One that was not playing is started from there by its render.
+                // One that was not playing is started from there when it is next moved on.
                 if (state == AL_PLAYING) {
                     alSourcePlay(_source);
                 }
@@ -370,27 +430,28 @@ void AudioSource::takeBackAfter(int pass) {
 // it has played it out, and a buffer can be long.
 std::optional<float> AudioSource::service() {
     std::lock_guard<std::mutex> lock(_incrementalMutex);
-    if (!_incremental || !_source) {
+    // A source that has not been played is not moved on: nothing is decoded
+    // for it and nothing asked of the device until its owner has set it up
+    // and said whether it plays or waits. One stopped is not either.
+    if (!_incremental || !_source || _over || !_playing) {
         return std::nullopt;
     }
-    ALint state = takeBackPlayed();
-
-    _incremental->poll();
-    const size_t held = _queued.size();
-    // How far the device is into the buffer it plays. Its place is asked
-    // before its state is, further on: the place of a device that is
-    // playing afterwards is one it was at, and it has played no less than
-    // that.
-    float played = 0.0f;
-    if (state == AL_PLAYING) {
-        ALint at = 0;
-        alGetSourcei(_source, AL_SAMPLE_OFFSET, &at);
-        played = at / static_cast<float>(_queuedFormat.sampleRate);
+    // Sound in a format the device does not take cannot be given to it, and
+    // is told of by an exception. Here there may be nobody to catch one but
+    // the feed's thread, so the sound ends as one that could not be decoded.
+    try {
+        return moveOn();
+    } catch (const std::exception &e) {
+        warn("Sound " + _incremental->name() + " ended: " + e.what(), LogChannel::Audio);
+        _incremental->close();
+        _over = true;
+        return std::nullopt;
     }
-    // The device is given sound until it has its level of it yet to play.
-    // What it has played of the buffer it is on is not counted: a buffer
-    // that lasts as long as the level would otherwise leave no room for the
-    // next until it had played out, which is too late.
+}
+
+// Gives the device sound until it has its level of it yet to play, \p played
+// being how far it is into the buffer it plays.
+void AudioSource::giveSound(float played) {
     while ((_queuedSeconds - played) / _pitch < IncrementalClip::kDeviceSeconds) {
         auto chunk = _nextFormat ? std::exchange(_nextFormat, std::nullopt) : _incremental->take();
         if (!chunk) {
@@ -422,6 +483,31 @@ std::optional<float> AudioSource::service() {
         _queuedBytes += queued.bytes;
         _queued.push_back(queued);
     }
+}
+
+std::optional<float> AudioSource::moveOn() {
+    ALint state = takeBackPlayed();
+    if (state == AL_PLAYING) {
+        _startsNotTaken = 0;
+    }
+
+    _incremental->poll();
+    const size_t held = _queued.size();
+    // How far the device is into the buffer it plays. Its place is asked
+    // before its state is, further on: the place of a device that is
+    // playing afterwards is one it was at, and it has played no less than
+    // that.
+    float played = 0.0f;
+    if (state == AL_PLAYING) {
+        ALint at = 0;
+        alGetSourcei(_source, AL_SAMPLE_OFFSET, &at);
+        played = at / static_cast<float>(_queuedFormat.sampleRate);
+    }
+    // The device is given sound until it has its level of it yet to play.
+    // What it has played of the buffer it is on is not counted: a buffer
+    // that lasts as long as the level would otherwise leave no room for the
+    // next until it had played out, which is too late.
+    giveSound(played);
     // The device plays on while this runs. One that was playing and is
     // still playing now has taken what it was just given. One that has
     // stopped is taken to have played out before it was given any of it:
@@ -448,6 +534,12 @@ std::optional<float> AudioSource::service() {
             }
             giveQueueAgain();
             _playedOut = true;
+            // Sound that waited for the device to play out what it held in
+            // another format has what it waited for. It is given now: the
+            // device has stopped, and nothing else may come to say so.
+            if (_queued.empty() && _nextFormat) {
+                giveSound(0.0f);
+            }
         }
     }
     const float toPlay = std::max(_queuedSeconds - played, 0.0f);
@@ -463,7 +555,7 @@ std::optional<float> AudioSource::service() {
     if (_queued.empty()) {
         // The last of the sound has played, or there was none.
         if (ended) {
-            _playing = false;
+            _over = true;
         }
     } else if (_playing && !_paused && state != AL_PLAYING && state != AL_PAUSED &&
                // A sound does not start, or start again, on a chunk or two:
@@ -473,10 +565,25 @@ std::optional<float> AudioSource::service() {
                // this has played out.
                (_queuedSeconds / _pitch >= IncrementalClip::kFloorSeconds || ended || _nextFormat)) {
         alSourcePlay(_source);
-        state = AL_PLAYING;
-        if (_ranOut) {
-            _ranOut = false;
-            _incremental->recovered();
+        alGetSourcei(_source, AL_SOURCE_STATE, &state);
+        if (state == AL_PLAYING) {
+            if (_ranOut) {
+                _ranOut = false;
+                _incremental->recovered();
+            }
+        } else if (++_startsNotTaken == kMostStartsNotTaken) {
+            // The device does not play: one that is no longer connected
+            // stops whatever it is started on. Decoding more for it would
+            // go on for as long as the sound is wanted, so the sound ends,
+            // as a whole clip's does at its next render.
+            warn("Sound " + _incremental->name() + " ended: the device does not play it", LogChannel::Audio);
+            _incremental->close();
+            _over = true;
+            return std::nullopt;
+        } else {
+            // What it was started on is taken back as played at the next
+            // look, which then goes on from there.
+            return kSoonestLookSeconds;
         }
     }
 
@@ -510,33 +617,40 @@ std::optional<float> AudioSource::service() {
 // A source whose clip is still being decoded starts when the clip comes, and
 // one of a sound decoded as it plays when the device holds enough of it. One
 // of those paused part way through goes on from there, as any source does:
-// its render starts only a device that is not paused.
+// moving it on starts only a device that is not paused.
 void AudioSource::play() {
     if (!_source) {
         return;
     }
-    auto lock = lockIncremental();
-    if (_incremental) {
-        ALint state = 0;
-        alGetSourcei(_source, AL_SOURCE_STATE, &state);
-        if (state == AL_PAUSED) {
+    {
+        auto lock = lockIncremental();
+        if (_incremental) {
+            ALint state = 0;
+            alGetSourcei(_source, AL_SOURCE_STATE, &state);
+            if (state == AL_PAUSED) {
+                alSourcePlay(_source);
+            }
+        } else if (!_pending) {
             alSourcePlay(_source);
         }
-    } else if (!_pending) {
-        alSourcePlay(_source);
+        _playing = true;
+        setPaused(false);
     }
-    _playing = true;
-    setPaused(false);
+    wakeFeed();
 }
 
 // A source the mixer did not play has no OpenAL source; what is asked of it
 // is kept, or ignored. So is it while the clip is still being decoded.
 void AudioSource::pause() {
-    auto lock = lockIncremental();
-    setPaused(true);
-    if (_source && !_pending) {
-        alSourcePause(_source);
+    {
+        auto lock = lockIncremental();
+        setPaused(true);
+        if (_source && !_pending) {
+            alSourcePause(_source);
+        }
     }
+    // The feed has no more to be in time for, and is not to come for what it was.
+    wakeFeed();
 }
 
 // Only a source that is still playing, and paused or created paused, resumes:
@@ -544,21 +658,24 @@ void AudioSource::pause() {
 // A source cancelled before it ever started still reads as not started, so its
 // own state decides.
 void AudioSource::resume() {
-    auto lock = lockIncremental();
-    if (!_playing) {
-        return;
+    {
+        auto lock = lockIncremental();
+        if (!_playing) {
+            return;
+        }
+        setPaused(false);
+        if (_pending) {
+            return;
+        }
+        ALint state = 0;
+        alGetSourcei(_source, AL_SOURCE_STATE, &state);
+        // A sound decoded as it plays that has not started is started when
+        // it is next moved on, once the device holds enough of it.
+        if (state == AL_PAUSED || (state == AL_INITIAL && !_incremental)) {
+            alSourcePlay(_source);
+        }
     }
-    setPaused(false);
-    if (_pending) {
-        return;
-    }
-    ALint state = 0;
-    alGetSourcei(_source, AL_SOURCE_STATE, &state);
-    // A sound decoded as it plays that has not started is started by its
-    // render, once the device holds enough of it.
-    if (state == AL_PAUSED || (state == AL_INITIAL && !_incremental)) {
-        alSourcePlay(_source);
-    }
+    wakeFeed();
 }
 
 void AudioSource::startPaused() {
@@ -580,16 +697,18 @@ void AudioSource::setPaused(bool paused) {
 // A clip still being decoded is let go, which stops its decoding. A sound
 // decoded as it plays is closed.
 void AudioSource::stop() {
+    // Stopped, it has no more use of the feed, however long it is kept.
+    leaveFeed();
     auto lock = lockIncremental();
     _playing = false;
     _pending.reset();
     if (_incremental) {
         _incremental->close();
+        _over = true;
     }
-    if (!_source) {
-        return;
+    if (_source) {
+        alSourceStop(_source);
     }
-    alSourceStop(_source);
 }
 
 float AudioSource::duration() const {
@@ -599,6 +718,11 @@ float AudioSource::duration() const {
 size_t AudioSource::deviceBytes() const {
     auto lock = lockIncremental();
     return _queuedBytes;
+}
+
+IncrementalClip::Stats AudioSource::incrementalStats() const {
+    auto lock = lockIncremental();
+    return _incremental ? _incremental->stats() : IncrementalClip::Stats();
 }
 
 void AudioSource::setPosition(glm::vec3 position) {
@@ -616,18 +740,21 @@ void AudioSource::setPosition(glm::vec3 position) {
 // device and the clip hold of a time through that is not to play is taken
 // back.
 void AudioSource::setLooping(bool loop) {
-    auto lock = lockIncremental();
     _loop = loop;
     if (_incremental) {
-        if (_source) {
-            takeBackPlayed();
+        {
+            std::lock_guard<std::mutex> lock(_incrementalMutex);
+            if (_source) {
+                takeBackPlayed();
+            }
+            // The time through that is heard is that of what plays next.
+            int heard = !_queued.empty() ? _queued.front().pass : (_nextFormat ? _nextFormat->pass : _incremental->nextPass());
+            _incremental->setLooping(loop, heard);
+            if (!loop && _source) {
+                takeBackAfter(heard);
+            }
         }
-        // The time through that is heard is that of what plays next.
-        int heard = !_queued.empty() ? _queued.front().pass : (_nextFormat ? _nextFormat->pass : _incremental->nextPass());
-        _incremental->setLooping(loop, heard);
-        if (!loop && _source) {
-            takeBackAfter(heard);
-        }
+        wakeFeed();
         return;
     }
     if (_source && !_streaming) {
@@ -671,11 +798,14 @@ bool AudioSource::isWithinRange(const glm::vec3 &position, float cutoffDistance,
 }
 
 void AudioSource::setPitch(float pitch) {
-    auto lock = lockIncremental();
-    _pitch = pitch;
-    if (_source) {
-        alSourcef(_source, AL_PITCH, pitch);
+    {
+        auto lock = lockIncremental();
+        _pitch = pitch;
+        if (_source) {
+            alSourcef(_source, AL_PITCH, pitch);
+        }
     }
+    wakeFeed();
 }
 
 } // namespace audio

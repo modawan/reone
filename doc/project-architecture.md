@@ -144,6 +144,6 @@ Prefer stack allocation to dynamic allocation, unless the object is large or var
 
 Engine is predominantly single-threaded at the moment. Desired state however is the following:
 
-- Rendering and audio playback should happen on the main thread
+- Rendering and audio playback should happen on the main thread, with one exception: a sound decoded as it plays is kept in sound by the audio mixer's own thread (`IncrementalFeed`), which hands the device what the job service decoded and asks the job service for more. That thread decodes nothing and decides nothing: the main thread still starts, pauses, stops and changes every source, and learns at its own render that such a sound has ended
 - Game updates should happen on a dedicated thread
 - IO and arbitrary computations should be executed by the job service (`JobService`): one pool of named workers, where a job carries a priority and the world it belongs to, may follow other jobs, and hands its value or exception back to whoever asked
