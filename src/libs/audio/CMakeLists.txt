@@ -40,6 +40,7 @@ set(AUDIO_SOURCES
     ${AUDIO_SOURCE_DIR}/feed.cpp
     ${AUDIO_SOURCE_DIR}/format/mp3decoder.cpp
     ${AUDIO_SOURCE_DIR}/format/opener.cpp
+    ${AUDIO_SOURCE_DIR}/format/samples.h
     ${AUDIO_SOURCE_DIR}/format/wavreader.cpp
     ${AUDIO_SOURCE_DIR}/mixer.cpp
     ${AUDIO_SOURCE_DIR}/source.cpp)
