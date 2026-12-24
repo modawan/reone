@@ -58,6 +58,7 @@
 #include "reone/graphics/animation.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/hook.h"
 #include "reone/system/arrayref.h"
 #include "reone/system/randomutil.h"
 
@@ -3886,30 +3887,14 @@ static std::optional<int> getSpecialAttackVisual(FeatType attackType, int weapon
     return std::nullopt;
 }
 
-SpecialAttackVisuals::~SpecialAttackVisuals() {
-    clear();
-}
-
-void SpecialAttackVisuals::detach(Attached &attached) {
-    if (attached.model && attached.hook) {
-        attached.hook->removeChild(*attached.model);
-    }
-    attached = Attached {};
-}
-
 static constexpr std::array<const char *, 2> kSpecialAttackHands {"rhand", "lhand"};
 static constexpr std::array<int, 2> kSpecialAttackSlots {InventorySlots::rightWeapon, InventorySlots::leftWeapon};
 
 // The effect's impact model hangs from the weapon's bullet hook for a ranged
 // attack and from the weapon's root otherwise. A weapon without its node
 // shows nothing.
-static std::optional<std::reference_wrapper<scene::ModelNodeSceneNode>> getSpecialAttackHook(
-    scene::ModelSceneNode &weapon, bool ranged) {
-    auto *hook = ranged ? weapon.getNodeByName("bullethook") : weapon.getNodeByNumber(weapon.model().rootNode()->number());
-    if (!hook) {
-        return std::nullopt;
-    }
-    return *hook;
+static scene::Hook getSpecialAttackHook(scene::ModelSceneNode &weapon, bool ranged) {
+    return ranged ? weapon.findHook("bullethook") : weapon.rootHook();
 }
 
 void SpecialAttackVisuals::show(Creature &attacker, FeatType attackType, bool ranged) {
@@ -3937,40 +3922,22 @@ void SpecialAttackVisuals::show(Creature &attacker, FeatType attackType, bool ra
             continue;
         }
         auto &attached = _hands[hand];
-        detach(attached);
-        const auto hook = getSpecialAttackHook(*weapon, ranged);
-        if (!hook) {
-            continue;
+        attached = Attached {.weapon = item, .ranged = ranged, .model = scene::ShownModel(impactModel, getSpecialAttackHook(*weapon, ranged))};
+        if (attached.model) {
+            attached.model->playAnimation("impact");
         }
-        attached.weapon = item;
-        attached.ranged = ranged;
-        attached.hook = &hook->get();
-        attached.model = body->graph().newModel(impactModel, scene::ModelUsage::Projectile);
-        attached.hook->addChild(*attached.model);
-        attached.model->playAnimation("impact");
     }
 }
 
 void SpecialAttackVisuals::clear() {
-    for (auto &attached : _hands) {
-        detach(attached);
-    }
+    _hands = {};
 }
 
 void SpecialAttackVisuals::update() {
     for (auto &attached : _hands) {
         if (attached.model && attached.model->isAnimationFinished()) {
-            detach(attached);
+            attached = Attached {};
         }
-    }
-}
-
-void SpecialAttackVisuals::detachFromBody() {
-    for (auto &attached : _hands) {
-        if (attached.model && attached.hook) {
-            attached.hook->removeChild(*attached.model);
-        }
-        attached.hook = nullptr;
     }
 }
 
@@ -3982,14 +3949,10 @@ void SpecialAttackVisuals::reattachToBody(const Creature &attacker, scene::Model
         }
         auto item = attacker.getEquippedItem(kSpecialAttackSlots[hand]);
         auto *weapon = dynamic_cast<scene::ModelSceneNode *>(body.getAttachment(kSpecialAttackHands[hand]));
-        const auto hook = item && item == attached.weapon.lock() && weapon ? getSpecialAttackHook(*weapon, attached.ranged)
-                                                                           : std::nullopt;
-        if (!hook) {
-            detach(attached);
-            continue;
+        attached.model.hangOn(item && item == attached.weapon.lock() && weapon ? getSpecialAttackHook(*weapon, attached.ranged) : scene::Hook());
+        if (!attached.model.isHanging()) {
+            attached = Attached {};
         }
-        attached.hook = &hook->get();
-        attached.hook->addChild(*attached.model);
     }
 }
 

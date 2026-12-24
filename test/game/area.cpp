@@ -147,23 +147,22 @@ TEST(Area, a_released_effect_goes_once_the_last_particle_of_its_emitter_has) {
     scene::TestScene effects;
     auto root = std::make_shared<graphics::ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     scene::addEmitterNode(*root, 1, "OmenEmitter01", graphics::ModelNode::Emitter::UpdateMode::Single, 1.0f);
-    auto effect = effects.scene->newModel(
-        std::make_shared<graphics::Model>("omen", 0, root, std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f), scene::ModelUsage::Projectile);
-    effect->update(0.5f);
-    fixture.area->releaseEffectModel(effect);
+    scene::ShownModel shown(std::make_shared<graphics::Model>("omen", 0, root, std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f), *effects.scene, glm::mat4(1.0f));
+    auto &effect = *shown;
+    const std::vector<const scene::ModelSceneNode *> effectAlone {&effect};
+    effect.update(0.5f);
+    fixture.area->releaseEffectModel(std::move(shown));
 
-    EXPECT_CALL(fixture.sceneGraph, removeRoot(An<scene::ModelSceneNode &>())).Times(0);
     TestGameModule::updateReleasedPresentation(*fixture.area, 0.0f);
+    EXPECT_EQ(effectAlone, scene::standingModels(*effects.scene));
     // The particle dies in the first of these, and is taken away in the next.
-    effect->update(0.5f);
+    effect.update(0.5f);
     TestGameModule::updateReleasedPresentation(*fixture.area, 0.0f);
-    Mock::VerifyAndClearExpectations(&fixture.sceneGraph);
+    EXPECT_EQ(effectAlone, scene::standingModels(*effects.scene));
 
-    EXPECT_CALL(fixture.sceneGraph, removeRoot(Matcher<scene::ModelSceneNode &>(Ref(*effect))));
-    effect->update(0.0f);
+    effect.update(0.0f);
     TestGameModule::updateReleasedPresentation(*fixture.area, 0.0f);
-    // Checked here, since the area also removes what it still has as it goes.
-    Mock::VerifyAndClearExpectations(&fixture.sceneGraph);
+    EXPECT_TRUE(scene::standingModels(*effects.scene).empty());
 }
 
 TEST(Area, get_object_by_tag_should_keep_insertion_order) {

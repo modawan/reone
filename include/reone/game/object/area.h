@@ -36,6 +36,7 @@
 #include "reone/resource/types.h"
 #include "reone/scene/grassproperties.h"
 #include "reone/scene/hook.h"
+#include "reone/scene/shownmodel.h"
 #include "reone/system/timer.h"
 
 #include "../object.h"
@@ -169,7 +170,7 @@ public:
      * Keep a released effect model in the scene until its OmenEmitter01
      * emitter has no live particles.
      */
-    void releaseEffectModel(std::shared_ptr<scene::ModelSceneNode> model);
+    void releaseEffectModel(scene::ShownModel model);
     /**
      * Shows a visual effect once at a point, as presentation only: its
      * location model plays its impact animation there and goes a while after
@@ -1163,19 +1164,19 @@ private:
     std::vector<ReleasedBody> _fadingBodies;
     std::deque<ReleasedBody> _corpses;
     std::vector<ReleasedBody> _corpseBagBodies;
-    std::vector<std::shared_ptr<scene::ModelSceneNode>> _releasedEffectModels;
+    std::vector<scene::ShownModel> _releasedEffectModels;
     struct HitSpark {
         std::weak_ptr<scene::ModelSceneNode> body;
         std::string hook;
         glm::quat orientation {1.0f, 0.0f, 0.0f, 0.0f};
-        std::shared_ptr<scene::ModelSceneNode> model;
+        scene::ShownModel model;
         /** Seconds until the spark goes. */
         float remaining {0.0f};
     };
     std::vector<HitSpark> _hitSparks;
     /** A model shown for a time where it is. */
     struct PresentedModel {
-        std::shared_ptr<scene::ModelSceneNode> model;
+        scene::ShownModel model;
         /** Seconds until the model goes. */
         float remaining {0.0f};
     };

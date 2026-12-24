@@ -1122,9 +1122,8 @@ Area::~Area() {
             object->_spatialArea = nullptr;
         }
     }
-    // Corpses, fading bodies and released effect models go with the area.
-    if (_fadingBodies.empty() && _corpses.empty() && _corpseBagBodies.empty() && _releasedEffectModels.empty() &&
-        _hitSparks.empty() && _presentedModels.empty())
+    // Corpses and fading bodies go with the area.
+    if (_fadingBodies.empty() && _corpses.empty() && _corpseBagBodies.empty())
         return;
     auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     for (auto &body : _fadingBodies) {
@@ -1135,15 +1134,6 @@ Area::~Area() {
     }
     for (auto &body : _corpseBagBodies) {
         sceneGraph.removeRoot(*body.model);
-    }
-    for (auto &model : _releasedEffectModels) {
-        sceneGraph.removeRoot(*model);
-    }
-    for (auto &presented : _presentedModels) {
-        sceneGraph.removeRoot(*presented.model);
-    }
-    for (auto &spark : _hitSparks) {
-        sceneGraph.removeRoot(*spark.model);
     }
 }
 
@@ -1960,19 +1950,16 @@ std::shared_ptr<ModelSceneNode> Area::takeCorpseBagBody(uint32_t bagId) {
     return model;
 }
 
-void Area::releaseEffectModel(std::shared_ptr<ModelSceneNode> model) {
+void Area::releaseEffectModel(ShownModel model) {
     if (model) {
         _releasedEffectModels.push_back(std::move(model));
     }
 }
 
 void Area::presentModelAt(std::shared_ptr<Model> model, const glm::mat4 &transform) {
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-    auto node = sceneGraph.newModel(std::move(model), ModelUsage::Projectile);
-    sceneGraph.addRoot(node);
-    node->setLocalTransform(transform);
-    const float remaining = playImpact(*node);
-    _presentedModels.push_back({std::move(node), remaining});
+    ShownModel shown(std::move(model), _services.scene.graphs.get(_sceneName), transform);
+    const float remaining = playImpact(*shown);
+    _presentedModels.push_back({std::move(shown), remaining});
 }
 
 // The visual's model plays its impact at the point and its impact sound
@@ -2038,10 +2025,7 @@ void Area::presentHitSpark(const Creature &target, int visualEffectId, const glm
     spark.hook = hook;
     spark.orientation = glm::angleAxis(angle, glm::vec3(0.0f, 0.0f, 1.0f)) *
                         glm::angleAxis(kHitSparkTilt, glm::vec3(1.0f, 0.0f, 0.0f));
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-    spark.model = sceneGraph.newModel(desc.impactModel, ModelUsage::Projectile);
-    sceneGraph.addRoot(spark.model);
-    spark.model->setLocalTransform(sparkTransform(place, spark.orientation));
+    spark.model = ShownModel(desc.impactModel, _services.scene.graphs.get(_sceneName), sparkTransform(place, spark.orientation));
     spark.remaining = playImpact(*spark.model);
     _hitSparks.push_back(std::move(spark));
 }
@@ -2078,7 +2062,7 @@ void Area::presentMineRemoval(Trigger &mine) {
         model->playAnimation(name);
         clipLength = animation->length();
     }
-    _presentedModels.push_back({std::move(model), clipLength + kRemovedMineHold});
+    _presentedModels.push_back({ShownModel(std::move(model)), clipLength + kRemovedMineHold});
 }
 
 void Area::updateReleasedPresentation(float dt) {
@@ -2098,23 +2082,16 @@ void Area::updateReleasedPresentation(float dt) {
         }
     }
     // A released effect model goes once its emitter has no live particles.
-    for (auto it = _releasedEffectModels.begin(); it != _releasedEffectModels.end();) {
-        const auto *emitter = (*it)->getNodeByName("OmenEmitter01");
-        const bool live = emitter && emitter->type() == SceneNodeType::Emitter && !static_cast<const EmitterSceneNode *>(emitter)->particles().empty();
-        if (live) {
-            ++it;
-        } else {
-            sceneGraph.removeRoot(**it);
-            it = _releasedEffectModels.erase(it);
-        }
-    }
+    std::erase_if(_releasedEffectModels, [](const ShownModel &model) {
+        const auto *emitter = model->getNodeByName("OmenEmitter01");
+        return !emitter || emitter->type() != SceneNodeType::Emitter || static_cast<const EmitterSceneNode *>(emitter)->particles().empty();
+    });
     // Models shown for a time stand still with the world while time is
     // stopped, and so does the time they have left.
     const float worldDt = _game.isTimeStopped() ? 0.0f : dt;
     for (auto it = _presentedModels.begin(); it != _presentedModels.end();) {
         it->remaining -= worldDt;
         if (it->remaining <= 0.0f) {
-            sceneGraph.removeRoot(*it->model);
             it = _presentedModels.erase(it);
         } else {
             ++it;
@@ -2125,7 +2102,6 @@ void Area::updateReleasedPresentation(float dt) {
     for (auto it = _hitSparks.begin(); it != _hitSparks.end();) {
         it->remaining -= worldDt;
         if (it->remaining <= 0.0f) {
-            sceneGraph.removeRoot(*it->model);
             it = _hitSparks.erase(it);
             continue;
         }

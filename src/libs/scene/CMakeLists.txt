@@ -47,6 +47,7 @@ set(SCENE_HEADERS
     ${SCENE_INCLUDE_DIR}/render/pipeline.h
     ${SCENE_INCLUDE_DIR}/render/pipeline/retro.h
     ${SCENE_INCLUDE_DIR}/render/pipeline/pbr.h
+    ${SCENE_INCLUDE_DIR}/shownmodel.h
     ${SCENE_INCLUDE_DIR}/types.h
     ${SCENE_INCLUDE_DIR}/user.h
     ${SCENE_INCLUDE_DIR}/windproperties.h)
@@ -73,7 +74,8 @@ set(SCENE_SOURCES
     ${SCENE_SOURCE_DIR}/render/pass/pbr.cpp
     ${SCENE_SOURCE_DIR}/render/pipeline.cpp
     ${SCENE_SOURCE_DIR}/render/pipeline/retro.cpp
-    ${SCENE_SOURCE_DIR}/render/pipeline/pbr.cpp)
+    ${SCENE_SOURCE_DIR}/render/pipeline/pbr.cpp
+    ${SCENE_SOURCE_DIR}/shownmodel.cpp)
 
 add_library(scene STATIC ${SCENE_HEADERS} ${SCENE_SOURCES} ${CLANG_FORMAT_PATH})
 set_target_properties(scene PROPERTIES ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}$<$<CONFIG:Debug>:/debug>/lib)
