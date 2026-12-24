@@ -26,6 +26,7 @@
 #include "reone/system/stringbuilder.h"
 
 #include "../../fixtures/audio.h"
+#include "../../fixtures/flac.h"
 
 using namespace reone;
 using namespace reone::audio;
@@ -73,6 +74,68 @@ std::string silentMpegFrames(int count) {
         frames.append(156 - 4, '\0');
     }
     return frames;
+}
+
+/**
+ * A PCM WAV of the sound a FLAC of \p layout holds as \p samples: each
+ * sample in the highest bits of the fewest whole bytes that hold it.
+ */
+std::string pcmWavOf(const FlacLayout &layout, const FlacSamples &samples) {
+    const int bytes = (layout.bits + 7) / 8;
+    std::string data;
+    for (size_t i = 0; i < samples.front().size(); ++i) {
+        for (int channel = 0; channel < layout.channels; ++channel) {
+            // A WAV's sample of one byte is counted from the lowest.
+            const int64_t stored = samples[channel][i] * (int64_t(1) << (8 * bytes - layout.bits)) + (bytes == 1 ? 128 : 0);
+            for (int byte = 0; byte < bytes; ++byte) {
+                data.push_back(static_cast<char>((stored >> (8 * byte)) & 0xff));
+            }
+        }
+    }
+    auto number = [](uint32_t value, int size) {
+        std::string stored;
+        for (int byte = 0; byte < size; ++byte) {
+            stored.push_back(static_cast<char>((value >> (8 * byte)) & 0xff));
+        }
+        return stored;
+    };
+    return StringBuilder()
+        .append("RIFF")
+        .append("\x00\x00\x00\x00", 4)
+        .append("WAVE")
+        .append("fmt ")
+        .append("\x10\x00\x00\x00", 4)
+        .append("\x01\x00", 2) // PCM
+        .append(number(layout.channels, 2))
+        .append(number(layout.sampleRate, 4))
+        .append(number(layout.sampleRate * layout.channels * bytes, 4))
+        .append(number(layout.channels * bytes, 2))
+        .append(number(8 * bytes, 2))
+        .append("data")
+        .append(number(static_cast<uint32_t>(data.size()), 4))
+        .append(data)
+        .string();
+}
+
+/** The runs \p decoder gives, each as its samples, and the format of the first. */
+std::pair<std::vector<ByteBuffer>, SampleFormat> runsOf(IAudioDecoder &decoder) {
+    std::vector<ByteBuffer> runs;
+    SampleFormat format;
+    while (auto run = decoder.decode()) {
+        if (runs.empty()) {
+            format = run->format;
+        }
+        runs.push_back(std::move(run->samples));
+    }
+    return {std::move(runs), format};
+}
+
+ByteBuffer joined(const std::vector<ByteBuffer> &runs) {
+    ByteBuffer whole;
+    for (auto &run : runs) {
+        whole.insert(whole.end(), run.begin(), run.end());
+    }
+    return whole;
 }
 
 /** Counts the bytes read from it. */
@@ -182,18 +245,92 @@ TEST(SoundOpener, should_decode_a_wrapped_wav_from_where_the_stream_stands_and_s
     }
 }
 
-TEST(SoundOpener, should_refuse_ogg_and_flac_whatever_the_format_assumed) {
+TEST(SoundOpener, should_refuse_ogg_whatever_the_format_assumed) {
     // given
     auto ogg = std::string("OggS") + std::string(60, '\0');
-    auto flac = std::string("fLaC") + std::string(60, '\0');
     auto mp3DecoderFactory = MockMp3DecoderFactory();
     EXPECT_CALL(mp3DecoderFactory, create(_)).Times(0);
 
     // expect
-    auto oggSound = MemoryInputStream(ogg);
-    EXPECT_THROW(openSound(oggSound, SoundFormat::Mp3, WavReader::kWholeRun, mp3DecoderFactory), ValidationException);
-    auto flacSound = MemoryInputStream(flac);
-    EXPECT_THROW(openSound(flacSound, SoundFormat::Wav, WavReader::kWholeRun, mp3DecoderFactory), ValidationException);
+    for (auto assumed : {SoundFormat::Wav, SoundFormat::Mp3}) {
+        auto sound = MemoryInputStream(ogg);
+        EXPECT_THROW(openSound(sound, assumed, WavReader::kWholeRun, mp3DecoderFactory), ValidationException);
+    }
+}
+
+TEST(SoundOpener, should_decode_a_flac_whatever_the_format_assumed) {
+    // given
+    const FlacLayout layout {2, 16, 44100};
+    auto samples = flacTestSamples(layout, 300);
+    auto bytes = flacOf(layout, samples, 100);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    EXPECT_CALL(mp3DecoderFactory, create(_)).Times(0);
+
+    for (auto assumed : {SoundFormat::Wav, SoundFormat::Mp3}) {
+        auto sound = MemoryInputStream(bytes);
+
+        // when
+        auto decoder = openSound(sound, assumed, WavReader::kWholeRun, mp3DecoderFactory);
+
+        // then
+        ASSERT_TRUE(static_cast<bool>(decoder));
+        auto [runs, format] = runsOf(*decoder);
+        EXPECT_EQ((SampleFormat {2, 44100, SampleType::Int16}), format);
+        EXPECT_EQ(flacDecoded(layout, samples), joined(runs));
+    }
+}
+
+TEST(SoundOpener, should_give_the_same_samples_for_a_flac_as_for_a_wav_of_the_same_sound) {
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+
+    for (int bits = 4; bits <= 32; ++bits) {
+        SCOPED_TRACE(bits);
+
+        // given samples that take in the ends of their range
+        const FlacLayout layout {2, bits, 48000};
+        auto samples = flacTestSamples(layout, 400, static_cast<uint32_t>(bits));
+        auto flacBytes = flacOf(layout, samples, 128);
+        auto wavBytes = pcmWavOf(layout, samples);
+        auto flac = MemoryInputStream(flacBytes);
+        auto wav = MemoryInputStream(wavBytes);
+
+        // when
+        auto [flacRuns, flacFormat] = runsOf(*openSound(flac, SoundFormat::Wav, WavReader::kWholeRun, mp3DecoderFactory));
+        auto [wavRuns, wavFormat] = runsOf(*openSound(wav, SoundFormat::Wav, WavReader::kWholeRun, mp3DecoderFactory));
+
+        // then
+        EXPECT_EQ(wavFormat, flacFormat);
+        ASSERT_FALSE(wavRuns.empty());
+        EXPECT_EQ(joined(wavRuns), joined(flacRuns));
+    }
+}
+
+TEST(SoundOpener, should_not_take_a_flac_it_does_not_decode_to_be_in_the_format_assumed) {
+    // given a FLAC of six channels
+    auto bytes = std::string(kFlacMarker) + flacDescription(FlacLayout {6, 16, 48000}) + std::string(600, '\0');
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    EXPECT_CALL(mp3DecoderFactory, create(_)).Times(0);
+
+    // expect
+    for (auto assumed : {SoundFormat::Wav, SoundFormat::Mp3}) {
+        auto sound = MemoryInputStream(bytes);
+        EXPECT_THROW(openSound(sound, assumed, WavReader::kWholeRun, mp3DecoderFactory), ValidationException);
+    }
+}
+
+TEST(SoundOpener, should_give_a_flacs_samples_in_runs_of_the_size_asked_for) {
+    // given two blocks of 200 bytes as decoded
+    const FlacLayout layout {1, 16, 22050};
+    auto bytes = flacOf(layout, flacTestSamples(layout, 200), 100);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    auto runCount = [&](uint32_t runSize) {
+        auto sound = MemoryInputStream(bytes);
+        return runsOf(*openSound(sound, SoundFormat::Wav, runSize, mp3DecoderFactory)).first.size();
+    };
+
+    // expect
+    EXPECT_EQ(2ll, runCount(WavReader::kWholeRun));
+    EXPECT_EQ(8ll, runCount(50));
 }
 
 TEST(SoundOpener, should_take_a_sound_that_opens_with_an_id3_tag_to_be_in_the_format_assumed) {

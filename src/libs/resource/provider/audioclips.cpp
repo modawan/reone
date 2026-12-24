@@ -396,10 +396,11 @@ class OpenedClipDecoder : public IAudioDecoder, boost::noncopyable {
 public:
     OpenedClipDecoder(std::shared_ptr<const IResourceBytes> bytes, SoundFormat format) :
         _stream(std::move(bytes)) {
-        // PCM is read in runs of about this many bytes. The size is a choice.
-        static constexpr uint32_t kWavRunSize = 16 * 1024;
+        // PCM is read, and a FLAC given, in runs of about this many bytes.
+        // The size is a choice.
+        static constexpr uint32_t kRunSize = 16 * 1024;
         auto mp3DecoderFactory = Mp3DecoderFactory();
-        _decoder = openSound(_stream, format, kWavRunSize, mp3DecoderFactory);
+        _decoder = openSound(_stream, format, kRunSize, mp3DecoderFactory);
         if (!_decoder) {
             throw std::runtime_error("WAV holds no sound");
         }

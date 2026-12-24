@@ -37,6 +37,7 @@
 #include "reone/system/stringbuilder.h"
 
 #include "../../fixtures/archive.h"
+#include "../../fixtures/flac.h"
 #include "../../fixtures/system.h"
 
 using namespace reone;
@@ -971,4 +972,200 @@ TEST(AudioClips, gives_only_the_whole_frames_of_an_extensible_16_bit_wav_whole_a
     ASSERT_EQ(1, whole->getFrameCount());
     EXPECT_EQ(ByteBuffer(samples.begin(), samples.begin() + 40000), whole->getFrame(0).samples);
     EXPECT_EQ(whole->getFrame(0).samples, played);
+}
+
+namespace {
+
+const audio::FlacLayout kFlacLayout {2, 24, 32000};
+
+/// A FLAC of \p samples in blocks longer than is given of one at once as it plays.
+ByteBuffer flacBytes(const audio::FlacSamples &samples) {
+    auto flac = audio::flacOf(kFlacLayout, samples, 6000);
+    return ByteBuffer(flac.begin(), flac.end());
+}
+
+/// A FLAC of six channels, which is not decoded.
+ByteBuffer refusedFlac() {
+    auto flac = std::string(audio::kFlacMarker) + audio::flacDescription(audio::FlacLayout {6, 16, 48000}) + std::string(600, '\0');
+    return ByteBuffer(flac.begin(), flac.end());
+}
+
+ByteBuffer samplesOf(const audio::AudioClip &clip) {
+    ByteBuffer samples;
+    for (int i = 0; i < clip.getFrameCount(); ++i) {
+        auto &frame = clip.getFrame(i);
+        samples.insert(samples.end(), frame.samples.begin(), frame.samples.end());
+    }
+    return samples;
+}
+
+/// Plays an opened clip out with a device that holds nothing, and gives what it played.
+ByteBuffer playedOut(audio::IncrementalClip &clip) {
+    ByteBuffer played;
+    for (int i = 0; i < 5000 && !clip.ended(); ++i) {
+        clip.poll();
+        while (auto chunk = clip.take()) {
+            played.insert(played.end(), chunk->samples.begin(), chunk->samples.end());
+        }
+        clip.refill(0.0f, 1.0f, false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return played;
+}
+
+} // namespace
+
+TEST(AudioClips, decodes_a_flac_under_a_wav_or_an_mp3_name_from_an_archive_or_a_folder_however_it_is_asked_for) {
+    auto samples = audio::flacTestSamples(kFlacLayout, 15000);
+    auto flac = flacBytes(samples);
+    auto expected = audio::flacDecoded(kFlacLayout, samples);
+    TmpDir dir("reone_test_audioclips_flac");
+    {
+        std::ofstream file(dir.path / "loosewav.wav", std::ios::binary);
+        file.write(flac.data(), static_cast<std::streamsize>(flac.size()));
+    }
+    {
+        std::ofstream file(dir.path / "loosemp3.mp3", std::ios::binary);
+        file.write(flac.data(), static_cast<std::streamsize>(flac.size()));
+    }
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("packedwav", ResType::Wav, flac), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("packedmp3", ResType::Mp3, flac), ResourceOwner::Global);
+    ordinary.addFolder(dir.path);
+
+    for (auto key : {"packedwav", "packedmp3", "loosewav", "loosemp3"}) {
+        SCOPED_TRACE(key);
+        for (auto &[how, clip] : askedEachWay(ordinary, streams, key)) {
+            SCOPED_TRACE(how);
+            ASSERT_TRUE(static_cast<bool>(clip));
+            EXPECT_EQ((audio::SampleFormat {2, 32000, audio::SampleType::Int16}), clip->getFrame(0).format);
+            EXPECT_EQ(expected, samplesOf(*clip));
+        }
+        JobService jobs(oneWorker());
+        MockClock clock;
+        AudioClips clips(ordinary, streams, &jobs, &clock);
+        auto opened = clips.open(key);
+        ASSERT_TRUE(static_cast<bool>(opened));
+        EXPECT_EQ(expected, playedOut(*opened));
+    }
+}
+
+TEST(AudioClips, gives_no_clip_for_a_flac_that_comes_to_more_than_a_clip_may_whatever_length_it_says_it_is_and_plays_an_opened_one_out) {
+    // Blocks of 4,096 frames that are all alike: 16 KiB decoded, and some
+    // twenty bytes stored. Four come to as much as a clip may, and one frame
+    // more is too much.
+    const audio::FlacLayout layout {2, 16, 32000};
+    auto frame = [&layout](uint64_t first, size_t blockSize) {
+        return audio::flacFrame(layout, first, audio::FlacSamples(2, std::vector<int32_t>(blockSize, 1000)), true);
+    };
+    std::string frames;
+    for (int i = 0; i < 4; ++i) {
+        frames += frame(4096 * i, 4096);
+    }
+    for (uint64_t saysItHas : {uint64_t {0}, uint64_t {1}, uint64_t {16384}, uint64_t {1} << 35}) {
+        SCOPED_TRACE(saysItHas);
+        auto most = std::string(audio::kFlacMarker) + audio::flacDescription(layout, true, saysItHas) + frames;
+        auto over = most + frame(16384, 1);
+        ASSERT_LT(over.size(), 200u);
+        JobService jobs(oneWorker());
+        MockClock clock;
+        Resources ordinary;
+        Resources streams;
+        ordinary.addMemERF(erfWith("most", ResType::Wav, ByteBuffer(most.begin(), most.end())), ResourceOwner::Global);
+        ordinary.addMemERF(erfWith("over", ResType::Wav, ByteBuffer(over.begin(), over.end())), ResourceOwner::Global);
+
+        for (const auto &[way, clip] : askedEachWay(ordinary, streams, "most", 65536)) {
+            ASSERT_TRUE(static_cast<bool>(clip)) << way;
+            EXPECT_EQ((std::vector<size_t>(4, 16384)), runSizes(*clip)) << way;
+        }
+        for (const auto &[way, clip] : askedEachWay(ordinary, streams, "over", 65536)) {
+            EXPECT_FALSE(static_cast<bool>(clip)) << way;
+        }
+        auto opened = AudioClips(ordinary, streams, &jobs, &clock, 65536).open("over");
+        ASSERT_TRUE(static_cast<bool>(opened));
+        EXPECT_EQ(65540u, playedOut(*opened).size());
+    }
+}
+
+TEST(AudioClips, counts_what_the_decoder_of_an_opened_flac_holds_of_it_as_stored) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, flacBytes(audio::flacTestSamples(kFlacLayout, 15000))), ResourceOwner::Global);
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+
+    auto clip = clips.open("mus");
+    ASSERT_TRUE(static_cast<bool>(clip));
+    for (int i = 0; i < 5000 && clip->stats().pendingBytes == 0; ++i) {
+        clip->poll();
+        clip->refill(0.0f, 1.0f, false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    EXPECT_GT(clip->stats().pendingBytes, 0u);
+    EXPECT_GT(clip->stats().inputBytes, 0u);
+}
+
+TEST(AudioClips, plays_the_wav_when_what_is_named_as_an_mp3_is_a_flac_that_is_not_decoded_however_it_is_asked_for) {
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("sfx", ResType::Mp3, refusedFlac()), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("sfx", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+
+    for (auto &[how, clip] : askedEachWay(ordinary, streams, "sfx")) {
+        SCOPED_TRACE(how);
+        ASSERT_TRUE(static_cast<bool>(clip));
+        EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate);
+    }
+    JobService jobs(oneWorker());
+    MockClock clock;
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+    auto opened = clips.open("sfx");
+    ASSERT_TRUE(static_cast<bool>(opened));
+    EXPECT_EQ(static_cast<int>(kOrdinaryRate), rateOfSoundPlayedOut(*opened));
+}
+
+TEST(AudioClips, does_not_play_the_ordinary_copy_of_a_streamed_flac_that_is_not_decoded) {
+    Resources ordinary;
+    Resources streams;
+    streams.addMemERF(erfWith("vo", ResType::Wav, refusedFlac()), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("vo", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+
+    for (auto &[how, clip] : askedEachWay(ordinary, streams, "vo")) {
+        SCOPED_TRACE(how);
+        EXPECT_FALSE(static_cast<bool>(clip));
+    }
+    JobService jobs(oneWorker());
+    MockClock clock;
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+    auto opened = clips.open("vo");
+    ASSERT_TRUE(static_cast<bool>(opened));
+    EXPECT_FALSE(rateOfSoundPlayedOut(*opened).has_value());
+}
+
+TEST(AudioClips, gives_no_clip_for_a_flac_whose_layout_changes_part_of_the_way_through_and_plays_an_opened_one_up_to_there) {
+    // Two blocks as the FLAC says its sound is, then one of another layout.
+    auto samples = audio::flacTestSamples(kFlacLayout, 200);
+    const audio::FlacLayout other {1, 16, 8000};
+    auto flac = audio::flacOf(kFlacLayout, samples, 100) + audio::flacFrame(other, 200, audio::flacTestSamples(other, 100));
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("mus", ResType::Mp3, ByteBuffer(flac.begin(), flac.end())), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("mus", ResType::Wav, wavBytes(kOrdinaryRate)), ResourceOwner::Global);
+
+    // Decoded whole it gives nothing, and the WAV is the clip.
+    for (auto &[how, clip] : askedEachWay(ordinary, streams, "mus")) {
+        SCOPED_TRACE(how);
+        ASSERT_TRUE(static_cast<bool>(clip));
+        EXPECT_EQ(kOrdinaryRate, clip->getFrame(0).format.sampleRate);
+    }
+    // As it plays its sound has started, and no other sound follows it.
+    JobService jobs(oneWorker());
+    MockClock clock;
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+    auto opened = clips.open("mus");
+    ASSERT_TRUE(static_cast<bool>(opened));
+    EXPECT_EQ(audio::flacDecoded(kFlacLayout, samples), playedOut(*opened));
 }

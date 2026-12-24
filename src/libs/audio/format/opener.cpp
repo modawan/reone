@@ -17,6 +17,7 @@
 
 #include "reone/audio/format/opener.h"
 
+#include "reone/audio/format/flacdecoder.h"
 #include "reone/audio/format/mp3decoder.h"
 #include "reone/audio/format/wavreader.h"
 #include "reone/system/exception/validation.h"
@@ -117,7 +118,7 @@ Content contentOf(IInputStream &sound) {
 
 } // namespace
 
-std::unique_ptr<IAudioDecoder> openSound(IInputStream &sound, SoundFormat assumed, uint32_t wavRunSize, IMp3DecoderFactory &mp3DecoderFactory) {
+std::unique_ptr<IAudioDecoder> openSound(IInputStream &sound, SoundFormat assumed, uint32_t runSize, IMp3DecoderFactory &mp3DecoderFactory) {
     const size_t start = sound.position();
     auto content = contentOf(sound);
     sound.seek(static_cast<int64_t>(start));
@@ -126,7 +127,8 @@ std::unique_ptr<IAudioDecoder> openSound(IInputStream &sound, SoundFormat assume
     case Content::Ogg:
         throw ValidationException("Sound is in an Ogg container, which is not supported");
     case Content::Flac:
-        throw ValidationException("Sound is FLAC, which is not supported");
+        // What says it is a FLAC is decoded as one or not at all.
+        return openFlac(sound, runSize);
     case Content::Unclear:
         content = assumed == SoundFormat::Mp3 ? Content::Mp3 : Content::Wav;
         break;
@@ -136,7 +138,7 @@ std::unique_ptr<IAudioDecoder> openSound(IInputStream &sound, SoundFormat assume
     if (content == Content::Mp3) {
         return mp3DecoderFactory.create(sound);
     }
-    return WavReader(sound, mp3DecoderFactory, wavRunSize).load();
+    return WavReader(sound, mp3DecoderFactory, runSize).load();
 }
 
 } // namespace audio
