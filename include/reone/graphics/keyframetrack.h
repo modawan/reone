@@ -17,29 +17,104 @@
 
 #pragma once
 
+#include <span>
+
 namespace reone {
 
 namespace graphics {
 
+/** What a track holds at a time. */
+template <class Value>
+struct Keyframe {
+    float time {0.0f};
+    Value value {Value()};
+};
+
+/**
+ * The handles of a key of a curved track, as offsets from its value: the
+ * incoming one shapes the curve from the key before, the outgoing one the
+ * curve to the key after.
+ */
+template <class Value>
+struct KeyframeHandles {
+    Value incoming {Value()};
+    Value outgoing {Value()};
+};
+
+/** The keys of a track, by ascending time, in arrays kept elsewhere. */
+template <class Value>
+class KeyframeView {
+public:
+    /** @param handles one per key of a curved track; none for a track of straight segments */
+    KeyframeView(std::span<const Keyframe<Value>> keyframes, std::span<const KeyframeHandles<Value>> handles) :
+        _keyframes(keyframes),
+        _handles(handles) {
+    }
+
+    bool valueAtTime(float time, Value &value) const {
+        if (_keyframes.empty()) {
+            return false;
+        }
+        if (_keyframes.size() == 1 || _keyframes.front().time >= time) {
+            value = _keyframes.front().value;
+            return true;
+        }
+        // From its last key on, a track holds its last value.
+        if (_keyframes.back().time <= time) {
+            value = _keyframes.back().value;
+            return true;
+        }
+        // The key at or after the time, which the first is not.
+        const auto rest = _keyframes.subspan(1);
+        const auto left = static_cast<size_t>(std::ranges::lower_bound(rest, time, {}, &Keyframe<Value>::time) - rest.begin());
+        const auto &from = _keyframes[left];
+        const auto &to = _keyframes[left + 1];
+        const float factor = (time - from.time) / (to.time - from.time);
+        value = _handles.empty() ? lineBetween(from.value, to.value, factor)
+                                 : curveBetween(from.value, _handles[left].outgoing, _handles[left + 1].incoming, to.value, factor);
+        return true;
+    }
+
+    std::span<const Keyframe<Value>> keyframes() const { return _keyframes; }
+    std::span<const KeyframeHandles<Value>> handles() const { return _handles; }
+
+private:
+    std::span<const Keyframe<Value>> _keyframes;
+    std::span<const KeyframeHandles<Value>> _handles;
+
+    static Value lineBetween(const Value &from, const Value &to, float factor) {
+        // For quaternions we have to use slerp to always take a shorter path.
+        if constexpr (std::is_same_v<Value, glm::quat>) {
+            return glm::slerp(from, to, factor);
+        } else {
+            return glm::mix(from, to, factor);
+        }
+    }
+
+    // A curved segment is the cubic Bezier curve from the left key's value to
+    // the right key's, pulled towards the left key's outgoing handle and the
+    // right key's incoming one.
+    static Value curveBetween(const Value &from, const Value &outgoing, const Value &incoming, const Value &to, float factor) {
+        const Value fromHandle = from + outgoing;
+        const Value toHandle = to + incoming;
+        const float rest = 1.0f - factor;
+        return (rest * rest * rest) * from +
+               (3.0f * rest * rest * factor) * fromHandle +
+               (3.0f * rest * factor * factor) * toHandle +
+               (factor * factor * factor) * to;
+    }
+};
+
 template <class Value>
 class KeyframeTrack {
 public:
-    struct Keyframe {
-        float time {0.0f};
-        Value value {Value()};
-    };
-
     void add(float time, Value value) {
-        Keyframe kf;
-        kf.time = time;
-        kf.value = std::move(value);
-        _keyframes.push_back(std::move(kf));
+        _keyframes.push_back({time, std::move(value)});
     }
 
     /**
-     * Adds a key of a curved track. Its handles are offsets from its value:
-     * the incoming one shapes the curve from the key before, the outgoing one
-     * the curve to the key after. A track's keys are all curved or none is.
+     * Adds a key of a curved track, with its handles (KeyframeHandles). A
+     * track's keys are all curved or none is.
      */
     void addCurved(float time, Value value, Value incoming, Value outgoing) {
         add(time, std::move(value));
@@ -62,8 +137,8 @@ public:
         std::stable_sort(order.begin(), order.end(), [&](size_t lhs, size_t rhs) {
             return byTime(_keyframes[lhs], _keyframes[rhs]);
         });
-        std::vector<Keyframe> keyframes;
-        std::vector<Handles> handles;
+        std::vector<Keyframe<Value>> keyframes;
+        std::vector<KeyframeHandles<Value>> handles;
         keyframes.reserve(order.size());
         handles.reserve(order.size());
         for (size_t index : order) {
@@ -74,86 +149,19 @@ public:
         _handles = std::move(handles);
     }
 
-    bool valueAtTime(float time, Value &value) const {
-        if (_keyframes.empty()) {
-            return false;
-        }
-        if (_keyframes.size() == 1ll || _keyframes[0].time >= time) {
-            value = _keyframes[0].value;
-            return true;
-        }
-        // From its last key on, a track holds its last value.
-        if (_keyframes.back().time <= time) {
-            value = _keyframes.back().value;
-            return true;
-        }
-        int rightKfIdx;
-        for (int i = 1; i < _keyframes.size(); ++i) {
-            rightKfIdx = i;
-            if (_keyframes[i].time >= time) {
-                break;
-            }
-        }
-        int leftKfIdx = rightKfIdx - 1;
-        const auto &leftKeyframe = _keyframes[leftKfIdx];
-        const auto &rightKeyframe = _keyframes[rightKfIdx];
-        if (leftKeyframe.time == rightKeyframe.time) {
-            value = leftKeyframe.value;
-        } else {
-            float factor = (time - leftKeyframe.time) / (rightKeyframe.time - leftKeyframe.time);
-            value = _handles.empty() ? interpolateKeyframes(leftKeyframe, rightKeyframe, factor)
-                                     : curveBetween(leftKfIdx, rightKfIdx, factor);
-        }
-        return true;
-    }
+    bool valueAtTime(float time, Value &value) const { return view().valueAtTime(time, value); }
 
-    const std::vector<Keyframe> &keyframes() const {
+    /** The track's keys, for as long as it lives and is not changed. */
+    KeyframeView<Value> view() const { return {_keyframes, _handles}; }
+
+    const std::vector<Keyframe<Value>> &keyframes() const {
         return _keyframes;
     }
 
 private:
-    struct Handles {
-        Value incoming {Value()};
-        Value outgoing {Value()};
-    };
-
-    std::vector<Keyframe> _keyframes;
+    std::vector<Keyframe<Value>> _keyframes;
     /** One per key of a curved track; empty for a track of straight segments. */
-    std::vector<Handles> _handles;
-
-    // A curved segment is the cubic Bezier curve from the left key's value to
-    // the right key's, pulled towards the left key's outgoing handle and the
-    // right key's incoming one.
-    Value curveBetween(int left, int right, float factor) const {
-        const Value &from = _keyframes[left].value;
-        const Value &to = _keyframes[right].value;
-        const Value fromHandle = from + _handles[left].outgoing;
-        const Value toHandle = to + _handles[right].incoming;
-        const float rest = 1.0f - factor;
-        return (rest * rest * rest) * from +
-               (3.0f * rest * rest * factor) * fromHandle +
-               (3.0f * rest * factor * factor) * toHandle +
-               (factor * factor * factor) * to;
-    }
-
-    template <typename T = Value,
-              typename std::enable_if_t<!std::is_same<glm::quat, T>::value, int> = 0>
-    Value interpolateKeyframes(const Keyframe &lhs, const Keyframe &rhs, float factor) const {
-        if (lhs.time == rhs.time) {
-            return lhs.value;
-        }
-        return glm::mix(lhs.value, rhs.value, factor);
-    }
-
-    // For quaternions we have to use slerp to always take a shorter path.
-    template <typename T = Value,
-              typename std::enable_if_t<std::is_same<glm::quat, T>::value, int> = 1>
-    Value interpolateKeyframes(const Keyframe &lhs, const Keyframe &rhs, float factor) const {
-        if (lhs.time == rhs.time) {
-            return lhs.value;
-        }
-        return glm::slerp(lhs.value, rhs.value, factor);
-    }
+    std::vector<KeyframeHandles<Value>> _handles;
 };
 
 } // namespace graphics
