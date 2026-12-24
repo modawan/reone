@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <bit>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -24,11 +25,9 @@
 #include "reone/graphics/format/mdlmdxreader.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/model.h"
-#include "reone/system/binarywriter.h"
 #include "reone/system/exception/endofstream.h"
 #include "reone/system/memorybudget.h"
 #include "reone/system/stream/memoryinput.h"
-#include "reone/system/stream/memoryoutput.h"
 #include "reone/system/stringbuilder.h"
 #include "reone/system/threadutil.h"
 
@@ -125,103 +124,51 @@ TEST(MdlReader, should_load_mdl) {
     EXPECT_EQ(std::string("root_node"), rootNode->name());
 }
 
-static void writeArrayDefinition(BinaryWriter &writer, uint32_t offset, uint32_t count) {
-    writer.writeUint32(offset);
-    writer.writeUint32(count);
-    writer.writeUint32(count);
+namespace {
+
+std::shared_ptr<Model> readModel(test::ModelFiles files, MemoryReservation *memory = nullptr) {
+    MemoryInputStream mdl(files.mdl);
+    MemoryInputStream mdx(files.mdx);
+    MdlMdxReader reader(mdl, mdx, memory);
+    reader.load();
+    return reader.model();
 }
 
-static void writeNodeHeader(BinaryWriter &writer, uint16_t flags, uint16_t number, uint32_t offChildren, uint32_t numChildren,
-                            uint32_t offControllerKeys = 0, uint32_t numControllerKeys = 0,
-                            uint32_t offControllerValues = 0, uint32_t numControllerValues = 0) {
-    writer.writeUint16(flags);
-    writer.writeUint16(number);
-    writer.writeUint16(number);         // name index
-    writer.write(2 + 4 + 4 + 3 * 4, 0); // padding, root and parent offsets, position
-    writer.writeFloat(1.0f);            // orientation (W)
-    writer.write(3 * 4, 0);             // orientation (X, Y, Z)
-    writeArrayDefinition(writer, offChildren, numChildren);
-    writeArrayDefinition(writer, offControllerKeys, numControllerKeys);
-    writeArrayDefinition(writer, offControllerValues, numControllerValues);
-}
+} // namespace
 
 TEST(MdlReader, should_map_only_skin_bone_map_entries_that_are_bones) {
     // given
-    // Offsets in the MDL are relative to the end of the 12-byte file header.
-    ByteBuffer mdlBytes;
-    MemoryOutputStream mdlStream(mdlBytes);
-    BinaryWriter writer(mdlStream);
-    // File Header
-    writer.write(12, 0);
-    // Geometry Header (0)
-    writer.write(2 * 4, 0); // model function pointers
-    writer.writeString(std::string("skinned_model").append(32 - 13, '\0'));
-    writer.writeUint32(214);        // offset to root node
-    writer.writeUint32(2);          // number of nodes
-    writer.write(6 * 4 + 4 + 4, 0); // unknown, reference counter, model type
-    // Model Header (80)
-    writer.write(4 + 4, 0);             // classification, fog, number of child models
-    writeArrayDefinition(writer, 0, 0); // animations
-    writer.write(4 + 6 * 4 + 4 + 4, 0); // supermodel reference, bounding box, radius, animation scale
-    writer.writeString(std::string("NULL").append(32 - 4, '\0'));
-    writer.write(4 * 4, 0);               // animation root, unknown, MDX size, MDX offset
-    writeArrayDefinition(writer, 196, 2); // names
-    // Name Offsets (196)
-    writer.writeUint32(204);
-    writer.writeUint32(209);
-    // Names (204)
-    writer.writeCString("root");
-    writer.writeCString("skin");
-    // Root Node (214)
-    writeNodeHeader(writer, 0x1, 0, 294, 1);
-    // Root Node Children (294)
-    writer.writeUint32(298);
-    // Skin Node (298)
-    writeNodeHeader(writer, 0x61, 1, 0, 0);
-    // Mesh Header (378)
-    writer.write(2 * 4, 0);                     // mesh function pointers
-    writeArrayDefinition(writer, 0, 0);         // faces
-    writer.write(6 * 4 + 4 + 3 * 3 * 4 + 4, 0); // bounding box, radius, average, diffuse, ambient, transparency
-    writer.write(32 + 32 + 12 + 12, 0);         // textures
-    writeArrayDefinition(writer, 0, 0);         // indices count
-    writeArrayDefinition(writer, 0, 0);         // indices offset
-    writeArrayDefinition(writer, 0, 0);         // inverted counter
-    writer.write(3 * 4 + 8 + 5 * 4, 0);         // unknown, UV animation
-    writer.writeUint32(12);                     // MDX vertex size
-    writer.writeUint32(0);                      // MDX data flags
-    writer.writeInt32(0);                       // MDX offset to vertices
-    for (int i = 0; i < 7; ++i) {
-        writer.writeInt32(-1); // MDX offsets to normals, colors, texture coordinates and tangent space
-    }
-    writer.write(3 * 4 + 2 + 2 + 6 + 2 + 4 + 4 + 4 + 4, 0); // unknown, vertex and texture counts, flags, area, MDX and vertex offsets
-    // Skin Header (710)
-    writer.write(3 * 4 + 4 + 4, 0);       // unknown, MDX offsets to bone weights and indices
-    writer.writeUint32(810);              // offset to bone map
-    writer.writeUint32(2);                // number of bones
-    writeArrayDefinition(writer, 818, 2); // bone orientations
-    writeArrayDefinition(writer, 850, 2); // bone positions
-    writer.write(3 * 4 + 16 * 2 + 4, 0);  // unknown, bone node serials, padding
-    // Bone Map (810): the root is not a bone, the skin node is bone 0.
-    writer.writeFloat(-1.0f);
-    writer.writeFloat(0.0f);
-    // Bone Orientations (818)
-    for (int i = 0; i < 2; ++i) {
-        writer.writeFloat(1.0f);
-        writer.write(3 * 4, 0);
-    }
-    // Bone Positions (850)
-    writer.write(2 * 3 * 4, 0);
-
-    auto mdl = MemoryInputStream(mdlBytes);
-    auto mdxBytes = ByteBuffer();
-    auto mdx = MemoryInputStream(mdxBytes);
-    auto reader = MdlMdxReader(mdl, mdx);
+    const auto writeSkin = [](test::ModelFileWriter &file) {
+        file.writeMesh(0);
+        auto &mdl = file.mdl();
+        // The skin header takes 100 bytes, and its arrays follow it.
+        const uint32_t boneMap = file.offset() + 100;
+        const uint32_t orientations = boneMap + 2 * 4;
+        const uint32_t positions = orientations + 2 * 4 * 4;
+        mdl.write(3 * 4 + 4 + 4, 0); // unknown, MDX offsets to bone weights and indices
+        mdl.writeUint32(boneMap);
+        mdl.writeUint32(2); // number of bones
+        file.writeArrayDefinition(orientations, 2);
+        file.writeArrayDefinition(positions, 2);
+        mdl.write(3 * 4 + 16 * 2 + 4, 0); // unknown, bone node serials, padding
+        // The root is not a bone, the skin node is bone 0.
+        mdl.writeFloat(-1.0f);
+        mdl.writeFloat(0.0f);
+        for (int i = 0; i < 2; ++i) {
+            mdl.writeFloat(1.0f); // bone orientation (W)
+            mdl.write(3 * 4, 0);  // bone orientation (X, Y, Z)
+        }
+        mdl.write(2 * 3 * 4, 0); // bone positions
+    };
+    const test::FileNode skinned {.number = 1,
+                                  .name = "skin",
+                                  .flags = MdlNodeFlags::dummy | MdlNodeFlags::mesh | MdlNodeFlags::skin,
+                                  .writeKind = writeSkin};
 
     // when
-    reader.load();
+    const auto model = readModel(test::modelFiles("skinned_model", test::FileNode {0, {}, {skinned}}));
 
     // then
-    auto model = reader.model();
     auto skinNode = model->getNodeByName("skin");
     ASSERT_TRUE(static_cast<bool>(skinNode));
     const auto &skin = *skinNode->mesh()->skin;
@@ -232,70 +179,35 @@ TEST(MdlReader, should_map_only_skin_bone_map_entries_that_are_bones) {
 namespace {
 
 /**
- * An MDL of a root node and one Fountain emitter with the given blend, at
- * render order 3, looping, point to point along a straight line.
+ * Reads a Fountain emitter with the given blend, at render order 3, looping,
+ * point to point along a straight line.
  */
-ByteBuffer emitterModelBytes(const std::string &blend) {
-    // Offsets in the MDL are relative to the end of the 12-byte file header.
-    ByteBuffer mdlBytes;
-    MemoryOutputStream mdlStream(mdlBytes);
-    BinaryWriter writer(mdlStream);
-    // File Header
-    writer.write(12, 0);
-    // Geometry Header (0)
-    writer.write(2 * 4, 0); // model function pointers
-    writer.writeString(std::string("emitter_model").append(32 - 13, '\0'));
-    writer.writeUint32(217);        // offset to root node
-    writer.writeUint32(2);          // number of nodes
-    writer.write(6 * 4 + 4 + 4, 0); // unknown, reference counter, model type
-    // Model Header (80)
-    writer.write(4 + 4, 0);             // classification, fog, number of child models
-    writeArrayDefinition(writer, 0, 0); // animations
-    writer.write(4 + 6 * 4 + 4 + 4, 0); // supermodel reference, bounding box, radius, animation scale
-    writer.writeString(std::string("NULL").append(32 - 4, '\0'));
-    writer.write(4 * 4, 0);               // animation root, unknown, MDX size, MDX offset
-    writeArrayDefinition(writer, 196, 2); // names
-    // Name Offsets (196)
-    writer.writeUint32(204);
-    writer.writeUint32(209);
-    // Names (204)
-    writer.writeCString("root");
-    writer.writeCString("emitter");
-    // Root Node (217)
-    writeNodeHeader(writer, 0x1, 0, 297, 1);
-    // Root Node Children (297)
-    writer.writeUint32(301);
-    // Emitter Node (301)
-    writeNodeHeader(writer, 0x5, 1, 0, 0);
-    // Emitter Header (381)
-    writer.write(3 * 4 + 4 + 4, 0); // dead space, blast radius and length, branch count, control point smoothing
-    writer.writeUint32(1);          // grid X
-    writer.writeUint32(1);          // grid Y
-    writer.write(4, 0);             // unknown
-    writer.writeString(std::string("Fountain").append(32 - 8, '\0'));
-    writer.writeString(std::string("Normal").append(32 - 6, '\0'));
-    writer.writeString(std::string(blend).append(32 - blend.size(), '\0'));
-    writer.writeString(std::string("fx_smoke").append(32 - 8, '\0'));
-    writer.write(16, 0);                                          // chunk name
-    writer.writeUint32(0);                                        // two-sided
-    writer.writeUint32(1);                                        // loop
-    writer.writeUint16(3);                                        // render order
-    writer.writeByte(1);                                          // frame blending
-    writer.writeString(std::string("NULL").append(32 - 4, '\0')); // depth texture
-    writer.write(1, 0);                                           // unknown
-    writer.writeUint32(1);                                        // flags: point to point, along a straight line
-
-    return mdlBytes;
-}
-
 std::shared_ptr<ModelNode::Emitter> readEmitter(const std::string &blend) {
-    auto mdlBytes = emitterModelBytes(blend);
-    auto mdl = MemoryInputStream(mdlBytes);
-    auto mdxBytes = ByteBuffer();
-    auto mdx = MemoryInputStream(mdxBytes);
-    auto reader = MdlMdxReader(mdl, mdx);
-    reader.load();
-    auto emitterNode = reader.model()->getNodeByName("emitter");
+    const auto writeEmitter = [&blend](test::ModelFileWriter &file) {
+        auto &mdl = file.mdl();
+        mdl.write(3 * 4 + 4 + 4, 0); // dead space, blast radius and length, branch count, control point smoothing
+        mdl.writeUint32(1);          // grid X
+        mdl.writeUint32(1);          // grid Y
+        mdl.write(4, 0);             // unknown
+        file.writeText("Fountain", 32);
+        file.writeText("Normal", 32);
+        file.writeText(blend, 32);
+        file.writeText("fx_smoke", 32);
+        mdl.write(16, 0);           // chunk name
+        mdl.writeUint32(0);         // two-sided
+        mdl.writeUint32(1);         // loop
+        mdl.writeUint16(3);         // render order
+        mdl.writeByte(1);           // frame blending
+        file.writeText("NULL", 32); // depth texture
+        mdl.write(1, 0);            // unknown
+        mdl.writeUint32(1);         // flags: point to point, along a straight line
+    };
+    const test::FileNode emitter {.number = 1,
+                                  .name = "emitter",
+                                  .flags = MdlNodeFlags::dummy | MdlNodeFlags::emitter,
+                                  .writeKind = writeEmitter};
+    const auto model = readModel(test::modelFiles("emitter_model", test::FileNode {0, {}, {emitter}}));
+    const auto emitterNode = model->getNodeByName("emitter");
     return emitterNode ? emitterNode->emitter() : nullptr;
 }
 
@@ -333,57 +245,18 @@ TEST(MdlReader, should_read_emitter_blend_with_or_without_the_hyphen_in_any_case
 
 TEST(MdlReader, should_read_compressed_orientation_keys) {
     // given
-    // Offsets in the MDL are relative to the end of the 12-byte file header.
-    ByteBuffer mdlBytes;
-    MemoryOutputStream mdlStream(mdlBytes);
-    BinaryWriter writer(mdlStream);
-    // File Header
-    writer.write(12, 0);
-    // Geometry Header (0)
-    writer.write(2 * 4, 0); // model function pointers
-    writer.writeString(std::string("turning_model").append(32 - 13, '\0'));
-    writer.writeUint32(205);        // offset to root node
-    writer.writeUint32(1);          // number of nodes
-    writer.write(6 * 4 + 4 + 4, 0); // unknown, reference counter, model type
-    // Model Header (80)
-    writer.write(4 + 4, 0);             // classification, fog, number of child models
-    writeArrayDefinition(writer, 0, 0); // animations
-    writer.write(4 + 6 * 4 + 4 + 4, 0); // supermodel reference, bounding box, radius, animation scale
-    writer.writeString(std::string("NULL").append(32 - 4, '\0'));
-    writer.write(4 * 4, 0);               // animation root, unknown, MDX size, MDX offset
-    writeArrayDefinition(writer, 196, 1); // names
-    // Name Offsets (196)
-    writer.writeUint32(200);
-    // Names (200)
-    writer.writeCString("root");
-    // Root Node (205)
-    writeNodeHeader(writer, 0x1, 0, 0, 0, 285, 1, 301, 4);
-    // Controller Keys (285)
-    writer.writeUint32(ControllerTypes::orientation);
-    writer.writeUint16(0); // unknown
-    writer.writeUint16(2); // number of rows
-    writer.writeUint16(0); // time index
-    writer.writeUint16(2); // data index
-    writer.writeByte(2);   // number of columns, where 2 marks packed orientations
-    writer.write(3, 0);    // padding
-    // Controller Values (301)
-    writer.writeFloat(0.0f);
-    writer.writeFloat(1.0f);
     // A packed orientation keeps x and y in 11 bits each and z in the top 10.
     // Each decodes as 1 - field / 1023, or 1 - field / 511 for z.
-    writer.writeUint32(0 | (1023 << 11) | (511 << 22));   // x = 1, y = 0, z = 0
-    writer.writeUint32(512 | (1534 << 11) | (383 << 22)); // x = 0.5, y = -0.5, z = 0.25
-
-    auto mdl = MemoryInputStream(mdlBytes);
-    auto mdxBytes = ByteBuffer();
-    auto mdx = MemoryInputStream(mdxBytes);
-    auto reader = MdlMdxReader(mdl, mdx);
+    const float first = std::bit_cast<float>(uint32_t {0 | (1023 << 11) | (511u << 22)});    // x = 1, y = 0, z = 0
+    const float second = std::bit_cast<float>(uint32_t {512 | (1534 << 11) | (383u << 22)}); // x = 0.5, y = -0.5, z = 0.25
+    // Two columns mark packed orientations.
+    const test::FileNode root {0, {{ControllerTypes::orientation, 2, 2, {0.0f, 1.0f, /* */ first, second}}}, {}};
 
     // when
-    reader.load();
+    const auto model = readModel(test::modelFiles("turning_model", root));
 
     // then
-    const auto &keyframes = reader.model()->rootNode()->quaternionTracks().at(ControllerTypes::orientation).keyframes();
+    const auto &keyframes = model->rootNode()->quaternionTracks().at(ControllerTypes::orientation).keyframes();
     ASSERT_EQ(2ll, keyframes.size());
     // The format leaves w out, and the reader takes its negative root. Packing
     // rounds each field to within one step of its 10 or 11 bits.
@@ -406,59 +279,12 @@ TEST(MdlReader, should_set_up_a_mesh_with_no_vertices_without_a_negative_stride)
     // given
     VertexSetupGL gl;
     markMainThread(); // GL objects are made on the main thread
-    ByteBuffer mdlBytes;
-    MemoryOutputStream mdlStream(mdlBytes);
-    BinaryWriter writer(mdlStream);
-    // File Header
-    writer.write(12, 0);
-    // Geometry Header (0)
-    writer.write(2 * 4, 0); // model function pointers
-    writer.writeString(std::string("room_model").append(32 - 10, '\0'));
-    writer.writeUint32(214);        // offset to root node
-    writer.writeUint32(2);          // number of nodes
-    writer.write(6 * 4 + 4 + 4, 0); // unknown, reference counter, model type
-    // Model Header (80)
-    writer.write(4 + 4, 0);             // classification, fog, number of child models
-    writeArrayDefinition(writer, 0, 0); // animations
-    writer.write(4 + 6 * 4 + 4 + 4, 0); // supermodel reference, bounding box, radius, animation scale
-    writer.writeString(std::string("NULL").append(32 - 4, '\0'));
-    writer.write(4 * 4, 0);               // animation root, unknown, MDX size, MDX offset
-    writeArrayDefinition(writer, 196, 2); // names
-    // Name Offsets (196)
-    writer.writeUint32(204);
-    writer.writeUint32(209);
-    // Names (204)
-    writer.writeCString("root");
-    writer.writeCString("mesh");
-    // Root Node (214)
-    writeNodeHeader(writer, 0x1, 0, 294, 1);
-    // Root Node Children (294)
-    writer.writeUint32(298);
-    // Mesh Node (298)
-    writeNodeHeader(writer, 0x21, 1, 0, 0);
-    // Mesh Header (378)
-    writer.write(2 * 4, 0);                     // mesh function pointers
-    writeArrayDefinition(writer, 0, 0);         // faces
-    writer.write(6 * 4 + 4 + 3 * 3 * 4 + 4, 0); // bounding box, radius, average, diffuse, ambient, transparency
-    writer.write(32 + 32 + 12 + 12, 0);         // textures
-    writeArrayDefinition(writer, 0, 0);         // indices count
-    writeArrayDefinition(writer, 0, 0);         // indices offset
-    writeArrayDefinition(writer, 0, 0);         // inverted counter
-    writer.write(3 * 4 + 8 + 5 * 4, 0);         // unknown, UV animation
-    writer.writeInt32(-1);                      // MDX vertex size
-    writer.writeUint32(0);                      // MDX data flags
-    for (int i = 0; i < 8; ++i) {
-        writer.writeInt32(-1); // MDX offsets to vertices, normals, colors, texture coordinates and tangent space
-    }
-    writer.write(3 * 4 + 2 + 2 + 6 + 2 + 4 + 4 + 4 + 4, 0); // unknown, vertex and texture counts, flags, area, MDX and vertex offsets
-
-    auto mdl = MemoryInputStream(mdlBytes);
-    auto mdxBytes = ByteBuffer();
-    auto mdx = MemoryInputStream(mdxBytes);
-    auto reader = MdlMdxReader(mdl, mdx);
-    reader.load();
-    auto model = reader.model();
-    auto meshNode = model->getNodeByName("mesh");
+    const test::FileNode empty {.number = 1,
+                                .name = "mesh",
+                                .flags = MdlNodeFlags::dummy | MdlNodeFlags::mesh,
+                                .writeKind = [](test::ModelFileWriter &file) { file.writeEmptyMesh(); }};
+    const auto model = readModel(test::modelFiles("room_model", test::FileNode {0, {}, {empty}}));
+    const auto meshNode = model->getNodeByName("mesh");
     ASSERT_TRUE(static_cast<bool>(meshNode));
 
     // when
@@ -474,13 +300,7 @@ TEST(MdlReader, should_hold_what_a_model_is_read_into_and_give_up_when_there_is_
     auto files = test::modelFiles("room", "NULL", 4096);
 
     MemoryReservation held(std::make_shared<MemoryBudget>(1024 * 1024));
-    {
-        auto mdl = MemoryInputStream(files.mdl);
-        auto mdx = MemoryInputStream(files.mdx);
-        auto reader = MdlMdxReader(mdl, mdx, &held);
-        reader.load();
-        EXPECT_TRUE(reader.model());
-    }
+    EXPECT_TRUE(readModel(files, &held));
     EXPECT_GE(held.bytes(), 4096 * sizeof(float));
 
     auto tight = std::make_shared<MemoryBudget>(held.bytes() - 1);
@@ -522,7 +342,7 @@ TEST_P(MdlReaderMalformed, should_hold_nothing_for_more_than_the_file_has) {
         return 12 + size_t {offset};
     };
     const size_t root = offsetAt(52);
-    const size_t mesh = offsetAt(root + 80);
+    const size_t mesh = offsetAt(offsetAt(root + 44)); // the first of its children
     const std::map<Counted, size_t> counts {
         {Counted::Names, 200},
         {Counted::Animations, 104},
