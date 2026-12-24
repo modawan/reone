@@ -137,7 +137,7 @@ static std::string visualSiteNode(const Object &object, const scene::ModelSceneN
 static scene::Hook visualSiteHook(const Object &object, scene::ModelSceneNode &body, VisualSite site) {
     auto *owner = &body;
     if (site == VisualSite::Head && isa<Creature>(&object)) {
-        if (auto *head = dynamic_cast<scene::ModelSceneNode *>(body.getAttachment("headhook"))) {
+        if (auto *head = body.getAttachment("headhook")) {
             owner = head;
         }
     }
@@ -147,7 +147,7 @@ static scene::Hook visualSiteHook(const Object &object, scene::ModelSceneNode &b
 // The node a program's attachment hooks. The breath hooks the head model,
 // and the body only when there is no head model.
 static scene::Hook attachmentHook(scene::ModelSceneNode &body, int program, const std::string &name) {
-    auto *head = program == kBreathProgram ? dynamic_cast<scene::ModelSceneNode *>(body.getAttachment("headhook")) : nullptr;
+    auto *head = program == kBreathProgram ? body.getAttachment("headhook") : nullptr;
     return (head ? *head : body).findHook(name);
 }
 
@@ -219,12 +219,12 @@ static int visualTargetSize(const Object &object) {
 template <class Apply>
 static void forEachShellModel(scene::ModelSceneNode &body, Apply &&apply) {
     apply(body);
-    auto *head = dynamic_cast<scene::ModelSceneNode *>(body.getAttachment("headhook"));
+    auto *head = body.getAttachment("headhook");
     if (!head) {
         return;
     }
     apply(*head);
-    if (auto *mask = dynamic_cast<scene::ModelSceneNode *>(head->getAttachment("gogglehook"))) {
+    if (auto *mask = head->getAttachment("gogglehook")) {
         apply(*mask);
     }
 }

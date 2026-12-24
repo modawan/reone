@@ -2970,9 +2970,8 @@ const std::vector<std::reference_wrapper<ModelSceneNode>> &Creature::lookAtModel
         return _lookAtModels;
     }
     _lookAtModels.push_back(*body);
-    auto head = body->getAttachment(g_headHookNode);
-    if (head && head->type() == SceneNodeType::Model) {
-        _lookAtModels.push_back(static_cast<ModelSceneNode &>(*head));
+    if (auto *head = body->getAttachment(g_headHookNode)) {
+        _lookAtModels.push_back(*head);
     }
     return _lookAtModels;
 }
@@ -3797,7 +3796,7 @@ void Creature::stopOverlayLoop() {
     }
     auto body = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
     if (_overlayLoop->shown && body && body->fadeOutLayer(_overlayLoop->clip)) {
-        if (auto head = static_cast<ModelSceneNode *>(body->getAttachment(g_headHookNode))) {
+        if (auto head = body->getAttachment(g_headHookNode)) {
             head->fadeOutLayer(_overlayLoop->clip);
         }
     }
@@ -3835,7 +3834,7 @@ void Creature::bringOutHandForConversation(int slot) {
 }
 
 void Creature::presentHeadItem(ModelSceneNode &body) const {
-    auto *head = static_cast<ModelSceneNode *>(body.getAttachment(g_headHookNode));
+    auto *head = body.getAttachment(g_headHookNode);
     if (!head) {
         return;
     }
@@ -3931,7 +3930,7 @@ void Creature::queueTransitionPair(const std::string &clip, int clipId, const st
 // that fade out do so from where they are, the others stop at once.
 void Creature::switchOffOverlay(const RunningOneShot &oneShot) {
     auto body = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
-    auto head = static_cast<ModelSceneNode *>(body->getAttachment(g_headHookNode));
+    auto head = body->getAttachment(g_headHookNode);
     if (overlayFadesOut(oneShot.id)) {
         if (body->fadeOutLayer(oneShot.clip) && head) {
             head->fadeOutLayer(oneShot.clip);
@@ -6483,7 +6482,7 @@ glm::vec3 Creature::getSelectablePosition() const {
     if (liesDead()) {
         return model->getWorldCenterOfAABB();
     }
-    auto headModel = static_cast<ModelSceneNode *>(model->getAttachment(g_headHookNode));
+    auto headModel = model->getAttachment(g_headHookNode);
     auto &talker = headModel ? *headModel : *model;
     auto talkDummy = talker.findHook(g_talkDummyNode);
     return talkDummy ? talkDummy.origin() : talker.getWorldCenterOfAABB();
@@ -6862,7 +6861,7 @@ void Creature::removeHeadTalk(bool fade) {
         return;
     }
     const std::string clip = getHeadTalkAnimation();
-    auto head = static_cast<ModelSceneNode *>(body->getAttachment(g_headHookNode));
+    auto head = body->getAttachment(g_headHookNode);
     for (auto *model : {body.get(), head}) {
         if (!model) {
             continue;
@@ -7493,7 +7492,7 @@ void Creature::powerSlotItem(int slot, bool powered, bool animate) {
         return;
     }
     const auto &attachment = slot == InventorySlots::rightWeapon ? g_rightHandNode : g_leftHandNode;
-    auto weapon = static_cast<ModelSceneNode *>(model->getAttachment(attachment));
+    auto weapon = model->getAttachment(attachment);
     if (!weapon || weapon->model().classification() != MdlClassification::lightsaber) {
         return;
     }
@@ -12240,7 +12239,7 @@ void Creature::updateAlignmentTextures() {
     }
     auto body = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
     applyBodyAlignment(*body);
-    auto *head = static_cast<ModelSceneNode *>(body->getAttachment(g_headHookNode));
+    auto *head = body->getAttachment(g_headHookNode);
     if (!head) {
         return;
     }

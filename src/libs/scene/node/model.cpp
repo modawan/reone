@@ -392,13 +392,13 @@ void ModelSceneNode::setFadeAlpha(float alpha) {
     }
 }
 
-SceneNode *ModelSceneNode::getAttachment(const std::string &parentName) {
+ModelSceneNode *ModelSceneNode::getAttachment(const std::string &parentName) {
     auto parent = _model->getNodeByName(parentName);
     if (!parent) {
         return nullptr;
     }
     auto it = _attachments.find(parent->name());
-    return it != _attachments.end() ? it->second : nullptr;
+    return it != _attachments.end() && it->second->type() == SceneNodeType::Model ? static_cast<ModelSceneNode *>(it->second) : nullptr;
 }
 
 void ModelSceneNode::setMainTexture(std::shared_ptr<Texture> texture) {

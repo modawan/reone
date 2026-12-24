@@ -369,7 +369,8 @@ public:
     /** Takes the node off the part it is attached to; a node not attached to this model stays where it is. */
     void detach(SceneNode &node);
 
-    SceneNode *getAttachment(const std::string &parentName);
+    /** The model attached at the node of the name, or null when there is none. */
+    ModelSceneNode *getAttachment(const std::string &parentName);
 
     /**
      * Calls \p visit with each node this model points to without holding it:
