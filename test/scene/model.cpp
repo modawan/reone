@@ -2258,3 +2258,17 @@ TEST(ModelSceneNode, children_keep_the_order_the_model_lists_them_in) {
     }
     EXPECT_EQ(order, names);
 }
+
+TEST(ModelSceneNode, should_give_an_attachment_only_when_it_is_a_model) {
+    TestScene test;
+    auto body = test.scene->newModel(makeHookedModel("body", {{"hand", glm::vec3(0.0f)}, {"camerahook", glm::vec3(0.0f)}}), ModelUsage::Creature);
+    auto weapon = test.scene->newModel(makeHookedModel("weapon", {}), ModelUsage::Creature);
+    auto camera = test.scene->newCamera();
+
+    body->attach("hand", *weapon);
+    body->attach("camerahook", *camera);
+
+    EXPECT_EQ(weapon.get(), body->getAttachment("hand"));
+    EXPECT_EQ(nullptr, body->getAttachment("camerahook"));
+    EXPECT_EQ(nullptr, body->getAttachment("root"));
+}

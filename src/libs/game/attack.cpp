@@ -3917,7 +3917,7 @@ void SpecialAttackVisuals::show(Creature &attacker, FeatType attackType, bool ra
     const bool bothHands = weaponClass == kTwoBladesWeaponClass || weaponClass == kTwoPistolsWeaponClass;
     for (size_t hand = 0; hand < (bothHands ? kSpecialAttackSlots.size() : 1); ++hand) {
         auto item = attacker.getEquippedItem(kSpecialAttackSlots[hand]);
-        auto *weapon = dynamic_cast<scene::ModelSceneNode *>(body->getAttachment(kSpecialAttackHands[hand]));
+        auto *weapon = body->getAttachment(kSpecialAttackHands[hand]);
         if (!item || !weapon) {
             continue;
         }
@@ -3948,7 +3948,7 @@ void SpecialAttackVisuals::reattachToBody(const Creature &attacker, scene::Model
             continue;
         }
         auto item = attacker.getEquippedItem(kSpecialAttackSlots[hand]);
-        auto *weapon = dynamic_cast<scene::ModelSceneNode *>(body.getAttachment(kSpecialAttackHands[hand]));
+        auto *weapon = body.getAttachment(kSpecialAttackHands[hand]);
         attached.model.hangOn(item && item == attached.weapon.lock() && weapon ? getSpecialAttackHook(*weapon, attached.ranged) : scene::Hook());
         if (!attached.model.isHanging()) {
             attached = Attached {};

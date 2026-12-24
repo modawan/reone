@@ -357,7 +357,7 @@ void Projectiles::launchLightsaberThrow(Creature &caster, const EffectInstance &
     std::string modelName = caster.getWeaponModelName(InventorySlots::rightWeapon);
     auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(caster.sceneNode());
     if (body)
-        if (auto *model = dynamic_cast<scene::ModelSceneNode *>(body->getAttachment("rhand"))) {
+        if (auto *model = body->getAttachment("rhand")) {
             modelName = model->model().name();
         }
     const int dice = lightsaberThrowDice(caster.getSpellLevel(false));
@@ -738,7 +738,7 @@ static scene::Hook findMuzzle(const Creature &source, int hand) {
     if (auto hook = body->findHook(offhand ? "lbullet" : "rbullet")) {
         return hook;
     }
-    auto *weapon = dynamic_cast<scene::ModelSceneNode *>(body->getAttachment(offhand ? "lhand" : "rhand"));
+    auto *weapon = body->getAttachment(offhand ? "lhand" : "rhand");
     return weapon ? weapon->findHook("bullethook") : scene::Hook();
 }
 

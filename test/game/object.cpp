@@ -1150,7 +1150,7 @@ struct ReflectionHarness {
     // The reflection the creature's head is drawn with, empty for none.
     static std::string headReflection(Creature &creature) {
         auto body = std::static_pointer_cast<scene::ModelSceneNode>(creature.sceneNode());
-        auto head = static_cast<scene::ModelSceneNode *>(body->getAttachment(Creature::kHeadHookNode));
+        auto head = body->getAttachment(Creature::kHeadHookNode);
         return head ? reflection(*head) : "no head";
     }
 
@@ -1775,7 +1775,7 @@ TEST(Creature, should_show_a_tsl_heads_alternate_texture_where_no_good_evil_text
     creature->loadAppearance();
     const auto head = [&creature]() {
         auto body = std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode());
-        return static_cast<scene::ModelSceneNode *>(body->getAttachment(Creature::kHeadHookNode));
+        return body->getAttachment(Creature::kHeadHookNode);
     };
     const auto turnTo = [&creature](int goodEvil) {
         creature->setGoodEvil(goodEvil);
@@ -2845,7 +2845,7 @@ struct SaberDuel {
     std::shared_ptr<Item> saber;
 
     scene::ModelSceneNode *heldSaber() const {
-        return static_cast<scene::ModelSceneNode *>(modelNodeOf(duelist)->getAttachment("rhand"));
+        return modelNodeOf(duelist)->getAttachment("rhand");
     }
 
     // An indirect start leaves out the battle cry, which looks for the leader
