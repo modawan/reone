@@ -619,8 +619,8 @@ static void playConjureSounds(Creature &caster, const Spell &spell) {
     glm::vec3 position {caster.position()};
     auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(caster.sceneNode());
     if (body)
-        if (auto *hand = body->getNodeByName(kCastVisualHooks[1])) {
-            position = hand->origin();
+        if (auto hand = body->findHook(kCastVisualHooks[1])) {
+            position = hand.origin();
         }
     position.z += kEffectSoundHeight;
     auto &services = caster.services();

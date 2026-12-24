@@ -154,12 +154,9 @@ void SceneGraph::releaseUnheldNodes() {
                 join(index, linked);
             });
             break;
-        case SceneNodeType::Mesh: {
-            auto &mesh = static_cast<const MeshSceneNode &>(*node);
-            join(index, &mesh.model());
-            join(index, mesh.projectedBeamTarget());
+        case SceneNodeType::Mesh:
+            join(index, &static_cast<const MeshSceneNode &>(*node).model());
             break;
-        }
         case SceneNodeType::Light:
             join(index, &static_cast<const LightSceneNode &>(*node).model());
             break;

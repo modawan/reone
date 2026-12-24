@@ -163,28 +163,22 @@ static std::optional<std::reference_wrapper<scene::SceneNode>> attachmentHook(sc
     return *hook;
 }
 
-// The node a beam starts from on its source, by body part; the source's root
-// when its model lacks that node.
-static std::optional<std::reference_wrapper<scene::SceneNode>> beamSourceNode(const Object &source,
-                                                                              scene::ModelSceneNode &model,
-                                                                              int bodyNode) {
-    std::string name;
+// The hook of the name, or that of the node named root when the model has none.
+static scene::Hook findHookOrRoot(scene::ModelSceneNode &model, const std::string &name) {
+    const auto hook = model.findHook(name);
+    return hook ? hook : model.findHook("root");
+}
+
+// The node a beam starts from on its source, by body part.
+static std::string beamSourceNode(const Object &source, const scene::ModelSceneNode &model, int bodyNode) {
     if (isa<Placeable>(&source)) {
         static constexpr const char *suffixes[] = {"_hand", "_impact", "_head"};
-        name = placeableNodePrefix(model) + (bodyNode >= 0 && bodyNode <= 2 ? suffixes[bodyNode] : "_ground");
-    } else if (isa<Door>(&source)) {
-        name = model.model().name() + (bodyNode >= 0 && bodyNode <= 2 ? "impc" : "grnd");
-    } else {
-        name = beamSourceHook(static_cast<BodyNode>(bodyNode));
+        return placeableNodePrefix(model) + (bodyNode >= 0 && bodyNode <= 2 ? suffixes[bodyNode] : "_ground");
     }
-    auto *node = model.getNodeByName(name);
-    if (!node) {
-        node = model.getNodeByName("root");
+    if (isa<Door>(&source)) {
+        return model.model().name() + (bodyNode >= 0 && bodyNode <= 2 ? "impc" : "grnd");
     }
-    if (!node) {
-        return std::nullopt;
-    }
-    return *node;
+    return beamSourceHook(static_cast<BodyNode>(bodyNode));
 }
 
 // A missed spell is aimed at a point near its target. From farther than 10 m
@@ -301,12 +295,7 @@ void VisualEffect::endSoundsAndBeams() {
         _durationSound->stop();
         _durationSound.reset();
     }
-    for (auto *mesh : _beamMeshes) {
-        mesh->clearProjectedBeamTarget();
-    }
     _beamMeshes.clear();
-    _beamSourceOwner.reset();
-    _beamTargetOwner.reset();
     if (_node) {
         _node->graph().removeRoot(*_node);
         _node.reset();
@@ -460,15 +449,13 @@ bool VisualEffect::startProgram(int program, Object &object, const EffectInstanc
             return false;
         }
         _beam = true;
-        _beamSourceOwner = ends.sourceModel;
-        _beamTargetOwner = ends.targetModel;
         _node = body->graph().newModel(model, scene::ModelUsage::Projectile);
         _node->setCullingEnabled(false);
-        _node->setLocalTransform(ends.sourceNode->absoluteTransform());
+        _node->setLocalTransform(ends.source.transform());
         _node->playAnimation("cast01");
         collectBeamMeshes(*_node, _beamMeshes);
         for (auto *mesh : _beamMeshes) {
-            mesh->setProjectedBeamTarget(*ends.targetNode);
+            mesh->setProjectedBeamTarget(ends.target);
         }
         body->graph().addRoot(_node);
         return true;
@@ -525,26 +512,15 @@ bool VisualEffect::startProgram(int program, Object &object, const EffectInstanc
 VisualEffect::BeamEnds VisualEffect::resolveBeamEnds(Object &object, const EffectInstance &instance) {
     BeamEnds ends;
     auto source = visualSource(instance);
-    ends.sourceModel = source ? std::dynamic_pointer_cast<scene::ModelSceneNode>(source->sceneNode()) : nullptr;
-    if (ends.sourceModel) {
-        if (auto node = beamSourceNode(*source, *ends.sourceModel, instance.integerParameter(1))) {
-            ends.sourceNode = &node->get();
-        }
+    if (auto model = source ? std::dynamic_pointer_cast<scene::ModelSceneNode>(source->sceneNode()) : nullptr) {
+        ends.source = findHookOrRoot(*model, beamSourceNode(*source, *model, instance.integerParameter(1)));
     }
     if (_missedBeam) {
-        if (!_beamEnd) {
-            return ends;
+        if (_beamEnd) {
+            ends.target = findHookOrRoot(*_beamEnd, "impact");
         }
-        ends.targetModel = _beamEnd;
-        ends.targetNode = _beamEnd->getNodeByName("impact");
-    } else {
-        ends.targetModel = std::dynamic_pointer_cast<scene::ModelSceneNode>(object.sceneNode());
-        if (ends.targetModel) {
-            ends.targetNode = ends.targetModel->getNodeByName(visualSiteNode(object, *ends.targetModel, VisualSite::Impact));
-        }
-    }
-    if (ends.targetModel && !ends.targetNode) {
-        ends.targetNode = ends.targetModel->getNodeByName("root");
+    } else if (auto model = std::dynamic_pointer_cast<scene::ModelSceneNode>(object.sceneNode())) {
+        ends.target = findHookOrRoot(*model, visualSiteNode(object, *model, VisualSite::Impact));
     }
     return ends;
 }
@@ -971,18 +947,12 @@ void VisualEffect::onUpdate(Object &object, const EffectInstance &instance, floa
     }
     if (_beam) {
         const auto ends = resolveBeamEnds(object, instance);
-        if (ends.sourceNode && _node) {
-            _node->setLocalTransform(ends.sourceNode->absoluteTransform());
+        if (ends.source && _node) {
+            _node->setLocalTransform(ends.source.transform());
         }
         for (auto *mesh : _beamMeshes) {
-            if (ends.complete()) {
-                mesh->setProjectedBeamTarget(*ends.targetNode);
-            } else {
-                mesh->clearProjectedBeamTarget();
-            }
+            mesh->setProjectedBeamTarget(ends.complete() ? ends.target : scene::Hook());
         }
-        _beamSourceOwner = ends.sourceModel;
-        _beamTargetOwner = ends.targetModel;
     }
 }
 

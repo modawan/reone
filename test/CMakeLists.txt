@@ -214,6 +214,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/scene/emitter.cpp
     ${TESTS_SOURCE_DIR}/scene/graph.cpp
     ${TESTS_SOURCE_DIR}/scene/grass.cpp
+    ${TESTS_SOURCE_DIR}/scene/hook.cpp
     ${TESTS_SOURCE_DIR}/scene/mesh.cpp
     ${TESTS_SOURCE_DIR}/scene/model.cpp
     ${TESTS_SOURCE_DIR}/scene/particleutil.cpp

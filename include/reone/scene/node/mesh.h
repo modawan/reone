@@ -19,6 +19,8 @@
 
 #include "reone/graphics/mesh.h"
 
+#include "../hook.h"
+
 #include "modelnode.h"
 
 namespace reone {
@@ -98,20 +100,15 @@ public:
     void setSelfIllumColor(glm::vec3 color) { _selfIllumColor = std::move(color); }
     /**
      * Draws this mesh as a beam: a translucent shadow its silhouette casts
-     * away from \p target, in place of the mesh itself.
+     * away from \p target, in place of the mesh itself. Without a target, or
+     * once it is gone, the beam is not drawn.
      */
-    void setProjectedBeamTarget(const SceneNode &target);
-    /** Leaves the beam without a target; it is not drawn until it has one. */
-    void clearProjectedBeamTarget();
-    /** The node this mesh's beam is cast from, if it has one. */
-    const SceneNode *projectedBeamTarget() const {
-        return _projectedBeam && _projectedBeam->target ? &_projectedBeam->target->get() : nullptr;
-    }
+    void setProjectedBeamTarget(Hook target);
 
 private:
     /** A beam's target and the geometry it is rebuilt in each frame. */
     struct ProjectedBeam {
-        std::optional<std::reference_wrapper<const SceneNode>> target;
+        Hook target;
         std::unique_ptr<graphics::Mesh> mesh;
         std::vector<glm::vec3> sourceVertices;
         std::vector<float> faceSides;

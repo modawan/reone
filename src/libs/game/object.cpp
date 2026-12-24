@@ -2102,8 +2102,8 @@ glm::vec3 Object::getSelectablePosition() const {
     if (!model) {
         return _position;
     }
-    if (auto *hook = model->getNodeByName("lookathook")) {
-        return hook->origin();
+    if (auto hook = model->findHook("lookathook")) {
+        return hook.origin();
     }
     return model->getWorldCenterOfAABB();
 }

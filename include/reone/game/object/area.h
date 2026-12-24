@@ -35,6 +35,7 @@
 #include "reone/resource/parser/gff/git.h"
 #include "reone/resource/types.h"
 #include "reone/scene/grassproperties.h"
+#include "reone/scene/hook.h"
 #include "reone/system/timer.h"
 
 #include "../object.h"
@@ -57,7 +58,6 @@ class AudioSource;
 namespace scene {
 
 class IAnimationEventListener;
-class ModelNodeSceneNode;
 class ModelSceneNode;
 
 } // namespace scene
@@ -1010,8 +1010,8 @@ private:
         std::string omenEvent;
         std::string resRef;
         std::shared_ptr<scene::ModelSceneNode> roomModel;
-        /** The part of the room model the sound plays at, owned by the model. */
-        scene::ModelNodeSceneNode *partNode {nullptr};
+        /** The part of the room model the sound plays at. */
+        scene::Hook hook;
         std::shared_ptr<audio::AudioSource> source;
     };
     /** The rooms' part sounds, from the area file's room list. */

@@ -20,6 +20,8 @@
 #include <functional>
 #include <optional>
 
+#include "reone/scene/hook.h"
+
 #include "../effect.h"
 
 namespace reone {
@@ -130,14 +132,12 @@ private:
         float impactRemaining {0.0f};
     };
 
-    /** The nodes a beam runs between, and the models that hold them. */
+    /** The hooks a beam runs between, each gone when its end has no model with one. */
     struct BeamEnds {
-        std::shared_ptr<scene::ModelSceneNode> sourceModel;
-        scene::SceneNode *sourceNode {nullptr};
-        std::shared_ptr<scene::ModelSceneNode> targetModel;
-        scene::SceneNode *targetNode {nullptr};
+        scene::Hook source;
+        scene::Hook target;
 
-        bool complete() const { return sourceNode && targetNode; }
+        bool complete() const { return source && target; }
     };
 
     std::optional<glm::vec3> _location;
@@ -163,8 +163,6 @@ private:
     std::shared_ptr<graphics::Texture> _shellTexture;
     std::shared_ptr<audio::AudioSource> _durationSound;
     std::vector<scene::MeshSceneNode *> _beamMeshes;
-    std::shared_ptr<scene::ModelSceneNode> _beamSourceOwner;
-    std::shared_ptr<scene::ModelSceneNode> _beamTargetOwner;
     bool _beam {false};
     /** Whether the application is kept on the object, rather than shown once. */
     bool _kept {false};

@@ -355,8 +355,8 @@ void MainMenu::refreshScene() {
         try {
             _leader = _game.newPresentationCreature(kSceneMainMenu);
             _leader->setPresentation(*state.leader);
-            auto placement = environment->getNodeByName("cutscenedummy");
-            _leader->setPosition(placement ? glm::vec3(placement->absoluteTransform()[3]) : glm::vec3(0.0f, -1.0f, 0.0f));
+            auto placement = environment->findHook("cutscenedummy");
+            _leader->setPosition(placement ? placement.origin() : glm::vec3(0.0f, -1.0f, 0.0f));
             // The authored menu actor faces -Y, toward the camera.
             _leader->setFacing(glm::pi<float>());
             _leader->loadAppearance();

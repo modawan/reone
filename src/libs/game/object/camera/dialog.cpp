@@ -344,8 +344,8 @@ DialogCamera::View DialogCamera::frame(int angle, int side, glm::vec3 a, glm::ve
 
 glm::vec3 DialogCamera::framedPoint(const Object &object, float height) const {
     if (auto model = modelOf(object)) {
-        if (auto hook = model->getNodeByName(kCameraHookNode)) {
-            return glm::vec3(hook->absoluteTransform()[3]);
+        if (auto hook = model->findHook(kCameraHookNode)) {
+            return hook.origin();
         }
     }
     return bodyPosition(object) + glm::vec3(0.0f, 0.0f, kPointLift + height);

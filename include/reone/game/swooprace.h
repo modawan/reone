@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "reone/input/event.h"
+#include "reone/scene/hook.h"
 
 #include "minigame.h"
 #include "minigameview.h"
@@ -37,7 +38,6 @@ class AudioSource;
 namespace scene {
 
 class ModelSceneNode;
-class SceneNode;
 
 }
 
@@ -91,7 +91,7 @@ public:
     // Diagnostics
 
     size_t modelCount() const;
-    bool haveCameraHook() const { return _cameraHook != nullptr; }
+    bool haveCameraHook() const { return static_cast<bool>(_cameraHook); }
 
     // END Diagnostics
 
@@ -115,7 +115,7 @@ private:
     FirstPersonCamera *_camera {nullptr};
     float _cameraViewAngle {0.0f}; // degrees
     std::vector<ActorModels> _actors;
-    scene::SceneNode *_cameraHook {nullptr};
+    scene::Hook _cameraHook;
     std::shared_ptr<audio::AudioSource> _music;
     MinigameAnimator _animator;
     std::string _bankAnimation; // the lean frame playing on the player's models, "" when level

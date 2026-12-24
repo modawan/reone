@@ -897,8 +897,8 @@ void Area::attachPartSounds() {
         if (room == _rooms.end() || !room->second->model()) {
             continue;
         }
-        partSound.partNode = room->second->model()->getNodeByName(partSound.part);
-        if (!partSound.partNode) {
+        partSound.hook = room->second->model()->findHook(partSound.part);
+        if (!partSound.hook) {
             continue;
         }
         partSound.roomModel = room->second->model();
@@ -929,14 +929,14 @@ void Area::playPartSounds(const scene::ModelSceneNode &roomModel, const std::str
         }
         partSound.source = _services.audio.mixer.play(
             _services.resource.audioClips.get(partSound.resRef), audio::AudioType::Sound, kRoomSoundGroup, 1.0f, true,
-            partSound.partNode->origin(), audio::SoundDistances {kPartSoundFullVolumeDistance, kPartSoundCutoffDistance});
+            partSound.hook.origin(), audio::SoundDistances {kPartSoundFullVolumeDistance, kPartSoundCutoffDistance});
     }
 }
 
 void Area::updatePartSounds() {
     for (auto &partSound : _partSounds) {
         if (partSound.source) {
-            partSound.source->setPosition(partSound.partNode->origin());
+            partSound.source->setPosition(partSound.hook.origin());
         }
     }
 }
@@ -1998,6 +1998,10 @@ static constexpr float kHitSparkTilt = 1.0f;
 // A blow shorter than this has no direction.
 static constexpr float kShortestBlow = 1e-9f;
 
+static glm::mat4 sparkTransform(const Hook &hook, const glm::quat &orientation) {
+    return glm::translate(hook.origin()) * glm::mat4_cast(orientation);
+}
+
 // The spark turns about the vertical by the angle from the target's facing to
 // the blow, counter-clockwise, and keeps that turn against the world's axes
 // whichever way the target faces.
@@ -2016,8 +2020,8 @@ void Area::presentHitSpark(const Creature &target, int visualEffectId, const glm
         return;
     }
     const VisualEffectDesc &desc = *_services.game.visualEffects.get(visualEffectId);
-    auto *node = body->getNodeByName(hook);
-    if (!desc.impactModel || !node) {
+    const auto place = body->findHook(hook);
+    if (!desc.impactModel || !place) {
         return;
     }
     const float facing = target.getFacing();
@@ -2037,7 +2041,7 @@ void Area::presentHitSpark(const Creature &target, int visualEffectId, const glm
     auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     spark.model = sceneGraph.newModel(desc.impactModel, ModelUsage::Projectile);
     sceneGraph.addRoot(spark.model);
-    spark.model->setLocalTransform(glm::translate(node->origin()) * glm::mat4_cast(spark.orientation));
+    spark.model->setLocalTransform(sparkTransform(place, spark.orientation));
     spark.remaining = playImpact(*spark.model);
     _hitSparks.push_back(std::move(spark));
 }
@@ -2128,9 +2132,8 @@ void Area::updateReleasedPresentation(float dt) {
         // A spark whose body has gone, or whose rebuilt body lacks the node,
         // stays where it is.
         auto body = isImpactPlaying(it->remaining) ? it->body.lock() : nullptr;
-        auto *node = body ? body->getNodeByName(it->hook) : nullptr;
-        if (node) {
-            it->model->setLocalTransform(glm::translate(node->origin()) * glm::mat4_cast(it->orientation));
+        if (const auto hook = body ? body->findHook(it->hook) : Hook()) {
+            it->model->setLocalTransform(sparkTransform(hook, it->orientation));
         }
         ++it;
     }
@@ -3826,9 +3829,8 @@ void Area::update3rdPersonCameraTarget() {
     if (!model) {
         return;
     }
-    auto cameraHook = model->getNodeByName("camerahook");
-    if (cameraHook) {
-        _thirdPersonCamera->setTargetPosition(cameraHook->origin());
+    if (auto cameraHook = model->findHook("camerahook")) {
+        _thirdPersonCamera->setTargetPosition(cameraHook.origin());
     } else {
         _thirdPersonCamera->setTargetPosition(model->getWorldCenterOfAABB());
     }

@@ -332,15 +332,11 @@ static constexpr float kProjectedBeamDepth = 20.0f;
 static constexpr glm::vec4 kProjectedBeamColor {0.0f, 0.0f, 0.0f, 0.2f};
 static constexpr uint16_t kNoAdjacentFace = 0xffff;
 
-void MeshSceneNode::setProjectedBeamTarget(const SceneNode &target) {
+void MeshSceneNode::setProjectedBeamTarget(Hook target) {
     if (!_projectedBeam) {
         _projectedBeam = std::make_unique<ProjectedBeam>();
     }
-    _projectedBeam->target = target;
-}
-
-void MeshSceneNode::clearProjectedBeamTarget() {
-    _projectedBeam->target.reset();
+    _projectedBeam->target = std::move(target);
 }
 
 // The beam is the shadow volume of the mesh's silhouette as seen from the
@@ -349,10 +345,14 @@ void MeshSceneNode::clearProjectedBeamTarget() {
 // the far end.
 void MeshSceneNode::renderProjectedBeam(IRenderPass &pass) {
     auto &beam = *_projectedBeam;
+    // The target may have gone since the meshes to draw were collected.
+    if (!beam.target) {
+        return;
+    }
     const auto &sourceMesh = *_modelNode.mesh()->mesh;
     const auto &sourceFaces = sourceMesh.faces();
     bool deformed = _modelNode.isSkinMesh();
-    glm::vec3 targetLocal {absoluteTransformInverse() * glm::vec4 {beam.target->get().origin(), 1.0f}};
+    glm::vec3 targetLocal {absoluteTransformInverse() * glm::vec4 {beam.target.origin(), 1.0f}};
 
     beam.sourceVertices.clear();
     if (deformed) {

@@ -19,6 +19,7 @@
 
 #include <array>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -29,6 +30,7 @@
 
 #include "../animeventlistener.h"
 #include "../animproperties.h"
+#include "../hook.h"
 #include "../node.h"
 #include "../types.h"
 
@@ -48,7 +50,7 @@ class Uniforms;
 
 namespace scene {
 
-class ModelSceneNode : public SceneNode {
+class ModelSceneNode : public SceneNode, public std::enable_shared_from_this<ModelSceneNode> {
 public:
     enum class AnimationBlendMode {
         Single,
@@ -211,6 +213,8 @@ public:
     /** The first node with the number, or null. */
     ModelNodeSceneNode *getNodeByNumber(uint16_t number);
     ModelNodeSceneNode *getNodeByName(const std::string &name);
+    /** The hook at the node of the name, or one that is gone when there is no such node. */
+    Hook findHook(const std::string &name);
 
     /**
      * Where the segment from \p from to \p to first meets a triangle of the

@@ -282,6 +282,11 @@ ModelNodeSceneNode *ModelSceneNode::getNodeByName(const std::string &name) {
     return it != _nodeByName.end() ? it->second : nullptr;
 }
 
+Hook ModelSceneNode::findHook(const std::string &name) {
+    const auto *node = getNodeByName(name);
+    return node ? Hook(weak_from_this(), _model, node->modelNode().index()) : Hook();
+}
+
 void ModelSceneNode::forEachLinkedNode(const std::function<void(const SceneNode *)> &visit) const {
     for (const auto *node : _nodes) {
         visit(node);
