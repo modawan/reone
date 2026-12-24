@@ -1083,12 +1083,6 @@ TEST(WavReader, should_refuse_an_extensible_format_that_names_no_format_it_reads
         {"an extension larger than the chunk", with(extensionOf(24, stereo, kPcm, 23))},
         {"a chunk cut short of the format's name", with(extensionOf(24, stereo, kPcm).substr(0, 22))},
         {"a chunk with no extension", with("")},
-        // the speakers
-        {"two channels, one speaker", with(extensionOf(24, kFrontCenter, kPcm))},
-        {"two channels, three speakers", with(extensionOf(24, stereo | kFrontCenter, kPcm))},
-        {"two channels behind", with(extensionOf(24, 0x10 | 0x20, kPcm))},
-        {"one channel on the left", extensibleOf(kPcm, 1, 24, 24, kFrontLeft)},
-        {"one channel, two speakers", extensibleOf(kPcm, 1, 24, 24, stereo)},
     };
     auto mp3DecoderFactory = MockMp3DecoderFactory();
     for (const auto &c : cases) {
@@ -1098,6 +1092,40 @@ TEST(WavReader, should_refuse_an_extensible_format_that_names_no_format_it_reads
 
         // expect
         EXPECT_THROW(WavReader(wav, mp3DecoderFactory).load(), ValidationException);
+    }
+}
+
+// One half of a stereo sound split in two comes as one channel that names
+// the left speaker or the right.
+TEST(WavReader, should_read_an_extensible_format_whatever_speakers_it_names_one_channel_as_one_and_two_left_before_right) {
+    struct Case {
+        const char *name;
+        uint16_t channels;
+        uint32_t speakers;
+    };
+    const std::vector<Case> cases {
+        {"one channel on the left", 1, kFrontLeft},
+        {"one channel on the right", 1, kFrontRight},
+        {"one channel, two speakers", 1, kFrontLeft | kFrontRight},
+        {"two channels, one speaker", 2, kFrontCenter},
+        {"two channels, three speakers", 2, kFrontLeft | kFrontRight | kFrontCenter},
+        {"two channels behind", 2, 0x10 | 0x20},
+    };
+    const std::string data = bytesOf(bitsOf(0x123456), 3) + bytesOf(bitsOf(-0x123456), 3);
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    for (const auto &c : cases) {
+        SCOPED_TRACE(c.name);
+        auto wavBytes = wavOf(extensibleOf(kPcm, c.channels, 24, 24, c.speakers), data);
+        auto wav = MemoryInputStream(wavBytes);
+
+        // when
+        auto decoder = WavReader(wav, mp3DecoderFactory).load();
+        auto run = decoder->decode();
+
+        // then the samples in the order they are stored
+        ASSERT_TRUE(run.has_value());
+        EXPECT_EQ(c.channels, run->format.channels);
+        EXPECT_EQ((std::vector<int> {4660, -4660}), samplesOf(*run));
     }
 }
 
