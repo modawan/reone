@@ -653,14 +653,17 @@ TEST(EmitterParticles, look_as_the_keys_of_the_frame_before_had_them) {
     clipEmitter->floatTracks()[ControllerTypes::alphaStart].add(0.0f, 0.25f);
     clipRoot->addChild(clipEmitter);
     auto clip = newClip("dim", 1.0f, 0.0f, "root", clipRoot, std::vector<Animation::Event>());
-    EmitterScene fixture;
-    auto emitter = fixture.build(newEmitterModel("single", ModelNode::Emitter::UpdateMode::Single, 1.0f, 10.0f, 0.0f, {clip}), false);
-    fixture.model->playAnimation("dim");
+    for (float lifeExpectancy : {10.0f, -1.0f}) {
+        SCOPED_TRACE(lifeExpectancy);
+        EmitterScene fixture;
+        auto emitter = fixture.build(newEmitterModel("single", ModelNode::Emitter::UpdateMode::Single, 1.0f, lifeExpectancy, 0.0f, {clip}), false);
+        fixture.model->playAnimation("dim");
 
-    fixture.scene->update(0.0f);
-    EXPECT_FLOAT_EQ(1.0f, particlesOf(*emitter).front().alpha);
-    fixture.scene->update(0.0f);
-    EXPECT_FLOAT_EQ(0.25f, particlesOf(*emitter).front().alpha);
+        fixture.scene->update(0.0f);
+        EXPECT_FLOAT_EQ(1.0f, particlesOf(*emitter).front().alpha);
+        fixture.scene->update(0.0f);
+        EXPECT_FLOAT_EQ(0.25f, particlesOf(*emitter).front().alpha);
+    }
 }
 
 TEST(EmitterParticles, stay_as_they_last_were_for_the_update_they_die_in) {
@@ -765,11 +768,15 @@ TEST(EmitterParticles, show_their_frames_over_their_life) {
     EXPECT_EQ(3, particlesOf(*emitter).front().frame);
 }
 
-TEST(EmitterParticles, that_live_forever_show_their_frames_at_the_frame_rate_and_over_again) {
+TEST(EmitterParticles, that_live_forever_keep_their_look_as_their_frames_run_over_and_over) {
     EmitterScene fixture;
     auto source = newEmitterModel("single", ModelNode::Emitter::UpdateMode::Single, 1.0f, -1.0f);
+    auto &tracks = source->rootNode()->children().front()->floatTracks();
     // The frames, 0 to 10, take a second.
-    source->rootNode()->children().front()->floatTracks()[ControllerTypes::fps].add(0.0f, 11.0f);
+    tracks[ControllerTypes::fps].add(0.0f, 11.0f);
+    // No time between the start look and the middle one, as on the symbols of the Star Map.
+    tracks.erase(ControllerTypes::percentMid);
+    tracks[ControllerTypes::percentMid].add(0.0f, 0.0f);
     auto emitter = fixture.build(source, false);
 
     for (const auto &[dt, frame] : {std::make_pair(0.25f, 3), std::make_pair(5.0f, 10), std::make_pair(5.0f, 0), std::make_pair(0.25f, 3)}) {
@@ -777,6 +784,9 @@ TEST(EmitterParticles, that_live_forever_show_their_frames_at_the_frame_rate_and
         const auto particles = particlesOf(*emitter);
         ASSERT_EQ(1u, particles.size());
         EXPECT_EQ(frame, particles[0].frame);
+        EXPECT_EQ(1.0f, particles[0].alpha);
+        EXPECT_EQ(glm::vec3(1.0f, 0.0f, 0.0f), particles[0].color);
+        EXPECT_EQ(glm::vec2(1.0f), particles[0].size);
     }
 }
 
