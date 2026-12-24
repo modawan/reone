@@ -8250,6 +8250,76 @@ TEST(CreatureVitality, primary_player_publication_preserves_saved_damage) {
     EXPECT_EQ(32, player->currentHitPoints());
     EXPECT_EQ(26, player->serializedCurrentHitPoints());
 }
+
+TEST(CreatureVitality, saved_player_wearing_constitution_loads_as_saved) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    VitalityTestClass soldier(10);
+    EXPECT_CALL(engine.gameModule().classes(), get(ClassType::Soldier))
+        .WillRepeatedly(Return(soldier.clazz));
+    // The other tables are empty.
+    EXPECT_CALL(engine.resourceModule().twoDas(), get(_))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().build())));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+        .WillRepeatedly(Return(makeAppearanceTable()));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .WillRepeatedly(Return(makeBaseItemsTable()));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("racialtypes"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder()
+                .columns({"stradjust", "dexadjust", "conadjust", "intadjust", "wisadjust", "chaadjust"})
+                .row({"0", "0", "0", "0", "0", "0"})
+                .build())));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("iprp_costtable"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder().columns({"name"}).row({"iprp_bonuscost"}).build())));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("iprp_bonuscost"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder().columns({"value"}).row({"4"}).build())));
+    engine.initCombatTables();
+    EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
+
+    // Ten levels of ten, Constitution 12: 110, and 130 with the item's four
+    // points of Constitution. The record leaves the maximum out: 5 of 130,
+    // which without the item is past death. A script held the player in a loop.
+    auto savedPlayer = vitalityCreatureRecord(
+        100, -25, 130, 12, 10, {}, true, std::vector<int>(10, 10));
+    auto constitution = Gff::Builder()
+                            .field(Gff::Field::newWord("PropertyName", static_cast<uint16_t>(ItemProperty::AbilityBonus)))
+                            .field(Gff::Field::newWord("Subtype", static_cast<uint16_t>(Ability::Constitution)))
+                            .field(Gff::Field::newByte("CostTable", 0))
+                            .field(Gff::Field::newWord("CostValue", 0))
+                            .field(Gff::Field::newByte("ChanceAppear", 100))
+                            .build();
+    auto worn = Gff::Builder()
+                    .type(1u << InventorySlots::body)
+                    .field(Gff::Field::newDword("ObjectId", 218))
+                    .field(Gff::Field::newInt("BaseItem", 2))
+                    .field(Gff::Field::newList("PropertiesList", {constitution}))
+                    .build();
+    savedPlayer->fields().push_back(Gff::Field::newList("Equip_ItemList", {worn}));
+    savedPlayer->fields().push_back(Gff::Field::newList("EffectList", {}));
+    savedPlayer->fields().push_back(Gff::Field::newInt("Animation", 10156));
+    auto ifo = Gff::Builder()
+                   .field(Gff::Field::newList("Mod_PlayerList", {savedPlayer}))
+                   .build();
+
+    TestGameModule::publishPartyRuntimeState(game, *ifo, nullptr, nullptr);
+    auto player = game.party().actualPlayer();
+    ASSERT_TRUE(player);
+    player->bindSavedRuntimeState();
+    player->publishSavedRuntimeState();
+
+    EXPECT_EQ(130, player->maxHitPoints());
+    EXPECT_EQ(5, player->currentHitPoints());
+    EXPECT_EQ(-25, player->serializedCurrentHitPoints());
+    EXPECT_FALSE(player->isDead());
+    EXPECT_FALSE(player->liesDead());
+    EXPECT_EQ(std::optional<int>(10156), TestGameModule::savedScriptLoop(*player));
+}
 TEST(SavedRuntimeState, keeps_module_owned_items_authoritative_and_detached_inventory_local) {
     TestEngine engine;
     engine.init();
