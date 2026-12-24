@@ -179,7 +179,12 @@ bool AudioSource::takePendingClip() {
     return true;
 }
 
+std::unique_lock<std::mutex> AudioSource::lockIncremental() const {
+    return _incremental ? std::unique_lock<std::mutex>(_incrementalMutex) : std::unique_lock<std::mutex>();
+}
+
 void AudioSource::deinit() {
+    auto lock = lockIncremental();
     _pending.reset();
     if (_incremental) {
         _incremental->close();
@@ -209,7 +214,7 @@ void AudioSource::render() {
         return;
     }
     if (_incremental) {
-        renderIncremental();
+        service();
         return;
     }
     if (_pending && !takePendingClip()) {
@@ -265,8 +270,8 @@ void AudioSource::freeBuffer(const QueuedChunk &chunk) {
 
 // A device that has stopped is taken to have played all it held. It stops
 // only at the end of its queue, and a render that gives it more looks
-// afterwards whether it is still playing (renderIncremental says what that
-// look cannot tell). Stopped, it counts whatever it is given as played, so
+// afterwards whether it is still playing (service says what that look
+// cannot tell). Stopped, it counts whatever it is given as played, so
 // it is put back to its start, where it counts what it is given from then
 // on as still to play.
 int AudioSource::takeBackPlayed() {
@@ -352,7 +357,11 @@ void AudioSource::takeBackAfter(int pass) {
 // Only sound on the device plays through a frame that comes late: what has
 // been decoded and not yet queued waits for this thread. So every level here
 // is of sound on the device.
-void AudioSource::renderIncremental() {
+void AudioSource::service() {
+    std::lock_guard<std::mutex> lock(_incrementalMutex);
+    if (!_incremental || !_source) {
+        return;
+    }
     ALint state = takeBackPlayed();
 
     _incremental->poll();
@@ -450,6 +459,7 @@ void AudioSource::play() {
     if (!_source) {
         return;
     }
+    auto lock = lockIncremental();
     if (_incremental) {
         ALint state = 0;
         alGetSourcei(_source, AL_SOURCE_STATE, &state);
@@ -466,6 +476,7 @@ void AudioSource::play() {
 // A source the mixer did not play has no OpenAL source; what is asked of it
 // is kept, or ignored. So is it while the clip is still being decoded.
 void AudioSource::pause() {
+    auto lock = lockIncremental();
     setPaused(true);
     if (_source && !_pending) {
         alSourcePause(_source);
@@ -477,6 +488,7 @@ void AudioSource::pause() {
 // A source cancelled before it ever started still reads as not started, so its
 // own state decides.
 void AudioSource::resume() {
+    auto lock = lockIncremental();
     if (!_playing) {
         return;
     }
@@ -494,6 +506,7 @@ void AudioSource::resume() {
 }
 
 void AudioSource::startPaused() {
+    auto lock = lockIncremental();
     _playing = true;
     setPaused(true);
 }
@@ -511,6 +524,7 @@ void AudioSource::setPaused(bool paused) {
 // A clip still being decoded is let go, which stops its decoding. A sound
 // decoded as it plays is closed.
 void AudioSource::stop() {
+    auto lock = lockIncremental();
     _playing = false;
     _pending.reset();
     if (_incremental) {
@@ -524,6 +538,11 @@ void AudioSource::stop() {
 
 float AudioSource::duration() const {
     return _stream ? _stream->duration() : 0.0f;
+}
+
+size_t AudioSource::deviceBytes() const {
+    auto lock = lockIncremental();
+    return _queuedBytes;
 }
 
 void AudioSource::setPosition(glm::vec3 position) {
@@ -541,6 +560,7 @@ void AudioSource::setPosition(glm::vec3 position) {
 // device and the clip hold of a time through that is not to play is taken
 // back.
 void AudioSource::setLooping(bool loop) {
+    auto lock = lockIncremental();
     _loop = loop;
     if (_incremental) {
         if (_source) {
@@ -595,6 +615,7 @@ bool AudioSource::isWithinRange(const glm::vec3 &position, float cutoffDistance,
 }
 
 void AudioSource::setPitch(float pitch) {
+    auto lock = lockIncremental();
     _pitch = pitch;
     if (_source) {
         alSourcef(_source, AL_PITCH, pitch);
