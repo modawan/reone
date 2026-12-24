@@ -22,6 +22,7 @@
 
 #include <gtest/gtest.h>
 
+#include "reone/graphics/animation.h"
 #include "reone/graphics/format/mdlmdxreader.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/model.h"
@@ -134,7 +135,29 @@ std::shared_ptr<Model> readModel(test::ModelFiles files, MemoryReservation *memo
     return reader.model();
 }
 
+/** What a clip gives a node at a time, or none where it keys no such value. */
+std::optional<glm::vec3> vectorAt(const Animation &clip, uint16_t number, ControllerType controller, float time) {
+    glm::vec3 value;
+    return clip.getNodeByNumber(number)->vectorValueAtTime(controller, time, value) ? std::make_optional(value) : std::nullopt;
+}
+
 } // namespace
+
+TEST(MdlReader, should_keep_unkeyed_animation_parents_and_sample_child_tracks) {
+    const test::FileNode arm {1, {{ControllerTypes::position, 3, 2, {0.0f, 1.0f, /* */ 0.0f, 0.0f, 0.0f, /* */ 2.0f, 4.0f, 6.0f}}}, {}};
+    const auto model = readModel(test::modelFiles("body", test::FileNode {0, {}, {{1, {}, {}}}}, {{"wave", {0, {}, {arm}}}}));
+
+    const auto clip = model->getAnimation("wave");
+    ASSERT_TRUE(clip);
+    ASSERT_TRUE(clip->rootNode());
+    ASSERT_EQ(1u, clip->rootNode()->children().size());
+    ASSERT_EQ(clip->getNodeByNumber(1), clip->rootNode()->children().front());
+    EXPECT_FALSE(vectorAt(*clip, 0, ControllerTypes::position, 0.5f));
+    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), vectorAt(*clip, 1, ControllerTypes::position, 0.5f));
+    glm::vec3 position;
+    ASSERT_TRUE(model->getNodeByNumber(1));
+    EXPECT_FALSE(model->getNodeByNumber(1)->vectorValueAtTime(ControllerTypes::position, 0.5f, position));
+}
 
 TEST(MdlReader, should_map_only_skin_bone_map_entries_that_are_bones) {
     // given
