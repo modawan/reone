@@ -95,9 +95,9 @@ public:
      */
     void prewarmContinuousParticles();
 
-    float getParticleSize(float time) const { return _particleSize.get(time, _percentStart, _percentMid, _percentEnd); };
-    glm::vec3 getColor(float time) const { return _color.get(time, _percentStart, _percentMid, _percentEnd); };
-    float getAlpha(float time) const { return _alpha.get(time, _percentStart, _percentMid, _percentEnd); };
+    float getParticleSize(float time) const { return valueAt(time, _particleSize); };
+    glm::vec3 getColor(float time) const { return valueAt(time, _color); };
+    float getAlpha(float time) const { return valueAt(time, _alpha); };
 
     float lifeExpectancy() const { return _lifeExpectancy; }
     int frameStart() const { return _frameStart; }
@@ -128,6 +128,13 @@ private:
             return end;
         }
     };
+
+    bool livesForever() const { return _lifeExpectancy == -1.0f; }
+    /** What a particle shows of a value so far into its life, from 0 to 1. One that lives forever shows the start value. */
+    template <class T>
+    T valueAt(float factor, const StartMidEnd<T> &value) const {
+        return livesForever() ? value.start : value.get(factor, _percentStart, _percentMid, _percentEnd);
+    }
 
     StartMidEnd<float> _particleSize;
     StartMidEnd<glm::vec3> _color;
