@@ -125,12 +125,12 @@ private:
 
     std::vector<Pending> _pending;
     std::map<const scene::ModelSceneNode *, OneShot> _oneShots; // the last each model started
-    std::map<const graphics::Animation *, std::set<std::string>> _nodeSets;
+    std::map<const graphics::Animation *, std::set<uint16_t>> _nodeSets; // the numbers of the nodes each animation keys
 
     /** The one-shot animation the model plays, if it has not ended. */
     const OneShot *oneShot(const scene::ModelSceneNode &model) const;
     void removePending(const scene::ModelSceneNode &model, const std::string &name);
-    const std::set<std::string> &nodeSet(const graphics::Animation &anim);
+    const std::set<uint16_t> &nodeSet(const graphics::Animation &anim);
     void start(scene::ModelSceneNode &model, graphics::Animation &anim, bool looping);
 };
 

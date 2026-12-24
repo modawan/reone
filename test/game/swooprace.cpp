@@ -74,7 +74,7 @@ std::shared_ptr<Model> makeTrackModel(bool withAnimation = true, bool withHook =
         orientations.add(2.0f, yaw(0.0f));
         orientations.add(4.0f, yaw(90.0f));
         animRoot->addChild(animHook);
-        animations.push_back(std::make_shared<Animation>("track", kTrackLength, 0.0f, "trk_root", animRoot, std::vector<Animation::Event>()));
+        animations.push_back(newClip("track", kTrackLength, 0.0f, "trk_root", animRoot, std::vector<Animation::Event>()));
     }
     return std::make_shared<Model>("trk_test", 0, root, animations, "", 1.0f);
 }

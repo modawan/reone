@@ -43,7 +43,7 @@ struct IdleFixture : TestScene {
             auto animRoot = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
             animRoot->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
             animRoot->vectorTracks()[ControllerTypes::position].add(length, glm::vec3(1.0f, 0.0f, 0.0f));
-            return std::make_shared<Animation>(name, length, 0.1f, "root_node", animRoot, std::vector<Animation::Event>());
+            return newClip(name, length, 0.1f, "root_node", animRoot, std::vector<Animation::Event>());
         };
         auto animations = std::vector<std::shared_ptr<Animation>> {
             animation("pause", 1.0f), animation("gesture_a", 0.5f), animation("gesture_b", 0.5f)};

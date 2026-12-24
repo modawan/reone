@@ -108,6 +108,13 @@ private:
 template <class Value>
 class KeyframeTrack {
 public:
+    KeyframeTrack() = default;
+    /** Copies the keys of another track. */
+    explicit KeyframeTrack(KeyframeView<Value> keys) :
+        _keyframes(keys.keyframes().begin(), keys.keyframes().end()),
+        _handles(keys.handles().begin(), keys.handles().end()) {
+    }
+
     void add(float time, Value value) {
         _keyframes.push_back({time, std::move(value)});
     }

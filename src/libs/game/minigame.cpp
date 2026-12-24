@@ -349,16 +349,16 @@ std::optional<MinigameTrack> buildMinigameTrack(const graphics::Model &model, co
     float length = 0.0f;
     std::vector<graphics::Animation::Event> events;
     if (auto anim = model.getAnimation("track")) {
-        if (auto animHook = anim->getNodeByName("modelhook")) {
+        const auto &tree = anim->tree();
+        const auto animHook = std::ranges::find(tree.nodes(), hook->number(), &graphics::AnimationTree::Node::number);
+        if (animHook != tree.nodes().end()) {
             length = anim->length();
             events = anim->events();
-            auto &vectors = animHook->vectorTracks();
-            if (auto it = vectors.find(graphics::ControllerTypes::position); it != vectors.end()) {
-                positions = it->second;
+            if (auto *track = tree.findTrack<glm::vec3>(*animHook, graphics::ControllerTypes::position)) {
+                positions = graphics::KeyframeTrack(tree.keys<glm::vec3>(*track));
             }
-            auto &quaternions = animHook->quaternionTracks();
-            if (auto it = quaternions.find(graphics::ControllerTypes::orientation); it != quaternions.end()) {
-                orientations = it->second;
+            if (auto *track = tree.findTrack<glm::quat>(*animHook, graphics::ControllerTypes::orientation)) {
+                orientations = graphics::KeyframeTrack(tree.keys<glm::quat>(*track));
             }
         }
     }

@@ -40,7 +40,7 @@ TEST(MinigameAnimator, a_pose_sits_under_the_script_layers_and_replaces_the_last
     std::vector<std::shared_ptr<Animation>> animations;
     for (const char *name : {"gear1", "bankl_06", "bankr_05"}) {
         auto animRoot = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-        animations.push_back(std::make_shared<Animation>(name, 0.0f, 0.0f, "", animRoot, std::vector<Animation::Event>()));
+        animations.push_back(newClip(name, 0.0f, 0.0f, "", animRoot, std::vector<Animation::Event>()));
     }
     auto model = std::make_shared<Model>("bike", 0, rootNode, animations, "", 1.0f);
     const auto bikeNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Placeable);
@@ -84,7 +84,7 @@ TEST(MinigameAnimator, a_clip_replaces_only_one_that_moves_the_same_nodes) {
         if (radar) {
             radarNode->quaternionTracks()[ControllerTypes::orientation].add(0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
         }
-        return std::make_shared<Animation>(name, 1.0f, 0.0f, "", root, std::vector<Animation::Event>());
+        return newClip(name, 1.0f, 0.0f, "", root, std::vector<Animation::Event>());
     };
     auto root = makeNode(0, "root_node", true, nullptr);
     makeNode(1, "dial", true, root.get());

@@ -167,16 +167,23 @@ public:
     ControllerStatsMap<glm::vec3, float> vecCtrlTypeToStats;
     ControllerStatsMap<glm::vec3, float> quatCtrlTypeToStats;
 
-    void appendFloat(ControllerType type, float value) {
+    void append(ControllerType type, float value) {
         append(floatCtrlTypeToStats, type, value);
     }
 
-    void appendVector(ControllerType type, glm::vec3 value) {
+    void append(ControllerType type, glm::vec3 value) {
         append(vecCtrlTypeToStats, type, value);
     }
 
-    void appendQuaternion(ControllerType type, glm::quat value) {
+    void append(ControllerType type, glm::quat value) {
         append(quatCtrlTypeToStats, type, glm::vec3 {value.x, value.y, value.z});
+    }
+
+    template <class Value>
+    void append(ControllerType type, KeyframeView<Value> keys) {
+        for (const auto &[time, value] : keys.keyframes()) {
+            append(type, value);
+        }
     }
 
     void extend(const ModelNodeStats &other) {
@@ -229,43 +236,55 @@ struct ModelStats {
     }
 };
 
+static ModelNodeStats &statsOfKind(ModelStats &stats, const std::shared_ptr<ModelNode> &node) {
+    if (node && node->isMesh()) {
+        return stats.mesh;
+    } else if (node && node->isLight()) {
+        return stats.light;
+    } else if (node && node->isEmitter()) {
+        return stats.emitter;
+    } else {
+        return stats.dummy;
+    }
+}
+
 static ModelStats analyzeModel(graphics::Model &model) {
     ModelStats stats;
     std::stack<std::reference_wrapper<ModelNode>> stack;
     stack.push(std::ref(*model.rootNode()));
-    for (auto &[name, anim] : model.animations()) {
-        stack.push(*anim->rootNode());
-    }
     while (!stack.empty()) {
         auto &node = stack.top().get();
         stack.pop();
         for (const auto &child : node.children()) {
             stack.push(std::ref(*child));
         }
-        auto nodeBase = model.getNodeByName(node.name());
-        ModelNodeStats *nodeStats;
-        if (nodeBase && nodeBase->isMesh()) {
-            nodeStats = &stats.mesh;
-        } else if (nodeBase && nodeBase->isLight()) {
-            nodeStats = &stats.light;
-        } else if (nodeBase && nodeBase->isEmitter()) {
-            nodeStats = &stats.emitter;
-        } else {
-            nodeStats = &stats.dummy;
-        }
+        auto &nodeStats = statsOfKind(stats, model.getNodeByName(node.name()));
         for (const auto &[type, track] : node.quaternionTracks()) {
-            for (const auto &[time, value] : track.keyframes()) {
-                nodeStats->appendQuaternion(type, value);
-            }
+            nodeStats.append(type, track.view());
         }
         for (const auto &[type, track] : node.vectorTracks()) {
-            for (const auto &[time, value] : track.keyframes()) {
-                nodeStats->appendVector(type, value);
-            }
+            nodeStats.append(type, track.view());
         }
         for (const auto &[type, track] : node.floatTracks()) {
-            for (const auto &[time, value] : track.keyframes()) {
-                nodeStats->appendFloat(type, value);
+            nodeStats.append(type, track.view());
+        }
+    }
+    for (const auto &[name, anim] : model.animations()) {
+        const auto &tree = anim->tree();
+        for (const auto &node : tree.nodes()) {
+            auto &nodeStats = statsOfKind(stats, model.getNodeByNumber(node.number));
+            for (const auto &track : tree.tracks(node)) {
+                switch (track.valueType) {
+                case AnimationTree::ValueType::Float:
+                    nodeStats.append(track.controller, tree.keys<float>(track));
+                    break;
+                case AnimationTree::ValueType::Vector:
+                    nodeStats.append(track.controller, tree.keys<glm::vec3>(track));
+                    break;
+                case AnimationTree::ValueType::Quaternion:
+                    nodeStats.append(track.controller, tree.keys<glm::quat>(track));
+                    break;
+                }
             }
         }
     }

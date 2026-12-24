@@ -983,7 +983,7 @@ std::shared_ptr<graphics::Animation> makeAnimation(
         nullptr);
     root->vectorTracks()[graphics::ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     root->vectorTracks()[graphics::ControllerTypes::position].add(1.0f, glm::vec3(1.0f));
-    return std::make_shared<graphics::Animation>(
+    return graphics::newClip(
         std::move(name),
         1.0f,
         transitionTime,

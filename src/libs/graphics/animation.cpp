@@ -17,8 +17,6 @@
 
 #include "reone/graphics/animation.h"
 
-#include "reone/graphics/modelnode.h"
-
 namespace reone {
 
 namespace graphics {
@@ -28,46 +26,14 @@ Animation::Animation(
     float length,
     float transitionTime,
     std::string root,
-    std::shared_ptr<ModelNode> rootNode,
+    const AnimationTree &tree,
     std::vector<Event> events) :
     _name(std::move(name)),
     _length(length),
     _transitionTime(transitionTime),
     _root(std::move(root)),
-    _rootNode(std::move(rootNode)),
+    _tree(tree),
     _events(std::move(events)) {
-
-    fillLookups();
-}
-
-void Animation::fillLookups() {
-    if (!_rootNode) {
-        return;
-    }
-    std::stack<std::shared_ptr<ModelNode>> nodes;
-    nodes.push(_rootNode);
-
-    while (!nodes.empty()) {
-        std::shared_ptr<ModelNode> node(nodes.top());
-        nodes.pop();
-
-        _nodeByNumber.insert(std::make_pair(node->number(), node));
-        _nodeByName.insert(std::make_pair(node->name(), node));
-
-        for (auto &child : node->children()) {
-            nodes.push(child);
-        }
-    }
-}
-
-std::shared_ptr<ModelNode> Animation::getNodeByNumber(uint16_t number) const {
-    auto it = _nodeByNumber.find(number);
-    return it != _nodeByNumber.end() ? it->second : nullptr;
-}
-
-std::shared_ptr<ModelNode> Animation::getNodeByName(const std::string &name) const {
-    auto it = _nodeByName.find(name);
-    return it != _nodeByName.end() ? it->second : nullptr;
 }
 
 } // namespace graphics

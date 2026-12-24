@@ -44,6 +44,14 @@ static constexpr std::uint64_t kNodeAttachmentBytes = 1024;
 static constexpr std::uint64_t kControllerTrackBytes = 128;
 static constexpr std::uint64_t kSharedBlockBytes = 48;
 
+// What a controller's value comes to in the keyframes made of it: most for a
+// packed orientation, where a time and one value make a keyframe.
+static constexpr std::uint64_t kKeyframeBytesPerValue = sizeof(Keyframe<glm::quat>) / 2;
+
+// An array that doubles as it fills takes up to three times what is in it, the
+// old and the new one at once.
+static constexpr std::uint64_t kGrowingArray = 3;
+
 // A box keeps its eight corners in a block of their own, made the first time
 // it grows. Every node of an AABB tree has a box, as does every mesh, and the
 // model has two.
@@ -52,6 +60,13 @@ static constexpr std::uint64_t kBoxCornersBytes = heapBytes(8 * sizeof(glm::vec3
 // The model finds a node by name and by number: an entry in each of two
 // tables, a block of links, key and node each.
 static constexpr std::uint64_t kNodeLookupBytes = 2 * heapBytes(4 * sizeof(void *) + sizeof(std::string) + sizeof(std::shared_ptr<ModelNode>));
+
+// The model finds an animation by name: a block of a link, key and animation.
+static constexpr std::uint64_t kAnimationLookupBytes = heapBytes(2 * sizeof(void *) + sizeof(std::string) + sizeof(std::shared_ptr<Animation>));
+
+// The blocks of an animation tree's arrays, empty: its nodes, its tracks, and
+// keyframes and handles for each of the three types of value.
+static constexpr std::uint64_t kTreeBlocksBytes = 8 * heapBytes(0);
 
 struct EmitterFlags {
     static constexpr int p2p = 1;
@@ -182,75 +197,101 @@ void MdlMdxReader::readNodeNames(const std::vector<uint32_t> &offsets) {
     }
 }
 
-std::shared_ptr<ModelNode> MdlMdxReader::readNodes(uint32_t offset, ModelNode *parent, bool animated, bool animNode) {
+MdlMdxReader::NodeHeader MdlMdxReader::readNodeHeader(uint32_t offset) {
     _mdl.seek(kMdlDataOffset + offset);
+
+    NodeHeader header;
+    header.flags = _mdl.readUint16();
+    header.number = _mdl.readUint16();
+    header.nameIndex = _mdl.readUint16();
+    _mdl.skipBytes(2 + 4 + 4); // padding, offsets to root and parent nodes
+    header.position = glm::make_vec3(_mdl.readFloatArray(3).data());
+    const std::vector<float> orientation(_mdl.readFloatArray(4));
+    header.orientation = glm::quat(orientation[0], orientation[1], orientation[2], orientation[3]);
+    header.children = readArrayDefinition();
+    header.controllers = readArrayDefinition();
+    header.controllerData = readArrayDefinition();
+
+    if (header.flags & 0xf408) {
+        throw ValidationException("Unsupported MDL node flags: " + std::to_string(header.flags));
+    }
+    ensureInModel(header.children, sizeof(uint32_t));
+    ensureInModel(header.controllers, kFileControllerBytes);
+    ensureInModel(header.controllerData, sizeof(float));
+    return header;
+}
+
+std::vector<uint32_t> MdlMdxReader::readChildOffsets(const NodeHeader &node) {
+    return _mdl.readUint32ArrayAt(kMdlDataOffset + node.children.offset, node.children.count);
+}
+
+std::shared_ptr<ModelNode> MdlMdxReader::readNodes(uint32_t offset, ModelNode *parent, bool animated) {
     if (!animated && offset == _offAnimRoot) {
         animated = true;
     }
-
-    uint16_t flags = _mdl.readUint16();
-    uint16_t nodeNumber = _mdl.readUint16();
-    uint16_t nameIndex = _mdl.readUint16();
-    _mdl.skipBytes(2); // padding
-    uint32_t offRootNode = _mdl.readUint32();
-    uint32_t offParentNode = _mdl.readUint32();
-    std::vector<float> positionValues(_mdl.readFloatArray(3));
-    std::vector<float> orientationValues(_mdl.readFloatArray(4));
-    ArrayDefinition childArrayDef(readArrayDefinition());
-    ArrayDefinition controllerArrayDef(readArrayDefinition());
-    ArrayDefinition controllerDataArrayDef(readArrayDefinition());
-
-    if (flags & 0xf408) {
-        throw ValidationException("Unsupported MDL node flags: " + std::to_string(flags));
-    }
-    ensureInModel(childArrayDef, sizeof(uint32_t));
-    ensureInModel(controllerArrayDef, kFileControllerBytes);
-    ensureInModel(controllerDataArrayDef, sizeof(float));
+    const NodeHeader header(readNodeHeader(offset));
     // The node with what hangs off it, its controller values as they are read
     // and as the keyframes made of them, and its list of children.
     hold(sizeof(ModelNode) + kNodeAttachmentBytes +
-         std::uint64_t {controllerDataArrayDef.count} * 4 * sizeof(float) +
-         std::uint64_t {controllerArrayDef.count} * kControllerTrackBytes +
-         std::uint64_t {childArrayDef.count} * (sizeof(uint32_t) + sizeof(std::shared_ptr<ModelNode>)));
-    std::string name(_nodeNames[nameIndex]);
-    glm::vec3 restPosition(glm::make_vec3(&positionValues[0]));
-    glm::quat restOrientation(orientationValues[0], orientationValues[1], orientationValues[2], orientationValues[3]);
+         std::uint64_t {header.controllerData.count} * 4 * sizeof(float) +
+         std::uint64_t {header.controllers.count} * kControllerTrackBytes +
+         std::uint64_t {header.children.count} * (sizeof(uint32_t) + sizeof(std::shared_ptr<ModelNode>)));
 
     auto node = std::make_shared<ModelNode>(
-        nodeNumber,
-        name,
-        std::move(restPosition),
-        std::move(restOrientation),
+        header.number,
+        _nodeNames[header.nameIndex],
+        header.position,
+        header.orientation,
         animated,
         parent);
 
-    node->setFlags(flags);
+    node->setFlags(header.flags);
 
-    if (flags & MdlNodeFlags::mesh) {
-        node->setMesh(readMesh(flags));
+    if (header.flags & MdlNodeFlags::mesh) {
+        node->setMesh(readMesh(header.flags));
     }
-    if (flags & MdlNodeFlags::light) {
+    if (header.flags & MdlNodeFlags::light) {
         node->setLight(readLight());
     }
-    if (flags & MdlNodeFlags::emitter) {
+    if (header.flags & MdlNodeFlags::emitter) {
         node->setEmitter(readEmitter());
     }
-    if (flags & MdlNodeFlags::reference) {
+    if (header.flags & MdlNodeFlags::reference) {
         node->setReference(readReference());
     }
-    if (!animNode) {
-        _nodes.push_back(node);
-    }
+    _nodes.push_back(node);
 
-    std::vector<float> controllerData(_mdl.readFloatArrayAt(kMdlDataOffset + controllerDataArrayDef.offset, controllerDataArrayDef.count));
-    readControllers(controllerArrayDef.offset, controllerArrayDef.count, controllerData, *node);
+    readControllers(header, [&node](ControllerType type, auto track) {
+        node->addTrack(type, std::move(track));
+    });
 
-    std::vector<uint32_t> childOffsets(_mdl.readUint32ArrayAt(kMdlDataOffset + childArrayDef.offset, childArrayDef.count));
-    for (uint32_t offset : childOffsets) {
-        node->addChild(readNodes(offset, node.get(), animated, animNode));
+    for (uint32_t childOffset : readChildOffsets(header)) {
+        node->addChild(readNodes(childOffset, node.get(), animated));
     }
 
     return node;
+}
+
+void MdlMdxReader::readAnimationNodes(uint32_t offset, AnimationTree &tree) {
+    const NodeHeader header(readNodeHeader(offset));
+    // The node, its tracks and their keyframes in the arrays of the tree, the
+    // keyframes of each track as they are made, the controller values as they
+    // are read, and the offsets of its children.
+    const std::uint64_t numValues = header.controllerData.count;
+    hold(kGrowingArray * (sizeof(AnimationTree::Node) +
+                          std::uint64_t {header.controllers.count} * sizeof(AnimationTree::Track) +
+                          2 * numValues * kKeyframeBytesPerValue) +
+         numValues * sizeof(float) +
+         heapBytes(std::uint64_t {header.children.count} * sizeof(uint32_t)));
+
+    const uint32_t node = tree.addNode(header.number);
+    readControllers(header, [&tree](ControllerType type, const auto &track) {
+        tree.addTrack(type, track.view());
+    });
+    for (uint32_t childOffset : readChildOffsets(header)) {
+        readAnimationNodes(childOffset, tree);
+    }
+    tree.endBranch(node);
 }
 
 std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
@@ -760,12 +801,11 @@ std::shared_ptr<ModelNode::Reference> MdlMdxReader::readReference() {
     return reference;
 }
 
-void MdlMdxReader::readControllers(uint32_t keyOffset,
-                                   uint32_t keyCount,
-                                   const std::vector<float> &data,
-                                   ModelNode &node) {
-    _mdl.seek(kMdlDataOffset + keyOffset);
-    for (uint32_t i = 0; i < keyCount; ++i) {
+template <class Keep>
+void MdlMdxReader::readControllers(const NodeHeader &node, Keep keep) {
+    const std::vector<float> data(_mdl.readFloatArrayAt(kMdlDataOffset + node.controllerData.offset, node.controllerData.count));
+    _mdl.seek(kMdlDataOffset + node.controllers.offset);
+    for (uint32_t i = 0; i < node.controllers.count; ++i) {
         uint32_t type = _mdl.readUint32();
         uint16_t unk = _mdl.readUint16();
         uint16_t numRows = _mdl.readUint16();
@@ -784,16 +824,16 @@ void MdlMdxReader::readControllers(uint32_t keyOffset,
         int numColumnsBase = numColumns & ~kFlagBezier;
         if (type == ControllerTypes::orientation) {
             KeyframeTrack<glm::quat> track;
-            readQuaternionController(key, data, node, track);
-            node.quaternionTracks().insert({type, std::move(track)});
+            readQuaternionController(key, data, track);
+            keep(type, std::move(track));
         } else if (numColumnsBase == 3) {
             KeyframeTrack<glm::vec3> track;
-            readVectorController(key, data, node, track);
-            node.vectorTracks().insert({type, std::move(track)});
+            readVectorController(key, data, track);
+            keep(type, std::move(track));
         } else if (numColumnsBase == 1) {
             KeyframeTrack<float> track;
-            readFloatController(key, data, node, track);
-            node.floatTracks().insert({type, std::move(track)});
+            readFloatController(key, data, track);
+            keep(type, std::move(track));
         } else {
             throw ValidationException(str(boost::format("Unsupported controller: type=%d numColumnsBase=%d") % type % numColumnsBase));
         }
@@ -853,9 +893,7 @@ std::unique_ptr<Animation> MdlMdxReader::readAnimation(uint32_t offset) {
     ArrayDefinition eventArrayDef(readArrayDefinition());
     _mdl.skipBytes(4); // unknown
     ensureInModel(eventArrayDef, kFileEventBytes);
-    hold(sizeof(Animation) + kSharedBlockBytes + std::uint64_t {eventArrayDef.count} * 2 * sizeof(Animation::Event));
-
-    std::shared_ptr<ModelNode> rootNode(readNodes(offRootNode, nullptr, false, true));
+    hold(sizeof(Animation) + kSharedBlockBytes + kAnimationLookupBytes + std::uint64_t {eventArrayDef.count} * 2 * sizeof(Animation::Event));
 
     // Events
     std::vector<Animation::Event> events;
@@ -870,13 +908,25 @@ std::unique_ptr<Animation> MdlMdxReader::readAnimation(uint32_t offset) {
         sort(events.begin(), events.end(), [](auto &left, auto &right) { return left.time < right.time; });
     }
 
-    return std::make_unique<Animation>(
-        std::move(name),
-        length,
-        transitionTime,
-        root != _modelName ? root : "",
-        std::move(rootNode),
-        std::move(events));
+    const std::uint64_t held = _memory ? _memory->bytes() : 0;
+    std::unique_ptr<Animation> animation;
+    {
+        hold(2 * kTreeBlocksBytes);
+        AnimationTree tree;
+        readAnimationNodes(offRootNode, tree);
+        animation = std::make_unique<Animation>(
+            std::move(name),
+            length,
+            transitionTime,
+            root != _modelName ? root : "",
+            tree,
+            std::move(events));
+    }
+    // The tree it was gathered in is let go, and its own is held at its size.
+    if (_memory) {
+        _memory->resize(held + animation->tree().bytes());
+    }
+    return animation;
 }
 
 static inline void ensureNumColumnsEquals(int type, int expected, int actual) {
@@ -887,7 +937,6 @@ static inline void ensureNumColumnsEquals(int type, int expected, int actual) {
 
 void MdlMdxReader::readFloatController(const ControllerKey &key,
                                        const std::vector<float> &data,
-                                       ModelNode &node,
                                        KeyframeTrack<float> &track) {
     bool bezier = key.numColumns & kFlagBezier;
     int numColumns = key.numColumns & ~kFlagBezier;
@@ -902,7 +951,6 @@ void MdlMdxReader::readFloatController(const ControllerKey &key,
 
 void MdlMdxReader::readVectorController(const ControllerKey &key,
                                         const std::vector<float> &data,
-                                        ModelNode &node,
                                         KeyframeTrack<glm::vec3> &track) {
     bool bezier = key.numColumns & kFlagBezier;
     int numColumns = key.numColumns & ~kFlagBezier;
@@ -928,7 +976,6 @@ void MdlMdxReader::readVectorController(const ControllerKey &key,
 
 void MdlMdxReader::readQuaternionController(const ControllerKey &key,
                                             const std::vector<float> &data,
-                                            ModelNode &node,
                                             KeyframeTrack<glm::quat> &track) {
     switch (key.numColumns) {
     case 2:
