@@ -92,6 +92,14 @@ public:
      * it ran out.
      */
     void render();
+    /**
+     * Moves a sound decoded as it plays on: takes back the buffers the
+     * device has played, fills the device up from what has been decoded,
+     * asks for more, and starts the device on the sound when it holds
+     * enough of it. It may be called from one thread while another plays,
+     * pauses, stops or changes the source.
+     */
+    void service();
 
     void play();
     void stop();
@@ -157,7 +165,7 @@ public:
     float duration() const;
 
     /** How much of a sound decoded as it plays the device holds, in bytes of samples. */
-    size_t deviceBytes() const { return _queuedBytes; }
+    size_t deviceBytes() const;
 
 private:
     /** The clip; none while it is still being decoded. */
@@ -198,6 +206,13 @@ private:
 
     /** The sound decoded as it plays; none for any other source. */
     std::shared_ptr<IncrementalClip> _incremental;
+    /**
+     * Held by whoever moves such a sound on or changes how it plays, for as
+     * long as that takes: the sound itself, all that is kept here of what
+     * the device holds of it, and whether the source plays or is paused.
+     * Nothing is waited for while it is held.
+     */
+    mutable std::mutex _incrementalMutex;
     float _pitch {1.0f};
     /** What the device holds of the sound and has not played, oldest first. */
     std::deque<QueuedChunk> _queued;
@@ -227,13 +242,8 @@ private:
     bool takePendingClip();
     /** Sets the source's gain from its own, its group's and its fade. */
     void applyGain();
-    /**
-     * Moves a sound decoded as it plays on: takes back the buffers the
-     * device has played, fills the device up from what has been decoded,
-     * asks for more, and starts the device on the sound when it holds
-     * enough of it.
-     */
-    void renderIncremental();
+    /** Holds _incrementalMutex if the source is of a sound decoded as it plays; any other source has no need of it. */
+    std::unique_lock<std::mutex> lockIncremental() const;
     /**
      * Takes back the buffers the device has played: all of them from one
      * that has stopped, which is then put back to its start.
