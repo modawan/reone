@@ -36,6 +36,8 @@
 #include "reone/resource/di/services.h"
 #include "reone/resource/provider/models.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/hook.h"
+#include "reone/scene/node/dummy.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/light.h"
 #include "reone/scene/node/mesh.h"

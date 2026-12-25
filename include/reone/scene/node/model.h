@@ -30,14 +30,10 @@
 
 #include "../animeventlistener.h"
 #include "../animproperties.h"
-#include "../hook.h"
 #include "../node.h"
 #include "../types.h"
 
-#include "dummy.h"
-#include "emitter.h"
-#include "light.h"
-#include "mesh.h"
+#include "modelnode.h"
 
 namespace reone {
 
@@ -49,6 +45,8 @@ class Uniforms;
 } // namespace graphics
 
 namespace scene {
+
+class Hook;
 
 class ModelSceneNode : public SceneNode, public std::enable_shared_from_this<ModelSceneNode> {
 public:

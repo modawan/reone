@@ -134,6 +134,7 @@
 #include "reone/scene/di/services.h"
 #include "reone/scene/drawdebug.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/types.h"
 #include "reone/script/types.h"
 #include "reone/system/clock.h"
