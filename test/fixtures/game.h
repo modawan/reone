@@ -40,6 +40,7 @@
 #include "reone/game/projectiles.h"
 #include "reone/game/reputes.h"
 #include "reone/game/surfaces.h"
+#include "reone/game/turret.h"
 #include "reone/game/types.h"
 #include "reone/game/visualeffects.h"
 #include "reone/system/exception/notimplemented.h"
@@ -321,6 +322,10 @@ public:
 class TestGameModule : boost::noncopyable {
 public:
     static std::pair<std::string, std::string> scheduledTransition(const Game &game);
+    static std::optional<Turret::BulletHit> bulletHits(const Turret &turret, const Turret::Bullet &bullet, const Turret::Actor &target, float dt) {
+        return turret.bulletHits(bullet, target, dt);
+    }
+    static std::shared_ptr<scene::ModelSceneNode> acquireBulletNode(Turret &turret, const std::string &resRef) { return turret.acquireBulletNode(resRef); }
     static void configurePazaak(
         Game &game,
         bool guiLoadSucceeds,

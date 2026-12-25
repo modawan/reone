@@ -95,6 +95,7 @@
 #include "reone/scene/collision.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/dummy.h"
+#include "reone/scene/node/light.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/sound.h"
@@ -9691,6 +9692,12 @@ public:
         rebuildBody();
     }
 
+    void serveTable(const std::string &name, TwoDA::Builder &table) {
+        EXPECT_CALL(engine.resourceModule().twoDas(), get(name))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(table.build())));
+    }
+
     // Serves a model under its own name.
     void serveModel(const std::shared_ptr<graphics::Model> &model) {
         EXPECT_CALL(engine.resourceModule().models(), get(model->name())).WillRepeatedly(Return(model));
@@ -9702,16 +9709,12 @@ public:
         TwoDA::Builder baseItems;
         baseItems.columns({"equipableslots", "itemclass", "ammunitiontype"});
         baseItems.row({"48", "w_blaster", "1"}); // either hand
-        EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
-            .Times(AnyNumber())
-            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(baseItems.build())));
+        serveTable("baseitems", baseItems);
         TwoDA::Builder ammunition;
         ammunition.columns({"model", "muzzleflash"});
         ammunition.row({"", ""});
         ammunition.row({"fx_bolt", "fx_flash"});
-        EXPECT_CALL(engine.resourceModule().twoDas(), get("ammunitiontypes"))
-            .Times(AnyNumber())
-            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(ammunition.build())));
+        serveTable("ammunitiontypes", ammunition);
         serveModel(makeModel("fx_bolt", {}));
         serveModel(makeModel("fx_flash", {makeStillClip("impact", 1.0f)}));
         serveModel(makeBody("w_blaster_001", {"bullethook"}));
@@ -9752,6 +9755,41 @@ public:
     std::shared_ptr<Area> area;
     std::shared_ptr<TestCreature> creature;
 };
+
+TEST_F(ShownOnBody, a_placeables_light_takes_its_colour_from_the_table_and_shows_while_it_is_on) {
+    TwoDA::Builder placeables;
+    placeables.columns({"modelname", "lightcolor"});
+    placeables.row({"plc_lamp", "1"});
+    serveTable("placeables", placeables);
+    TwoDA::Builder sounds;
+    sounds.columns({"armortype"});
+    sounds.row({""});
+    serveTable("placeableobjsnds", sounds);
+    TwoDA::Builder colours;
+    colours.columns({"red", "green", "blue"});
+    colours.row({"1.0", "1.0", "1.0"});
+    colours.row({"0.25", "0.5", "0.75"});
+    serveTable("lightcolor", colours);
+    serveModel(makeBody("plc_lamp", {}));
+    auto lightModel = scene::makeHookedModel("fx_placeable01", {{"bulb", glm::vec3(0.0f)}});
+    lightModel->getNodeByName("bulb")->setLight(std::make_shared<graphics::ModelNode::Light>());
+    serveModel(lightModel);
+
+    auto lamp = game->newPlaceable();
+    lamp->deserialize(*Gff::Builder().field(Gff::Field::newDword("Appearance", 0)).build(), SerializedIdentityContext::templateResource());
+
+    auto *light = static_cast<scene::ModelSceneNode &>(*lamp->sceneNode()).getAttachment("root");
+    ASSERT_NE(nullptr, light);
+    const auto &bulb = static_cast<const scene::LightSceneNode &>(*light->getNodeByName("bulb"));
+    EXPECT_EQ(glm::vec3(0.25f, 0.5f, 0.75f), bulb.color());
+    EXPECT_TRUE(bulb.isEnabled());
+    lamp->setLightState(0);
+    EXPECT_FALSE(bulb.isEnabled());
+    lamp->setLightState(1);
+    EXPECT_TRUE(bulb.isEnabled());
+    lamp->enterDestroyedState();
+    EXPECT_FALSE(bulb.isEnabled());
+}
 
 TEST_F(ShownOnBody, the_models_of_a_visual_go_and_turn_with_the_hooks_they_hang_from) {
     rows[kTestVisual].rootMediumModel = {.named = true, .model = makeModel("fx_root", {})};

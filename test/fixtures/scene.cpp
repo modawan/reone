@@ -52,6 +52,27 @@ std::shared_ptr<graphics::ModelNode> addEmitterNode(graphics::ModelNode &parent,
     return node;
 }
 
+std::shared_ptr<graphics::ModelNode> addSquareNode(graphics::ModelNode &parent, uint16_t number, const std::string &name) {
+    auto mesh = std::make_shared<graphics::ModelNode::TriangleMesh>();
+    graphics::Mesh::VertexLayout layout;
+    layout.stride = 3 * sizeof(float);
+    layout.offPosition = 0;
+    std::vector<graphics::Mesh::Vertex> vertices(4);
+    vertices[0].position = glm::vec3(0.0f, -0.5f, -0.5f);
+    vertices[1].position = glm::vec3(0.0f, 0.5f, -0.5f);
+    vertices[2].position = glm::vec3(0.0f, 0.5f, 0.5f);
+    vertices[3].position = glm::vec3(0.0f, -0.5f, 0.5f);
+    std::vector<graphics::Mesh::Face> faces {graphics::Mesh::Face({0, 2, 1}), graphics::Mesh::Face({0, 3, 2})};
+    for (auto &face : faces) {
+        face.normal = glm::vec3(-1.0f, 0.0f, 0.0f);
+    }
+    mesh->mesh = std::make_shared<graphics::Mesh>(std::move(vertices), layout, std::move(faces));
+    auto node = std::make_shared<graphics::ModelNode>(number, name, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, &parent);
+    node->setMesh(mesh);
+    parent.addChild(node);
+    return node;
+}
+
 bool leavesDiceAlone(const std::function<void()> &block) {
     // The seed is arbitrary.
     setRandomSeed(2);

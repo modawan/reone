@@ -440,6 +440,8 @@ public:
     // END Diagnostics
 
 private:
+    friend class TestGameModule;
+
     Game &_game;
     ServicesView &_services;
 
