@@ -123,6 +123,8 @@ struct ModelPreparation::State {
     // A slot stays where it is while the table grows, so one is held by
     // reference across a wait.
     std::unordered_map<std::string, Slot> slots;
+    /** Let go of: nothing made is taken any more. */
+    bool closed {false};
     Stats stats;
 };
 
@@ -179,6 +181,7 @@ ModelPreparation::~ModelPreparation() {
     // made is let go now, off the lock, and not when that job ends.
     std::vector<std::unique_ptr<Parsed>> made;
     std::lock_guard<std::mutex> lock {_state->mutex};
+    _state->closed = true;
     for (auto &slot : _state->slots) {
         made.push_back(std::move(slot.second.parsed));
     }
@@ -266,7 +269,12 @@ std::string ModelPreparation::readClaimed(State &state,
             }
             {
                 std::lock_guard<std::mutex> lock {state.mutex};
-                slot.parsed = std::move(parsed);
+                if (state.closed) {
+                    // Nothing will take it. It goes when this does, off the lock.
+                    progress = Slot::Progress::Left;
+                } else {
+                    slot.parsed = std::move(parsed);
+                }
                 slot.leftFor = leftFor;
                 slot.progress = progress;
                 if (needed > 0) {
