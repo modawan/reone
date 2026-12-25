@@ -29,10 +29,12 @@
 #include "reone/gui/sceneinitializer.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
 #include "reone/scene/node/walkmesh.h"
+#include "reone/scene/shownmodel.h"
 #include "reone/system/framerate.h"
 #include "reone/system/stream/memoryinput.h"
 
@@ -1594,33 +1596,6 @@ TEST(ModelSceneNode, should_hold_a_blend_paused_partway_still) {
     EXPECT_NEAR(shown, fixture.x("arm"), 1e-6);
 }
 
-namespace {
-
-// A square across the plane x = 0 of its model, |y| and |z| up to 0.5,
-// facing -x, kept on the CPU only, for the pointer to meet.
-std::shared_ptr<ModelNode> newPickSquare(uint16_t number, ModelNode &parent) {
-    auto mesh = std::make_shared<ModelNode::TriangleMesh>();
-    Mesh::VertexLayout layout;
-    layout.stride = 3 * sizeof(float);
-    layout.offPosition = 0;
-    std::vector<Mesh::Vertex> vertices(4);
-    vertices[0].position = glm::vec3(0.0f, -0.5f, -0.5f);
-    vertices[1].position = glm::vec3(0.0f, 0.5f, -0.5f);
-    vertices[2].position = glm::vec3(0.0f, 0.5f, 0.5f);
-    vertices[3].position = glm::vec3(0.0f, -0.5f, 0.5f);
-    std::vector<Mesh::Face> faces {Mesh::Face({0, 1, 2}), Mesh::Face({0, 2, 3})};
-    for (auto &face : faces) {
-        face.normal = glm::vec3(-1.0f, 0.0f, 0.0f);
-    }
-    mesh->mesh = std::make_shared<Mesh>(std::move(vertices), layout, std::move(faces));
-    auto node = std::make_shared<ModelNode>(number, "square", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, &parent);
-    node->setMesh(mesh);
-    parent.addChild(node);
-    return node;
-}
-
-} // namespace
-
 TEST(ModelSceneNode, pick_model_at) {
     // given
     TestScene test;
@@ -1628,7 +1603,7 @@ TEST(ModelSceneNode, pick_model_at) {
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
     auto dummyNode = std::make_shared<ModelNode>(1, "dummy", glm::vec3(0.0f, 1.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get());
     rootNode->addChild(dummyNode);
-    newPickSquare(2, *rootNode);
+    addSquareNode(*rootNode, 2);
 
     std::vector<std::shared_ptr<Animation>> animations;
     auto dummyModel = std::make_shared<Model>("dummy1", 0, rootNode, animations, "", 1.0f);
@@ -1742,7 +1717,7 @@ bool pickModelBehindWall(Wall kind) {
     test.scene->setLineOfSightSurfaces({7});
 
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    newPickSquare(1, *rootNode);
+    addSquareNode(*rootNode, 1);
     std::vector<std::shared_ptr<Animation>> animations;
     auto model = std::make_shared<Model>("target", 0, rootNode, animations, "", 1.0f);
     auto target = test.makeNode<ModelSceneNode>(model, ModelUsage::Placeable);
@@ -2271,4 +2246,108 @@ TEST(ModelSceneNode, should_give_an_attachment_only_when_it_is_a_model) {
     EXPECT_EQ(weapon.get(), body->getAttachment("hand"));
     EXPECT_EQ(nullptr, body->getAttachment("camerahook"));
     EXPECT_EQ(nullptr, body->getAttachment("root"));
+}
+
+namespace {
+
+// A body that wears a head, which wears a mask, and a spark that only hangs
+// from the body's hand. Each is a square across the x axis with two clips: the
+// spark at -5, the mask at -3, the head at -2 and the body at 0.
+struct DressedBodyFixture : TestScene {
+    std::shared_ptr<ModelSceneNode> body;
+    std::shared_ptr<ModelSceneNode> head;
+    std::shared_ptr<ModelSceneNode> mask;
+    ShownModel spark;
+
+    DressedBodyFixture() {
+        body = scene->newModel(newSquareModel("body", {{"headhook", -2.0f}, {"hand", -5.0f}}), ModelUsage::Creature);
+        head = scene->newModel(newSquareModel("head", {{"maskhook", -1.0f}}), ModelUsage::Creature);
+        mask = scene->newModel(newSquareModel("mask", {}), ModelUsage::Equipment);
+        head->attach("maskhook", *mask);
+        body->attach("headhook", *head);
+        spark = ShownModel(newSquareModel("spark", {}), body->findHook("hand"));
+    }
+
+    std::shared_ptr<Model> newSquareModel(const std::string &name, const std::vector<std::pair<std::string, float>> &hooks) {
+        const glm::quat unrotated(1.0f, 0.0f, 0.0f, 0.0f);
+        auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), unrotated, true, nullptr);
+        addSquareNode(*root, 1);
+        for (const auto &[hook, x] : hooks) {
+            root->addChild(std::make_shared<ModelNode>(static_cast<uint16_t>(1 + root->children().size()), hook, glm::vec3(x, 0.0f, 0.0f), unrotated, true, root.get()));
+        }
+        auto clipRoot = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), unrotated, false, nullptr);
+        std::vector<std::shared_ptr<Animation>> clips;
+        for (const auto &clip : {"wave", "nod"}) {
+            clips.push_back(newClip(clip, 1.0f, 0.5f, "root_node", clipRoot, std::vector<Animation::Event>()));
+        }
+        return std::make_shared<Model>(name, MdlClassification::character, root, clips, "", 1.0f);
+    }
+};
+
+} // namespace
+
+TEST(ModelSceneNode, should_pass_its_look_on_to_what_it_wears_and_not_to_what_only_hangs_from_it) {
+    DressedBodyFixture fixture;
+    const auto scanLines = std::make_shared<Texture>("holo", TextureType::TwoDim, Texture::Properties());
+    const glm::vec3 red(1.0f, 0.0f, 0.0f);
+
+    fixture.body->setFadeAlpha(0.5f);
+    fixture.body->setHologramTexture(scanLines);
+    fixture.body->setHiliteColor(red);
+
+    for (const auto &worn : {fixture.head, fixture.mask}) {
+        EXPECT_EQ(0.5f, worn->fadeAlpha()) << worn->model().name();
+        EXPECT_EQ(scanLines, worn->hologramTexture()) << worn->model().name();
+        EXPECT_EQ(red, worn->hiliteColor()) << worn->model().name();
+    }
+    EXPECT_EQ(1.0f, fixture.spark->fadeAlpha());
+    EXPECT_EQ(nullptr, fixture.spark->hologramTexture());
+    EXPECT_FALSE(fixture.spark->hiliteColor());
+}
+
+TEST(ModelSceneNode, should_pass_its_clips_on_to_what_it_wears_and_not_to_what_only_hangs_from_it) {
+    DressedBodyFixture fixture;
+    const auto waving = [](const ModelSceneNode &model) -> const AnimationProperties & {
+        return model.animationChannels().front().properties;
+    };
+    const auto looping = AnimationProperties::fromFlags(AnimationFlags::loop | AnimationFlags::propagate);
+
+    fixture.body->playAnimation("wave", nullptr, looping);
+    EXPECT_TRUE(fixture.mask->isAnimationPlaying("wave"));
+    EXPECT_FALSE(fixture.spark->isAnimationPlaying("wave"));
+
+    // Nor does it change the clip that what hangs from it plays by itself.
+    fixture.spark->playAnimation("wave", nullptr, looping);
+    fixture.body->setAnimationSpeed("wave", 2.0f);
+    fixture.body->endAnimationLoop("wave");
+    for (const auto &worn : {fixture.head, fixture.mask}) {
+        EXPECT_EQ(2.0f, waving(*worn).speed) << worn->model().name();
+        EXPECT_FALSE(waving(*worn).flags & AnimationFlags::loop) << worn->model().name();
+    }
+    EXPECT_EQ(1.0f, waving(*fixture.spark).speed);
+    EXPECT_TRUE(waving(*fixture.spark).flags & AnimationFlags::loop);
+
+    // Nor does it bring that clip in at once when it does its own.
+    const auto blending = AnimationProperties::fromFlags(AnimationFlags::blend | AnimationFlags::propagate);
+    fixture.body->playAnimation("nod", nullptr, blending);
+    fixture.spark->playAnimation("nod", nullptr, blending);
+    fixture.body->skipTransitions();
+    for (const auto &worn : {fixture.head, fixture.mask}) {
+        EXPECT_FALSE(worn->animationChannels().front().transition) << worn->model().name();
+    }
+    EXPECT_TRUE(fixture.spark->animationChannels().front().transition);
+}
+
+TEST(ModelSceneNode, should_be_as_big_and_be_hit_as_what_it_wears_and_not_as_what_only_hangs_from_it) {
+    DressedBodyFixture fixture;
+
+    EXPECT_FLOAT_EQ(-3.0f, fixture.body->aabb().min().x);
+    // From x = -10 to 10, so that the mask at -3 is met after 7 of 20 units.
+    const auto hit = fixture.body->intersectWithAttachments(glm::vec3(-10.0f, 0.1f, 0.0f), glm::vec3(10.0f, 0.1f, 0.0f));
+    ASSERT_TRUE(hit);
+    EXPECT_FLOAT_EQ(0.35f, *hit);
+
+    fixture.head->detach(*fixture.mask);
+    fixture.body->detach(*fixture.head);
+    EXPECT_FLOAT_EQ(0.0f, fixture.body->aabb().min().x);
 }

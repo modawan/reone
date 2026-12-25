@@ -9,17 +9,29 @@
 
 #include <gtest/gtest.h>
 
+#include "reone/game/game.h"
+#include "reone/game/object/minigameobject.h"
 #include "reone/game/turret.h"
+#include "reone/game/types.h"
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
 
+#include "../fixtures/engine.h"
+#include "../fixtures/game.h"
 #include "../fixtures/scene.h"
 
+using namespace reone;
 using namespace reone::game;
 using namespace reone::graphics;
+using namespace reone::resource;
 using namespace reone::scene;
+
+using testing::_;
+using testing::AnyNumber;
+using testing::Return;
+using testing::ReturnRef;
 
 TEST(MinigameGunTimer, first_shot_is_free_then_the_rate_of_fire_gates) {
     MinigameGunTimer timer(0.3f);
@@ -452,6 +464,85 @@ TEST(TurretCollision, ray_misses_a_sphere_beyond_the_sensing_radius) {
 
     EXPECT_FALSE(rayIntersectsSphere(origin, direction, glm::vec3(0.0f, 500.0f, 0.0f), 40.0f, 200.0f));
     EXPECT_TRUE(rayIntersectsSphere(origin, direction, glm::vec3(0.0f, 500.0f, 0.0f), 40.0f, 600.0f));
+}
+
+namespace {
+
+// A target of four models in the way of a bullet that flies along x for half of
+// the update. The nearest model, at -8, is all hull; the others also have, two
+// units behind their hulls, the part that KotOR's bullets hit. Neither game's
+// nearest comes first or last.
+struct TargetFixture : TestScene {
+    TestEngine engine;
+    StubConsole console;
+    Turret::Actor target;
+    Turret::Bullet bullet;
+
+    TargetFixture() {
+        engine.init();
+        for (const auto &[x, hasPart] : {std::pair {0.0f, true}, std::pair {-4.0f, true}, std::pair {-8.0f, false}, std::pair {4.0f, true}}) {
+            auto root = reone::graphics::makeNode(0, "root", false, nullptr);
+            addSquareNode(*root, 1, "hull");
+            if (hasPart) {
+                auto behind = std::make_shared<ModelNode>(2, "behind", glm::vec3(2.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, root.get());
+                root->addChild(behind);
+                addSquareNode(*behind, 3, "hitbullet");
+            }
+            auto model = scene->newModel(std::make_shared<Model>("fighter", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Minigame);
+            model->setLocalTransform(glm::translate(glm::vec3(x, 0.0f, 0.0f)));
+            target.models.push_back(std::move(model));
+        }
+        bullet.sim.previousPosition = glm::vec3(-10.0f, 0.1f, 0.0f);
+        bullet.sim.position = glm::vec3(10.0f, 0.1f, 0.0f);
+        bullet.step = 0.5f;
+    }
+};
+
+} // namespace
+
+TEST(TurretCollision, a_bullet_hits_the_nearest_hull_in_tsl_and_the_nearest_part_for_it_in_kotor) {
+    for (const auto &[id, x, part] : {std::tuple {GameID::TSL, -8.0f, "hull"}, std::tuple {GameID::KotOR, -2.0f, "hitbullet"}}) {
+        SCOPED_TRACE(part);
+        TargetFixture fixture;
+        Game game(id, "", fixture.engine.options(), fixture.engine.services(), fixture.console);
+        const Turret turret(game, fixture.engine.services());
+        fixture.target.object = game.newObject<MinigameObject>(kSceneMain, game, fixture.engine.services());
+        fixture.target.velocity = glm::vec3(0.0f, 0.0f, 0.25f);
+
+        const auto hit = TestGameModule::bulletHits(turret, fixture.bullet, fixture.target, 1.0f);
+
+        ASSERT_TRUE(hit);
+        EXPECT_EQ(part, hit->part);
+        EXPECT_EQ(glm::vec3(-1.0f, 0.0f, 0.0f), hit->normal);
+        EXPECT_NEAR(x, hit->position.x, 1e-5f);
+        // The bullet meets the target where that is on the way up, and the hit
+        // is told for where the target ends up: an eighth of a unit higher at
+        // the start of the bullet's path, and no higher at its end.
+        const float share = (x + 10.0f) / 20.0f;
+        EXPECT_NEAR(0.125f * (1.0f - share), hit->position.z, 1e-5f);
+
+        fixture.bullet.shooter = fixture.target.id();
+        EXPECT_FALSE(TestGameModule::bulletHits(turret, fixture.bullet, fixture.target, 1.0f)) << "its own bullet";
+    }
+}
+
+// They burst when it hits.
+TEST(TurretProjectile, a_bolt_flies_with_its_emitters_off) {
+    TargetFixture fixture;
+    EXPECT_CALL(fixture.engine.sceneModule().graphs(), get(_)).Times(AnyNumber()).WillRepeatedly(ReturnRef(*fixture.scene));
+    auto root = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto bolt = addSquareNode(*root, 1, "bolt");
+    addEmitterNode(*bolt, 2, "burst", ModelNode::Emitter::UpdateMode::Explosion, 1.0f);
+    EXPECT_CALL(fixture.engine.resourceModule().models(), get("mgb_bolt"))
+        .WillOnce(Return(std::make_shared<Model>("mgb_bolt", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f)));
+    Game game(GameID::KotOR, "", fixture.engine.options(), fixture.engine.services(), fixture.console);
+    Turret turret(game, fixture.engine.services());
+
+    const auto shot = TestGameModule::acquireBulletNode(turret, "mgb_bolt");
+
+    ASSERT_TRUE(shot);
+    EXPECT_FALSE(shot->getNodeByName("burst")->isEnabled());
+    EXPECT_TRUE(shot->getNodeByName("bolt")->isEnabled());
 }
 
 // A destroyed fighter keeps its authored "die" animation on screen for that

@@ -148,6 +148,12 @@ std::shared_ptr<graphics::ModelNode> addEmitterNode(graphics::ModelNode &parent,
                                                     const glm::vec3 &position = glm::vec3(0.0f),
                                                     const glm::quat &orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 
+/**
+ * Adds a square across the plane x = 0 of the node, |y| and |z| up to 0.5,
+ * facing -x, kept on the CPU only, for a line to meet.
+ */
+std::shared_ptr<graphics::ModelNode> addSquareNode(graphics::ModelNode &parent, uint16_t number, const std::string &name = "square");
+
 /** Whether \p block takes none of the random numbers that the game rolls by. */
 bool leavesDiceAlone(const std::function<void()> &block);
 
@@ -271,6 +277,14 @@ struct TestScene : boost::noncopyable {
         audioModule.init();
         resourceModule.init();
         scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt, graphicsModule.services(), audioModule.services(), resourceModule.services());
+    }
+
+    /** Has the scene seen from \p place along -z, as far as a hundred units. */
+    void seeFrom(const glm::vec3 &place = glm::vec3(0.0f)) {
+        auto camera = scene->newCamera();
+        camera->setPerspectiveProjection(1.0f, 1.0f, 0.1f, 100.0f);
+        camera->setLocalTransform(glm::translate(place));
+        scene->setActiveCamera(camera.get());
     }
 
     /** Adds a white light at \p position that casts shadows and reaches a kilometre. */

@@ -14,11 +14,13 @@
 #include "reone/graphics/walkmesh.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/walkmesh.h"
+#include "reone/scene/shownmodel.h"
 #include "reone/system/threadutil.h"
 
 #include "../fixtures/scene.h"
@@ -61,6 +63,32 @@ struct GraphFixture : TestScene {
     }
     std::vector<std::shared_ptr<ModelNode>> models;
 
+    // Renders the scene as it is, and gives what it shares with every shader:
+    // its lights and shadows, say.
+    const GlobalUniforms &renderGlobals() {
+        ON_CALL(graphicsModule.uniforms(), setGlobals(_)).WillByDefault(Invoke([this](const auto &edit) {
+            edit(globals);
+        }));
+        servePipeline();
+        scene->render(glm::ivec2(64, 48));
+        return globals;
+    }
+    GlobalUniforms globals;
+
+    using Pass = std::function<void(IRenderPass &)>;
+
+    // Has the scene render to target, through a pipeline that hands each pass
+    // to onPass.
+    void servePipeline(const std::function<void(RenderPassName, Pass)> &onPass = [](auto, auto) {}) {
+        EXPECT_CALL(pipelineFactory, create(_, _)).WillRepeatedly(Invoke([this, onPass](auto, auto) {
+            auto pipeline = std::make_unique<NiceMock<MockRenderPipeline>>();
+            ON_CALL(*pipeline, inRenderPass(_, _)).WillByDefault(Invoke(onPass));
+            ON_CALL(*pipeline, render(_)).WillByDefault(ReturnRef(target));
+            return pipeline;
+        }));
+    }
+    Texture target {"target", TextureType::TwoDim, Texture::Properties {}};
+
     // The revision after an update, which is when the graph looks again.
     uint32_t revisionAfterUpdate() {
         scene->update(0.0f);
@@ -90,7 +118,6 @@ public:
 struct PassFixture : GraphFixture {
     std::map<std::string, std::shared_ptr<Texture>> textures;
     std::map<RenderPassName, std::function<void(IRenderPass &)>> passes;
-    Texture target {"target", TextureType::TwoDim, Texture::Properties {}};
 
     PassFixture() {
         auto texture = [this](const std::string &name, PixelFormat format, Texture::Blending blending) {
@@ -170,8 +197,8 @@ struct PassFixture : GraphFixture {
     }
 
     // A model of one mesh with the named map that another model's file can
-    // refer to by name.
-    const Mesh &addReferredModel(const std::string &name, const std::string &map) {
+    // refer to by name; the mesh's alpha as its file gives it.
+    const Mesh &addReferredModel(const std::string &name, const std::string &map, float alpha = 1.0f) {
         auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         auto triangles = std::make_shared<ModelNode::TriangleMesh>();
         triangles->render = true;
@@ -179,6 +206,9 @@ struct PassFixture : GraphFixture {
         triangles->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
         auto mesh = std::make_shared<ModelNode>(1, name + "_mesh", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
         mesh->setMesh(triangles);
+        if (alpha != 1.0f) {
+            mesh->floatTracks()[ControllerTypes::alpha].add(0.0f, alpha);
+        }
         root->addChild(mesh);
         models.push_back(root);
         referred[name] = std::make_shared<Model>(name, MdlClassification::effect, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
@@ -227,13 +257,7 @@ struct PassFixture : GraphFixture {
         camera->setPerspectiveProjection(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
         scene->setActiveCamera(camera.get());
         cameras.push_back(camera);
-        auto pipeline = std::make_unique<NiceMock<MockRenderPipeline>>();
-        ON_CALL(*pipeline, inRenderPass(_, _)).WillByDefault([this](RenderPassName name, std::function<void(IRenderPass &)> block) {
-            passes[name] = std::move(block);
-        });
-        ON_CALL(*pipeline, render(_)).WillByDefault(ReturnRef(target));
-        std::unique_ptr<IRenderPipeline> made = std::move(pipeline);
-        EXPECT_CALL(pipelineFactory, create(_, _)).WillOnce(Return(ByMove(std::move(made))));
+        servePipeline([this](RenderPassName name, Pass pass) { passes[name] = std::move(pass); });
         scene->update(0.0f);
         scene->render(glm::ivec2(64, 48));
     }
@@ -455,6 +479,19 @@ TEST(SceneGraph, a_blended_model_whose_file_gives_a_mesh_partial_alpha_is_drawn_
               meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
 }
 
+TEST(SceneGraph, a_blended_model_that_refers_to_one_with_partial_alpha_is_drawn_after_the_others_of_its_fade) {
+    PassFixture fixture;
+    auto &visor = fixture.addReferredModel("visor", "blended", 0.5f);
+    auto helmet = fixture.addModelOfMeshes("helmet", ModelUsage::Creature, "blended", {false}, "visor");
+    auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
+    fixture.scene->setBlendedModelOrder(BlendedModelOrder::CharactersFirst);
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {&door, helmet[0], &visor}),
+              meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
 TEST(SceneGraph, a_mesh_whose_alpha_an_animation_lowers_leaves_its_model_drawn_by_kind) {
     PassFixture fixture;
     auto &character = fixture.addModel("character", ModelUsage::Creature, "blended", MdlClassification::character);
@@ -624,6 +661,48 @@ TEST(SceneGraph, a_blended_model_hung_from_another_is_drawn_by_its_own_kind) {
               meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
 }
 
+namespace {
+
+// A body of a dummy with two meshes on it and a skinned one, and models of one
+// mesh each that hang from it: two from the dummy, one from the first mesh,
+// and one from the body itself.
+struct HungModelsFixture : PassFixture {
+    std::vector<const Mesh *> body {addModelOfMeshes("body", ModelUsage::Creature, "opaque", {false, false, true})};
+    const Mesh &first {hang("first", modelNodes[0]->getNodeByName("body_dummy"))};
+    const Mesh &second {hang("second", modelNodes[0]->getNodeByName("body_dummy"))};
+    const Mesh &onMesh {hang("on_mesh", modelNodes[0]->getNodeByName("body_mesh0"))};
+    const Mesh &onBody {hang("on_body", modelNodes[0].get())};
+
+    const Mesh &hang(const std::string &name, SceneNode *node) {
+        auto &mesh = addModel(name, ModelUsage::Placeable, "opaque");
+        scene->removeRoot(*modelNodes.back());
+        node->addChild(*modelNodes.back());
+        return mesh;
+    }
+};
+
+} // namespace
+
+TEST(SceneGraph, models_that_hang_from_a_node_are_drawn_after_its_own_meshes_in_the_order_they_were_hung) {
+    HungModelsFixture fixture;
+
+    fixture.render();
+
+    EXPECT_EQ((std::vector<const Mesh *> {fixture.body[0], &fixture.onMesh, fixture.body[1], &fixture.first, &fixture.second, fixture.body[2], &fixture.onBody}),
+              meshesOf(fixture.drawnBy(RenderPassName::OpaqueGeometry)));
+}
+
+TEST(SceneGraph, models_that_hang_from_a_node_are_hidden_with_it) {
+    HungModelsFixture fixture;
+    fixture.modelNodes[0]->getNodeByName("body_dummy")->setEnabled(false);
+
+    fixture.render();
+
+    // The skinned mesh hangs from the body, whatever node holds it in the file.
+    EXPECT_EQ((std::vector<const Mesh *> {fixture.body[2], &fixture.onBody}),
+              meshesOf(fixture.drawnBy(RenderPassName::OpaqueGeometry)));
+}
+
 TEST(SceneGraph, walkmesh_revision_moves_on_when_a_walkmesh_comes_goes_switches_or_moves) {
     GraphFixture fixture;
     // Made directly, as newWalkmesh would also upload a mesh to draw.
@@ -739,6 +818,26 @@ TEST(SceneGraph, a_node_under_one_of_another_graph_stays) {
     EXPECT_TRUE(shown.expired());
 }
 
+TEST(SceneGraph, a_light_on_a_model_that_hangs_from_one_out_of_view_shines) {
+    GraphFixture fixture;
+    auto body = fixture.newModel("body");
+    body->getNodeByName("light_node")->setEnabled(false);
+    // Behind the camera, which looks along -z, and within reach of a light
+    // with no radius.
+    body->setLocalTransform(glm::translate(glm::vec3(0.0f, 0.0f, 20.0f)));
+    fixture.scene->addRoot(body);
+    ShownModel lamp(fixture.newModel("lamp"));
+    lamp.hangOn(body->findHook("mesh_node"));
+    fixture.seeFrom();
+
+    fixture.scene->update(0.0f);
+
+    ASSERT_TRUE(body->isCulled());
+    const auto &globals = fixture.renderGlobals();
+    ASSERT_EQ(1, globals.numLights);
+    EXPECT_FLOAT_EQ(20.0f, globals.lights[0].position.z);
+}
+
 // Seen from either end of a row, the same lamps rank in opposite orders, so
 // whichever way their addresses run, one view goes against them.
 TEST(SceneGraph, new_lights_reach_the_shader_in_the_order_they_rank) {
@@ -754,22 +853,10 @@ TEST(SceneGraph, new_lights_reach_the_shader_in_the_order_they_rank) {
             lamp->setLocalTransform(glm::translate(glm::vec3(x, 0.0f, 0.0f)));
             fixture.scene->addRoot(lamp);
         }
-        auto camera = fixture.scene->newCamera();
-        camera->setPerspectiveProjection(1.0f, 1.0f, 0.1f, 100.0f);
-        camera->setLocalTransform(glm::translate(glm::vec3(cameraX, 0.0f, 0.0f)));
-        fixture.scene->setActiveCamera(camera.get());
+        fixture.seeFrom(glm::vec3(cameraX, 0.0f, 0.0f));
         fixture.scene->update(0.0f);
 
-        GlobalUniforms globals;
-        ON_CALL(fixture.graphicsModule.uniforms(), setGlobals(_)).WillByDefault(Invoke([&globals](const auto &edit) {
-            edit(globals);
-        }));
-        Texture target("target", TextureType::TwoDim, Texture::Properties {});
-        auto pipeline = std::make_unique<NiceMock<MockRenderPipeline>>();
-        ON_CALL(*pipeline, render(_)).WillByDefault(ReturnRef(target));
-        std::unique_ptr<IRenderPipeline> made = std::move(pipeline);
-        EXPECT_CALL(fixture.pipelineFactory, create(_, _)).WillOnce(Return(ByMove(std::move(made))));
-        fixture.scene->render(glm::ivec2(64, 48));
+        const auto &globals = fixture.renderGlobals();
 
         ASSERT_EQ(4, globals.numLights) << "seen from x = " << cameraX;
         for (int i = 0; i < 4; ++i) {
@@ -788,16 +875,7 @@ TEST(SceneGraph, shadow_cascades_span_the_distances_of_ordinary_play_however_far
     fixture.scene->setActiveCamera(camera.get());
     fixture.scene->update(0.0f);
 
-    GlobalUniforms globals;
-    ON_CALL(fixture.graphicsModule.uniforms(), setGlobals(_)).WillByDefault(Invoke([&globals](const auto &edit) {
-        edit(globals);
-    }));
-    Texture target("target", TextureType::TwoDim, Texture::Properties {});
-    auto pipeline = std::make_unique<NiceMock<MockRenderPipeline>>();
-    ON_CALL(*pipeline, render(_)).WillByDefault(ReturnRef(target));
-    std::unique_ptr<IRenderPipeline> made = std::move(pipeline);
-    EXPECT_CALL(fixture.pipelineFactory, create(_, _)).WillOnce(Return(ByMove(std::move(made))));
-    fixture.scene->render(glm::ivec2(64, 48));
+    const auto &globals = fixture.renderGlobals();
 
     // As for a camera that sees to the usual 2500.
     EXPECT_FLOAT_EQ(12.5f, globals.shadowCascadeFarPlanes[0]);
