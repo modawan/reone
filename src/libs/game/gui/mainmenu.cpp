@@ -28,6 +28,7 @@
 #include "reone/audio/source.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/musictrack.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/savedgame.h"
 #include "reone/game/types.h"
@@ -750,8 +751,7 @@ void MainMenu::playChosenSong() {
         stopSong();
     }
     const auto &song = _songs[_chosenSong];
-    _song = _services.audio.mixer.playPending(
-        _services.resource.audioClips.request(song.resRef), AudioType::Music, kMusicSoundGroup, 1.0f, _looping);
+    _song = playMusicTrack(_services, song.resRef, AudioType::Music, kMusicSoundGroup, _looping);
     _playing = _song && _song->isPlaying();
     if (_playing) {
         _playingSong = _chosenSong;
@@ -775,11 +775,11 @@ void MainMenu::playNextSong() {
     }
 }
 
-// A song that is heard fades out. One still being decoded, which has no length
-// yet, stops at once, and leaves the song before it to its fade.
+// A song that is heard fades out. One that has not started sounding, still
+// being decoded, stops at once, and leaves the song before it to its fade.
 void MainMenu::stopSong() {
     _playing = false;
-    if (_song->duration() > 0.0f) {
+    if (_song->hasStartedSounding()) {
         if (_fadingSong) {
             _fadingSong->stop();
         }

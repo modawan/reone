@@ -77,6 +77,7 @@
 #include "reone/game/gui/store.h"
 #include "reone/game/location.h"
 #include "reone/game/minigame.h"
+#include "reone/game/musictrack.h"
 #include "reone/game/object/area.h"
 #include "reone/game/object/areaofeffect.h"
 #include "reone/game/object/camera/animated.h"
@@ -4845,6 +4846,7 @@ void Game::playMusic(const std::string &resRef) {
         _music.reset();
     }
     _musicResRef = resRef;
+    _musicRetrySeconds = 0.0f;
     // Menu music suspends the area music.
     if (!resRef.empty()) {
         _areaMusic.stopSounds();
@@ -7121,6 +7123,11 @@ void Game::renderDeveloperRect(glm::vec2 position, glm::vec2 size, glm::vec4 col
     _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
 }
 
+// Menu music that ends starts again. A track that could not play, one that
+// ended without ever sounding or could not be played at all, is tried again
+// after a while, as the area music is, and not at every frame.
+static constexpr float kMenuMusicRetrySeconds = 10.0f;
+
 void Game::updateMusic(float frameTime) {
     _areaMusic.setNight(isNightTime());
     _areaMusic.update(frameTime, _soundMode != SoundMode::AllPaused);
@@ -7130,7 +7137,18 @@ void Game::updateMusic(float frameTime) {
     if (_music && _music->isPlaying()) {
         return;
     }
-    _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(_musicResRef), AudioType::Music, kMusicSoundGroup);
+    if (_music && !_music->hasStartedSounding()) {
+        _music.reset();
+        _musicRetrySeconds = kMenuMusicRetrySeconds;
+    }
+    if (_musicRetrySeconds > 0.0f) {
+        _musicRetrySeconds -= frameTime;
+        return;
+    }
+    _music = playMusicTrack(_services, _musicResRef, AudioType::Music, kMusicSoundGroup);
+    if (!_music) {
+        _musicRetrySeconds = kMenuMusicRetrySeconds;
+    }
 }
 
 void Game::releaseInputOnModuleEntry() {

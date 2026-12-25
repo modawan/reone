@@ -337,6 +337,7 @@ public:
         std::function<void(const std::string &, uint32_t)> continuation);
     static void setCurrentScreen(Game &game, int screen);
     static void updateDeferredAutoPause(Game &game, float dt);
+    static void updateMusic(Game &game, float frameTime);
     static void setPartyCombatMode(Game &game, bool combatMode);
     static std::shared_ptr<Object> takeSightedTarget(
         Game &game,

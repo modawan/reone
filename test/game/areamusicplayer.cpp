@@ -29,6 +29,7 @@
 #include "reone/audio/source.h"
 #include "reone/game/areamusicplayer.h"
 #include "reone/game/game.h"
+#include "reone/game/musictrack.h"
 #include "reone/game/object/area.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/format/erfwriter.h"
@@ -42,6 +43,10 @@
 using namespace reone;
 using namespace reone::game;
 using namespace testing;
+
+void reone::game::TestGameModule::updateMusic(Game &game, float frameTime) {
+    game.updateMusic(frameTime);
+}
 
 namespace {
 
@@ -168,6 +173,90 @@ TEST(AreaMusicPlayer, ends_what_is_left_of_the_conversation_s_fade_on_arrival) {
 
     // then the track ends
     EXPECT_FALSE(track->isPlaying());
+}
+
+// An area's track is decoded as it plays, from the track opened for it, and
+// nothing of it is kept: a track that has ended and plays again is opened
+// again.
+TEST(AreaMusicPlayer, plays_an_area_s_track_decoded_as_it_plays_and_opens_it_again_to_play_it_again) {
+    // given an area whose track can be opened to be decoded as it plays
+    MusicFixture fixture;
+    auto &system = fixture.engine.services().system;
+    EXPECT_CALL(fixture.engine.resourceModule().audioClips(), open("mus_area"))
+        .Times(2)
+        .WillRepeatedly(InvokeWithoutArgs([&system]() {
+            return std::make_shared<audio::IncrementalClip>("mus_area", std::vector<audio::IncrementalClip::Source> {}, system.jobs, system.clock);
+        }));
+    std::vector<std::shared_ptr<audio::AudioSource>> played;
+    EXPECT_CALL(fixture.engine.audioModule().mixer(), playIncremental(NotNull(), audio::AudioType::Music, std::optional<int>(kMusicSoundGroup), _, false, _, _, _))
+        .Times(2)
+        .WillRepeatedly(InvokeWithoutArgs([&played]() {
+            auto track = std::make_shared<audio::AudioSource>(audio::silentClip());
+            track->startPaused();
+            played.push_back(track);
+            return track;
+        }));
+    AreaMusicPlayer player(fixture.engine.services());
+    player.init(false);
+    player.load(fixture.game->newArea());
+
+    // when it is arrived in
+    player.start();
+
+    // then the track plays from what was opened
+    ASSERT_EQ(1u, played.size());
+
+    // when it ends and the area's delay of five seconds passes
+    played[0]->stop();
+    player.update(0.01f);
+    player.update(5.0f);
+
+    // then it is opened again and plays from that
+    ASSERT_EQ(2u, played.size());
+    EXPECT_TRUE(played[1]->isPlaying());
+    EXPECT_TRUE(fixture.tracks.empty());
+}
+
+// A track plays as it was asked to: of its kind, in its group, looping or
+// not. A track with no name plays nothing and opens nothing.
+TEST(MusicTrack, plays_a_track_decoded_as_it_plays_as_it_was_asked_to_and_nothing_for_no_name) {
+    // given a track that can be opened to be decoded as it plays
+    MusicFixture fixture;
+    auto &system = fixture.engine.services().system;
+    EXPECT_CALL(fixture.engine.resourceModule().audioClips(), open("mus_loop")).WillOnce(InvokeWithoutArgs([&system]() {
+        return std::make_shared<audio::IncrementalClip>("mus_loop", std::vector<audio::IncrementalClip::Source> {}, system.jobs, system.clock);
+    }));
+    EXPECT_CALL(fixture.engine.resourceModule().audioClips(), open("")).Times(0);
+    auto track = std::make_shared<audio::AudioSource>(audio::silentClip());
+    EXPECT_CALL(fixture.engine.audioModule().mixer(), playIncremental(NotNull(), audio::AudioType::Movie, std::optional<int>(), _, true, _, _, _))
+        .WillOnce(Return(track));
+
+    // when it is played looping as movie audio with no group, and a track with no name is played
+    auto played = playMusicTrack(fixture.engine.services(), "mus_loop", audio::AudioType::Movie, std::nullopt, true);
+    auto none = playMusicTrack(fixture.engine.services(), "", audio::AudioType::Music, kMusicSoundGroup);
+
+    // then the first plays so, and the second is nothing
+    EXPECT_EQ(track, played);
+    EXPECT_EQ(nullptr, none);
+}
+
+// A track that cannot be opened to be decoded as it plays, as where there are
+// no workers to decode it on, is asked for whole, as other sounds are.
+TEST(AreaMusicPlayer, asks_for_a_track_whole_that_cannot_be_opened_to_be_decoded_as_it_plays) {
+    // given an area whose track cannot be opened to be decoded as it plays
+    MusicFixture fixture;
+    EXPECT_CALL(fixture.engine.resourceModule().audioClips(), open("mus_area")).WillOnce(Return(nullptr));
+    EXPECT_CALL(fixture.engine.audioModule().mixer(), playIncremental(_, _, _, _, _, _, _, _)).Times(0);
+    AreaMusicPlayer player(fixture.engine.services());
+    player.init(false);
+    player.load(fixture.game->newArea());
+
+    // when it is arrived in
+    player.start();
+
+    // then the track is asked for whole and plays
+    ASSERT_EQ(1u, fixture.tracks.size());
+    EXPECT_TRUE(fixture.tracks[0]->isPlaying());
 }
 
 namespace {
@@ -466,4 +555,121 @@ TEST_F(AmbientLoopTest, a_clip_the_workers_have_no_room_for_is_given_up_once) {
 
     // The clip goes before the workers it was asked of.
     player.unload();
+}
+
+namespace {
+
+// A track decoded as it plays that the device never starts on, as when the
+// device has dropped out. It plays until it is stopped.
+std::shared_ptr<audio::AudioSource> unheardTrack(const std::string &name, SystemServices &system) {
+    auto clip = std::make_shared<audio::IncrementalClip>(name, std::vector<audio::IncrementalClip::Source> {}, system.jobs, system.clock);
+    auto track = std::make_shared<audio::AudioSource>(clip, nullptr);
+    track->startPaused();
+    return track;
+}
+
+std::shared_ptr<audio::IncrementalClip> openedTrack(const std::string &name, SystemServices &system) {
+    return std::make_shared<audio::IncrementalClip>(name, std::vector<audio::IncrementalClip::Source> {}, system.jobs, system.clock);
+}
+
+} // namespace
+
+// An area's track that ends without ever sounding could not play, and is tried
+// again after ten seconds, not after the area's delay of five.
+TEST(AreaMusicPlayer, tries_a_track_that_ended_without_sounding_again_after_ten_seconds_and_not_after_the_area_s_delay) {
+    // given an area whose track plays but does not sound
+    MusicFixture fixture;
+    auto &system = fixture.engine.services().system;
+    ON_CALL(fixture.engine.resourceModule().audioClips(), open("mus_area")).WillByDefault(InvokeWithoutArgs([&system]() {
+        return openedTrack("mus_area", system);
+    }));
+    std::vector<std::shared_ptr<audio::AudioSource>> played;
+    ON_CALL(fixture.engine.audioModule().mixer(), playIncremental(_, audio::AudioType::Music, _, _, _, _, _, _))
+        .WillByDefault(InvokeWithoutArgs([&system, &played]() {
+            played.push_back(unheardTrack("mus_area", system));
+            return played.back();
+        }));
+    AreaMusicPlayer player(fixture.engine.services());
+    player.init(false);
+    player.load(fixture.game->newArea());
+    player.start();
+    ASSERT_EQ(1u, played.size());
+
+    // when it ends unheard and the area's delay passes
+    played[0]->stop();
+    player.update(0.01f);
+    player.update(5.0f);
+
+    // then it has not been tried again
+    EXPECT_EQ(1u, played.size());
+
+    // when ten seconds have passed
+    player.update(5.0f);
+
+    // then it is tried again
+    EXPECT_EQ(2u, played.size());
+}
+
+// Menu music whose track ends without ever sounding, as when the device has
+// dropped out, is tried again after ten seconds and not at every frame.
+TEST(MenuMusic, tries_a_track_that_ended_without_sounding_again_after_ten_seconds_and_not_at_every_frame) {
+    // given menu music whose track plays but does not sound
+    MusicFixture fixture;
+    auto &system = fixture.engine.services().system;
+    ON_CALL(fixture.engine.resourceModule().audioClips(), open("mus_menu")).WillByDefault(InvokeWithoutArgs([&system]() {
+        return openedTrack("mus_menu", system);
+    }));
+    std::vector<std::shared_ptr<audio::AudioSource>> played;
+    ON_CALL(fixture.engine.audioModule().mixer(), playIncremental(_, audio::AudioType::Music, _, _, _, _, _, _))
+        .WillByDefault(InvokeWithoutArgs([&system, &played]() {
+            played.push_back(unheardTrack("mus_menu", system));
+            return played.back();
+        }));
+    fixture.game->playMusic("mus_menu");
+    TestGameModule::updateMusic(*fixture.game, 0.0f);
+    ASSERT_EQ(1u, played.size());
+
+    // when it ends unheard and frames go by for nine and a half seconds
+    played[0]->stop();
+    for (int i = 0; i < 19; ++i) {
+        TestGameModule::updateMusic(*fixture.game, 0.5f);
+    }
+
+    // then it has not been tried again
+    EXPECT_EQ(1u, played.size());
+
+    // when another second goes by
+    TestGameModule::updateMusic(*fixture.game, 0.5f);
+    TestGameModule::updateMusic(*fixture.game, 0.5f);
+
+    // then it is tried again
+    EXPECT_EQ(2u, played.size());
+}
+
+// Menu music that was heard starts again as soon as it ends.
+TEST(MenuMusic, starts_a_track_that_was_heard_again_as_soon_as_it_ends) {
+    // given menu music that plays and is heard
+    MusicFixture fixture;
+    auto &system = fixture.engine.services().system;
+    ON_CALL(fixture.engine.resourceModule().audioClips(), open("mus_menu")).WillByDefault(InvokeWithoutArgs([&system]() {
+        return openedTrack("mus_menu", system);
+    }));
+    std::vector<std::shared_ptr<audio::AudioSource>> played;
+    ON_CALL(fixture.engine.audioModule().mixer(), playIncremental(_, audio::AudioType::Music, _, _, _, _, _, _))
+        .WillByDefault(InvokeWithoutArgs([&played]() {
+            auto track = std::make_shared<audio::AudioSource>(audio::silentClip());
+            track->startPaused();
+            played.push_back(track);
+            return track;
+        }));
+    fixture.game->playMusic("mus_menu");
+    TestGameModule::updateMusic(*fixture.game, 0.0f);
+    ASSERT_EQ(1u, played.size());
+
+    // when it ends
+    played[0]->stop();
+    TestGameModule::updateMusic(*fixture.game, 0.016f);
+
+    // then it starts again at once
+    EXPECT_EQ(2u, played.size());
 }
