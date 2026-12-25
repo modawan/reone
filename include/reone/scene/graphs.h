@@ -48,19 +48,11 @@ class ISceneGraphs {
 public:
     virtual ~ISceneGraphs() = default;
 
+    /** Makes the scene of the name if there is none. */
     virtual void reserve(std::string name) = 0;
-    // Replace one scene, releasing its node arena as well as its roots.
-    virtual void reset(std::string name) = 0;
-    /**
-     * Replaces one scene as reset does, the new scene keeping the old one's
-     * render pipeline, so a scene built again at the same size does not make
-     * its render targets again.
-     */
-    virtual void renew(std::string name) = 0;
     /**
      * Drops one scene, with its render pipeline unless another scene renders
-     * through it; a scene of that name is made again by reserve, reset or
-     * renew.
+     * through it; a scene of that name is made again by reserve.
      */
     virtual void remove(const std::string &name) = 0;
 
@@ -94,8 +86,6 @@ public:
     }
 
     void reserve(std::string name) override;
-    void reset(std::string name) override;
-    void renew(std::string name) override;
     void remove(const std::string &name) override;
     void setBlendedModelOrder(BlendedModelOrder order) override;
 
@@ -129,7 +119,6 @@ private:
     std::map<std::tuple<RendererType, int, int>, std::weak_ptr<IRenderPipeline>> _sharedRenderPipelines;
 
     std::shared_ptr<IRenderPipeline> sharedRenderPipeline(RendererType type, glm::ivec2 size);
-    void dropFramebufferBindings();
 };
 
 } // namespace scene

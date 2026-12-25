@@ -149,7 +149,7 @@ void PortraitSelection::buildHeadView() {
     _characterIdle.stop();
     _headCreatures.clear();
     _headCreature.reset();
-    auto &sceneGraph = newViewGraph(kScenePortraitSelect);
+    auto &sceneGraph = emptyViewGraph(kScenePortraitSelect);
     showLightView(
         *_controls.LBL_HEAD, sceneGraph, light,
         [](ModelSceneNode &model) {

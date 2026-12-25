@@ -550,7 +550,7 @@ void CharacterMenu::refresh3D() {
     if (!character || (_shownCreature && _shownCharacter.lock() == character && _shownGoodEvil == character->goodEvil())) {
         return;
     }
-    auto &sceneGraph = newViewGraph(kSceneCharacter);
+    auto &sceneGraph = emptyViewGraph(kSceneCharacter);
     _shownCreature = newShownCreature(sceneGraph, *character);
     _shownCharacter = character;
     _shownGoodEvil = character->goodEvil();

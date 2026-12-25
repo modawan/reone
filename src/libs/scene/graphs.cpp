@@ -27,10 +27,6 @@ void SceneGraphs::reserve(std::string name) {
     if (_scenes.count(name) > 0) {
         return;
     }
-    reset(std::move(name));
-}
-
-void SceneGraphs::reset(std::string name) {
     auto scene = std::make_unique<SceneGraph>(
         name,
         _renderPipelineFactory,
@@ -44,10 +40,6 @@ void SceneGraphs::reset(std::string name) {
             return sharedRenderPipeline(type, size);
         });
     }
-
-    if (_scenes.count(name)) {
-        dropFramebufferBindings();
-    }
     _scenes[name] = std::move(scene);
 }
 
@@ -58,30 +50,16 @@ void SceneGraphs::setBlendedModelOrder(BlendedModelOrder order) {
     }
 }
 
-void SceneGraphs::renew(std::string name) {
-    // The old scene lives until its pipeline is handed over.
-    auto old = _scenes.find(name);
-    std::shared_ptr<SceneGraph> previous = old != _scenes.end() ? old->second : nullptr;
-    reset(name);
-    if (previous) {
-        _scenes.at(name)->takeRenderPipeline(*previous);
-    }
-}
-
 void SceneGraphs::remove(const std::string &name) {
     auto scene = _scenes.find(name);
     if (scene == _scenes.end()) {
         return;
     }
-    dropFramebufferBindings();
-    _scenes.erase(scene);
-}
-
-void SceneGraphs::dropFramebufferBindings() {
     // The graphics context caches references to framebuffer objects. Drop
     // those bindings before destroying a scene's render targets.
     _graphicsSvc.context.resetReadFramebuffer();
     _graphicsSvc.context.resetDrawFramebuffer();
+    _scenes.erase(scene);
 }
 
 std::shared_ptr<IRenderPipeline> SceneGraphs::sharedRenderPipeline(RendererType type, glm::ivec2 size) {

@@ -313,11 +313,8 @@ void MainMenu::refreshScene() {
         showMenu(true);
     }
 
-    // clear() drops roots but keeps the node arena. Replace only this scene so
-    // repeated returns also release obsolete emitters, cameras and listeners.
     _leader.reset();
-    _services.scene.graphs.reset(kSceneMainMenu);
-    auto &sceneGraph = _services.scene.graphs.get(kSceneMainMenu);
+    auto &sceneGraph = emptyViewGraph(kSceneMainMenu);
     const auto &state = _game.options().game.menuPresentation;
     auto model = _services.resource.models.get(state.modelResRef(_game.isTSL()));
     if (!model) {
