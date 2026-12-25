@@ -232,7 +232,6 @@ public:
     Stats stats() const;
 
 private:
-    struct Slot;
     struct State;
 
     IJobService &_jobs;
@@ -247,7 +246,6 @@ private:
     std::shared_ptr<Job> submit(const std::string &name, std::shared_ptr<IResources> view, JobPriority priority);
 
     static void read(State &state, const std::shared_ptr<IResources> &view, const std::shared_ptr<MemoryBudget> &budget, const Held *heldSuperModels, TexturePreparation *textures, std::string name, const JobContext &context);
-    static std::string readClaimed(State &state, Slot &slot, const std::shared_ptr<IResources> &view, const std::shared_ptr<MemoryBudget> &budget, TexturePreparation *textures, const std::string &name);
 };
 
 class Models : public IModels, boost::noncopyable {
