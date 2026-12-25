@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "../fixtures/audio.h"
+#include "../fixtures/system.h"
 
 #include "reone/audio/clip.h"
 #include "reone/audio/context.h"
@@ -492,7 +493,7 @@ TEST(AudioMixer, sound_decoded_as_it_plays_stays_in_sound_while_the_mixer_is_not
     JobServiceOptions workers;
     workers.workers = 1;
     JobService jobs(workers);
-    Clock clock;
+    MockClock clock;
     AudioMixer mixer(options, context);
     TestSound::Script script;
     script.length = 44100 * 4;
@@ -621,7 +622,7 @@ protected:
     AudioOptions options;
     Context openAL;
     NiceMock<MockContext> context;
-    Clock clock;
+    MockClock clock;
     glm::vec3 listener {0.0f};
     std::unique_ptr<JobService> jobs;
     std::shared_ptr<TestSound> sound;

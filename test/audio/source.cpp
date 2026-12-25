@@ -33,6 +33,12 @@ using namespace reone;
 using namespace reone::audio;
 using namespace reone::test;
 
+// A clip decoded whole has sounded once it is there and lasts any time.
+TEST(AudioSource, says_a_clip_decoded_whole_has_started_sounding_once_it_is_there_and_lasts_any_time) {
+    EXPECT_TRUE(AudioSource(silentClip()).hasStartedSounding());
+    EXPECT_FALSE(AudioSource(std::make_shared<AudioClip>()).hasStartedSounding());
+}
+
 TEST(AudioSource, puts_a_clip_in_one_buffer_only_where_its_frames_are_alike_and_come_to_no_more_than_one_holds) {
     // Three frames of ten samples of 16-bit stereo: 120 bytes.
     const SampleFormat format {2, 44100, SampleType::Int16};
@@ -498,6 +504,70 @@ TEST_F(IncrementalSource, goes_on_after_running_out_with_a_stretch_in_one_format
     auto rest = whereWentOn(*mus, *fifth + samplesIn(0.2f), samplesIn(3.2f), samplesIn(1.0f));
     ASSERT_TRUE(rest.has_value());
     EXPECT_TRUE(nothingFrom(*fifth + samplesIn(0.2f) + kTail, *rest));
+}
+
+// Running out is seen at the first look after it, however late that is. The
+// time the sound was not heard is counted from when the device was due to run
+// out, so a late look does not hide it.
+TEST_F(IncrementalSource, counts_the_time_not_heard_after_running_out_from_when_the_device_was_due_to_run_out) {
+    auto mus = sound(60.0f);
+    mus->holdAt(samplesIn(3.0f));
+    play(mus);
+    // The clock keeps time with what the device has played.
+    auto keepTime = [this]() { _clock.now = static_cast<uint64_t>(_played.size()) * 1000000 / kRate; };
+    for (int i = 0; i < 5000 && !mus->held(); ++i) {
+        keepTime();
+        frame(false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(mus->held());
+
+    // The device plays out all it holds and goes on for seconds with no look.
+    stall(samplesIn(5.0f));
+    keepTime();
+    moveOn();
+    ASSERT_LE(1, _clip->stats().underruns);
+    mus->hold(false);
+    for (int played = 0; played < samplesIn(3.0f); played += kFrame) {
+        keepTime();
+        frame();
+    }
+
+    // What was counted is the time the device played nothing of the sound,
+    // the five seconds' stall included: every stretch of nothing longer than
+    // the device's fades, from the first sound on.
+    float silent = 0.0f;
+    size_t zeros = 0;
+    for (size_t i = firstSound(); i <= _played.size(); ++i) {
+        if (i < _played.size() && _played[i] == 0.0f) {
+            ++zeros;
+            continue;
+        }
+        if (zeros > 2 * kFade && i < _played.size()) {
+            silent += zeros / static_cast<float>(kRate);
+        }
+        zeros = 0;
+    }
+    EXPECT_LT(2.0f, silent);
+    EXPECT_NEAR(silent, _clip->stats().silentSeconds, kTail / static_cast<float>(kRate));
+}
+
+// A sound decoded as it plays has no length, so whether it has been heard is
+// asked of its source: not until the device has started on it, and still so
+// once it is stopped.
+TEST_F(IncrementalSource, says_it_has_started_sounding_once_the_device_plays_it_though_it_has_no_length) {
+    auto mus = sound(4.0f);
+    auto &source = play(mus);
+    EXPECT_FALSE(source.hasStartedSounding());
+
+    frames(1.0f);
+
+    EXPECT_TRUE(source.isPlaying());
+    EXPECT_TRUE(source.hasStartedSounding());
+    EXPECT_EQ(0.0f, source.duration());
+
+    source.stop();
+    EXPECT_TRUE(source.hasStartedSounding());
 }
 
 TEST_F(IncrementalSource, set_not_to_loop_plays_nothing_of_the_next_time_through_that_waited_for_the_device_in_another_format) {
