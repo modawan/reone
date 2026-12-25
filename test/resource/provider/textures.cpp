@@ -506,7 +506,15 @@ TEST_F(TexturesDecodedAhead, the_textures_a_texture_names_are_asked_for_before_i
         }
     };
 
-    ahead->request("wall", TextureUsage::MainTex, view());
+    // The wall is read once this thread is done handing its job over: until
+    // then this thread could hand over the next one too.
+    _through = view();
+    Order order;
+    test::Gate reached;
+    test::Gate release;
+    OpensOnLeaving opens {release};
+    ahead->request("wall", TextureUsage::MainTex, notingReads(order, "wall", &reached, &release));
+    release.open();
     EXPECT_TRUE(comesAbout([&]() { return ahead->stats().untaken == 3; }));
     _jobs->shutdown();
 
