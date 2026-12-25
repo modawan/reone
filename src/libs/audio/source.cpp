@@ -567,6 +567,7 @@ std::optional<float> AudioSource::moveOn() {
         alSourcePlay(_source);
         alGetSourcei(_source, AL_SOURCE_STATE, &state);
         if (state == AL_PLAYING) {
+            _sounded = true;
             if (_ranOut) {
                 _ranOut = false;
                 _incremental->recovered();
@@ -595,6 +596,7 @@ std::optional<float> AudioSource::moveOn() {
     if (state == AL_PLAYING) {
         // The device comes to the end of what it holds. By then the sound
         // has ended, goes on in another format, or has run out.
+        _incremental->devicePlaysFor(toPlay / _pitch);
         by(toPlay / _pitch);
         if (untilMoreIsAskedFor) {
             by(*untilMoreIsAskedFor);
@@ -713,6 +715,11 @@ void AudioSource::stop() {
 
 float AudioSource::duration() const {
     return _stream ? _stream->duration() : 0.0f;
+}
+
+bool AudioSource::hasStartedSounding() const {
+    auto lock = lockIncremental();
+    return _incremental ? _sounded : duration() > 0.0f;
 }
 
 size_t AudioSource::deviceBytes() const {

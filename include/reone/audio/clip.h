@@ -175,6 +175,12 @@ public:
         int jobs {0};
         /** Times the device ran out of the sound while it was playing. */
         int underruns {0};
+        /**
+         * Seconds the sound was not heard after the device ran out of it, until
+         * it played again: from when the device was due to come to the end of
+         * what it held, not from when that was seen.
+         */
+        float silentSeconds {0.0f};
     };
 
     /**
@@ -249,6 +255,11 @@ public:
      */
     void close();
 
+    /**
+     * The device plays the sound and has \p seconds of it yet to play, at the
+     * pace it plays: when it is due to run out, if nothing more reaches it.
+     */
+    void devicePlaysFor(float seconds);
     /** The device ran out of the sound while it was playing. */
     void underran();
     /** The sound plays again after running out. */
@@ -289,6 +300,9 @@ private:
     bool _paused {false};
     /** When the workers first had no room for the sound while it was not heard. */
     std::optional<uint64_t> _starvedAt;
+    /** When the device, as last seen playing, is to come to the end of what it holds. */
+    std::optional<uint64_t> _dueOutAt;
+    /** When the device ran out of the sound, as near as is known. */
     std::optional<uint64_t> _underranAt;
     Stats _stats;
 

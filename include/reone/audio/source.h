@@ -187,6 +187,12 @@ public:
 
     /** How long the clip lasts; 0 while it is still being decoded, and for a sound decoded as it plays. */
     float duration() const;
+    /**
+     * Whether the sound has reached the device: a clip decoded whole once it is
+     * there and lasts any time, a sound decoded as it plays once the device has
+     * started on it. It stays so once the source is stopped.
+     */
+    bool hasStartedSounding() const;
 
     /** How much of a sound decoded as it plays the device holds, in bytes of samples. */
     size_t deviceBytes() const;
@@ -267,6 +273,8 @@ private:
     bool _playedOut {false};
     /** The device ran out of the sound and has not started on it again. */
     bool _ranOut {false};
+    /** The device has started on the sound decoded as it plays. */
+    bool _sounded {false};
 
     void deinit();
     /** Gives the clip to the OpenAL source: whole in one buffer, or the first frames queued. */

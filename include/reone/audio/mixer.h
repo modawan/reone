@@ -190,6 +190,24 @@ public:
         std::optional<glm::vec3> position = std::nullopt,
         std::optional<SoundDistances> distances = std::nullopt,
         std::optional<float> pitchVariance = std::nullopt) = 0;
+
+    /**
+     * Plays a sound decoded as it plays, as play tells. The mixer's feed
+     * keeps it in sound from then on, whatever the thread that renders the
+     * mixer is doing. That thread still decides everything about it, and
+     * learns at a render that it has ended.
+     *
+     * @return the source, played or not, or none when there is no clip to play
+     */
+    virtual std::shared_ptr<AudioSource> playIncremental(
+        std::shared_ptr<IncrementalClip> clip,
+        AudioType type,
+        std::optional<int> group,
+        float gain = 1.0f,
+        bool loop = false,
+        std::optional<glm::vec3> position = std::nullopt,
+        std::optional<SoundDistances> distances = std::nullopt,
+        std::optional<float> pitchVariance = std::nullopt) = 0;
 };
 
 class AudioMixer : public IAudioMixer, boost::noncopyable {
@@ -254,12 +272,6 @@ public:
         std::optional<SoundDistances> distances = std::nullopt,
         std::optional<float> pitchVariance = std::nullopt) override;
 
-    /**
-     * Plays a sound decoded as it plays, as play tells. The mixer's feed
-     * keeps it in sound from then on, whatever the thread that renders the
-     * mixer is doing. That thread still decides everything about it, and
-     * learns at a render that it has ended.
-     */
     std::shared_ptr<AudioSource> playIncremental(
         std::shared_ptr<IncrementalClip> clip,
         AudioType type,
@@ -268,7 +280,7 @@ public:
         bool loop = false,
         std::optional<glm::vec3> position = std::nullopt,
         std::optional<SoundDistances> distances = std::nullopt,
-        std::optional<float> pitchVariance = std::nullopt);
+        std::optional<float> pitchVariance = std::nullopt) override;
 
 private:
     struct ActiveSource {

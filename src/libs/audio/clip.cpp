@@ -289,6 +289,10 @@ void IncrementalClip::setPaused(bool paused) {
         // The wait for the workers begins again.
         _starvedAt.reset();
     }
+    if (paused) {
+        // A paused device is not running down what it holds.
+        _dueOutAt.reset();
+    }
     _paused = paused;
 }
 
@@ -412,9 +416,19 @@ void IncrementalClip::submit() {
     }
 }
 
+void IncrementalClip::devicePlaysFor(float seconds) {
+    _dueOutAt = _clock.micros() + static_cast<uint64_t>(seconds * 1e6f);
+}
+
+// Running out is seen at the first look after it happened, which may be well
+// after, when the looks are late. The silence is counted from when the device
+// was due to run out, as last seen playing, so that it is not the time from
+// the look to the restart alone.
 void IncrementalClip::underran() {
     ++_stats.underruns;
-    _underranAt = _clock.micros();
+    const uint64_t now = _clock.micros();
+    _underranAt = _dueOutAt ? std::min(*_dueOutAt, now) : now;
+    _dueOutAt.reset();
     warn("Sound " + _name + " ran out on the device", LogChannel::Audio);
 }
 
@@ -422,7 +436,9 @@ void IncrementalClip::recovered() {
     if (!_underranAt) {
         return;
     }
-    warn(str(boost::format("Sound %s plays again after %.3f s of nothing") % _name % ((_clock.micros() - *_underranAt) / 1e6)), LogChannel::Audio);
+    const float silent = (_clock.micros() - *_underranAt) / 1e6f;
+    _stats.silentSeconds += silent;
+    warn(str(boost::format("Sound %s plays again after %.3f s of nothing") % _name % silent), LogChannel::Audio);
     _underranAt.reset();
 }
 
