@@ -21,8 +21,6 @@
 #include <array>
 #include <stack>
 
-#include "glm/gtx/intersect.hpp"
-
 #include "reone/audio/di/services.h"
 #include "reone/audio/mixer.h"
 #include "reone/game/di/services.h"
@@ -36,7 +34,6 @@
 #include "reone/game/savedruntime.h"
 #include "reone/game/script/runner.h"
 #include "reone/graphics/animation.h"
-#include "reone/graphics/mesh.h"
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/types.h"
 #include "reone/resource/di/services.h"
@@ -48,6 +45,7 @@
 #include "reone/scene/graphs.h"
 #include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"
+#include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
 #include "reone/system/logutil.h"
@@ -164,65 +162,12 @@ void playOrRestart(ModelSceneNode &model, const std::string &name, int flags) {
  * rate active throughout flight would create a continuous explosion trail. Keep the visible
  * bolt mesh unchanged.
  */
-void silenceEmitters(SceneNode &node, bool silent = true) {
-    for (auto &child : node.children()) {
-        if (child->type() == SceneNodeType::Emitter) {
-            child->setEnabled(!silent);
-            continue;
+void silenceEmitters(ModelSceneNode &model, bool silent = true) {
+    model.forEachBelow([silent](SceneNode &node) {
+        if (node.type() == SceneNodeType::Emitter) {
+            node.setEnabled(!silent);
         }
-        silenceEmitters(*child, silent);
-    }
-}
-
-// The nearest point where a segment crosses a mesh of the model at or under
-// \p node, with the face's normal and the mesh's name. Attached models are
-// models of their own and are not searched.
-void intersectMeshes(const SceneNode &node,
-                     const glm::vec3 &from,
-                     const glm::vec3 &to,
-                     std::optional<std::pair<float, Turret::BulletHit>> &nearest) {
-    if (node.type() == SceneNodeType::Mesh) {
-        const auto &meshNode = static_cast<const ModelNodeSceneNode &>(node);
-        auto mesh = meshNode.modelNode().mesh();
-        if (mesh && mesh->mesh && !mesh->skin && !mesh->saber) {
-            const glm::vec3 localFrom {meshNode.absoluteTransformInverse() * glm::vec4(from, 1.0f)};
-            const glm::vec3 localTo {meshNode.absoluteTransformInverse() * glm::vec4(to, 1.0f)};
-            const float length = glm::length(localTo - localFrom);
-            float boxDistance = 0.0f;
-            if (length > 0.0f) {
-                const glm::vec3 dir {(localTo - localFrom) / length};
-                if (mesh->mesh->aabb().raycast(localFrom, 1.0f / dir, length, boxDistance)) {
-                    const auto &vertices = mesh->mesh->vertices();
-                    for (const auto &face : mesh->mesh->faces()) {
-                        const auto &a = vertices[face.vertices[0]].position;
-                        const auto &b = vertices[face.vertices[1]].position;
-                        const auto &c = vertices[face.vertices[2]].position;
-                        glm::vec2 barycentric {0.0f};
-                        float distance = 0.0f;
-                        if (!glm::intersectRayTriangle(localFrom, dir, a, b, c, barycentric, distance) ||
-                            distance < 0.0f || distance > length) {
-                            continue;
-                        }
-                        const float fraction = distance / length;
-                        if (nearest && nearest->first <= fraction) {
-                            continue;
-                        }
-                        Turret::BulletHit hit;
-                        hit.position = from + (to - from) * fraction;
-                        glm::vec3 normal = glm::mat3(meshNode.absoluteTransform()) * glm::cross(b - a, c - a);
-                        hit.normal = glm::length2(normal) > 0.0f ? glm::normalize(normal) : glm::vec3(0.0f, 0.0f, 1.0f);
-                        hit.part = meshNode.modelNode().name();
-                        nearest = std::make_pair(fraction, std::move(hit));
-                    }
-                }
-            }
-        }
-    }
-    for (auto &child : node.children()) {
-        if (child->type() == SceneNodeType::Mesh || child->type() == SceneNodeType::Dummy) {
-            intersectMeshes(*child, from, to, nearest);
-        }
-    }
+    });
 }
 
 } // namespace
@@ -1426,19 +1371,21 @@ std::optional<Turret::BulletHit> Turret::bulletHits(const Bullet &bullet, const 
     const glm::vec3 movement = target.velocity * dt;
     const glm::vec3 from = bullet.sim.previousPosition - target.velocity * (dt - bullet.step);
     const glm::vec3 to = bullet.sim.position - movement;
-    std::optional<std::pair<float, BulletHit>> nearest;
+    const std::string part = _game.isTSL() ? "" : "hitbullet";
+    std::optional<ModelSceneNode::SegmentHit> nearest;
     for (const auto &model : target.models) {
-        if (_game.isTSL()) {
-            intersectMeshes(*model, from, to, nearest);
-        } else if (auto part = model->getNodeByName("hitbullet")) {
-            intersectMeshes(*part, from, to, nearest);
+        const auto hit = model->findSegmentHit(from, to, part);
+        if (hit && (!nearest || hit->share < nearest->share)) {
+            nearest = hit;
         }
     }
     if (!nearest) {
         return std::nullopt;
     }
-    nearest->second.position += movement;
-    return nearest->second;
+    return BulletHit {
+        .position = from + (to - from) * nearest->share + movement,
+        .normal = nearest->normal,
+        .part = nearest->mesh->modelNode().name()};
 }
 
 // Each bullet, last to first, is checked against the player, then the listed

@@ -31,6 +31,8 @@
 #include "reone/scene/graphs.h"
 #include "reone/scene/hook.h"
 #include "reone/scene/node/emitter.h"
+#include "reone/scene/node/light.h"
+#include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
 #include "reone/scene/node/walkmesh.h"
@@ -203,6 +205,13 @@ TEST(ModelSceneNode, should_build_from_model) {
     auto emitterSceneNode = modelSceneNode->getNodeByName("emitter_node");
     EXPECT_TRUE(static_cast<bool>(emitterSceneNode));
     EXPECT_EQ(static_cast<int>(SceneNodeType::Emitter), static_cast<int>(emitterSceneNode->type()));
+
+    ASSERT_EQ(1ll, modelSceneNode->meshes().size());
+    EXPECT_EQ(meshSceneNode, static_cast<ModelNodeSceneNode *>(modelSceneNode->meshes().front()));
+    ASSERT_EQ(1ll, modelSceneNode->lights().size());
+    EXPECT_EQ(lightSceneNode, static_cast<ModelNodeSceneNode *>(modelSceneNode->lights().front()));
+    ASSERT_EQ(1ll, modelSceneNode->emitters().size());
+    EXPECT_EQ(emitterSceneNode, static_cast<ModelNodeSceneNode *>(modelSceneNode->emitters().front()));
 }
 
 namespace {
@@ -2248,6 +2257,39 @@ TEST(ModelSceneNode, should_give_an_attachment_only_when_it_is_a_model) {
     EXPECT_EQ(nullptr, body->getAttachment("root"));
 }
 
+TEST(ModelSceneNode, should_tell_where_and_on_which_mesh_a_segment_first_meets_it) {
+    TestScene test;
+    const glm::quat unrotated(1.0f, 0.0f, 0.0f, 0.0f);
+    auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), unrotated, true, nullptr);
+    addSquareNode(*root, 1);
+    auto part = std::make_shared<ModelNode>(2, "part", glm::vec3(2.0f, 0.0f, 0.0f), unrotated, true, root.get());
+    root->addChild(part);
+    addSquareNode(*part, 3);
+    auto node = test.scene->newModel(std::make_shared<Model>("model", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Placeable);
+    const glm::vec3 from(-10.0f, 0.1f, 0.0f);
+    const glm::vec3 to(10.0f, 0.1f, 0.0f);
+
+    auto hit = node->findSegmentHit(from, to);
+    ASSERT_TRUE(hit);
+    EXPECT_FLOAT_EQ(0.5f, hit->share);
+    EXPECT_EQ(node->meshes()[0], hit->mesh);
+    EXPECT_EQ(glm::vec3(-1.0f, 0.0f, 0.0f), hit->normal);
+
+    hit = node->findSegmentHit(from, to, "part");
+    ASSERT_TRUE(hit);
+    EXPECT_FLOAT_EQ(0.6f, hit->share);
+    EXPECT_EQ(node->meshes()[1], hit->mesh);
+    EXPECT_FALSE(node->findSegmentHit(from, to, "no_such_part"));
+
+    // Turned half round, its part comes first and faces the other way.
+    node->setLocalTransform(glm::rotate(glm::pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f)));
+    hit = node->findSegmentHit(from, to);
+    ASSERT_TRUE(hit);
+    EXPECT_FLOAT_EQ(0.4f, hit->share);
+    EXPECT_EQ(node->meshes()[1], hit->mesh);
+    EXPECT_NEAR(1.0f, hit->normal.x, 1e-5f);
+}
+
 namespace {
 
 // A body that wears a head, which wears a mask, and a spark that only hangs
@@ -2336,6 +2378,15 @@ TEST(ModelSceneNode, should_pass_its_clips_on_to_what_it_wears_and_not_to_what_o
         EXPECT_FALSE(worn->animationChannels().front().transition) << worn->model().name();
     }
     EXPECT_TRUE(fixture.spark->animationChannels().front().transition);
+}
+
+TEST(ModelSceneNode, should_list_the_parts_of_the_model_it_shows_and_not_those_of_models_on_it) {
+    DressedBodyFixture fixture;
+    EXPECT_EQ(1u, fixture.body->meshes().size());
+
+    fixture.body->setModel(makeHookedModel("bare", {}));
+
+    EXPECT_TRUE(fixture.body->meshes().empty());
 }
 
 TEST(ModelSceneNode, should_be_as_big_and_be_hit_as_what_it_wears_and_not_as_what_only_hangs_from_it) {

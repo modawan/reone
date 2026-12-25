@@ -414,7 +414,7 @@ private:
     std::shared_ptr<graphics::Animation> _stuntAnimation;
     std::shared_ptr<scene::WalkmeshSceneNode> _walkmesh;
     /** The placeable light its appearance carries, if any. */
-    std::shared_ptr<scene::SceneNode> _light;
+    std::shared_ptr<scene::ModelSceneNode> _light;
 
     // Scripts
 

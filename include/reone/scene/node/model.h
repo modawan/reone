@@ -46,7 +46,10 @@ class Uniforms;
 
 namespace scene {
 
+class EmitterSceneNode;
 class Hook;
+class LightSceneNode;
+class MeshSceneNode;
 
 class ModelSceneNode : public SceneNode, public std::enable_shared_from_this<ModelSceneNode> {
 public:
@@ -85,6 +88,13 @@ public:
         All,    /**< drawn or not */
         Drawn,  /**< see-through ones too */
         Opaque, /**< drawn, and not see-through */
+    };
+
+    /** Where a segment first meets a model. */
+    struct SegmentHit {
+        float share {0.0f};      /**< of the segment's length */
+        glm::vec3 normal {0.0f}; /**< of the face as the mesh is posed, by the order of its corners; of length 1 */
+        const MeshSceneNode *mesh {nullptr};
     };
 
     struct AnimationStateFlags {
@@ -211,6 +221,12 @@ public:
     /** The first node with the number, or null. */
     ModelNodeSceneNode *getNodeByNumber(uint16_t number);
     ModelNodeSceneNode *getNodeByName(const std::string &name);
+    /** The model's own meshes, in the order of its nodes. Those of the models on it are theirs. */
+    const std::vector<MeshSceneNode *> &meshes() const { return _meshes; }
+    /** The model's own lights, as meshes gives its meshes. */
+    const std::vector<LightSceneNode *> &lights() const { return _lights; }
+    /** The model's own emitters, as meshes gives its meshes. */
+    const std::vector<EmitterSceneNode *> &emitters() const { return _emitters; }
     /** The hook at the node of the name, or one that is gone when there is no such node. */
     Hook findHook(const std::string &name);
     /** The hook at the model's root node. */
@@ -218,12 +234,14 @@ public:
 
     /**
      * Where the segment from \p from to \p to first meets a triangle of the
-     * model's own meshes as they are posed, as a share of its length; none
-     * when it meets none. Skinned meshes, lightsaber blades and attached
-     * models are not tested; of the others, those \p meshes names are. With
-     * \p frontFacesOnly, a triangle is met only from the side its face normal
-     * points to.
+     * model's own meshes as they are posed; none when it meets none. Skinned
+     * meshes, lightsaber blades and attached models are not tested; of the
+     * others, those \p meshes names are, and with \p under only those at or
+     * below the node of that name. With \p frontFacesOnly, a triangle is met
+     * only from the side its face normal points to.
      */
+    std::optional<SegmentHit> findSegmentHit(const glm::vec3 &from, const glm::vec3 &to, const std::string &under = "", SegmentMeshes meshes = SegmentMeshes::All, bool frontFacesOnly = false) const;
+    /** The share of its length at which the segment first meets the model, as findSegmentHit gives it. */
     std::optional<float> intersectSegment(const glm::vec3 &from, const glm::vec3 &to, SegmentMeshes meshes = SegmentMeshes::All, bool frontFacesOnly = false) const;
     /**
      * Where the segment first meets one of the shown models attached to this
@@ -463,6 +481,9 @@ private:
     // Lookups
 
     std::vector<ModelNodeSceneNode *> _nodes; /**< by index (ModelNode::index) */
+    std::vector<MeshSceneNode *> _meshes;
+    std::vector<LightSceneNode *> _lights;
+    std::vector<EmitterSceneNode *> _emitters;
     std::unordered_map<std::string, ModelNodeSceneNode *> _nodeByName;
     std::unordered_map<std::string, SceneNode *> _attachments;
 

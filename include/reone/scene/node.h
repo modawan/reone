@@ -18,6 +18,7 @@
 #pragma once
 
 #include "reone/graphics/aabb.h"
+#include "reone/system/functionref.h"
 
 #include "types.h"
 
@@ -76,6 +77,9 @@ public:
     SceneNode *parent() { return _parent; }
     const SceneNode *parent() const { return _parent; }
     const std::vector<SceneNode *> &children() const { return _children; }
+    /** Visits every node below this one in the order they are drawn: a node, then those below it. */
+    void forEachBelow(FunctionRef<void(SceneNode &)> visit);
+    void forEachBelow(FunctionRef<void(const SceneNode &)> visit) const;
     const graphics::AABB &aabb() const { return _aabb; }
     IUser *user() { return _user; }
     const IUser *user() const { return _user; }

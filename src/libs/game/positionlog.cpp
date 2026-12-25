@@ -54,25 +54,26 @@ static bool isShown(const SceneNode &node) {
     return node.isEnabled() && node.isRendered();
 }
 
-static void hashParts(const SceneNode &node, size_t &hash) {
+static size_t hashParts(const SceneNode &root) {
+    size_t hash = 0;
     const auto hashPart = [&hash](bool shown, const glm::mat4 &transform) {
         boost::hash_combine(hash, shown);
         visitTransform(transform, [&hash](float value) {
             boost::hash_combine(hash, std::bit_cast<uint32_t>(value));
         });
     };
-    for (const auto *child : node.children()) {
-        hashPart(isShown(*child), child->absoluteTransform());
-        hashParts(*child, hash);
-    }
-    if (node.type() == SceneNodeType::Emitter) {
-        const auto &emitter = static_cast<const EmitterSceneNode &>(node);
-        auto transform = emitter.absoluteTransform();
-        for (const auto &particle : emitter.particles()) {
-            transform[3] = glm::vec4(emitter.positionInWorld(particle), 1.0f);
-            hashPart(true, transform);
+    root.forEachBelow([&hashPart](const SceneNode &node) {
+        hashPart(isShown(node), node.absoluteTransform());
+        if (node.type() == SceneNodeType::Emitter) {
+            const auto &emitter = static_cast<const EmitterSceneNode &>(node);
+            auto transform = emitter.absoluteTransform();
+            for (const auto &particle : emitter.particles()) {
+                transform[3] = glm::vec4(emitter.positionInWorld(particle), 1.0f);
+                hashPart(true, transform);
+            }
         }
-    }
+    });
+    return hash;
 }
 
 PositionLog::PositionLog(const std::filesystem::path &path) :
@@ -103,10 +104,7 @@ void PositionLog::writeFrame(std::span<const std::shared_ptr<Object>> objects, c
 void PositionLog::writeLine(const std::string &id, const SceneNode *node, const glm::mat4 &transform, std::string name) {
     _out << std::dec << _frame << ' ' << id << ' ' << (node && isShown(*node)) << std::hexfloat;
     visitTransform(transform, [this](float value) { _out << ' ' << value; });
-    size_t parts = 0;
-    if (node) {
-        hashParts(*node, parts);
-    }
+    const size_t parts = node ? hashParts(*node) : 0;
     // A line holds one object or model, and a tag can have a line break.
     std::ranges::replace_if(name, [](char c) { return c == '\r' || c == '\n'; }, ' ');
     _out << ' ' << std::hex << parts << ' ' << name << '\n';
