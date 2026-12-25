@@ -3249,6 +3249,8 @@ private:
 
     std::string _musicResRef;
     std::shared_ptr<audio::AudioSource> _music;
+    /** How long until menu music that could not play is tried again, in seconds. */
+    float _musicRetrySeconds {0.0f};
     AreaMusicPlayer _areaMusic;
     /**
      * The music loading screens play. It is set by a new game, a save load

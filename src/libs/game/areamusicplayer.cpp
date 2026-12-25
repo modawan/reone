@@ -26,6 +26,7 @@
 #include "reone/audio/mixer.h"
 #include "reone/audio/source.h"
 #include "reone/game/di/services.h"
+#include "reone/game/musictrack.h"
 #include "reone/game/object/area.h"
 #include "reone/game/twodautil.h"
 #include "reone/game/types.h"
@@ -176,7 +177,7 @@ bool AreaMusicPlayer::playTrack(const std::string &resRef, bool takeLoadMusic) {
             return true;
         }
     }
-    _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(resRef), AudioType::Music, kMusicSoundGroup);
+    _music = playMusicTrack(_services, resRef, AudioType::Music, kMusicSoundGroup);
     _fadeStart.reset();
     _playingResRef = resRef;
     return static_cast<bool>(_music);
@@ -570,6 +571,11 @@ void AreaMusicPlayer::update(float dt, bool clockRuns) {
         }
     } else if (_musicOn || _battleOn) {
         _countdown = static_cast<float>(_battleOn ? kBattleRepeatGapMilliseconds : _musicDelay);
+        // A track that ended without ever sounding could not play, and is not
+        // tried again sooner than one that could not be played at all.
+        if (_music && !_music->hasStartedSounding()) {
+            _countdown = std::max(_countdown, static_cast<float>(kMusicRetryMilliseconds));
+        }
     }
 }
 
