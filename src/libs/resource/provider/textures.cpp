@@ -36,6 +36,8 @@
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/threadutil.h"
 
+#include "preparedslots.h"
+
 using namespace reone::graphics;
 
 namespace reone {
@@ -321,57 +323,30 @@ static void visitNodeTextures(const ModelNode &node, const Visit &visit) {
     }
 }
 
-struct TexturePreparation::Slot {
-    enum class Progress {
-        /** Waits its turn with the workers. */
-        Pending,
-        Running,
-        /** Made by a worker. */
-        Made,
-        /** Left to the thread that asks for it. */
-        Left
-    };
-
-    enum class LeftFor {
-        NotStarted,
-        Refused,
-        NoRoom,
-        Oversized,
-        Failed,
-        /** The asker holds it already. */
-        Held,
-        /** Not asked for here, and found by the thread that owns the textures first. */
-        NotAsked
-    };
-
-    Progress progress {Progress::Pending};
-    LeftFor leftFor {LeftFor::NotStarted};
-    /** Looked at by the thread that owns the textures, and its to decode or taken. */
-    bool asked {false};
-    bool promoted {false};
-    bool readmitted {false};
-    std::unique_ptr<Decoded> decoded;
-    /** What decoding it was found to need, when the budget turned it away. */
-    std::uint64_t needed {0};
-    /** What its pixels hold, once made. */
-    std::uint64_t madeBytes {0};
-};
-
 struct TexturePreparation::State {
+    struct Notes {
+        bool promoted {false};
+        bool readmitted {false};
+    };
+
+    using Slots = PreparedSlots<Key, Decoded, Notes, KeyHash>;
+    using Progress = Slots::Progress;
+    using LeftFor = Slots::LeftFor;
+
     IJobService &jobs;
     const std::shared_ptr<MemoryBudget> budget;
-    /** The list the workers read through, while there are textures for them to decode. */
-    std::shared_ptr<IResources> view;
     const std::uint64_t world;
     const std::shared_ptr<const Held> held;
     /** The most jobs given to the workers at a time. */
     const int maxJobs;
 
-    mutable std::mutex mutex;
-    std::condition_variable changed;
-    // A slot stays where it is while the table grows, so one is held by
-    // reference across a wait.
-    std::unordered_map<Key, Slot, KeyHash> slots;
+    /** Closed when this is let go of: nothing more is asked for or decoded. */
+    Slots slots;
+
+    // Everything below is under the lock of the slots.
+
+    /** The list the workers read through, while there are textures for them to decode. */
+    std::shared_ptr<IResources> view;
     /** The textures no worker has started, in the order they are decoded. */
     std::deque<Key> pending;
     /** A job given to the workers, and whether its work has ended. */
@@ -382,9 +357,8 @@ struct TexturePreparation::State {
         bool hurried {false};
     };
     std::vector<Decoding> decoding;
-    /** Let go of: nothing more is asked for or decoded. */
-    bool closed {false};
     Stats stats;
+    /** What the textures made and not taken hold. */
     std::uint64_t madeBytes {0};
 
     State(IJobService &jobs, std::shared_ptr<MemoryBudget> budget, std::uint64_t world, std::shared_ptr<const Held> held) :
@@ -416,7 +390,7 @@ struct TexturePreparation::State {
      */
     std::vector<std::shared_ptr<Job>> takeToHurry() {
         std::size_t comeFor = 0;
-        while (comeFor < pending.size() && comeFor < decoding.size() && slots.at(pending[comeFor]).promoted) {
+        while (comeFor < pending.size() && comeFor < decoding.size() && slots.at(pending[comeFor]).notes.promoted) {
             ++comeFor;
         }
         auto waits = [](const Decoding &one) {
@@ -444,7 +418,6 @@ struct TexturePreparation::State {
     static void rest(const std::shared_ptr<State> &state);
     static void pump(const std::shared_ptr<State> &state, std::atomic_bool *endedJob = nullptr);
     static void decodeNext(const std::shared_ptr<State> &state, const JobContext &context);
-    static void decodeClaimed(const std::shared_ptr<State> &state, Slot &slot, const Key &key, const std::shared_ptr<IResources> &view);
 };
 
 TexturePreparation::TexturePreparation(IJobService &jobs,
@@ -465,14 +438,11 @@ void TexturePreparation::close() {
     std::vector<State::Decoding> decoding;
     std::shared_ptr<IResources> view;
     {
-        std::lock_guard<std::mutex> lock {_state->mutex};
-        _state->closed = true;
+        auto lock = _state->slots.lock();
+        made = _state->slots.close();
         _state->pending.clear();
         view = std::move(_state->view);
         decoding.swap(_state->decoding);
-        for (auto &slot : _state->slots) {
-            made.push_back(std::move(slot.second.decoded));
-        }
     }
     for (const auto &one : decoding) {
         if (one.job && !one.job->finished()) {
@@ -513,12 +483,11 @@ void TexturePreparation::State::request(const std::shared_ptr<State> &state, con
     // Asking is no more than this: whoever asks is not held up by it. What
     // the sources say of the texture is left to the job.
     {
-        std::lock_guard<std::mutex> lock {state->mutex};
-        if (state->closed) {
+        auto lock = state->slots.lock();
+        if (state->slots.closed()) {
             return;
         }
-        auto found = state->slots.try_emplace(key);
-        if (!found.second) {
+        if (!state->slots.add(key).second) {
             ++state->stats.shared;
             return;
         }
@@ -532,7 +501,7 @@ void TexturePreparation::State::request(const std::shared_ptr<State> &state, con
 // decode.
 void TexturePreparation::State::rest(const std::shared_ptr<State> &state) {
     std::shared_ptr<IResources> gone;
-    std::lock_guard<std::mutex> lock {state->mutex};
+    auto lock = state->slots.lock();
     if (state->pending.empty() && !state->hasDecoding()) {
         gone = std::move(state->view);
     }
@@ -549,11 +518,11 @@ void TexturePreparation::State::pump(const std::shared_ptr<State> &state, std::a
     for (;;) {
         auto ended = std::make_shared<std::atomic_bool>(false);
         {
-            std::lock_guard<std::mutex> lock {state->mutex};
+            auto lock = state->slots.lock();
             if (endedJob) {
                 endedJob->store(true);
             }
-            if (state->closed || state->pending.empty()) {
+            if (state->slots.closed() || state->pending.empty()) {
                 return;
             }
             state->hasDecoding();
@@ -598,7 +567,7 @@ void TexturePreparation::State::pump(const std::shared_ptr<State> &state, std::a
         bool closed;
         std::vector<std::shared_ptr<Job>> urgent;
         {
-            std::lock_guard<std::mutex> lock {state->mutex};
+            auto lock = state->slots.lock();
             auto mine = std::find_if(state->decoding.begin(), state->decoding.end(), [&ended](const Decoding &one) {
                 return one.ended == ended;
             });
@@ -611,7 +580,7 @@ void TexturePreparation::State::pump(const std::shared_ptr<State> &state, std::a
             if (mine != state->decoding.end()) {
                 mine->job = job;
             }
-            closed = state->closed;
+            closed = state->slots.closed();
             // It may be for a texture come for already, behind the one the
             // job before it was on, or while this one was handed over.
             urgent = state->takeToHurry();
@@ -628,127 +597,78 @@ void TexturePreparation::State::pump(const std::shared_ptr<State> &state, std::a
     }
 }
 
+// Decodes the first texture waiting, and asks for the textures it names to be
+// drawn with.
 void TexturePreparation::State::decodeNext(const std::shared_ptr<State> &state, const JobContext &context) {
-    Key key;
-    Slot *slot;
-    std::shared_ptr<IResources> view;
-    {
-        std::lock_guard<std::mutex> lock {state->mutex};
-        if (state->closed || context.cancelled() || state->pending.empty()) {
-            return;
-        }
-        key = std::move(state->pending.front());
-        state->pending.pop_front();
-        slot = &state->slots.at(key);
-        slot->progress = Slot::Progress::Running;
-        view = state->view;
+    auto lock = state->slots.lock();
+    if (state->slots.closed() || context.cancelled() || state->pending.empty()) {
+        return;
     }
-    decodeClaimed(state, *slot, key, view);
-}
-
-// Decodes a texture the worker has claimed, and asks for the textures it
-// names to be drawn with. However the decoding ends, even by an exception,
-// the slot is given its outcome and whoever waits for it is told: a slot
-// left running would be waited for, or come back to, for ever.
-void TexturePreparation::State::decodeClaimed(const std::shared_ptr<State> &state, Slot &slot, const Key &key, const std::shared_ptr<IResources> &view) {
-    struct Outcome {
-        State &state;
-        Slot &slot;
-        std::unique_ptr<Decoded> decoded;
-        Slot::Progress progress {Slot::Progress::Left};
-        Slot::LeftFor leftFor {Slot::LeftFor::Failed};
-        std::uint64_t needed {0};
-
-        ~Outcome() {
-            if (progress != Slot::Progress::Made) {
-                // Let go here, off the lock, with what it held.
-                decoded.reset();
+    const Key key = std::move(state->pending.front());
+    state->pending.pop_front();
+    const auto view = state->view;
+    auto decode = [&state, &key, &view]() -> std::unique_ptr<Decoded> {
+        // The asker has in hand a texture it holds as the view would read
+        // it: its cache serves it, and it is not decoded again. The sources
+        // are asked in here, so that one that throws leaves the texture to
+        // the asker as a decoding that throws does.
+        if (state->held) {
+            auto held = state->held->find(key);
+            if (held != state->held->end() && ResourceReads().adopt(*view, held->second)) {
+                return nullptr;
             }
-            {
-                std::lock_guard<std::mutex> lock {state.mutex};
-                if (leftFor == Slot::LeftFor::Held && progress == Slot::Progress::Left) {
-                    ++state.stats.held;
-                } else {
-                    ++state.stats.textures;
-                }
-                if (state.closed) {
-                    // Nothing will take it. It goes when this does, off the lock.
-                    progress = Slot::Progress::Left;
-                } else if (decoded) {
-                    slot.madeBytes = decoded->memory.bytes();
-                    state.madeBytes += slot.madeBytes;
-                    state.stats.mostMadeBytes = std::max(state.stats.mostMadeBytes, state.madeBytes);
-                    slot.decoded = std::move(decoded);
-                }
-                slot.leftFor = leftFor;
-                slot.progress = progress;
-                if (needed > 0) {
-                    slot.needed = needed;
-                }
-            }
-            state.changed.notify_all();
         }
-    } outcome {*state, slot};
-
-    // Whatever is asked of the sources is asked in here: a slot claimed
-    // is given its outcome, and whoever waits for it is woken, however
-    // this ends.
-    try {
-        // The asker has in hand a texture it holds as the view would
-        // read it: its cache serves it, and it is not decoded again.
-        auto held = state->held ? state->held->find(key) : Held::const_iterator();
-        if (state->held && held != state->held->end() && ResourceReads().adopt(*view, held->second)) {
-            outcome.leftFor = Slot::LeftFor::Held;
+        auto decoded = std::make_unique<Decoded>();
+        decoded->memory = MemoryReservation(state->budget);
+        ResourceReads reads;
+        decoded->texture = decodeTexture(*view, key.first, key.second, reads, decoded->warnings, &decoded->memory);
+        decoded->reads = reads.records();
+        if (decoded->texture && key.second == TextureUsage::MainTex) {
+            // Before the texture is anyone else's to take: whoever takes it
+            // finds the textures it names asked for. Asking looks nothing
+            // up.
+            visitCompanionTextures(decoded->texture->features(), [&state, &view](const std::string &name, TextureUsage usage) {
+                request(state, name, usage, view);
+            });
+        }
+        return decoded;
+    };
+    state->slots.fill(std::move(lock), state->slots.at(key), *state->budget, decode, [&state](const Slots::Slot &slot) noexcept {
+        auto &stats = state->stats;
+        if (slot.progress() == Progress::Left && slot.leftFor() == LeftFor::Held) {
+            ++stats.held;
         } else {
-            outcome.decoded = std::make_unique<Decoded>();
-            outcome.decoded->memory = MemoryReservation(state->budget);
-            ResourceReads reads;
-            outcome.decoded->texture = decodeTexture(*view, key.first, key.second, reads, outcome.decoded->warnings, &outcome.decoded->memory);
-            outcome.decoded->reads = reads.records();
-            if (outcome.decoded->texture && key.second == TextureUsage::MainTex) {
-                // Before the texture is anyone else's to take: whoever
-                // takes it finds the textures it names asked for. Asking
-                // looks nothing up.
-                visitCompanionTextures(outcome.decoded->texture->features(), [&state, &view](const std::string &name, TextureUsage usage) {
-                    request(state, name, usage, view);
-                });
-            }
-            outcome.progress = Slot::Progress::Made;
+            ++stats.textures;
         }
-    } catch (const MemoryBudgetExceededException &e) {
-        // Too large for the budget ever to hold when what it needed by
-        // then passes the limit; otherwise there was no room for it this
-        // time.
-        outcome.leftFor = e.needed() > state->budget->limit() ? Slot::LeftFor::Oversized : Slot::LeftFor::NoRoom;
-        outcome.needed = e.needed();
-    } catch (...) {
-        // Whoever asks for the texture decodes it, and meets the failure there.
-    }
+        if (slot.made()) {
+            state->madeBytes += slot.made()->memory.bytes();
+            stats.mostMadeBytes = std::max(stats.mostMadeBytes, state->madeBytes);
+        }
+    });
 }
 
 TexturePreparation::Look TexturePreparation::look(const Key &key, bool wait, const IResources *sources) {
-    std::unique_lock<std::mutex> lock {_state->mutex};
+    using Progress = State::Progress;
+    using LeftFor = State::LeftFor;
+    auto &slots = _state->slots;
     auto &stats = _state->stats;
-    auto found = _state->slots.try_emplace(key);
-    auto &slot = found.first->second;
-    if (found.second) {
-        // No one asked for it here: the thread that owns the textures has
-        // found it first.
-        slot.progress = Slot::Progress::Left;
-        slot.leftFor = Slot::LeftFor::NotAsked;
+    auto lock = slots.lock();
+    auto [slot, added] = slots.add(key);
+    auto &notes = slot.notes;
+    if (added) {
+        slots.leave(slot, LeftFor::NotAsked);
     }
     for (;;) {
-        if (slot.progress == Slot::Progress::Pending) {
+        if (slot.progress() == Progress::NotStarted) {
             if (wait) {
                 // Decoded where it is asked for, rather than waited for
                 // behind whatever the workers have before it.
                 _state->forget(key);
-                slot.progress = Slot::Progress::Left;
-                slot.leftFor = Slot::LeftFor::NotStarted;
+                slots.leave(slot, LeftFor::NotStarted);
                 continue;
             }
-            if (!slot.promoted) {
-                slot.promoted = true;
+            if (!notes.promoted) {
+                notes.promoted = true;
                 ++stats.promoted;
                 _state->forget(key);
                 _state->pending.push_front(key);
@@ -764,7 +684,7 @@ TexturePreparation::Look TexturePreparation::look(const Key &key, bool wait, con
             }
             State::pump(_state);
             lock.lock();
-            if (slot.progress != Slot::Progress::Pending) {
+            if (slot.progress() != Progress::NotStarted) {
                 continue;
             }
             const bool withTheWorkers = _state->hasDecoding();
@@ -782,23 +702,22 @@ TexturePreparation::Look TexturePreparation::look(const Key &key, bool wait, con
             // waiting behind that: the texture is decoded where it is asked
             // for.
             _state->forget(key);
-            slot.progress = Slot::Progress::Left;
-            slot.leftFor = withTheWorkers ? Slot::LeftFor::NotStarted : Slot::LeftFor::Refused;
+            slots.leave(slot, withTheWorkers ? LeftFor::NotStarted : LeftFor::Refused);
             continue;
         }
-        if (slot.progress == Slot::Progress::Running) {
+        if (slot.progress() == Progress::Running) {
             if (!wait) {
                 ++stats.cameBack;
                 return Look {Look::Kind::BeingDecoded};
             }
             ++stats.waitedFor;
-            _state->changed.wait(lock, [&slot]() { return slot.progress != Slot::Progress::Running; });
+            slots.wait(lock, slot);
             continue;
         }
-        if (slot.progress == Slot::Progress::Made && !slot.asked) {
+        if (slot.progress() == Progress::Made) {
             return Look {Look::Kind::Made};
         }
-        if (slot.asked) {
+        if (slot.progress() == Progress::Taken) {
             // Taken or claimed before: the game decodes it, from its own sources.
             return Look {Look::Kind::DecodedHere};
         }
@@ -807,8 +726,9 @@ TexturePreparation::Look TexturePreparation::look(const Key &key, bool wait, con
         // when the budget has room for what it was found to need: what was
         // made before it has been taken since. Once only, so that it is not
         // come back for without end.
-        if (!wait && sources && slot.leftFor == Slot::LeftFor::NoRoom && !slot.readmitted &&
-            _state->budget->limit() - std::min(_state->budget->limit(), _state->budget->reserved()) >= slot.needed) {
+        const auto leftFor = slot.leftFor();
+        if (!wait && sources && leftFor == LeftFor::NoRoom && !notes.readmitted &&
+            _state->budget->limit() - std::min(_state->budget->limit(), _state->budget->reserved()) >= slot.needed()) {
             if (!_state->view) {
                 // The list it was first read through went with the last
                 // texture the workers had: the sources are detached off the
@@ -820,71 +740,67 @@ TexturePreparation::Look TexturePreparation::look(const Key &key, bool wait, con
                     _state->view = std::move(fresh);
                 }
             }
-            slot.readmitted = true;
-            slot.promoted = true;
+            notes.readmitted = true;
+            notes.promoted = true;
             ++stats.readmitted;
-            slot.progress = Slot::Progress::Pending;
+            slots.giveBack(slot);
             _state->pending.push_front(key);
             continue;
         }
-        slot.asked = true;
-        switch (slot.leftFor) {
-        case Slot::LeftFor::NotStarted:
+        slots.take(slot);
+        switch (leftFor) {
+        case LeftFor::NotStarted:
             ++stats.notStarted;
             break;
-        case Slot::LeftFor::Refused:
+        case LeftFor::Refused:
             ++stats.refused;
             break;
-        case Slot::LeftFor::NoRoom:
+        case LeftFor::NoRoom:
             ++stats.noRoom;
             break;
-        case Slot::LeftFor::Oversized:
+        case LeftFor::Oversized:
             ++stats.oversized;
             break;
-        case Slot::LeftFor::Failed:
+        case LeftFor::Failed:
             ++stats.failed;
             break;
-        case Slot::LeftFor::Held:
-        case Slot::LeftFor::NotAsked:
+        case LeftFor::Held:
+        case LeftFor::NotAsked:
             break;
         }
         Look look {Look::Kind::DecodedHere};
-        look.oversized = slot.leftFor == Slot::LeftFor::Oversized;
-        look.needed = slot.needed;
+        look.oversized = leftFor == LeftFor::Oversized;
+        look.needed = slot.needed();
         return look;
     }
 }
 
 std::unique_ptr<TexturePreparation::Decoded> TexturePreparation::take(const Key &key, bool current) {
-    std::lock_guard<std::mutex> lock {_state->mutex};
-    auto &slot = _state->slots.at(key);
-    slot.asked = true;
+    auto lock = _state->slots.lock();
+    auto decoded = _state->slots.take(_state->slots.at(key));
+    const auto bytes = decoded->memory.bytes();
     if (current) {
         ++_state->stats.taken;
-        if (!slot.decoded->texture) {
+        if (!decoded->texture) {
             ++_state->stats.takenWithout;
         }
-        _state->stats.takenBytes += slot.madeBytes;
+        _state->stats.takenBytes += bytes;
     } else {
         ++_state->stats.stale;
     }
-    _state->madeBytes -= slot.madeBytes;
-    return std::move(slot.decoded);
+    _state->madeBytes -= bytes;
+    return decoded;
 }
 
 const TexturePreparation::Decoded &TexturePreparation::made(const Key &key) const {
-    std::lock_guard<std::mutex> lock {_state->mutex};
-    return *_state->slots.at(key).decoded;
+    auto lock = _state->slots.lock();
+    return *_state->slots.at(key).made();
 }
 
 TexturePreparation::Stats TexturePreparation::stats() const {
-    std::lock_guard<std::mutex> lock {_state->mutex};
+    auto lock = _state->slots.lock();
     auto stats = _state->stats;
-    for (const auto &slot : _state->slots) {
-        if (slot.second.progress == Slot::Progress::Made && !slot.second.asked) {
-            ++stats.untaken;
-        }
-    }
+    stats.untaken = _state->slots.untaken();
     return stats;
 }
 
