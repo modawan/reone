@@ -4822,7 +4822,7 @@ void Game::playEndingMusic() {
         _endingMusic->stop();
     }
     _areaMusic.playDialogAmbientTrack({});
-    _endingMusic = _services.audio.mixer.playPending(_services.resource.audioClips.request(kEvilEndingMusic), AudioType::Movie, std::nullopt);
+    _endingMusic = playMusicTrack(_services, kEvilEndingMusic, AudioType::Movie, std::nullopt);
 }
 
 // The area's music starts, in TSL perhaps taking over the loading-screen
@@ -4891,12 +4891,7 @@ void Game::startLoadMusic() {
     if (_loadMusicResRef.empty()) {
         return;
     }
-    _loadMusic = _services.audio.mixer.play(
-        _services.resource.audioClips.get(_loadMusicResRef),
-        AudioType::Music,
-        kMusicSoundGroup,
-        1.0f,
-        true);
+    _loadMusic = playMusicTrack(_services, _loadMusicResRef, AudioType::Music, kMusicSoundGroup, true);
 }
 
 // KotOR's loading screen stops the loading music when it goes; both titles

@@ -25,6 +25,7 @@
 #include "reone/audio/mixer.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/musictrack.h"
 #include "reone/game/object/camera/firstperson.h"
 #include "reone/game/event.h"
 #include "reone/game/object/area.h"
@@ -688,7 +689,7 @@ bool Turret::start(const MinigameSpec &spec, FirstPersonCamera *camera, const st
     applyCameraProjection();
     // The minigame's own music loops from the start, over the area's.
     if (!_spec.music.empty()) {
-        _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(_spec.music), AudioType::Music, kMusicSoundGroup, 1.0f, true);
+        _music = playMusicTrack(_services, _spec.music, AudioType::Music, kMusicSoundGroup, true);
     }
     _motion.setTrackPlaying(true);
     go(*_player);
