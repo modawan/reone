@@ -267,7 +267,9 @@ void GalaxyMap::refreshPlanetModel(int row) {
     }
     _planetModelResRef = resRef;
 
-    detachCameras(*_planetModelNode);
+    // A preview taken from the cache still carries the camera from the last
+    // time it was shown.
+    _planetModelNode->clearHook(kCameraHookNodeName);
 
     const auto &extent = _planetDisplay->extent();
     float aspect = extent.width / static_cast<float>(extent.height);
@@ -283,26 +285,6 @@ void GalaxyMap::refreshPlanetModel(int row) {
 
     showPlanetPreview(*_planetModelNode);
     _planetDisplay->setSceneName(kScenePlanet);
-}
-
-void GalaxyMap::detachCameras(scene::ModelSceneNode &model) {
-    // Initializing a scene parents its camera to the model's hook, so a preview
-    // taken from the cache is still carrying the camera from the last time it
-    // was shown. Left in place, revisiting a planet would hang another camera
-    // off the same hook every time.
-    auto hook = model.getNodeByName(kCameraHookNodeName);
-    if (!hook) {
-        return;
-    }
-    std::vector<scene::SceneNode *> cameras;
-    for (auto *child : hook->children()) {
-        if (child->type() == scene::SceneNodeType::Camera) {
-            cameras.push_back(child);
-        }
-    }
-    for (auto *camera : cameras) {
-        hook->removeChild(*camera);
-    }
 }
 
 void GalaxyMap::applyOpeningSelection(int initialPlanet) {

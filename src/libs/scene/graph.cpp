@@ -34,7 +34,6 @@
 #include "reone/scene/collision.h"
 #include "reone/scene/drawdebug.h"
 #include "reone/scene/node/camera.h"
-#include "reone/scene/node/dummy.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/grass.h"
 #include "reone/scene/node/light.h"
@@ -95,115 +94,37 @@ void SceneGraph::clear() {
     // These also point into the scene, and update() rebuilds them only once a
     // camera is active.
     _flareLights.clear();
-    _shadowLight = nullptr;
+    _shadowLight.reset();
     _shadowActive = false;
     _shadowStrength = 0.0f;
 }
 
-void SceneGraph::releaseUnheldNodes() {
-    // Nodes point to one another only by pointer, so the graph cannot tell a
-    // node another needs from one nothing needs. It lets nodes go a group at
-    // a time instead: nodes joined by any pointer form a group, and a group
-    // goes only when nothing outside the graph holds any node of it.
-    std::unordered_map<const SceneNode *, size_t> indices;
-    indices.reserve(_nodes.size());
-    for (auto &node : _nodes) {
-        indices.emplace(node.get(), indices.size());
-    }
-    std::vector<size_t> groups(indices.size());
-    for (size_t i = 0; i < groups.size(); ++i) {
-        groups[i] = i;
-    }
-    auto groupOf = [&groups](size_t i) {
-        while (groups[i] != i) {
-            groups[i] = groups[groups[i]];
-            i = groups[i];
-        }
-        return i;
+void SceneGraph::forget(const SceneNode &leaving) {
+    const auto isLeaving = [&leaving](const SceneNode &node) { return node.isAtOrBelow(leaving); };
+    const auto dropPartsOfModel = [&isLeaving](auto &parts) {
+        std::erase_if(parts, [&isLeaving](const auto *part) { return isLeaving(part->model()); });
     };
-    std::vector<bool> held(indices.size(), false);
-    // A pointer is only looked up, never followed: it may name a node of
-    // another graph, or one already gone, and either keeps the group.
-    auto join = [&](size_t index, const SceneNode *other) {
-        if (!other) {
-            return;
-        }
-        auto it = indices.find(other);
-        if (it == indices.end()) {
-            held[index] = true;
-            return;
-        }
-        groups[groupOf(index)] = groupOf(it->second);
-    };
-    auto keep = [&](const SceneNode *node) {
-        if (auto it = indices.find(node); it != indices.end()) {
-            held[it->second] = true;
-        }
-    };
-    size_t index = 0;
-    for (auto &node : _nodes) {
-        if (node.use_count() > 1) {
-            held[index] = true;
-        }
-        join(index, node->parent());
-        for (auto *child : node->children()) {
-            join(index, child);
-        }
-        switch (node->type()) {
-        case SceneNodeType::Model:
-            static_cast<const ModelSceneNode &>(*node).forEachLinkedNode([&](const SceneNode *linked) {
-                join(index, linked);
-            });
-            break;
-        case SceneNodeType::Mesh:
-            join(index, &static_cast<const MeshSceneNode &>(*node).model());
-            break;
-        case SceneNodeType::Light:
-            join(index, &static_cast<const LightSceneNode &>(*node).model());
-            break;
-        default:
-            break;
-        }
-        ++index;
-    }
-    // What the graph itself still points to stays. After clear, that is at
-    // most the camera.
-    keep(_activeCamera);
-    keep(_shadowLight);
-    for (auto *light : _flareLights) {
-        keep(light);
-    }
-    for (auto *light : _activeLights) {
-        keep(light);
-    }
-    for (auto *light : _lights) {
-        keep(light);
-    }
-    for (auto *emitter : _emitters) {
-        keep(emitter);
-    }
-    for (const auto &event : _animationEvents) {
-        keep(event.model);
-    }
-    for (auto *meshes : {&_opaqueMeshes, &_transparentMeshes, &_blendedDepthMeshes, &_orderedBlendedMeshes, &_shellMeshes, &_shadowMeshes}) {
-        for (auto *mesh : *meshes) {
-            keep(mesh);
+    // Few models have lights, and few of those shown for a while have meshes.
+    bool meshes = false;
+    bool lights = false;
+    leaving.forEachBelow([&meshes, &lights](const SceneNode &node) {
+        meshes = meshes || node.type() == SceneNodeType::Mesh;
+        lights = lights || node.type() == SceneNodeType::Light;
+    });
+    if (meshes) {
+        for (auto *drawn : {&_opaqueMeshes, &_transparentMeshes, &_blendedDepthMeshes, &_orderedBlendedMeshes, &_shellMeshes, &_shadowMeshes}) {
+            dropPartsOfModel(*drawn);
         }
     }
-    std::vector<bool> groupHeld(held.size(), false);
-    for (size_t i = 0; i < held.size(); ++i) {
-        if (held[i]) {
-            groupHeld[groupOf(i)] = true;
+    if (lights) {
+        for (auto *lit : {&_lights, &_activeLights, &_flareLights}) {
+            dropPartsOfModel(*lit);
+        }
+        if (_shadowLight && _shadowLight->light && isLeaving(_shadowLight->light->model())) {
+            _shadowLight->light = nullptr;
         }
     }
-    index = 0;
-    for (auto it = _nodes.begin(); it != _nodes.end(); ++index) {
-        if (groupHeld[groupOf(index)]) {
-            ++it;
-            continue;
-        }
-        it = _nodes.erase(it);
-    }
+    std::erase_if(_emitters, [&isLeaving](const auto *emitter) { return isLeaving(*emitter); });
 }
 
 void SceneGraph::forEachModelRoot(const std::function<void(const ModelSceneNode &)> &visit) const {
@@ -233,13 +154,7 @@ void SceneGraph::addRoot(std::shared_ptr<SoundSceneNode> node) {
 }
 
 void SceneGraph::removeRoot(ModelSceneNode &node) {
-    for (auto it = _activeLights.begin(); it != _activeLights.end();) {
-        if (&(*it)->model() == &node) {
-            it = _activeLights.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    forget(node);
     auto it = std::remove_if(
         _modelRoots.begin(),
         _modelRoots.end(),
@@ -321,7 +236,7 @@ void SceneGraph::update(float dt, std::optional<float> rootsDt) {
 }
 
 void SceneGraph::queueAnimationEvent(ModelSceneNode &model, const std::string &name) {
-    _animationEvents.push_back({&model, name});
+    _animationEvents.push_back({model.shared_from_this(), name});
 }
 
 void SceneGraph::signalAnimationEvents() {
@@ -519,7 +434,7 @@ void SceneGraph::updateShadowLight(float dt) {
         return isWithinReach(groundDistance2, light.radius());
     });
     if (_shadowLight) {
-        if (closestLights.empty() || _shadowLight != closestLights.front()) {
+        if (closestLights.empty() || _shadowLight->light != closestLights.front()) {
             _shadowActive = false;
         }
         if (_shadowActive) {
@@ -527,13 +442,18 @@ void SceneGraph::updateShadowLight(float dt) {
         } else {
             _shadowStrength = glm::max(0.0f, _shadowStrength - kShadowFadeSpeed * dt);
             if (_shadowStrength == 0.0f) {
-                _shadowLight = nullptr;
+                _shadowLight.reset();
             }
         }
     }
     if (!_shadowLight && !closestLights.empty()) {
-        _shadowLight = closestLights.front();
+        _shadowLight = ShadowLight {.light = closestLights.front()};
         _shadowActive = true;
+    }
+    if (_shadowLight && _shadowLight->light) {
+        _shadowLight->position = _shadowLight->light->origin();
+        _shadowLight->radius = _shadowLight->light->radius();
+        _shadowLight->directional = _shadowLight->light->isDirectional();
     }
 }
 
@@ -654,7 +574,7 @@ void SceneGraph::refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool
     }
 
     if (propagate) {
-        for (auto &child : node.children()) {
+        for (auto &child : node._children) {
             refreshFromNode(*child, roomTest, lightsOnly);
         }
     }
@@ -662,18 +582,6 @@ void SceneGraph::refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool
 
 bool SceneGraph::hasShadowLight() const {
     return _graphicsOpt.shadows && _shadowLight;
-}
-
-bool SceneGraph::isShadowLightDirectional() const {
-    return _shadowLight->isDirectional();
-}
-
-glm::vec3 SceneGraph::shadowLightPosition() const {
-    return _shadowLight->origin();
-}
-
-float SceneGraph::shadowRadius() const {
-    return _shadowLight->radius();
 }
 
 static const glm::vec3 kForceSightFogLuminance {0.30f, 0.59f, 0.11f};
@@ -909,52 +817,6 @@ static int blendedModelRank(const ModelSceneNode &model, bool seeThrough, Blende
     return (seeThrough ? kNumKinds : 0) + kind;
 }
 
-// Whether a node stands for a model its own model's file refers to: such a
-// model is part of the one that refers to it. A model the game hangs from
-// another, a head from its body or a weapon from a hand, is not.
-static bool isReferenceNode(const SceneNode *node) {
-    return node && node->type() == SceneNodeType::Dummy &&
-           static_cast<const ModelNodeSceneNode *>(node)->modelNode().isReference();
-}
-
-// Whether any mesh of a model, or of a model its file refers to, is given
-// partial alpha by its file. An animation that changes a mesh's alpha leaves
-// this as it was.
-static bool hasSeeThroughMesh(const SceneNode &node) {
-    if (node.type() == SceneNodeType::Mesh) {
-        float alpha = 1.0f;
-        static_cast<const MeshSceneNode &>(node).modelNode().floatValueAtTime(ControllerTypes::alpha, 0.0f, alpha);
-        if (alpha < 1.0f) {
-            return true;
-        }
-    }
-    for (const auto &child : node.children()) {
-        if (child->type() == SceneNodeType::Model && !isReferenceNode(&node)) {
-            continue;
-        }
-        if (hasSeeThroughMesh(*child)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// The model a mesh's model is part of, or its own.
-static const ModelSceneNode &rootModel(const ModelSceneNode &model) {
-    const ModelSceneNode *root = &model;
-    while (isReferenceNode(root->parent())) {
-        const SceneNode *node = root->parent();
-        while (node && node->type() != SceneNodeType::Model) {
-            node = node->parent();
-        }
-        if (!node) {
-            break;
-        }
-        root = static_cast<const ModelSceneNode *>(node);
-    }
-    return *root;
-}
-
 void SceneGraph::sortOrderedBlendedMeshes() {
     R_PROFILE_ZONE("SceneGraph::sortOrderedBlendedMeshes");
     struct Key {
@@ -983,7 +845,7 @@ void SceneGraph::sortOrderedBlendedMeshes() {
     glm::vec3 eye = _activeCamera->origin();
     size_t rootIdx = 0;
     for (auto *mesh : _orderedBlendedMeshes) {
-        const auto &root = rootModel(mesh->model());
+        const auto &root = mesh->model().wholeModel();
         // The meshes of a model mostly come one after another.
         if (rootIdx >= roots.size() || roots[rootIdx].model != &root) {
             auto it = std::find_if(roots.begin(), roots.end(), [&root](const Root &seen) { return seen.model == &root; });
@@ -993,7 +855,7 @@ void SceneGraph::sortOrderedBlendedMeshes() {
                 roots.push_back(Root {&root,
                                       blendedModelPass(root, _blendedModelOrder, forceSight),
                                       room ? 0.0f : -root.fadeAlpha(),
-                                      room ? 0 : blendedModelRank(root, hasSeeThroughMesh(root), _blendedModelOrder, forceSight),
+                                      room ? 0 : blendedModelRank(root, root.hasSeeThroughMesh(), _blendedModelOrder, forceSight),
                                       room ? 0.0f : -glm::distance2(root.getWorldCenterOfAABB(), eye)});
             }
         }
@@ -1993,11 +1855,6 @@ std::shared_ptr<CameraSceneNode> SceneGraph::newCamera() {
     return std::move(node);
 }
 
-std::shared_ptr<DummySceneNode> SceneGraph::newDummy(ModelNode &modelNode) {
-    auto node = newSceneNode<DummySceneNode, ModelNode &>(modelNode);
-    return std::move(node);
-}
-
 std::shared_ptr<ModelSceneNode> SceneGraph::newModel(std::shared_ptr<Model> model, ModelUsage usage) {
     auto node = newSceneNode<ModelSceneNode, std::shared_ptr<Model>, ModelUsage>(std::move(model), usage);
     node->init();
@@ -2015,26 +1872,8 @@ std::shared_ptr<SoundSceneNode> SceneGraph::newSound() {
     return std::move(node);
 }
 
-std::shared_ptr<MeshSceneNode> SceneGraph::newMesh(ModelSceneNode &model, ModelNode &modelNode) {
-    auto node = newSceneNode<MeshSceneNode, ModelSceneNode &, ModelNode &>(model, modelNode);
-    node->init();
-    return std::move(node);
-}
-
-std::shared_ptr<LightSceneNode> SceneGraph::newLight(ModelSceneNode &model, ModelNode &modelNode) {
-    auto node = newSceneNode<LightSceneNode, ModelSceneNode &, ModelNode &>(model, modelNode);
-    node->init();
-    return std::move(node);
-}
-
 std::shared_ptr<TriggerSceneNode> SceneGraph::newTrigger(std::vector<glm::vec3> geometry) {
     auto node = newSceneNode<TriggerSceneNode, std::vector<glm::vec3>>(std::move(geometry));
-    node->init();
-    return std::move(node);
-}
-
-std::shared_ptr<EmitterSceneNode> SceneGraph::newEmitter(ModelNode &modelNode) {
-    auto node = newSceneNode<EmitterSceneNode, ModelNode &, VisualRandom>(modelNode, _random.split());
     node->init();
     return std::move(node);
 }

@@ -301,7 +301,7 @@ void Placeable::loadAppearance() {
                     bulb->setColor(color);
                 }
             }
-            sceneNode->attach(model->rootNode()->name(), *light);
+            sceneNode->attach(model->rootNode()->name(), light);
             _light = std::move(light);
         }
     }

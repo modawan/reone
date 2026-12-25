@@ -11912,7 +11912,7 @@ void Creature::finalizeModel(ModelSceneNode &body) {
         std::shared_ptr<Model> headModel(_services.resource.models.get(headModelName));
         if (headModel) {
             std::shared_ptr<ModelSceneNode> headSceneNode(sceneGraph.newModel(headModel, ModelUsage::Creature));
-            body.attach(g_headHookNode, *headSceneNode);
+            body.attach(g_headHookNode, headSceneNode);
             // The head takes the body's reflection, and a mask on it doesn't.
             if (envmap) {
                 headSceneNode->setEnvironmentMap(envmap);
@@ -11926,7 +11926,7 @@ void Creature::finalizeModel(ModelSceneNode &body) {
             }
             if (maskModel) {
                 auto maskSceneNode = sceneGraph.newModel(maskModel, ModelUsage::Equipment);
-                headSceneNode->attach(g_maskHookNode, *maskSceneNode);
+                headSceneNode->attach(g_maskHookNode, std::move(maskSceneNode));
             }
         }
     }
@@ -11945,7 +11945,7 @@ void Creature::finalizeModel(ModelSceneNode &body) {
         std::shared_ptr<Model> weaponModel(_services.resource.models.get(rightWeaponModelName));
         if (weaponModel) {
             std::shared_ptr<ModelSceneNode> weaponSceneNode(sceneGraph.newModel(weaponModel, ModelUsage::Equipment));
-            body.attach(g_rightHandNode, *weaponSceneNode);
+            body.attach(g_rightHandNode, weaponSceneNode);
             if (weaponModel->classification() == MdlClassification::lightsaber) {
                 weaponSceneNode->playAnimation(lit(InventorySlots::rightWeapon) ? "powered" : "off");
             }
@@ -11959,7 +11959,7 @@ void Creature::finalizeModel(ModelSceneNode &body) {
         std::shared_ptr<Model> weaponModel(_services.resource.models.get(leftWeaponModelName));
         if (weaponModel) {
             std::shared_ptr<ModelSceneNode> weaponSceneNode(sceneGraph.newModel(weaponModel, ModelUsage::Equipment));
-            body.attach(g_leftHandNode, *weaponSceneNode);
+            body.attach(g_leftHandNode, weaponSceneNode);
             if (weaponModel->classification() == MdlClassification::lightsaber) {
                 weaponSceneNode->playAnimation(lit(InventorySlots::leftWeapon) ? "powered" : "off");
             }

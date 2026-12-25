@@ -1582,8 +1582,7 @@ void ItemUpgradePanel::refresh3D() {
     const auto suffix = hookSuffix(*_item, tsl);
     const std::string cameraHook = light.getNodeByName("camerahook" + suffix) ? "camerahook" + suffix : "camerahook";
     auto &camera = graph.camera()->get();
-    light.detach(camera);
-    light.attach(cameraHook, camera);
+    light.hang(cameraHook, camera.shared_from_this());
     shown.setSceneName(view.sceneName);
 
     // An item whose model does not load is not shown: the view holds the
@@ -1613,7 +1612,7 @@ void ItemUpgradePanel::refresh3D() {
     }
     const std::string rotateHook = "rotatehook" + suffix;
     if (light.getNodeByName(rotateHook)) {
-        light.attach(rotateHook, *_itemModel);
+        light.attach(rotateHook, _itemModel);
         light.playAnimation("rotate", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     } else {
         graph.addRoot(_itemModel);
@@ -1997,7 +1996,7 @@ int ItemUpgradePanel::firstRowWithTemplateOf(int row) const {
 void ItemUpgradePanel::update(float dt) {
     GameGUI::update(dt);
     // A shown item standing on no hook of the light model turns by itself.
-    if (_itemModel && !_itemModel->parent()) {
+    if (_itemModel && !_itemModel->isHanging()) {
         // The turn is kept as an angle, so that no rounding builds up in the
         // model's transform however long it turns.
         _itemSpinDegrees = std::fmod(_itemSpinDegrees + kItemSpinDegreesPerSecond * dt, 360.0f);

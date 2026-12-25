@@ -479,17 +479,7 @@ TEST_F(GalaxyMapFixture, revisiting_a_planet_does_not_stack_cameras_on_its_hook)
     ASSERT_NE(nullptr, first);
 
     auto camerasOnHook = [](const std::shared_ptr<ModelSceneNode> &model) {
-        auto hook = model->getNodeByName("camerahook");
-        if (!hook) {
-            return size_t {0};
-        }
-        size_t count = 0;
-        for (auto *child : hook->children()) {
-            if (child->type() == SceneNodeType::Camera) {
-                ++count;
-            }
-        }
-        return count;
+        return countBelow(*model->getNodeByName("camerahook"), SceneNodeType::Camera);
     };
     ASSERT_EQ(1u, camerasOnHook(first));
 

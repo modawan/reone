@@ -3316,9 +3316,6 @@ void Game::buildDestination(ModuleLoad &load) {
     bool &loaded = load.loaded;
     const auto loadStart = load.loadStart;
     _services.scene.graphs.get(kSceneMain).clear();
-    // The area left is gone by now, with its objects and effects, so its
-    // nodes can go too. The party's are still held.
-    _services.scene.graphs.get(kSceneMain).releaseUnheldNodes();
     // A module starts with no conversation under way or asked for, and in TSL
     // with no mouse-look hold.
     setDialogUnderWay(false);
@@ -3686,8 +3683,6 @@ void Game::retireRuntimeSession() {
         unregisterRuntimeObject(object);
     }
     retireSavedObjectGraph();
-    // The session's nodes go with it, but for any something still holds.
-    _services.scene.graphs.get(kSceneMain).releaseUnheldNodes();
     _publishedRuntimeObjectIds.clear();
     _nextObjectId = kFirstRuntimeObjectId;
     _effectIds.reset();
@@ -7595,7 +7590,7 @@ void Game::updateSceneGraph(float dt, std::optional<float> worldDt,
         return;
     }
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
-    sceneGraph.setActiveCamera(camera->cameraSceneNode().get());
+    sceneGraph.setActiveCamera(camera->cameraSceneNode());
     // While time is stopped only the excluded objects' models animate; a held
     // world stops them too.
     if (worldDt && movingInTimeStop) {

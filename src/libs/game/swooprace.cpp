@@ -104,7 +104,7 @@ bool SwoopRace::start(MinigameSession &session, const MinigameSpec &spec, FirstP
                 sceneGraph.addRoot(node);
                 root = node.get();
             } else {
-                root->addChild(*node);
+                root->hang(node);
             }
             if (actor.kind == MinigameActorKind::Player && !_cameraHook) {
                 _cameraHook = node->findHook("camerahook");
@@ -149,13 +149,10 @@ void SwoopRace::releaseActor(ActorModels &models) {
     }
     models.removed = true;
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
-    // Each model is removed, and not only the one that carries the others: its
-    // lights go with it.
     for (auto &node : models.nodes) {
         _animator.forget(*node);
         node->clearAnimationEventListener();
         sceneGraph.removeRoot(*node);
-        node->removeAllChildren();
     }
     models.root = nullptr;
     models.trackRoot = nullptr;

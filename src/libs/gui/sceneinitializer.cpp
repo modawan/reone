@@ -76,11 +76,11 @@ void SceneInitializer::invoke() {
     if (_cameraNodeName.empty()) {
         cameraNode->setLocalTransform(_cameraTransform);
     } else if (model->getNodeByName(_cameraNodeName)) {
-        model->attach(_cameraNodeName, *cameraNode);
+        model->hang(_cameraNodeName, cameraNode);
         cameraNode->setLocalTransform(_cameraTransform);
     }
     cameraNode->setWorldOffset(_cameraWorldOffset);
-    _sceneGraph.setActiveCamera(cameraNode.get());
+    _sceneGraph.setActiveCamera(std::move(cameraNode));
 }
 
 SceneInitializer &SceneInitializer::aspect(float aspect) {

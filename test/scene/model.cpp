@@ -186,13 +186,9 @@ TEST(ModelSceneNode, should_build_from_model) {
     modelSceneNode->init();
 
     // then
-    EXPECT_EQ(1ll, modelSceneNode->children().size());
-
     auto rootNodeSceneNode = modelSceneNode->getNodeByName("root_node");
     EXPECT_TRUE(static_cast<bool>(rootNodeSceneNode));
     EXPECT_EQ(static_cast<int>(SceneNodeType::Dummy), static_cast<int>(rootNodeSceneNode->type()));
-
-    EXPECT_EQ(3ll, rootNodeSceneNode->children().size());
 
     auto meshSceneNode = modelSceneNode->getNodeByName("mesh_node");
     EXPECT_TRUE(static_cast<bool>(meshSceneNode));
@@ -205,6 +201,10 @@ TEST(ModelSceneNode, should_build_from_model) {
     auto emitterSceneNode = modelSceneNode->getNodeByName("emitter_node");
     EXPECT_TRUE(static_cast<bool>(emitterSceneNode));
     EXPECT_EQ(static_cast<int>(SceneNodeType::Emitter), static_cast<int>(emitterSceneNode->type()));
+
+    std::vector<const SceneNode *> below;
+    modelSceneNode->forEachBelow([&below](SceneNode &node) { below.push_back(&node); });
+    EXPECT_EQ((std::vector<const SceneNode *> {rootNodeSceneNode, meshSceneNode, lightSceneNode, emitterSceneNode}), below);
 
     ASSERT_EQ(1ll, modelSceneNode->meshes().size());
     EXPECT_EQ(meshSceneNode, static_cast<ModelNodeSceneNode *>(modelSceneNode->meshes().front()));
@@ -578,8 +578,8 @@ TEST(ModelSceneNode, should_apply_external_stunt_tracks_to_an_attached_appearanc
     body->init();
     head->init();
     accessory->init();
-    body->attach("headhook", *head);
-    body->attach("accessoryhook", *accessory);
+    body->attach("headhook", head);
+    body->attach("accessoryhook", accessory);
     accessory->playAnimation(
         "local_overlay", nullptr,
         AnimationProperties::fromFlags(AnimationFlags::loopOverlay));
@@ -694,7 +694,7 @@ struct LoopingModelFixture : TestScene {
 
 TEST(ModelSceneNode, an_ended_loop_plays_to_its_end_and_holds_there_on_attachments_too) {
     LoopingModelFixture fixture;
-    fixture.body->attach("headhook", *fixture.head);
+    fixture.body->attach("headhook", fixture.head);
     fixture.body->playAnimation("some_animation", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop | AnimationFlags::propagate));
     fixture.body->update(0.25f);
 
@@ -845,7 +845,7 @@ TEST(ModelSceneNode, should_compose_world_transforms_of_animated_chain_and_attac
     // when
     body->init();
     prop->init();
-    body->attach("hook", *prop);
+    body->attach("hook", prop);
     body->setLocalTransform(glm::translate(glm::vec3(10.0f, 0.0f, 0.0f)));
     body->playAnimation("pose", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     body->update(0.5f);
@@ -857,8 +857,10 @@ TEST(ModelSceneNode, should_compose_world_transforms_of_animated_chain_and_attac
     ASSERT_TRUE(static_cast<bool>(rootNode));
     ASSERT_TRUE(static_cast<bool>(spineNode));
     ASSERT_TRUE(static_cast<bool>(hookNode));
-    for (const SceneNode *node : std::initializer_list<const SceneNode *> {rootNode, spineNode, hookNode, prop.get()}) {
-        const glm::mat4 expected = node->parent()->absoluteTransform() * node->localTransform();
+    const std::vector<const SceneNode *> chain {body.get(), rootNode, spineNode, hookNode, prop.get()};
+    for (size_t i = 1; i < chain.size(); ++i) {
+        const auto *node = chain[i];
+        const glm::mat4 expected = chain[i - 1]->absoluteTransform() * node->localTransform();
         for (int column = 0; column < 4; ++column) {
             for (int row = 0; row < 4; ++row) {
                 EXPECT_NEAR(expected[column][row], node->absoluteTransform()[column][row], 1e-5);
@@ -1646,7 +1648,7 @@ TEST(ModelSceneNode, pick_model_at) {
                     glm::vec3(0.0f, 1.0f, 0.0f)));
     camera->setLocalTransform(view);
     camera->setOrthographicProjection(-1.0f, 1.0f, -1.0f, 1.0f, 0.0f, -3.0f);
-    test.scene->setActiveCamera(camera.get());
+    test.scene->setActiveCamera(camera);
 
     ModelSceneNode *picked2 =
         test.scene->pickModelAt(test.graphicsOpt.width / 2, test.graphicsOpt.height / 2, dummy1->user());
@@ -1775,7 +1777,7 @@ bool pickModelBehindWall(Wall kind) {
     std::shared_ptr<CameraSceneNode> camera = test.scene->newCamera();
     camera->setLocalTransform(glm::lookAt(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
     camera->setOrthographicProjection(-1.0f, 1.0f, -1.0f, 1.0f, 0.0f, -3.0f);
-    test.scene->setActiveCamera(camera.get());
+    test.scene->setActiveCamera(camera);
 
     Collision collision;
     EXPECT_TRUE(test.scene->testLineOfSight(glm::vec3(0.0f), glm::vec3(2.0f, 0.0f, 0.0f), collision))
@@ -1837,7 +1839,7 @@ TEST(ModelSceneNode, should_propagate_animation_object_to_creature_attachment) {
     // when
     bodySceneNode->init();
     headSceneNode->init();
-    bodySceneNode->attach("headhook", *headSceneNode);
+    bodySceneNode->attach("headhook", headSceneNode);
     bodySceneNode->playAnimation("some_animation", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop | AnimationFlags::propagate));
     bodySceneNode->update(1.0f);
 
@@ -1898,7 +1900,7 @@ TEST(ModelSceneNode, should_keep_equipment_attachment_animation_local) {
     // when
     bodySceneNode->init();
     weaponSceneNode->init();
-    bodySceneNode->attach("rhand", *weaponSceneNode);
+    bodySceneNode->attach("rhand", weaponSceneNode);
     weaponSceneNode->playAnimation("off", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     bodySceneNode->playAnimation("some_animation", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop | AnimationFlags::propagate));
     bodySceneNode->update(1.0f);
@@ -2237,9 +2239,9 @@ TEST(ModelSceneNode, children_keep_the_order_the_model_lists_them_in) {
 
     // then
     std::vector<std::string> order;
-    for (auto *child : modelSceneNode->getNodeByName("root_node")->children()) {
-        order.push_back(static_cast<ModelNodeSceneNode *>(child)->modelNode().name());
-    }
+    modelSceneNode->getNodeByName("root_node")->forEachBelow([&order](SceneNode &node) {
+        order.push_back(static_cast<ModelNodeSceneNode &>(node).modelNode().name());
+    });
     EXPECT_EQ(order, names);
 }
 
@@ -2249,8 +2251,8 @@ TEST(ModelSceneNode, should_give_an_attachment_only_when_it_is_a_model) {
     auto weapon = test.scene->newModel(makeHookedModel("weapon", {}), ModelUsage::Creature);
     auto camera = test.scene->newCamera();
 
-    body->attach("hand", *weapon);
-    body->attach("camerahook", *camera);
+    body->attach("hand", weapon);
+    body->hang("camerahook", camera);
 
     EXPECT_EQ(weapon.get(), body->getAttachment("hand"));
     EXPECT_EQ(nullptr, body->getAttachment("camerahook"));
@@ -2305,8 +2307,8 @@ struct DressedBodyFixture : TestScene {
         body = scene->newModel(newSquareModel("body", {{"headhook", -2.0f}, {"hand", -5.0f}}), ModelUsage::Creature);
         head = scene->newModel(newSquareModel("head", {{"maskhook", -1.0f}}), ModelUsage::Creature);
         mask = scene->newModel(newSquareModel("mask", {}), ModelUsage::Equipment);
-        head->attach("maskhook", *mask);
-        body->attach("headhook", *head);
+        head->attach("maskhook", mask);
+        body->attach("headhook", head);
         spark = ShownModel(newSquareModel("spark", {}), body->findHook("hand"));
     }
 
@@ -2401,4 +2403,79 @@ TEST(ModelSceneNode, should_be_as_big_and_be_hit_as_what_it_wears_and_not_as_wha
     fixture.head->detach(*fixture.mask);
     fixture.body->detach(*fixture.head);
     EXPECT_FLOAT_EQ(0.0f, fixture.body->aabb().min().x);
+}
+
+TEST(ModelSceneNode, should_hold_what_it_wears_and_what_hangs_from_it_and_let_them_go_with_it) {
+    TestScene test;
+    const auto newModel = [&test](const std::string &name) {
+        return test.scene->newModel(makeHookedModel(name, {{"hook", glm::vec3(1.0f, 2.0f, 3.0f)}}), ModelUsage::Creature);
+    };
+    auto body = newModel("body");
+    const auto gun = newModel("gun");
+    std::weak_ptr<ModelSceneNode> head, mask, spark;
+    {
+        const auto newHead = newModel("head");
+        const auto newMask = newModel("mask");
+        const auto newSpark = newModel("spark");
+        newHead->attach("hook", newMask);
+        body->attach("hook", newHead);
+        body->hang("hook", newSpark);
+        body->attach("hook", gun);
+        head = newHead;
+        mask = newMask;
+        spark = newSpark;
+    }
+    EXPECT_FALSE(head.expired() || mask.expired() || spark.expired());
+    EXPECT_EQ(head.lock().get(), body->getAttachment("hook")) << "the first worn there";
+
+    body->detach(*spark.lock());
+    EXPECT_TRUE(spark.expired());
+
+    body.reset();
+    EXPECT_TRUE(head.expired());
+    EXPECT_TRUE(mask.expired());
+    EXPECT_FALSE(gun->isHanging());
+    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), gun->origin()) << "something held elsewhere stays where it was";
+}
+
+TEST(ModelSceneNode, should_take_a_node_from_where_it_hung) {
+    TestScene test;
+    const glm::vec3 handPlace(1.0f, 0.0f, 0.0f);
+    auto first = test.scene->newModel(makeHookedModel("first", {{"hand", handPlace}}), ModelUsage::Creature);
+    auto second = test.scene->newModel(makeHookedModel("second", {{"hand", 2.0f * handPlace}}), ModelUsage::Creature);
+    auto weapon = test.scene->newModel(makeHookedModel("weapon", {}), ModelUsage::Equipment);
+    first->attach("hand", weapon);
+
+    second->hang("hand", weapon);
+    EXPECT_EQ(nullptr, first->getAttachment("hand"));
+    EXPECT_EQ(second.get(), weapon->holder());
+    EXPECT_EQ(2.0f * handPlace, weapon->origin());
+
+    second->hang(weapon);
+    EXPECT_EQ(glm::vec3(0.0f), weapon->origin()) << "from the model itself";
+    second->attach("no_such_node", weapon);
+    EXPECT_EQ(second.get(), weapon->holder()) << "a model without the node does not take it";
+    first->detach(*weapon);
+    EXPECT_EQ(second.get(), weapon->holder()) << "nor does one it is not on let it go";
+}
+
+TEST(ModelSceneNode, should_clear_all_that_is_at_a_hook_and_nothing_else) {
+    TestScene test;
+    auto body = test.scene->newModel(makeHookedModel("body", {{"hand", glm::vec3(0.0f)}, {"head", glm::vec3(0.0f)}}), ModelUsage::Creature);
+    std::vector<std::shared_ptr<ModelSceneNode>> things;
+    for (int i = 0; i < 4; ++i) {
+        things.push_back(test.scene->newModel(makeHookedModel("thing", {}), ModelUsage::Equipment));
+    }
+    body->attach("hand", things[0]);
+    body->hang("head", things[1]);
+    body->hang("hand", things[2]);
+    body->hang(things[3]);
+
+    body->clearHook("hand");
+    body->clearHook("no_such_node");
+
+    EXPECT_FALSE(things[0]->isHanging());
+    EXPECT_TRUE(things[1]->isHanging());
+    EXPECT_FALSE(things[2]->isHanging());
+    EXPECT_TRUE(things[3]->isHanging());
 }

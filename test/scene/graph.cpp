@@ -17,6 +17,7 @@
 #include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/emitter.h"
+#include "reone/scene/node/light.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/walkmesh.h"
@@ -255,7 +256,7 @@ struct PassFixture : GraphFixture {
     void render() {
         auto camera = scene->newCamera();
         camera->setPerspectiveProjection(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
-        scene->setActiveCamera(camera.get());
+        scene->setActiveCamera(camera);
         cameras.push_back(camera);
         servePipeline([this](RenderPassName name, Pass pass) { passes[name] = std::move(pass); });
         scene->update(0.0f);
@@ -317,7 +318,7 @@ TEST(SceneGraph, particles_in_view_are_drawn_after_the_transparent_meshes_in_the
     fixture.addModel("window", ModelUsage::Room, "additive");
     auto camera = fixture.scene->newCamera();
     camera->setOrthographicProjection(-10.0f, 10.0f, -10.0f, 10.0f, -10.0f, 10.0f);
-    fixture.scene->setActiveCamera(camera.get());
+    fixture.scene->setActiveCamera(camera);
     const auto drawn = [&fixture]() {
         fixture.scene->update(0.0f);
         Recorder pass;
@@ -653,7 +654,7 @@ TEST(SceneGraph, a_blended_model_hung_from_another_is_drawn_by_its_own_kind) {
     auto meshes = fixture.addModelOfMeshes("body", ModelUsage::Creature, "blended", {false, false});
     auto &effect = fixture.addModel("effect", ModelUsage::Placeable, "blended", MdlClassification::effect);
     fixture.scene->removeRoot(*fixture.modelNodes[1]);
-    fixture.modelNodes[0]->attach("body_mesh0", *fixture.modelNodes[1]);
+    fixture.modelNodes[0]->attach("body_mesh0", fixture.modelNodes[1]);
 
     fixture.render();
 
@@ -671,12 +672,16 @@ struct HungModelsFixture : PassFixture {
     const Mesh &first {hang("first", modelNodes[0]->getNodeByName("body_dummy"))};
     const Mesh &second {hang("second", modelNodes[0]->getNodeByName("body_dummy"))};
     const Mesh &onMesh {hang("on_mesh", modelNodes[0]->getNodeByName("body_mesh0"))};
-    const Mesh &onBody {hang("on_body", modelNodes[0].get())};
+    const Mesh &onBody {hang("on_body", nullptr)};
 
-    const Mesh &hang(const std::string &name, SceneNode *node) {
+    const Mesh &hang(const std::string &name, ModelNodeSceneNode *node) {
         auto &mesh = addModel(name, ModelUsage::Placeable, "opaque");
         scene->removeRoot(*modelNodes.back());
-        node->addChild(*modelNodes.back());
+        if (node) {
+            modelNodes[0]->hang(*node, modelNodes.back());
+        } else {
+            modelNodes[0]->hang(modelNodes.back());
+        }
         return mesh;
     }
 };
@@ -747,75 +752,186 @@ TEST(SceneGraphs, a_renewed_graph_renders_with_the_pipeline_of_the_graph_it_repl
     EXPECT_EQ(&target, &graphs.get("view").render(glm::ivec2(64, 48)));
 }
 
-TEST(SceneGraph, a_cleared_graph_lets_go_of_the_models_nothing_holds_and_keeps_those_something_does) {
-    GraphFixture fixture;
-    auto kept = fixture.newModel("kept");
-    std::weak_ptr<ModelSceneNode> released = fixture.newModel("released");
-    fixture.scene->addRoot(kept);
-    fixture.scene->addRoot(released.lock());
-    std::weak_ptr<ModelSceneNode> rootHeld = fixture.newModel("root");
-    fixture.scene->addRoot(rootHeld.lock());
+namespace {
 
-    fixture.scene->releaseUnheldNodes();
-    EXPECT_FALSE(released.expired());
-    EXPECT_FALSE(rootHeld.expired());
+// A body in the scene, seen by a camera, with one lamp that has a light, a
+// mesh and an emitter. Only the lamp's light counts.
+struct LampFixture : GraphFixture {
+    std::shared_ptr<ModelSceneNode> body {newModel("body")};
+    std::shared_ptr<ModelSceneNode> lamp {newModel("lamp")};
+
+    LampFixture() {
+        body->lights().front()->setEnabled(false);
+        scene->addRoot(body);
+        seeFrom();
+    }
+
+    int numLights() { return renderGlobals().numLights; }
+};
+
+} // namespace
+
+TEST(SceneGraph, a_model_goes_as_it_leaves_the_scene_unless_something_holds_it) {
+    GraphFixture fixture;
+    const auto kept = fixture.newModel("kept");
+    fixture.scene->addRoot(kept);
+    const auto addModel = [&fixture](const std::string &name) {
+        auto model = fixture.newModel(name);
+        fixture.scene->addRoot(model);
+        return std::weak_ptr<ModelSceneNode>(model);
+    };
+    const auto removed = addModel("removed");
+    const auto cleared = addModel("cleared");
+
+    fixture.scene->removeRoot(*removed.lock());
+    EXPECT_TRUE(removed.expired());
+    EXPECT_FALSE(cleared.expired());
 
     fixture.scene->clear();
-    fixture.scene->releaseUnheldNodes();
-    EXPECT_TRUE(released.expired());
-    EXPECT_TRUE(rootHeld.expired());
+    EXPECT_TRUE(cleared.expired());
     EXPECT_EQ(static_cast<int>(SceneNodeType::Mesh), static_cast<int>(kept->getNodeByName("mesh_node")->type()));
 }
 
-TEST(SceneGraph, nodes_joined_to_one_something_holds_stay) {
-    GraphFixture fixture;
-    // A model attached to one that is held, and one that a held node is
-    // attached to, each stay; so do the parts of both.
-    auto body = fixture.newModel("body");
-    std::weak_ptr<ModelSceneNode> head = fixture.newModel("head");
-    body->attach("root_node", *head.lock());
-    std::weak_ptr<ModelSceneNode> mount = fixture.newModel("mount");
-    auto gun = fixture.newModel("gun");
-    mount.lock()->attach("root_node", *gun);
-    // The graph's camera stays while it is the camera.
-    std::weak_ptr<CameraSceneNode> camera = fixture.scene->newCamera();
-    fixture.scene->setActiveCamera(camera.lock().get());
-    std::weak_ptr<CameraSceneNode> unused = fixture.scene->newCamera();
+TEST(SceneGraph, a_light_goes_out_as_its_model_leaves_the_scene) {
+    using Leave = std::function<void(LampFixture &)>;
+    const auto stand = [](LampFixture &fixture) { fixture.scene->addRoot(fixture.lamp); };
+    const auto hang = [](LampFixture &fixture) { fixture.body->hang("mesh_node", fixture.lamp); };
+    const auto wear = [](LampFixture &fixture) { fixture.body->attach("mesh_node", fixture.lamp); };
+    const auto detach = [](LampFixture &fixture) { fixture.body->detach(*fixture.lamp); };
+    const auto removeBody = [](LampFixture &fixture) { fixture.scene->removeRoot(*fixture.body); };
+    const auto changeBody = [](LampFixture &fixture) { fixture.body->setModel(makeHookedModel("bare", {})); };
+    const std::vector<std::tuple<const char *, Leave, Leave>> cases {
+        {"standing by itself", stand, [](LampFixture &fixture) { fixture.scene->removeRoot(*fixture.lamp); }},
+        {"hanging, taken off", hang, detach},
+        {"worn, taken off", wear, detach},
+        {"hanging from a body that leaves", hang, removeBody},
+        {"worn by a body that leaves", wear, removeBody},
+        {"hanging from a body that shows another model", hang, changeBody}};
+    for (const auto &[name, enter, leave] : cases) {
+        LampFixture fixture;
+        enter(fixture);
+        fixture.scene->update(0.1f);
+        ASSERT_EQ(1, fixture.numLights()) << name;
 
-    fixture.scene->clear();
-    fixture.scene->releaseUnheldNodes();
-    EXPECT_FALSE(head.expired());
-    EXPECT_EQ(head.lock().get(), body->getAttachment("root_node"));
-    EXPECT_FALSE(mount.expired());
-    EXPECT_FALSE(camera.expired());
-    EXPECT_TRUE(unused.expired());
-
-    // Once nothing holds them, they go together.
-    body.reset();
-    gun.reset();
-    fixture.scene->setActiveCamera(nullptr);
-    fixture.scene->releaseUnheldNodes();
-    EXPECT_TRUE(head.expired());
-    EXPECT_TRUE(mount.expired());
-    EXPECT_TRUE(camera.expired());
+        leave(fixture);
+        EXPECT_EQ(0, fixture.numLights()) << name << ", before the next update";
+        fixture.scene->update(0.1f);
+        EXPECT_EQ(0, fixture.numLights()) << name;
+    }
 }
 
-TEST(SceneGraph, a_node_under_one_of_another_graph_stays) {
+TEST(SceneGraph, a_model_that_leaves_between_an_update_and_the_picture_is_not_drawn) {
+    HungModelsFixture fixture;
+    fixture.render();
+    const auto draws = [&fixture]() { return meshesOf(fixture.drawnBy(RenderPassName::OpaqueGeometry)); };
+    ASSERT_EQ(7u, draws().size());
+
+    // The body holds the last of it once the fixture lets go.
+    fixture.modelNodes[0]->detach(*fixture.modelNodes[1]);
+    fixture.modelNodes.resize(1);
+    EXPECT_EQ((std::vector<const Mesh *> {fixture.body[0], &fixture.onMesh, fixture.body[1], &fixture.second, fixture.body[2], &fixture.onBody}), draws());
+
+    fixture.scene->removeRoot(*fixture.modelNodes[0]);
+    fixture.modelNodes.clear();
+    EXPECT_TRUE(draws().empty());
+}
+
+TEST(SceneGraph, a_model_that_leaves_between_an_update_and_the_picture_is_in_none_of_its_passes) {
+    struct Counter : NullRenderPass {
+        int draws {0};
+
+        void draw(Mesh &, Material &, const glm::mat4 &, const glm::mat4 &) override { ++draws; }
+        void drawBillboard(Texture &, const glm::vec4 &, const glm::mat4 &, const glm::mat4 &, std::optional<float>) override { ++draws; }
+        void drawParticles(const ParticleLook &, const std::vector<ParticleInstance> &) override { ++draws; }
+    };
+    PassFixture fixture;
+    fixture.graphicsOpt.shadows = true;
+    ON_CALL(fixture.graphicsModule.context(), withFaceCullMode(_, _)).WillByDefault(Invoke([](auto, const auto &block) { block(); }));
+    ON_CALL(fixture.graphicsModule.context(), withDepthTestMode(_, _)).WillByDefault(Invoke([](auto, const auto &block) { block(); }));
+    const auto &texture = fixture.textures.at("opaque");
+    fixture.addModel("crate_in_a_shell", ModelUsage::Placeable, "opaque");
+    fixture.modelNodes.back()->setBumpedOutShell(texture, 0.1f);
+    fixture.addModel("glass", ModelUsage::Placeable, "blended");
+    fixture.addModel("glow", ModelUsage::Placeable, "additive");
+    fixture.addModel("hologram", ModelUsage::Placeable, "opaque");
+    fixture.modelNodes.back()->setHologramTexture(texture);
+    // A lamp that casts shadows, flares and sparks.
+    auto root = makeNode(0, "root_node", false, nullptr);
+    auto light = std::make_shared<ModelNode::Light>();
+    light->shadow = true;
+    light->flareRadius = 1000.0f;
+    light->flares.push_back({.textureName = "opaque"});
+    root->setLight(light);
+    root->floatTracks()[ControllerTypes::radius].add(0.0f, 1000.0f);
+    root->vectorTracks()[ControllerTypes::color].add(0.0f, glm::vec3(1.0f));
+    addEmitterNode(*root, 1, "emitter_node", ModelNode::Emitter::UpdateMode::Single, 1.0f, glm::vec3(0.0f, 0.0f, -10.0f))->emitter()->textureName = "additive";
+    fixture.modelNodes.push_back(fixture.scene->newModel(std::make_shared<Model>("lamp", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Placeable));
+    fixture.modelNodes.back()->setCullingEnabled(false);
+    fixture.scene->addRoot(fixture.modelNodes.back());
+    fixture.render();
+    const auto drawsIn = [&fixture](RenderPassName name) {
+        Counter counter;
+        fixture.passes.at(name)(counter);
+        return counter.draws;
+    };
+    const std::vector<std::pair<RenderPassName, int>> passes {
+        {RenderPassName::DirLightShadowsPass, 3},    // all but the hologram
+        {RenderPassName::OpaqueGeometry, 1},         // the crate
+        {RenderPassName::OrderedBlendedGeometry, 1}, // the glass
+        {RenderPassName::BlendedGeometryDepth, 1},   // the hologram
+        {RenderPassName::TransparentGeometry, 4},    // the glow, the hologram, the sparks and the shell
+        {RenderPassName::PostProcessing, 1}};        // the flare
+    for (const auto &[name, draws] : passes) {
+        ASSERT_EQ(draws, drawsIn(name)) << "pass " << static_cast<int>(name);
+    }
+
+    for (const auto &model : fixture.modelNodes) {
+        fixture.scene->removeRoot(*model);
+    }
+
+    for (const auto &[name, draws] : passes) {
+        EXPECT_EQ(0, drawsIn(name)) << "pass " << static_cast<int>(name);
+    }
+}
+
+TEST(SceneGraph, shadows_fade_out_where_their_light_was_once_it_has_left) {
     GraphFixture fixture;
-    SceneGraph view("view", fixture.pipelineFactory, fixture.graphicsOpt,
-                    fixture.graphicsModule.services(),
-                    fixture.audioModule.services(),
-                    fixture.resourceModule.services());
-    auto light = view.newCamera();
-    std::weak_ptr<ModelSceneNode> shown = fixture.newModel("shown");
-    light->addChild(*shown.lock());
+    fixture.graphicsOpt.shadows = true;
+    const glm::vec3 place(0.0f, 0.0f, 500.0f);
+    const auto lamp = fixture.addShadowLight(place);
+    fixture.seeFrom();
+    for (int i = 0; i < 2; ++i) {
+        fixture.scene->update(1.0f);
+    }
+    ASSERT_EQ(1.0f, fixture.renderGlobals().shadowStrength);
 
-    fixture.scene->releaseUnheldNodes();
-    EXPECT_FALSE(shown.expired());
+    fixture.scene->removeRoot(*lamp);
+    lamp->setLocalTransform(glm::translate(glm::vec3(10.0f, 0.0f, 0.0f)));
+    fixture.scene->update(0.125f);
+    EXPECT_EQ(0.75f, fixture.renderGlobals().shadowStrength);
+    EXPECT_EQ(place, glm::vec3(fixture.globals.shadowLightPosition));
+    EXPECT_EQ(1000.0f, fixture.globals.shadowRadius);
+    fixture.scene->update(1.0f);
+    EXPECT_FALSE(fixture.scene->hasShadowLight());
+}
 
-    light->removeChild(*shown.lock());
-    fixture.scene->releaseUnheldNodes();
-    EXPECT_TRUE(shown.expired());
+TEST(SceneGraph, a_camera_is_held_while_the_scene_is_seen_through_it) {
+    GraphFixture fixture;
+    std::weak_ptr<CameraSceneNode> seenThrough;
+    {
+        auto model = fixture.newModel("model");
+        auto camera = fixture.scene->newCamera();
+        model->setLocalTransform(glm::translate(glm::vec3(1.0f, 2.0f, 3.0f)));
+        model->hang("mesh_node", camera);
+        fixture.scene->setActiveCamera(camera);
+        seenThrough = camera;
+    }
+
+    ASSERT_FALSE(seenThrough.expired());
+    EXPECT_FALSE(seenThrough.lock()->isHanging());
+    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), seenThrough.lock()->origin()) << "it stays where the model had it";
+    fixture.scene->setActiveCamera(nullptr);
+    EXPECT_TRUE(seenThrough.expired());
 }
 
 TEST(SceneGraph, a_light_on_a_model_that_hangs_from_one_out_of_view_shines) {
@@ -872,7 +988,7 @@ TEST(SceneGraph, shadow_cascades_span_the_distances_of_ordinary_play_however_far
     fixture.addShadowLight(glm::vec3(0.0f, 0.0f, 500.0f));
     auto camera = fixture.scene->newCamera();
     camera->setPerspectiveProjection(glm::radians(65.0f), 16.0f / 9.0f, 0.1f, 40000.0f);
-    fixture.scene->setActiveCamera(camera.get());
+    fixture.scene->setActiveCamera(camera);
     fixture.scene->update(0.0f);
 
     const auto &globals = fixture.renderGlobals();
@@ -888,7 +1004,7 @@ TEST(SceneGraph, a_nodes_inverse_transform_stays_current_as_it_or_an_ancestor_mo
     GraphFixture fixture;
     auto body = fixture.newModel("body");
     auto head = fixture.newModel("head");
-    body->attach("root_node", *head);
+    body->attach("root_node", head);
     auto &bodyMesh = *body->getNodeByName("mesh_node");
     auto &headMesh = *head->getNodeByName("mesh_node");
     auto isInverse = [](const SceneNode &node) {

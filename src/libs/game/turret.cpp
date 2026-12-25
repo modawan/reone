@@ -383,7 +383,7 @@ void Turret::loadGunBanks(const std::vector<MinigameGunBankSpec> &specs,
         bank.modelNode = loadModel(spec.gunModelResRef);
         auto mount = gunBankMount(models, spec.bankId);
         if (bank.modelNode && mount) {
-            mount->attach(gunBankHookName(spec.bankId), *bank.modelNode);
+            mount->attach(gunBankHookName(spec.bankId), bank.modelNode);
         }
         out.push_back(std::move(bank));
     }
@@ -509,14 +509,14 @@ bool Turret::loadPlayer() {
             if (!_turretRoot) {
                 _turretRoot = node;
             } else {
-                _turretRoot->addChild(*node);
+                _turretRoot->hang(node);
             }
             player->models.push_back(std::move(node));
         } else {
             if (!_bodyRoot) {
                 _bodyRoot = node;
             } else {
-                _bodyRoot->addChild(*node);
+                _bodyRoot->hang(node);
             }
             bodyModels.push_back(std::move(node));
         }
@@ -532,9 +532,9 @@ bool Turret::loadPlayer() {
     // Both groups ride the player track's hook so the hull and the gun stay
     // together; only the rotating group takes the aim rotation on top.
     if (player->trackNode) {
-        player->trackNode->attach(kModelHookName, *_turretRoot);
+        player->trackNode->hang(kModelHookName, _turretRoot);
         if (_bodyRoot) {
-            player->trackNode->attach(kModelHookName, *_bodyRoot);
+            player->trackNode->hang(kModelHookName, _bodyRoot);
         }
     } else {
         // No usable track: the actors become roots of their own. They are still
@@ -580,7 +580,7 @@ void Turret::loadEnemies() {
             if (!root) {
                 root = node;
             } else {
-                root->addChild(*node);
+                root->hang(node);
             }
             enemy->models.push_back(std::move(node));
         }
@@ -592,7 +592,7 @@ void Turret::loadEnemies() {
             }
             continue;
         }
-        enemy->trackNode->attach(kModelHookName, *root);
+        enemy->trackNode->hang(kModelHookName, root);
         loadGunBanks(spec.gunBanks, enemy->models, enemy->gunBanks);
         enemy->scripts = spec.scripts;
         registerActor(*enemy);
@@ -722,22 +722,6 @@ void Turret::stop() {
     detachAll();
 }
 
-namespace {
-
-// Detach whatever was attached to a hook node of \p model. ModelSceneNode
-// attachments are parented to a nested node, so clearing the model's own
-// children is not enough.
-void clearHook(const std::shared_ptr<ModelSceneNode> &model, const std::string &hookName) {
-    if (!model) {
-        return;
-    }
-    if (auto hook = model->getNodeByName(hookName)) {
-        hook->removeAllChildren();
-    }
-}
-
-} // namespace
-
 void Turret::detachFromTrack(Follower &follower) {
     if (follower.models.empty() || follower.detachedFromTrack) {
         return;
@@ -752,7 +736,7 @@ void Turret::detachFromTrack(Follower &follower) {
     // animation does to the model still applies on top of this transform.
     auto &root = follower.models.front();
     glm::mat4 world = root->absoluteTransform();
-    clearHook(follower.trackNode, kModelHookName);
+    follower.trackNode->clearHook(kModelHookName);
     root->setLocalTransform(world);
     // A wreck sits where it was killed while the rail carries on, so the
     // culling that assumes actors stay near their track root no longer holds.
@@ -761,10 +745,6 @@ void Turret::detachFromTrack(Follower &follower) {
 }
 
 void Turret::releaseFollowerNodes(Follower &follower) {
-    // Everything a follower owns hangs off its model roots: the authored gun
-    // bank models on their hooks, and - built by the model loader itself - the
-    // reference models it names (mgf_sithfighter attaches an fx_ref engine
-    // flare at each of its OmenRef nodes), plus its lights and emitters.
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
     stopEngineSound(follower);
     for (auto &model : follower.models) {
@@ -773,15 +753,8 @@ void Turret::releaseFollowerNodes(Follower &follower) {
     if (follower.trackNode) {
         follower.trackNode->clearAnimationEventListener();
     }
-    for (auto &bank : follower.gunBanks) {
-        for (auto &model : follower.models) {
-            clearHook(model, gunBankHookName(bank.spec.bankId));
-        }
-    }
     follower.gunBanks.clear();
-    clearHook(follower.trackNode, kModelHookName);
     for (auto &model : follower.models) {
-        model->removeAllChildren();
         sceneGraph.removeRoot(*model);
     }
     if (follower.trackNode) {
@@ -1734,10 +1707,8 @@ void Turret::setGunModel(Follower &follower, GunBank &gunBank, const std::string
         return;
     }
     const auto hook = gunBankHookName(gunBank.spec.bankId);
-    if (auto hookNode = mount->getNodeByName(hook)) {
-        hookNode->removeAllChildren();
-    }
-    mount->attach(hook, *model);
+    mount->clearHook(hook);
+    mount->attach(hook, model);
     gunBank.modelNode = std::move(model);
 }
 

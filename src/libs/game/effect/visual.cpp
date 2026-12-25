@@ -414,6 +414,7 @@ bool VisualEffect::startProgram(int program, Object &object, const EffectInstanc
         if (!ends.complete()) {
             return false;
         }
+        _beamMeshes.clear();
         _beamModel = scene::ShownModel(_services.resource.models.get(beamName), body->graph(), ends.source.transform());
         if (!_beamModel) {
             return false;

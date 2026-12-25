@@ -50,7 +50,8 @@ public:
     MOCK_METHOD(graphics::Texture &, render, (const glm::ivec2 &dim), (override));
 
     MOCK_METHOD(void, clear, (), (override));
-    MOCK_METHOD(void, releaseUnheldNodes, (), (override));
+    MOCK_METHOD(void, forget, (const SceneNode &leaving), (override));
+    MOCK_METHOD(graphics::VisualRandom, newRandom, (), (override));
 
     MOCK_METHOD(void, setSpeedBlur, (bool enabled), (override));
     MOCK_METHOD(void, setSpeedBlurRatio, (float ratio), (override));
@@ -105,7 +106,7 @@ public:
     MOCK_METHOD(void, setLineOfSightSurfaces, (std::set<uint32_t>), (override));
     MOCK_METHOD(void, setCameraSurfaces, (std::set<uint32_t>), (override));
 
-    MOCK_METHOD(void, setActiveCamera, (CameraSceneNode *), (override));
+    MOCK_METHOD(void, setActiveCamera, (std::shared_ptr<CameraSceneNode>), (override));
 
     MOCK_METHOD(void, setRenderAABB, (bool), (override));
     MOCK_METHOD(void, setRenderWalkmeshes, (bool), (override));
@@ -116,10 +117,6 @@ public:
     MOCK_METHOD(std::shared_ptr<WalkmeshSceneNode>, newWalkmesh, (std::shared_ptr<graphics::Walkmesh> walkmesh), (override));
     MOCK_METHOD(std::shared_ptr<TriggerSceneNode>, newTrigger, (std::vector<glm::vec3> geometry), (override));
     MOCK_METHOD(std::shared_ptr<SoundSceneNode>, newSound, (), (override));
-    MOCK_METHOD(std::shared_ptr<DummySceneNode>, newDummy, (graphics::ModelNode & modelNode), (override));
-    MOCK_METHOD(std::shared_ptr<MeshSceneNode>, newMesh, (ModelSceneNode & model, graphics::ModelNode &modelNode), (override));
-    MOCK_METHOD(std::shared_ptr<LightSceneNode>, newLight, (ModelSceneNode & model, graphics::ModelNode &modelNode), (override));
-    MOCK_METHOD(std::shared_ptr<EmitterSceneNode>, newEmitter, (graphics::ModelNode & modelNode), (override));
     MOCK_METHOD(std::shared_ptr<GrassSceneNode>, newGrass, (GrassProperties properties, graphics::ModelNode &aabbNode), (override));
 
     MOCK_METHOD(std::shared_ptr<graphics::Camera>, camera, (), (const override));
@@ -263,6 +260,13 @@ inline std::vector<const ModelSceneNode *> standingModels(const ISceneGraph &sce
     return models;
 }
 
+/** The number of nodes of a type below a node. */
+inline size_t countBelow(const SceneNode &node, SceneNodeType type) {
+    size_t count = 0;
+    node.forEachBelow([&count, type](const SceneNode &below) { count += below.type() == type ? 1 : 0; });
+    return count;
+}
+
 /** A scene graph over mocked graphics, audio and resources, for a test of what is in a scene. */
 struct TestScene : boost::noncopyable {
     graphics::GraphicsOptions graphicsOpt;
@@ -284,11 +288,11 @@ struct TestScene : boost::noncopyable {
         auto camera = scene->newCamera();
         camera->setPerspectiveProjection(1.0f, 1.0f, 0.1f, 100.0f);
         camera->setLocalTransform(glm::translate(place));
-        scene->setActiveCamera(camera.get());
+        scene->setActiveCamera(std::move(camera));
     }
 
     /** Adds a white light at \p position that casts shadows and reaches a kilometre. */
-    void addShadowLight(const glm::vec3 &position) {
+    std::shared_ptr<ModelSceneNode> addShadowLight(const glm::vec3 &position) {
         auto light = std::make_shared<graphics::ModelNode::Light>();
         light->shadow = true;
         auto root = std::make_shared<graphics::ModelNode>(0, "light", position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
@@ -296,10 +300,12 @@ struct TestScene : boost::noncopyable {
         root->floatTracks()[graphics::ControllerTypes::radius].add(0.0f, 1000.0f);
         root->vectorTracks()[graphics::ControllerTypes::color].add(0.0f, glm::vec3(1.0f));
         auto model = std::make_shared<graphics::Model>("light", 0, root, std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f);
-        scene->addRoot(scene->newModel(model, ModelUsage::Room));
+        auto node = scene->newModel(model, ModelUsage::Room);
+        scene->addRoot(node);
+        return node;
     }
 
-    /** Makes a node of this scene that only the caller holds. The graph's own factories keep what they make. */
+    /** Makes a node of this scene without its init. */
     template <class Node, class... Args>
     std::shared_ptr<Node> makeNode(Args &&...args) {
         return std::make_shared<Node>(std::forward<Args>(args)..., *scene, graphicsModule.services(), audioModule.services(), resourceModule.services());

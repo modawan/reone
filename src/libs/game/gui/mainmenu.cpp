@@ -345,7 +345,7 @@ void MainMenu::refreshScene() {
             hook = environment->getNodeByName("camerahook");
         }
         if (hook) {
-            hook->addChild(camera->get());
+            environment->hang(*hook, camera->get().shared_from_this());
         }
     }
     environment->playAnimation(kViewAnimation, nullptr, viewAnimationProperties());

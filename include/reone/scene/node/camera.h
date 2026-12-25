@@ -25,7 +25,7 @@ namespace reone {
 
 namespace scene {
 
-class CameraSceneNode : public SceneNode {
+class CameraSceneNode : public SceneNode, public std::enable_shared_from_this<CameraSceneNode> {
 public:
     CameraSceneNode(
         ISceneGraph &sceneGraph,

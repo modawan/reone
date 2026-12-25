@@ -505,9 +505,7 @@ private:
     };
     std::vector<AnimationQueue> _animationQueues;
 
-    // Culled bullet models, kept for reuse: the scene graph owns every node it
-    // creates until the graph is cleared, so a node per shot would accumulate
-    // for the whole minigame.
+    // Culled bullet models, kept so that a shot does not build one.
     std::map<std::string, std::vector<std::shared_ptr<scene::ModelSceneNode>>> _bulletNodePool;
 
     // Runtime state

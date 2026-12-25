@@ -48,7 +48,7 @@ struct SwingScene : TestScene {
     SwingScene() {
         camera = scene->newCamera();
         camera->setPerspectiveProjection(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
-        scene->setActiveCamera(camera.get());
+        scene->setActiveCamera(camera);
     }
 
     /** A model whose swing, the clip it plays, has the events named, a quarter of a second in. */
@@ -97,7 +97,7 @@ TEST(AnimationEvents, are_heard_in_the_order_of_the_models_and_of_the_clip_with_
     for (auto &model : {first, held, second}) {
         test.hear(*model);
     }
-    second->attach("hand", *held);
+    second->attach("hand", held);
     test.scene->addRoot(first);
     test.scene->addRoot(second);
 
@@ -224,7 +224,7 @@ TEST(AnimationEvents, of_a_model_moved_by_itself_are_forgotten_when_the_scene_is
     EXPECT_TRUE(test.heard.empty());
 }
 
-TEST(AnimationEvents, keep_their_model_in_the_scene_until_they_are_heard) {
+TEST(AnimationEvents, keep_their_model_until_they_are_heard) {
     SwingScene test;
     auto excluded = test.newSwinger({"hit"});
     test.hear(*excluded);
@@ -232,10 +232,8 @@ TEST(AnimationEvents, keep_their_model_in_the_scene_until_they_are_heard) {
     const std::weak_ptr<ModelSceneNode> model = excluded;
     excluded.reset();
 
-    test.scene->releaseUnheldNodes();
     EXPECT_FALSE(model.expired());
     test.scene->update(0.0f);
     EXPECT_EQ(std::vector<std::string> {"hit"}, test.heard);
-    test.scene->releaseUnheldNodes();
     EXPECT_TRUE(model.expired());
 }

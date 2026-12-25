@@ -1183,7 +1183,11 @@ private:
     /** Visual effects shown once, and removed mines still shown leaving. */
     std::vector<PresentedModel> _presentedModels;
 
-    /** Keep the body of a destroyed object in the scene, as a fading body, a kept corpse or a corpse bag's body. */
+    /**
+     * End the visual effects of a destroyed object and, unless it goes at once,
+     * keep its body in the scene, as a fading body, a kept corpse or a corpse
+     * bag's body.
+     */
     void releaseDestroyedBody(const std::shared_ptr<Object> &object);
     /**
      * A mine removed with its explosion plays its explosion sound where its

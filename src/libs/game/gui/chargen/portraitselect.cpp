@@ -180,7 +180,7 @@ void PortraitSelection::showHeadCreature() {
     _headCreature = creature;
     // The camera rises along the hook's own up axis by the character's camera
     // hook height.
-    if (auto camera = sceneGraph.camera(); camera && camera->get().parent()) {
+    if (auto camera = sceneGraph.camera(); camera && camera->get().isHanging()) {
         camera->get().setLocalTransform(glm::translate(glm::vec3 {0.0f, creature->cameraHookHeight(), 0.0f}));
     }
     if (auto creatureModel = std::static_pointer_cast<ModelSceneNode>(creature->sceneNode())) {
