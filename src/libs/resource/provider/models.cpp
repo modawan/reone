@@ -27,6 +27,8 @@
 #include "reone/system/profilezone.h"
 #include "reone/system/stream/memoryinput.h"
 
+#include "preparedslots.h"
+
 using namespace reone::graphics;
 
 namespace reone {
@@ -85,46 +87,21 @@ static std::shared_ptr<Model> readModel(IResources &resources,
     return model;
 }
 
-struct ModelPreparation::Slot {
-    enum class Progress {
-        NotStarted,
-        Running,
-        /** Made by a worker. */
-        Read,
-        /** Left to the thread that asks for it. */
-        Left
-    };
-
-    enum class LeftFor {
-        NotStarted,
-        NoRoom,
-        Oversized,
-        Failed,
-        /** Not named, and found by the thread that asked before any worker came to it. */
-        NotNamed
-    };
-
-    Progress progress {Progress::NotStarted};
-    LeftFor leftFor {LeftFor::NotStarted};
-    /** Named as a model the load will ask for, rather than found to be built on. */
-    bool named {false};
-    bool asked {false};
-    std::unique_ptr<Parsed> parsed;
-    /** The job that reads the model, if one was given it: for the thread that owns the models. */
-    std::shared_ptr<Job> job;
-    bool promoted {false};
-    /** What reading it was found to need, when the budget turned it away. */
-    std::uint64_t needed {0};
-};
-
 struct ModelPreparation::State {
-    mutable std::mutex mutex;
-    std::condition_variable changed;
-    // A slot stays where it is while the table grows, so one is held by
-    // reference across a wait.
-    std::unordered_map<std::string, Slot> slots;
-    /** Let go of: nothing made is taken any more. */
-    bool closed {false};
+    struct Notes {
+        /** Named as a model the load will ask for, rather than found to be built on. */
+        bool named {false};
+        /** The job that reads the model, if one was given it: for the thread that owns the models. */
+        std::shared_ptr<Job> job;
+        bool promoted {false};
+    };
+
+    using Slots = PreparedSlots<std::string, Parsed, Notes>;
+    using Progress = Slots::Progress;
+    using LeftFor = Slots::LeftFor;
+
+    Slots slots;
+    /** Under the lock of the slots. */
     Stats stats;
 };
 
@@ -146,22 +123,22 @@ ModelPreparation::ModelPreparation(IJobService &jobs,
     std::unordered_set<std::string> heldNames;
     for (const auto &name : names) {
         auto lcName = boost::to_lower_copy(name);
-        if (lcName.empty() || _state->slots.count(lcName) > 0 || heldNames.count(lcName) > 0) {
+        if (lcName.empty() || _state->slots.all().count(lcName) > 0 || heldNames.count(lcName) > 0) {
             continue;
         }
         if (held && held(lcName)) {
             heldNames.insert(std::move(lcName));
             continue;
         }
-        _state->slots[lcName].named = true;
+        _state->slots.add(lcName).first.notes.named = true;
         asked.push_back(std::move(lcName));
     }
     _state->stats.models = static_cast<int>(asked.size());
     _state->stats.held = static_cast<int>(heldNames.size());
     for (auto &name : asked) {
         auto job = submit(name, view, JobPriority::Transition);
-        std::lock_guard<std::mutex> lock {_state->mutex};
-        _state->slots.at(name).job = std::move(job);
+        auto lock = _state->slots.lock();
+        _state->slots.at(name).notes.job = std::move(job);
     }
 }
 
@@ -180,11 +157,8 @@ ModelPreparation::~ModelPreparation() {
     // A job still running keeps the table its slot is in: what the others
     // made is let go now, off the lock, and not when that job ends.
     std::vector<std::unique_ptr<Parsed>> made;
-    std::lock_guard<std::mutex> lock {_state->mutex};
-    _state->closed = true;
-    for (auto &slot : _state->slots) {
-        made.push_back(std::move(slot.second.parsed));
-    }
+    auto lock = _state->slots.lock();
+    made = _state->slots.close();
 }
 
 // The job lets go of the list it read through as it ends, so the list lasts
@@ -218,146 +192,84 @@ void ModelPreparation::read(State &state,
         if (!named && heldSuperModels) {
             auto held = heldSuperModels->find(name);
             if (held != heldSuperModels->end() && ResourceReads().adopt(*view, held->second)) {
-                std::lock_guard<std::mutex> lock {state.mutex};
+                auto lock = state.slots.lock();
                 ++state.stats.superModelsHeld;
                 return;
             }
         }
-        Slot *slot;
-        {
-            std::lock_guard<std::mutex> lock {state.mutex};
-            auto found = state.slots.try_emplace(name);
-            slot = &found.first->second;
-            if (named ? slot->progress != Slot::Progress::NotStarted : !found.second) {
+        auto lock = state.slots.lock();
+        auto [slot, added] = state.slots.add(name);
+        if (!named) {
+            if (!added) {
                 return;
             }
-            if (!named) {
-                ++state.stats.models;
-            }
-            slot->progress = Slot::Progress::Running;
+            ++state.stats.models;
         }
 
-        // A scene shows the meshes of the model that was named, and none of
-        // a model it is built on: only its textures are asked for.
-        name = readClaimed(state, *slot, view, budget, named ? textures : nullptr, name);
+        std::string builtOn;
+        const bool made = state.slots.fill(std::move(lock), slot, *budget, [&]() {
+            auto parsed = std::make_unique<Parsed>();
+            parsed->memory = MemoryReservation(budget);
+            ResourceReads reads;
+            parsed->model = readModel(*view, name, reads, parsed->failure, &parsed->memory);
+            parsed->reads = reads.records();
+            if (parsed->model) {
+                builtOn = parsed->model->superModelName();
+                // A scene shows the meshes of the model that was named, and
+                // none of a model it is built on: only its textures are asked
+                // for. That is before the model is anyone else's to take, so
+                // whoever takes it finds them asked for. Asking looks nothing
+                // up.
+                if (named && textures) {
+                    textures->request(*parsed->model, view);
+                }
+            }
+            return parsed;
+        });
+        name = made ? std::move(builtOn) : std::string();
         named = false;
     }
 }
 
-// Reads a model the worker has claimed, and gives the name of the model it is
-// built on when it was read. However the reading ends, even by an exception,
-// the slot is given its outcome and whoever waits for it is told: a slot left
-// running would be waited for, or come back to, for ever.
-std::string ModelPreparation::readClaimed(State &state,
-                                          Slot &slot,
-                                          const std::shared_ptr<IResources> &view,
-                                          const std::shared_ptr<MemoryBudget> &budget,
-                                          TexturePreparation *textures,
-                                          const std::string &name) {
-    struct Outcome {
-        State &state;
-        Slot &slot;
-        std::unique_ptr<Parsed> parsed;
-        Slot::Progress progress {Slot::Progress::Left};
-        Slot::LeftFor leftFor {Slot::LeftFor::Failed};
-        std::uint64_t needed {0};
-
-        ~Outcome() {
-            if (progress != Slot::Progress::Read) {
-                // Let go here, off the lock, with what it held.
-                parsed.reset();
-            }
-            {
-                std::lock_guard<std::mutex> lock {state.mutex};
-                if (state.closed) {
-                    // Nothing will take it. It goes when this does, off the lock.
-                    progress = Slot::Progress::Left;
-                } else {
-                    slot.parsed = std::move(parsed);
-                }
-                slot.leftFor = leftFor;
-                slot.progress = progress;
-                if (needed > 0) {
-                    slot.needed = needed;
-                }
-            }
-            state.changed.notify_all();
-        }
-    };
-
-    std::string builtOn;
-    {
-        Outcome outcome {state, slot};
-        try {
-            outcome.parsed = std::make_unique<Parsed>();
-            outcome.parsed->memory = MemoryReservation(budget);
-            ResourceReads reads;
-            outcome.parsed->model = readModel(*view, name, reads, outcome.parsed->failure, &outcome.parsed->memory);
-            outcome.parsed->reads = reads.records();
-            if (outcome.parsed->model) {
-                builtOn = outcome.parsed->model->superModelName();
-                if (textures) {
-                    // Before the model is anyone else's to take: whoever
-                    // takes it finds its textures asked for. Asking looks
-                    // nothing up.
-                    textures->request(*outcome.parsed->model, view);
-                }
-            }
-            outcome.progress = Slot::Progress::Read;
-        } catch (const MemoryBudgetExceededException &e) {
-            // Too large for the budget ever to hold when what it needed by then
-            // passes the limit; otherwise there was no room for it this time.
-            outcome.leftFor = e.needed() > budget->limit() ? Slot::LeftFor::Oversized : Slot::LeftFor::NoRoom;
-            outcome.needed = e.needed();
-        } catch (...) {
-            // Whoever asks for the model reads it, and meets the failure there.
-        }
-        if (outcome.progress != Slot::Progress::Read) {
-            return std::string();
-        }
-    }
-    return builtOn;
-}
-
 ModelPreparation::Look ModelPreparation::look(const std::string &name, bool wait, const IResources *sources) {
-    std::unique_lock<std::mutex> lock {_state->mutex};
+    using Progress = State::Progress;
+    using LeftFor = State::LeftFor;
+    auto &slots = _state->slots;
     auto &stats = _state->stats;
-    auto found = _state->slots.try_emplace(name);
-    auto &slot = found.first->second;
-    if (found.second) {
-        // No one named it: the thread that asked has found it first.
-        slot.progress = Slot::Progress::Left;
-        slot.leftFor = Slot::LeftFor::NotNamed;
+    auto lock = slots.lock();
+    auto [slot, added] = slots.add(name);
+    auto &notes = slot.notes;
+    if (added) {
+        slots.leave(slot, LeftFor::NotAsked);
     }
-    if (slot.progress == Slot::Progress::NotStarted) {
-        if (!wait && slot.job && !slot.job->finished()) {
+    if (slot.progress() == Progress::NotStarted) {
+        if (!wait && notes.job && !notes.job->finished()) {
             // Its job is queued: the caller comes back, and the job goes
             // ahead of what is not asked for yet.
             ++stats.cameBack;
-            if (!slot.promoted) {
-                slot.promoted = true;
+            if (!notes.promoted) {
+                notes.promoted = true;
                 ++stats.promoted;
-                auto job = slot.job;
+                auto job = notes.job;
                 lock.unlock();
                 _jobs.promote(job, JobPriority::Demand);
             }
             return Look {Look::Kind::BeingRead};
         }
-        slot.progress = Slot::Progress::Left;
-        slot.leftFor = Slot::LeftFor::NotStarted;
-    } else if (slot.progress == Slot::Progress::Running) {
+        slots.leave(slot, LeftFor::NotStarted);
+    } else if (slot.progress() == Progress::Running) {
         if (!wait) {
             ++stats.cameBack;
             return Look {Look::Kind::BeingRead};
         }
         ++stats.waitedFor;
-        _state->changed.wait(lock, [&slot]() { return slot.progress != Slot::Progress::Running; });
+        slots.wait(lock, slot);
     }
-    if (slot.progress == Slot::Progress::Read && !slot.asked) {
-        const auto &model = slot.parsed->model;
+    if (slot.progress() == Progress::Made) {
+        const auto &model = slot.made()->model;
         return Look {Look::Kind::Made, model ? model->superModelName() : std::string()};
     }
-    if (slot.asked) {
+    if (slot.progress() == Progress::Taken) {
         // Taken before: the game reads it again, from its own sources.
         return Look {Look::Kind::ReadHere};
     }
@@ -368,16 +280,15 @@ ModelPreparation::Look ModelPreparation::look(const std::string &name, bool wait
     // threw, is read where it is asked for, as are all for a caller that
     // waits: coming back until the budget had room for it would give a
     // frame to each such model, which costs more than reading it here.
-    if (!wait && sources && (slot.leftFor == Slot::LeftFor::NotStarted || slot.leftFor == Slot::LeftFor::NotNamed)) {
-        auto leftFor = slot.leftFor;
-        slot.progress = Slot::Progress::NotStarted;
-        slot.leftFor = Slot::LeftFor::NotStarted;
-        slot.promoted = true;
+    const auto leftFor = slot.leftFor();
+    if (!wait && sources && (leftFor == LeftFor::NotStarted || leftFor == LeftFor::NotAsked)) {
+        slots.giveBack(slot);
+        notes.promoted = true;
         lock.unlock();
         std::shared_ptr<IResources> view = sources->detached({});
         auto job = submit(name, std::move(view), JobPriority::Demand);
         lock.lock();
-        slot.job = job;
+        notes.job = job;
         if (job->state() != JobState::Refused) {
             ++stats.cameBack;
             ++stats.readmitted;
@@ -386,55 +297,51 @@ ModelPreparation::Look ModelPreparation::look(const std::string &name, bool wait
         // Turned away by the workers: it is read here after all, for the
         // reason it was left. No worker took it up meanwhile: one reading
         // a model built on it takes up only a model no one has looked at.
-        slot.progress = Slot::Progress::Left;
-        slot.leftFor = leftFor;
+        slots.leave(slot, leftFor);
     }
-    slot.asked = true;
-    switch (slot.leftFor) {
-    case Slot::LeftFor::NotStarted:
+    slots.take(slot);
+    switch (leftFor) {
+    case LeftFor::NotStarted:
         ++stats.notStarted;
         break;
-    case Slot::LeftFor::NoRoom:
+    case LeftFor::NoRoom:
         ++stats.noRoom;
         break;
-    case Slot::LeftFor::Oversized:
+    case LeftFor::Oversized:
         ++stats.oversized;
         break;
-    case Slot::LeftFor::Failed:
+    case LeftFor::Failed:
         ++stats.failed;
         break;
-    case Slot::LeftFor::NotNamed:
+    default:
         break;
     }
     Look look {Look::Kind::ReadHere};
-    look.oversized = slot.leftFor == Slot::LeftFor::Oversized;
-    look.needed = slot.needed;
+    look.oversized = leftFor == LeftFor::Oversized;
+    look.needed = slot.needed();
     return look;
 }
 
 std::unique_ptr<ModelPreparation::Parsed> ModelPreparation::take(const std::string &name) {
-    std::lock_guard<std::mutex> lock {_state->mutex};
-    auto &slot = _state->slots.at(name);
-    slot.asked = true;
+    auto lock = _state->slots.lock();
     ++_state->stats.taken;
-    return std::move(slot.parsed);
+    return _state->slots.take(_state->slots.at(name));
 }
 
 void ModelPreparation::letGo(const std::string &name) {
     std::unique_ptr<Parsed> parsed;
-    std::lock_guard<std::mutex> lock {_state->mutex};
-    auto &slot = _state->slots.at(name);
-    slot.asked = true;
-    parsed = std::move(slot.parsed);
+    auto lock = _state->slots.lock();
+    parsed = _state->slots.take(_state->slots.at(name));
 }
 
 const ModelPreparation::Parsed &ModelPreparation::made(const std::string &name) const {
-    std::lock_guard<std::mutex> lock {_state->mutex};
-    return *_state->slots.at(name).parsed;
+    auto lock = _state->slots.lock();
+    return *_state->slots.at(name).made();
 }
 
 std::optional<ModelPreparation::RoomBuiltOn> ModelPreparation::roomBuiltOn(const ParsedByName &models) const {
-    std::lock_guard<std::mutex> lock {_state->mutex};
+    auto lock = _state->slots.lock();
+    const auto &slots = _state->slots.all();
     // What a model of the chain is built on, while the chain goes through
     // those given and those made and not asked for.
     auto builtOn = [&](const std::string &name) -> const graphics::Model * {
@@ -442,14 +349,14 @@ std::optional<ModelPreparation::RoomBuiltOn> ModelPreparation::roomBuiltOn(const
         if (given != models.end()) {
             return given->second->model.get();
         }
-        auto slot = _state->slots.find(name);
-        if (slot == _state->slots.end() || slot->second.progress != Slot::Progress::Read || slot->second.asked) {
+        auto slot = slots.find(name);
+        if (slot == slots.end() || slot->second.progress() != State::Progress::Made) {
             return nullptr;
         }
-        return slot->second.parsed->model.get();
+        return slot->second.made()->model.get();
     };
-    for (const auto &[name, slot] : _state->slots) {
-        if (!slot.named || slot.progress != Slot::Progress::Read || slot.asked) {
+    for (const auto &[name, slot] : slots) {
+        if (!slot.notes.named || slot.progress() != State::Progress::Made) {
             continue;
         }
         RoomBuiltOn room {name};
@@ -472,13 +379,9 @@ std::optional<ModelPreparation::RoomBuiltOn> ModelPreparation::roomBuiltOn(const
 }
 
 ModelPreparation::Stats ModelPreparation::stats() const {
-    std::lock_guard<std::mutex> lock {_state->mutex};
+    auto lock = _state->slots.lock();
     auto stats = _state->stats;
-    for (const auto &slot : _state->slots) {
-        if (slot.second.progress == Slot::Progress::Read && !slot.second.asked) {
-            ++stats.untaken;
-        }
-    }
+    stats.untaken = _state->slots.untaken();
     return stats;
 }
 

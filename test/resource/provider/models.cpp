@@ -243,6 +243,20 @@ TEST_F(ModelsReadAhead, the_textures_a_room_read_ahead_is_drawn_with_are_decoded
     EXPECT_EQ(held - heapBytes(3), _models->preparationMemory().reserved()) << "ending the reading lets go of the textures nobody took";
 }
 
+TEST_F(ModelsReadAhead, a_room_another_is_built_on_is_read_by_its_own_job_and_has_its_textures_asked_for) {
+    mountGlobal({model("room_a", "room_b"), NamedModel {"room_b", test::modelFiles("room_b", "NULL", 0, 3, "wall")}});
+
+    // The one worker comes to the second room first as what the first is
+    // built on, and of such a model no texture is asked for.
+    auto reading = readAhead({"room_a", "room_b"}, view());
+    settle();
+    settle();
+
+    EXPECT_EQ(2, reading->stats().models);
+    ASSERT_TRUE(reading->textures());
+    EXPECT_EQ(1, reading->textures()->stats().textures);
+}
+
 TEST_F(ModelsReadAhead, a_reading_let_go_of_lets_go_of_its_textures_though_a_job_reading_a_model_holds_them_still) {
     mountGlobal({NamedModel {"room_a", test::modelFiles("room_a", "NULL", 0, 3, "wall")}});
     // An uncompressed TGA of one pixel.
