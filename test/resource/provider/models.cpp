@@ -781,6 +781,31 @@ TEST_F(ModelsReadAhead, reading_let_go_of_holds_nothing_once_its_running_job_end
     EXPECT_EQ(2, held.reads) << "the job that was running read its model's two files, and the other never started";
 }
 
+// Two workers read a room each as the reading is let go. What the first to
+// end made goes then, and not when the other ends.
+TEST_F(ModelsReadAhead, a_room_a_reading_let_go_finishes_is_let_go_though_another_is_still_read) {
+    auto roomB = model("room_b");
+    mountGlobal({model("room_a"), roomB});
+    JobService jobs(JobServiceOptions {2});
+    Models models(_textures, _game, &jobs);
+    HeldRead heldA(view(), "room_a");
+    HeldRead heldB(heldA.view, "room_b");
+    auto reading = models.readAhead(heldB.view, {"room_a", "room_b"}, kWorld);
+    heldA.started.wait();
+    heldB.started.wait();
+
+    reading.reset();
+    heldA.release.open();
+    while (jobs.stats().running > 1) {
+        std::this_thread::yield();
+    }
+    EXPECT_EQ(filesHeld(roomB.files), models.preparationMemory().reserved()) << "only what the room still read holds";
+
+    heldB.release.open();
+    jobs.shutdown();
+    EXPECT_EQ(0u, models.preparationMemory().reserved());
+}
+
 // A reading is let go while its job runs, and another reads the same room.
 // The job that ran on finishes into the reading it belonged to, and the room
 // is taken from the reading after it.
