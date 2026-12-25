@@ -1533,8 +1533,7 @@ void ItemUpgradePanel::build3DViews() {
     auto &models = _services.resource.models;
     const auto lightModel = requiredModel(models, kUpgradeLightModel);
     auto build = [&](ItemView &view, const gui::Label &control) {
-        _services.scene.graphs.reset(view.sceneName);
-        auto &graph = _services.scene.graphs.get(view.sceneName);
+        auto &graph = emptyViewGraph(view.sceneName);
         auto light = graph.newModel(lightModel, ModelUsage::GUI);
         const auto &extent = control.extent();
         SceneInitializer {graph}

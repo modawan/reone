@@ -104,10 +104,11 @@ class MainMenuTest : public Test {
 protected:
     void SetUp() override {
         engine.init();
-        resetGraph();
+        graph = std::make_unique<MenuGraph>(kSceneMainMenu, engine.sceneModule().renderPipelineFactory(),
+            engine.options().graphics, engine.graphicsModule().services(), engine.audioModule().services(),
+            engine.resourceModule().services());
         ON_CALL(engine.sceneModule().graphs(), get(_)).WillByDefault(ReturnRef(mainGraph));
         ON_CALL(engine.sceneModule().graphs(), get(kSceneMainMenu)).WillByDefault(Invoke([this](const auto &) -> ISceneGraph & { return *graph; }));
-        ON_CALL(engine.sceneModule().graphs(), reset(kSceneMainMenu)).WillByDefault(Invoke([this](const auto &) { resetGraph(); }));
         for (int i = 0; i < 5; ++i) {
             auto name = MenuPresentation {i, std::nullopt}.modelResRef(true);
             models.push_back(model(name));
@@ -121,11 +122,6 @@ protected:
             .row({"B", "body", "body", "-1"}).build();
         ON_CALL(engine.resourceModule().twoDas(), get("appearance")).WillByDefault(Return(appearance));
         create(GameID::TSL);
-    }
-    void resetGraph() {
-        graph = std::make_unique<MenuGraph>(kSceneMainMenu, engine.sceneModule().renderPipelineFactory(),
-            engine.options().graphics, engine.graphicsModule().services(), engine.audioModule().services(),
-            engine.resourceModule().services());
     }
     void create(GameID id) {
         game = std::make_unique<Game>(id, "", engine.options(), engine.services(), console);
@@ -277,7 +273,6 @@ TEST_F(MainMenuTest, both_menus_stand_in_the_turned_gui_room_a_second_into_their
     auto room = model("gui3d_room");
     ON_CALL(engine.resourceModule().models(), get("gui3d_room")).WillByDefault(Return(room));
     for (auto id : {GameID::TSL, GameID::KotOR}) {
-        resetGraph();
         create(id);
         menu->refreshScene();
 
@@ -386,24 +381,24 @@ TEST_F(MainMenuTest, captures_effective_body_visuals_without_copying_equipment) 
     EXPECT_EQ(2u, graph->roots.size());
 }
 
-TEST_F(MainMenuTest, replacing_one_scene_releases_its_arena_without_touching_gameplay) {
+TEST_F(MainMenuTest, removing_one_scene_lets_go_of_what_stood_in_it_and_leaves_the_others) {
     SceneGraphs scenes(engine.sceneModule().renderPipelineFactory(), engine.options().graphics,
         engine.graphicsModule().services(), engine.audioModule().services(), engine.resourceModule().services());
     scenes.reserve(kSceneMain);
-    scenes.reserve(kSceneMainMenu);
     auto &main = scenes.get(kSceneMain);
     auto gameplay = main.newModel(models.front(), ModelUsage::Creature);
     main.addRoot(gameplay);
     EXPECT_CALL(engine.graphicsModule().context(), resetReadFramebuffer()).Times(5);
     EXPECT_CALL(engine.graphicsModule().context(), resetDrawFramebuffer()).Times(5);
-    std::weak_ptr<ModelSceneNode> previous;
     for (int i = 0; i < 5; ++i) {
-        scenes.reset(kSceneMainMenu);
-        EXPECT_TRUE(previous.expired());
-        EXPECT_EQ(&main, &scenes.get(kSceneMain));
+        scenes.reserve(kSceneMainMenu);
         auto node = scenes.get(kSceneMainMenu).newModel(models.front(), ModelUsage::GUI);
         scenes.get(kSceneMainMenu).addRoot(node);
-        previous = node;
+        std::weak_ptr<ModelSceneNode> shown = std::exchange(node, nullptr);
+        ASSERT_FALSE(shown.expired());
+        scenes.remove(kSceneMainMenu);
+        EXPECT_TRUE(shown.expired());
+        EXPECT_EQ(&main, &scenes.get(kSceneMain));
     }
 }
 } // namespace

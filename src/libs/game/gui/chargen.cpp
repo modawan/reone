@@ -811,7 +811,7 @@ void CharacterGeneration::setCharacterName(std::string name) {
 
 void CharacterGeneration::reloadCharacterModel() {
     _viewCreature.reset();
-    auto &sceneGraph = newViewGraph(kSceneCharGen);
+    auto &sceneGraph = emptyViewGraph(kSceneCharGen);
     // A level-up shows the levelled creature as the character sheet does, in
     // what it wears and posed for its good/evil; a new character is not in the
     // world yet, and its view poses only the light.

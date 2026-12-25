@@ -340,12 +340,11 @@ void GameGUI::showLightView(gui::Control &view, ISceneGraph &sceneGraph, std::sh
     view.setSceneName(sceneGraph.name());
 }
 
-// A scene graph keeps every node it has made until it is made anew, so a view
-// built again starts from a new graph, which keeps the old one's render
-// pipeline.
-ISceneGraph &GameGUI::newViewGraph(const std::string &name) const {
-    _services.scene.graphs.renew(name);
-    return _services.scene.graphs.get(name);
+ISceneGraph &GameGUI::emptyViewGraph(const std::string &name) const {
+    _services.scene.graphs.reserve(name);
+    auto &sceneGraph = _services.scene.graphs.get(name);
+    sceneGraph.clear();
+    return sceneGraph;
 }
 
 void GameGUI::releaseView(gui::Control &view, const std::string &sceneName) const {

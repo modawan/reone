@@ -867,7 +867,7 @@ void PartySelection::showMemberModel(const Creature &member) {
         releaseMemberModel();
         return;
     }
-    auto &sceneGraph = newViewGraph(kScenePartySelect);
+    auto &sceneGraph = emptyViewGraph(kScenePartySelect);
     auto creature = memberCreature(sceneGraph, member);
     showCreatureView(*_controls.LBL_3D, sceneGraph, *creature, member.goodEvil(), member.tag(), true);
 }

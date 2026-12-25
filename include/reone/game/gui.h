@@ -229,12 +229,8 @@ protected:
                        const std::function<void(scene::ModelSceneNode &)> &hang, const std::string &cameraHook,
                        const glm::mat4 &cameraTransform, const glm::vec3 &cameraWorldOffset) const;
 
-    /**
-     * The scene graph \p name made anew, holding nothing an earlier view built
-     * in it, for a 3D view to be built again; it keeps the old graph's render
-     * pipeline (ISceneGraphs::renew).
-     */
-    scene::ISceneGraph &newViewGraph(const std::string &name) const;
+    /** The scene graph \p name with nothing in it, for a 3D view to be built in. */
+    scene::ISceneGraph &emptyViewGraph(const std::string &name) const;
 
     /**
      * Drops scene \p sceneName, which the 3D view \p view was built in, and

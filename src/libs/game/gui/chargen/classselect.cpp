@@ -274,7 +274,7 @@ void ClassSelection::loadClassButtonModel(int index) {
         return;
     }
     _classButtons[index].creature.reset();
-    auto &sceneGraph = newViewGraph(sceneName);
+    auto &sceneGraph = emptyViewGraph(sceneName);
     const Character &shown = _classButtons[index].character;
     auto character = newPreviewCreature(_game, sceneGraph, shown.appearance, shown.attributes.getEffectiveClass());
     _classButtons[index].creature = character;

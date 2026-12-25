@@ -387,11 +387,6 @@ public:
     void update(float dt, std::optional<float> rootsDt) override;
     void queueAnimationEvent(ModelSceneNode &model, const std::string &name) override;
     graphics::Texture &render(const glm::ivec2 &dim) override;
-    /**
-     * Takes over \p other's render pipeline, and the size it was made for,
-     * leaving \p other none: rendering at that size makes no new one.
-     */
-    void takeRenderPipeline(SceneGraph &other);
 
     using RenderPipelineSource = std::function<std::shared_ptr<IRenderPipeline>(RendererType, glm::ivec2)>;
 

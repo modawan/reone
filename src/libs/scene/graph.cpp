@@ -587,11 +587,6 @@ bool SceneGraph::hasShadowLight() const {
 static const glm::vec3 kForceSightFogLuminance {0.30f, 0.59f, 0.11f};
 static constexpr float kForceSightFogGrey = 0.65f;
 
-void SceneGraph::takeRenderPipeline(SceneGraph &other) {
-    _renderPipeline = std::move(other._renderPipeline);
-    _renderPipelineSize = other._renderPipelineSize;
-}
-
 Texture &SceneGraph::render(const glm::ivec2 &dim) {
     R_PROFILE_ZONE("SceneGraph::render");
     R_PROFILE_ZONE_NAME(_name);
