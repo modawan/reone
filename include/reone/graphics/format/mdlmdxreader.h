@@ -101,6 +101,8 @@ private:
     std::shared_ptr<Model> _model;
     std::string _modelName;
     uint32_t _offAnimRoot {0};
+    /** Tracks whose rows are of a width not known, which the model goes without. */
+    int _numTracksLeftOut {0};
 
     /** Holds the bytes about to be allocated, where the reader was given something to hold them against. */
     void hold(std::uint64_t bytes) {
