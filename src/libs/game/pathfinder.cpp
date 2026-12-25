@@ -64,6 +64,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <map>
 
 #include "reone/game/debug.h"
 #include "reone/game/shaperules.h"
@@ -182,47 +183,28 @@ static void drawDebugUniwalk(const Uniwalk &uni) {
     drawdebug::popId();
 }
 
-/// Mark edges that are shared between two faces.
-static void markAdjecent(Uniwalk &uni, uint32_t faceA, uint32_t faceB) {
-    Uniface &a = uni.faces[faceA];
-    Uniface &b = uni.faces[faceB];
-
-    for (uint32_t i = 0; i < 3; ++i) {
-        for (uint32_t j = 0; j < 3; ++j) {
-
-            uint32_t i0 = a.vertices[kTriangleEdges[i][0]];
-            uint32_t i1 = a.vertices[kTriangleEdges[i][1]];
-
-            uint32_t j0 = b.vertices[kTriangleEdges[j][0]];
-            uint32_t j1 = b.vertices[kTriangleEdges[j][1]];
-
-            if (i0 != j1 || i1 != j0) {
-                continue;
-            }
-
-            // i-th edge of face A is the same as j-th edge of face B.
-            a.adjecent[i] = faceB;
-            b.adjecent[j] = faceA;
-        }
-    }
-}
-
 void uniwalkFinalize(struct Uniwalk &uni) {
     // Deduplicate vertices, so that the same vertex gets the same index in all
     // faces. This way we can compare indices of two vertices instead of
-    // calculating distance between them every time.
-    const float eps2 = 0.1f * 0.1f;
+    // calculating distance between them every time. A vertex takes the index
+    // of the last vertex before it that is close to it and kept its own.
+    const float eps = 0.1f;
+    const float eps2 = eps * eps;
     std::vector<uint32_t> dedup(uni.vertices.size(), UINT32_MAX);
+    // Vertices that kept their index, by x, so that only those about as far
+    // along are looked at. Twice the distance leaves room for rounding.
+    std::multimap<float, uint32_t> kept;
     for (uint32_t i = 0; i < uni.vertices.size(); ++i) {
-        if (dedup[i] != UINT32_MAX) {
-            // This vertex, and all following vertices that are close to it are
-            // already deduplicated.
-            continue;
-        }
-        for (uint32_t j = i + 1; j < uni.vertices.size(); ++j) {
-            if (glm::distance2(uni.vertices[i], uni.vertices[j]) < eps2) {
-                dedup[j] = i;
+        const glm::vec3 &vertex = uni.vertices[i];
+        const auto end = kept.upper_bound(vertex.x + 2.0f * eps);
+        for (auto it = kept.lower_bound(vertex.x - 2.0f * eps); it != end; ++it) {
+            const uint32_t j = it->second;
+            if (glm::distance2(uni.vertices[j], vertex) < eps2 && (dedup[i] == UINT32_MAX || dedup[i] < j)) {
+                dedup[i] = j;
             }
+        }
+        if (dedup[i] == UINT32_MAX) {
+            kept.emplace(vertex.x, i);
         }
     }
     for (Uniface &face : uni.faces) {
@@ -233,10 +215,32 @@ void uniwalkFinalize(struct Uniwalk &uni) {
         }
     }
 
-    // For each faces, find faces that are adjecent to it.
+    // Edges of all faces by the vertex they start at.
+    struct Edge {
+        uint32_t end;
+        uint32_t face;
+    };
+    std::vector<std::vector<Edge>> edgesFrom(uni.vertices.size());
     for (uint32_t i = 0; i < uni.faces.size(); ++i) {
-        for (uint32_t j = i + 1; j < uni.faces.size(); ++j) {
-            markAdjecent(uni, i, j);
+        for (const auto &edge : kTriangleEdges) {
+            edgesFrom[uni.faces[i].vertices[edge[0]]].push_back({uni.faces[i].vertices[edge[1]], i});
+        }
+    }
+
+    // For each face, find faces that are adjecent to it: an edge they share
+    // runs the other way round in the other face. Where more than two faces
+    // share an edge, each is joined to the last of the others.
+    for (uint32_t i = 0; i < uni.faces.size(); ++i) {
+        Uniface &face = uni.faces[i];
+        for (uint32_t j = 0; j < 3; ++j) {
+            const uint32_t start = face.vertices[kTriangleEdges[j][0]];
+            const auto &edges = edgesFrom[face.vertices[kTriangleEdges[j][1]]];
+            auto shared = std::find_if(edges.rbegin(), edges.rend(), [start, i](const Edge &edge) {
+                return edge.end == start && edge.face != i;
+            });
+            if (shared != edges.rend()) {
+                face.adjecent[j] = shared->face;
+            }
         }
     }
 

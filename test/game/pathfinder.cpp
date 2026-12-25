@@ -153,3 +153,52 @@ TEST(Pathfinder, the_nearest_reachable_point_lies_in_from_the_edge_of_the_ground
     EXPECT_LT(nearest->x, 4.995f);
     EXPECT_NEAR(0.0f, nearest->y, 0.02f);
 }
+
+// Each room has its own vertices, and those along a doorway need not match to
+// the hair. The first two rooms here overlap at one end of the doorway and
+// leave a gap at the other.
+TEST(Pathfinder, rooms_whose_edges_lie_a_little_apart_are_joined) {
+    Pathfinder pf;
+    std::set<uint32_t> walkable {0};
+    auto addRoom = [&pf, &walkable](std::vector<glm::vec3> vertices) {
+        graphics::Walkmesh walkmesh;
+        walkmesh.vertices = std::move(vertices);
+        walkmesh.faces = {{{0, 1, 2}}, {{0, 2, 3}}};
+        walkmesh.materials = {0, 0};
+        uniwalkLoadRoom(pf.uni, walkmesh, walkable);
+    };
+    addRoom({{-5.0f, -5.02f, 0.0f}, {-5.0f, 5.0f, 0.0f}, {0.03f, 5.0f, 0.0f}, {-0.02f, -5.02f, 0.0f}});
+    addRoom({{0.03f, -4.98f, 0.0f}, {-0.02f, 5.0f, 0.0f}, {5.0f, 5.0f, 0.0f}, {5.0f, -4.98f, 0.0f}});
+    addRoom({{5.2f, -5.0f, 0.0f}, {5.2f, 5.0f, 0.0f}, {9.0f, 5.0f, 0.0f}, {9.0f, -5.0f, 0.0f}});
+    uniwalkFinalize(pf.uni);
+
+    const glm::vec3 from {-3.0f, 0.0f, 0.0f};
+    EXPECT_TRUE(pathExists(pf, from, glm::vec3(3.0f, 0.0f, 0.0f)));
+    EXPECT_FALSE(pathExists(pf, from, glm::vec3(7.0f, 0.0f, 0.0f))) << "the third room lies too far off";
+}
+
+// Floors that overlap can put three faces on one edge. Each of the two on the
+// same side leads across it, and the one across leads to the last of them.
+TEST(Pathfinder, an_edge_shared_by_three_faces_leads_to_the_last_of_them) {
+    Pathfinder pf;
+    pf.uni.vertices = {
+        {0.0f, 0.0f, 0.0f},
+        {0.0f, 2.0f, 0.0f},
+        {-2.0f, 1.0f, 0.0f},
+        {2.0f, 1.0f, 0.0f},
+        {2.0f, 1.0f, 0.5f},
+    };
+    pf.uni.faces = {
+        {{0, 1, 3}},
+        {{1, 0, 2}},
+        {{0, 1, 4}},
+    };
+    for (Uniface &face : pf.uni.faces) {
+        std::fill(std::begin(face.adjecent), std::end(face.adjecent), UINT32_MAX);
+    }
+    uniwalkFinalize(pf.uni);
+
+    checkAdjecent(pf.uni.faces[0], {1, UINT32_MAX, UINT32_MAX});
+    checkAdjecent(pf.uni.faces[1], {2, UINT32_MAX, UINT32_MAX});
+    checkAdjecent(pf.uni.faces[2], {1, UINT32_MAX, UINT32_MAX});
+}
