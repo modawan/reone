@@ -22,6 +22,7 @@
 #include "reone/audio/source.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/musictrack.h"
 #include "reone/game/object/camera.h"
 #include "reone/game/object/camera/firstperson.h"
 #include "reone/game/types.h"
@@ -132,9 +133,7 @@ bool SwoopRace::start(MinigameSession &session, const MinigameSpec &spec, FirstP
     _mouseMotion = _mouseTime = _mouseSteering = 0.0f;
     _active = true;
     // The minigame's own music loops from the start, over the area's.
-    if (auto clip = spec.music.empty() ? nullptr : _services.resource.audioClips.get(spec.music)) {
-        _music = _services.audio.mixer.play(std::move(clip), AudioType::Music, kMusicSoundGroup, 1.0f, true);
-    }
+    _music = playMusicTrack(_services, spec.music, AudioType::Music, kMusicSoundGroup, true);
     startEngines();
     _cameraViewAngle = spec.cameraViewAngle;
     setMinigameCameraClip(session.nearClip(), session.farClip());

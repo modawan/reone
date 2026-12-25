@@ -25,6 +25,7 @@
 #include "reone/audio/source.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/musictrack.h"
 #include "reone/game/twodautil.h"
 #include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
@@ -119,7 +120,7 @@ void CreditsGUI::onGUILoaded() {
     // The music plays as a sound effect, in the area-wide ambient priority
     // group.
     if (!_musicResRef.empty()) {
-        _music = _services.audio.mixer.playPending(_services.resource.audioClips.request(_musicResRef), audio::AudioType::Sound, kAreaWideAmbientSoundGroup);
+        _music = playMusicTrack(_services, _musicResRef, audio::AudioType::Sound, kAreaWideAmbientSoundGroup);
     }
     showNextText();
 }
