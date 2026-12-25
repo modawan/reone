@@ -164,6 +164,10 @@ void MdlMdxReader::load() {
     std::vector<uint32_t> animOffsets(_mdl.readUint32ArrayAt(kMdlDataOffset + animationArrayDef.offset, animationArrayDef.count));
     std::vector<std::shared_ptr<Animation>> animations(readAnimations(animOffsets));
 
+    if (_numTracksLeftOut > 0) {
+        warn(LogChannel::Graphics, "Model %s: tracks left out, their rows being of an unknown width: %d", name, _numTracksLeftOut);
+    }
+
     // The model, its two boxes, and the tables it finds its nodes by.
     hold(sizeof(Model) + 2 * kBoxCornersBytes + std::uint64_t {_nodes.size()} * kNodeLookupBytes);
     _model = std::make_unique<Model>(
@@ -821,8 +825,14 @@ void MdlMdxReader::readControllers(const NodeHeader &node, Keep keep) {
         key.dataIndex = dataIndex;
         key.numColumns = numColumns;
 
-        int numColumnsBase = numColumns & ~kFlagBezier;
-        if (type == ControllerTypes::orientation) {
+        // A track with rows of a width not known here is left out. Losing the
+        // whole model for it would cost every model built on this one all of
+        // its clips.
+        const int numColumnsBase = numColumns & ~kFlagBezier;
+        const bool orientation = type == ControllerTypes::orientation;
+        if (orientation ? numColumns != 2 && numColumns != 4 : numColumnsBase != 1 && numColumnsBase != 3) {
+            ++_numTracksLeftOut;
+        } else if (orientation) {
             KeyframeTrack<glm::quat> track;
             readQuaternionController(key, data, track);
             keep(type, std::move(track));
@@ -830,12 +840,10 @@ void MdlMdxReader::readControllers(const NodeHeader &node, Keep keep) {
             KeyframeTrack<glm::vec3> track;
             readVectorController(key, data, track);
             keep(type, std::move(track));
-        } else if (numColumnsBase == 1) {
+        } else {
             KeyframeTrack<float> track;
             readFloatController(key, data, track);
             keep(type, std::move(track));
-        } else {
-            throw ValidationException(str(boost::format("Unsupported controller: type=%d numColumnsBase=%d") % type % numColumnsBase));
         }
     }
 }
@@ -929,18 +937,10 @@ std::unique_ptr<Animation> MdlMdxReader::readAnimation(uint32_t offset) {
     return animation;
 }
 
-static inline void ensureNumColumnsEquals(int type, int expected, int actual) {
-    if (actual != expected) {
-        throw ValidationException(str(boost::format("Controller %d: number of columns is %d, expected %d") % type % actual % expected));
-    }
-}
-
 void MdlMdxReader::readFloatController(const ControllerKey &key,
                                        const std::vector<float> &data,
                                        KeyframeTrack<float> &track) {
     bool bezier = key.numColumns & kFlagBezier;
-    int numColumns = key.numColumns & ~kFlagBezier;
-    ensureNumColumnsEquals(key.type, 1, numColumns);
     for (uint16_t i = 0; i < key.numRows; ++i) {
         float time = data[key.timeIndex + i];
         float value = data[key.dataIndex + (bezier ? 3 : 1) * i];
@@ -953,12 +953,6 @@ void MdlMdxReader::readVectorController(const ControllerKey &key,
                                         const std::vector<float> &data,
                                         KeyframeTrack<glm::vec3> &track) {
     bool bezier = key.numColumns & kFlagBezier;
-    int numColumns = key.numColumns & ~kFlagBezier;
-    if (numColumns == 9) {
-        // HACK: workaround for s_male02 from TSLRCM
-        numColumns = 3;
-    }
-    ensureNumColumnsEquals(key.type, 3, numColumns);
     for (uint16_t i = 0; i < key.numRows; ++i) {
         float time = data[key.timeIndex + i];
         const float *row = &data[key.dataIndex + (bezier ? 9 : 3) * i];
