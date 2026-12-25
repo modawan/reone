@@ -26,6 +26,7 @@
 #include "reone/scene/collision.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/model.h"
 

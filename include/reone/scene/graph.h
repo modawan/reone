@@ -24,10 +24,6 @@
 
 #include "fogproperties.h"
 #include "node/camera.h"
-#include "node/dummy.h"
-#include "node/emitter.h"
-#include "node/light.h"
-#include "node/mesh.h"
 #include "node/model.h"
 #include "node/sound.h"
 #include "node/trigger.h"
@@ -60,7 +56,11 @@ struct ResourceServices;
 
 namespace scene {
 
+class DummySceneNode;
+class EmitterSceneNode;
 class GrassSceneNode;
+class LightSceneNode;
+class MeshSceneNode;
 
 struct Collision;
 struct GrassProperties;
@@ -509,13 +509,13 @@ public:
     // the uniforms both fall away together rather than a pass rendering into a
     // term nothing applies. Selection still runs, so turning shadows off does
     // not otherwise perturb the scene. Out of line because this header only
-    // forward-declares GraphicsOptions.
+    // forward-declares GraphicsOptions and LightSceneNode.
     bool hasShadowLight() const override;
-    bool isShadowLightDirectional() const override { return _shadowLight->isDirectional(); }
+    bool isShadowLightDirectional() const override;
 
-    glm::vec3 shadowLightPosition() const { return _shadowLight->origin(); }
+    glm::vec3 shadowLightPosition() const;
     float shadowStrength() const { return _shadowStrength; }
-    float shadowRadius() const { return _shadowLight->radius(); }
+    float shadowRadius() const;
 
     // END Shadows
 

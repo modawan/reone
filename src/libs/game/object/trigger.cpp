@@ -45,6 +45,7 @@
 #include "reone/resource/strings.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/trigger.h"
 #include "reone/system/logutil.h"

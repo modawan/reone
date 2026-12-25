@@ -22,6 +22,7 @@
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/texture.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
 #include "reone/system/threadutil.h"

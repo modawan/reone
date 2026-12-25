@@ -34,6 +34,7 @@
 #include "reone/scene/collision.h"
 #include "reone/scene/drawdebug.h"
 #include "reone/scene/node/camera.h"
+#include "reone/scene/node/dummy.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/grass.h"
 #include "reone/scene/node/light.h"
@@ -661,6 +662,18 @@ void SceneGraph::refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool
 
 bool SceneGraph::hasShadowLight() const {
     return _graphicsOpt.shadows && _shadowLight;
+}
+
+bool SceneGraph::isShadowLightDirectional() const {
+    return _shadowLight->isDirectional();
+}
+
+glm::vec3 SceneGraph::shadowLightPosition() const {
+    return _shadowLight->origin();
+}
+
+float SceneGraph::shadowRadius() const {
+    return _shadowLight->radius();
 }
 
 static const glm::vec3 kForceSightFogLuminance {0.30f, 0.59f, 0.11f};

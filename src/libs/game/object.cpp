@@ -54,6 +54,7 @@
 #include "reone/resource/provider/gffs.h"
 #include "reone/resource/provider/scripts.h"
 #include "reone/resource/strings.h"
+#include "reone/scene/hook.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/logutil.h"
 

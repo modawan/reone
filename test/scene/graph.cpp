@@ -16,6 +16,7 @@
 #include "reone/scene/graphs.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/emitter.h"
+#include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/walkmesh.h"
 #include "reone/system/threadutil.h"
