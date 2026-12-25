@@ -24,6 +24,7 @@
 #include "reone/graphics/texture.h"
 #include "reone/resource/format/erfwriter.h"
 #include "reone/resource/format/rimwriter.h"
+#include "reone/resource/provider/models.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/replacementresources.h"
 #include "reone/resource/replacements.h"
@@ -37,6 +38,7 @@
 #include "../../fixtures/audio.h"
 #include "../../fixtures/gl.h"
 #include "../../fixtures/graphics.h"
+#include "../../fixtures/modelfiles.h"
 #include "../../fixtures/resource.h"
 #include "../../fixtures/scene.h"
 #include "../../fixtures/system.h"
@@ -511,6 +513,33 @@ TEST_F(TexturesDecodedAhead, the_textures_a_texture_names_are_asked_for_before_i
     EXPECT_EQ(TexturePreparation::Look::Kind::BeingDecoded, wallAsTheyAreAskedFor) << "whoever takes it finds what it names asked for";
 }
 
+TEST_F(TexturesDecodedAhead, the_textures_a_room_read_ahead_names_are_asked_for_before_it_is_anyone_elses_to_take) {
+    const auto files = test::modelFiles("room", "NULL", 0, 3, "wall");
+    mountGlobal({NamedFile {"room", ResType::Mdl, files.mdl}, NamedFile {"room", ResType::Mdx, files.mdx}, tga("wall")});
+    NotesSubmissions noting {*_jobs};
+    resource::Textures textures {_options, _game, &noting};
+    Models models {textures, _game, &noting, kLimit};
+    // How the room stands as the worker reading it hands over the first
+    // texture.
+    test::Gate given;
+    OpensOnLeaving opens {given};
+    std::shared_ptr<ModelPreparation> reading;
+    std::optional<ModelPreparation::Look::Kind> roomAsTheyAreAskedFor;
+    noting.submitting = [&]() {
+        if (!isMainThread()) {
+            given.wait();
+            roomAsTheyAreAskedFor = reading->look("room", false).kind;
+        }
+    };
+
+    reading = models.readAhead(view(), {"room"}, kWorld);
+    given.open();
+    ASSERT_TRUE(comesAbout([&]() { return reading->textures()->stats().untaken == 1; }));
+    _jobs->shutdown();
+
+    EXPECT_EQ(ModelPreparation::Look::Kind::BeingRead, roomAsTheyAreAskedFor) << "whoever takes it finds its textures asked for";
+}
+
 TEST_F(TexturesDecodedAhead, the_textures_the_meshes_of_a_model_name_are_asked_for_by_the_use_each_is_drawn_for) {
     mountGlobal({tga("wall"), tga("light")});
     auto root = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false);
@@ -633,6 +662,70 @@ TEST_F(TexturesDecodedAhead, a_caller_that_comes_back_is_not_held_by_a_worker_de
     EXPECT_TRUE(_textures->get("wall", TextureUsage::MainTex));
     EXPECT_TRUE(_readThroughGame.empty());
     EXPECT_EQ(1, ahead->stats().promoted);
+}
+
+TEST_F(TexturesDecodedAhead, a_texture_being_decoded_is_waited_for_by_get_rather_than_decoded_twice) {
+    mountGlobal({tga("wall")});
+    auto ahead = decodeAhead(view());
+    Order order;
+    test::Gate reached;
+    test::Gate release;
+    OpensOnLeaving opens {release};
+    ahead->request("wall", TextureUsage::MainTex, notingReads(order, "wall", &reached, &release));
+    reached.wait();
+    _textures->adopt(ahead);
+
+    // The worker is let go once the asking is seen to wait.
+    std::thread opener([&]() {
+        comesAbout([&]() { return ahead->stats().waitedFor > 0; });
+        release.open();
+    });
+    auto wall = _textures->get("wall", TextureUsage::MainTex);
+    opener.join();
+
+    EXPECT_TRUE(wall);
+    EXPECT_EQ(0, readThroughGame("wall", ResType::Tga));
+    auto stats = ahead->stats();
+    EXPECT_EQ(1, stats.waitedFor);
+    EXPECT_EQ(1, stats.taken);
+}
+
+TEST_F(TexturesDecodedAhead, one_worker_is_left_to_other_work_while_the_rest_decode) {
+    makeJobs(JobServiceOptions {3});
+    // More than there are workers: no more jobs are given out at a time
+    // than there are textures waiting for one.
+    const std::vector<std::string> names {"wall", "floor", "roof", "door", "lamp"};
+    std::vector<NamedFile> files;
+    for (const auto &name : names) {
+        files.push_back(tga(name));
+    }
+    mountGlobal(files);
+    auto ahead = decodeAhead(view());
+    Order order;
+    test::Gate release;
+    OpensOnLeaving opens {release};
+    auto held = readingAs(_through);
+    ON_CALL(*held, find(_)).WillByDefault([through = _through, &order, &release](const ResourceId &id) {
+        if (id.type == ResType::Tga) {
+            order.add(id.resRef.value());
+            release.wait();
+        }
+        return through->find(id);
+    });
+    for (const auto &name : names) {
+        ahead->request(name, TextureUsage::MainTex, held);
+    }
+    EXPECT_TRUE(comesAbout([&order]() { return order.things().size() == 2; }));
+
+    // The least urgent work of all: no texture is started before it.
+    JobRequest request;
+    request.priority = JobPriority::Speculative;
+    auto other = submitJob(*_jobs, std::move(request), [](const JobContext &) {});
+    EXPECT_TRUE(comesAbout([&other]() { return other->finished(); }));
+    EXPECT_EQ(2u, order.things().size());
+
+    release.open();
+    EXPECT_TRUE(comesAbout([&ahead]() { return ahead->stats().untaken == 5; }));
 }
 
 TEST_F(TexturesDecodedAhead, a_texture_queued_while_the_workers_read_the_models_of_its_load_is_come_back_for_and_is_the_next_they_take) {
@@ -847,6 +940,7 @@ TEST_F(TexturesDecodedAhead, a_texture_the_budget_has_no_room_for_is_given_to_a_
     auto stats = ahead->stats();
     EXPECT_EQ(1, stats.readmitted);
     EXPECT_EQ(2, stats.taken);
+    EXPECT_EQ(pixelsHeld(64, 64), stats.mostMadeBytes) << "what is taken is no longer counted as held for the load";
     EXPECT_EQ(0u, _budget->reserved());
 }
 

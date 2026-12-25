@@ -265,7 +265,6 @@ public:
     std::uint64_t budgetLimit() const;
 
 private:
-    struct Slot;
     struct State;
 
     std::shared_ptr<State> _state;
