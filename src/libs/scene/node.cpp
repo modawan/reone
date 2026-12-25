@@ -62,6 +62,20 @@ void SceneNode::removeAllChildren() {
     _children.clear();
 }
 
+void SceneNode::forEachBelow(FunctionRef<void(SceneNode &)> visit) {
+    for (auto *child : _children) {
+        visit(*child);
+        child->forEachBelow(visit);
+    }
+}
+
+void SceneNode::forEachBelow(FunctionRef<void(const SceneNode &)> visit) const {
+    for (const SceneNode *child : _children) {
+        visit(*child);
+        child->forEachBelow(visit);
+    }
+}
+
 void SceneNode::update(float dt) {
     for (auto &child : _children) {
         child->update(dt);

@@ -98,21 +98,6 @@ static constexpr float kDefaultLightOffsetZ = 3.0f;
 // The fields a placeable placed from its template takes from its area entry.
 static const std::vector<std::string> kEntryFields {"ObjectId", "Bearing", "X", "Y", "Z", "UseTweakColor", "TweakColor"};
 
-// Calls \p apply on every light node under \p root.
-static void forEachLight(scene::SceneNode &root, const std::function<void(scene::LightSceneNode &)> &apply) {
-    std::vector<scene::SceneNode *> pending {&root};
-    while (!pending.empty()) {
-        auto node = pending.back();
-        pending.pop_back();
-        if (node->type() == SceneNodeType::Light) {
-            apply(static_cast<scene::LightSceneNode &>(*node));
-        }
-        for (auto child : node->children()) {
-            pending.push_back(child);
-        }
-    }
-}
-
 void Placeable::loadFromBlueprint(const std::string &resRef) {
     std::shared_ptr<Gff> utp(_services.resource.gffs.get(resRef, ResType::Utp));
     if (!utp) {
@@ -312,7 +297,9 @@ void Placeable::loadAppearance() {
                 placeables->getFloat(_appearance, "lightoffsetz", kDefaultLightOffsetZ))));
             if (auto colors = _services.resource.twoDas.get("lightcolor")) {
                 const glm::vec3 color(colors->getFloat(*colorRow, "red"), colors->getFloat(*colorRow, "green"), colors->getFloat(*colorRow, "blue"));
-                forEachLight(*light, [&color](scene::LightSceneNode &node) { node.setColor(color); });
+                for (auto *bulb : light->lights()) {
+                    bulb->setColor(color);
+                }
             }
             sceneNode->attach(model->rootNode()->name(), *light);
             _light = std::move(light);
@@ -468,7 +455,11 @@ void Placeable::enterDestroyedState() {
     if (auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode)) {
         model->playAnimation(_services.game.animations.getNameById(kDestroyedAnimation));
         // A destroyed placeable's lights go out.
-        forEachLight(*model, [](scene::LightSceneNode &node) { node.setEnabled(false); });
+        model->forEachBelow([](SceneNode &node) {
+            if (node.type() == SceneNodeType::Light) {
+                node.setEnabled(false);
+            }
+        });
     }
 }
 
@@ -570,7 +561,9 @@ void Placeable::showLight() {
         return;
     }
     const bool shown = _lightState != 0 && _animation != kDeadAnimationId;
-    forEachLight(*_light, [shown](scene::LightSceneNode &node) { node.setEnabled(shown); });
+    for (auto *bulb : _light->lights()) {
+        bulb->setEnabled(shown);
+    }
 }
 
 int Placeable::lightState() const {

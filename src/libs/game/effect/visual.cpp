@@ -106,14 +106,6 @@ static float impactDuration(const std::shared_ptr<graphics::Model> &model,
     return std::max(animation ? animation->length() : 0.0f, sound ? sound->duration() : 0.0f);
 }
 
-static void collectBeamMeshes(scene::SceneNode &node, std::vector<scene::MeshSceneNode *> &meshes) {
-    if (node.type() == scene::SceneNodeType::Mesh) {
-        meshes.push_back(static_cast<scene::MeshSceneNode *>(&node));
-    }
-    for (auto *child : node.children()) {
-        collectBeamMeshes(*child, meshes);
-    }
-}
 static std::string placeableNodePrefix(const scene::ModelSceneNode &model) {
     const std::string &name = model.model().name();
     return name.substr(std::min<size_t>(4, name.size()));
@@ -429,7 +421,11 @@ bool VisualEffect::startProgram(int program, Object &object, const EffectInstanc
         _beam = true;
         _beamModel->setCullingEnabled(false);
         _beamModel->playAnimation("cast01");
-        collectBeamMeshes(*_beamModel, _beamMeshes);
+        _beamModel->forEachBelow([this](scene::SceneNode &node) {
+            if (node.type() == scene::SceneNodeType::Mesh) {
+                _beamMeshes.push_back(static_cast<scene::MeshSceneNode *>(&node));
+            }
+        });
         aimBeam(ends);
         return true;
     }

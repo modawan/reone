@@ -130,28 +130,22 @@ void ModelSceneNode::init() {
     _point = _aabb.isDegenerate();
 }
 
-// Moves every mesh under a node on by a count of meshes that come before it.
-static void moveMeshOrder(SceneNode &node, int count) {
-    if (node.type() == SceneNodeType::Mesh) {
-        auto &mesh = static_cast<MeshSceneNode &>(node);
-        mesh.setOrderInModel(mesh.orderInModel() + count);
-    }
-    for (auto *child : node.children()) {
-        moveMeshOrder(*child, count);
-    }
-}
-
 void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
     // Convert model node to scene node
     std::shared_ptr<ModelNodeSceneNode> sceneNode;
     if (node.isMesh()) {
         auto mesh = _sceneGraph.newMesh(*this, node);
         mesh->setOrderInModel(_numMeshes++);
+        _meshes.push_back(mesh.get());
         sceneNode = std::move(mesh);
     } else if (node.isLight()) {
-        sceneNode = _sceneGraph.newLight(*this, node);
+        auto light = _sceneGraph.newLight(*this, node);
+        _lights.push_back(light.get());
+        sceneNode = std::move(light);
     } else if (node.isEmitter()) {
-        sceneNode = _sceneGraph.newEmitter(node);
+        auto emitter = _sceneGraph.newEmitter(node);
+        _emitters.push_back(emitter.get());
+        sceneNode = std::move(emitter);
     } else {
         sceneNode = _sceneGraph.newDummy(node);
     }
@@ -178,7 +172,12 @@ void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
                 // from this one's, and this one's on from theirs.
                 auto refModelNode = _sceneGraph.newModel(model, _usage);
                 refModelNode->init();
-                moveMeshOrder(*refModelNode, _numMeshes);
+                refModelNode->forEachBelow([this](SceneNode &below) {
+                    if (below.type() == SceneNodeType::Mesh) {
+                        auto &mesh = static_cast<MeshSceneNode &>(below);
+                        mesh.setOrderInModel(mesh.orderInModel() + _numMeshes);
+                    }
+                });
                 _numMeshes += refModelNode->_numMeshes;
                 attach(node.name(), *refModelNode);
             }
@@ -224,10 +223,8 @@ void ModelSceneNode::computeAABB() {
 
 void ModelSceneNode::signalEvent(const std::string &name) {
     if (name == kDetonateEvent) {
-        for (auto *node : _nodes) {
-            if (node->type() == SceneNodeType::Emitter) {
-                static_cast<EmitterSceneNode *>(node)->detonate();
-            }
+        for (auto *emitter : _emitters) {
+            emitter->detonate();
         }
     } else if (_animEventListener) {
         _sceneGraph.queueAnimationEvent(*this, name);
@@ -235,15 +232,11 @@ void ModelSceneNode::signalEvent(const std::string &name) {
 }
 
 void ModelSceneNode::prewarmEmitters() {
-    std::function<void(SceneNode &)> prewarm = [&prewarm](SceneNode &node) {
+    forEachBelow([](SceneNode &node) {
         if (node.type() == SceneNodeType::Emitter) {
             static_cast<EmitterSceneNode &>(node).prewarmContinuousParticles();
         }
-        for (auto &child : node.children()) {
-            prewarm(*child);
-        }
-    };
-    prewarm(*this);
+    });
 }
 
 void ModelSceneNode::attach(const std::string &parentName, SceneNode &node) {
@@ -305,20 +298,31 @@ void ModelSceneNode::forEachLinkedNode(const std::function<void(const SceneNode 
     }
 }
 
-std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, const glm::vec3 &to, SegmentMeshes meshes, bool frontFacesOnly) const {
-    std::optional<float> nearest;
-    for (const auto *node : _nodes) {
-        if (node->type() != SceneNodeType::Mesh) {
-            continue;
-        }
+static bool doesNodeHaveAncestor(const ModelNode &node, const std::string &name) {
+    if (name.empty()) {
+        return true;
+    }
+    if (node.name() == name) {
+        return true;
+    }
+    auto parent = node.parent();
+    if (!parent) {
+        return false;
+    }
+    return doesNodeHaveAncestor(*parent, name);
+}
+
+std::optional<ModelSceneNode::SegmentHit> ModelSceneNode::findSegmentHit(const glm::vec3 &from, const glm::vec3 &to, const std::string &under, SegmentMeshes meshes, bool frontFacesOnly) const {
+    std::optional<SegmentHit> nearest;
+    for (const auto *node : _meshes) {
         auto mesh = node->modelNode().mesh();
-        if (!mesh || !mesh->mesh || mesh->skin || mesh->saber) {
+        if (!mesh || !mesh->mesh || mesh->skin || mesh->saber || !doesNodeHaveAncestor(node->modelNode(), under)) {
             continue;
         }
         if (meshes != SegmentMeshes::All && (!mesh->render || node->modelNode().isAABBMesh())) {
             continue;
         }
-        if (meshes == SegmentMeshes::Opaque && static_cast<const MeshSceneNode *>(node)->isTransparent()) {
+        if (meshes == SegmentMeshes::Opaque && node->isTransparent()) {
             continue;
         }
         const glm::vec3 localFrom {node->absoluteTransformInverse() * glm::vec4(from, 1.0f)};
@@ -337,19 +341,27 @@ std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, con
             if (frontFacesOnly && glm::dot(dir, face.normal) >= 0.0f) {
                 continue;
             }
+            const auto &a = vertices[face.vertices[0]].position;
+            const auto &b = vertices[face.vertices[1]].position;
+            const auto &c = vertices[face.vertices[2]].position;
             glm::vec2 barycentric {0.0f};
             float distance = 0.0f;
-            if (glm::intersectRayTriangle(localFrom, dir,
-                                          vertices[face.vertices[0]].position,
-                                          vertices[face.vertices[1]].position,
-                                          vertices[face.vertices[2]].position,
-                                          barycentric, distance) &&
-                distance >= 0.0f && distance <= length && (!nearest || distance / length < *nearest)) {
-                nearest = distance / length;
+            if (glm::intersectRayTriangle(localFrom, dir, a, b, c, barycentric, distance) &&
+                distance >= 0.0f && distance <= length && (!nearest || distance / length < nearest->share)) {
+                nearest = SegmentHit {distance / length, glm::cross(b - a, c - a), node};
             }
         }
     }
+    if (nearest) {
+        const glm::vec3 normal = glm::mat3(nearest->mesh->absoluteTransform()) * nearest->normal;
+        nearest->normal = glm::length2(normal) > 0.0f ? glm::normalize(normal) : glm::vec3(0.0f, 0.0f, 1.0f);
+    }
     return nearest;
+}
+
+std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, const glm::vec3 &to, SegmentMeshes meshes, bool frontFacesOnly) const {
+    const auto hit = findSegmentHit(from, to, "", meshes, frontFacesOnly);
+    return hit ? std::make_optional(hit->share) : std::nullopt;
 }
 
 std::optional<float> ModelSceneNode::intersectAttachments(const glm::vec3 &from, const glm::vec3 &to, const std::string &skipped, HitTest test) const {
@@ -1035,27 +1047,11 @@ void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt)
     }
 }
 
-static bool doesNodeHaveAncestor(const ModelNode &node, const std::string &name) {
-    if (name.empty()) {
-        return true;
-    }
-    if (node.name() == name) {
-        return true;
-    }
-    auto parent = node.parent();
-    if (!parent) {
-        return false;
-    }
-    return doesNodeHaveAncestor(*parent, name);
-}
-
 void ModelSceneNode::rearmSingleEmitters(const std::string &animationRoot) {
-    for (auto *node : _nodes) {
-        if (node->type() != SceneNodeType::Emitter ||
-            !doesNodeHaveAncestor(node->modelNode(), animationRoot)) {
-            continue;
+    for (auto *emitter : _emitters) {
+        if (doesNodeHaveAncestor(emitter->modelNode(), animationRoot)) {
+            emitter->rearmSingle();
         }
-        static_cast<EmitterSceneNode *>(node)->rearmSingle();
     }
 }
 
@@ -1673,6 +1669,9 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
 
     _nodeByName.clear();
     _nodes.clear();
+    _meshes.clear();
+    _lights.clear();
+    _emitters.clear();
     _attachments.clear();
 
     _animChannels.clear();

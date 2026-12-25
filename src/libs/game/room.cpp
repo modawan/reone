@@ -102,14 +102,17 @@ void Room::markStaticParts() {
             nodes.push(*child);
         }
     }
-    SceneNode *part = _model->getNodeByName(animationRootName);
-    _animationRoot = part != nullptr;
+    const auto *animationRoot = _model->getNodeByName(animationRootName);
+    _animationRoot = animationRoot != nullptr;
+    if (!animationRoot) {
+        return;
+    }
     // The animation root's ancestors stay shown with it, so the static part is
     // everything else under them.
-    for (; part && part != _model.get(); part = part->parent()) {
-        for (SceneNode *sibling : part->parent()->children()) {
-            if (sibling != part) {
-                _staticParts.push_back(sibling);
+    for (const ModelNode *part = &animationRoot->modelNode(); part->parent(); part = part->parent()) {
+        for (const auto &sibling : part->parent()->children()) {
+            if (sibling.get() != part) {
+                _staticParts.push_back(_model->getNodeByIndex(sibling->index()));
             }
         }
     }
