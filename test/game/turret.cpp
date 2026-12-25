@@ -611,11 +611,11 @@ struct FighterFixture : TestScene {
 
         flareModel = makeSimpleModel("fx_ref");
         flare = makeModelSceneNode(flareModel);
-        node->attach("omenref05", *flare);
+        node->attach("omenref05", flare);
 
         gunModel = makeSimpleModel("mgg_null");
         gun = makeModelSceneNode(gunModel);
-        node->attach("gunbank0", *gun);
+        node->attach("gunbank0", gun);
     }
 
     std::shared_ptr<Model> makeSimpleModel(const std::string &name) {
@@ -635,15 +635,19 @@ struct FighterFixture : TestScene {
 
 } // namespace
 
-// Rail detachment. Emitter particles are children of the emitter that spawned
-// them, so a wreck still attached to the looping rail hook carries its whole
-// explosion along with it. These cover the transform bookkeeping the detach
-// depends on; the wiring itself is exercised in the engine.
+// Rail detachment. Particles go with the emitter that spawned them, so a wreck
+// still on the looping rail hook carries its whole explosion along with it.
 
 namespace {
 
-// A rail carrying a fighter on its "modelhook", the way loadEnemies builds it.
+// A rail in the scene that carries a fighter with a gun on its "modelhook", as
+// a follower of a turret.
 struct RailFixture : FighterFixture {
+    TestEngine engine;
+    StubConsole console;
+    std::unique_ptr<Game> game;
+    std::unique_ptr<Turret> turret;
+    Turret::Follower follower;
     std::shared_ptr<Model> railModel;
     std::shared_ptr<ModelSceneNode> rail;
 
@@ -656,7 +660,17 @@ struct RailFixture : FighterFixture {
         railModel = std::make_shared<Model>("m12ab_mgt02", 0, railRoot,
                                             std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
         rail = makeModelSceneNode(railModel);
-        rail->attach("modelhook", *node);
+        rail->hang("modelhook", node);
+        scene->addRoot(rail);
+
+        engine.init();
+        EXPECT_CALL(engine.sceneModule().graphs(), get(_)).Times(AnyNumber()).WillRepeatedly(ReturnRef(*scene));
+        game = std::make_unique<Game>(GameID::KotOR, "", engine.options(), engine.services(), console);
+        turret = std::make_unique<Turret>(*game, engine.services());
+        follower.trackNode = rail;
+        follower.models.push_back(node);
+        follower.gunBanks.emplace_back(MinigameGunBankSpec());
+        follower.gunBanks.back().modelNode = gun;
     }
 
     // Where the rail's hook has carried the fighter to.
@@ -674,12 +688,8 @@ struct RailFixture : FighterFixture {
 TEST(TurretDestruction, a_wreck_keeps_the_pose_it_died_in_when_it_leaves_the_rail) {
     RailFixture fixture;
     fixture.moveRail(glm::vec3(40.0f, 12.0f, -3.0f));
-    glm::mat4 atDeath = fixture.node->absoluteTransform();
 
-    // What detachEnemyFromTrack does: capture the world pose, drop the hook
-    // attachment, then re-root at that pose.
-    fixture.rail->getNodeByName("modelhook")->removeAllChildren();
-    fixture.node->setLocalTransform(atDeath);
+    TestGameModule::detachFromTrack(*fixture.turret, fixture.follower);
 
     EXPECT_NEAR(fixture.fighterWorldPos().x, 40.0f, 1e-4f);
     EXPECT_NEAR(fixture.fighterWorldPos().y, 12.0f, 1e-4f);
@@ -689,9 +699,7 @@ TEST(TurretDestruction, a_wreck_keeps_the_pose_it_died_in_when_it_leaves_the_rai
 TEST(TurretDestruction, the_rail_no_longer_carries_a_detached_wreck) {
     RailFixture fixture;
     fixture.moveRail(glm::vec3(40.0f, 12.0f, -3.0f));
-    glm::mat4 atDeath = fixture.node->absoluteTransform();
-    fixture.rail->getNodeByName("modelhook")->removeAllChildren();
-    fixture.node->setLocalTransform(atDeath);
+    TestGameModule::detachFromTrack(*fixture.turret, fixture.follower);
 
     // The rail keeps looping; the wreck must not follow it any more.
     fixture.moveRail(glm::vec3(500.0f, -250.0f, 90.0f));
@@ -699,6 +707,38 @@ TEST(TurretDestruction, the_rail_no_longer_carries_a_detached_wreck) {
     EXPECT_NEAR(fixture.fighterWorldPos().x, 40.0f, 1e-4f);
     EXPECT_NEAR(fixture.fighterWorldPos().y, 12.0f, 1e-4f);
     EXPECT_NEAR(fixture.fighterWorldPos().z, -3.0f, 1e-4f);
+}
+
+TEST(TurretDestruction, a_follower_that_is_released_goes_with_its_rail_and_all_on_it) {
+    RailFixture fixture;
+    const std::vector<std::weak_ptr<ModelSceneNode>> models {fixture.rail, fixture.node, fixture.gun, fixture.flare};
+    for (auto *held : {&fixture.rail, &fixture.node, &fixture.gun, &fixture.flare}) {
+        held->reset();
+    }
+    for (const auto &model : models) {
+        ASSERT_FALSE(model.expired());
+    }
+
+    TestGameModule::releaseFollowerNodes(*fixture.turret, fixture.follower);
+
+    EXPECT_TRUE(standingModels(*fixture.scene).empty());
+    for (const auto &model : models) {
+        EXPECT_TRUE(model.expired());
+    }
+}
+
+TEST(TurretGuns, a_gun_swapped_in_takes_the_place_of_the_last) {
+    RailFixture fixture;
+    const std::weak_ptr<ModelSceneNode> last = std::exchange(fixture.gun, nullptr);
+    EXPECT_CALL(fixture.engine.resourceModule().models(), get("mgg_new")).WillOnce(Return(fixture.makeSimpleModel("mgg_new")));
+
+    auto &bank = fixture.follower.gunBanks.front();
+    fixture.turret->setGunModel(fixture.follower, bank, "mgg_new");
+
+    EXPECT_TRUE(last.expired());
+    ASSERT_TRUE(bank.modelNode);
+    EXPECT_EQ("mgg_new", bank.modelNode->model().name());
+    EXPECT_EQ(bank.modelNode.get(), fixture.node->getAttachment("gunbank0"));
 }
 
 TEST(TurretDestruction, a_live_fighter_still_rides_its_rail) {
@@ -713,9 +753,7 @@ TEST(TurretDestruction, a_live_fighter_still_rides_its_rail) {
 
 TEST(TurretDestruction, detaching_leaves_the_death_effects_running) {
     RailFixture fixture;
-    glm::mat4 atDeath = fixture.node->absoluteTransform();
-    fixture.rail->getNodeByName("modelhook")->removeAllChildren();
-    fixture.node->setLocalTransform(atDeath);
+    TestGameModule::detachFromTrack(*fixture.turret, fixture.follower);
     turretDisableReferenceAttachments(*fixture.node);
 
     // Only the engine flare goes out. The explosion emitter, the hull and the

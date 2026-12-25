@@ -38,7 +38,7 @@ struct ShownModelFixture : testing::Test {
 
     // The number of models that stand in the scene on their own.
     size_t standing() const { return standingModels(*test.scene).size(); }
-    size_t onHand() const { return body->getNodeByName("hand")->children().size(); }
+    size_t onHand() const { return countBelow(*body->getNodeByName("hand"), SceneNodeType::Model); }
 };
 
 TEST_F(ShownModelFixture, should_hang_from_a_hook_until_it_goes) {
@@ -98,13 +98,14 @@ TEST_F(ShownModelFixture, should_be_in_one_place_at_a_time_as_it_moves) {
 
 TEST_F(ShownModelFixture, should_come_off_a_body_that_shows_another_model) {
     ShownModel shown(spark, body->findHook("hand"));
-    const auto *hand = body->getNodeByName("hand"); // the graph keeps it
-    ASSERT_EQ(1u, hand->children().size());
-    body->setModel(makeHookedModel("other", {}));
+    ASSERT_EQ(1u, onHand());
 
-    shown = ShownModel();
+    body->setModel(makeHookedModel("other", {{"hand", kHandPlace}}));
 
-    EXPECT_TRUE(hand->children().empty());
+    EXPECT_FALSE(shown.isHanging());
+    EXPECT_EQ(0u, onHand());
+    shown.hangOn(body->findHook("hand"));
+    EXPECT_EQ(1u, onHand());
 }
 
 TEST_F(ShownModelFixture, should_leave_the_scene_when_another_takes_its_place) {

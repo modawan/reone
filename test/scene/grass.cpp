@@ -115,7 +115,7 @@ struct Field : TestScene {
 
         camera = scene->newCamera();
         seeWithin(100.0f);
-        scene->setActiveCamera(camera.get());
+        scene->setActiveCamera(camera);
         lookFrom(0.0f);
     }
 

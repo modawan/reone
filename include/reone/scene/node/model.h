@@ -27,6 +27,7 @@
 #include "reone/graphics/lipanimation.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/types.h"
+#include "reone/system/functionref.h"
 
 #include "../animeventlistener.h"
 #include "../animproperties.h"
@@ -183,6 +184,8 @@ public:
         _model(std::move(model)),
         _usage(usage) {
     }
+
+    ~ModelSceneNode() override;
 
     void init();
 
@@ -381,18 +384,36 @@ public:
 
     // Attachments
 
-    void attach(const std::string &parentName, SceneNode &node);
-    /** Takes the node off the part it is attached to; a node not attached to this model stays where it is. */
-    void detach(SceneNode &node);
-
-    /** The model attached at the node of the name, or null when there is none. */
-    ModelSceneNode *getAttachment(const std::string &parentName);
+    // A model holds what it wears and what hangs from it, and they go with it
+    // unless something else holds them too. Each hangs in one place: put
+    // on or hung somewhere else, it comes off where it hung. One that stands in
+    // the scene by itself has to leave it first (ISceneGraph::removeRoot). A
+    // model without the node it is to hang from does not take it.
 
     /**
-     * Calls \p visit with each node this model points to without holding it:
-     * the nodes built from its model and the nodes attached to it.
+     * Puts a model on at the node of the name, as part of this one: a head, a
+     * mask, a weapon. It takes the fade, hologram, hilite and clips given to
+     * this one from then on, and counts for its size and for hits on it.
      */
-    void forEachLinkedNode(const std::function<void(const SceneNode *)> &visit) const;
+    void attach(const std::string &hook, std::shared_ptr<ModelSceneNode> model);
+    /** Hangs a node from that of the name, to go and turn with it and nothing more: an effect, a camera. */
+    void hang(const std::string &hook, std::shared_ptr<SceneNode> node);
+    /** Hangs a node from one of this model's own, \p at. */
+    void hang(ModelNodeSceneNode &at, std::shared_ptr<SceneNode> node);
+    /** Hangs a node from the model itself, whatever its own nodes do. */
+    void hang(std::shared_ptr<SceneNode> node);
+    /** Takes off a node this model wears or that hangs from it. Any other stays where it is. */
+    void detach(SceneNode &node);
+    /** Takes off all that is at the node of the name. */
+    void clearHook(const std::string &hook);
+
+    /** The first model worn at the node of the name, or null when there is none. */
+    ModelSceneNode *getAttachment(const std::string &hook);
+
+    /** The model this one is part of by its file, which refers to this one; or this one. */
+    const ModelSceneNode &wholeModel() const;
+    /** Whether the file gives partial alpha to a mesh of this model or of one it refers to. An animation that changes a mesh's alpha leaves this as it was. */
+    bool hasSeeThroughMesh() const;
 
     /** A whole-object fade applied over every mesh alpha, attachments included. */
     float fadeAlpha() const { return _fadeAlpha; }
@@ -478,14 +499,21 @@ private:
     IAnimationEventListener *_animEventListener {nullptr};
     float _drawDistance {std::numeric_limits<float>::max()};
 
+    /** A node held at one of this model's, or at the model itself. */
+    struct Link {
+        SceneNode *at;
+        std::shared_ptr<SceneNode> node;
+        ModelSceneNode *worn {nullptr}; /**< the node again when it is part of this model (attach) */
+    };
+
     // Lookups
 
-    std::vector<ModelNodeSceneNode *> _nodes; /**< by index (ModelNode::index) */
+    std::vector<std::unique_ptr<ModelNodeSceneNode>> _nodes; /**< by index (ModelNode::index) */
     std::vector<MeshSceneNode *> _meshes;
     std::vector<LightSceneNode *> _lights;
     std::vector<EmitterSceneNode *> _emitters;
     std::unordered_map<std::string, ModelNodeSceneNode *> _nodeByName;
-    std::unordered_map<std::string, SceneNode *> _attachments;
+    std::vector<Link> _links; /**< in the order they were made */
 
     // END Lookups
 
@@ -543,6 +571,12 @@ private:
     // END Flags
 
     void buildNodeTree(graphics::ModelNode &node, SceneNode &parent);
+
+    void link(SceneNode &at, std::shared_ptr<SceneNode> node, ModelSceneNode *worn = nullptr);
+    /** Lets go of all that hangs from the model. What something else holds stays where it last was and hangs from nothing. */
+    void dropLinks();
+    /** Visits the models this one wears, but not those that they wear. */
+    void forEachWorn(FunctionRef<void(ModelSceneNode &)> visit) const;
 
     // Animation
 

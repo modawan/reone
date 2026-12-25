@@ -326,6 +326,8 @@ public:
         return turret.bulletHits(bullet, target, dt);
     }
     static std::shared_ptr<scene::ModelSceneNode> acquireBulletNode(Turret &turret, const std::string &resRef) { return turret.acquireBulletNode(resRef); }
+    static void detachFromTrack(Turret &turret, Turret::Follower &follower) { turret.detachFromTrack(follower); }
+    static void releaseFollowerNodes(Turret &turret, Turret::Follower &follower) { turret.releaseFollowerNodes(follower); }
     static void configurePazaak(
         Game &game,
         bool guiLoadSucceeds,

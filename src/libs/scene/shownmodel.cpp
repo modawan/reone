@@ -57,14 +57,14 @@ ShownModel &ShownModel::operator=(ShownModel &&other) noexcept {
 }
 
 bool ShownModel::isHanging() const {
-    return _node && _node->parent();
+    return _node && _node->isHanging();
 }
 
 void ShownModel::hangOn(const Hook &hook) {
     assert(_node && "there is no model to hang");
     takeOff();
     if (auto *node = hook.node()) {
-        node->addChild(*_node);
+        hook._owner.lock()->hang(*node, _node);
     }
 }
 
@@ -79,8 +79,8 @@ void ShownModel::takeOff() {
     if (!_node) {
         return;
     }
-    if (auto *hook = _node->parent()) {
-        hook->removeChild(*_node);
+    if (auto *holder = _node->holder()) {
+        holder->detach(*_node);
     } else {
         _node->graph().removeRoot(*_node);
     }

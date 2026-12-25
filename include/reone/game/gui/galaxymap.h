@@ -132,7 +132,6 @@ private:
     void refreshPlanetModel(int row);
     void showPlanetPreview(scene::ModelSceneNode &node);
     void playPreviewTurn(scene::ModelSceneNode &node);
-    void detachCameras(scene::ModelSceneNode &model);
 
     bool isTravelDestination(int row) const;
     bool isSelectableOnMap(int row) const;

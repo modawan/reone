@@ -119,6 +119,10 @@ static glm::mat4 joinNodePose(const NodePose &pose) {
     return transform;
 }
 
+ModelSceneNode::~ModelSceneNode() {
+    dropLinks();
+}
+
 void ModelSceneNode::init() {
     if (!_nodes.empty()) {
         return;
@@ -132,22 +136,25 @@ void ModelSceneNode::init() {
 
 void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
     // Convert model node to scene node
-    std::shared_ptr<ModelNodeSceneNode> sceneNode;
+    std::unique_ptr<ModelNodeSceneNode> sceneNode;
     if (node.isMesh()) {
-        auto mesh = _sceneGraph.newMesh(*this, node);
+        auto mesh = std::make_unique<MeshSceneNode>(*this, node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
+        mesh->init();
         mesh->setOrderInModel(_numMeshes++);
         _meshes.push_back(mesh.get());
         sceneNode = std::move(mesh);
     } else if (node.isLight()) {
-        auto light = _sceneGraph.newLight(*this, node);
+        auto light = std::make_unique<LightSceneNode>(*this, node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
+        light->init();
         _lights.push_back(light.get());
         sceneNode = std::move(light);
     } else if (node.isEmitter()) {
-        auto emitter = _sceneGraph.newEmitter(node);
+        auto emitter = std::make_unique<EmitterSceneNode>(node, _sceneGraph.newRandom(), _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
+        emitter->init();
         _emitters.push_back(emitter.get());
         sceneNode = std::move(emitter);
     } else {
-        sceneNode = _sceneGraph.newDummy(node);
+        sceneNode = std::make_unique<DummySceneNode>(node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
     }
 
     if (node.isSkinMesh()) {
@@ -160,8 +167,8 @@ void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
         parent.addChild(*sceneNode);
     }
     // Built in the order the model gives its nodes their index.
-    _nodes.push_back(sceneNode.get());
-    _nodeByName[node.name()] = sceneNode.get();
+    auto &built = *_nodes.emplace_back(std::move(sceneNode));
+    _nodeByName[node.name()] = &built;
 
     if (node.isReference()) {
         auto reference = node.reference();
@@ -179,12 +186,12 @@ void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
                     }
                 });
                 _numMeshes += refModelNode->_numMeshes;
-                attach(node.name(), *refModelNode);
+                attach(node.name(), std::move(refModelNode));
             }
         }
     }
     for (auto &child : node.children()) {
-        buildNodeTree(*child, *sceneNode);
+        buildNodeTree(*child, built);
     }
 }
 
@@ -213,12 +220,10 @@ void ModelSceneNode::renderAABB(IRenderPass &pass) {
 
 void ModelSceneNode::computeAABB() {
     _aabb = _model->aabb();
-    for (auto &attachment : _attachments) {
-        if (attachment.second->type() == SceneNodeType::Model) {
-            AABB modelSpaceAABB(attachment.second->aabb() * attachment.second->absoluteTransform() * absoluteTransformInverse());
-            _aabb.expand(modelSpaceAABB);
-        }
-    }
+    forEachWorn([this](ModelSceneNode &worn) {
+        AABB modelSpaceAABB(worn.aabb() * worn.absoluteTransform() * absoluteTransformInverse());
+        _aabb.expand(modelSpaceAABB);
+    });
 }
 
 void ModelSceneNode::signalEvent(const std::string &name) {
@@ -239,37 +244,93 @@ void ModelSceneNode::prewarmEmitters() {
     });
 }
 
-void ModelSceneNode::attach(const std::string &parentName, SceneNode &node) {
-    auto maybeParent = _nodeByName.find(parentName);
-    if (maybeParent == _nodeByName.end()) {
-        return;
+void ModelSceneNode::attach(const std::string &hook, std::shared_ptr<ModelSceneNode> model) {
+    if (auto *at = getNodeByName(hook)) {
+        auto *worn = model.get();
+        link(*at, std::move(model), worn);
+        computeAABB();
     }
-    auto parent = maybeParent->second;
-    parent->addChild(node);
+}
 
-    _attachments.insert(std::make_pair(parentName, &node));
+void ModelSceneNode::hang(const std::string &hook, std::shared_ptr<SceneNode> node) {
+    if (auto *at = getNodeByName(hook)) {
+        hang(*at, std::move(node));
+    }
+}
 
-    computeAABB();
+void ModelSceneNode::hang(ModelNodeSceneNode &at, std::shared_ptr<SceneNode> node) {
+    link(at, std::move(node));
+}
+
+void ModelSceneNode::hang(std::shared_ptr<SceneNode> node) {
+    link(*this, std::move(node));
+}
+
+void ModelSceneNode::link(SceneNode &at, std::shared_ptr<SceneNode> node, ModelSceneNode *worn) {
+    if (node->_holder) {
+        node->_holder->detach(*node);
+    }
+    at.addChild(*node);
+    node->_holder = this;
+    _links.push_back({&at, std::move(node), worn});
 }
 
 void ModelSceneNode::detach(SceneNode &node) {
-    for (auto it = _attachments.begin(); it != _attachments.end(); ++it) {
-        if (it->second == &node) {
-            _nodeByName.at(it->first)->removeChild(node);
-            _attachments.erase(it);
-            computeAABB();
-            return;
+    const auto it = std::ranges::find(_links, &node, [](const Link &link) { return link.node.get(); });
+    if (it == _links.end()) {
+        return;
+    }
+    // The link may be the last to hold the node.
+    const Link taken = std::move(*it);
+    _links.erase(it);
+    _sceneGraph.forget(node);
+    node._holder = nullptr;
+    taken.at->removeChild(node);
+    if (taken.worn) {
+        computeAABB();
+    }
+}
+
+void ModelSceneNode::clearHook(const std::string &hook) {
+    const SceneNode *at = getNodeByName(hook);
+    if (!at) {
+        return;
+    }
+    for (size_t i = _links.size(); i-- > 0;) {
+        if (_links[i].at == at) {
+            detach(*_links[i].node);
         }
     }
 }
 
+void ModelSceneNode::dropLinks() {
+    for (auto &link : _links) {
+        link.node->_parent = nullptr;
+        link.node->_holder = nullptr;
+    }
+    _links.clear();
+}
+
+void ModelSceneNode::forEachWorn(FunctionRef<void(ModelSceneNode &)> visit) const {
+    for (const auto &link : _links) {
+        if (link.worn) {
+            visit(*link.worn);
+        }
+    }
+}
+
+// The name of the node something is worn at.
+static const std::string &hookName(const SceneNode &at) {
+    return static_cast<const ModelNodeSceneNode &>(at).modelNode().name();
+}
+
 ModelNodeSceneNode *ModelSceneNode::getNodeByIndex(uint32_t index) {
-    return index < _nodes.size() ? _nodes[index] : nullptr;
+    return index < _nodes.size() ? _nodes[index].get() : nullptr;
 }
 
 ModelNodeSceneNode *ModelSceneNode::getNodeByNumber(uint16_t number) {
-    auto it = std::ranges::find(_nodes, number, [](const auto *node) { return node->modelNode().number(); });
-    return it != _nodes.end() ? *it : nullptr;
+    auto it = std::ranges::find(_nodes, number, [](const auto &node) { return node->modelNode().number(); });
+    return it != _nodes.end() ? it->get() : nullptr;
 }
 
 ModelNodeSceneNode *ModelSceneNode::getNodeByName(const std::string &name) {
@@ -284,18 +345,6 @@ Hook ModelSceneNode::findHook(const std::string &name) {
 
 Hook ModelSceneNode::rootHook() {
     return Hook(weak_from_this(), _model, 0);
-}
-
-void ModelSceneNode::forEachLinkedNode(const std::function<void(const SceneNode *)> &visit) const {
-    for (const auto *node : _nodes) {
-        visit(node);
-    }
-    for (const auto &[name, node] : _nodeByName) {
-        visit(node);
-    }
-    for (const auto &[name, node] : _attachments) {
-        visit(node);
-    }
 }
 
 static bool doesNodeHaveAncestor(const ModelNode &node, const std::string &name) {
@@ -366,12 +415,11 @@ std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, con
 
 std::optional<float> ModelSceneNode::intersectAttachments(const glm::vec3 &from, const glm::vec3 &to, const std::string &skipped, HitTest test) const {
     std::optional<float> nearest;
-    for (const auto &[name, attachment] : _attachments) {
-        auto *model = dynamic_cast<const ModelSceneNode *>(attachment);
-        if (!model || !model->isEnabled() || name == skipped || !model->takesSceneHits(test)) {
+    for (const auto &link : _links) {
+        if (!link.worn || !link.worn->isEnabled() || hookName(*link.at) == skipped || !link.worn->takesSceneHits(test)) {
             continue;
         }
-        if (auto share = model->intersectWithAttachments(from, to, test); share && (!nearest || *share < *nearest)) {
+        if (auto share = link.worn->intersectWithAttachments(from, to, test); share && (!nearest || *share < *nearest)) {
             nearest = share;
         }
     }
@@ -399,20 +447,42 @@ bool ModelSceneNode::takesSceneHits(HitTest test) const {
 
 void ModelSceneNode::setFadeAlpha(float alpha) {
     _fadeAlpha = alpha;
-    for (auto &[name, attachment] : _attachments) {
-        if (attachment->type() == SceneNodeType::Model) {
-            static_cast<ModelSceneNode *>(attachment)->setFadeAlpha(alpha);
-        }
-    }
+    forEachWorn([alpha](ModelSceneNode &worn) { worn.setFadeAlpha(alpha); });
 }
 
-ModelSceneNode *ModelSceneNode::getAttachment(const std::string &parentName) {
-    auto parent = _model->getNodeByName(parentName);
-    if (!parent) {
+ModelSceneNode *ModelSceneNode::getAttachment(const std::string &hook) {
+    const auto node = _model->getNodeByName(hook);
+    if (!node) {
         return nullptr;
     }
-    auto it = _attachments.find(parent->name());
-    return it != _attachments.end() && it->second->type() == SceneNodeType::Model ? static_cast<ModelSceneNode *>(it->second) : nullptr;
+    const auto it = std::ranges::find_if(_links, [&node](const Link &link) { return link.worn && hookName(*link.at) == node->name(); });
+    return it != _links.end() ? it->worn : nullptr;
+}
+
+// Whether a node stands for a model its own model's file refers to: such a
+// model is part of the one that refers to it. A model the game hangs from
+// another, a head from its body or a weapon from a hand, is not.
+static bool isReferenceNode(const SceneNode &node) {
+    return node.type() == SceneNodeType::Dummy && static_cast<const ModelNodeSceneNode &>(node).modelNode().isReference();
+}
+
+const ModelSceneNode &ModelSceneNode::wholeModel() const {
+    const ModelSceneNode *model = this;
+    while (model->_holder && isReferenceNode(*model->_parent)) {
+        model = model->_holder;
+    }
+    return *model;
+}
+
+bool ModelSceneNode::hasSeeThroughMesh() const {
+    return std::ranges::any_of(_meshes, [](const auto *mesh) {
+               float alpha = 1.0f;
+               mesh->modelNode().floatValueAtTime(ControllerTypes::alpha, 0.0f, alpha);
+               return alpha < 1.0f;
+           }) ||
+           std::ranges::any_of(_links, [](const Link &link) {
+               return link.worn && isReferenceNode(*link.at) && link.worn->hasSeeThroughMesh();
+           });
 }
 
 void ModelSceneNode::setMainTexture(std::shared_ptr<Texture> texture) {
@@ -491,11 +561,7 @@ void ModelSceneNode::playAnimation(Animation &anim, std::shared_ptr<LipAnimation
 
     // Optionally propagate animation to attachments
     if (properties.flags & AnimationFlags::propagate) {
-        for (auto &attachment : _attachments) {
-            if (attachment.second->type() != SceneNodeType::Model) {
-                continue;
-            }
-            auto &attachedModel = *static_cast<ModelSceneNode *>(attachment.second);
+        forEachWorn([&](ModelSceneNode &attachedModel) {
             if (shouldReuseExternalAnimationForAttachment(
                     anim, attachedModel, properties)) {
                 // External stunt models include facial tracks for the live
@@ -504,7 +570,7 @@ void ModelSceneNode::playAnimation(Animation &anim, std::shared_ptr<LipAnimation
                 // head's. The head animates from its neck down, so the
                 // clip's placement root does not move it.
                 attachedModel.playAnimation(anim, lipAnim, properties);
-                continue;
+                return;
             }
             // Attachments have their own animation sets. Resolve by name so
             // an unrelated body animation cannot replace a weapon's local
@@ -513,7 +579,7 @@ void ModelSceneNode::playAnimation(Animation &anim, std::shared_ptr<LipAnimation
             auto attachedProperties = properties;
             attachedProperties.scale = 0.0f;
             attachedModel.playAnimation(anim.name(), lipAnim, std::move(attachedProperties));
-        }
+        });
     }
 }
 
@@ -693,11 +759,7 @@ void ModelSceneNode::skipTransitions() {
         }
     }
     _skipTransitions = true;
-    for (auto &attachment : _attachments) {
-        if (attachment.second->type() == SceneNodeType::Model) {
-            static_cast<ModelSceneNode *>(attachment.second)->skipTransitions();
-        }
-    }
+    forEachWorn([](ModelSceneNode &worn) { worn.skipTransitions(); });
 }
 
 bool ModelSceneNode::isAnimationPlaying(const std::string &name) const {
@@ -735,11 +797,7 @@ void ModelSceneNode::endAnimationLoop(const std::string &name) {
             channel.properties.flags = (channel.properties.flags & ~AnimationFlags::loop) | AnimationFlags::hold;
         }
     }
-    for (auto &attachment : _attachments) {
-        if (attachment.second->type() == SceneNodeType::Model) {
-            static_cast<ModelSceneNode *>(attachment.second)->endAnimationLoop(name);
-        }
-    }
+    forEachWorn([&name](ModelSceneNode &worn) { worn.endAnimationLoop(name); });
 }
 
 ModelSceneNode::AnimationBlendMode ModelSceneNode::getAnimationBlendMode(int flags) {
@@ -934,20 +992,12 @@ void ModelSceneNode::applyLookAt(float dt) {
 
 void ModelSceneNode::setHologramTexture(std::shared_ptr<Texture> texture) {
     _hologramTexture = std::move(texture);
-    for (auto &[_, attachment] : _attachments) {
-        if (attachment->type() == SceneNodeType::Model) {
-            static_cast<ModelSceneNode *>(attachment)->setHologramTexture(_hologramTexture);
-        }
-    }
+    forEachWorn([this](ModelSceneNode &worn) { worn.setHologramTexture(_hologramTexture); });
 }
 
 void ModelSceneNode::setHiliteColor(std::optional<glm::vec3> color) {
     _hiliteColor = color;
-    for (auto &[_, attachment] : _attachments) {
-        if (attachment->type() == SceneNodeType::Model) {
-            static_cast<ModelSceneNode *>(attachment)->setHiliteColor(color);
-        }
-    }
+    forEachWorn([&color](ModelSceneNode &worn) { worn.setHiliteColor(color); });
 }
 
 // The share of its remaining way to a clip's pose that a node covers while the
@@ -1460,7 +1510,7 @@ static void keepBaseValues(ModelSceneNode::AnimationState &kept, const ModelScen
 
 void ModelSceneNode::applyAnimationStates(size_t layers) {
     for (uint32_t index = 0; index < _nodes.size(); ++index) {
-        auto sceneNode = _nodes[index];
+        auto *sceneNode = _nodes[index].get();
         const ModelNode &modelNode = sceneNode->modelNode();
         AnimationState combined;
 
@@ -1642,12 +1692,7 @@ void ModelSceneNode::setAnimationSpeed(const std::string &name, float speed) {
             _animChannels[i].properties.speed = speed;
         }
     }
-    for (auto &[_, attachment] : _attachments) {
-        if (attachment->type() != SceneNodeType::Model) {
-            continue;
-        }
-        static_cast<ModelSceneNode *>(attachment)->setAnimationSpeed(lower, speed);
-    }
+    forEachWorn([&lower, speed](ModelSceneNode &worn) { worn.setAnimationSpeed(lower, speed); });
 }
 
 bool ModelSceneNode::isAnimationFinished() const {
@@ -1663,16 +1708,16 @@ std::string ModelSceneNode::activeAnimationName() const {
 }
 
 void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
+    _sceneGraph.forget(*this);
+    dropLinks();
     _children.clear();
-
-    _model = std::move(model);
-
     _nodeByName.clear();
-    _nodes.clear();
     _meshes.clear();
     _lights.clear();
     _emitters.clear();
-    _attachments.clear();
+    _nodes.clear();
+
+    _model = std::move(model);
 
     _animChannels.clear();
     _animBlendMode = AnimationBlendMode::Single;

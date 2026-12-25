@@ -1888,13 +1888,14 @@ static bool isCorpseBagAppearance(const ICombatTables &tables, const Creature &c
 }
 
 void Area::releaseDestroyedBody(const std::shared_ptr<Object> &object) {
+    // The object's visual effects end while the body they hang from is there. A
+    // body that goes on does so without them.
+    object->endEffectPresentations();
     auto model = std::dynamic_pointer_cast<ModelSceneNode>(object->sceneNode());
     // A kept corpse is tested before the no-fade removal.
     if (!model || (!object->keepsCorpse() && object->deletesWithoutFade())) {
         return;
     }
-    // The body goes on without the object's visual effects.
-    object->endEffectPresentations();
     auto *creature = dyn_cast<Creature>(object.get());
     const uint32_t bodyBagId = creature ? creature->spawnedBodyBag() : script::kObjectInvalid;
     const bool linked = object->keepsCorpse() && bodyBagId != script::kObjectInvalid;

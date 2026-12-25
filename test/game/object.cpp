@@ -632,11 +632,6 @@ public:
 
 scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
     static NiceMock<scene::MockSceneGraph> graph;
-    // A real SceneGraph keeps every node it hands out alive in its own set, and
-    // node trees rely on that: ModelSceneNode::buildNodeTree only keeps raw
-    // pointers to the child nodes it asks the graph for. The factories below
-    // have to retain them the same way.
-    static std::vector<std::shared_ptr<scene::SceneNode>> createdNodes;
     static bool initialized = false;
     if (!initialized) {
         EXPECT_CALL(engine.sceneModule().graphs(), get(_))
@@ -644,13 +639,11 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
             .WillRepeatedly(ReturnRef(graph));
         ON_CALL(graph, newCamera())
             .WillByDefault(Invoke([&engine]() {
-                auto node = std::make_shared<scene::CameraSceneNode>(
+                return std::make_shared<scene::CameraSceneNode>(
                     graph,
                     engine.services().graphics,
                     engine.services().audio,
                     engine.services().resource);
-                createdNodes.push_back(node);
-                return node;
             }));
         ON_CALL(graph, newTrigger(_))
             .WillByDefault(Invoke([&engine](std::vector<glm::vec3> geometry) {
@@ -670,7 +663,6 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
                     engine.services().graphics,
                     engine.services().audio,
                     engine.services().resource);
-                createdNodes.push_back(node);
                 node->init();
                 return node;
             }));
@@ -679,25 +671,12 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
                 // init() is skipped on purpose: it uploads a debug-render mesh,
                 // which needs the render thread. Collision only consults the
                 // node's enabled flag and transform.
-                auto node = std::make_shared<scene::WalkmeshSceneNode>(
+                return std::make_shared<scene::WalkmeshSceneNode>(
                     walkmesh,
                     graph,
                     engine.services().graphics,
                     engine.services().audio,
                     engine.services().resource);
-                createdNodes.push_back(node);
-                return node;
-            }));
-        ON_CALL(graph, newDummy(_))
-            .WillByDefault(Invoke([&engine](graphics::ModelNode &modelNode) {
-                auto node = std::make_shared<scene::DummySceneNode>(
-                    modelNode,
-                    graph,
-                    engine.services().graphics,
-                    engine.services().audio,
-                    engine.services().resource);
-                createdNodes.push_back(node);
-                return node;
             }));
         ON_CALL(graph, testWalk(_, _, _, _))
             .WillByDefault(Invoke([](const glm::vec3 &origin,
@@ -1709,25 +1688,24 @@ TEST(Creature, tilts_its_model_to_its_ground) {
 TEST(Creature, moving_it_places_its_model_once) {
     ReflectionHarness harness("");
     auto creature = harness.newCreature();
-    PlacedCounter counter(*harness.graph, harness.engine.services());
-    creature->sceneNode()->addChild(counter);
-    counter.count = 0;
+    const auto counter = std::make_shared<PlacedCounter>(*harness.graph, harness.engine.services());
+    std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode())->hang(counter);
+    counter->count = 0;
 
     creature->setPosition(glm::vec3(1.0f, 2.0f, 3.0f));
 
-    EXPECT_EQ(1, counter.count);
-    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), counter.origin());
+    EXPECT_EQ(1, counter->count);
+    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), counter->origin());
 
     // Leaving a cutscene that held it at the origin places it where it now
     // stands.
     creature->setPlacedAtOrigin(true);
     creature->setPosition(glm::vec3(4.0f, 5.0f, 6.0f));
-    counter.count = 0;
+    counter->count = 0;
     creature->setPlacedAtOrigin(false);
 
-    EXPECT_EQ(1, counter.count) << "leaving a cutscene";
-    EXPECT_EQ(glm::vec3(4.0f, 5.0f, 6.0f), counter.origin());
-    creature->sceneNode()->removeChild(counter);
+    EXPECT_EQ(1, counter->count) << "leaving a cutscene";
+    EXPECT_EQ(glm::vec3(4.0f, 5.0f, 6.0f), counter->origin());
 }
 
 // A TSL head wears the alternate texture its row names wherever none of its
@@ -1850,8 +1828,8 @@ TEST(Creature, should_activate_and_deactivate_lightsabers_in_both_hands_with_com
     auto bodyNode = graph.newModel(body, scene::ModelUsage::Creature);
     auto rightSaberNode = graph.newModel(rightSaber, scene::ModelUsage::Equipment);
     auto leftSaberNode = graph.newModel(leftSaber, scene::ModelUsage::Equipment);
-    bodyNode->attach("rhand", *rightSaberNode);
-    bodyNode->attach("lhand", *leftSaberNode);
+    bodyNode->attach("rhand", rightSaberNode);
+    bodyNode->attach("lhand", leftSaberNode);
     ASSERT_EQ(bodyNode->getAttachment("rhand"), rightSaberNode.get());
     ASSERT_EQ(bodyNode->getAttachment("lhand"), leftSaberNode.get());
 
@@ -2908,16 +2886,16 @@ TEST(Creature, should_put_out_a_lit_lightsaber_on_a_new_body_outside_combat) {
     DialogAnimScene scene(engine);
     auto duel = makeSaberDuel(game, engine, scene);
     ASSERT_TRUE(duel.duelist->equip(InventorySlots::rightWeapon, duel.saber));
-    auto *saberNode = duel.heldSaber();
-    ASSERT_NE(saberNode, nullptr);
+    ASSERT_NE(duel.heldSaber(), nullptr);
+    const auto held = duel.heldSaber()->weak_from_this();
     duel.duelist->setLightsabersPowered(true, false);
     ASSERT_TRUE(duel.saber->isPowered());
 
     duel.duelist->changeAppearance(1);
 
     EXPECT_FALSE(duel.saber->isPowered());
+    EXPECT_TRUE(held.expired());
     ASSERT_NE(duel.heldSaber(), nullptr);
-    ASSERT_NE(duel.heldSaber(), saberNode);
     EXPECT_EQ(duel.heldSaber()->activeAnimationName(), "off");
 }
 
@@ -9645,20 +9623,21 @@ public:
         return glm::vec3(0.0f, 0.5f, heights.at(hook));
     }
 
-    static void collect(const scene::SceneNode &node, const std::string &name, std::vector<const scene::SceneNode *> &found) {
-        if (node.type() == scene::SceneNodeType::Model && static_cast<const scene::ModelSceneNode &>(node).model().name() == name) {
-            found.push_back(&node);
-        }
-        for (const auto *child : node.children()) {
-            collect(*child, name, found);
-        }
-    }
-
     // The nodes of the scene that show the model of that name.
-    std::vector<const scene::SceneNode *> shown(const std::string &name) const {
-        std::vector<const scene::SceneNode *> found;
+    std::vector<const scene::ModelSceneNode *> shown(const std::string &name) const {
+        std::vector<const scene::ModelSceneNode *> found;
+        const auto collect = [&](const scene::SceneNode &node) {
+            if (node.type() != scene::SceneNodeType::Model) {
+                return;
+            }
+            const auto &model = static_cast<const scene::ModelSceneNode &>(node);
+            if (model.model().name() == name) {
+                found.push_back(&model);
+            }
+        };
         for (const auto *root : scene::standingModels(scene->graph)) {
-            collect(*root, name, found);
+            collect(*root);
+            root->forEachBelow(collect);
         }
         return found;
     }
@@ -9733,9 +9712,7 @@ public:
     }
 
     bool isBeamDrawn() const {
-        // Its root, and the mesh after the hook on it.
-        const auto &parts = shown("v_lightns_dur").front()->children().front()->children();
-        return static_cast<const scene::MeshSceneNode *>(parts.back())->shouldRender();
+        return shown("v_lightns_dur").front()->meshes().front()->shouldRender();
     }
 
     void applyVisual(int id, DurationType type, const std::shared_ptr<Object> &source = nullptr) {
@@ -10258,6 +10235,28 @@ TEST_F(ShownOnBodyInTSL, breath_let_go_stays_where_its_hook_was_until_the_area_d
     swapBody({"impact"});
     creature->clearAllEffects();
     EXPECT_FALSE(placeOf("v_MthMst")) << "one that its body has no hook for is nowhere to stay";
+}
+
+// The body dies with a creature that is destroyed without a fade.
+TEST_F(ShownOnBodyInTSL, breath_stays_where_it_was_when_its_creature_is_destroyed_at_once) {
+    static constexpr int kBreathProgram = 1703;
+    rows[kTestVisual].progFXDuration = kBreathProgram;
+    auto root = std::make_shared<graphics::ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    scene::addEmitterNode(*root, 1, "OmenEmitter01", graphics::ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    serveModel(std::make_shared<graphics::Model>("v_MthMst", 0, root, std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f));
+    applyVisual(kTestVisual, DurationType::Permanent);
+    const auto place = placeOf("v_MthMst");
+    ASSERT_TRUE(place);
+    modelNodeOf(creature)->update(0.1f); // a puff in the air, for which the area keeps the breath
+    area->add(creature);
+
+    creature->setDeleteNoFade(true);
+    area->destroyObject(*creature);
+    creature.reset();
+    area->update(0.0f);
+
+    EXPECT_FALSE(placeOf("body_a"));
+    EXPECT_EQ(place, placeOf("v_MthMst"));
 }
 
 TEST_F(ShownOnBody, a_cast_goes_on_when_a_rebuilt_body_lacks_its_hooks) {

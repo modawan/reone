@@ -46,7 +46,7 @@ void ModelResourceViewModel::initScene() {
     graphs.reserve(kSceneMain);
     auto &scene = graphs.get(kSceneMain);
     _cameraNode = scene.newCamera();
-    scene.setActiveCamera(_cameraNode.get());
+    scene.setActiveCamera(_cameraNode);
     scene.setAmbientLightColor(glm::vec3(1.0f));
 }
 

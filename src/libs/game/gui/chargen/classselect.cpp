@@ -280,7 +280,7 @@ void ClassSelection::loadClassButtonModel(int index) {
     _classButtons[index].creature = character;
     showLightView(
         *_classButtons[index].view, sceneGraph, light,
-        [&character](ModelSceneNode &model) { model.attach(kClassLightModel, *character->sceneNode()); },
+        [&character](ModelSceneNode &model) { model.attach(kClassLightModel, std::static_pointer_cast<ModelSceneNode>(character->sceneNode())); },
         kClassCameraHook, glm::mat4 {1.0f}, glm::vec3 {0.0f});
     // A full character idles.
     auto &idle = _classButtons[index].idle;

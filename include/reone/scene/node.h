@@ -47,12 +47,11 @@ namespace scene {
 class IRenderPass;
 class ISceneGraph;
 class IUser;
+class ModelSceneNode;
 
 class SceneNode : boost::noncopyable {
 public:
-    void addChild(SceneNode &node);
-    void removeChild(SceneNode &node);
-    void removeAllChildren();
+    virtual ~SceneNode() = default;
 
     virtual void update(float dt);
 
@@ -74,9 +73,10 @@ public:
     glm::vec3 getWorldCenterOfAABB() const;
 
     SceneNodeType type() const { return _type; }
-    SceneNode *parent() { return _parent; }
-    const SceneNode *parent() const { return _parent; }
-    const std::vector<SceneNode *> &children() const { return _children; }
+    /** The model it hangs from (ModelSceneNode::attach and ModelSceneNode::hang), or null. */
+    ModelSceneNode *holder() { return _holder; }
+    /** Whether it hangs from a model, as part of a body or not. */
+    bool isHanging() const { return _holder != nullptr; }
     /** Visits every node below this one in the order they are drawn: a node, then those below it. */
     void forEachBelow(FunctionRef<void(SceneNode &)> visit);
     void forEachBelow(FunctionRef<void(const SceneNode &)> visit) const;
@@ -136,6 +136,10 @@ public:
     // END Transformations
 
 protected:
+    // The scene library's own: the tree that places and draws nodes.
+    friend class ModelSceneNode;
+    friend class SceneGraph;
+
     SceneNodeType _type;
     ISceneGraph &_sceneGraph;
     graphics::GraphicsServices &_graphicsSvc;
@@ -143,6 +147,7 @@ protected:
     resource::ResourceServices &_resourceSvc;
 
     SceneNode *_parent {nullptr};
+    ModelSceneNode *_holder {nullptr};
     /**
      * In insertion order, so children update and draw in the same order on
      * every run. Transparent geometry is composited in this order.
@@ -191,6 +196,12 @@ protected:
         _audioSvc(audioSvc),
         _resourceSvc(resourceSvc) {
     }
+
+    void addChild(SceneNode &node);
+    void removeChild(SceneNode &node);
+
+    /** Whether this node is \p node, or is below it. */
+    bool isAtOrBelow(const SceneNode &node) const;
 
     void computeAbsoluteTransforms();
 

@@ -599,8 +599,8 @@ TEST(EmitterPrewarm, no_seeded_particle_is_born_already_expired) {
 
 namespace {
 
-/** The emitter, which keeps its model, of a fountain of ten particles a second whose place, way and speed are all left to its random numbers. */
-std::shared_ptr<ModelNode> newRandomFountain(float randomBirthrate = 0.0f) {
+/** A fountain of ten particles a second whose place, way and speed are all left to its random numbers. */
+std::shared_ptr<Model> newRandomFountain(float randomBirthrate = 0.0f) {
     const auto source = newEmitterModel("fountain", ModelNode::Emitter::UpdateMode::Fountain, 10.0f, 10.0f, randomBirthrate);
     auto &node = *source->rootNode()->children().front();
     auto &tracks = node.floatTracks();
@@ -610,7 +610,7 @@ std::shared_ptr<ModelNode> newRandomFountain(float randomBirthrate = 0.0f) {
     tracks[ControllerTypes::spread].add(0.0f, 1.0f);
     tracks[ControllerTypes::velocity].add(0.0f, 2.0f);
     tracks[ControllerTypes::randVel].add(0.0f, 3.0f);
-    return {source, &node};
+    return source;
 }
 
 } // namespace
@@ -619,7 +619,7 @@ TEST(EmitterParticles, take_a_place_two_angles_and_a_speed_from_the_random_numbe
     TestScene test;
     const auto fountain = newRandomFountain();
     // The seed is arbitrary.
-    auto emitter = test.makeNode<EmitterSceneNode>(*fountain, VisualRandom(7));
+    auto emitter = test.makeNode<EmitterSceneNode>(*fountain->rootNode()->children().front(), VisualRandom(7));
     emitter->init();
 
     emitter->update(0.5f);
@@ -646,7 +646,8 @@ TEST(EmitterParticles, differ_between_emitters_but_not_by_which_is_updated_first
         if (windyAndSecondFirst) {
             test.scene->setWind({.velocity = glm::vec3(2.0f, 0.0f, 0.0f)});
         }
-        std::array emitters {test.scene->newEmitter(*fountain), test.scene->newEmitter(*fountain)};
+        const std::array models {test.scene->newModel(fountain, ModelUsage::Placeable), test.scene->newModel(fountain, ModelUsage::Placeable)};
+        const std::array emitters {models[0]->emitters().front(), models[1]->emitters().front()};
         emitters[windyAndSecondFirst ? 1 : 0]->update(0.5f);
         emitters[windyAndSecondFirst ? 0 : 1]->update(0.5f);
         std::array<std::vector<glm::vec3>, 2> seen;
@@ -665,8 +666,8 @@ TEST(EmitterParticles, differ_between_emitters_but_not_by_which_is_updated_first
 
 TEST(EmitterParticles, and_the_wind_leave_the_games_dice_alone) {
     TestScene test;
-    const auto node = newRandomFountain(5.0f);
-    const auto fountain = test.scene->newEmitter(*node);
+    const auto model = test.scene->newModel(newRandomFountain(5.0f), ModelUsage::Placeable);
+    auto *fountain = model->emitters().front();
     BoltScene crooked(2.0f, 1.0f);
 
     EXPECT_TRUE(leavesDiceAlone([&]() { test.scene->setWind({.velocity = glm::vec3(2.0f, 0.0f, 0.0f)}); }));
@@ -795,8 +796,7 @@ TEST(EmitterParticles, started_again_by_a_looping_clip_leave_the_emitters_under_
 
     EXPECT_EQ(1u, particlesOf(*emitter).size());
     EXPECT_EQ(1u, particlesOf(symbol).size());
-    ASSERT_EQ(1u, emitter->children().size());
-    EXPECT_EQ(&symbol, emitter->children().front());
+    EXPECT_EQ(1u, countBelow(*emitter, SceneNodeType::Emitter)) << "it is still under its ring";
 }
 
 TEST(EmitterParticles, of_a_looping_single_emitter_with_a_node_under_it_start_again_once_dead) {

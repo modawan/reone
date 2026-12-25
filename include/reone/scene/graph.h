@@ -56,7 +56,6 @@ struct ResourceServices;
 
 namespace scene {
 
-class DummySceneNode;
 class EmitterSceneNode;
 class GrassSceneNode;
 class LightSceneNode;
@@ -160,15 +159,16 @@ public:
     virtual void queueAnimationEvent(ModelSceneNode &model, const std::string &name) = 0;
     virtual graphics::Texture &render(const glm::ivec2 &dim) = 0;
 
+    /** Takes everything out of the scene but its camera. */
     virtual void clear() = 0;
     /**
-     * Lets go of the nodes this graph made that nothing outside it holds.
-     * Nodes point to one another only by pointer, so nodes joined that way
-     * go together or not at all: a model with its parts and attachments.
-     * What the graph itself still points to, such as its camera, stays.
-     * Until then the graph keeps every node it made.
+     * Drops \p leaving, its parts and what hangs from it from the lists the
+     * graph draws and lights by. The graph does this for its roots, and a model
+     * for what comes off it.
      */
-    virtual void releaseUnheldNodes() = 0;
+    virtual void forget(const SceneNode &leaving) = 0;
+    /** Random numbers for a new part of the scene, different each time. */
+    virtual graphics::VisualRandom newRandom() = 0;
 
     /** Turns on or off the speed blur, which blends each frame with earlier ones. */
     virtual void setSpeedBlur(bool enabled) = 0;
@@ -328,7 +328,8 @@ public:
      */
     virtual void setRoomTest(std::weak_ptr<const RoomTest> test) = 0;
 
-    virtual void setActiveCamera(CameraSceneNode *camera) = 0;
+    /** Sets the camera the scene is seen through, which the graph holds until another is set, or none. */
+    virtual void setActiveCamera(std::shared_ptr<CameraSceneNode> camera) = 0;
 
     virtual void setRenderAABB(bool render) = 0;
     virtual void setRenderWalkmeshes(bool render) = 0;
@@ -353,17 +354,13 @@ public:
 
     // END Roots
 
-    // Factory methods
+    // Factory methods. The caller holds what they make.
 
     virtual std::shared_ptr<CameraSceneNode> newCamera() = 0;
     virtual std::shared_ptr<ModelSceneNode> newModel(std::shared_ptr<graphics::Model> model, ModelUsage usage) = 0;
     virtual std::shared_ptr<WalkmeshSceneNode> newWalkmesh(std::shared_ptr<graphics::Walkmesh> walkmesh) = 0;
     virtual std::shared_ptr<TriggerSceneNode> newTrigger(std::vector<glm::vec3> geometry) = 0;
     virtual std::shared_ptr<SoundSceneNode> newSound() = 0;
-    virtual std::shared_ptr<DummySceneNode> newDummy(graphics::ModelNode &modelNode) = 0;
-    virtual std::shared_ptr<MeshSceneNode> newMesh(ModelSceneNode &model, graphics::ModelNode &modelNode) = 0;
-    virtual std::shared_ptr<LightSceneNode> newLight(ModelSceneNode &model, graphics::ModelNode &modelNode) = 0;
-    virtual std::shared_ptr<EmitterSceneNode> newEmitter(graphics::ModelNode &modelNode) = 0;
     virtual std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode) = 0;
 
     // END Factory methods
@@ -421,7 +418,7 @@ public:
         return *_activeCamera;
     }
 
-    void setActiveCamera(CameraSceneNode *camera) override { _activeCamera = camera; }
+    void setActiveCamera(std::shared_ptr<CameraSceneNode> camera) override { _activeCamera = std::move(camera); }
 
     void setRenderAABB(bool render) override { _renderAABB = render; }
     void setRenderWalkmeshes(bool render) override { _renderWalkmeshes = render; }
@@ -430,7 +427,8 @@ public:
     // Roots
 
     void clear() override;
-    void releaseUnheldNodes() override;
+    void forget(const SceneNode &leaving) override;
+    graphics::VisualRandom newRandom() override { return _random.split(); }
 
     void setSpeedBlur(bool enabled) override { _frameEffects.speedBlur = enabled; }
     void setSpeedBlurRatio(float ratio) override { _frameEffects.speedBlurRatio = ratio; }
@@ -509,13 +507,13 @@ public:
     // the uniforms both fall away together rather than a pass rendering into a
     // term nothing applies. Selection still runs, so turning shadows off does
     // not otherwise perturb the scene. Out of line because this header only
-    // forward-declares GraphicsOptions and LightSceneNode.
+    // forward-declares GraphicsOptions.
     bool hasShadowLight() const override;
-    bool isShadowLightDirectional() const override;
+    bool isShadowLightDirectional() const override { return _shadowLight->directional; }
 
-    glm::vec3 shadowLightPosition() const;
+    glm::vec3 shadowLightPosition() const { return _shadowLight->position; }
     float shadowStrength() const { return _shadowStrength; }
-    float shadowRadius() const;
+    float shadowRadius() const { return _shadowLight->radius; }
 
     // END Shadows
 
@@ -558,12 +556,6 @@ public:
     std::shared_ptr<TriggerSceneNode> newTrigger(std::vector<glm::vec3> geometry) override;
     std::shared_ptr<SoundSceneNode> newSound() override;
 
-    std::shared_ptr<DummySceneNode> newDummy(graphics::ModelNode &modelNode) override;
-    std::shared_ptr<MeshSceneNode> newMesh(ModelSceneNode &model, graphics::ModelNode &modelNode) override;
-    std::shared_ptr<LightSceneNode> newLight(ModelSceneNode &model, graphics::ModelNode &modelNode) override;
-
-    std::shared_ptr<EmitterSceneNode> newEmitter(graphics::ModelNode &modelNode) override;
-
     std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode) override;
 
     // END Factory methods
@@ -595,7 +587,7 @@ private:
     bool _renderTriggers {false};
 
     struct AnimationEvent {
-        ModelSceneNode *model;
+        std::shared_ptr<ModelSceneNode> model;
         std::string name;
     };
     std::vector<AnimationEvent> _animationEvents; /**< in the order models and their clips are stepped, until their listeners hear of them */
@@ -603,10 +595,7 @@ private:
     /** Gives the wind and each emitter random numbers of their own. The seed is arbitrary. */
     graphics::VisualRandom _random {1};
 
-    /** Every node the graph made, until releaseUnheldNodes lets it go. */
-    std::set<std::shared_ptr<SceneNode>> _nodes;
-
-    CameraSceneNode *_activeCamera {nullptr};
+    std::shared_ptr<CameraSceneNode> _activeCamera;
     std::vector<LightSceneNode *> _flareLights;
 
     // Roots
@@ -671,7 +660,14 @@ private:
     bool _shadowActive {false};
     float _shadowStrength {0.0f};
 
-    LightSceneNode *_shadowLight {nullptr};
+    /** The light that casts the shadows. They fade out from where it was once it has left the scene. */
+    struct ShadowLight {
+        const LightSceneNode *light {nullptr}; /**< null once it has left */
+        glm::vec3 position {0.0f};
+        float radius {0.0f};
+        bool directional {false};
+    };
+    std::optional<ShadowLight> _shadowLight;
 
     glm::mat4 _shadowLightSpace[graphics::kNumShadowLightSpace] {glm::mat4(1.0f)};
     glm::vec4 _shadowCascadeFarPlanes {glm::vec4(0.0f)};
@@ -776,9 +772,7 @@ private:
 
     template <class T, class... Params>
     std::shared_ptr<T> newSceneNode(Params... params) {
-        auto node = std::make_shared<T>(params..., *this, _graphicsSvc, _audioSvc, _resourceSvc);
-        _nodes.insert(node);
-        return node;
+        return std::make_shared<T>(params..., *this, _graphicsSvc, _audioSvc, _resourceSvc);
     }
 };
 

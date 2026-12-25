@@ -20,7 +20,6 @@
 #include <gtest/gtest.h>
 
 #include "reone/game/game.h"
-#include "reone/game/object/sound.h"
 #include "reone/game/object/waypoint.h"
 #include "reone/game/positionlog.h"
 #include "reone/graphics/animation.h"
@@ -45,13 +44,6 @@ using testing::ReturnRef;
 
 namespace {
 
-class Part : public scene::SceneNode {
-public:
-    Part(scene::ISceneGraph &graph, ServicesView &services) :
-        SceneNode(scene::SceneNodeType::Dummy, graph, services.graphics, services.audio, services.resource) {
-    }
-};
-
 // An object that stands where a scene node does.
 class NodeObject : public Object {
 public:
@@ -61,16 +53,16 @@ public:
     }
 };
 
-// A sound, whose scene node has a part with a part of its own, and a waypoint,
-// which has no scene node, with a log of their own.
+// An object with a model, whose root holds an emitter of moving particles, and
+// a waypoint, which has no scene node, with a log of their own.
 struct LogFixture {
     TestEngine engine;
     StubConsole console;
     graphics::GraphicsOptions graphicsOptions;
     std::unique_ptr<scene::SceneGraph> graph;
     std::unique_ptr<Game> game;
-    std::unique_ptr<Part> part;
-    std::unique_ptr<Part> partOfPart;
+    std::shared_ptr<scene::ModelSceneNode> model;
+    scene::EmitterSceneNode *emitter {nullptr};
     std::vector<std::shared_ptr<Object>> objects;
     std::filesystem::path path;
 
@@ -82,19 +74,19 @@ struct LogFixture {
         EXPECT_CALL(engine.sceneModule().graphs(), get(_)).WillRepeatedly(ReturnRef(*graph));
         game = std::make_unique<Game>(GameID::KotOR, "", engine.options(), services, console);
 
-        auto sound = game->newSound();
-        sound->deserialize(*Gff::Builder().field(Gff::Field::newByte("Positional", 0)).build(), SerializedIdentityContext::templateResource());
-        part = std::make_unique<Part>(*graph, services);
-        partOfPart = std::make_unique<Part>(*graph, services);
-        sound->sceneNode()->addChild(*part);
-        part->addChild(*partOfPart);
-        objects = {sound, game->newWaypoint()};
+        auto root = std::make_shared<graphics::ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        auto source = scene::addEmitterNode(*root, 1, "emitter", graphics::ModelNode::Emitter::UpdateMode::Single, 10.0f);
+        source->floatTracks()[graphics::ControllerTypes::velocity].add(0.0f, 1.0f);
+        model = graph->newModel(
+            std::make_shared<graphics::Model>("model", 0, root, std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f),
+            scene::ModelUsage::Placeable);
+        emitter = model->emitters().front();
+        objects = {std::make_shared<NodeObject>(*game, services, model), game->newWaypoint()};
         path = std::filesystem::temp_directory_path() /
                ("reone-positions-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".txt");
     }
 
     ~LogFixture() {
-        objects.front()->sceneNode()->removeChild(*part);
         std::error_code ignored;
         std::filesystem::remove(path, ignored);
     }
@@ -131,7 +123,7 @@ TEST(PositionLog, tells_a_moved_object_from_one_with_a_moved_part) {
         PositionLog log(fixture.path);
         log.writeFrame(fixture.objects, *fixture.graph);
         log.writeFrame(fixture.objects, *fixture.graph);
-        fixture.partOfPart->setLocalTransform(glm::translate(glm::vec3(1.0f, 0.0f, 0.0f)));
+        fixture.emitter->setLocalTransform(glm::translate(glm::vec3(1.0f, 0.0f, 0.0f)));
         log.writeFrame(fixture.objects, *fixture.graph);
         fixture.objects[0]->setPosition(place);
         fixture.objects[1]->setPosition(place);
@@ -152,18 +144,13 @@ TEST(PositionLog, tells_a_moved_object_from_one_with_a_moved_part) {
 
 TEST(PositionLog, tells_when_a_particle_has_moved) {
     LogFixture fixture;
-    graphics::ModelNode root(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    auto modelNode = scene::addEmitterNode(root, 1, "emitter", graphics::ModelNode::Emitter::UpdateMode::Single, 10.0f);
-    modelNode->floatTracks()[graphics::ControllerTypes::velocity].add(0.0f, 1.0f);
-    auto emitter = fixture.graph->newEmitter(*modelNode);
-    fixture.part->addChild(*emitter);
-    emitter->update(0.0f);
+    fixture.emitter->update(0.0f);
     {
         PositionLog log(fixture.path);
         log.writeFrame(fixture.objects, *fixture.graph);
-        emitter->update(0.0f);
+        fixture.emitter->update(0.0f);
         log.writeFrame(fixture.objects, *fixture.graph);
-        emitter->update(0.5f);
+        fixture.emitter->update(0.5f);
         log.writeFrame(fixture.objects, *fixture.graph);
     }
 
@@ -175,11 +162,10 @@ TEST(PositionLog, tells_when_a_particle_has_moved) {
 
 TEST(PositionLog, says_whether_an_object_and_its_parts_are_shown) {
     LogFixture fixture;
-    fixture.objects[0]->sceneNode()->setEnabled(true);
     {
         PositionLog log(fixture.path);
         log.writeFrame(fixture.objects, *fixture.graph);
-        fixture.partOfPart->setEnabled(false);
+        fixture.emitter->setEnabled(false);
         log.writeFrame(fixture.objects, *fixture.graph);
         fixture.objects[0]->sceneNode()->setRendered(false);
         log.writeFrame(fixture.objects, *fixture.graph);

@@ -17,6 +17,8 @@
 
 #include "reone/scene/node.h"
 
+#include "reone/scene/node/model.h"
+
 namespace reone {
 
 namespace scene {
@@ -54,12 +56,12 @@ void SceneNode::removeChild(SceneNode &node) {
     _children.erase(maybeChild);
 }
 
-void SceneNode::removeAllChildren() {
-    for (auto &child : _children) {
-        child->_parent = nullptr;
-        child->computeAbsoluteTransforms();
+bool SceneNode::isAtOrBelow(const SceneNode &node) const {
+    const SceneNode *at = this;
+    while (at && at != &node) {
+        at = at->_holder ? at->_holder : at->_parent;
     }
-    _children.clear();
+    return at != nullptr;
 }
 
 void SceneNode::forEachBelow(FunctionRef<void(SceneNode &)> visit) {

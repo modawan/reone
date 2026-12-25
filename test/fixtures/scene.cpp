@@ -23,7 +23,11 @@ namespace reone {
 
 namespace scene {
 
-MockSceneGraph::MockSceneGraph() = default;
+MockSceneGraph::MockSceneGraph() {
+    // The seed is arbitrary.
+    ON_CALL(*this, newRandom()).WillByDefault(testing::Return(graphics::VisualRandom {1}));
+}
+
 MockSceneGraph::~MockSceneGraph() = default;
 
 MockSceneGraphs::MockSceneGraphs() = default;

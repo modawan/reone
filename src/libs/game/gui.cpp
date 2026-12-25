@@ -310,9 +310,9 @@ void GameGUI::showCreatureView(gui::Control &view, ISceneGraph &sceneGraph, Crea
     showLightView(
         view, sceneGraph, light,
         [this, &creature, goodEvil, &tag, play](ModelSceneNode &model) {
-            auto &creatureModel = static_cast<ModelSceneNode &>(*creature.sceneNode());
+            auto creatureModel = std::static_pointer_cast<ModelSceneNode>(creature.sceneNode());
             model.attach(kViewLightModel, creatureModel);
-            poseView(model, creatureModel, goodEvil, tag, play);
+            poseView(model, *creatureModel, goodEvil, tag, play);
         },
         viewCameraHook(*light, tag), glm::mat4 {1.0f}, glm::vec3 {0.0f, 0.0f, creature.cameraHookHeight()});
 }
