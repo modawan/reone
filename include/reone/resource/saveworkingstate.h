@@ -68,6 +68,8 @@ public:
     /** Creates an unsaved logical state over an empty stable backing. */
     SaveWorkingState();
     explicit SaveWorkingState(const std::filesystem::path &archivePath);
+    /** Creates a durable state of a SAVEGAME.sav that has been read already. */
+    explicit SaveWorkingState(ByteBuffer archive);
 
     std::optional<Resource> find(const ResourceId &id) const;
     bool contains(const ResourceId &id) const;

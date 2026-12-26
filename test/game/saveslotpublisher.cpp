@@ -293,6 +293,110 @@ bool hasTransactionArtifact(const std::filesystem::path &parent) {
     return false;
 }
 
+/** A change to a file of a save, made while the save is being written. */
+struct Damage {
+    std::string what;
+    std::string file;
+    /** The bytes to look for in the file, and those to look for from there on, whose first is changed. */
+    ByteBuffer within;
+    std::string text;
+
+    ByteBuffer applied(ByteBuffer bytes) const {
+        auto from = std::search(bytes.begin(), bytes.end(), within.begin(), within.end());
+        auto place = std::search(from, bytes.end(), text.begin(), text.end());
+        if (place == bytes.end()) {
+            ADD_FAILURE() << "nothing to change: " << what;
+            return bytes;
+        }
+        *place = 'X';
+        return bytes;
+    }
+};
+
+// A module's GIT without its signature can't be parsed. The rest load as well
+// as they did before.
+std::vector<Damage> damages() {
+    return {
+        {"inactive module", "SAVEGAME.sav", moduleBytes("area_a", 10, 20, "inactive-a"), "GIT V3.2"},
+        {"active module", "SAVEGAME.sav", moduleBytes("area_b", 20, 31, "new-active"), "GIT V3.2"},
+        {"unknown resource", "SAVEGAME.sav", {}, "preserve"},
+        {"passthrough file", "journal.log", {}, "ok"},
+    };
+}
+
+/** What came of a save with a file changed while it was written. */
+struct DamagedSave {
+    PreparedSave prepared;
+    SaveSlotDescriptor target;
+    std::optional<ByteBuffer> oldArchive;
+    SaveSlotPublishResult result;
+    /** Whether the save had as many steps as the damage waited for. */
+    bool damaged {false};
+    /** Whether the save had taken its place by then. */
+    bool inPlace {false};
+
+    // The file is changed at the given step, counted from 1, and put right
+    // again at the step after it if so told.
+    DamagedSave(GameID gameId, bool overwrite, const Damage &damage, int atStep, bool putRight) :
+        prepared(gameId), target(descriptor(prepared.rootDirectory.path / "slot")) {
+        if (overwrite) {
+            oldArchive = outerBytes(moduleBytes("area_b", 20, 30, "old"), "old");
+            makeSlot(target, *oldArchive);
+        }
+        auto input = prepared.input(target);
+        input.loosePassthrough.emplace("journal.log", ByteBuffer {'o', 'k'});
+        int step = 0;
+        std::filesystem::path file;
+        ByteBuffer whole;
+        input.onStep = [&]() {
+            ++step;
+            if (step == atStep) {
+                auto directory = target.directory;
+                inPlace = true;
+                for (const auto &entry : std::filesystem::directory_iterator(prepared.rootDirectory.path)) {
+                    if (entry.path().filename().string().find(".save-staging-") != std::string::npos) {
+                        directory = entry.path();
+                        inPlace = false;
+                    }
+                }
+                file = directory / damage.file;
+                whole = readBytes(file);
+                writeBytes(file, damage.applied(whole));
+                damaged = true;
+            } else if (step == atStep + 1 && putRight) {
+                writeBytes(std::filesystem::exists(file) ? file : target.directory / damage.file, whole);
+            }
+        };
+        result = SaveSlotPublisher().publish(std::move(input));
+    }
+
+    // A save that is refused leaves the slot as it was.
+    void expectRefused() const {
+        EXPECT_FALSE(result);
+        EXPECT_FALSE(result.committedWorkingState);
+        if (inPlace) {
+            EXPECT_EQ(result.error, SaveSlotPublishError::PublishedValidationFailure);
+        }
+        EXPECT_EQ(std::filesystem::exists(target.directory), oldArchive.has_value());
+        if (oldArchive) {
+            EXPECT_TRUE(readBytes(target.archive) == *oldArchive);
+        }
+        EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
+    }
+
+    // What the game goes on with is what is on disk, to the byte.
+    void expectKept() const {
+        ASSERT_TRUE(result) << result.message;
+        const SaveWorkingState onDisk(target.archive);
+        ASSERT_EQ(result.committedWorkingState->resourceIds(), onDisk.resourceIds());
+        for (const auto &id : onDisk.resourceIds()) {
+            EXPECT_TRUE(result.committedWorkingState->find(id)->data == onDisk.find(id)->data) << id.string();
+        }
+        EXPECT_EQ(readBytes(target.directory / "journal.log"), (ByteBuffer {'o', 'k'}));
+        EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
+    }
+};
+
 } // namespace
 
 TEST(SaveSlotPublisher, publishes_k1_slot_with_deterministic_outer_topology) {
@@ -319,8 +423,9 @@ TEST(SaveSlotPublisher, publishes_k1_slot_with_deterministic_outer_topology) {
     EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
 }
 
-// Whoever saves can show it is still at work while the modules are read back.
-TEST(SaveSlotPublisher, tells_of_its_steps_as_it_checks_each_module_before_and_after_the_save_takes_its_place) {
+// Whoever saves can show it is still at work while the modules are checked, and
+// once more before the last look at the save in its place.
+TEST(SaveSlotPublisher, tells_of_its_steps_as_it_checks_each_module_and_before_its_last_look) {
     PreparedSave prepared;
     auto target = descriptor(prepared.rootDirectory.path / "slot-told");
     auto input = prepared.input(target);
@@ -335,7 +440,7 @@ TEST(SaveSlotPublisher, tells_of_its_steps_as_it_checks_each_module_before_and_a
     ASSERT_TRUE(result) << result.message;
     const int modules = 3;
     EXPECT_GE(before, modules);
-    EXPECT_GE(after, modules);
+    EXPECT_GE(after, 1);
 }
 
 TEST(SaveSlotPublisher, publishes_k2_party_repository_topology_without_screenshot) {
@@ -600,40 +705,49 @@ TEST(SaveSlotPublisher, invalid_published_target_is_rejected_and_old_target_rest
     EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
 }
 
-// Any module, not only the one the player is in, and only once the save has
-// taken its place: the check before that saw it whole.
-TEST(SaveSlotPublisher, module_damaged_after_the_save_takes_its_place_restores_the_old_target) {
-    PreparedSave prepared;
-    auto target = descriptor(prepared.rootDirectory.path / "damaged-module");
-    auto oldArchive = outerBytes(
-        moduleBytes("area_b", 20, 30, "old"), "old");
-    makeSlot(target, oldArchive);
-    auto input = prepared.input(target);
-    bool damaged = false;
-    input.onStep = [&]() {
-        auto archive = readBytes(target.archive);
-        if (damaged || archive == oldArchive) {
-            return;
+// Whichever file it is, whether or not what is left would load, and however
+// late: the save is refused, and the slot is as it was.
+TEST(SaveSlotPublisher, file_changed_at_any_step_of_the_save_restores_the_slot) {
+    for (auto gameId : {GameID::KotOR, GameID::TSL}) {
+        for (bool overwrite : {true, false}) {
+            for (const auto &damage : damages()) {
+                bool inPlace = false;
+                for (int step = 1;; ++step) {
+                    SCOPED_TRACE(damage.what + " at step " + std::to_string(step) + (overwrite ? ", over a save" : ", in a new slot"));
+                    DamagedSave save(gameId, overwrite, damage, step, false);
+                    if (!save.damaged) {
+                        break;
+                    }
+                    inPlace |= save.inPlace;
+                    save.expectRefused();
+                }
+                EXPECT_TRUE(inPlace);
+            }
         }
-        const std::string header {"GIT V3.2"};
-        const auto inactive = moduleBytes("area_a", 10, 20, "inactive-a");
-        auto module = std::search(
-            archive.begin(), archive.end(), inactive.begin(), inactive.end());
-        ASSERT_NE(module, archive.end());
-        auto git = std::search(module, archive.end(), header.begin(), header.end());
-        ASSERT_NE(git, archive.end());
-        *git = 'X';
-        writeBytes(target.archive, archive);
-        damaged = true;
-    };
+    }
+}
 
-    auto result = SaveSlotPublisher().publish(std::move(input));
-
-    EXPECT_TRUE(damaged);
-    EXPECT_FALSE(result);
-    EXPECT_EQ(result.error, SaveSlotPublishError::PublishedValidationFailure);
-    EXPECT_EQ(readBytes(target.archive), oldArchive);
-    EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
+// A file that is right again by the time it is compared was not right when it
+// was read for the game to go on with, unless that was the same read.
+TEST(SaveSlotPublisher, file_changed_and_put_right_during_the_save_never_reaches_the_game) {
+    for (auto gameId : {GameID::KotOR, GameID::TSL}) {
+        for (bool overwrite : {true, false}) {
+            for (const auto &damage : damages()) {
+                for (int step = 1;; ++step) {
+                    SCOPED_TRACE(damage.what + " at step " + std::to_string(step) + (overwrite ? ", over a save" : ", in a new slot"));
+                    DamagedSave save(gameId, overwrite, damage, step, true);
+                    if (!save.damaged) {
+                        break;
+                    }
+                    if (save.result) {
+                        save.expectKept();
+                    } else {
+                        save.expectRefused();
+                    }
+                }
+            }
+        }
+    }
 }
 
 TEST(SaveSlotPublisher, recovery_handles_candidate_backup_and_published_phases) {

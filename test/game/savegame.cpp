@@ -429,6 +429,51 @@ TEST_F(SaveFixture, a_save_takes_a_hint_before_it_keeps_the_turns) {
     EXPECT_EQ(12, hints.nextGameplayHint());
 }
 
+// Quitting while a save is checked, or a frame that can't be shown then, is no
+// reason to leave the save half in its place.
+TEST_F(SaveFixture, quitting_or_a_failed_frame_while_a_save_is_checked_waits_for_its_end) {
+    int frames = 0;
+    bool quit = true;
+    game->setLoadFramePump([&]() -> bool {
+        ++frames;
+        if (!quit) {
+            throw std::runtime_error("injected frame failure");
+        }
+        return false;
+    });
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [](const Game &, const std::string &moduleName) {
+        return moduleSnapshot(moduleName);
+    };
+    seams.captureSaveWide = [](const Game &, SaveMetadataInput) {
+        return saveWideSnapshot();
+    };
+    int framesBefore = 0;
+    int framesAfter = 0;
+    seams.publish = [&](SaveSlotPackageInput input) {
+        framesBefore = frames;
+        input.onStep();
+        framesAfter = frames;
+        SaveSlotPublishResult result;
+        result.publishedSlot = input.target;
+        result.committedWorkingState = std::make_shared<const SaveWorkingState>();
+        result.durable = true;
+        return result;
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+
+    for (int saves = 1; saves <= 2; ++saves) {
+        ASSERT_EQ(SaveStatus::Accepted, game->requestQuickSave().status);
+        TestGameModule::processPendingSave(*game);
+
+        EXPECT_GT(framesAfter, framesBefore);
+        ASSERT_TRUE(game->lastSaveResult());
+        EXPECT_EQ(SaveStatus::DurableSuccess, game->lastSaveResult()->status);
+        EXPECT_EQ(saves, publishedAdoptions);
+        quit = false;
+    }
+}
+
 TEST_F(SaveFixture, developer_request_reports_one_deferred_completion) {
     TestGameModule::initConsole(*game);
 
