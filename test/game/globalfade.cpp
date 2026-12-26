@@ -26,6 +26,7 @@
 #include "reone/game/object/module.h"
 #include "reone/game/object/placeable.h"
 #include "reone/game/script/routines.h"
+#include "reone/graphics/uniforms.h"
 #include "reone/script/virtualmachine.h"
 
 #include "../fixtures/engine.h"
@@ -34,6 +35,10 @@
 using namespace reone;
 using namespace reone::game;
 using namespace testing;
+
+void reone::game::TestGameModule::renderGlobalFade(Game &game) {
+    game.renderGlobalFade();
+}
 
 namespace {
 using Direction = GlobalFade::Direction;
@@ -383,6 +388,39 @@ TEST(GlobalFadeGame, missing_parsed_dialog_is_an_owned_failed_start_before_scree
     EXPECT_FALSE(game.globalFade().heldForDialog());
     EXPECT_FALSE(game.globalFade().dialogPending());
     EXPECT_EQ(Game::Screen::None, game.currentScreen());
+}
+
+TEST(GlobalFadeGame, a_fade_in_a_colour_covers_the_screen_in_that_colour_alone) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+    // A fill draws within its depth test mode. The tests have no shader
+    // program to draw with, so each fill ends where it asks for one.
+    graphics::LocalUniforms current;
+    std::vector<glm::vec3> fills;
+    ON_CALL(engine.graphicsModule().uniforms(), setLocals(_))
+        .WillByDefault(Invoke([&current](FunctionRef<void(graphics::LocalUniforms &)> set) { set(current); }));
+    auto &context = engine.graphicsModule().context();
+    ON_CALL(context, withDepthTestMode(_, _))
+        .WillByDefault(Invoke([](graphics::DepthTestMode, const std::function<void()> &draw) {
+            EXPECT_THROW(draw(), std::runtime_error);
+        }));
+    ON_CALL(context, withDepthMask(_, _)).WillByDefault(InvokeArgument<1>());
+    ON_CALL(context, withBlendMode(_, _)).WillByDefault(InvokeArgument<1>());
+    ON_CALL(context, withFaceCullMode(_, _)).WillByDefault(InvokeArgument<1>());
+    ON_CALL(context, withPolygonMode(_, _)).WillByDefault(InvokeArgument<1>());
+    ON_CALL(engine.graphicsModule().shaderRegistry(), get(_))
+        .WillByDefault(Invoke([&](const std::string &) -> graphics::ShaderProgram & {
+            fills.push_back(glm::vec3(current.color));
+            throw std::runtime_error("no shader program");
+        }));
+    const glm::vec3 red {1.0f, 0.0f, 0.0f};
+    game.globalFade().request(Direction::Out, 0.0f, 0.0f, red);
+
+    TestGameModule::renderGlobalFade(game);
+
+    EXPECT_EQ(std::vector<glm::vec3> {red}, fills);
 }
 
 TEST(GlobalFadeGame, movie_execution_suspends_global_time_and_rebases_both_boundaries) {
