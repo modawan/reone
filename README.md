@@ -35,6 +35,10 @@ reone can be configured via the launcher, the configuration file or the command 
 
 The optional configuration file, named "reone.cfg", is read from the current working directory. See complete list of engine options [here](doc/engine-options.md).
 
+## Mods
+
+Music, speech and other sounds can be replaced with WAV, MP3 and FLAC files. See which files are played and where they go [here](doc/replacing-sounds.md).
+
 ## Contributing
 
 reone is open to contributors. Get in touch with our development team on [Discord](https://discord.gg/6sqSyfn8Jp) if you'd like to work on any of the [open issues](https://github.com/modawan/reone/issues).
