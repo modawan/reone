@@ -60,8 +60,9 @@ the model's name.
   command it does not know, so check its spelling.
 - The baseline is captured twice. A scene whose two baseline captures differ
   is reported as not reproducible, and says nothing about the change. A scene
-  that waits on real time does this, as a conversation does while a voice line
-  plays.
+  that waits on real time does this. So does a conversation, if the baseline is
+  from before sounds kept the game's time in a headless run, or if a build uses
+  an OpenAL other than OpenAL Soft.
 
 ## What the positions leave out
 
