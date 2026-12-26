@@ -628,14 +628,15 @@ void ModelSceneNode::playLayer(const std::shared_ptr<Animation> &anim, std::shar
 
 // Anything but a layer replaces the base channels, or joins them in an
 // overlay; the layers stay on top of it. A clip that blends pulls the nodes it
-// moves from where they stand, over its transition time.
+// moves from where the clips before it left them, over its transition time; on
+// a body no base clip has posed yet it starts in full.
 void ModelSceneNode::playBase(const std::shared_ptr<Animation> &anim, std::shared_ptr<LipAnimation> lipAnim, AnimationProperties properties) {
     settle([](const AnimationChannel &channel) { return !channel.isLayer(); });
     const AnimationBlendMode blendMode = getAnimationBlendMode(properties.flags);
     AnimationChannel channel(anim, std::move(lipAnim), properties);
     auto firstBase = _animChannels.begin() + static_cast<std::ptrdiff_t>(layerCount());
-    // A model moved to new staging starts the new clip in full.
-    channel.transition = blendMode == AnimationBlendMode::Blend && firstBase != _animChannels.end() && !_skipTransitions;
+    // A model moved to new staging starts the new clip in full too.
+    channel.transition = blendMode == AnimationBlendMode::Blend && std::ranges::any_of(_stood, &StoodNode::base) && !_skipTransitions;
     if (blendMode != AnimationBlendMode::Overlay || _animBlendMode != AnimationBlendMode::Overlay) {
         firstBase = _animChannels.erase(firstBase, _animChannels.end());
     }

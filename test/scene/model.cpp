@@ -1325,6 +1325,42 @@ std::shared_ptr<Animation> makeMovingClip(const std::string &name, float length,
 
 } // namespace
 
+// A new body stands in its rest pose, arms out, and no clip blends in from
+// that: not one that replaces another before either has posed the body, nor one
+// that comes in under a layer.
+TEST(ModelSceneNode, should_start_a_clip_in_full_on_a_body_no_base_clip_has_posed) {
+    const float transitionTime = 0.5f;
+    BlendFixture fixture({makeHoldClip("pause", 1.0f, transitionTime, {{"arm", 1.0f}}),
+                          makeHoldClip("sit", 1.0f, transitionTime, {{"arm", 2.0f}}),
+                          makeHoldClip("talk", 1.0f, 0.0f, {{"spark", 1.0f}})});
+    fixture.play("talk", AnimationFlags::layer | AnimationFlags::loop);
+    fixture.run(1);
+    fixture.play("pause", AnimationFlags::loopBlend);
+    fixture.startIn("sit");
+
+    EXPECT_NEAR(2.0f, fixture.x("arm"), 1e-5);
+}
+
+// A clip taken off leaves the body in its last pose, and a clip played next
+// blends in from there: the same one started over too.
+TEST(ModelSceneNode, should_blend_in_from_the_pose_of_a_clip_taken_off) {
+    const int transitionFrames = 10;
+    BlendFixture fixture({makeMovingClip("shot", 0.5f, transitionFrames * kReferenceFrameTime, 0.0f, 2.0f, 0.0f, 0.0f)});
+    const int once = AnimationFlags::blend | AnimationFlags::hold;
+    fixture.play("shot", once);
+    // The clip is thirty frames long, and holds its end.
+    fixture.run(40);
+    ASSERT_NEAR(2.0f, fixture.x("arm"), 1e-5);
+
+    ASSERT_TRUE(fixture.node->removeAnimation("shot"));
+    fixture.play("shot", once);
+    fixture.run(1);
+
+    // A frame in, the clip has the arm at a thirtieth of its way.
+    const float target = 2.0f / 30.0f;
+    EXPECT_NEAR(2.0f + (target - 2.0f) / transitionFrames, fixture.x("arm"), 1e-4);
+}
+
 // A clip that leaves the root at rest, blending in over one that moved it,
 // pulls the root back to rest over its transition.
 TEST(ModelSceneNode, should_pull_the_root_back_to_rest_under_a_clip_that_does_not_move_it) {
@@ -1709,6 +1745,27 @@ TEST(ModelSceneNode, should_go_on_from_where_a_restarted_layer_had_a_node) {
     ASSERT_GT(fixture.x("arm"), 0.3f);
 
     fixture.expectStill([&fixture]() { EXPECT_TRUE(fixture.node->restartAnimation("wave")); });
+}
+
+// A clip placed the root, and has gone. The next one, which leaves the root
+// alone, brings it back to rest over its transition from there.
+TEST(ModelSceneNode, should_bring_the_root_back_to_rest_from_a_clip_taken_off) {
+    const int transitionFrames = 30;
+    BlendFixture fixture({makeHoldClip("placed", 1.0f, 0.0f, {{"root_node", 1.0f}}),
+                          makeHoldClip("wave", 1.0f, 0.0f, {{"arm", 1.0f}}),
+                          makeHoldClip("standing", 1.0f, transitionFrames * kReferenceFrameTime, {{"arm", 0.0f}})});
+    fixture.play("wave", AnimationFlags::layer | AnimationFlags::loop);
+    fixture.startIn("placed");
+    ASSERT_NEAR(1.0f, fixture.x("root_node"), 1e-5);
+    ASSERT_TRUE(fixture.node->removeAnimation("placed"));
+    fixture.run(1);
+    const float before = fixture.x("root_node");
+
+    fixture.play("standing", AnimationFlags::loopBlend);
+    fixture.run(1);
+    EXPECT_NEAR(before * (1.0f - 1.0f / transitionFrames), fixture.x("root_node"), 1e-5);
+    fixture.run(transitionFrames);
+    EXPECT_NEAR(0.0f, fixture.x("root_node"), 1e-5);
 }
 
 // A new body has nothing of the old one's poses, and its first clip starts in
@@ -2977,6 +3034,8 @@ TEST(ModelSceneNode, should_pass_its_clips_on_to_what_it_wears_and_not_to_what_o
     EXPECT_TRUE(waving(*fixture.spark).flags & AnimationFlags::loop);
 
     // Nor does it bring that clip in at once when it does its own.
+    fixture.body->update(kReferenceFrameTime);
+    fixture.spark->update(kReferenceFrameTime);
     const auto blending = AnimationProperties::fromFlags(AnimationFlags::blend | AnimationFlags::propagate);
     fixture.body->playAnimation("nod", nullptr, blending);
     fixture.spark->playAnimation("nod", nullptr, blending);
