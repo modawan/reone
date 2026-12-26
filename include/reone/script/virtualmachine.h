@@ -90,6 +90,11 @@ private:
     /** What runs each type of instruction, the same for every machine. */
     static const std::unordered_map<InstructionType, Handler> &handlers();
 
+    /** \p index, or an exception that halts the run if the \p count values from there aren't all on the stack. */
+    int stackIndex(int index, int count) const;
+    Variable popFromStack();
+    /** Adds \p change to the integer at \p index; anything but an integer is left alone. */
+    void changeInt(int index, int change);
     int getIntFromStack();
     float getFloatFromStack();
     glm::vec3 getVectorFromStack();
