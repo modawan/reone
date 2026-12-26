@@ -2583,11 +2583,14 @@ bool Area::hasObjectWallWithin(
 }
 
 bool Area::hasCreatureWithin(const glm::vec3 &point, const Creature &creature) const {
+    if (creature.isPassable()) {
+        return false;
+    }
     const float ownRadius = creature.creaturePersonalSpace() + kCreatureCollisionEpsilon;
     const bool stacked = hasStackedFloors();
     for (const auto &object : _objectsByType.at(ObjectType::Creature)) {
         const auto &other = static_cast<const Creature &>(*object);
-        if (&other == &creature || other.isDead() || other.isTemporarilyDead() ||
+        if (&other == &creature || other.isPassable() || other.isDead() || other.isTemporarilyDead() ||
             (stacked && clearsHeights(other, point.z, point.z + standingHeight(creature)))) {
             continue;
         }
@@ -3645,6 +3648,9 @@ bool Area::findCreatureCollision(
     std::optional<std::reference_wrapper<const Creature>> ignoredCreature) const {
     bool found = false;
     outCollision.time = 1.0f;
+    if (creature.isPassable()) {
+        return false;
+    }
     // Where floors lie over others, a creature counts only across the heights
     // the mover spans along the step.
     const bool stacked = hasStackedFloors();
@@ -3653,7 +3659,8 @@ bool Area::findCreatureCollision(
 
     for (const auto &object : _objectsByType.at(ObjectType::Creature)) {
         const auto &other = static_cast<const Creature &>(*object);
-        if (&other == &creature || (ignoredCreature && &other == &ignoredCreature->get()) || other.isDead() || other.isTemporarilyDead() ||
+        if (&other == &creature || (ignoredCreature && &other == &ignoredCreature->get()) ||
+            other.isPassable() || other.isDead() || other.isTemporarilyDead() ||
             (stacked && clearsHeights(other, low, high))) {
             continue;
         }

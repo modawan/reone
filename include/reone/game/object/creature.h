@@ -997,6 +997,8 @@ public:
     void setIgnoredObject(uint32_t door) { _ignoredObject = door; }
     void setConfused(bool confused) { _confused = confused; }
     void setNotReorienting(bool notReorienting) { _notReorienting = notReorienting; }
+    /** Whether the creature and others walk through each other (TSL). */
+    bool isPassable() const { return _passable; }
     /** Queues a camera command that sets the facing alone. */
     void queueCameraFacing(float facing);
     /**
@@ -2670,6 +2672,8 @@ private:
     bool _useBackupHead {false};
     /** Whether it is shown as a hologram (TSL). */
     bool _hologram {false};
+    /** Whether it and other creatures walk through each other (TSL). */
+    bool _passable {false};
     Gender _gender {Gender::Male};
     /** The portraits.2da row; none for a portrait named by its resref. */
     std::optional<int> _portraitId;
