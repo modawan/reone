@@ -63,6 +63,7 @@ static constexpr char kPlayersBasename[] = "players";
 static constexpr char kOverrideTexturesBasename[] = "textures";
 
 static constexpr char kTexturePackFilenameGUI[] = "swpc_tex_gui.erf";
+static constexpr char kLocalGUIFilename[] = "guilocal.erf";
 static constexpr char kTexturePackFilenameHigh[] = "swpc_tex_tpa.erf";
 static constexpr char kTexturePackFilenameMedium[] = "swpc_tex_tpb.erf";
 static constexpr char kTexturePackFilenameLow[] = "swpc_tex_tpc.erf";
@@ -990,6 +991,12 @@ void ResourceDirector::loadGlobalResources() {
     }
 
     loadTexturePackResources();
+    // A translated game's own interface pictures, over the texture packs'.
+    if (auto localGUIPath = findFileIgnoreCase(_gamePath, kLocalGUIFilename)) {
+        _resources.addERF(*localGUIPath,
+                          ResourceOwner::Global,
+                          bucketOf(ResourceSourceBucket::EncapsulatedClass2));
+    }
     loadStreamResources();
 
     for (const auto &lipsPath : lipsRoots(_gameId, _gamePath, _odysseyRoots)) {

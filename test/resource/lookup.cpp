@@ -287,6 +287,24 @@ protected:
     Resources _auxResources;
 };
 
+// TSL keeps a translation's interface pictures over the texture packs'.
+TEST_F(ResourceDirectorLookup, should_read_a_translations_pictures_over_the_gui_pack) {
+    TmpDir game("reone_test_lookup_local_gui");
+    TmpDir cwd("reone_test_lookup_local_gui_cwd");
+    writeErf(cwd.path / "shaderpack.erf", ErfWriter::FileType::ERF, {});
+    auto texPacks = game.mkdir("texturepacks");
+    writeErf(texPacks / "swpc_tex_gui.erf", ErfWriter::FileType::ERF, {{"f", ResType::Txt, "gui pack"}});
+    writeErf(game.path / "guilocal.erf", ErfWriter::FileType::ERF, {{"f", ResType::Txt, "local gui"}});
+
+    auto director = makeDirector(game.path, GameID::TSL);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+
+    EXPECT_EQ("local gui", find("f"));
+}
+
 TEST_F(ResourceDirectorLookup, should_mount_global_locations_in_precedence_order) {
     TmpDir game("reone_test_lookup_global");
 
