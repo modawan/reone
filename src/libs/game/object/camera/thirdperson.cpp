@@ -777,19 +777,13 @@ void ThirdPersonCamera::updateDeathOrbit(float dt) {
     _deathLift += (0.0f - _deathLift) * deathEasing(kDeathLiftEasing, seconds);
     _deathYaw = std::fmod(_deathYaw + dt * kDeathOrbitRate, 360.0f);
 
-    // The current heading counts up by whole turns until the orbit's heading
-    // lies within one turn above it.
-    float heading = viewHeading(_deathOrientation);
-    for (float next = heading + 360.0f; _deathYaw > next; next += 360.0f) {
-        heading = next;
-    }
-    // Straight down is tilt 0; a view past it counts up by whole turns too.
+    // The view turns the short way to the orbit's heading. Straight down is
+    // tilt 0.
+    const float heading = viewHeading(_deathOrientation);
+    const float turn = std::remainder(_deathYaw - heading, 360.0f);
+    const float tilt = viewTilt(_deathOrientation);
     const float tiltGoal = 90.0f - kDeathOrbitTilt;
-    float tilt = viewTilt(_deathOrientation);
-    while (tiltGoal > tilt) {
-        tilt += 360.0f;
-    }
-    _deathOrientation = viewOrientation(heading + (_deathYaw - heading) * deathEasing(kDeathYawEasing, seconds),
+    _deathOrientation = viewOrientation(heading + turn * deathEasing(kDeathYawEasing, seconds),
                                         tilt + (tiltGoal - tilt) * deathEasing(kDeathTiltEasing, seconds));
 
     const glm::vec3 anchor {body + glm::vec3(0.0f, 0.0f, _deathLift)};
