@@ -64,9 +64,9 @@ static float channelLength(const ModelSceneNode::AnimationChannel &channel) {
 }
 
 // Lip sync shows in full from its first frame and, once over, fades out over
-// a quarter second; any other clip blends in, and a layer out, over its
-// transition time.
-static constexpr float kLipSyncFadeOutTime = 0.25f;
+// half a second; any other clip blends in, and a layer out, over its transition
+// time.
+static constexpr float kLipSyncFadeOutTime = 0.5f;
 
 /** The clip event that bursts a model's explosion emitters. */
 static constexpr std::string_view kDetonateEvent {"detonate"};

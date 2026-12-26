@@ -2651,6 +2651,26 @@ TEST(ModelSceneNode, lip_sync_shows_in_full_from_its_first_frame) {
     EXPECT_NEAR(1.0f / 16.0f, root->localTransform()[3].x, 1e-4);
 }
 
+// Lip sync that is over fades out over half a second, whatever the transition
+// of its clip, into what the clip beneath it shows.
+TEST(ModelSceneNode, lip_sync_fades_out_over_half_a_second) {
+    BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"arm", 0.0f}}),
+                          makeHoldClip("talk", 1.0f, 0.1f, {{"arm", 1.0f}})});
+    fixture.startIn("pause");
+    const float length = 1.0f;
+    const auto lips = std::make_shared<LipAnimation>("talk", length, std::vector<LipAnimation::Keyframe> {{0.0f, 0}, {length, 1}});
+    fixture.node->playAnimation("talk", lips, AnimationProperties::fromFlags(AnimationFlags::layer));
+    fixture.node->update(0.75f * length);
+    ASSERT_NEAR(1.0f, fixture.x("arm"), 1e-5);
+
+    // The update in which it ends counts toward the fade.
+    fixture.node->update(0.25f);
+    EXPECT_NEAR(0.5f, fixture.x("arm"), 1e-5);
+
+    fixture.node->update(0.25f);
+    EXPECT_NEAR(0.0f, fixture.x("arm"), 1e-5);
+}
+
 // A talk replayed for the next line goes on with that line's lip shapes. Lip
 // sync takes a node's place and turn from the shape, and leaves its size.
 TEST(ModelSceneNode, should_follow_the_new_lip_sync_of_a_replayed_talk) {
