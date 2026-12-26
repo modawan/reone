@@ -83,6 +83,13 @@ struct SaveSlotPackageInput {
     /** Told as each record of the save's archive is written: its place from 0, and how many there are. */
     std::function<void(size_t, size_t)> onRecordWritten;
 
+    /**
+     * Told between the steps of writing the save's files and of checking them,
+     * a saved module at a time, before the save takes its place and after. It
+     * must not throw: the save is in the middle of being put in place.
+     */
+    std::function<void()> onStep;
+
     SaveSlotFailureInjector failureInjector;
 
     /** Test-only crash simulation: leave a valid marker and sibling artifacts. */

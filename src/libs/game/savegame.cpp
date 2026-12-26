@@ -757,6 +757,7 @@ SaveResult Game::publishSave(
         loadProgress(share * kSaveProgressArchive / 100 +
                      static_cast<int>(static_cast<float>(share * kSaveProgressRecordSpan / 100) * written));
     };
+    package.onStep = [this]() { loadYield(); };
     auto published = _saveSeams.publish
                          ? _saveSeams.publish(std::move(package))
                          : SaveSlotPublisher().publish(std::move(package));
