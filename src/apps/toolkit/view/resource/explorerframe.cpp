@@ -24,6 +24,7 @@
 
 #include "reone/resource/typeutil.h"
 #include "reone/system/fileutil.h"
+#include "reone/tools/legacy/audio.h"
 
 #include "../../viewmodel/resource/gff.h"
 #include "../../viewmodel/resource/ncs.h"
@@ -78,6 +79,7 @@ struct CommandID {
     static constexpr int createErf = 7;
     static constexpr int createRim = 8;
     static constexpr int createMod = 9;
+    static constexpr int exportPcmWav = 10;
 };
 
 struct TimerID {
@@ -432,6 +434,9 @@ void ResourceExplorerFrame::OnResourcesListBoxContextMenu(wxContextMenuEvent &ev
     auto menu = wxMenu();
     if (resItem.id.resId) {
         menu.Append(CommandID::exportRes, "Export...");
+        if (AudioTool::isSound(resItem.id.resId->type)) {
+            menu.Append(CommandID::exportPcmWav, "Export as PCM WAV...");
+        }
         if (resItem.id.resId->type == ResType::Tpc) {
             menu.Append(CommandID::exportTgaTxi, "Export as TGA/TXI...");
         } else if (resItem.id.resId->type == ResType::Wav) {
@@ -513,6 +518,24 @@ void ResourceExplorerFrame::OnPopupCommandSelected(wxCommandEvent &event) {
             m_viewModel.exportWavMp3(resItemId, destPath);
         } else {
             m_viewModel.exportResource(resItemId, destPath);
+        }
+
+    } else if (event.GetId() == CommandID::exportPcmWav) {
+        const auto &resItemId = static_cast<ResourcesItemClientData *>(menu->GetClientData())->id();
+        wxFileDialog dialog(
+            this,
+            "Choose destination file",
+            wxEmptyString,
+            resItemId.resId->resRef.value() + ".wav",
+            "WAV (*.wav)|*.wav",
+            wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+        if (dialog.ShowModal() != wxID_OK) {
+            return;
+        }
+        try {
+            m_viewModel.exportPcmWav(resItemId, std::filesystem::path(std::string(dialog.GetPath())));
+        } catch (const std::exception &ex) {
+            wxMessageBox(wxString::FromUTF8(ex.what()), "Error", wxICON_ERROR);
         }
 
     } else if (event.GetId() == CommandID::createRim ||

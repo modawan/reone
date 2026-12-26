@@ -56,6 +56,14 @@ public:
      *         play, or longer than a clip may be
      */
     static std::shared_ptr<audio::AudioClip> decode(IInputStream &sound, resource::ResType type);
+
+    /**
+     * Writes the samples of \p clip as a PCM WAV, which most programs open.
+     *
+     * @throws ValidationException when it has none, or they change from one
+     *         layout to another on the way
+     */
+    static void toPcmWav(const audio::AudioClip &clip, IOutputStream &wav);
 };
 
 } // namespace reone

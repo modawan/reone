@@ -18,7 +18,9 @@
 #include <gtest/gtest.h>
 
 #include "reone/audio/clip.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/stream/memoryinput.h"
+#include "reone/system/stream/memoryoutput.h"
 #include "reone/tools/legacy/audio.h"
 
 #include "../fixtures/flac.h"
@@ -26,6 +28,17 @@
 using namespace reone;
 using namespace reone::audio;
 using namespace reone::resource;
+
+namespace {
+
+ByteBuffer pcmWavOf(const AudioClip &clip) {
+    ByteBuffer bytes;
+    MemoryOutputStream stream(bytes);
+    AudioTool::toPcmWav(clip, stream);
+    return bytes;
+}
+
+} // namespace
 
 TEST(AudioTool, should_decode_a_sound_by_its_bytes_whatever_its_name) {
     const FlacLayout layout {2, 24, 48000};
@@ -44,5 +57,44 @@ TEST(AudioTool, should_decode_a_sound_by_its_bytes_whatever_its_name) {
             given.insert(given.end(), frame.samples.begin(), frame.samples.end());
         }
         EXPECT_EQ(flacDecoded(layout, samples), given);
+    }
+}
+
+TEST(AudioTool, should_write_a_pcm_wav_that_gives_the_clip_back) {
+    const std::vector<std::vector<AudioClip::Frame>> cases {
+        {{{2, 44100, SampleType::Int16}, {1, 2, 3, 4}}, {{2, 44100, SampleType::Int16}, {5, 6, 7, 8, 9, 10, 11, 12}}},
+        // The data comes to an odd number of bytes, and takes one of padding.
+        {{{1, 8000, SampleType::Uint8}, {1, 2, 3}}}};
+    for (const auto &frames : cases) {
+        AudioClip clip;
+        ByteBuffer expected;
+        for (auto frame : frames) {
+            expected.insert(expected.end(), frame.samples.begin(), frame.samples.end());
+            clip.add(std::move(frame));
+        }
+
+        auto wav = pcmWavOf(clip);
+
+        EXPECT_EQ(44 + expected.size() + expected.size() % 2, wav.size());
+        uint32_t riffSize;
+        std::memcpy(&riffSize, &wav[4], sizeof(riffSize));
+        EXPECT_EQ(wav.size() - 8, boost::endian::little_to_native(riffSize));
+        MemoryInputStream stream(wav);
+        auto back = AudioTool::decode(stream, ResType::Wav);
+        ASSERT_TRUE(static_cast<bool>(back));
+        ASSERT_EQ(1, back->getFrameCount());
+        EXPECT_EQ(frames.front().format, back->getFrame(0).format);
+        EXPECT_EQ(expected, back->getFrame(0).samples);
+    }
+}
+
+TEST(AudioTool, should_write_no_wav_of_a_clip_with_no_samples_or_of_more_than_one_layout) {
+    AudioClip none;
+    AudioClip mixed;
+    mixed.add({{1, 44100, SampleType::Int16}, {1, 2}});
+    mixed.add({{2, 44100, SampleType::Int16}, {1, 2, 3, 4}});
+
+    for (auto *clip : {&none, &mixed}) {
+        EXPECT_THROW(pcmWavOf(*clip), ValidationException);
     }
 }

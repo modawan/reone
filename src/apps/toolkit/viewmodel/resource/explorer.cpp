@@ -35,6 +35,7 @@
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/talktable.h"
 #include "reone/script/format/ncswriter.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/fileutil.h"
 #include "reone/system/stream/fileinput.h"
 #include "reone/system/stream/fileoutput.h"
@@ -687,6 +688,22 @@ void ResourceExplorerViewModel::exportWavMp3(ResourcesItemId itemId, const std::
         FileOutputStream unwrapped {unwrappedPath};
         unwrapped.write(&unwrappedBuffer[0], unwrappedBuffer.size());
     });
+}
+
+void ResourceExplorerViewModel::exportPcmWav(ResourcesItemId itemId, const std::filesystem::path &destPath) {
+    auto &item = *_idToResItem.at(itemId);
+    ByteBuffer wavBuffer;
+    withResourceStream(item, [&item, &wavBuffer](auto &res) {
+        auto clip = AudioTool::decode(res, item.id.resId->type);
+        if (!clip) {
+            throw ValidationException("Sound has no samples");
+        }
+        MemoryOutputStream wavMemory {wavBuffer};
+        AudioTool::toPcmWav(*clip, wavMemory);
+    });
+    // The file is made last: it may be the one the sound was read from.
+    FileOutputStream wav {destPath};
+    wav.writeAll(wavBuffer.data(), wavBuffer.size());
 }
 
 void ResourceExplorerViewModel::createRim(ResourcesItemId itemId, const std::filesystem::path &destPath) {
