@@ -237,6 +237,16 @@ TEST(AudioContext, gives_a_source_air_absorption) {
 #endif
 }
 
+TEST(AudioContext, stays_on_a_device_that_is_there) {
+    Context context;
+    if (!openTestContext(context)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+
+    EXPECT_TRUE(context.followDevice());
+    EXPECT_TRUE(context.followDevice());
+}
+
 // OpenAL Soft lets each source have a distance model, which keeps its rolloff
 // for air absorption; elsewhere the rolloff goes instead.
 TEST(AudioContext, stops_a_source_attenuating_with_distance) {

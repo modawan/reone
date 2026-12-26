@@ -67,6 +67,7 @@ public:
     MOCK_METHOD(void, setObstruction, (AudioSource &, float), (override));
     MOCK_METHOD(void, setAirAbsorption, (AudioSource &, float), (override));
     MOCK_METHOD(ReverbTier, reverbTier, (), (const, override));
+    MOCK_METHOD(bool, followDevice, (), (override));
 };
 
 /** Keeps every device the tests open from being heard. A test that opens one by itself calls it first. */

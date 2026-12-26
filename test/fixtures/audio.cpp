@@ -40,7 +40,9 @@ MockAudioDecoder::~MockAudioDecoder() = default;
 MockMp3DecoderFactory::MockMp3DecoderFactory() = default;
 MockMp3DecoderFactory::~MockMp3DecoderFactory() = default;
 
-MockContext::MockContext() = default;
+MockContext::MockContext() {
+    ON_CALL(*this, followDevice()).WillByDefault(testing::Return(true));
+}
 MockContext::~MockContext() = default;
 
 // OpenAL Soft reads which devices it may open once, at the first call any

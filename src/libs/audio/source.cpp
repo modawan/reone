@@ -717,6 +717,33 @@ void AudioSource::stop() {
     }
 }
 
+// What goes on without end goes on from where it was held.
+void AudioSource::goUnheard(float seconds) {
+    if (!_source || !_playing || _paused || _loop || duration() <= 0.0f) {
+        return;
+    }
+    _unheardSeconds += seconds * _pitch;
+    float heard = 0.0f;
+    if (!_streaming) {
+        alGetSourcef(_source, AL_SEC_OFFSET, &heard);
+    }
+    if (heard + _unheardSeconds >= duration()) {
+        stop();
+    }
+}
+
+// A streamed clip goes on from where it was held: its queue holds only the
+// next few frames.
+void AudioSource::catchUp() {
+    const float unheard = std::exchange(_unheardSeconds, 0.0f);
+    if (!_source || !_playing || _streaming || unheard <= 0.0f) {
+        return;
+    }
+    float heard = 0.0f;
+    alGetSourcef(_source, AL_SEC_OFFSET, &heard);
+    alSourcef(_source, AL_SEC_OFFSET, std::min(heard + unheard, duration()));
+}
+
 float AudioSource::duration() const {
     return _stream ? _stream->duration() : 0.0f;
 }

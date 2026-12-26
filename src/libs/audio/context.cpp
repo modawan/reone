@@ -77,6 +77,7 @@ void Context::init(bool stepped) {
     }
     alcMakeContextCurrent(static_cast<ALCcontext *>(_context));
     initEffects();
+    initFollowing();
 }
 
 static const char *describeReverbTier(ReverbTier tier) {
@@ -355,6 +356,7 @@ void Context::deinitEffects() {
 
 void Context::deinit() {
     checkMainThread();
+    deinitFollowing();
     if (_context) {
         deinitEffects();
         alcMakeContextCurrent(nullptr);
@@ -393,6 +395,123 @@ std::chrono::steady_clock::time_point Context::now() const {
         return steady_clock::now();
     }
     return steady_clock::time_point(duration_cast<steady_clock::duration>(duration<double>(_advanced)));
+}
+
+// PulseAudio, PipeWire and Core Audio move what plays on the default device
+// along as another becomes it. Windows leaves it where it is.
+#if defined(R_ENABLE_EFX) && defined(_WIN32) && defined(ALC_SOFT_system_events)
+#define R_FOLLOW_DEFAULT_DEVICE
+#endif
+
+#ifdef R_FOLLOW_DEFAULT_DEVICE
+static constexpr ALCenum kDefaultDeviceEvent = ALC_EVENT_TYPE_DEFAULT_DEVICE_CHANGED_SOFT;
+
+// Comes on a thread that may call nothing of OpenAL. \p userParam is the
+// context's _defaultDeviceChanged.
+static void ALC_APIENTRY onDeviceEvent(ALCenum eventType, ALCenum deviceType, ALCdevice *, ALCsizei, const ALCchar *, void *userParam) noexcept {
+    if (eventType == kDefaultDeviceEvent && deviceType == ALC_PLAYBACK_DEVICE_SOFT) {
+        static_cast<std::atomic<bool> *>(userParam)->store(true);
+    }
+}
+
+static void listenToDeviceEvents(ALCEVENTPROCTYPESOFT callback, void *userParam) {
+    if (alcIsExtensionPresent(nullptr, "ALC_SOFT_system_events") != ALC_TRUE) {
+        return;
+    }
+    const auto setCallback = reinterpret_cast<LPALCEVENTCALLBACKSOFT>(alcGetProcAddress(nullptr, "alcEventCallbackSOFT"));
+    const auto control = reinterpret_cast<LPALCEVENTCONTROLSOFT>(alcGetProcAddress(nullptr, "alcEventControlSOFT"));
+    if (setCallback && control) {
+        setCallback(callback, userParam);
+        control(1, &kDefaultDeviceEvent, callback ? ALC_TRUE : ALC_FALSE);
+    }
+}
+#endif
+
+// OpenAL Soft hands out the functions of these extensions only by name: its
+// library does not export them.
+void Context::initFollowing() {
+    _deviceConnected = true;
+    _defaultDeviceChanged = false;
+    _nextReopening = {};
+#if defined(R_ENABLE_EFX) && defined(ALC_SOFT_reopen_device)
+    // A stepped device is no one's to lose or to move away from.
+    if (_stepped) {
+        return;
+    }
+    auto device = static_cast<ALCdevice *>(_device);
+    if (alcIsExtensionPresent(device, "ALC_SOFT_reopen_device") != ALC_TRUE) {
+        return;
+    }
+    _reopenDevice = alcGetProcAddress(device, "alcReopenDeviceSOFT");
+    if (!_reopenDevice) {
+        return;
+    }
+    // A lost device stops every source, unless told to hold them for the
+    // device that comes next.
+    if (alIsExtensionPresent("AL_SOFTX_hold_on_disconnect") == AL_TRUE ||
+        alIsExtensionPresent("AL_SOFT_hold_on_disconnect") == AL_TRUE) {
+        alDisable(alGetEnumValue("AL_STOP_SOURCES_ON_DISCONNECT_SOFT"));
+    }
+#ifdef R_FOLLOW_DEFAULT_DEVICE
+    listenToDeviceEvents(&onDeviceEvent, &_defaultDeviceChanged);
+#endif
+#endif
+}
+
+void Context::deinitFollowing() {
+#ifdef R_FOLLOW_DEFAULT_DEVICE
+    if (_reopenDevice) {
+        listenToDeviceEvents(nullptr, nullptr);
+    }
+#endif
+    if (_reopening.joinable()) {
+        _reopening.join();
+    }
+    _reopenDevice = nullptr;
+}
+
+// While the device opens, asking it anything through ALC would wait for that.
+bool Context::followDevice() {
+#if defined(R_ENABLE_EFX) && defined(ALC_SOFT_reopen_device)
+    static constexpr std::chrono::seconds kReopenInterval {1};
+    if (!_reopenDevice) {
+        return true;
+    }
+    if (_reopening.joinable()) {
+        if (!_reopened) {
+            return false;
+        }
+        _reopening.join();
+        _nextReopening = std::chrono::steady_clock::now() + kReopenInterval;
+    }
+    auto device = static_cast<ALCdevice *>(_device);
+    ALCint state = ALC_TRUE;
+    alcGetIntegerv(device, ALC_CONNECTED, 1, &state);
+    const bool connected = state != ALC_FALSE;
+    if (connected != std::exchange(_deviceConnected, connected)) {
+        if (connected) {
+            info("Audio device found", LogChannel::Audio);
+        } else {
+            warn("Audio device lost", LogChannel::Audio);
+        }
+    }
+    const bool defaultChanged = _defaultDeviceChanged.exchange(false);
+    if (connected && !defaultChanged) {
+        return true;
+    }
+    if (!defaultChanged && std::chrono::steady_clock::now() < _nextReopening) {
+        return false;
+    }
+    // A device that can't be left for another plays on as it was.
+    _reopened = false;
+    _reopening = startThread("audio device", [this, device]() {
+        reinterpret_cast<LPALCREOPENDEVICESOFT>(_reopenDevice)(device, nullptr, nullptr);
+        _reopened = true;
+    });
+    return false;
+#else
+    return true;
+#endif
 }
 
 void Context::setListenerPosition(glm::vec3 position) {
