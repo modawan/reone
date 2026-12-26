@@ -127,8 +127,6 @@ public:
      */
     struct NodeTracks {
         uint32_t index {0}; /**< the node's (ModelNode::index) */
-        glm::vec3 restPosition {0.0f};
-        glm::quat restOrientation {1.0f, 0.0f, 0.0f, 0.0f};
         const graphics::AnimationTree::Track *position {nullptr};
         const graphics::AnimationTree::Track *orientation {nullptr};
         const graphics::AnimationTree::Track *scale {nullptr};
@@ -373,7 +371,7 @@ public:
 
     std::string activeAnimationName() const;
 
-    const std::deque<AnimationChannel> &animationChannels() const {
+    const std::vector<AnimationChannel> &animationChannels() const {
         return _animChannels;
     }
 
@@ -523,7 +521,7 @@ private:
      * Layers lead the channels, newest first; the rest are the base channels,
      * which the blend mode describes.
      */
-    std::deque<AnimationChannel> _animChannels;
+    std::vector<AnimationChannel> _animChannels;
     AnimationBlendMode _animBlendMode {AnimationBlendMode::Single};
     bool _skipTransitions {false};
 
