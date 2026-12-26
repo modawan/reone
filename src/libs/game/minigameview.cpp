@@ -77,14 +77,14 @@ const std::set<uint16_t> &MinigameAnimator::nodeSet(const Animation &anim) {
     return _nodeSets.emplace(&anim, std::move(nodes)).first->second;
 }
 
-void MinigameAnimator::start(ModelSceneNode &model, Animation &anim, bool looping) {
-    const auto &nodes = nodeSet(anim);
+void MinigameAnimator::start(ModelSceneNode &model, const std::shared_ptr<Animation> &anim, bool looping) {
+    const auto &nodes = nodeSet(*anim);
     std::vector<std::string> replaced;
     for (const auto &channel : model.animationChannels()) {
         if (!channel.anim) {
             continue;
         }
-        if (channel.anim != &anim && nodeSet(*channel.anim) == nodes) {
+        if (channel.anim != anim && nodeSet(*channel.anim) == nodes) {
             replaced.push_back(channel.anim->name());
         }
     }
@@ -98,7 +98,7 @@ void MinigameAnimator::start(ModelSceneNode &model, Animation &anim, bool loopin
     model.playAnimation(anim, nullptr, AnimationProperties::fromFlags(flags));
     if (!looping) {
         // The layer is the first channel, and may have been running.
-        _oneShots[&model] = {anim.name(), anim.length() - model.animationChannels().front().time};
+        _oneShots[&model] = {anim->name(), anim->length() - model.animationChannels().front().time};
     }
 }
 
@@ -128,7 +128,7 @@ bool MinigameAnimator::play(ModelSceneNode &model, const std::string &requested,
     const std::string &name = anim->name();
     const auto &channels = model.animationChannels();
     // A layer comes before the pose, which may be of the same animation.
-    auto channel = std::find_if(channels.begin(), channels.end(), [&anim](const auto &other) { return other.anim == anim.get(); });
+    auto channel = std::find_if(channels.begin(), channels.end(), [&anim](const auto &other) { return other.anim == anim; });
     const bool loops = channel != channels.end() && (channel->properties.flags & AnimationFlags::loop);
     if (looping && loops) {
         return true;
@@ -145,7 +145,7 @@ bool MinigameAnimator::play(ModelSceneNode &model, const std::string &requested,
         _pending.push_back({&model, name, looping});
         return true;
     }
-    start(model, *anim, looping);
+    start(model, anim, looping);
     return true;
 }
 
@@ -175,7 +175,7 @@ void MinigameAnimator::remove(ModelSceneNode &model, const std::string &requeste
 bool MinigameAnimator::pose(ModelSceneNode &model, const std::string &requested, const std::string &previous) {
     auto anim = findAnimation(model, requested);
     if (anim) {
-        model.playAnimation(*anim, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop | AnimationFlags::overlay));
+        model.playAnimation(anim, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop | AnimationFlags::overlay));
     }
     if (!previous.empty()) {
         auto old = findAnimation(model, previous);
@@ -204,7 +204,7 @@ void MinigameAnimator::update(float dt) {
             continue;
         }
         if (auto anim = p.model->model().getAnimation(p.name)) {
-            start(*p.model, *anim, p.looping);
+            start(*p.model, anim, p.looping);
         }
         if (p.looping) {
             looping.insert(p.model);

@@ -2376,7 +2376,7 @@ TEST(DialogGUI, should_animate_the_real_player_when_an_animated_cut_authors_no_s
 
     ASSERT_EQ(node->animationChannels().size(), 1);
     EXPECT_EQ(node->activeAnimationName(), "cut010l");
-    EXPECT_EQ(node->animationChannels().front().anim, held.get());
+    EXPECT_EQ(node->animationChannels().front().anim, held);
     EXPECT_TRUE(node->animationChannels().front().properties.flags & scene::AnimationFlags::loop);
     node->update(0.6f);
     node->update(0.6f);
@@ -2388,7 +2388,7 @@ TEST(DialogGUI, should_animate_the_real_player_when_an_animated_cut_authors_no_s
     MixedStuntTestAccess::updateAnimationsForEntry(gui, draining);
 
     EXPECT_EQ(node->activeAnimationName(), "cut012");
-    EXPECT_EQ(node->animationChannels().front().anim, oneShot.get());
+    EXPECT_EQ(node->animationChannels().front().anim, oneShot);
     EXPECT_FALSE(node->animationChannels().front().properties.flags & scene::AnimationFlags::loop);
     node->update(0.6f);
     node->update(0.6f);
@@ -2417,14 +2417,14 @@ TEST(DialogGUI, should_animate_an_ordinary_participant_from_a_cut_band_ordinal) 
     lying.animations.push_back({"OWNER", 1412});
     MixedStuntTestAccess::updateAnimationsForEntry(gui, lying);
     EXPECT_EQ(node->activeAnimationName(), "cut013l");
-    EXPECT_EQ(node->animationChannels().front().anim, prone.get());
+    EXPECT_EQ(node->animationChannels().front().anim, prone);
     EXPECT_TRUE(node->animationChannels().front().properties.flags & scene::AnimationFlags::loop);
 
     Dialog::EntryReply standing;
     standing.animations.push_back({"OWNER", 1013});
     MixedStuntTestAccess::updateAnimationsForEntry(gui, standing);
     EXPECT_EQ(node->activeAnimationName(), "cut014");
-    EXPECT_EQ(node->animationChannels().front().anim, rise.get());
+    EXPECT_EQ(node->animationChannels().front().anim, rise);
     EXPECT_FALSE(node->animationChannels().front().properties.flags & scene::AnimationFlags::loop);
 }
 
@@ -2464,7 +2464,7 @@ TEST(DialogGUI, should_return_a_finished_cut_clip_to_the_pause_until_the_next_au
     ASSERT_EQ(node->animationChannels().size(), 2);
     EXPECT_FALSE(node->isAnimationFinished());
     EXPECT_EQ(node->activeAnimationName(), "cpause1");
-    EXPECT_EQ(node->animationChannels().front().anim, idle.get());
+    EXPECT_EQ(node->animationChannels().front().anim, idle);
 
     // The authored sequence puts a script-only entry between the two clips. It
     // leaves the pause in place.
@@ -2472,7 +2472,7 @@ TEST(DialogGUI, should_return_a_finished_cut_clip_to_the_pause_until_the_next_au
     MixedStuntTestAccess::updateAnimationsForEntry(gui, scriptOnly);
     owner->update(0.0f);
     EXPECT_EQ(node->activeAnimationName(), "cpause1");
-    EXPECT_EQ(node->animationChannels().front().anim, idle.get());
+    EXPECT_EQ(node->animationChannels().front().anim, idle);
 
     // The next authored animation replaces it.
     Dialog::EntryReply lying;
@@ -2535,12 +2535,12 @@ TEST(DialogGUI, should_drive_stunt_and_ordinary_participants_from_one_animated_c
     // The stunt-bound principal is driven from the stunt model.
     auto principalNode = modelNodeOf(principal);
     ASSERT_EQ(principalNode->animationChannels().size(), 1);
-    EXPECT_EQ(principalNode->animationChannels().front().anim, stuntClip.get());
+    EXPECT_EQ(principalNode->animationChannels().front().anim, stuntClip);
 
     // The ordinary extra is driven from its own model in the same entry.
     auto extraNode = modelNodeOf(extra);
     ASSERT_EQ(extraNode->animationChannels().size(), 1);
-    EXPECT_EQ(extraNode->animationChannels().front().anim, extraClip.get());
+    EXPECT_EQ(extraNode->animationChannels().front().anim, extraClip);
 }
 
 TEST(DialogGUI, should_keep_driving_fully_stunted_animated_cuts_from_the_stunt_model) {
@@ -2577,7 +2577,7 @@ TEST(DialogGUI, should_keep_driving_fully_stunted_animated_cuts_from_the_stunt_m
 
     ASSERT_EQ(node->animationChannels().size(), 1);
     EXPECT_EQ(node->activeAnimationName(), "cut002w");
-    EXPECT_EQ(node->animationChannels().front().anim, second.get());
+    EXPECT_EQ(node->animationChannels().front().anim, second);
     EXPECT_FALSE(node->animationChannels().front().properties.flags & scene::AnimationFlags::loop);
     EXPECT_TRUE(node->animationChannels().front().properties.flags & scene::AnimationFlags::propagate);
 }
@@ -2674,9 +2674,9 @@ TEST(DialogGUI, should_not_resolve_dialoganimations_ordinals_against_a_stunt_mod
     // the stunt model was never asked for a semantic animation name. The talk
     // loop goes on as a layer.
     ASSERT_EQ(node->animationChannels().size(), 1);
-    EXPECT_EQ(node->animationChannels().front().anim, talk.get());
+    EXPECT_EQ(node->animationChannels().front().anim, talk);
     EXPECT_TRUE(node->animationChannels().front().properties.flags & scene::AnimationFlags::layer);
-    EXPECT_NE(node->animationChannels().front().anim, stuntClip.get());
+    EXPECT_NE(node->animationChannels().front().anim, stuntClip);
     EXPECT_FALSE(owner->isStuntMode());
 }
 
@@ -2712,7 +2712,7 @@ TEST(DialogGUI, should_keep_a_held_stunt_clip_going_across_a_model_swap) {
 
     EXPECT_EQ(&node->model(), replacement.get());
     ASSERT_EQ(node->animationChannels().size(), 1);
-    EXPECT_EQ(node->animationChannels().front().anim, stuntClip.get());
+    EXPECT_EQ(node->animationChannels().front().anim, stuntClip);
     EXPECT_FLOAT_EQ(node->animationChannels().front().time, 0.4f);
     EXPECT_TRUE(player->isStuntMode());
     EXPECT_NEAR(node->localTransform()[3].x, 0.0f, 1e-5);
@@ -2756,7 +2756,7 @@ TEST(DialogGUI, should_take_a_held_clip_of_the_creatures_own_chain_from_its_new_
     player->changeAppearance(1);
 
     ASSERT_EQ(node->animationChannels().size(), 1);
-    EXPECT_EQ(node->animationChannels().front().anim, newClip.get());
+    EXPECT_EQ(node->animationChannels().front().anim, newClip);
     EXPECT_FLOAT_EQ(node->animationChannels().front().properties.scale, 2.0f);
     EXPECT_FLOAT_EQ(node->animationChannels().front().time, 0.4f);
     EXPECT_TRUE(player->isStuntMode());
@@ -2781,7 +2781,7 @@ TEST(Creature, should_keep_lip_sync_going_across_a_model_swap) {
 
     const auto &channels = node->animationChannels();
     auto talk = std::find_if(channels.begin(), channels.end(), [&newTalk](const auto &channel) {
-        return channel.anim == newTalk.get();
+        return channel.anim == newTalk;
     });
     ASSERT_NE(talk, channels.end());
     EXPECT_EQ(talk->lipAnim, line);
@@ -2806,7 +2806,7 @@ TEST(Creature, should_not_restart_a_stopped_line_across_a_model_swap) {
     speaker->stopTalking();
     const auto &channels = node->animationChannels();
     auto fading = std::find_if(channels.begin(), channels.end(), [&oldTalk](const auto &channel) {
-        return channel.anim == oldTalk.get();
+        return channel.anim == oldTalk;
     });
     ASSERT_NE(fading, channels.end());
     ASSERT_TRUE(fading->finished);
@@ -2814,7 +2814,7 @@ TEST(Creature, should_not_restart_a_stopped_line_across_a_model_swap) {
     speaker->changeAppearance(1);
 
     const auto restarted = std::count_if(channels.begin(), channels.end(), [&newTalk](const auto &channel) {
-        return channel.anim == newTalk.get();
+        return channel.anim == newTalk;
     });
     EXPECT_EQ(restarted, 0);
 }
@@ -2967,7 +2967,7 @@ TEST(DialogGUI, should_play_a_stunt_placeable_from_its_stunt_model_and_put_it_ba
     MixedStuntTestAccess::updateAnimationsForEntry(gui, entry);
 
     ASSERT_EQ(node->animationChannels().size(), 1);
-    EXPECT_EQ(node->animationChannels().front().anim, stuntClip.get());
+    EXPECT_EQ(node->animationChannels().front().anim, stuntClip);
     EXPECT_TRUE(prop->isStuntMode());
     EXPECT_NEAR(node->localTransform()[3].x, 0.0f, 1e-5);
     node->update(0.4f);

@@ -103,7 +103,7 @@ TEST(EmitterSceneNode, non_looping_model_animation_does_not_rearm_single_emitter
     model->init();
     auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);
     sceneModel->init();
-    sceneModel->playAnimation(*animation, nullptr, AnimationProperties());
+    sceneModel->playAnimation(animation, nullptr, AnimationProperties());
     test.scene->addRoot(sceneModel);
 
     auto single = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("single"));
@@ -133,8 +133,8 @@ TEST(EmitterSceneNode, unrelated_looping_overlay_does_not_rearm_single_emitter) 
     model->init();
     auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);
     sceneModel->init();
-    sceneModel->playAnimation(*nonLooping, nullptr, AnimationProperties::fromFlags(AnimationFlags::overlay));
-    sceneModel->playAnimation(*looping, nullptr, AnimationProperties::fromFlags(AnimationFlags::loopOverlay));
+    sceneModel->playAnimation(nonLooping, nullptr, AnimationProperties::fromFlags(AnimationFlags::overlay));
+    sceneModel->playAnimation(looping, nullptr, AnimationProperties::fromFlags(AnimationFlags::loopOverlay));
     test.scene->addRoot(sceneModel);
 
     auto single = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("single"));
@@ -218,7 +218,7 @@ TEST(EmitterSceneNode, rearming_single_does_not_affect_fountain_emission) {
     model->init();
     auto sceneModel = test.scene->newModel(model, ModelUsage::GUI);
     sceneModel->init();
-    sceneModel->playAnimation(*animation, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+    sceneModel->playAnimation(animation, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     test.scene->addRoot(sceneModel);
 
     auto fountain = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("fountain"));

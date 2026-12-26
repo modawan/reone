@@ -381,7 +381,7 @@ TEST(ModelSceneNode, should_retarget_external_animation_root_to_live_model_root)
     modelSceneNode->init();
     auto properties = AnimationProperties::fromFlags(AnimationFlags::external);
     properties.scale = 1.0f;
-    modelSceneNode->playAnimation(*external, nullptr, properties);
+    modelSceneNode->playAnimation(external, nullptr, properties);
     modelSceneNode->update(1.0f);
 
     // then
@@ -586,7 +586,7 @@ TEST(ModelSceneNode, should_apply_external_stunt_tracks_to_an_attached_appearanc
     // A clip of another model carries that model's scale.
     auto properties = AnimationProperties::fromFlags(AnimationFlags::propagate | AnimationFlags::external);
     properties.scale = 1.0f;
-    body->playAnimation(*external, nullptr, properties);
+    body->playAnimation(external, nullptr, properties);
     body->update(1.0f);
 
     // then
@@ -719,7 +719,7 @@ TEST(ModelSceneNode, an_ended_loop_plays_to_its_end_and_holds_there_on_attachmen
 
 TEST(ModelSceneNode, an_animation_signals_the_events_at_the_end_it_starts_from_once) {
     LoopingModelFixture fixture;
-    Animation animation {"with_events", 1.0f, 0.0f, "root_node", {}, {{0.0f, "first"}, {1.0f, "last"}}};
+    const auto animation = std::make_shared<Animation>("with_events", 1.0f, 0.0f, "root_node", AnimationTree {}, std::vector<Animation::Event> {{0.0f, "first"}, {1.0f, "last"}});
     auto signalled = [&](float speed, float startTime) {
         EventRecorder listener;
         fixture.body->setAnimationEventListener(listener);
@@ -924,7 +924,7 @@ TEST(ModelSceneNode, should_not_restart_an_animation_that_is_not_queued) {
 
     ASSERT_FALSE(modelSceneNode->restartAnimation("not_queued"));
     ASSERT_EQ(1, modelSceneNode->animationChannels().size());
-    EXPECT_EQ(queued.get(), modelSceneNode->animationChannels().front().anim);
+    EXPECT_EQ(queued, modelSceneNode->animationChannels().front().anim);
     EXPECT_FLOAT_EQ(0.25f, modelSceneNode->animationChannels().front().time);
 }
 
@@ -946,9 +946,9 @@ TEST(ModelSceneNode, should_restart_only_the_requested_overlay_channel) {
 
     ASSERT_TRUE(modelSceneNode->restartAnimation("first"));
     ASSERT_EQ(2, modelSceneNode->animationChannels().size());
-    EXPECT_EQ(second.get(), modelSceneNode->animationChannels()[0].anim);
+    EXPECT_EQ(second, modelSceneNode->animationChannels()[0].anim);
     EXPECT_FLOAT_EQ(0.5f, modelSceneNode->animationChannels()[0].time);
-    EXPECT_EQ(first.get(), modelSceneNode->animationChannels()[1].anim);
+    EXPECT_EQ(first, modelSceneNode->animationChannels()[1].anim);
     EXPECT_FLOAT_EQ(0.0f, modelSceneNode->animationChannels()[1].time);
 }
 
@@ -2062,7 +2062,7 @@ TEST(ModelSceneNode, should_propagate_animation_object_to_creature_attachment) {
     // then: the head plays the body animation object, not a lookup by name
     auto &headChannels = headSceneNode->animationChannels();
     ASSERT_EQ(1ll, headChannels.size());
-    EXPECT_EQ(bodyModel->getAnimation("some_animation").get(), headChannels[0].anim);
+    EXPECT_EQ(bodyModel->getAnimation("some_animation"), headChannels[0].anim);
 
     // then: the body controller reaches the node that only the head owns
     auto eyelidSceneNode = headSceneNode->getNodeByName("eyelid_node");
@@ -2125,7 +2125,7 @@ TEST(ModelSceneNode, should_keep_equipment_attachment_animation_local) {
     EXPECT_EQ("off", weaponSceneNode->activeAnimationName());
     auto &weaponChannels = weaponSceneNode->animationChannels();
     ASSERT_EQ(1ll, weaponChannels.size());
-    EXPECT_EQ(weaponModel->getAnimation("off").get(), weaponChannels[0].anim);
+    EXPECT_EQ(weaponModel->getAnimation("off"), weaponChannels[0].anim);
 
     // then: the body controller does not reach the weapon blade
     auto bladeSceneNode = weaponSceneNode->getNodeByName("blade_node");
@@ -2134,6 +2134,27 @@ TEST(ModelSceneNode, should_keep_equipment_attachment_animation_local) {
     EXPECT_NEAR(-1.0f, bladePosition.x, 1e-5);
     EXPECT_NEAR(-2.0f, bladePosition.y, 1e-5);
     EXPECT_NEAR(-3.0f, bladePosition.z, 1e-5);
+}
+
+// A model keeps a clip somebody else let go of for as long as it plays it.
+TEST(ModelSceneNode, should_keep_a_clip_alive_while_it_plays) {
+    TestScene test;
+    auto model = std::make_shared<Model>("some_model", 0, makeNode(0, "root_node", true, nullptr), std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
+    auto node = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
+    node->init();
+    auto properties = AnimationProperties::fromFlags(AnimationFlags::loop);
+    // A clip of another model comes with that model's scale.
+    properties.scale = 1.0f;
+    const auto newLoop = [] { return newClip("stunt", 1.0f, 0.0f, "root_node", makeNode(0, "root_node", false, nullptr), std::vector<Animation::Event>()); };
+
+    auto clip = newLoop();
+    const std::weak_ptr<Animation> kept = clip;
+    node->playAnimation(std::move(clip), nullptr, properties);
+    node->update(kReferenceFrameTime);
+    EXPECT_FALSE(kept.expired());
+
+    node->playAnimation(newLoop(), nullptr, properties);
+    EXPECT_TRUE(kept.expired());
 }
 
 TEST(ModelSceneNode, should_keep_lip_animation_alive_for_channel_lifetime) {

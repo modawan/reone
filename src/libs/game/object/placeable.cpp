@@ -1013,7 +1013,7 @@ void Placeable::playStuntAnimation(std::shared_ptr<graphics::Animation> animatio
     AnimationProperties properties;
     properties.flags = AnimationFlags::external | (looping ? AnimationFlags::loop : 0);
     properties.scale = scale;
-    model->playAnimation(*animation, nullptr, properties);
+    model->playAnimation(animation, nullptr, properties);
     _stuntAnimation = std::move(animation);
     _shownAnimation = -1;
     _openStateLoop = looping ? std::string() : getPlaceableClip(_services.game.animations, kDefaultAnimationId);
