@@ -309,7 +309,7 @@ void AudioMixer::renderFade() {
     if (!_fadeStart) {
         return;
     }
-    const auto elapsed = std::chrono::steady_clock::now() - *_fadeStart;
+    const auto elapsed = _clock() - *_fadeStart;
     const float fraction = std::clamp(
         std::chrono::duration<float>(elapsed).count() / std::chrono::duration<float>(kMuteFadeTime).count(),
         0.0f, 1.0f);
@@ -489,7 +489,7 @@ void AudioMixer::setMuted(bool muted) {
         return;
     }
     _muted = muted;
-    _fadeStart = std::chrono::steady_clock::now();
+    _fadeStart = _clock();
 }
 
 void AudioMixer::setVolume(AudioType type, int volume) {

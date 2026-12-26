@@ -31,6 +31,22 @@ TEST(AudioMixer, missing_or_empty_clip_is_not_started) {
         std::nullopt));
 }
 
+TEST(AudioMixer, mutes_over_half_a_second_of_its_clock) {
+    AudioOptions options;
+    MockContext context;
+    std::chrono::steady_clock::time_point now;
+    AudioMixer mixer(options, context, [&now]() { return now; });
+    testing::InSequence order;
+    EXPECT_CALL(context, setListenerGain(testing::FloatEq(0.5f)));
+    EXPECT_CALL(context, setListenerGain(testing::FloatEq(0.0f)));
+
+    mixer.setMuted(true);
+    now += std::chrono::milliseconds(250);
+    mixer.render();
+    now += std::chrono::milliseconds(250);
+    mixer.render();
+}
+
 TEST(AudioMixer, source_made_for_a_clip_with_no_frames_never_plays) {
     markMainThread();
     AudioSource source(std::make_shared<AudioClip>());
