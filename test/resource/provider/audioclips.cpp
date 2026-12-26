@@ -40,6 +40,7 @@
 #include "../../fixtures/archive.h"
 #include "../../fixtures/flac.h"
 #include "../../fixtures/system.h"
+#include "../../fixtures/vorbis.h"
 
 using namespace reone;
 using namespace reone::resource;
@@ -1049,6 +1050,39 @@ TEST(AudioClips, decodes_a_flac_under_a_wav_or_an_mp3_name_from_an_archive_or_a_
         auto opened = clips.open(key);
         ASSERT_TRUE(static_cast<bool>(opened));
         EXPECT_EQ(expected, playedOut(*opened));
+    }
+}
+
+TEST(AudioClips, decodes_vorbis_under_a_wav_or_an_mp3_name_however_it_is_asked_for_and_goes_on_from_what_is_not_vorbis) {
+    auto bytesOf = [](const std::string &data) { return ByteBuffer(data.begin(), data.end()); };
+    auto vorbis = bytesOf(audio::joined(audio::vorbisPages({2, 32000}, audio::vorbisTestSamples(2, 100000))));
+    auto other = bytesOf(audio::joined(audio::oggPages({"OpusHead", "what is in it"}, 1)));
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("wav", ResType::Wav, vorbis), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("mp3", ResType::Mp3, vorbis), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("other", ResType::Mp3, other), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("other", ResType::Wav, vorbis), ResourceOwner::Global);
+
+    std::optional<ByteBuffer> expected;
+    for (auto key : {"wav", "mp3", "other"}) {
+        SCOPED_TRACE(key);
+        for (auto &[how, clip] : askedEachWay(ordinary, streams, key)) {
+            SCOPED_TRACE(how);
+            ASSERT_TRUE(static_cast<bool>(clip));
+            EXPECT_EQ((audio::SampleFormat {2, 32000, audio::SampleType::Int16}), clip->getFrame(0).format);
+            if (!expected) {
+                expected = samplesOf(*clip);
+                EXPECT_EQ(400000u, expected->size());
+            }
+            EXPECT_TRUE(*expected == samplesOf(*clip));
+        }
+        JobService jobs(oneWorker());
+        MockClock clock;
+        AudioClips clips(ordinary, streams, &jobs, &clock);
+        auto opened = clips.open(key);
+        ASSERT_TRUE(static_cast<bool>(opened));
+        EXPECT_TRUE(*expected == playedOut(*opened));
     }
 }
 
