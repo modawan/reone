@@ -22,6 +22,7 @@
 #include "reone/audio/format/opener.h"
 #include "reone/audio/format/wavreader.h"
 #include "reone/system/binaryreader.h"
+#include "reone/system/binarywriter.h"
 #include "reone/system/exception/endofstream.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/stream/fileinput.h"
@@ -86,6 +87,47 @@ std::shared_ptr<AudioClip> AudioTool::decode(IInputStream &sound, ResType type) 
     auto assumed = type == ResType::Mp3 ? SoundFormat::Mp3 : SoundFormat::Wav;
     auto decoder = openSound(sound, assumed, WavReader::kWholeRun, mp3DecoderFactory);
     return decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
+}
+
+void AudioTool::toPcmWav(const AudioClip &clip, IOutputStream &wav) {
+    if (clip.getFrameCount() == 0) {
+        throw ValidationException("Sound has no samples");
+    }
+    const auto format = clip.getFrame(0).format;
+    size_t size = 0;
+    for (int i = 0; i < clip.getFrameCount(); ++i) {
+        if (clip.getFrame(i).format != format) {
+            throw ValidationException("Sound changes its channels or its rate on the way");
+        }
+        size += clip.getFrame(i).samples.size();
+    }
+
+    // A clip holds no more than a WAV can say.
+    const auto dataSize = static_cast<uint32_t>(size);
+    const uint32_t padding = dataSize % 2;
+    constexpr uint32_t kFormatSize = 16;
+    constexpr uint16_t kPcm = 1;
+
+    BinaryWriter writer(wav);
+    writer.writeString("RIFF");
+    writer.writeUint32(4 + 8 + kFormatSize + 8 + dataSize + padding);
+    writer.writeString("WAVEfmt ");
+    writer.writeUint32(kFormatSize);
+    writer.writeUint16(kPcm);
+    writer.writeUint16(static_cast<uint16_t>(format.channels));
+    writer.writeUint32(static_cast<uint32_t>(format.sampleRate));
+    writer.writeUint32(static_cast<uint32_t>(format.sampleRate * format.frameSize()));
+    writer.writeUint16(static_cast<uint16_t>(format.frameSize()));
+    writer.writeUint16(format.type == SampleType::Int16 ? 16 : 8);
+    writer.writeString("data");
+    writer.writeUint32(dataSize);
+    for (int i = 0; i < clip.getFrameCount(); ++i) {
+        const auto &samples = clip.getFrame(i).samples;
+        wav.writeAll(samples.data(), samples.size());
+    }
+    if (padding) {
+        writer.writeByte(0);
+    }
 }
 
 bool AudioTool::supports(Operation operation, const std::filesystem::path &input) const {
