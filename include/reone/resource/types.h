@@ -89,6 +89,7 @@ enum class ResType : uint16_t {
     // Mods and engine-specific
     Mp3 = 0x1000,
     Glsl = 0x1001,
+    Flac = 0x1002,
 
     // Windows executable
     Cursor = 0x2000,

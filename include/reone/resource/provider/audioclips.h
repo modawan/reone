@@ -70,7 +70,9 @@ public:
  * The streaming directories are not part of the Odyssey raw lookup order, so
  * they are held separately and consulted explicitly rather than being given a
  * bucket they have no evidence for. Format preference is unchanged: MP3 is
- * still preferred over WAV across both, not within each.
+ * still preferred over WAV across both, not within each. A FLAC is preferred
+ * to whichever of the two would play, unless that comes from a source above
+ * the FLAC's.
  */
 using AudioClipCache = DecodedCache<std::string, audio::AudioClip>;
 

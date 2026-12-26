@@ -30,7 +30,8 @@ class IMp3DecoderFactory;
 /** What a sound is taken to be where its bytes do not say. */
 enum class SoundFormat {
     Mp3,
-    Wav
+    Wav,
+    Flac
 };
 
 /**
