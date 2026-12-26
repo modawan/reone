@@ -55,11 +55,12 @@ struct AudioOptions {
      */
     float bias2D3D {1.0f};
     /**
-     * The game's voice counts: half the 2D voices play streams. Kept from
-     * 24 and 16 to 64.
+     * How many sounds play at once, those with a position apart from the
+     * others: half the 2D voices play streams. Kept from 24 and 16 to 64. The
+     * game's 16 positional voices left hits and shots out of a noisy area.
      */
     int voices2D {24};
-    int voices3D {16};
+    int voices3D {64};
     /** Streamed positional sounds reach the room's reverb. */
     bool streamedReverb {true};
     /** Unstreamed positional sounds reach the room's reverb, where the room has one. */
