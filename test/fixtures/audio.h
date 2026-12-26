@@ -69,16 +69,26 @@ public:
     MOCK_METHOD(ReverbTier, reverbTier, (), (const, override));
 };
 
+/** Keeps every device the tests open from being heard. A test that opens one by itself calls it first. */
+void useSilentDevices();
+
+/** Waits until the workers have done all they were given. */
+void letWorkersFinish(const JobService &jobs);
+
 /**
  * Opens \p context for a test that needs a real one. OpenAL Soft opens its
  * null backend, which renders nothing, so no sound hardware is needed; any
  * other OpenAL opens its default device. Returns false when no device opens,
- * and the test should then skip.
+ * and the test should then skip. With \p stepped its device plays on only as
+ * the context is told to, where OpenAL Soft is the OpenAL found.
  */
-bool openTestContext(Context &context);
+bool openTestContext(Context &context, bool stepped = false);
 
-/** A short silent mono clip, for a source a test plays without listening to it. */
-std::shared_ptr<AudioClip> silentClip();
+/** The samples in a second of a silent clip, a rate common in the games' sounds. */
+constexpr int kSilentClipRate = 22050;
+
+/** A silent mono clip, for a source a test plays without listening to it. Short unless \p samples says how long. */
+std::shared_ptr<AudioClip> silentClip(size_t samples = 64);
 
 /** A clip being decoded, whose decoding the test ends when it likes. */
 class TestPendingClip : public IPendingClip {

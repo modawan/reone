@@ -18,6 +18,7 @@
 #include "reone/audio/context.h"
 
 #include "reone/audio/source.h"
+#include "reone/system/framerate.h"
 #include "reone/system/logutil.h"
 #include "reone/system/threadutil.h"
 
@@ -39,13 +40,38 @@ namespace audio {
 
 static_assert(std::is_same_v<ALuint, uint32_t>, "the context hands its uint32_t names to OpenAL as ALuint");
 
-void Context::init() {
+#ifdef R_ENABLE_EFX
+// Nobody hears a stepped device, so it renders one channel of bytes at a low
+// rate. The samples in a fixed step are arbitrary, but whole.
+static constexpr ALCint kSamplesPerStep = 400;
+static constexpr ALCint kSteppedRate = kSamplesPerStep * static_cast<ALCint>(kReferenceFrameRate);
+static constexpr ALCint kSteppedAttributes[] {
+    ALC_FREQUENCY, kSteppedRate,
+    ALC_FORMAT_CHANNELS_SOFT, ALC_MONO_SOFT,
+    ALC_FORMAT_TYPE_SOFT, ALC_UNSIGNED_BYTE_SOFT,
+    0};
+#endif
+
+void Context::init(bool stepped) {
     checkMainThread();
-    _device = alcOpenDevice(nullptr);
+    const ALCint *attributes = nullptr;
+#ifdef R_ENABLE_EFX
+    if (stepped && alcIsExtensionPresent(nullptr, "ALC_SOFT_loopback") == ALC_TRUE) {
+        _device = alcLoopbackOpenDeviceSOFT(nullptr);
+        _stepped = _device != nullptr;
+        attributes = _stepped ? kSteppedAttributes : nullptr;
+    }
+#endif
+    if (stepped && !_stepped) {
+        warn("No stepped sound device: sounds play in real time", LogChannel::Audio);
+    }
+    if (!_device) {
+        _device = alcOpenDevice(nullptr);
+    }
     if (!_device) {
         throw std::runtime_error("alcOpenDevice failed");
     }
-    _context = alcCreateContext(static_cast<ALCdevice *>(_device), nullptr);
+    _context = alcCreateContext(static_cast<ALCdevice *>(_device), attributes);
     if (!_context) {
         throw std::runtime_error("alcCreateContext failed");
     }
@@ -339,6 +365,34 @@ void Context::deinit() {
         alcCloseDevice(static_cast<ALCdevice *>(_device));
         _device = nullptr;
     }
+    _stepped = false;
+    _advanced = 0.0;
+}
+
+void Context::advance(float seconds) {
+#ifdef R_ENABLE_EFX
+    if (!_stepped) {
+        return;
+    }
+    // Counted from the start each time, so that what a frame rounds away the
+    // next one plays.
+    const auto samplesPlayed = [this]() { return static_cast<int64_t>(_advanced * kSteppedRate); };
+    const int64_t before = samplesPlayed();
+    _advanced += seconds;
+    const auto samples = static_cast<ALCsizei>(samplesPlayed() - before);
+    _rendered.resize(static_cast<size_t>(samples));
+    alcRenderSamplesSOFT(static_cast<ALCdevice *>(_device), _rendered.data(), samples);
+#else
+    static_cast<void>(seconds);
+#endif
+}
+
+std::chrono::steady_clock::time_point Context::now() const {
+    using namespace std::chrono;
+    if (!_stepped) {
+        return steady_clock::now();
+    }
+    return steady_clock::time_point(duration_cast<steady_clock::duration>(duration<double>(_advanced)));
 }
 
 void Context::setListenerPosition(glm::vec3 position) {

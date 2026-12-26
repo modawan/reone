@@ -32,6 +32,11 @@ struct AudioOptions {
     /** No sound is played, as the configuration's Disable Sound asks and unattended headless runs need. */
     bool muted {false};
     /**
+     * Sounds play on only as Context::advance says, as headless runs need:
+     * their frames last a fixed tick, however long they take.
+     */
+    bool stepped {false};
+    /**
      * The environmental effects: the rooms' environments, obstruction and air
      * absorption, on or off, as the configuration and the advanced sound page
      * keep them. Once the game sets them (Game::setEnvironmentalEffects), they

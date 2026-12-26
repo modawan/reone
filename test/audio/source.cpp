@@ -136,17 +136,7 @@ protected:
         return until;
     }
 
-    /** Waits until the workers have done all they were given. */
-    void letWorkersFinish() {
-        for (int i = 0; i < 5000; ++i) {
-            auto stats = _jobs.stats();
-            if (stats.running == 0 && stats.pending[static_cast<int>(JobPriority::Demand)] == 0) {
-                return;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        FAIL() << "the workers did not finish";
-    }
+    void letWorkersFinish() { audio::letWorkersFinish(_jobs); }
 
     /** The device plays on with nothing rendered: a frame that takes this long. */
     void stall(int samples) {
