@@ -9980,6 +9980,25 @@ public:
         return weapon;
     }
 
+    // How long the screen of a bag, which has no opening animation, waits to
+    // open on a sound of two seconds.
+    float waitToOpenBag() {
+        TwoDA::Builder placeables;
+        placeables.columns({"modelname", "soundapptype"});
+        placeables.row({"plc_bag", "0"});
+        serveTable("placeables", placeables);
+        TwoDA::Builder sounds;
+        sounds.columns({"armortype", "opened"});
+        sounds.row({"", "bag_open"});
+        serveTable("placeableobjsnds", sounds);
+        serveModel(makeBody("plc_bag", {}));
+        ON_CALL(engine.resourceModule().audioClips(), get("bag_open"))
+            .WillByDefault(Return(audio::silentClip(2 * audio::kSilentClipRate)));
+        auto bag = game->newPlaceable();
+        bag->deserialize(*Gff::Builder().field(Gff::Field::newDword("Appearance", 0)).build(), SerializedIdentityContext::templateResource());
+        return bag->beginOpeningInventory();
+    }
+
     // Makes the test visual a beam, of one mesh.
     void serveBeam() {
         static constexpr int kLightningProgram = 608;
@@ -10044,6 +10063,11 @@ TEST_F(ShownOnBody, a_placeables_light_takes_its_colour_from_the_table_and_shows
     EXPECT_TRUE(bulb.isEnabled());
     lamp->enterDestroyedState();
     EXPECT_FALSE(bulb.isEnabled());
+}
+
+// The container screen pauses the sounds of the world, so the bag is heard first.
+TEST_F(ShownOnBody, a_bag_opens_once_it_has_been_heard) {
+    EXPECT_FLOAT_EQ(2.0f, waitToOpenBag());
 }
 
 TEST_F(ShownOnBody, the_models_of_a_visual_go_and_turn_with_the_hooks_they_hang_from) {
@@ -10491,6 +10515,11 @@ struct ShownOnBodyInTSL : ShownOnBody {
     ShownOnBodyInTSL() :
         ShownOnBody(GameID::TSL) {}
 };
+
+// The container screen lets the sounds of the world play on.
+TEST_F(ShownOnBodyInTSL, a_bag_opens_at_once) {
+    EXPECT_FLOAT_EQ(0.0f, waitToOpenBag());
+}
 
 TEST_F(ShownOnBodyInTSL, breath_let_go_stays_where_its_hook_was_until_the_area_drops_it) {
     static constexpr int kBreathProgram = 1703;

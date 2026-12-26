@@ -786,8 +786,10 @@ static std::shared_ptr<audio::AudioClip> findOpenedSound(ServicesView &services,
     return resRef.empty() ? nullptr : services.resource.audioClips.get(resRef);
 }
 
-// The wait is the swing's length, or the opened sound's when that is longer
-// and the swing has a length at all.
+// The wait is the swing's length, or the opened sound's when that is longer:
+// KotOR's container screen pauses the sounds of the world, and one still
+// playing would go on only as the screen closes. TSL's lets them play, and a
+// placeable with no swing opens at once there.
 float Placeable::beginOpeningInventory() {
     auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
     float wait = kBodilessOpeningWait;
@@ -798,7 +800,7 @@ float Placeable::beginOpeningInventory() {
     auto sound = findOpenedSound(_services, _openedSound);
     if (sound) {
         _services.audio.mixer.play(sound, audio::AudioType::Sound, kSingleShotPositionalSoundGroup, 1.0f, false, _position);
-        if (sound->duration() > wait && wait != 0.0f) {
+        if (sound->duration() > wait && (!_game.isTSL() || wait != 0.0f)) {
             wait = sound->duration();
         }
     }
