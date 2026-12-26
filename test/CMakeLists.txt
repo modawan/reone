@@ -259,6 +259,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/system/timer.cpp
     ${TESTS_SOURCE_DIR}/system/unicodeutil.cpp
     ${TESTS_SOURCE_DIR}/tools/lip/audioanalyzer.cpp
+    ${TESTS_SOURCE_DIR}/tools/audio.cpp
     ${TESTS_SOURCE_DIR}/tools/lip/composer.cpp
     ${TESTS_SOURCE_DIR}/tools/script/exprtree.cpp
     ${TESTS_SOURCE_DIR}/tools/script/exprtreeoptimizer.cpp)

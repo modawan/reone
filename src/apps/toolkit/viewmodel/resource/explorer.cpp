@@ -306,7 +306,7 @@ void ResourceExplorerViewModel::openResource(const ResourceId &id, IInputStream 
         _modelResViewModel->openModel(id, data);
         _renderEnabled = true;
 
-    } else if (id.type == ResType::Wav) {
+    } else if (AudioTool::isSound(id.type)) {
         _pages.removeIf([](auto &page) { return page->type == PageType::Audio; });
         auto page = std::make_shared<Page>(PageType::Audio, id.string(), id);
         _pages.add(std::move(page));
@@ -326,6 +326,9 @@ PageType ResourceExplorerViewModel::getPageType(ResType type) const {
     if (isGFFCompatibleResType(type)) {
         return PageType::GFF;
     }
+    if (AudioTool::isSound(type)) {
+        return PageType::Audio;
+    }
     switch (type) {
     case ResType::TwoDA:
     case ResType::Tlk:
@@ -341,8 +344,6 @@ PageType ResourceExplorerViewModel::getPageType(ResType type) const {
         return PageType::Image;
     case ResType::Mdl:
         return PageType::Model;
-    case ResType::Wav:
-        return PageType::Audio;
     default:
         throw std::invalid_argument("Invalid resource type: " + std::to_string(static_cast<int>(type)));
     }
@@ -802,7 +803,7 @@ void ResourceExplorerViewModel::onNotebookPageClose(int page) {
     if (resId.type == ResType::Mdl) {
         _renderEnabled = false;
     }
-    if (resId.type == ResType::Wav) {
+    if (AudioTool::isSound(resId.type)) {
         _audioResViewModel->audioStream() = nullptr;
     }
 }
@@ -848,7 +849,7 @@ void ResourceExplorerViewModel::onResourcesListBoxDoubleClick(const ResourcesIte
                 if (!extension.empty()) {
                     auto resType = getResTypeByExt(extension.substr(1), false);
                     if (resType != ResType::Invalid) {
-                        auto resRef = filename.substr(0, filename.size() - 4);
+                        auto resRef = filename.substr(0, filename.size() - extension.size());
                         item->id.resId = std::make_shared<ResourceId>(resRef, resType);
                     }
                 }
