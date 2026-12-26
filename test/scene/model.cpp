@@ -2763,9 +2763,9 @@ TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
     ASSERT_TRUE(head);
     ASSERT_LT(head->localTransform()[1].y, 0.9f);
 
-    // when
+    // when: past the quarter second it takes
     modelSceneNode->endLookAt();
-    for (int frame = 0; frame < 10; ++frame) {
+    for (int frame = 0; frame < 20; ++frame) {
         modelSceneNode->update(1.0f / 60.0f);
     }
 
@@ -2775,7 +2775,7 @@ TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
 }
 
 // A look let go through rest, as TSL does, turns the head back to rest over a
-// quarter second, then eases it into its clip's pose over an eighth.
+// quarter second, then eases it into its clip's pose over another.
 TEST(ModelSceneNode, a_look_let_go_through_rest_turns_back_to_rest_then_to_the_clip) {
     // given
     TestScene test;
@@ -2819,7 +2819,7 @@ TEST(ModelSceneNode, a_look_let_go_through_rest_turns_back_to_rest_then_to_the_c
         EXPECT_NEAR(wanted.y, shown.y, 1e-4);
         EXPECT_NEAR(wanted.z, shown.z, 1e-4);
     };
-    // Steps of a sixteenth of a second add up to the quarter and eighth exactly.
+    // Steps of a sixteenth of a second add up to the quarters exactly.
     const float step = 1.0f / 16.0f;
 
     // when
@@ -2839,6 +2839,7 @@ TEST(ModelSceneNode, a_look_let_go_through_rest_turns_back_to_rest_then_to_the_c
     expectFacing(identity);
 
     // when
+    modelSceneNode->update(step);
     modelSceneNode->update(step);
 
     // then: halfway from rest into the clip's pose
