@@ -841,7 +841,8 @@ std::shared_ptr<Door> makePlainDoor(
 std::shared_ptr<Creature> makeMovingCreature(
     Game &game,
     TestEngine &engine,
-    std::string onBlocked = "") {
+    std::string onBlocked = "",
+    bool passable = false) {
 
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .Times(AnyNumber())
@@ -860,6 +861,7 @@ std::shared_ptr<Creature> makeMovingCreature(
                    .field(Gff::Field::newByte("BodyBag", 0xff))
                    .field(Gff::Field::newByte("PerceptionRange", 0xff))
                    .field(Gff::Field::newResRef("ScriptOnBlocked", std::move(onBlocked)))
+                   .field(Gff::Field::newByte("IgnoreCrePath", passable ? 1 : 0))
                    .build();
     auto creature = game.newCreature();
     creature->deserialize(*gff, SerializedIdentityContext::templateResource());
@@ -6126,17 +6128,17 @@ struct BlockedDoorFixtureBase {
     Game game;
     std::shared_ptr<Area> area;
 
-    BlockedDoorFixtureBase() :
+    explicit BlockedDoorFixtureBase(GameID gameId = GameID::KotOR) :
         engine(testEngine()),
-        game(GameID::KotOR, "", engine.options(), engine.services(), console) {
+        game(gameId, "", engine.options(), engine.services(), console) {
 
         game.initLocalServices();
         area = game.newArea();
         TestGameModule::setActiveModuleArea(game, area);
     }
 
-    std::shared_ptr<Creature> addCreature(std::string onBlocked) {
-        auto creature = makeMovingCreature(game, engine, std::move(onBlocked));
+    std::shared_ptr<Creature> addCreature(std::string onBlocked, bool passable = false) {
+        auto creature = makeMovingCreature(game, engine, std::move(onBlocked), passable);
         creature->setPosition(glm::vec3(0.0f));
         area->add(creature);
         return creature;
@@ -6341,6 +6343,31 @@ TEST(CreatureBlockedByCreature, a_checked_move_to_an_occupied_spot_ends_against_
     EXPECT_TRUE(move->isCompleted());
     EXPECT_TRUE(walker->walkEndedAtCreature());
     EXPECT_LT(walker->position().x, 4.0f);
+}
+
+// Walks on to a point past the other creature. True when the walker gets there.
+static bool walksPast(BlockedDoorFixtureBase &fixture, Creature &walker, Creature &other) {
+    walker.setPosition(glm::vec3(0.0f));
+    other.setPosition(glm::vec3(4.0f, 0.0f, 0.0f));
+    const glm::vec3 destination {8.0f, 0.0f, 0.0f};
+    for (int frame = 0; frame < 40 && !walkerStep(*fixture.area, walker, destination, 0.5f); ++frame) {
+    }
+    return walker.position().x > 7.5f;
+}
+
+TEST(CreatureBlockedByCreature, a_creature_marked_for_it_and_others_walk_through_each_other) {
+    BlockedDoorFixtureBase fixture(GameID::TSL);
+    testSceneGraph(fixture.engine);
+    // With no way round one another, a walker runs its path-failure script.
+    fixture.countScriptRuns("k_def_pathfail01");
+    auto walker = fixture.addCreature("");
+    auto other = fixture.addCreature("");
+    ASSERT_FALSE(walksPast(fixture, *walker, *other));
+
+    other->setPosition(glm::vec3(0.0f, 50.0f, 0.0f));
+    auto marked = fixture.addCreature("", /*passable=*/true);
+    EXPECT_TRUE(walksPast(fixture, *walker, *marked));
+    EXPECT_TRUE(walksPast(fixture, *marked, *walker));
 }
 
 // A forced move (ActionForceMoveToObject) that a creature ends short of its

@@ -12670,6 +12670,7 @@ void Creature::deserializeAll(
     gff.readBool(_partyInteract, "PartyInteract");
     if (_game.isTSL()) {
         gff.readBool(_hologram, "Hologram");
+        gff.readBool(_passable, "IgnoreCrePath");
     }
     // A TSL creature can start with its rendering off.
     uint8_t willNotRender {0};
