@@ -10648,6 +10648,26 @@ TEST_F(ShownOnBody, the_visual_of_a_special_attack_hangs_from_the_weapon_and_goe
     EXPECT_FALSE(placeOf("fx_attack")) << "the weapon has left the hand";
 }
 
+TEST_F(ShownOnBody, a_weapon_takes_the_size_the_appearance_of_who_holds_it_gives) {
+    swapBody(hooks);
+    armRightHand();
+    TwoDA::Builder appearances;
+    appearances.columns({"modeltype", "walkdist", "rundist", "footsteptype", "envmap", "race", "racetex", "weaponscale"});
+    appearances.row({"S", "1", "1", "-1", "", "body_b", "", ""});
+    appearances.row({"S", "1", "1", "-1", "", "body_b", "", "2.0"});
+    appearances.row({"S", "1", "1", "-1", "", "body_b", "", "0"});
+    serveTable("appearance", appearances);
+    const auto sizeHeldBy = [this](int appearance) {
+        creature->changeAppearance(appearance);
+        const auto weapon = shown("w_blaster_001");
+        return weapon.size() == 1 ? glm::length(glm::vec3(weapon.front()->absoluteTransform()[0])) : 0.0f;
+    };
+
+    EXPECT_FLOAT_EQ(2.0f, sizeHeldBy(1));
+    EXPECT_FLOAT_EQ(1.0f, sizeHeldBy(0)) << "its own size for a blank cell";
+    EXPECT_FLOAT_EQ(1.0f, sizeHeldBy(2)) << "and for none at all";
+}
+
 TEST_F(ShownOnBody, a_bolt_leaves_the_muzzle_and_its_flash_keeps_to_it_while_it_plays) {
     swapBody(hooks);
     const auto weapon = armRightHand();

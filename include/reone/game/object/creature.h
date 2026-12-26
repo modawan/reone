@@ -3079,6 +3079,8 @@ private:
     /** TSL: the chemicals the creature holds itself. */
     int _chemicals {0};
     std::string _envmap;
+    /** How large the weapons in its hands are to their own size. */
+    float _weaponScale {1.0f};
     /** The appearance's death visual and the body node it goes off at. */
     std::optional<int> _deathVisual;
     std::string _deathVisualNode;

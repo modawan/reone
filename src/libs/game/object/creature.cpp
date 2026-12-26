@@ -1529,6 +1529,9 @@ void Creature::loadAppearanceProperties() {
     _abortOnParry = appearances->getInt(_appearance, "abortonparry") != 0;
     _groundTiltAppearance = appearances->getBool(_appearance, "groundtilt");
     _envmap = boost::to_lower_copy(appearances->getString(_appearance, "envmap"));
+    // What it holds keeps its own size where the cell is blank or no size at all.
+    const float weaponScale = appearances->getFloat(_appearance, "weaponscale", 1.0f);
+    _weaponScale = weaponScale > 0.0f ? weaponScale : 1.0f;
     _deathVisual = appearances->getIntOpt(_appearance, "deathvfx");
     // A death visual without a node of its own goes off at the impact node.
     _deathVisualNode = appearances->getString(_appearance, "deathvfxnode", "impact");
@@ -12150,6 +12153,7 @@ void Creature::finalizeModel(ModelSceneNode &body) {
         std::shared_ptr<Model> weaponModel(_services.resource.models.get(rightWeaponModelName));
         if (weaponModel) {
             std::shared_ptr<ModelSceneNode> weaponSceneNode(sceneGraph.newModel(weaponModel, ModelUsage::Equipment));
+            weaponSceneNode->setLocalTransform(glm::scale(glm::vec3(_weaponScale)));
             body.attach(g_rightHandNode, weaponSceneNode);
             if (weaponModel->classification() == MdlClassification::lightsaber) {
                 weaponSceneNode->playAnimation(lit(InventorySlots::rightWeapon) ? "powered" : "off");
@@ -12164,6 +12168,7 @@ void Creature::finalizeModel(ModelSceneNode &body) {
         std::shared_ptr<Model> weaponModel(_services.resource.models.get(leftWeaponModelName));
         if (weaponModel) {
             std::shared_ptr<ModelSceneNode> weaponSceneNode(sceneGraph.newModel(weaponModel, ModelUsage::Equipment));
+            weaponSceneNode->setLocalTransform(glm::scale(glm::vec3(_weaponScale)));
             body.attach(g_leftHandNode, weaponSceneNode);
             if (weaponModel->classification() == MdlClassification::lightsaber) {
                 weaponSceneNode->playAnimation(lit(InventorySlots::leftWeapon) ? "powered" : "off");
