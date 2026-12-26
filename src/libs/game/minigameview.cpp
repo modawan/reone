@@ -77,21 +77,41 @@ const std::set<uint16_t> &MinigameAnimator::nodeSet(const Animation &anim) {
     return _nodeSets.emplace(&anim, std::move(nodes)).first->second;
 }
 
-void MinigameAnimator::start(ModelSceneNode &model, const std::shared_ptr<Animation> &anim, bool looping) {
+void MinigameAnimator::start(ModelSceneNode &model, const std::shared_ptr<Animation> &anim, bool looping, bool overlay) {
     const auto &nodes = nodeSet(*anim);
     std::vector<std::string> replaced;
+    bool hidden = false;
     for (const auto &channel : model.animationChannels()) {
-        if (!channel.anim) {
+        if (!channel.anim || channel.anim == anim) {
             continue;
         }
-        if (channel.anim != anim && nodeSet(*channel.anim) == nodes) {
+        const bool overlays = channel.properties.flags & AnimationFlags::overlay;
+        const bool loops = channel.properties.flags & AnimationFlags::loop;
+        if (!overlay && !overlays) {
+            replaced.push_back(channel.anim->name());
+            continue;
+        }
+        if (nodeSet(*channel.anim) != nodes) {
+            continue;
+        }
+        // The scripts ask for a loop again right after, which takes a clip
+        // played once off after a frame at most.
+        if (channel.isLayer() && ((overlays && !overlay) || (loops && !looping))) {
+            hidden = true;
+        } else {
             replaced.push_back(channel.anim->name());
         }
     }
     for (const auto &name : replaced) {
         model.removeAnimation(name);
     }
-    int flags = AnimationFlags::overlay | AnimationFlags::layer;
+    if (hidden) {
+        return;
+    }
+    int flags = AnimationFlags::layer;
+    if (overlay) {
+        flags |= AnimationFlags::overlay;
+    }
     if (looping) {
         flags |= AnimationFlags::loop;
     }
@@ -130,7 +150,8 @@ bool MinigameAnimator::play(ModelSceneNode &model, const std::string &requested,
     // A layer comes before the pose, which may be of the same animation.
     auto channel = std::find_if(channels.begin(), channels.end(), [&anim](const auto &other) { return other.anim == anim; });
     const bool loops = channel != channels.end() && (channel->properties.flags & AnimationFlags::loop);
-    if (looping && loops) {
+    const bool overlays = channel != channels.end() && (channel->properties.flags & AnimationFlags::overlay);
+    if (looping && loops && overlay == overlays) {
         return true;
     }
     auto playing = oneShot(model);
@@ -142,10 +163,10 @@ bool MinigameAnimator::play(ModelSceneNode &model, const std::string &requested,
     removePending(model, name);
     const bool waits = std::any_of(_pending.begin(), _pending.end(), [&model](const Pending &p) { return p.model == &model; });
     if (queue && (waits || (playing && !running))) {
-        _pending.push_back({&model, name, looping});
+        _pending.push_back({.model = &model, .name = name, .looping = looping, .overlay = overlay});
         return true;
     }
-    start(model, anim, looping);
+    start(model, anim, looping, overlay);
     return true;
 }
 
@@ -204,7 +225,7 @@ void MinigameAnimator::update(float dt) {
             continue;
         }
         if (auto anim = p.model->model().getAnimation(p.name)) {
-            start(*p.model, anim, p.looping);
+            start(*p.model, anim, p.looping, p.overlay);
         }
         if (p.looping) {
             looping.insert(p.model);
