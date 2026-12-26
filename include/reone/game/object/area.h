@@ -563,6 +563,11 @@ public:
         glm::vec3 target {0.0f};
         glm::vec3 origin {0.0f};
         int objectFilter {0};
+        /**
+         * Whether what stands behind a wall is left out. A search keeps to
+         * what it was begun with, whatever its later objects are asked for by.
+         */
+        bool lineOfSight {false};
 
         bool operator==(const ShapeQuery &other) const {
             return shape == other.shape && size == other.size && target == other.target &&
@@ -571,12 +576,13 @@ public:
     };
     /**
      * The first or next object in X order, from minX to maxX, that matches
-     * what the script run looks for. Each search keeps its own place, so one
-     * made within another leaves the other where it was.
+     * what the script run looks for. The test is told whether what stands
+     * behind a wall is left out. Each search keeps its own place, so one made
+     * within another leaves the other where it was.
      */
     std::optional<std::reference_wrapper<Object>> getObjectInShape(const script::ExecutionContext &run, const ShapeQuery &query,
                                                                    bool first, float minX, float maxX,
-                                                                   const std::function<bool(const Object &)> &matches);
+                                                                   const std::function<bool(const Object &, bool lineOfSight)> &matches);
 
     /** How moving turns a creature. */
     enum class MoveFacing {
