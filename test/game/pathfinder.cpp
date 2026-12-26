@@ -16,6 +16,7 @@
  */
 
 #include <array>
+#include <limits>
 #include <set>
 
 #include <gtest/gtest.h>
@@ -201,4 +202,46 @@ TEST(Pathfinder, an_edge_shared_by_three_faces_leads_to_the_last_of_them) {
     checkAdjecent(pf.uni.faces[0], {1, UINT32_MAX, UINT32_MAX});
     checkAdjecent(pf.uni.faces[1], {2, UINT32_MAX, UINT32_MAX});
     checkAdjecent(pf.uni.faces[2], {1, UINT32_MAX, UINT32_MAX});
+}
+
+// A damaged walkmesh can hold a coordinate that is infinite or not a number.
+// That vertex is joined to none, not even its like, and the others are joined
+// as they are without it.
+TEST(Pathfinder, vertex_without_finite_coordinates_leaves_the_others_joined) {
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    constexpr float kInfinity = std::numeric_limits<float>::infinity();
+    for (int axis = 0; axis < 3; ++axis) {
+        for (float value : {kNaN, kInfinity, -kInfinity}) {
+            SCOPED_TRACE("axis " + std::to_string(axis) + ", " + std::to_string(value));
+            glm::vec3 malformed(11.0f, 0.0f, 0.0f);
+            malformed[axis] = value;
+            Pathfinder pf;
+            for (float x : {11.0f, 0.0f, 17.0f, 10.0f, 19.0f, 2.0f, 5.0f, 8.0f, 11.0f}) {
+                pf.uni.vertices.emplace_back(x, 0.0f, 0.0f);
+            }
+            pf.uni.vertices[1] = malformed;
+            pf.uni.vertices.push_back(malformed);
+            // The first two share an edge once 8 is joined to 0. The last two
+            // would if 9 were joined to 1.
+            pf.uni.faces = {
+                {{0, 2, 5}},
+                {{2, 8, 6}},
+                {{1, 3, 4}},
+                {{3, 9, 7}},
+            };
+            for (Uniface &face : pf.uni.faces) {
+                std::fill(std::begin(face.adjecent), std::end(face.adjecent), UINT32_MAX);
+            }
+            uniwalkFinalize(pf.uni);
+
+            EXPECT_EQ(0u, pf.uni.faces[1].vertices[1]);
+            EXPECT_EQ(9u, pf.uni.faces[3].vertices[1]);
+            checkAdjecent(pf.uni.faces[0], {1, UINT32_MAX, UINT32_MAX});
+            checkAdjecent(pf.uni.faces[1], {0, UINT32_MAX, UINT32_MAX});
+            checkAdjecent(pf.uni.faces[2], {UINT32_MAX, UINT32_MAX, UINT32_MAX});
+            checkAdjecent(pf.uni.faces[3], {UINT32_MAX, UINT32_MAX, UINT32_MAX});
+            EXPECT_EQ(pf.uni.regions[0], pf.uni.regions[1]);
+            EXPECT_NE(pf.uni.regions[2], pf.uni.regions[3]);
+        }
+    }
 }
