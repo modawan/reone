@@ -414,6 +414,8 @@ private:
     /** Put model pose, walkmeshes and the open flag into correspondence with _state. */
     void applyRestingState();
     void applyRestingPose();
+    /** Show the pose genericdoors.2da gives a static door of this type, if any. */
+    void showStaticAnimation();
     /** The door's open state takes over from the animation a script set. */
     void clearStateAnimation();
     /** The animation of the loop the door shows: a script's, else that of the state it rests in or swings to. */

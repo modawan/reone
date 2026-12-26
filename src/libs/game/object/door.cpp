@@ -125,6 +125,9 @@ void Door::deserialize(
     applyHardness(_hardness);
     loadAppearance();
     applyRestingState();
+    if (_static) {
+        showStaticAnimation();
+    }
     updateTransform();
 }
 
@@ -328,6 +331,26 @@ void Door::updateCameraPassage() {
     if (auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode)) {
         model->setCameraPassesThrough(actionState() != DoorState::Closed || !typeShowsModel());
     }
+}
+
+// A static door of a type that is "busted" stands broken until its open state
+// changes, and still blocks the way as its open state does. One whose model
+// has no such clip rests in the pose of its state.
+void Door::showStaticAnimation() {
+    static constexpr int kBustedAnimation = 10153;
+    auto types = getRequiredTwoDA(_services.resource.twoDas, "genericdoors");
+    if (!boost::iequals(types->getString(_genericType, "staticanim"), "busted")) {
+        return;
+    }
+    auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
+    const auto clip = _services.game.animations.getNameById(static_cast<uint32_t>(doorAnimationRow(kBustedAnimation)));
+    if (!model || !model->model().getAnimation(clip)) {
+        return;
+    }
+    _stateLoop = clip;
+    _stateLoopAnimation = kBustedAnimation;
+    _lastAnimation = kBustedAnimation;
+    model->playAnimation(clip, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
 }
 
 void Door::enableStateWalkmeshes() {

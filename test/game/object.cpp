@@ -4825,6 +4825,43 @@ TEST(DoorLifecycle, should_load_an_authored_closed_door_closed_and_blocking) {
     EXPECT_EQ("closed", doorPose(*door));
 }
 
+// A static door of a type the table marks as busted stands broken, and blocks
+// the way as the closed door it is.
+TEST(DoorLifecycle, should_show_a_static_door_of_a_busted_type_as_broken) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    makeLifecycleDoor(game, engine, /*openState=*/0); // serves what a door reads
+    TwoDA::Builder types;
+    types.columns({"modelname", "staticanim"});
+    types.row({"", ""});
+    types.row({"testdoor", "busted"});
+    types.row({"testdoor", ""});
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("genericdoors"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(types.build())));
+    EXPECT_CALL(engine.resourceModule().models(), get("testdoor"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeModel("testdoor", {makeAnimation("closed"), makeAnimation("busted")})));
+    auto &animations = static_cast<MockAnimations &>(engine.services().game.animations);
+    ON_CALL(animations, getNameById(366)).WillByDefault(Return("busted"));
+    const auto loadDoor = [&game](int type, bool isStatic) {
+        auto gff = Gff::Builder()
+                       .field(Gff::Field::newByte("GenericType", type))
+                       .field(Gff::Field::newByte("Static", isStatic ? 1 : 0))
+                       .build();
+        auto door = game.newDoor();
+        door->deserialize(*gff, SerializedIdentityContext::templateResource());
+        return door;
+    };
+
+    const auto busted = loadDoor(1, true);
+    EXPECT_EQ("busted", doorPose(*busted));
+    EXPECT_TRUE(doorwayBlocks(*busted));
+    EXPECT_EQ("closed", doorPose(*loadDoor(1, false))) << "one that opens";
+    EXPECT_EQ("closed", doorPose(*loadDoor(2, true))) << "one of another type";
+}
+
 // B. A door authored open loads open, non-blocking, and already in its opened
 // pose - not sitting shut, and not replaying an opening it finished offscreen.
 TEST(DoorLifecycle, should_load_an_authored_open1_door_open_and_passable) {
