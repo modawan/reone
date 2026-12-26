@@ -3783,11 +3783,24 @@ std::optional<AttackReaction> resolveAttackReaction(const Creature &target, bool
     return reaction;
 }
 
+// The clip the attacker's body shows for a swing. A heavy weapon's Sniper Shot
+// goes by two names: men have the first alone and HK-47 the second, while women
+// have both. The animation table names one of them for everybody.
+static std::string shownSwing(const Creature &attacker, const std::string &swing) {
+    static const std::string kHeavySniperShots[] {"g9a3", "b9a3"};
+    if (std::find(std::begin(kHeavySniperShots), std::end(kHeavySniperShots), swing) == std::end(kHeavySniperShots) ||
+        modelHasAnimation(attacker, swing)) {
+        return swing;
+    }
+    const std::string &other = swing == kHeavySniperShots[0] ? kHeavySniperShots[1] : kHeavySniperShots[0];
+    return modelHasAnimation(attacker, other) ? other : swing;
+}
+
 // The rate that stretches the attacker's swing over the round's animation
 // length.
 static float swingRate(const Creature &attacker, const std::string &swing) {
     if (auto model = std::dynamic_pointer_cast<scene::ModelSceneNode>(attacker.sceneNode())) {
-        if (auto anim = model->model().getAnimation(swing)) {
+        if (auto anim = model->model().getAnimation(shownSwing(attacker, swing))) {
             return anim->length() * 1000.0f / static_cast<float>(kPhysicalAttackPauseMilliseconds);
         }
     }
@@ -3984,8 +3997,8 @@ void presentPhysicalAttack(
     // carrying the attack its hit shows.
     attacker.markAnimationChosen();
     attacker.abortFireForgetAnimation(true);
-    attacker.addFireForgetAnimation(swing.clip, kPhysicalAttackPauseMilliseconds, swingRate(attacker, swing.clip),
-                                    false, AnimationSource(),
+    attacker.addFireForgetAnimation(shownSwing(attacker, swing.clip), kPhysicalAttackPauseMilliseconds,
+                                    swingRate(attacker, swing.clip), false, AnimationSource(),
                                     SwingAttack {target.id(), attacks.recordResult(), swing.ranged,
                                                  static_cast<PhysicalAttackKind>(attacks.recordWeaponAttackType()), attacks.recordKillingBlow()});
     // A special attack's visual on the weapons starts with the swing.

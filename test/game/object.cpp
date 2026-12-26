@@ -31,6 +31,7 @@
 #include "reone/game/action/startconversation.h"
 #include "reone/game/action/unlockobject.h"
 #include "reone/game/action/wait.h"
+#include "reone/game/attack.h"
 #include "reone/game/d20/class.h"
 #include "reone/game/d20/classes.h"
 #include "reone/game/effect/abilityincrease.h"
@@ -10840,6 +10841,32 @@ TEST_F(ShownOnBody, a_cast_goes_on_when_a_rebuilt_body_lacks_its_hooks) {
     swapBody({"impact"});
     EXPECT_FALSE(placeOf("fx_head"));
     creature->spellCastVisuals().clear();
+}
+
+// The animation table names one clip for a heavy weapon's Sniper Shot, and a
+// body can have it under the other name alone.
+TEST_F(ShownOnBody, a_heavy_weapons_sniper_shot_shows_by_whichever_name_the_body_has) {
+    const auto shoot = [this](const std::string &body, const std::string &named, const std::vector<std::string> &present) {
+        std::vector<std::shared_ptr<graphics::Animation>> clips {makeAnimation("cpause1"), makeAnimation("pause1")};
+        for (const auto &clip : present) {
+            clips.push_back(makeAnimation(clip));
+        }
+        const auto shooter = scene->newCreature(*game, engine, 2, body, makeModel(body, std::move(clips)));
+        shooter->setHitPointsForTest(10);
+        shooter->update(0.0f); // stands in its pause
+        PhysicalAttackSwing swing;
+        swing.animations = {named};
+        swing.clip = named;
+        swing.ranged = true;
+        AttackBuffer attacks;
+        presentPhysicalAttack(*shooter, *creature, engine.services().game.animations, attacks, swing);
+        shooter->update(0.0f);
+        return modelNodeOf(shooter)->activeAnimationName();
+    };
+
+    EXPECT_EQ("b9a3", shoot("droid", "g9a3", {"b9a3"}));
+    EXPECT_EQ("g9a3", shoot("man", "b9a3", {"g9a3"}));
+    EXPECT_EQ("b9a3", shoot("woman", "b9a3", {"g9a3", "b9a3"})) << "the one its table names";
 }
 
 TEST_F(ShownOnBody, a_projectile_runs_between_hooks_or_heights_above_the_feet) {
