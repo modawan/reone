@@ -5001,8 +5001,7 @@ void Creature::rotateStep(float target) {
     const float theta = wrapFacing(target - _presentationFacing);
     const float dot = std::cos(theta);
     const float sign = theta >= 0.0f ? 1.0f : -1.0f;
-    // The turn animation compares the yaws as they are, without wrapping.
-    if (dot < 1.0f && std::abs(glm::degrees(_presentationFacing) - glm::degrees(target)) > 15.0f) {
+    if (std::abs(theta) > glm::radians(15.0f)) {
         playTurnAnimation(sign);
     }
     float speed = (1.0f - dot) * 3.0f;
