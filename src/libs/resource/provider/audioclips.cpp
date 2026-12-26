@@ -88,12 +88,90 @@ std::optional<Resource> findClipData(IResources &resources, IResources &streamRe
     return reads.find(resources, id);
 }
 
+/** The type a clip's resource has in a format. */
+ResType typeOf(SoundFormat format) {
+    switch (format) {
+    case SoundFormat::Mp3:
+        return ResType::Mp3;
+    case SoundFormat::Flac:
+        return ResType::Flac;
+    default:
+        return ResType::Wav;
+    }
+}
+
+/** Where a clip's resource is found. */
+struct ClipPlace {
+    bool streamed {false};
+    ResourceSourceRef source;
+};
+
+std::optional<ClipPlace> locateClip(IResources &resources, IResources &streamResources, const std::string &resRef, SoundFormat format, ResourceReads &reads) {
+    ResourceId id(resRef, typeOf(format));
+    if (auto source = reads.locate(streamResources, id)) {
+        return ClipPlace {true, *source};
+    }
+    if (auto source = reads.locate(resources, id)) {
+        return ClipPlace {false, *source};
+    }
+    return std::nullopt;
+}
+
+/** Whether \p a comes before \p b where one resource is looked for in both. */
+bool comesBefore(const ClipPlace &a, const ClipPlace &b, IResources &resources, IResources &streamResources) {
+    if (a.streamed != b.streamed) {
+        return a.streamed;
+    }
+    const bool aReplaces = a.source.form == ResourceSourceForm::Replacement;
+    const bool bReplaces = b.source.form == ResourceSourceForm::Replacement;
+    if (aReplaces || bReplaces) {
+        return aReplaces && !bReplaces;
+    }
+    if (a.source.sequence == b.source.sequence) {
+        return false;
+    }
+    for (auto mount : (a.streamed ? streamResources : resources).viewIdentity({}).mounts) {
+        if (mount == a.source.sequence || mount == b.source.sequence) {
+            return mount == a.source.sequence;
+        }
+    }
+    return false;
+}
+
 /**
- * Looks for a clip as an MP3 and then as a WAV: two formats of one clip, not
- * two sources of one resource. The WAV is tried whenever the MP3 gave no
- * clip, whether it is missing, unreadable or does not decode. What the
- * original games do with a damaged audio file has not been observed, so this
- * claims nothing of them.
+ * The formats to look for a clip in, the first to be tried first. They are
+ * formats of one clip, not sources of one resource: an MP3 is taken before a
+ * WAV wherever the two are, as the games take them.
+ *
+ * The games know no FLAC, so one is measured against what they would play. It
+ * is tried first unless the MP3 or WAV they would take comes from a source
+ * above the FLAC's, and then it is tried last. So a FLAC beside the sound it
+ * stands for plays in its place, and a sound that a mod put above both is
+ * still the one that plays.
+ */
+std::vector<SoundFormat> clipFormats(IResources &resources, IResources &streamResources, const std::string &resRef, ResourceReads &reads) {
+    auto locate = [&](SoundFormat format) {
+        return locateClip(resources, streamResources, resRef, format, reads);
+    };
+    auto flac = locate(SoundFormat::Flac);
+    if (!flac) {
+        return {SoundFormat::Mp3, SoundFormat::Wav};
+    }
+    auto played = locate(SoundFormat::Mp3);
+    if (!played) {
+        played = locate(SoundFormat::Wav);
+    }
+    if (played && comesBefore(*played, *flac, resources, streamResources)) {
+        return {SoundFormat::Mp3, SoundFormat::Wav, SoundFormat::Flac};
+    }
+    return {SoundFormat::Flac, SoundFormat::Mp3, SoundFormat::Wav};
+}
+
+/**
+ * Looks for a clip in one format after another. The next is tried whenever
+ * one gave no clip, whether it is missing, unreadable or does not decode.
+ * What the original games do with a damaged audio file has not been observed,
+ * so this claims nothing of them.
  *
  * The lookups are made on the thread that owns the resources. The bytes they
  * read can be decoded anywhere, and the lookup goes on from what they decoded
@@ -109,51 +187,49 @@ public:
 
     /** Reads the bytes to decode next; none once the lookup has ended. */
     std::optional<ClipBytes> next(ResourceReads &reads) {
-        if (_stage == Stage::Mp3) {
-            if (auto mp3 = findClipData(_resources, _streamResources, _resRef, ResType::Mp3, reads, _streamedFailed, _fromStreams)) {
-                return ClipBytes {SoundFormat::Mp3, std::move(mp3->data)};
-            }
-            _stage = Stage::Wav;
+        if (_ended) {
+            return std::nullopt;
         }
-        if (_stage == Stage::Wav) {
-            if (auto wav = findClipData(_resources, _streamResources, _resRef, ResType::Wav, reads, _streamedFailed, _fromStreams)) {
-                return ClipBytes {SoundFormat::Wav, std::move(wav->data)};
-            }
-            _stage = Stage::Done;
+        if (_formats.empty()) {
+            _formats = clipFormats(_resources, _streamResources, _resRef, reads);
         }
+        for (; _at < _formats.size(); ++_at) {
+            if (auto found = findClipData(_resources, _streamResources, _resRef, typeOf(_formats[_at]), reads, _streamedFailed, _fromStreams)) {
+                return ClipBytes {_formats[_at], std::move(found->data)};
+            }
+        }
+        _ended = true;
         return std::nullopt;
     }
 
     /** Goes on from what the bytes next() read decoded to. */
     void decoded(std::shared_ptr<AudioClip> clip) {
-        if (_stage == Stage::Mp3 && (!clip || clip->getFrameCount() == 0)) {
-            // A streamed MP3 that decodes to nothing has failed to give the
-            // clip, as one that cannot be read has.
-            _streamedFailed = _streamedFailed || _fromStreams;
-            _stage = Stage::Wav;
+        // A WAV of no samples is a clip with nothing to hear in it. An MP3 or
+        // a FLAC that comes to nothing has not decoded.
+        if (clip && (clip->getFrameCount() > 0 || _formats[_at] == SoundFormat::Wav)) {
+            _clip = std::move(clip);
+            _ended = true;
             return;
         }
-        _clip = std::move(clip);
-        _stage = Stage::Done;
+        // A streamed copy that decodes to nothing has failed to give the
+        // clip, as one that cannot be read has.
+        _streamedFailed = _streamedFailed || _fromStreams;
+        ++_at;
     }
 
-    bool ended() const { return _stage == Stage::Done; }
+    bool ended() const { return _ended; }
 
     /** The clip once the lookup has ended; null when there is none. */
     const std::shared_ptr<AudioClip> &clip() const { return _clip; }
 
 private:
-    enum class Stage {
-        Mp3,
-        Wav,
-        Done
-    };
-
     std::string _resRef;
     IResources &_resources;
     IResources &_streamResources;
 
-    Stage _stage {Stage::Mp3};
+    std::vector<SoundFormat> _formats;
+    size_t _at {0};
+    bool _ended {false};
     bool _streamedFailed {false};
     bool _fromStreams {false};
     std::shared_ptr<AudioClip> _clip;
@@ -192,7 +268,7 @@ public:
         _clock(clock),
         _mostDecoded(mostDecoded) {
         // Every lookup the clip can be made from, as the sources answer now.
-        for (auto type : {ResType::Mp3, ResType::Wav}) {
+        for (auto type : {ResType::Flac, ResType::Mp3, ResType::Wav}) {
             _reads.locate(streamResources, ResourceId(_key, type));
             _reads.locate(resources, ResourceId(_key, type));
         }
@@ -421,21 +497,21 @@ std::shared_ptr<IncrementalClip> AudioClips::open(const std::string &key) {
     if (!_jobs || !_clock) {
         return nullptr;
     }
-    // The MP3 and then the WAV, each from where find would take it. A
-    // streamed MP3 is not answered by an ordinary WAV: if it gives no sound,
-    // the streaming location has failed to give the clip.
+    // Each format in its turn, from where find would take it. A streamed copy
+    // is not answered by an ordinary one in another format: if it gives no
+    // sound, the streaming location has failed to give the clip.
     ResourceReads reads;
     std::vector<IncrementalClip::Source> sources;
     bool streamedFailed = false;
-    bool streamedMp3 = false;
-    for (auto format : {SoundFormat::Mp3, SoundFormat::Wav}) {
-        ResourceId id(key, format == SoundFormat::Mp3 ? ResType::Mp3 : ResType::Wav);
+    bool streamedFound = false;
+    for (auto format : clipFormats(_resources, _streamResources, key, reads)) {
+        ResourceId id(key, typeOf(format));
         auto streamed = reads.open(_streamResources, id);
         streamedFailed = streamedFailed || streamed.unreadable;
         auto opened = std::move(streamed.resource);
         if (opened) {
-            streamedMp3 = streamedMp3 || format == SoundFormat::Mp3;
-        } else if (!streamedFailed && !streamedMp3) {
+            streamedFound = true;
+        } else if (!streamedFailed && !streamedFound) {
             opened = reads.open(_resources, id).resource;
         }
         if (opened) {

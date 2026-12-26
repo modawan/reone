@@ -31,6 +31,7 @@
 #include "reone/audio/clip.h"
 #include "reone/resource/format/erfwriter.h"
 #include "reone/resource/provider/audioclips.h"
+#include "reone/resource/replacementresources.h"
 #include "reone/resource/resources.h"
 #include "reone/system/jobs.h"
 #include "reone/system/stream/memoryoutput.h"
@@ -1168,4 +1169,251 @@ TEST(AudioClips, gives_no_clip_for_a_flac_whose_layout_changes_part_of_the_way_t
     auto opened = clips.open("mus");
     ASSERT_TRUE(static_cast<bool>(opened));
     EXPECT_EQ(audio::flacDecoded(kFlacLayout, samples), playedOut(*opened));
+}
+
+// A clip looked for by a FLAC's name as well.
+
+namespace {
+
+constexpr int kFlacRate = 32000;
+constexpr int kMp3Rate = 11025;
+constexpr int kWavRate = 44100;
+
+/// A short FLAC, known by its rate from the sounds it may be played in place of.
+ByteBuffer namedFlac(int rate = kFlacRate) {
+    const audio::FlacLayout layout {1, 16, rate};
+    auto flac = audio::flacOf(layout, audio::flacTestSamples(layout, 100), 100);
+    return ByteBuffer(flac.begin(), flac.end());
+}
+
+/// The rate of the clip played, none if there is none, however it is asked for.
+std::vector<std::pair<std::string, std::optional<int>>> ratesEachWay(IResources &ordinary, IResources &streams, const std::string &key) {
+    JobService jobs(oneWorker());
+    MockClock clock;
+    AudioClips clips(ordinary, streams, &jobs, &clock);
+    AudioClips clipsWithoutWorkers(ordinary, streams);
+    auto rateOf = [](const std::shared_ptr<audio::AudioClip> &clip) {
+        return clip && clip->getFrameCount() > 0 ? std::make_optional(clip->getFrame(0).format.sampleRate) : std::nullopt;
+    };
+    auto opened = clips.open(key);
+    return {{"get", rateOf(clipsWithoutWorkers.get(key))},
+            {"request", rateOf(pollUntilEnded(*clips.request(key)))},
+            {"open", opened ? rateOfSoundPlayedOut(*opened) : std::nullopt}};
+}
+
+/// Where a test puts a sound, the first above the others: in the streaming
+/// location, or in one of three ordinary sources.
+enum class Place {
+    Streams,
+    High,
+    Middle,
+    Low
+};
+
+struct Sound {
+    ResType type;
+    Place place;
+    ByteBuffer data;
+};
+
+/// Sources with a sound named "snd" in each of the places given.
+struct Sources {
+    Resources ordinary;
+    Resources streams;
+
+    explicit Sources(const std::vector<Sound> &sounds) {
+        for (auto place : {Place::Low, Place::Middle, Place::High, Place::Streams}) {
+            ErfWriter writer;
+            for (auto &sound : sounds) {
+                if (sound.place == place) {
+                    writer.add(ErfWriter::Resource {"snd", sound.type, sound.data});
+                }
+            }
+            ByteBuffer erf;
+            MemoryOutputStream stream(erf);
+            writer.save(ErfWriter::FileType::ERF, stream);
+            (place == Place::Streams ? streams : ordinary).addMemERF(std::move(erf), ResourceOwner::Global);
+        }
+    }
+};
+
+} // namespace
+
+TEST(AudioClips, plays_a_flac_by_its_own_name_from_an_archive_or_a_folder_however_it_is_asked_for) {
+    auto samples = audio::flacTestSamples(kFlacLayout, 15000);
+    auto flac = flacBytes(samples);
+    auto expected = audio::flacDecoded(kFlacLayout, samples);
+    TmpDir dir("reone_test_audioclips_named_flac");
+    {
+        std::ofstream file(dir.path / "Loose.FLAC", std::ios::binary);
+        file.write(flac.data(), static_cast<std::streamsize>(flac.size()));
+    }
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("packed", ResType::Flac, flac), ResourceOwner::Global);
+    streams.addMemERF(erfWith("streamed", ResType::Flac, flac), ResourceOwner::Global);
+    ordinary.addFolder(dir.path);
+
+    for (auto key : {"packed", "streamed", "loose"}) {
+        SCOPED_TRACE(key);
+        for (auto &[how, clip] : askedEachWay(ordinary, streams, key)) {
+            SCOPED_TRACE(how);
+            ASSERT_TRUE(static_cast<bool>(clip));
+            EXPECT_EQ(expected, samplesOf(*clip));
+        }
+        JobService jobs(oneWorker());
+        MockClock clock;
+        auto opened = AudioClips(ordinary, streams, &jobs, &clock).open(key);
+        ASSERT_TRUE(static_cast<bool>(opened));
+        EXPECT_EQ(expected, playedOut(*opened));
+    }
+}
+
+TEST(AudioClips, plays_a_flac_in_place_of_the_mp3_or_wav_that_would_play_unless_that_comes_from_a_source_above_it) {
+    auto flac = [](Place place) { return Sound {ResType::Flac, place, namedFlac()}; };
+    auto mp3 = [](Place place) { return Sound {ResType::Mp3, place, wavBytes(kMp3Rate)}; };
+    auto wav = [](Place place) { return Sound {ResType::Wav, place, wavBytes(kWavRate)}; };
+    struct Case {
+        std::string what;
+        std::vector<Sound> sounds;
+        int rate;
+    };
+    const std::vector<Case> cases {
+        {"beside a WAV", {flac(Place::Middle), wav(Place::Middle)}, kFlacRate},
+        {"beside an MP3", {flac(Place::Middle), mp3(Place::Middle)}, kFlacRate},
+        {"beside both", {flac(Place::Middle), mp3(Place::Middle), wav(Place::Middle)}, kFlacRate},
+        {"above a WAV", {flac(Place::High), wav(Place::Middle)}, kFlacRate},
+        {"above an MP3", {flac(Place::High), mp3(Place::Middle)}, kFlacRate},
+        {"below a WAV", {flac(Place::Low), wav(Place::Middle)}, kWavRate},
+        {"below an MP3", {flac(Place::Low), mp3(Place::Middle)}, kMp3Rate},
+        // The MP3 plays before a WAV above it, so it is the one that counts.
+        {"between a WAV above and an MP3 below", {flac(Place::Middle), wav(Place::High), mp3(Place::Low)}, kFlacRate},
+        {"between an MP3 above and a WAV below", {flac(Place::Middle), mp3(Place::High), wav(Place::Low)}, kMp3Rate},
+        // The streaming location is above every ordinary source.
+        {"streamed beside a WAV", {flac(Place::Streams), wav(Place::Streams)}, kFlacRate},
+        {"streamed, with an ordinary MP3", {flac(Place::Streams), mp3(Place::High)}, kFlacRate},
+        {"ordinary, with a streamed WAV", {flac(Place::High), wav(Place::Streams)}, kWavRate},
+        {"ordinary, with a streamed MP3", {flac(Place::High), mp3(Place::Streams)}, kMp3Rate},
+        // None: the MP3 and the WAV are as they were.
+        {"none, a WAV above an MP3", {wav(Place::High), mp3(Place::Low)}, kMp3Rate},
+        {"none, a streamed WAV and an ordinary MP3", {wav(Place::Streams), mp3(Place::Low)}, kMp3Rate}};
+
+    for (auto &[what, sounds, rate] : cases) {
+        Sources sources(sounds);
+        for (auto &[how, played] : ratesEachWay(sources.ordinary, sources.streams, "snd")) {
+            EXPECT_EQ(std::make_optional(rate), played) << what << ", " << how;
+        }
+    }
+}
+
+TEST(AudioClips, goes_on_to_the_next_format_when_a_flac_or_what_plays_before_it_gives_no_clip) {
+    auto bad = [](ResType type, Place place) {
+        return Sound {type, place, type == ResType::Flac ? refusedFlac() : ByteBuffer(64, '\x55')};
+    };
+    struct Case {
+        std::string what;
+        std::vector<Sound> sounds;
+        std::optional<int> rate;
+    };
+    const std::vector<Case> cases {
+        {"to the MP3", {bad(ResType::Flac, Place::Middle), {ResType::Mp3, Place::Middle, wavBytes(kMp3Rate)}, {ResType::Wav, Place::Middle, wavBytes(kWavRate)}}, kMp3Rate},
+        {"to the WAV", {bad(ResType::Flac, Place::Middle), bad(ResType::Mp3, Place::Middle), {ResType::Wav, Place::Middle, wavBytes(kWavRate)}}, kWavRate},
+        {"a FLAC below, after both", {{ResType::Flac, Place::Low, namedFlac()}, bad(ResType::Mp3, Place::High), bad(ResType::Wav, Place::High)}, kFlacRate},
+        {"a FLAC below, after the WAV", {{ResType::Flac, Place::Low, namedFlac()}, bad(ResType::Wav, Place::High)}, kFlacRate},
+        {"from a streamed FLAC to a streamed WAV", {bad(ResType::Flac, Place::Streams), {ResType::Wav, Place::Streams, wavBytes(kWavRate)}}, kWavRate},
+        // What the streaming location holds and fails to give is not answered
+        // by an ordinary copy in any format.
+        {"not from a streamed FLAC to an ordinary WAV", {bad(ResType::Flac, Place::Streams), {ResType::Wav, Place::High, wavBytes(kWavRate)}}, std::nullopt},
+        {"not from a streamed WAV to an ordinary FLAC", {bad(ResType::Wav, Place::Streams), {ResType::Flac, Place::High, namedFlac()}}, std::nullopt},
+        {"not from a streamed MP3 to an ordinary FLAC", {bad(ResType::Mp3, Place::Streams), {ResType::Flac, Place::High, namedFlac()}}, std::nullopt}};
+
+    for (auto &[what, sounds, rate] : cases) {
+        Sources sources(sounds);
+        for (auto &[how, played] : ratesEachWay(sources.ordinary, sources.streams, "snd")) {
+            EXPECT_EQ(rate, played) << what << ", " << how;
+        }
+    }
+}
+
+TEST(AudioClips, decodes_what_is_named_as_a_flac_as_what_its_bytes_say_it_is_and_takes_none_that_say_nothing) {
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("wav", ResType::Flac, wavBytes(kWavRate)), ResourceOwner::Global);
+    ordinary.addMemERF(erfWith("unclear", ResType::Flac, ByteBuffer(64, '\x55')), ResourceOwner::Global);
+
+    for (auto &[how, played] : ratesEachWay(ordinary, streams, "wav")) {
+        EXPECT_EQ(std::make_optional(kWavRate), played) << how;
+    }
+    for (auto &[how, played] : ratesEachWay(ordinary, streams, "unclear")) {
+        EXPECT_FALSE(played.has_value()) << how;
+    }
+}
+
+TEST(AudioClips, decodes_a_kept_clip_again_once_the_sources_would_have_another_format_of_it_play) {
+    Resources ordinary;
+    Resources streams;
+    AudioClips clips(ordinary, streams);
+    auto rate = [&clips]() {
+        auto clip = clips.get("snd");
+        return clip ? clip->getFrame(0).format.sampleRate : 0;
+    };
+    ordinary.addMemERF(erfWith("snd", ResType::Wav, wavBytes(kWavRate)), ResourceOwner::Global);
+    ASSERT_EQ(kWavRate, rate());
+
+    // A FLAC above it, then an MP3 above that, and each taken away again.
+    auto beforeFlac = ordinary.mountToken();
+    ordinary.addMemERF(erfWith("snd", ResType::Flac, namedFlac()), ResourceOwner::Global);
+    EXPECT_EQ(kFlacRate, rate());
+    auto beforeMp3 = ordinary.mountToken();
+    ordinary.addMemERF(erfWith("snd", ResType::Mp3, wavBytes(kMp3Rate)), ResourceOwner::Global);
+    EXPECT_EQ(kMp3Rate, rate());
+    ordinary.rollbackTo(beforeMp3);
+    EXPECT_EQ(kFlacRate, rate());
+    ordinary.rollbackTo(beforeFlac);
+    EXPECT_EQ(kWavRate, rate());
+
+    // A clip that was not there is one once a FLAC is.
+    EXPECT_FALSE(static_cast<bool>(clips.get("late")));
+    streams.addMemERF(erfWith("late", ResType::Flac, namedFlac()), ResourceOwner::Global);
+    EXPECT_TRUE(static_cast<bool>(clips.get("late")));
+}
+
+TEST(AudioClips, takes_a_replacement_in_any_format_to_be_above_every_source) {
+    ResourceReplacements replacements;
+    auto backend = std::make_unique<Resources>();
+    backend->addMemERF(erfWith("snd", ResType::Flac, namedFlac()), ResourceOwner::Global);
+    ReplacementResources ordinary(std::move(backend), replacements);
+    Resources streams;
+    auto expectRate = [&](int rate) {
+        for (auto &[how, played] : ratesEachWay(ordinary, streams, "snd")) {
+            EXPECT_EQ(std::make_optional(rate), played) << how;
+        }
+    };
+
+    replacements.replaceResource(ResourceId("snd", ResType::Wav), wavBytes(kWavRate));
+    expectRate(kWavRate);
+    replacements.replaceResource(ResourceId("snd", ResType::Flac), namedFlac(8000));
+    expectRate(8000);
+    replacements.removeResourceReplacement(ResourceId("snd", ResType::Wav));
+    expectRate(8000);
+}
+
+TEST(AudioClips, keeps_a_wav_with_no_samples_as_a_clip_with_nothing_to_hear_whatever_flac_is_below_it) {
+    auto silent = wavBytes(kWavRate);
+    silent.resize(silent.size() - 2);
+    silent[silent.size() - 4] = 0;
+    Sources sources({{ResType::Wav, Place::High, silent}, {ResType::Flac, Place::Low, namedFlac()}});
+
+    for (auto &[how, clip] : askedEachWay(sources.ordinary, sources.streams, "snd")) {
+        ASSERT_TRUE(static_cast<bool>(clip)) << how;
+        EXPECT_TRUE(samplesOf(*clip).empty()) << how;
+    }
+}
+
+TEST(AudioClips, does_not_take_a_flac_for_an_mp3_that_is_there) {
+    Resources ordinary;
+    Resources streams;
+    ordinary.addMemERF(erfWith("load", ResType::Flac, namedFlac()), ResourceOwner::Global);
+
+    EXPECT_FALSE(AudioClips(ordinary, streams).hasMp3("load"));
 }
