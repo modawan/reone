@@ -366,7 +366,7 @@ void IncrementalClip::submit() {
                         decoded.end = Decoded::End::Dead;
                         break;
                     }
-                    decoding->decoder = decoding->sources[decoding->nextSource++]();
+                    decoding->decoder = decoding->sources[decoding->nextSource++].open();
                     decoding->inputBytes = decoding->decoder ? decoding->decoder->inputBytes() : 0;
                     continue;
                 }
@@ -384,6 +384,10 @@ void IncrementalClip::submit() {
             }
             if (!run) {
                 if (!decoding->sound) {
+                    if (decoding->sources[decoding->nextSource - 1].silentWhenEmpty) {
+                        decoded.end = Decoded::End::Dead;
+                        break;
+                    }
                     // Nothing in this format: the next is tried.
                     decoding->decoder.reset();
                     decoding->inputBytes = 0;
