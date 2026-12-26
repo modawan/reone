@@ -40,7 +40,7 @@ voicevol | voice volume in percents | 85
 soundvol | sound volume in percents | 85
 movievol | movie volume in percents | 85
 voices2d | number of 2D voices, half for streams | 24
-voices3d | number of 3D voices | 16
+voices3d | how many sounds with a place in the world play at once, from 16 to 64. With 16, hits and shots go unheard in a noisy fight | 64
 workers | worker threads for background jobs, at most 64; 0 picks a number from the hardware | 0
 resourcewindow | completed loads a model or texture nothing uses is kept through without being asked for; 0 keeps everything | 4
 logsev | log levels, see [Logging](logging.md#log-levels) | info

@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "reone/audio/arbiter.h"
+#include "reone/audio/options.h"
 
 using namespace reone::audio;
 
@@ -236,6 +237,24 @@ TEST(SourceArbiter, only_looping_streams_give_up_streamed_voices) {
     EXPECT_FALSE(arbiter.admit(stream(0, false), true).id);
     auto waiting = arbiter.admit(stream(0, true), true);
     EXPECT_EQ(SourceSlot::Waiting, waiting.slot);
+}
+
+// Ambient and room sounds, up to ten of each, go ahead of a fight's.
+TEST(SourceArbiter, a_hit_is_heard_over_a_noisy_area_by_default) {
+    const AudioOptions options;
+    SourceArbiter arbiter;
+    arbiter.setPriorityGroups({group(0), group(1), group(2)});
+    arbiter.setVoiceCounts(options.voices2D, options.voices3D);
+    for (int i = 0; i < 10; ++i) {
+        ASSERT_TRUE(arbiter.admit(loop(0), true).id);
+        ASSERT_TRUE(arbiter.admit(loop(1), true).id);
+    }
+
+    const auto hit = arbiter.admit(oneShot(2), true);
+
+    ASSERT_TRUE(hit.id);
+    EXPECT_EQ(SourceSlot::Playing, hit.slot);
+    EXPECT_TRUE(hit.changes.empty());
 }
 
 TEST(SourceArbiter, voice_counts_are_kept_within_the_game_bounds) {
