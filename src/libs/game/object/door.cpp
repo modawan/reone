@@ -112,7 +112,7 @@ void Door::deserialize(
         _linkedTo = gff.getString("LinkedTo");
         _linkedToFlags = static_cast<uint8_t>(gff.getUint("LinkedToFlags", 0));
         _linkedToModule.clear();
-        gff.readResRef(_linkedToModule, "LinkedToModule");
+        gff.readString(_linkedToModule, "LinkedToModule");
         if (_game.isTSL() && gff.readString(_tag, "Tag")) {
             boost::to_lower(_tag);
         }
@@ -211,7 +211,7 @@ void Door::deserializeAll(
     _trap.deserializeArming(gff, identityContext);
     gff.readByte(_linkedToFlags, "LinkedToFlags");
     gff.readString(_linkedTo, "LinkedTo");
-    gff.readResRef(_linkedToModule, "LinkedToModule");
+    gff.readString(_linkedToModule, "LinkedToModule");
     gff.readWord(_loadScreenId, "LoadScreenID");
     gff.readLocString(_description, "Description", _services.resource.strings);
     gff.readBool(_static, "Static");

@@ -316,16 +316,22 @@ bool Party::setRosterAvailable(
     if (!available && !current) return false;
     current = available;
     if (available && selectableWhenAdded) {
-        bool &selectable = identity.kind == RosterKind::Npc
-                               ? _persistedState.npcSelectable[identity.slot]
-                               : _persistedState.puppetSelectable[identity.slot];
-        selectable = true;
+        int &selectable = identity.kind == RosterKind::Npc
+                              ? _persistedState.npcSelectable[identity.slot]
+                              : _persistedState.puppetSelectable[identity.slot];
+        selectable = 1;
     }
     return true;
 }
 
 bool Party::isRosterSelectable(const RosterIdentity &identity) const {
-    if (!isRosterAvailable(identity)) return false;
+    // Any selectability set for an available slot but 0 lets it be chosen.
+    return isRosterAvailable(identity) && rosterSelectability(identity) != 0;
+}
+
+int Party::rosterSelectability(const RosterIdentity &identity) const {
+    if (!isRosterAvailable(identity))
+        return kUnavailableSelectability;
     return identity.kind == RosterKind::Npc
                ? _persistedState.npcSelectable[identity.slot]
                : _persistedState.puppetSelectable[identity.slot];
@@ -333,13 +339,13 @@ bool Party::isRosterSelectable(const RosterIdentity &identity) const {
 
 bool Party::setRosterSelectable(
     const RosterIdentity &identity,
-    bool selectable) {
+    int selectability) {
     // Ignore selectability updates for invalid or unavailable roster slots.
     if (!isRosterAvailable(identity)) return false;
-    bool &current = identity.kind == RosterKind::Npc
-                        ? _persistedState.npcSelectable[identity.slot]
-                        : _persistedState.puppetSelectable[identity.slot];
-    current = selectable;
+    int &current = identity.kind == RosterKind::Npc
+                       ? _persistedState.npcSelectable[identity.slot]
+                       : _persistedState.puppetSelectable[identity.slot];
+    current = selectability;
     return true;
 }
 
@@ -350,11 +356,11 @@ bool Party::makeRosterAvailableAndBind(
     bool &available = identity.kind == RosterKind::Npc
                           ? _persistedState.npcAvailable[identity.slot]
                           : _persistedState.puppetAvailable[identity.slot];
-    bool &selectable = identity.kind == RosterKind::Npc
-                           ? _persistedState.npcSelectable[identity.slot]
-                           : _persistedState.puppetSelectable[identity.slot];
+    int &selectable = identity.kind == RosterKind::Npc
+                          ? _persistedState.npcSelectable[identity.slot]
+                          : _persistedState.puppetSelectable[identity.slot];
     const bool previousAvailable = available;
-    const bool previousSelectable = selectable;
+    const int previousSelectable = selectable;
     if (identity.kind == RosterKind::Npc && !previousAvailable) {
         applyJoiningExperience(identity.slot, *creature);
     }
@@ -374,8 +380,10 @@ bool Party::makeRosterAvailableAndBind(
 bool Party::addAvailableRosterRecord(
     const RosterIdentity &identity,
     const std::shared_ptr<Creature> &creature) {
-    if (!creature || !isRosterIdentityValid(identity)) return false;
-    if (identity.kind == RosterKind::Npc && !isRosterAvailable(identity)) {
+    // A slot already available keeps its record.
+    if (!creature || !isRosterIdentityValid(identity) || isRosterAvailable(identity))
+        return false;
+    if (identity.kind == RosterKind::Npc) {
         applyJoiningExperience(identity.slot, *creature);
     }
     joinRosterFaction(identity, *creature);
@@ -396,13 +404,15 @@ bool Party::addAvailableRosterRecord(
         return false;
     }
     retireStaleRosterBinding(identity, creature.get());
-    return setRosterAvailable(identity, true);
+    return setRosterAvailable(identity, true, false);
 }
 
 bool Party::addAvailableRosterRecord(
     const RosterIdentity &identity,
     const std::string &blueprint) {
-    if (!isRosterIdentityValid(identity)) return false;
+    // A slot already available keeps its record.
+    if (!isRosterIdentityValid(identity) || isRosterAvailable(identity))
+        return false;
     std::shared_ptr<Creature> creature;
     try {
         creature = _game.newCreatureFromBlueprint(blueprint);
@@ -410,7 +420,7 @@ bool Party::addAvailableRosterRecord(
         if (!creature) {
             return false;
         }
-        if (identity.kind == RosterKind::Npc && !isRosterAvailable(identity)) {
+        if (identity.kind == RosterKind::Npc) {
             applyJoiningExperience(identity.slot, *creature);
         }
         joinRosterFaction(identity, *creature);
@@ -431,7 +441,7 @@ bool Party::addAvailableRosterRecord(
     }
     _game.destroyRuntimeObjectGraph(creature);
     retireStaleRosterBinding(identity);
-    return setRosterAvailable(identity, true);
+    return setRosterAvailable(identity, true, false);
 }
 
 void Party::retireStaleRosterBinding(
@@ -527,7 +537,8 @@ bool Party::bindRosterCreature(
         if (previous && previous != creature) {
             previous->setPuppet(false);
         }
-        creature->setPuppet(true);
+        // Only a puppet in the party is one; AddPartyPuppet makes it so.
+        creature->setPuppet(isPuppet(identity.slot));
         _puppetBindings.insert_or_assign(identity.slot, creature);
     }
     return true;
@@ -667,6 +678,7 @@ bool Party::addMember(int npc, std::shared_ptr<Creature> creature) {
     Member member;
     member.npc = npc;
     member.creature = creature;
+    member.joinOrder = _nextJoinOrder++;
     _members.push_back(std::move(member));
     creature->onPartyMembershipChanged();
     // A companion's carried items join the party's; then a member whose body
@@ -740,6 +752,7 @@ void Party::reset() {
     _pazaakCardCounts.fill(0);
     _pazaakSideDeck.fill(-1);
     _persistedState = PersistedState();
+    _nextPC = 0;
     _retreatScriptTimer = 0.0f;
     _influenceCharisma.reset();
     resetFollowSlots();
@@ -1454,6 +1467,51 @@ std::shared_ptr<Creature> Party::getAvailableMember(
 
 std::shared_ptr<Creature> Party::getMember(int index) const {
     return _members.size() > index ? _members[index].creature : nullptr;
+}
+
+std::shared_ptr<Creature> Party::nextPC() {
+    static constexpr int kPCWalkLength = 2;
+    const auto companions = companionsInJoinOrder();
+    if (_nextPC < kPCWalkLength && _nextPC < static_cast<int>(companions.size())) {
+        return getMemberByNPC(companions[_nextPC++]);
+    }
+    _nextPC = kPCWalkLength;
+    return nullptr;
+}
+
+std::vector<int> Party::companionsInJoinOrder() const {
+    std::vector<const Member *> companions;
+    for (const auto &member : _members) {
+        if (isCompanion(member)) {
+            companions.push_back(&member);
+        }
+    }
+    std::stable_sort(companions.begin(), companions.end(), [](const Member *left, const Member *right) {
+        return left->joinOrder < right->joinOrder;
+    });
+    std::vector<int> result;
+    for (const auto *member : companions) {
+        result.push_back(member->npc);
+    }
+    return result;
+}
+
+void Party::setJoinOrder(const std::vector<int> &npcs) {
+    const auto rank = [&npcs](int npc) {
+        const auto found = std::find(npcs.begin(), npcs.end(), npc);
+        return found != npcs.end() ? static_cast<uint32_t>(found - npcs.begin()) : static_cast<uint32_t>(npcs.size());
+    };
+    std::vector<Member *> ordered;
+    for (auto &member : _members) {
+        ordered.push_back(&member);
+    }
+    std::stable_sort(ordered.begin(), ordered.end(), [&rank](const Member *left, const Member *right) {
+        return rank(left->npc) < rank(right->npc);
+    });
+    _nextJoinOrder = 0;
+    for (auto *member : ordered) {
+        member->joinOrder = _nextJoinOrder++;
+    }
 }
 
 std::shared_ptr<Creature> Party::getMemberByNPC(int npc) const {

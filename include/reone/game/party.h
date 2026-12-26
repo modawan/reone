@@ -57,7 +57,7 @@ enum class XPSource {
     Stealth, /**< an area's pool; its payer shows the status summary */
     Console,
     Skill, /**< disarming and recovering mines */
-    Script /**< a script award naming a creature outside the party, or a class gained */
+    Script /**< a script award naming a creature outside the party, a class gained, or in KotOR a quest a script sets */
 };
 
 /**
@@ -114,6 +114,8 @@ public:
     static constexpr size_t kK2NpcCount = 12;
     static constexpr size_t kMaxNpcCount = kK2NpcCount;
     static constexpr size_t kMaxPuppetCount = 3;
+    /** The selectability answered for a slot that is not available. */
+    static constexpr int kUnavailableSelectability = 255;
     static constexpr size_t kGalaxyPlanetCount = 16;
     /** PT_TUT_WND_SHOWN holds one bit per tutorial window: six bytes in KotOR, 33 in TSL. */
     static constexpr size_t kK1TutorialShownBytes = 6;
@@ -142,10 +144,11 @@ public:
         int leader {-1};
         std::vector<int> puppetIds;
         std::array<bool, kMaxNpcCount> npcAvailable {};
-        std::array<bool, kMaxNpcCount> npcSelectable {};
+        /** Each slot's selectability, as a script last set it. */
+        std::array<int, kMaxNpcCount> npcSelectable {};
         std::array<int, kMaxNpcCount> influence {};
         std::array<bool, kMaxPuppetCount> puppetAvailable {};
-        std::array<bool, kMaxPuppetCount> puppetSelectable {};
+        std::array<int, kMaxPuppetCount> puppetSelectable {};
         int aiState {0};
         int followState {0};
         uint32_t galaxyPointCount {0};
@@ -165,9 +168,9 @@ public:
         std::vector<float> baseItemCostMultipliers;
 
         PersistedState() {
-            npcSelectable.fill(true);
+            npcSelectable.fill(1);
             influence.fill(kInfluenceNeverSet);
-            puppetSelectable.fill(true);
+            puppetSelectable.fill(1);
         }
     };
 
@@ -177,6 +180,8 @@ public:
         RuntimeObjectRef<Object> lastTarget;
         /** The member's last combat-mode line; none is the idle line. */
         std::optional<int> combatMessage;
+        /** When the member joined: later members count higher. */
+        uint32_t joinOrder {0};
     };
 
     Party(Game &game) :
@@ -421,6 +426,14 @@ public:
     bool isRetainedRuntimeRepresentation(const Creature &creature) const;
 
     std::shared_ptr<Creature> getMemberByNPC(int npc) const;
+    /** TSL: GetFirstPC starts the walk of the companions in the party that GetNextPC takes. */
+    void startPCWalk() { _nextPC = 0; }
+    /** The next companion in the party, in the order they joined, of at most two; none after them. */
+    std::shared_ptr<Creature> nextPC();
+    /** The companions in the party, the player character and a companion under control left out, in the order they joined. */
+    std::vector<int> companionsInJoinOrder() const;
+    /** The companions in \p npcs, in the party, joined in that order, before any other member. */
+    void setJoinOrder(const std::vector<int> &npcs);
     std::shared_ptr<Creature> getMember(int index) const;
     int getNPCByMemberIndex(int index) const;
 
@@ -440,19 +453,22 @@ public:
 
     /** Persistent PartyTable selection policy for an available slot. */
     bool isRosterSelectable(const RosterIdentity &identity) const;
+    /** The selectability last set for an available slot, as it was given; 255 for a slot not available. */
+    int rosterSelectability(const RosterIdentity &identity) const;
     bool setRosterSelectable(
         const RosterIdentity &identity,
-        bool selectable);
+        int selectability);
 
     /**
-     * Add or replace the detached persistent record from a live creature.
-     * This does not implicitly bind the supplied module object.
+     * Make a slot available with a detached persistent record of a live
+     * creature. A slot already available keeps its record, and false is
+     * returned. This does not implicitly bind the supplied module object.
      */
     bool addAvailableRosterRecord(
         const RosterIdentity &identity,
         const std::shared_ptr<Creature> &creature);
 
-    /** Copy an authored UTC into a detached persistent roster record. */
+    /** As above, with the record copied from an authored UTC. */
     bool addAvailableRosterRecord(
         const RosterIdentity &identity,
         const std::string &blueprint);
@@ -926,6 +942,10 @@ private:
     std::shared_ptr<Creature> _player;
     std::shared_ptr<Creature> _actualPlayer;
     std::map<int, std::shared_ptr<Creature>> _npcBindings;
+    /** How far GetNextPC has walked the companions in the party. */
+    int _nextPC {0};
+    /** The join order the next member to join takes. */
+    uint32_t _nextJoinOrder {0};
     std::vector<Member> _members;
     /** Whether the current module browses the roster (KotOR) or pages through it (TSL); see enterModule. */
     bool _rosterBrowsed {false};

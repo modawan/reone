@@ -696,6 +696,11 @@ ModuleObjectIdContext ModuleSnapshotBuilder::buildObjectIdContext(
     return ids;
 }
 
+uint8_t savedFlagByte(int value) {
+    const auto low = static_cast<uint8_t>(value);
+    return low == 0 && value != 0 ? 1 : low;
+}
+
 std::optional<SerializedScriptSituation> exportScriptSituation(
     const SavedScriptContinuation &continuation, std::string &error) {
     if (auto original = continuation.originalSavedSituation()) {

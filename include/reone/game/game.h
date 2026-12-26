@@ -1293,6 +1293,7 @@ public:
         std::string entry = "",
         bool initialSaveRestore = false);
 
+    /** The module keeps its name as it is given here for scripts. */
     void scheduleModuleTransition(const std::string &moduleName, const std::string &entry);
     void scheduleModuleTransitionWithMovies(const std::string &moduleName, const std::string &entry, std::vector<std::string> movies);
     bool isModuleTransitionScheduled() const { return !_nextModule.empty(); }
@@ -1330,6 +1331,8 @@ public:
 
     struct PreparedDestinationModule {
         std::string name;
+        /** The name in the letter case the module was asked for in. */
+        std::string requestedName;
         std::unique_ptr<resource::PreparedModuleLoad> resources;
         std::shared_ptr<resource::Gff> ifo;
         std::shared_ptr<resource::Gff> are;
@@ -2373,6 +2376,7 @@ public:
         std::shared_ptr<const resource::SaveWorkingState> workingState);
     /** Checks what the director prepared and makes it a destination to load. */
     PreparedDestinationModule validateDestination(
+        const std::string &name,
         std::unique_ptr<resource::PreparedModuleLoad> resources,
         bool initialSaveRestore);
     bool restoreSaveLoad(PreparedSaveLoad prepared);

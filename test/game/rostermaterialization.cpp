@@ -517,6 +517,8 @@ TEST(RosterBinding, puppet_rebinding_transfers_the_runtime_puppet_role) {
     auto first = harness.creature("remote");
     auto replacement = harness.creature("remote");
     ASSERT_TRUE(harness.game.party().addAvailablePuppet(0, first));
+    ASSERT_FALSE(first->isPuppet());
+    ASSERT_TRUE(harness.game.party().addPuppet(0, first));
     ASSERT_TRUE(first->isPuppet());
 
     ASSERT_TRUE(harness.game.party().bindRosterCreature(
@@ -1576,6 +1578,7 @@ TEST(RosterBinding, a_new_record_for_a_slot_retires_the_old_runtime_binding) {
     auto trask = harness.creature("end_trask");
     ASSERT_TRUE(harness.game.party().addAvailableMember(0, trask));
     ASSERT_EQ(trask, harness.game.party().getAvailableMember(0));
+    ASSERT_TRUE(harness.game.party().removeAvailableMember(0));
 
     // Module 2: slot 0 is given template B (Bastila).
     auto bastila = harness.creature("bastila");
@@ -1608,6 +1611,7 @@ TEST(RosterBinding, a_new_record_keeps_the_body_of_a_slot_already_in_the_party) 
     auto member = harness.creature("carth");
     ASSERT_TRUE(harness.game.party().addAvailableMember(2, member));
     ASSERT_TRUE(harness.game.party().addMember(2, member));
+    ASSERT_TRUE(harness.game.party().removeAvailableMember(2));
 
     auto other = harness.creature("carth");
     ASSERT_EQ(1, harness.call(
@@ -1617,4 +1621,21 @@ TEST(RosterBinding, a_new_record_keeps_the_body_of_a_slot_already_in_the_party) 
 
     EXPECT_EQ(member, harness.game.party().getMemberByNPC(2));
     EXPECT_EQ(member, harness.game.party().rosterCreature({RosterKind::Npc, 2}));
+}
+
+TEST(RosterBinding, a_slot_already_available_keeps_its_record) {
+    RosterHarness harness;
+    auto &director = testEngine().resourceModule().director();
+    auto committed = std::make_shared<const SaveWorkingState>();
+    EXPECT_CALL(director, committedSaveWorkingState())
+        .WillRepeatedly(Invoke([&committed]() { return committed; }));
+    EXPECT_CALL(director, adoptSaveWorkingState(_))
+        .WillRepeatedly(Invoke([&committed](auto state) { committed = std::move(state); }));
+    auto first = harness.creature("first");
+    ASSERT_EQ(1, harness.call("AddAvailableNPCByObject", {Variable::ofInt(1), Variable::ofObject(first->id())}).intValue);
+    harness.call("SetNPCSelectability", {Variable::ofInt(1), Variable::ofInt(0)});
+
+    auto second = harness.creature("second");
+    EXPECT_EQ(0, harness.call("AddAvailableNPCByObject", {Variable::ofInt(1), Variable::ofObject(second->id())}).intValue);
+    EXPECT_EQ(0, harness.call("GetNPCSelectability", {Variable::ofInt(1)}).intValue);
 }
