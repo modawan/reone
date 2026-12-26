@@ -102,11 +102,21 @@ public:
  */
 class IncrementalClip : boost::noncopyable {
 public:
-    /**
-     * Opens the sound's decoder, with whatever the decoder reads. It runs on
-     * a worker. None, or a throw, when the sound cannot be opened.
-     */
-    using Source = std::function<std::unique_ptr<IAudioDecoder>()>;
+    /** A format the sound may be in. */
+    struct Source {
+        /**
+         * Opens the sound's decoder, with whatever the decoder reads. It runs
+         * on a worker. None, or a throw, when the sound cannot be opened.
+         */
+        std::function<std::unique_ptr<IAudioDecoder>()> open;
+        /**
+         * Whether a decoder that comes to its end without any sound has
+         * decoded silence. The clip then ends with nothing to hear. Otherwise
+         * the sound is not in this format, and the next is tried, as it is
+         * after a decoder that fails.
+         */
+        bool silentWhenEmpty {false};
+    };
 
     // The levels below are what is aimed at, in seconds of the sound. Sound
     // comes from a decoder a run at a time and goes to the device a chunk
@@ -184,8 +194,8 @@ public:
     };
 
     /**
-     * \p sources are tried in order until one gives sound: the formats a
-     * sound may be in. \p clock says how long the workers have had no room.
+     * \p sources are tried in order until one gives sound, or is silence.
+     * \p clock says how long the workers have had no room.
      */
     IncrementalClip(std::string name, std::vector<Source> sources, IJobService &jobs, IClock &clock);
     /** Closes the clip. */

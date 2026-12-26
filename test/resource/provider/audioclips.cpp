@@ -1398,15 +1398,41 @@ TEST(AudioClips, takes_a_replacement_in_any_format_to_be_above_every_source) {
     expectRate(8000);
 }
 
-TEST(AudioClips, keeps_a_wav_with_no_samples_as_a_clip_with_nothing_to_hear_whatever_flac_is_below_it) {
+TEST(AudioClips, takes_a_wav_with_no_samples_for_silence_and_not_for_a_sound_that_is_not_there_however_it_is_asked_for) {
+    // As a mod silences a sound: a WAV whose data chunk is empty.
     auto silent = wavBytes(kWavRate);
     silent.resize(silent.size() - 2);
     silent[silent.size() - 4] = 0;
-    Sources sources({{ResType::Wav, Place::High, silent}, {ResType::Flac, Place::Low, namedFlac()}});
+    // One that is there and is not a sound: its data chunk is cut off, or missing.
+    auto cutOff = silent;
+    cutOff[cutOff.size() - 4] = 2;
+    auto withoutData = silent;
+    withoutData.resize(withoutData.size() - 8);
 
-    for (auto &[how, clip] : askedEachWay(sources.ordinary, sources.streams, "snd")) {
-        ASSERT_TRUE(static_cast<bool>(clip)) << how;
-        EXPECT_TRUE(samplesOf(*clip).empty()) << how;
+    struct Case {
+        std::string what;
+        std::vector<Sound> sounds;
+        std::optional<int> rate;
+    };
+    const std::vector<Case> cases {
+        {"above a FLAC", {{ResType::Wav, Place::High, silent}, {ResType::Flac, Place::Low, namedFlac()}}, std::nullopt},
+        {"streamed, after an MP3 that is refused", {{ResType::Wav, Place::Streams, silent}, {ResType::Mp3, Place::Streams, ByteBuffer(64, '\x55')}}, std::nullopt},
+        {"below a FLAC", {{ResType::Wav, Place::Low, silent}, {ResType::Flac, Place::High, namedFlac()}}, kFlacRate},
+        // Only a WAV by name is silence. An MP3 or a FLAC that comes to
+        // nothing is not decoded, whatever its bytes are.
+        {"named as an MP3", {{ResType::Mp3, Place::High, silent}, {ResType::Wav, Place::Low, wavBytes(kWavRate)}}, kWavRate},
+        {"named as a FLAC", {{ResType::Flac, Place::High, silent}, {ResType::Wav, Place::Low, wavBytes(kWavRate)}}, kWavRate},
+        {"cut off, above a FLAC", {{ResType::Wav, Place::High, cutOff}, {ResType::Flac, Place::Low, namedFlac()}}, kFlacRate},
+        {"without a data chunk, above a FLAC", {{ResType::Wav, Place::High, withoutData}, {ResType::Flac, Place::Low, namedFlac()}}, kFlacRate}};
+
+    for (auto &[what, sounds, rate] : cases) {
+        Sources sources(sounds);
+        for (auto &[how, played] : ratesEachWay(sources.ordinary, sources.streams, "snd")) {
+            EXPECT_EQ(rate, played) << what << ", " << how;
+        }
+        for (auto &[how, clip] : askedEachWay(sources.ordinary, sources.streams, "snd")) {
+            EXPECT_TRUE(static_cast<bool>(clip)) << what << ", " << how;
+        }
     }
 }
 

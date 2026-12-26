@@ -43,7 +43,7 @@ TEST(AudioClip, holds_a_sound_decoded_whole_of_as_many_bytes_as_it_may_and_refus
             script.length = length;
             script.runLength = runLength;
             auto sound = std::make_shared<TestSound>(script);
-            auto decoder = sound->source()();
+            auto decoder = sound->source().open();
 
             if (length > 100) {
                 EXPECT_THROW(AudioClip::decodeWhole(*decoder, nullptr, 100), ValidationException);
@@ -66,7 +66,7 @@ TEST(AudioClip, stopped_before_its_sound_comes_to_more_than_it_may_is_not_refuse
     TestSound::Script script;
     script.length = 1000;
     auto sound = std::make_shared<TestSound>(script);
-    auto decoder = sound->source()();
+    auto decoder = sound->source().open();
     int asked = 0;
 
     auto clip = AudioClip::decodeWhole(*decoder, [&asked]() { return ++asked > 2; }, 100);
@@ -668,12 +668,34 @@ TEST(IncrementalClip, goes_on_to_the_next_format_when_one_gives_no_sound_or_cann
     auto silent = std::make_shared<TestSound>(soundOf(0));
     auto sound = std::make_shared<TestSound>(soundOf(300));
     std::vector<IncrementalClip::Source> sources {
-        []() -> std::unique_ptr<IAudioDecoder> { throw std::runtime_error("not a sound"); },
+        {[]() -> std::unique_ptr<IAudioDecoder> { throw std::runtime_error("not a sound"); }},
         silent->source(),
         sound->source()};
     IncrementalClip clip("mus", std::move(sources), jobs, clock);
 
     EXPECT_EQ(sound->samples(), playOut(clip));
+}
+
+TEST(IncrementalClip, ends_without_trying_the_next_format_after_one_that_is_silence_when_empty) {
+    JobService jobs(workers(1));
+    MockClock clock;
+    auto nothing = soundOf(0);
+    // More than a job takes, so the end comes in a later one.
+    nothing.emptyRunsFirst = 50;
+    auto silence = std::make_shared<TestSound>(std::move(nothing))->source();
+    silence.silentWhenEmpty = true;
+    bool openedNext = false;
+    IncrementalClip::Source next {[&openedNext]() -> std::unique_ptr<IAudioDecoder> {
+        openedNext = true;
+        return nullptr;
+    }};
+    IncrementalClip clip("mus", {silence, next}, jobs, clock);
+    clip.setLooping(true, 0);
+
+    EXPECT_TRUE(playOut(clip).empty());
+
+    EXPECT_TRUE(clip.ended());
+    EXPECT_FALSE(openedNext);
 }
 
 TEST(IncrementalClip, goes_on_to_the_next_format_after_one_that_gave_run_after_run_of_nothing_and_then_ended) {
@@ -805,7 +827,7 @@ TEST(IncrementalClip, tells_of_a_job_that_failed_and_not_of_one_turned_away_as_i
         MockClock clock;
         Gate told;
         // What a decoder is not to throw: it ends the job, not the worker.
-        IncrementalClip clip("mus", {[]() -> std::unique_ptr<IAudioDecoder> { throw 1; }}, jobs, clock);
+        IncrementalClip clip("mus", {{[]() -> std::unique_ptr<IAudioDecoder> { throw 1; }}}, jobs, clock);
         clip.tellWhenJobFinished([&told]() { told.open(); });
 
         clip.refill(0.0f, 1.0f, false);

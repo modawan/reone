@@ -162,9 +162,9 @@ private:
 };
 
 IncrementalClip::Source TestSound::source() {
-    return [sound = shared_from_this()]() {
+    return {[sound = shared_from_this()]() {
         return std::make_unique<Decoder>(sound);
-    };
+    }};
 }
 
 ByteBuffer TestSound::samples() const {

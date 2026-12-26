@@ -100,6 +100,15 @@ ResType typeOf(SoundFormat format) {
     }
 }
 
+/**
+ * Whether a clip that decodes to no samples is, in a format, a clip with
+ * nothing to hear in it. A WAV of no samples is one: it is how a sound is
+ * silenced. An MP3 or a FLAC that comes to nothing has not decoded.
+ */
+bool isSilentWhenEmpty(SoundFormat format) {
+    return format == SoundFormat::Wav;
+}
+
 /** Where a clip's resource is found. */
 struct ClipPlace {
     bool streamed {false};
@@ -204,9 +213,7 @@ public:
 
     /** Goes on from what the bytes next() read decoded to. */
     void decoded(std::shared_ptr<AudioClip> clip) {
-        // A WAV of no samples is a clip with nothing to hear in it. An MP3 or
-        // a FLAC that comes to nothing has not decoded.
-        if (clip && (clip->getFrameCount() > 0 || _formats[_at] == SoundFormat::Wav)) {
+        if (clip && (clip->getFrameCount() > 0 || isSilentWhenEmpty(_formats[_at]))) {
             _clip = std::move(clip);
             _ended = true;
             return;
@@ -515,9 +522,10 @@ std::shared_ptr<IncrementalClip> AudioClips::open(const std::string &key) {
             opened = reads.open(_resources, id).resource;
         }
         if (opened) {
-            sources.push_back([bytes = std::move(opened->bytes), format]() {
+            auto open = [bytes = std::move(opened->bytes), format]() {
                 return std::make_unique<OpenedClipDecoder>(bytes, format);
-            });
+            };
+            sources.push_back({std::move(open), isSilentWhenEmpty(format)});
         }
     }
     if (sources.empty()) {
