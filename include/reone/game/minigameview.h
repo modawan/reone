@@ -131,7 +131,7 @@ private:
     const OneShot *oneShot(const scene::ModelSceneNode &model) const;
     void removePending(const scene::ModelSceneNode &model, const std::string &name);
     const std::set<uint16_t> &nodeSet(const graphics::Animation &anim);
-    void start(scene::ModelSceneNode &model, graphics::Animation &anim, bool looping);
+    void start(scene::ModelSceneNode &model, const std::shared_ptr<graphics::Animation> &anim, bool looping);
 };
 
 } // namespace game

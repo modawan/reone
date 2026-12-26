@@ -1670,8 +1670,7 @@ void Creature::updateModel() {
     // A world-space clip of an animated cutscene carries over too, from the
     // time it reached. A stunt model's clip plays on as it was; a clip of the
     // creature's own chain comes from the new chain, at that chain's scale.
-    Animation *cutsceneClip = nullptr;
-    std::shared_ptr<Animation> replacementClip;
+    std::shared_ptr<Animation> cutsceneClip;
     AnimationProperties cutsceneProperties;
     if (holdsCutsceneAnimation()) {
         if (const auto base = model->baseAnimationChannel()) {
@@ -1679,9 +1678,8 @@ void Creature::updateModel() {
             cutsceneClip = channel.anim;
             cutsceneProperties = channel.properties;
             cutsceneProperties.startTime = channel.time;
-            if (model->model().getAnimation(channel.anim->name()).get() == channel.anim) {
-                replacementClip = replacement->getAnimation(channel.anim->name());
-                cutsceneClip = replacementClip.get();
+            if (model->model().getAnimation(channel.anim->name()) == channel.anim) {
+                cutsceneClip = replacement->getAnimation(channel.anim->name());
                 cutsceneProperties.scale = 0.0f;
             }
         }
@@ -1718,7 +1716,7 @@ void Creature::updateModel() {
         playScriptAnimation(getScriptAnimation(*heldLoop), heldSpeed);
     }
     if (cutsceneClip) {
-        model->playAnimation(*cutsceneClip, nullptr, cutsceneProperties);
+        model->playAnimation(cutsceneClip, nullptr, cutsceneProperties);
     }
     if (!heldLoop && !cutsceneClip) {
         updateModelAnimation();
@@ -3486,7 +3484,7 @@ void Creature::updateModelAnimation() {
                    id == kInjuredWalkAnimationId || id == kInjuredRunAnimationId) {
             const MovementClip clip = movementClip(*model);
             const auto base = model->baseAnimationChannel();
-            if (clip.id != id || (clip.anim && base && base->get().anim != clip.anim.get())) {
+            if (clip.id != id || (clip.anim && base && base->get().anim != clip.anim)) {
                 _animDirty = true;
             } else if (clip.anim) {
                 model->setAnimationSpeed(clip.anim->name(), clip.speed);
@@ -3584,11 +3582,11 @@ void Creature::updateModelAnimation() {
         properties.speed = movementClipSpeed;
         // A new loop starts as far through as the loop it replaces was.
         const auto base = model->baseAnimationChannel();
-        if (base && base->get().anim != anim.get() && (base->get().properties.flags & AnimationFlags::loop) &&
+        if (base && base->get().anim != anim && (base->get().properties.flags & AnimationFlags::loop) &&
             base->get().anim->length() > 0.0f) {
             properties.startTime = base->get().time / base->get().anim->length() * anim->length();
         }
-        model->playAnimation(*anim, nullptr, properties);
+        model->playAnimation(anim, nullptr, properties);
     }
     if (newLoop) {
         presentEquippedItems(anim->name());
@@ -3754,7 +3752,7 @@ void Creature::returnToStoredLoop() {
     }
     if (!current) {
         if (_storedLoop->external) {
-            model->playAnimation(*_storedLoop->external, nullptr, _storedLoop->properties);
+            model->playAnimation(_storedLoop->external, nullptr, _storedLoop->properties);
         } else {
             model->playAnimation(_storedLoop->clip, nullptr, _storedLoop->properties);
         }
@@ -5478,7 +5476,7 @@ bool Creature::playAnimation(const std::shared_ptr<Animation> &anim, AnimationPr
         }
         auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
         if (model) {
-            model->playAnimation(*anim, nullptr, properties);
+            model->playAnimation(anim, nullptr, properties);
             presentEquippedItems(anim->name());
         }
         setAnimationSource(AnimationSource());
@@ -5518,7 +5516,7 @@ bool Creature::playExternalAnimation(const std::shared_ptr<Animation> &anim, Ani
             if (fireForget && base && boost::iequals(base->get().anim->name(), anim->name())) {
                 model->removeAnimation(anim->name());
             }
-            model->playAnimation(*anim, nullptr, properties);
+            model->playAnimation(anim, nullptr, properties);
             presentEquippedItems(anim->name());
         }
         // A clip the conversation owns counts as a dialog animation.

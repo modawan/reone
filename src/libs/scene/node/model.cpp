@@ -537,15 +537,15 @@ void ModelSceneNode::clearBumpedOutShell() {
 void ModelSceneNode::playAnimation(const std::string &name, std::shared_ptr<LipAnimation> lipAnim, AnimationProperties properties) {
     auto anim = _model->getAnimation(name);
     if (anim) {
-        playAnimation(*anim, std::move(lipAnim), std::move(properties));
+        playAnimation(std::move(anim), std::move(lipAnim), std::move(properties));
     }
 }
 
-void ModelSceneNode::playAnimation(Animation &anim, std::shared_ptr<LipAnimation> lipAnim, AnimationProperties properties) {
+void ModelSceneNode::playAnimation(std::shared_ptr<Animation> anim, std::shared_ptr<LipAnimation> lipAnim, AnimationProperties properties) {
     // An animation of this model's chain plays at the chain's scale for it; a
     // caller playing an animation of another model gives that model's scale.
     if (properties.scale == 0.0f) {
-        properties.scale = _model->animationScaleFor(anim);
+        properties.scale = _model->animationScaleFor(*anim);
     }
 
     if (properties.flags & AnimationFlags::layer) {
@@ -553,7 +553,7 @@ void ModelSceneNode::playAnimation(Animation &anim, std::shared_ptr<LipAnimation
     } else {
         // Return if same animation is already playing
         auto base = baseAnimationChannel();
-        if (base && base->get().anim == &anim && base->get().lipAnim == lipAnim && base->get().properties == properties) {
+        if (base && base->get().anim == anim && base->get().lipAnim == lipAnim && base->get().properties == properties) {
             return;
         }
         playBase(anim, lipAnim, properties);
@@ -563,7 +563,7 @@ void ModelSceneNode::playAnimation(Animation &anim, std::shared_ptr<LipAnimation
     if (properties.flags & AnimationFlags::propagate) {
         forEachWorn([&](ModelSceneNode &attachedModel) {
             if (shouldReuseExternalAnimationForAttachment(
-                    anim, attachedModel, properties)) {
+                    *anim, attachedModel, properties)) {
                 // External stunt models include facial tracks for the live
                 // appearance head, but that head has no local stunt clip.
                 // Reuse the proxy animation where its nodes pair with the
@@ -578,7 +578,7 @@ void ModelSceneNode::playAnimation(Animation &anim, std::shared_ptr<LipAnimation
             // attachment's own animation plays at its own chain's scale.
             auto attachedProperties = properties;
             attachedProperties.scale = 0.0f;
-            attachedModel.playAnimation(anim.name(), lipAnim, std::move(attachedProperties));
+            attachedModel.playAnimation(anim->name(), lipAnim, std::move(attachedProperties));
         });
     }
 }
@@ -599,10 +599,10 @@ void ModelSceneNode::AnimationChannel::startAt(float startTime) {
 // that has finished and is blending out blends back in from its current
 // weight, a loop asked for again going on from where it is and anything else
 // starting over.
-void ModelSceneNode::playLayer(Animation &anim, std::shared_ptr<LipAnimation> lipAnim, AnimationProperties properties) {
+void ModelSceneNode::playLayer(const std::shared_ptr<Animation> &anim, std::shared_ptr<LipAnimation> lipAnim, AnimationProperties properties) {
     const size_t layers = layerCount();
     for (size_t i = 0; i < layers; ++i) {
-        if (_animChannels[i].anim != &anim) {
+        if (_animChannels[i].anim != anim) {
             continue;
         }
         AnimationChannel running = std::move(_animChannels[i]);
@@ -625,7 +625,7 @@ void ModelSceneNode::playLayer(Animation &anim, std::shared_ptr<LipAnimation> li
 
 // Anything but a layer replaces or blends into the base channels only; the
 // layers stay on top of it.
-void ModelSceneNode::playBase(Animation &anim, std::shared_ptr<LipAnimation> lipAnim, AnimationProperties properties) {
+void ModelSceneNode::playBase(const std::shared_ptr<Animation> &anim, std::shared_ptr<LipAnimation> lipAnim, AnimationProperties properties) {
     const size_t layers = layerCount();
     std::deque<AnimationChannel> layerChannels(
         std::make_move_iterator(_animChannels.begin()),
@@ -778,7 +778,7 @@ bool ModelSceneNode::restartAnimation(const std::string &name) {
         return false;
     }
     auto channel = std::find_if(_animChannels.begin(), _animChannels.end(), [&](const auto &channel) {
-        return channel.anim == anim.get();
+        return channel.anim == anim;
     });
     if (channel == _animChannels.end()) {
         return false;

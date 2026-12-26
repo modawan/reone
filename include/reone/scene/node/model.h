@@ -137,7 +137,7 @@ public:
     };
 
     struct AnimationChannel {
-        graphics::Animation *anim;
+        std::shared_ptr<graphics::Animation> anim;
         std::shared_ptr<graphics::LipAnimation> lipAnim;
         AnimationProperties properties;
         float time {0.0f};
@@ -152,8 +152,8 @@ public:
         std::vector<std::optional<glm::mat4>> shownByIndex; /**< a layer's result last frame at each node it moved, by the node's index, before newer layers */
         std::vector<AnimationState> shownValuesByIndex;     /**< a layer's values last frame at each node it keyed them on, by the node's index, before newer layers */
 
-        AnimationChannel(graphics::Animation &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties) :
-            anim(&anim),
+        AnimationChannel(std::shared_ptr<graphics::Animation> anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties) :
+            anim(std::move(anim)),
             lipAnim(std::move(lipAnim)),
             properties(std::move(properties)) {
             startAt(this->properties.startTime);
@@ -306,7 +306,7 @@ public:
     // Animation
 
     void playAnimation(const std::string &name, std::shared_ptr<graphics::LipAnimation> lipAnim = nullptr, AnimationProperties properties = AnimationProperties());
-    void playAnimation(graphics::Animation &anim, std::shared_ptr<graphics::LipAnimation> lipAnim = nullptr, AnimationProperties properties = AnimationProperties());
+    void playAnimation(std::shared_ptr<graphics::Animation> anim, std::shared_ptr<graphics::LipAnimation> lipAnim = nullptr, AnimationProperties properties = AnimationProperties());
     bool restartAnimation(const std::string &name);
     /**
      * Let the channels under the layers that loop the named animation, here
@@ -581,9 +581,9 @@ private:
     // Animation
 
     /** Plays \p anim as a layer over the base channels. */
-    void playLayer(graphics::Animation &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties);
+    void playLayer(const std::shared_ptr<graphics::Animation> &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties);
     /** Plays \p anim in the base channels, under the layers. */
-    void playBase(graphics::Animation &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties);
+    void playBase(const std::shared_ptr<graphics::Animation> &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties);
     /** The number of layers leading the channels. */
     size_t layerCount() const;
 
