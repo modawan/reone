@@ -17,10 +17,10 @@
 
 #pragma once
 
-#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "reone/graphics/animation.h"
@@ -98,40 +98,31 @@ public:
         const MeshSceneNode *mesh {nullptr};
     };
 
-    struct AnimationStateFlags {
-        static constexpr int transform = 1;
+    /** A node's place, turn and size, as its parent has them. */
+    struct NodePose {
+        glm::vec3 translation {0.0f};
+        glm::quat rotation {1.0f, 0.0f, 0.0f, 0.0f};
+        glm::vec3 scale {1.0f};
     };
 
-    /** The most values other than the transform an animation keys on one kind of part. */
-    static constexpr size_t kMaxAnimatedFloats = 26;
-    static constexpr size_t kMaxAnimatedVectors = 3;
-
-    /**
-     * What an animation keys on a part of a model: its transform, and the
-     * values its kind of part takes besides (animatedKeys in model.cpp),
-     * each held at its place in the kind's list with a bit in a mask.
-     */
-    struct AnimationState {
-        int flags {0};
-        glm::mat4 transform {1.0f};
-        uint32_t floatsKeyed {0};
-        uint32_t vectorsKeyed {0};
-        std::array<float, kMaxAnimatedFloats> floats {};
-        std::array<glm::vec3, kMaxAnimatedVectors> vectors {};
-    };
-
-    /**
-     * What a clip keys on one node of the model: the tracks of its transform,
-     * each null if the clip has none, and those of the values its kind of part
-     * takes, each with its place in the kind's list.
-     */
+    /** The tracks of a node's transform in a clip, each null if the clip has none. */
     struct NodeTracks {
-        uint32_t index {0}; /**< the node's (ModelNode::index) */
+        uint32_t node {0}; /**< by its index (ModelNode::index) */
         const graphics::AnimationTree::Track *position {nullptr};
         const graphics::AnimationTree::Track *orientation {nullptr};
         const graphics::AnimationTree::Track *scale {nullptr};
-        std::vector<std::pair<size_t, const graphics::AnimationTree::Track *>> floats;
-        std::vector<std::pair<size_t, const graphics::AnimationTree::Track *>> vectors;
+    };
+
+    /** The track of a value a clip keys on a part besides its transform. */
+    struct ValueTrack {
+        uint32_t value {0}; /**< by its place among the model's animated values */
+        const graphics::AnimationTree::Track *track {nullptr};
+    };
+
+    /** What a clip keys on the model. */
+    struct ClipTracks {
+        std::vector<NodeTracks> nodes; /**< by ascending index */
+        std::vector<ValueTrack> values;
     };
 
     struct AnimationChannel {
@@ -140,15 +131,13 @@ public:
         AnimationProperties properties;
         float time {0.0f};
         bool startEventsDue {false}; /**< the channel has yet to move, and passes the events at the end it starts from when it does */
-        std::optional<std::vector<NodeTracks>> tracks; /**< the nodes the clip keys, found when it first poses the model */
-        std::vector<AnimationState> stateByIndex;      /**< what the clip last gave each node, or what a replaced blend held it at, by the node's index; empty before the clip poses the model */
+        std::optional<ClipTracks> tracks; /**< found when the clip first poses the model */
         bool freeze {false};     /**< channel time is not to be updated */
-        bool transition {false}; /**< blending in over the channel beneath */
+        bool transition {false}; /**< blending in from where the nodes stood */
         bool finished {false};   /**< finished channels will be erased from the queue */
-        float weight {1.0f};     /**< how far a layer pulls the nodes toward its own state, or how far through its transition a channel blending in is */
-        float pull {0.0f};       /**< share of the rest of their way a channel blending in, or a layer over nodes nothing beneath animates, pulls its nodes this frame */
-        std::vector<std::optional<glm::mat4>> shownByIndex; /**< a layer's result last frame at each node it moved, by the node's index, before newer layers */
-        std::vector<AnimationState> shownValuesByIndex;     /**< a layer's values last frame at each node it keyed them on, by the node's index, before newer layers */
+        float weight {0.0f};     /**< how far the channel has come in, from none before it first moves to in full; a layer mixes by it over what the base clips move */
+        float left {1.0f};       /**< how much of the way from where they stood the nodes the channel pulls have yet to go */
+        float wayTime {0.0f};    /**< the time of the clip by which those nodes pick their way round */
 
         AnimationChannel(std::shared_ptr<graphics::Animation> anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties) :
             anim(std::move(anim)),
@@ -157,6 +146,10 @@ public:
             startAt(this->properties.startTime);
         }
 
+        bool isLayer() const { return (properties.flags & AnimationFlags::layer) != 0; }
+        /** Whether the channel has moved since it was made, and so shows. */
+        bool shows() const { return weight > 0.0f || left < 1.0f; }
+
         /**
          * Puts the channel at a time from its start, a looping one's taken
          * round its length. At none it starts from its start, which is its end
@@ -164,6 +157,10 @@ public:
          * moves.
          */
         void startAt(float startTime);
+        /** Has the nodes it pulls start from where they stand now. */
+        void startPull();
+        /** Its time \p dt seconds on, and whether a loop runs past an end on the way. */
+        std::pair<float, bool> timeAfter(float dt) const;
     };
 
     ModelSceneNode(
@@ -526,20 +523,31 @@ private:
     bool _skipTransitions {false};
 
     /**
-     * Each node's pose beneath the layers last frame: what the base channels
-     * gave it or, where nothing animated it, where it stood. Blends pull from
-     * it, so the layers over a node do not feed back into them. By the
-     * node's index.
+     * Where a node stood when the clips that move it last changed: beneath the
+     * layers if a base clip has ever moved it, and otherwise where the lowest
+     * layer that stayed had it, or the last to go left it.
      */
-    std::vector<std::optional<glm::mat4>> _basePoseByIndex;
+    struct StoodNode {
+        uint32_t node {0}; /**< by its index (ModelNode::index) */
+        bool base {false}; /**< a base clip has moved it */
+        NodePose pose;
+    };
+
+    /** A value besides the transform that a clip has keyed on a part, and what it was, as StoodNode has it for a node. */
+    struct AnimatedValue {
+        uint32_t node {0}; /**< by its index (ModelNode::index) */
+        graphics::ControllerType type {0};
+        bool vector {false}; /**< three numbers, or one, kept in the first */
+        bool base {false};   /**< a base clip has changed it */
+        glm::vec3 stood {0.0f};
+    };
 
     /**
-     * Each part's values beneath the layers last frame, as its pose is kept
-     * in _basePoseByIndex: what the base channels gave a value or, where none
-     * keyed it, what the part showed. By the node's index; the transform is
-     * not used.
+     * The nodes that clips have moved, but for those that a base clip in full
+     * moves. Any other stands as the model has it.
      */
-    std::vector<AnimationState> _baseValuesByIndex;
+    std::vector<StoodNode> _stood;
+    std::vector<AnimatedValue> _values;
 
     // END Animation
 
@@ -578,27 +586,38 @@ private:
 
     // Animation
 
+    struct Posing;
+
     /** Plays \p anim as a layer over the base channels. */
     void playLayer(const std::shared_ptr<graphics::Animation> &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties);
     /** Plays \p anim in the base channels, under the layers. */
     void playBase(const std::shared_ptr<graphics::Animation> &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties);
     /** The number of layers leading the channels. */
     size_t layerCount() const;
+    /** Takes out the channels that \p goes picks. Whether there were any. */
+    bool eraseChannels(FunctionRef<bool(const AnimationChannel &)> goes);
 
     void updateAnimations(float dt);
     void updateAnimationChannel(AnimationChannel &channel, float dt);
     void rearmSingleEmitters(const std::string &animationRoot);
     /** Adds the tracks the animation's node at \p animIndex and those below it have for \p modelNode and those below it. */
-    void matchTracks(const graphics::ModelNode &modelNode, const graphics::AnimationTree &animTree, uint32_t animIndex, std::vector<NodeTracks> &tracks) const;
-    void computeAnimationStates(AnimationChannel &channel);
-    void applyAnimationStates(size_t layers);
-    /** A node's pose beneath the layers last frame (see _basePoseByIndex). */
-    glm::mat4 basePose(uint32_t index, const SceneNode &node) const;
+    void matchTracks(const graphics::ModelNode &modelNode, const graphics::AnimationTree &animTree, uint32_t animIndex, ClipTracks &tracks);
+    /** The place in _values of a value of a part, which is added there if no clip has keyed it before. */
+    uint32_t valueIndex(uint32_t node, graphics::ControllerType type, bool vector);
+
     /**
-     * Gives \p into every value but the transform that \p from keys; with
-     * \p onlyMissing, only those \p into does not key yet.
+     * Notes where the nodes and values that clips have moved stand, for what
+     * moves them next to start from. Call it before the clips change; \p goes
+     * picks those that go, start over or change places.
      */
-    static void takeAnimationStates(AnimationState &into, const AnimationState &from, bool onlyMissing);
+    void settle(FunctionRef<bool(const AnimationChannel &)> goes);
+    /** Poses the nodes and sets the values as the clips have them now. */
+    void pose();
+    /** Finds the tracks of the channels that show, and gives every node and value where it stood. The next call reuses what it returns. */
+    Posing &startPosing();
+    void layBaseClips(Posing &posing) const;
+    /** Lays what a clip keys over what is there, and with \p note notes that as where it stands. Whether it moved the model's root. */
+    bool layClip(const AnimationChannel &clip, Posing &posing, bool note) const;
 
     static AnimationBlendMode getAnimationBlendMode(int flags);
 
