@@ -24,12 +24,14 @@
 #include "../fixtures/scene.h"
 
 #include "reone/game/game.h"
+#include "reone/game/location.h"
 #include "reone/game/object.h"
 #include "reone/game/object/area.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/door.h"
 #include "reone/game/object/placeable.h"
 #include "reone/game/room.h"
+#include "reone/game/script/routines.h"
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/texture.h"
@@ -37,6 +39,7 @@
 #include "reone/scene/collision.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/walkmesh.h"
+#include "reone/script/executioncontext.h"
 #include "reone/system/exception/validation.h"
 
 using namespace reone;
@@ -452,6 +455,59 @@ TEST(Area, sound_obstruction_counts_an_object_once_where_the_line_enters_it) {
     EXPECT_FLOAT_EQ(obstructionThrough({{door.get()}, {door.get(), false}}), 0.55f);
     // A sound inside its own placeable only leaves it.
     EXPECT_FLOAT_EQ(obstructionThrough({{placeable.get(), false}}), 0.0f);
+}
+
+// A mine and most Force powers that spread ask for only what can be seen from
+// where they go off, and hurt no one behind a wall.
+TEST(Area, a_search_for_what_can_be_seen_leaves_out_what_a_wall_hides) {
+    AreaFixture fixture;
+    TestGameModule::setActiveModuleArea(*fixture.game, fixture.area);
+    const auto addCreature = [&fixture](float x) {
+        auto creature = fixture.game->newCreature();
+        creature->setPosition(glm::vec3(x, 0.0f, 0.0f));
+        fixture.area->add(creature);
+        return creature->id();
+    };
+    const uint32_t shown = addCreature(1.0f);
+    const uint32_t hidden = addCreature(3.0f);
+    static constexpr float kWallAt = 2.0f;
+    ON_CALL(fixture.sceneGraph, testLineOfSight(_, _, _))
+        .WillByDefault(Invoke([](const glm::vec3 &from, const glm::vec3 &to, scene::Collision &collision) {
+            if ((from.x < kWallAt) == (to.x < kWallAt)) {
+                return false;
+            }
+            collision.user = nullptr;
+            collision.intersection = glm::mix(from, to, (kWallAt - from.x) / (to.x - from.x));
+            return true;
+        }));
+    Routines routines(resource::GameID::KotOR, fixture.game.get(), &fixture.engine.services());
+    routines.init();
+    // What a script finds that goes through everyone around the origin.
+    const auto find = [&routines](bool firstAsksForSight, bool nextAsksForSight) {
+        script::ExecutionContext execution;
+        execution.routines = &routines;
+        execution.instructionsRun = std::make_shared<int>(0);
+        std::vector<uint32_t> found;
+        const auto search = [&](const std::string &name, bool asksForSight) {
+            const std::vector<script::Variable> args {
+                script::Variable::ofInt(static_cast<int>(Shape::Sphere)),
+                script::Variable::ofFloat(5.0f),
+                script::Variable::ofLocation(std::make_shared<Location>(glm::vec3(0.0f), 0.0f)),
+                script::Variable::ofInt(asksForSight ? 1 : 0),
+                script::Variable::ofInt(static_cast<int>(ObjectType::Creature))};
+            return routines.get(routines.getIndexByName(name)).invoke(args, execution).objectId;
+        };
+        for (uint32_t id = search("GetFirstObjectInShape", firstAsksForSight); id != script::kObjectInvalid && found.size() < 3;
+             id = search("GetNextObjectInShape", nextAsksForSight)) {
+            found.push_back(id);
+        }
+        return found;
+    };
+
+    EXPECT_THAT(find(true, true), ElementsAre(shown));
+    EXPECT_THAT(find(false, false), ElementsAre(shown, hidden));
+    // A search keeps to what it was begun with.
+    EXPECT_THAT(find(false, true), ElementsAre(shown, hidden));
 }
 
 TEST(Area, a_placed_creature_keeps_a_walkable_spot_near_a_wall) {

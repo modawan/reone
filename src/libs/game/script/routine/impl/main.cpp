@@ -1713,15 +1713,31 @@ static bool matchesShape(
     throw RoutineArgumentException("Invalid shape");
 }
 
+// Whether an object can be seen from the point a shape spreads from, past
+// neither walls nor closed doors. The line is tried both ways: one that starts
+// inside the caller's own walkmesh, as an exploding locker's does, meets that
+// first and tells nothing of what stands beyond it.
+static bool isShapeLineClear(
+    const Area &area,
+    const glm::vec3 &source,
+    const Object &object,
+    const std::shared_ptr<Object> &caller) {
+
+    const glm::vec3 lift {0.0f, 0.0f, Object::kEyeHeight};
+    const glm::vec3 from {source + lift};
+    const glm::vec3 to {object.position() + lift};
+    return area.isEyeLineClear(from, to, getOptionalObject(caller), object) &&
+           area.isEyeLineClear(to, from, getOptionalObject(caller), object);
+}
+
 static Variable getObjectInShape(
     const std::vector<Variable> &args, const RoutineContext &ctx, bool first) {
     int shapeValue = getInt(args, 0);
     float size = getFloat(args, 1);
     auto target = getLocationArgument(args, 2);
-    int lineOfSight = getIntOrElse(args, 3, 0);
+    const bool lineOfSight = getIntOrElse(args, 3, 0) != 0;
     int objectFilter = getIntOrElse(args, 4, 1);
     glm::vec3 suppliedOrigin = getVectorOrElse(args, 5, glm::vec3(0.0f));
-    (void)lineOfSight; // The argument is accepted but does not affect filtering.
 
     // A shape number past the spell cone is tested as a sphere.
     auto shape = shapeValue >= static_cast<int>(Shape::SpellCylinder) && shapeValue <= static_cast<int>(Shape::SpellCone)
@@ -1729,7 +1745,7 @@ static Variable getObjectInShape(
                      : Shape::Sphere;
     ShapeParams params = getShapeParams(size, target);
     glm::vec3 origin = getShapeOrigin(shape, suppliedOrigin, ctx);
-    const Area::ShapeQuery query {shapeValue, size, params.target, origin, objectFilter};
+    const Area::ShapeQuery query {shapeValue, size, params.target, origin, objectFilter, lineOfSight};
     auto area = ctx.game.module()->area();
 
     float minX = params.target.x - size;
@@ -1747,14 +1763,20 @@ static Variable getObjectInShape(
         maxX = *std::max_element(std::begin(corners), std::end(corners));
     }
 
+    // A sphere and a cube spread from their middle, the rest from where they
+    // start.
+    const glm::vec3 source {shape == Shape::Sphere || shape == Shape::Cube ? params.target : origin};
+    const auto caller = getCallerOrNull(ctx);
+
     // OBJECT_TYPE_ALL takes every object; any other filter takes the placed
     // object types it names, creature to sound.
     const int all = static_cast<int>(ObjectType::All);
-    auto object = area->getObjectInShape(ctx.execution, query, first, minX, maxX, [&](const Object &entry) {
+    auto object = area->getObjectInShape(ctx.execution, query, first, minX, maxX, [&](const Object &entry, bool sightNeeded) {
         const int type = static_cast<int>(entry.type());
         const bool placedType = type >= static_cast<int>(ObjectType::Creature) && type <= static_cast<int>(ObjectType::Sound);
         return ((placedType && (type & objectFilter) != 0) || (objectFilter & all) == all) &&
-               matchesShape(shape, entry.position(), params, origin);
+               matchesShape(shape, entry.position(), params, origin) &&
+               (!sightNeeded || isShapeLineClear(*area, source, entry, caller));
     });
     return Variable::ofObject(object ? object->get().id() : script::kObjectInvalid);
 }

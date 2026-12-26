@@ -1192,7 +1192,7 @@ void Area::updateObjectSpatialIndex(Object &object) {
 
 std::optional<std::reference_wrapper<Object>> Area::getObjectInShape(
     const script::ExecutionContext &run, const ShapeQuery &query, bool first, float minX, float maxX,
-    const std::function<bool(const Object &)> &matches) {
+    const std::function<bool(const Object &, bool lineOfSight)> &matches) {
     // The searches of a run end with it.
     _shapeSearches.erase(std::remove_if(_shapeSearches.begin(), _shapeSearches.end(),
                                         [](const auto &search) { return search.runCount.expired(); }),
@@ -1216,19 +1216,21 @@ std::optional<std::reference_wrapper<Object>> Area::getObjectInShape(
         current.next = static_cast<size_t>(begin - _objectsByX.begin());
     } else {
         current.next = search->next;
+        current.query.lineOfSight = search->query.lineOfSight;
     }
     if (search != _shapeSearches.rend()) {
         _shapeSearches.erase(std::next(search).base());
     }
     _shapeSearches.push_back(std::move(current));
 
+    const bool lineOfSight = _shapeSearches.back().query.lineOfSight;
     size_t &next = _shapeSearches.back().next;
     for (size_t index = next; index < _objectsByX.size(); ++index) {
         Object *object = _objectsByX[index];
         if (object->position().x > maxX) {
             break;
         }
-        if (matches(*object)) {
+        if (matches(*object, lineOfSight)) {
             next = index + 1;
             return *object;
         }
