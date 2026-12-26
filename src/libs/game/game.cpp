@@ -6806,10 +6806,7 @@ void Game::renderGlobalFade() {
     if (alpha <= 0.0f) {
         return;
     }
-    // Compatibility approximation: color, then blackfill.
-    for (auto color : {_globalFade.color(), glm::vec3(0.0f)}) {
-        renderScreenFill(color, alpha);
-    }
+    renderScreenFill(_globalFade.color(), alpha);
 }
 
 void Game::renderScreenFill(const glm::vec3 &color, float alpha) {
