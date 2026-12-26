@@ -196,6 +196,11 @@ void uniwalkFinalize(struct Uniwalk &uni) {
     std::multimap<float, uint32_t> kept;
     for (uint32_t i = 0; i < uni.vertices.size(); ++i) {
         const glm::vec3 &vertex = uni.vertices[i];
+        // A vertex without finite coordinates is close to none, and one that is
+        // not a number has no place in the order the others are found by.
+        if (!std::isfinite(vertex.x) || !std::isfinite(vertex.y) || !std::isfinite(vertex.z)) {
+            continue;
+        }
         const auto end = kept.upper_bound(vertex.x + 2.0f * eps);
         for (auto it = kept.lower_bound(vertex.x - 2.0f * eps); it != end; ++it) {
             const uint32_t j = it->second;
