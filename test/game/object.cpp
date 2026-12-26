@@ -1954,7 +1954,7 @@ TEST(Creature, should_return_a_finished_external_animation_to_the_pause) {
     properties.scale = 1.0f;
 
     // The clip blends in over its transition time, here none, so it shows in
-    // full at once; the clip it replaced goes at the next update.
+    // full at once.
     ASSERT_TRUE(creature.playExternalAnimation(first, properties));
     modelNode->update(0.4f);
     ASSERT_FALSE(modelNode->animationChannels().empty());
@@ -2461,7 +2461,8 @@ TEST(DialogGUI, should_return_a_finished_cut_clip_to_the_pause_until_the_next_au
     owner->update(0.0f);
 
     // Having finished, it returns to the state-driven pause, which blends in.
-    ASSERT_EQ(node->animationChannels().size(), 2);
+    ASSERT_EQ(node->animationChannels().size(), 1);
+    EXPECT_TRUE(node->animationChannels().front().transition);
     EXPECT_FALSE(node->isAnimationFinished());
     EXPECT_EQ(node->activeAnimationName(), "cpause1");
     EXPECT_EQ(node->animationChannels().front().anim, idle);
