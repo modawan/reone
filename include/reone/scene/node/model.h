@@ -433,7 +433,7 @@ public:
     void setLookAtPoint(const glm::vec3 &point);
     /**
      * Let the bone go: it turns back to rest over a quarter second, if the
-     * look said so, then eases into its animated pose over an eighth.
+     * look said so, then eases into its animated pose over a quarter second.
      */
     void endLookAt();
 

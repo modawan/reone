@@ -790,9 +790,9 @@ void ModelSceneNode::updateAnimations(float dt) {
 
 // Head look-at
 
+// The time constant of a look's turn, and how long a bone let go takes to turn
+// to rest and to ease into its animated pose.
 static constexpr float kLookAtBlendTime = 0.25f;
-// How long a bone let go takes to ease into its animated pose.
-static constexpr float kLookAtReleaseTime = 0.125f;
 static constexpr float kMaxLookAtArc = 89.0f;
 // Shorter than this, a direction to look along has no length.
 static constexpr float kMinLookLength = 1e-4f;
@@ -871,7 +871,7 @@ void ModelSceneNode::applyLookAt(float dt) {
         if (look.returnTime < turnTime) {
             look.rotation = glm::slerp(look.returnFrom, rest, look.returnTime / turnTime);
         } else {
-            release = std::min(1.0f, (look.returnTime - turnTime) / kLookAtReleaseTime);
+            release = std::min(1.0f, (look.returnTime - turnTime) / kLookAtBlendTime);
             const glm::quat animated = bone.localTransform() == look.lastSet ? rest : shown.rotation;
             look.rotation = glm::slerp(look.returnViaRest ? rest : look.returnFrom, animated, release);
         }
