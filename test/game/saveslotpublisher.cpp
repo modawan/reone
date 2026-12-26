@@ -319,6 +319,25 @@ TEST(SaveSlotPublisher, publishes_k1_slot_with_deterministic_outer_topology) {
     EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
 }
 
+// Whoever saves can show it is still at work while the modules are read back.
+TEST(SaveSlotPublisher, tells_of_its_steps_as_it_checks_each_module_before_and_after_the_save_takes_its_place) {
+    PreparedSave prepared;
+    auto target = descriptor(prepared.rootDirectory.path / "slot-told");
+    auto input = prepared.input(target);
+    int before = 0;
+    int after = 0;
+    input.onStep = [&]() {
+        ++(std::filesystem::exists(target.directory) ? after : before);
+    };
+
+    auto result = SaveSlotPublisher().publish(std::move(input));
+
+    ASSERT_TRUE(result) << result.message;
+    const int modules = 3;
+    EXPECT_GE(before, modules);
+    EXPECT_GE(after, modules);
+}
+
 TEST(SaveSlotPublisher, publishes_k2_party_repository_topology_without_screenshot) {
     PreparedSave prepared(GameID::TSL);
     auto target = descriptor(prepared.rootDirectory.path / "slot-k2");

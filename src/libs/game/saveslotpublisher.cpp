@@ -694,7 +694,14 @@ ExpectedSlot compose(const SaveSlotPackageInput &input) {
 
 ValidatedSlot validateSlot(
     const std::filesystem::path &directory,
-    const ExpectedSlot *expected = nullptr) {
+    const ExpectedSlot *expected = nullptr,
+    const std::function<void()> &onStep = nullptr) {
+    const auto step = [&onStep]() {
+        if (onStep) {
+            onStep();
+        }
+    };
+    step();
     if (!std::filesystem::is_directory(directory) ||
         std::filesystem::is_symlink(directory)) {
         throw std::runtime_error("Published slot is not a safe directory");
@@ -732,6 +739,7 @@ ValidatedSlot validateSlot(
     for (const auto &id : state->resourceIds()) {
         if (id.type == ResType::Sav) {
             nestedModules += validateNestedModule(state->find(id)->data);
+            step();
         }
     }
     if (nestedModules == 0 && !nfo->findStruct("AUTOSAVEPARAMS")) {
@@ -747,6 +755,7 @@ ValidatedSlot validateSlot(
                     "Published file differs from prepared candidate: " + name);
             }
         }
+        step();
         std::set<ResourceId> actual(
             state->resourceIds().begin(), state->resourceIds().end());
         if (actual != expected->outerIds) {
@@ -1216,7 +1225,7 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
                 SaveSlotPublishError::CandidateValidationFailure,
                 "Injected failure before candidate validation");
         }
-        validateSlot(candidatePath, &expected);
+        validateSlot(candidatePath, &expected, input.onStep);
 
         TransactionMarker marker;
         marker.targetName = targetName;
@@ -1280,7 +1289,7 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
 
         ValidatedSlot published;
         try {
-            published = validateSlot(input.target.directory, &expected);
+            published = validateSlot(input.target.directory, &expected, input.onStep);
         } catch (const std::exception &e) {
             auto recovered = recoverInternal(input.target);
             (void)recovered;
