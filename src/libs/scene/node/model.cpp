@@ -615,19 +615,19 @@ void ModelSceneNode::playLayer(const std::shared_ptr<Animation> &anim, std::shar
         if (startOver) {
             running.startAt(0.0f);
         }
-        _animChannels.push_front(std::move(running));
+        _animChannels.insert(_animChannels.begin(), std::move(running));
         return;
     }
     AnimationChannel channel {anim, std::move(lipAnim), std::move(properties)};
     channel.weight = 0.0f;
-    _animChannels.push_front(std::move(channel));
+    _animChannels.insert(_animChannels.begin(), std::move(channel));
 }
 
 // Anything but a layer replaces or blends into the base channels only; the
 // layers stay on top of it.
 void ModelSceneNode::playBase(const std::shared_ptr<Animation> &anim, std::shared_ptr<LipAnimation> lipAnim, AnimationProperties properties) {
     const size_t layers = layerCount();
-    std::deque<AnimationChannel> layerChannels(
+    std::vector<AnimationChannel> layerChannels(
         std::make_move_iterator(_animChannels.begin()),
         std::make_move_iterator(_animChannels.begin() + static_cast<std::ptrdiff_t>(layers)));
     _animChannels.erase(_animChannels.begin(), _animChannels.begin() + static_cast<std::ptrdiff_t>(layers));
@@ -638,7 +638,7 @@ void ModelSceneNode::playBase(const std::shared_ptr<Animation> &anim, std::share
     case AnimationBlendMode::Single:
         // In Single mode, clear channels and add animation on top
         _animChannels.clear();
-        _animChannels.push_front(AnimationChannel(anim, lipAnim, properties));
+        _animChannels.insert(_animChannels.begin(), AnimationChannel(anim, lipAnim, properties));
         break;
 
     case AnimationBlendMode::Blend: {
@@ -669,7 +669,7 @@ void ModelSceneNode::playBase(const std::shared_ptr<Animation> &anim, std::share
             // A model moved to new staging starts the new clip in full.
             transition = !_skipTransitions;
         }
-        _animChannels.push_front(AnimationChannel(anim, lipAnim, properties));
+        _animChannels.insert(_animChannels.begin(), AnimationChannel(anim, lipAnim, properties));
         if (transition) {
             _animChannels[0].transition = true;
             _animChannels[0].weight = 0.0f;
@@ -686,7 +686,7 @@ void ModelSceneNode::playBase(const std::shared_ptr<Animation> &anim, std::share
         if (_animBlendMode != AnimationBlendMode::Overlay) {
             _animChannels.clear();
         }
-        _animChannels.push_front(AnimationChannel(anim, lipAnim, properties));
+        _animChannels.insert(_animChannels.begin(), AnimationChannel(anim, lipAnim, properties));
         break;
 
     default:
@@ -1236,8 +1236,6 @@ void ModelSceneNode::matchTracks(const ModelNode &modelNode, const AnimationTree
         const auto &animNode = animTree.nodes()[animIndex];
         NodeTracks node;
         node.index = modelNode.index();
-        node.restPosition = modelNode.restPosition();
-        node.restOrientation = modelNode.restOrientation();
         node.position = animTree.findTrack<glm::vec3>(animNode, ControllerTypes::position);
         node.orientation = animTree.findTrack<glm::quat>(animNode, ControllerTypes::orientation);
         node.scale = animTree.findTrack<float>(animNode, ControllerTypes::scale);
@@ -1292,8 +1290,9 @@ void ModelSceneNode::computeAnimationStates(AnimationChannel &channel) {
     channel.stateByIndex.resize(_nodes.size());
     for (const NodeTracks &node : *channel.tracks) {
         AnimationState &state = channel.stateByIndex[node.index];
-        glm::vec3 position(node.restPosition);
-        glm::quat orientation(node.restOrientation);
+        const ModelNode &modelNode = _nodes[node.index]->modelNode();
+        glm::vec3 position(modelNode.restPosition());
+        glm::quat orientation(modelNode.restOrientation());
         float scale = 1.0f;
         state.flags = 0;
         state.floatsKeyed = 0;
