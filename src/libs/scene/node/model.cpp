@@ -1669,19 +1669,14 @@ void ModelSceneNode::setAnimationTime(float time) {
         return;
     }
     auto &channel = _animChannels.front();
-    channel.time = time;
+    channel.time = glm::clamp(time, 0.0f, channelLength(channel));
     channel.startEventsDue = false;
-    bool looped = (channel.properties.flags & AnimationFlags::loop) != 0;
+    // The update takes finished clips off.
+    channel.finished = false;
     bool frozen = channel.freeze;
-    if (looped) {
-        channel.properties.flags ^= AnimationFlags::loop;
-    }
     channel.freeze = false;
     updateAnimations(0.0f);
     channel.freeze = frozen;
-    if (looped) {
-        channel.properties.flags |= AnimationFlags::loop;
-    }
 }
 
 void ModelSceneNode::setAnimationSpeed(const std::string &name, float speed) {
