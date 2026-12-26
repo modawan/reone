@@ -7470,6 +7470,20 @@ TEST(Creature, should_turn_in_place_once_for_a_turn_ordered_while_standing) {
     EXPECT_EQ("pause1", scene.node->activeAnimationName());
 }
 
+// Facings jump from half a turn left to half a turn right as they pass south.
+TEST(Creature, should_not_turn_in_place_for_a_small_turn_past_south) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+    scene.creature.setFacing(glm::radians(179.0f));
+
+    scene.creature.turnTo(glm::radians(-179.0f));
+    scene.creature.update(0.0f);
+
+    EXPECT_EQ("pause1", scene.node->activeAnimationName());
+}
+
 // The turn a creature takes as it sets off is part of its walk, and leaves no
 // turn in place to play once it stops.
 TEST(Creature, should_not_turn_in_place_after_setting_off_on_a_new_heading) {
