@@ -26,7 +26,6 @@ enum class SaveSlotPublishError {
     CandidateValidationFailure,
     TransactionFailure,
     PublishedValidationFailure,
-    ReopenFailure,
     CleanupFailure,
     RecoveryFailure,
 };
@@ -84,9 +83,11 @@ struct SaveSlotPackageInput {
     std::function<void(size_t, size_t)> onRecordWritten;
 
     /**
-     * Told between the steps of writing the save's files and of checking them,
-     * a saved module at a time, before the save takes its place and after. It
-     * must not throw: the save is in the middle of being put in place.
+     * Told between the steps of checking the save's files, a saved module at a
+     * time, before the save takes its place, and once more after it has, ahead
+     * of the last check. Nothing is told from that check on, so whatever is
+     * done here cannot come between it and the end of the save. It must not
+     * throw: the save is in the middle of being put in place.
      */
     std::function<void()> onStep;
 
@@ -116,8 +117,17 @@ struct SaveSlotPublishResult {
  * Snapshot capture, packaging, validation, publication, and runtime adoption
  * remain separate operations. This class mutates slot files only; it never
  * mutates Game, a runtime session, or the caller's committed state.
- * File streams are flushed and closed before validation. The current portable
- * stream abstraction does not claim a physical-device cache flush.
+ *
+ * A candidate's files are read back, compared with what was prepared and
+ * parsed. Once they have taken the target's place they are read again and
+ * compared with the same bytes, and the state returned is made of the bytes
+ * compared. A save that differs is taken out again and the one it replaced put
+ * back.
+ *
+ * Another process can still change the files after they are read: nothing
+ * locks them. File streams are flushed and closed before validation. The
+ * current portable stream abstraction does not claim a physical-device cache
+ * flush, so what a power failure leaves is not known.
  */
 class SaveSlotPublisher {
 public:
