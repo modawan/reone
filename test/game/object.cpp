@@ -4142,6 +4142,32 @@ TEST(CameraProjection, should_follow_a_resolution_change_after_all_camera_types_
     engine.options().graphics = originalGraphicsOptions;
 }
 
+TEST(ThirdPersonCamera, the_view_turns_the_short_way_round_to_circle_the_fallen) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    testSceneGraph(engine);
+    auto camera = game.newThirdPersonCamera({"", 3.2f, 83.0f, 0.45f, 55.0f});
+    camera->load();
+    // The view and the body are 20 degrees apart, on either side of the
+    // heading where the count of degrees wraps.
+    const auto heading = [](float degrees) {
+        return glm::rotate(glm::mat4(1.0f), glm::radians(degrees), glm::vec3(0.0f, 0.0f, 1.0f));
+    };
+    const glm::mat4 view {heading(-170.0f) * glm::rotate(glm::mat4(1.0f), glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f))};
+    auto fallen = game.newCreature();
+    fallen->setPosition(glm::vec3(heading(170.0f) * glm::vec4(0.0f, 5.0f, 0.0f, 1.0f)));
+
+    camera->startDeathOrbit(fallen, view);
+    camera->update(kReferenceFrameTime);
+
+    // In one reference frame it turns half of the way.
+    const glm::vec3 right {camera->cameraSceneNode()->localTransform()[0]};
+    const float turned = glm::degrees(std::acos(glm::clamp(glm::dot(right, glm::vec3(view[0])), -1.0f, 1.0f)));
+    EXPECT_GT(turned, 5.0f);
+    EXPECT_LT(turned, 15.0f);
+}
+
 TEST(PointerSelection, should_ignore_an_object_behind_the_camera) {
     TestEngine &engine = testEngine();
     StubConsole console;
