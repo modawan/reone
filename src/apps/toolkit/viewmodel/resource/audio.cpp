@@ -17,19 +17,16 @@
 
 #include "audio.h"
 
-#include "reone/audio/format/mp3decoder.h"
-#include "reone/audio/format/wavreader.h"
+#include "reone/tools/legacy/audio.h"
 
-using namespace reone::audio;
 using namespace reone::resource;
 
 namespace reone {
 
 void AudioResourceViewModel::openAudio(const ResourceId &id, IInputStream &audio) {
-    auto mp3DecoderFactory = Mp3DecoderFactory();
-    auto reader = WavReader(audio, mp3DecoderFactory);
-    auto decoder = reader.load();
-    _audioStream = decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
+    // What played before stops, whether this one can be decoded or not.
+    _audioStream = nullptr;
+    _audioStream = AudioTool::decode(audio, id.type);
 }
 
 } // namespace reone

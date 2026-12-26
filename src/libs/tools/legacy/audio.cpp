@@ -17,6 +17,10 @@
 
 #include "reone/tools/legacy/audio.h"
 
+#include "reone/audio/clip.h"
+#include "reone/audio/format/mp3decoder.h"
+#include "reone/audio/format/opener.h"
+#include "reone/audio/format/wavreader.h"
 #include "reone/system/binaryreader.h"
 #include "reone/system/exception/endofstream.h"
 #include "reone/system/exception/validation.h"
@@ -24,6 +28,7 @@
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stream/memoryoutput.h"
 
+using namespace reone::audio;
 using namespace reone::resource;
 
 namespace reone {
@@ -70,6 +75,17 @@ void AudioTool::unwrap(IInputStream &wav, IOutputStream &unwrapped, ResType &act
     int dataSize = static_cast<int>(filesize - reader.position());
     auto data = reader.readBytes(dataSize);
     unwrapped.write(&data[0], data.size());
+}
+
+bool AudioTool::isSound(ResType type) {
+    return type == ResType::Wav || type == ResType::Mp3;
+}
+
+std::shared_ptr<AudioClip> AudioTool::decode(IInputStream &sound, ResType type) {
+    auto mp3DecoderFactory = Mp3DecoderFactory();
+    auto assumed = type == ResType::Mp3 ? SoundFormat::Mp3 : SoundFormat::Wav;
+    auto decoder = openSound(sound, assumed, WavReader::kWholeRun, mp3DecoderFactory);
+    return decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
 }
 
 bool AudioTool::supports(Operation operation, const std::filesystem::path &input) const {
