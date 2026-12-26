@@ -600,6 +600,42 @@ TEST(SaveSlotPublisher, invalid_published_target_is_rejected_and_old_target_rest
     EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
 }
 
+// Any module, not only the one the player is in, and only once the save has
+// taken its place: the check before that saw it whole.
+TEST(SaveSlotPublisher, module_damaged_after_the_save_takes_its_place_restores_the_old_target) {
+    PreparedSave prepared;
+    auto target = descriptor(prepared.rootDirectory.path / "damaged-module");
+    auto oldArchive = outerBytes(
+        moduleBytes("area_b", 20, 30, "old"), "old");
+    makeSlot(target, oldArchive);
+    auto input = prepared.input(target);
+    bool damaged = false;
+    input.onStep = [&]() {
+        auto archive = readBytes(target.archive);
+        if (damaged || archive == oldArchive) {
+            return;
+        }
+        const std::string header {"GIT V3.2"};
+        const auto inactive = moduleBytes("area_a", 10, 20, "inactive-a");
+        auto module = std::search(
+            archive.begin(), archive.end(), inactive.begin(), inactive.end());
+        ASSERT_NE(module, archive.end());
+        auto git = std::search(module, archive.end(), header.begin(), header.end());
+        ASSERT_NE(git, archive.end());
+        *git = 'X';
+        writeBytes(target.archive, archive);
+        damaged = true;
+    };
+
+    auto result = SaveSlotPublisher().publish(std::move(input));
+
+    EXPECT_TRUE(damaged);
+    EXPECT_FALSE(result);
+    EXPECT_EQ(result.error, SaveSlotPublishError::PublishedValidationFailure);
+    EXPECT_EQ(readBytes(target.archive), oldArchive);
+    EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
+}
+
 TEST(SaveSlotPublisher, recovery_handles_candidate_backup_and_published_phases) {
     for (auto checkpoint : {
              SaveSlotPublishCheckpoint::AfterCandidateValidation,
