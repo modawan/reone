@@ -37,7 +37,8 @@ set(TESTS_HEADERS
     ${TESTS_SOURCE_DIR}/fixtures/resource.h
     ${TESTS_SOURCE_DIR}/fixtures/scene.h
     ${TESTS_SOURCE_DIR}/fixtures/script.h
-    ${TESTS_SOURCE_DIR}/fixtures/system.h)
+    ${TESTS_SOURCE_DIR}/fixtures/system.h
+    ${TESTS_SOURCE_DIR}/fixtures/vorbis.h)
 
 set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/audio/arbiter.cpp
@@ -48,9 +49,11 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/audio/format/flacdecoder.cpp
     ${TESTS_SOURCE_DIR}/audio/format/mp3decoder.cpp
     ${TESTS_SOURCE_DIR}/audio/format/opener.cpp
+    ${TESTS_SOURCE_DIR}/audio/format/vorbisdecoder.cpp
     ${TESTS_SOURCE_DIR}/audio/format/wavreader.cpp
     ${TESTS_SOURCE_DIR}/fixtures/audio.cpp
     ${TESTS_SOURCE_DIR}/fixtures/flac.cpp
+    ${TESTS_SOURCE_DIR}/fixtures/vorbis.cpp
     ${TESTS_SOURCE_DIR}/fixtures/engine.cpp
     ${TESTS_SOURCE_DIR}/fixtures/game.cpp
     ${TESTS_SOURCE_DIR}/fixtures/graphics.cpp
@@ -277,7 +280,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 else()
     target_precompile_headers(tests PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.h)
 endif()
-target_link_libraries(tests PRIVATE tools json GTest::gmock_main OpenAL::OpenAL)
+target_link_libraries(tests PRIVATE tools json GTest::gmock_main OpenAL::OpenAL ${VORBISENC_TARGET} ${VORBIS_TARGET} ${OGG_TARGET})
 
 if(MSVC)
     target_compile_options(tests PRIVATE /bigobj)
