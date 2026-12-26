@@ -333,6 +333,60 @@ TEST_F(ReverbSendTest, an_invalidation_spreads_its_tests_over_the_renders_that_f
     EXPECT_EQ(tests, 20);
 }
 
+// With the headphones unplugged and nothing else to play on, a voice line
+// still takes its time, and is where it would have been once it is heard again.
+TEST(AudioMixer, sounds_keep_their_time_while_the_device_is_gone) {
+    Context openAL;
+    if (!openTestContext(openAL)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    AudioOptions options;
+    NiceMock<MockContext> context;
+    bool heard = true;
+    ON_CALL(context, followDevice()).WillByDefault([&heard]() { return heard; });
+    auto now = std::chrono::steady_clock::time_point();
+    AudioMixer mixer(options, context, [&now]() { return now; });
+    auto clip = std::make_shared<AudioClip>();
+    AudioClip::Frame tenSeconds;
+    tenSeconds.format = SampleFormat {1, 8000, SampleType::Uint8};
+    tenSeconds.samples.assign(80000, 0);
+    clip->add(std::move(tenSeconds));
+    auto line = mixer.play(clip, AudioType::Voice, std::nullopt);
+    auto hum = mixer.play(clip, AudioType::Sound, std::nullopt, 1.0f, true);
+    auto renderAfter = [&mixer, &now](int seconds) {
+        now += std::chrono::seconds(seconds);
+        mixer.render();
+    };
+    auto secondsInto = [](const AudioSource &source) {
+        float seconds = 0.0f;
+        alGetSourcef(source.alSource(), AL_SEC_OFFSET, &seconds);
+        return seconds;
+    };
+    mixer.render();
+
+    heard = false;
+    renderAfter(1);
+    renderAfter(3);
+    EXPECT_TRUE(line->isPlaying());
+    heard = true;
+    renderAfter(1);
+    EXPECT_GE(secondsInto(*line), 4.0f);
+    EXPECT_LT(secondsInto(*hum), 4.0f);
+
+    // Time without focus is not the line's.
+    heard = false;
+    renderAfter(1);
+    mixer.setFocusLost(true);
+    now += std::chrono::seconds(60);
+    mixer.setFocusLost(false);
+    renderAfter(0);
+    EXPECT_TRUE(line->isPlaying());
+
+    renderAfter(7);
+    EXPECT_FALSE(line->isPlaying());
+    EXPECT_TRUE(hum->isPlaying());
+}
+
 TEST(AudioMixer, ambient_scale_eases_the_ambient_groups_2d_and_streamed_sources_over_a_second) {
     Context openAL;
     if (!openTestContext(openAL)) {

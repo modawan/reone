@@ -17,7 +17,9 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
+#include <thread>
 
 #include "types.h"
 
@@ -106,6 +108,18 @@ public:
 
     /** The fullest reverb the device renders. */
     virtual ReverbTier reverbTier() const = 0;
+
+    /**
+     * Keeps the sound on a device that is there: one that is lost, as when
+     * headphones are unplugged, is left for the system's default device, and
+     * so is one that is the default no longer. With no device to go to, it
+     * tries again every second. Called at every render; it never waits for a
+     * device to open.
+     *
+     * @return whether what plays is heard. While it is not, every source
+     *         stays where it is and counts as playing.
+     */
+    virtual bool followDevice() = 0;
 };
 
 class Context : public IContext, boost::noncopyable {
@@ -148,6 +162,7 @@ public:
     bool rendersObstruction() const override { return _obstructionFilter != 0; }
     void setObstruction(AudioSource &source, float obstruction) override;
     void setAirAbsorption(AudioSource &source, float factor) override;
+    bool followDevice() override;
 
 private:
     /**
@@ -173,6 +188,17 @@ private:
     uint32_t _reverbSendFilter {0};
     /** The filter an obstructed source's direct path goes through. */
     uint32_t _obstructionFilter {0};
+    /** Opens the device anew on the system's default; none where OpenAL can't. Held opaque, as the device is. */
+    void *_reopenDevice {nullptr};
+    /** The device was there when last looked at. */
+    bool _deviceConnected {true};
+    /** The system has named another default device since the last look. Set from a thread of OpenAL's. */
+    std::atomic<bool> _defaultDeviceChanged {false};
+    /** Opens the device, which can take a second; joinable until followDevice has seen that it is done. */
+    std::thread _reopening;
+    std::atomic<bool> _reopened {false};
+    /** When a lost device is next tried again. */
+    std::chrono::steady_clock::time_point _nextReopening;
     /** Each source can be given its own distance model. */
     bool _sourceDistanceModels {false};
 
@@ -182,6 +208,8 @@ private:
 
     void initEffects();
     void deinitEffects();
+    void initFollowing();
+    void deinitFollowing();
 };
 
 } // namespace audio

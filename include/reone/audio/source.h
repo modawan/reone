@@ -136,6 +136,14 @@ public:
     void resume();
     /** Counts the source as playing without starting it; resume() starts it. */
     void startPaused();
+    /**
+     * Tells the source that it played on for \p seconds more on a device that
+     * is not there, which holds it where it is. One that plays once ends when
+     * it would have. A source whose length is not known waits.
+     */
+    void goUnheard(float seconds);
+    /** The device is there again: a source that went unheard goes on from where it would be by now. */
+    void catchUp();
 
     void setPosition(glm::vec3 position);
     /**
@@ -217,6 +225,9 @@ private:
     bool _playing {false};
     /** Paused, or created paused, and not resumed since. */
     bool _paused {false};
+
+    /** How much of the clip has gone by unheard since the device was lost. */
+    float _unheardSeconds {0.0f};
 
     std::vector<uint32_t> _buffers;
     bool _streaming {false};

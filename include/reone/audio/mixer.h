@@ -344,7 +344,9 @@ private:
     size_t _nextObstructed {0};
     /** Obstruction tests the budget has accrued and not yet spent. */
     float _obstructionBudget {0.0f};
-    /** When the mixer last rendered; none before the first render. */
+    /** The device was there at the last render, so the sources were heard. */
+    bool _heard {true};
+    /** When the mixer last rendered; none before the first render, and after focus is lost or regained. */
     std::optional<std::chrono::steady_clock::time_point> _lastRendered;
     std::set<int> _ambientGroups;
     /** The ambient scale now, and where its easing started from and is going. */
@@ -430,6 +432,8 @@ private:
     bool updateRange(ActiveSource &active, const glm::vec3 &listener);
     /** Sets the overall gain from the fade under way. */
     void renderFade();
+    /** Has the sound follow the device; while there is none, the sources go on unheard for \p seconds. */
+    void renderDevice(float seconds);
     /**
      * Starts a source of \p clip, or of \p pending or \p incremental when
      * there is no clip, as play tells.

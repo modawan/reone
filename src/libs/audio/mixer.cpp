@@ -62,6 +62,7 @@ void AudioMixer::render() {
     const auto now = _clock();
     const auto last = std::exchange(_lastRendered, now);
     const float seconds = last ? std::chrono::duration<float>(now - *last).count() : 0.0f;
+    renderDevice(seconds);
     refreshObstruction(seconds);
     renderObstruction(seconds);
     renderAmbientScale();
@@ -322,6 +323,21 @@ void AudioMixer::renderFade() {
     }
 }
 
+// The render that finds the device gone counts none of its time as unheard:
+// the device may have been there for most of it.
+void AudioMixer::renderDevice(float seconds) {
+    const bool heard = _context.followDevice();
+    if (std::exchange(_heard, heard)) {
+        return;
+    }
+    for (auto &active : _sources) {
+        active.source->goUnheard(seconds);
+        if (heard) {
+            active.source->catchUp();
+        }
+    }
+}
+
 void AudioMixer::stop(AudioType type) {
     for (auto it = _sources.begin(); it != _sources.end();) {
         if (it->type != type) {
@@ -471,6 +487,8 @@ void AudioMixer::setFocusLost(bool lost) {
         return;
     }
     _focusLost = lost;
+    // Nothing is rendered while focus is lost, and that time is no sound's.
+    _lastRendered.reset();
     for (auto &active : _sources) {
         if (lost) {
             const bool kept = _modeKeptGroups && active.group && _modeKeptGroups->count(*active.group) > 0 &&
