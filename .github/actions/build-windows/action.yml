@@ -24,7 +24,7 @@ runs:
       run: |-
         vcpkg install --triplet x64-windows \
           boost-algorithm boost-endian boost-format boost-functional boost-program-options boost-json boost-stacktrace \
-          glm sdl2 sdl3 glew openal-soft libmad libflac ffmpeg wxwidgets gtest
+          glm sdl2 sdl3 glew openal-soft libmad libflac libvorbis ffmpeg wxwidgets gtest
 
     - name: Install ccache
       shell: bash
@@ -67,14 +67,15 @@ runs:
 
     # A release is made of what is in bin. The licences are put there here
     # rather than as it is made, so that every build shows they are found.
-    - name: Put the licences of the FLAC libraries with them
+    - name: Put the licences of the audio libraries with them
       shell: bash
       working-directory: ${{github.workspace}}/build
       run: |-
-        ls bin/FLAC.dll bin/ogg.dll
+        ls bin/FLAC.dll bin/ogg.dll bin/vorbis.dll
         mkdir -p bin/licenses
         cp $VCPKG_ROOT/installed/x64-windows/share/libflac/copyright bin/licenses/libflac.txt
         cp $VCPKG_ROOT/installed/x64-windows/share/libogg/copyright bin/licenses/libogg.txt
+        cp $VCPKG_ROOT/installed/x64-windows/share/libvorbis/copyright bin/licenses/libvorbis.txt
 
     - name: Run tests
       shell: bash
