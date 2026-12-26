@@ -14,9 +14,9 @@ runs:
       id: vcpkg-installed
       with:
         path: ${{ env.VCPKG_ROOT }}/installed
-        key: ${{ runner.os }}-vcpkg-installed-v5
+        key: ${{ runner.os }}-vcpkg-installed-v6
         restore-keys: |
-          ${{ runner.os }}-vcpkg-installed-v5
+          ${{ runner.os }}-vcpkg-installed-v6
 
     - name: Install dependencies
       shell: bash
