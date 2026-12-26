@@ -1765,6 +1765,39 @@ TEST(ModelSceneNode, should_leave_a_value_as_the_last_clip_to_key_it_had_it) {
     EXPECT_NEAR(shown, fixture.alpha(), 1e-5);
 }
 
+// A clip goes on from a time set on it: one that has ended stays on the model,
+// and a loop set to its end does not end there. A paused one stays paused.
+TEST(ModelSceneNode, should_go_on_from_a_time_set_on_a_clip) {
+    const float length = 0.5f;
+    for (bool loops : {false, true}) {
+        SCOPED_TRACE(loops);
+        const float time = loops ? length : 0.5f * length;
+        BlendFixture fixture({makeHoldClip("pause", 1.0f, 0.0f, {{"root_node", 0.0f}}),
+                              makeHoldClip("wave", length, 0.0f, {{"arm", 1.0f}})});
+        fixture.play("pause", AnimationFlags::overlay | AnimationFlags::loop);
+        fixture.play("wave", AnimationFlags::overlay | (loops ? AnimationFlags::loop : AnimationFlags::fireForget));
+        fixture.node->update(1.5f * length);
+        ASSERT_EQ(!loops, fixture.node->isAnimationFinished());
+        fixture.node->pauseAnimation();
+
+        fixture.node->setAnimationTime(time);
+
+        EXPECT_EQ("wave", fixture.node->activeAnimationName());
+        EXPECT_FALSE(fixture.node->isAnimationFinished());
+        const auto &wave = fixture.node->animationChannels().front();
+        EXPECT_FLOAT_EQ(time, wave.time);
+        EXPECT_TRUE(wave.freeze);
+        EXPECT_EQ(loops, (wave.properties.flags & AnimationFlags::loop) != 0);
+
+        // Arbitrary, but short of the end the one-shot goes on to.
+        const float step = 0.25f * length;
+        fixture.node->resumeAnimation();
+        fixture.node->update(step);
+        EXPECT_FLOAT_EQ(loops ? step : time + step, wave.time);
+        EXPECT_NEAR(1.0f, fixture.x("arm"), 1e-5);
+    }
+}
+
 // A clip played after a model is moved to new staging, before the next
 // update, starts in full.
 TEST(ModelSceneNode, should_start_a_clip_played_after_a_staging_move_in_full) {
