@@ -92,12 +92,6 @@
 #define R_VECTOR script::VariableType::Vector
 #define R_ACTION script::VariableType::Action
 
-#ifdef _DEBUG
-static constexpr bool kShipBuild = false;
-#else
-static constexpr bool kShipBuild = true;
-#endif
-
 using namespace reone::script;
 using namespace reone::scene;
 
@@ -157,14 +151,17 @@ static Variable visitTrap(const std::shared_ptr<Object> &object, Variable fallba
 static Variable Random(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto nMaxInteger = getInt(args, 0);
-    if (nMaxInteger <= 0) {
-        return Variable::ofInt(0);
-    }
 
     // Transform
 
-    // Execute
-    return Variable::ofInt(randomInt(0, nMaxInteger - 1));
+    // Execute: a negative maximum answers as far below 0.
+    if (nMaxInteger > 0) {
+        return Variable::ofInt(randomInt(0, nMaxInteger - 1));
+    }
+    if (nMaxInteger < 0) {
+        return Variable::ofInt(-randomInt(0, -(nMaxInteger + 1)));
+    }
+    return Variable::ofInt(0);
 }
 
 static Variable PrintString(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -589,19 +586,18 @@ static Variable GetItemPossessedBy(const std::vector<Variable> &args, const Rout
     // Transform
     auto itemTag = boost::to_lower_copy(sItemTag);
 
-    // Execute: the object's own items, then a creature's first worn match,
-    // then, for a party member, the party's items, which the player character
-    // holds.
-    auto item = oObject->getItemByTag(itemTag);
+    // Execute: the items a creature, placeable or item keeps, which for a
+    // party member are the party's, held by the player character, then a
+    // creature's first worn match. Other objects have none.
+    const auto type = oObject->type();
+    if (type != ObjectType::Creature && type != ObjectType::Placeable && type != ObjectType::Item) {
+        return Variable::ofObject(script::kObjectInvalid);
+    }
+    auto shared = ctx.game.party().sharedInventoryReceiver(oObject);
+    auto item = (shared ? shared : oObject)->getItemByTag(itemTag);
     if (!item) {
         if (auto creature = dyn_cast<Creature>(oObject)) {
             item = creature->getEquippedItemByTag(itemTag);
-        }
-    }
-    if (!item) {
-        auto shared = ctx.game.party().sharedInventoryReceiver(oObject);
-        if (shared && shared != oObject) {
-            item = shared->getItemByTag(itemTag);
         }
     }
 
@@ -928,7 +924,10 @@ static Variable FindSubString(const std::vector<Variable> &args, const RoutineCo
 
     // Transform
 
-    // Execute
+    // Execute: an empty string is found nowhere.
+    if (sSubString.empty()) {
+        return Variable::ofInt(-1);
+    }
     size_t pos = sString.find(sSubString);
     return Variable::ofInt(pos != std::string::npos ? static_cast<int>(pos) : -1);
 }
@@ -1451,8 +1450,10 @@ static Variable rollScriptSavingThrow(
     if (!creature) {
         return Variable::ofInt(0);
     }
-    const int dc = getInt(args, 1);
-    const auto subtype = static_cast<SavingThrowType>(getIntOrElse(args, 2, 0));
+    // The DC is a number from 0 to 65535, so a negative one comes round to a
+    // very high one; the subtype is from 0 to 255.
+    const int dc = static_cast<uint16_t>(getInt(args, 1));
+    const auto subtype = static_cast<SavingThrowType>(static_cast<uint8_t>(getIntOrElse(args, 2, 0)));
     auto versus = args.size() > 3 ? getObjectOrNull(args, 3, ctx) : getCaller(ctx);
     return Variable::ofInt(static_cast<int>(rollReportedSavingThrow(ctx, *creature, save, dc, subtype, getOptionalObject(versus))));
 }
@@ -3645,10 +3646,19 @@ static Variable GetHasSpellEffect(const std::vector<Variable> &args, const Routi
     return Variable::ofInt(static_cast<int>(object->hasSpellEffect(spell)));
 }
 
+// An effect argument that may have no type; none for a variable never set.
+static std::shared_ptr<Effect> getEffectAsGiven(const std::vector<Variable> &args, int index) {
+    const auto &arg = args.at(index);
+    return arg.type == VariableType::Effect ? std::static_pointer_cast<Effect>(arg.engineType) : nullptr;
+}
+
 static Variable GetEffectSpellId(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto eSpellEffect = getEffect(args, 0);
-
+    // An effect of no type answers its spell too: -1 when it has none.
+    const auto eSpellEffect = getEffectAsGiven(args, 0);
+    if (!eSpellEffect) {
+        return Variable::ofInt(-1);
+    }
     uint32_t spellId = eSpellEffect->saveFacingInstance().spellId;
     return Variable::ofInt(static_cast<int32_t>(spellId));
 }
@@ -4045,6 +4055,12 @@ static Variable DoDoorAction(const std::vector<Variable> &args, const RoutineCon
 
     // Execute
     auto caller = std::dynamic_pointer_cast<Creature>(getCaller(ctx));
+    // An ignore of any object, a door or not, lets the creature walk through
+    // it from then on, until it is told to ignore another.
+    if (caller && targetDoor && static_cast<DoorAction>(nDoorAction) == DoorAction::Ignore) {
+        caller->setIgnoredObject(targetDoor->id());
+        return Variable::ofNull();
+    }
     if (caller && targetDoor) {
         // Only a door opens.
         auto openDoor = [&]() -> std::shared_ptr<Action> {
@@ -4279,24 +4295,33 @@ static Variable GetAttemptedAttackTarget(const std::vector<Variable> &args, cons
     return Variable::ofObject(caller->getAttemptedAttackTarget());
 }
 
+// A talent variable never set answers as a talent of no type, with id -1.
+static std::pair<int, int> getTalentTypeAndId(const std::vector<Variable> &args, int index) {
+    if (args.at(index).type == VariableType::Talent && args[index].engineType) {
+        const auto talent = std::static_pointer_cast<Talent>(args[index].engineType);
+        return {static_cast<int>(talent->type()), talent->value()};
+    }
+    return {static_cast<int>(Talent::kNoType), -1};
+}
+
 static Variable GetTypeFromTalent(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto tTalent = getTalent(args, 0);
+    const auto tTalent = getTalentTypeAndId(args, 0);
 
     // Transform
 
     // Execute
-    return Variable::ofInt(static_cast<int>(tTalent->type()));
+    return Variable::ofInt(tTalent.first);
 }
 
 static Variable GetIdFromTalent(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto tTalent = getTalent(args, 0);
+    const auto tTalent = getTalentTypeAndId(args, 0);
 
     // Transform
 
     // Execute
-    return Variable::ofInt(tTalent->value());
+    return Variable::ofInt(tTalent.second);
 }
 
 static Variable PlayPazaak(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -4557,6 +4582,8 @@ static Variable PopUpGUIPanel(const std::vector<Variable> &args, const RoutineCo
     return Variable::ofNull();
 }
 
+static constexpr size_t kMaxClasses = 2;
+
 static Variable AddMultiClass(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto nClassType = getInt(args, 0);
@@ -4573,8 +4600,11 @@ static Variable AddMultiClass(const std::vector<Variable> &args, const RoutineCo
     if (!creature) {
         return Variable::ofNull();
     }
+    // A creature takes no more than two classes.
     const int needed = std::max(0, creature->experienceToNextLevel());
-    creature->addClass(*ctx.services.game.classes.get(static_cast<ClassType>(nClassType & 0xff)));
+    if (creature->attributes().classLevels().size() < kMaxClasses) {
+        creature->addClass(*ctx.services.game.classes.get(static_cast<ClassType>(nClassType & 0xff)));
+    }
     if (!ctx.game.isTSL() || creature->isPlayerCreated()) {
         ctx.game.party().awardXP(needed, XPSource::Script);
     } else {
@@ -6028,8 +6058,11 @@ static Variable GetIsTrapped(const std::vector<Variable> &args, const RoutineCon
     return visitTrap(oObject, Variable::ofInt(0), [](auto &trap) { return Variable::ofInt(trap.trapFlag()); });
 }
 
+// An effect of no type takes the icon too: the link carries it alone.
 static Variable SetEffectIcon(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    auto effect = getEffect(args, 0);
+    // An effect of no type is copied too, with its subtype and spell.
+    const auto given = getEffectAsGiven(args, 0);
+    auto effect = given ? given->cloneEffect() : ctx.game.newEffect<Effect>(EffectType::Invalid);
     auto icon = ctx.game.newEffect<EffectIconMarkerEffect>(getInt(args, 1));
     auto link = ctx.game.newEffect<LinkEffectsEffect>(icon, effect);
     // The link keeps the effect's identity, category and spell and is created
@@ -7283,9 +7316,10 @@ static Variable HoldWorldFadeInForDialog(const std::vector<Variable> &args, cons
     return Variable::ofNull();
 }
 
+// Every build is a ship build to scripts.
 static Variable ShipBuild(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    return Variable::ofInt(static_cast<int>(kShipBuild));
+    return Variable::ofInt(1);
 }
 
 static Variable SurrenderRetainBuffs(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -7305,8 +7339,8 @@ static Variable GetCheatCode(const std::vector<Variable> &args, const RoutineCon
 
     // Transform
 
-    // Execute
-    return Variable::ofInt(0);
+    // Execute: in KotOR, code 0 is the dancedancemalak console cheat.
+    return Variable::ofInt(!ctx.game.isTSL() && nCode == 0 && ctx.game.isDanceDanceMalak() ? 1 : 0);
 }
 
 static Variable SetMusicVolume(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -8168,9 +8202,11 @@ static Variable PlayOverlayAnimation(const std::vector<Variable> &args, const Ro
     auto animation = static_cast<AnimationType>(nAnimation);
 
     // Execute
-    // As nwscript describes it: plays on the creature even while it is moving,
-    // and places no action on the queue.
-    target->playOverlayAnimation(animation);
+    // Only the dive roll is played: on the creature even while it is moving,
+    // and with no action on the queue. Any other animation is ignored.
+    if (animation == AnimationType::FireForgetDiveRoll) {
+        target->playOverlayAnimation(animation);
+    }
     return Variable::ofNull();
 }
 
@@ -8344,12 +8380,13 @@ static Variable AdjustCreatureSkills(const std::vector<Variable> &args, const Ro
     const auto skill = static_cast<SkillType>(getInt(args, 1));
     const int amount = getInt(args, 2);
 
-    // Execute
+    // Execute: a rank is held within -127 to 127.
     if (!creature || !ctx.services.game.skills.get(skill)) {
         return Variable::ofNull();
     }
     auto &attributes = creature->attributes();
-    attributes.setSkillRank(skill, attributes.getSkillRank(skill) + amount);
+    const int64_t rank = static_cast<int64_t>(attributes.getSkillRank(skill)) + amount;
+    attributes.setSkillRank(skill, static_cast<int>(std::clamp<int64_t>(rank, -127, 127)));
     return Variable::ofNull();
 }
 

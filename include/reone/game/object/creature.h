@@ -987,6 +987,12 @@ public:
     bool actsAsPC() const { return _actsAsPC; }
     /** Whether a click to talk leaves the creature facing the way it was. */
     bool isNotReorienting() const { return _notReorienting; }
+    /** A faction modifier holds the creature: a click doesn't talk to it. */
+    bool isConfused() const { return _confused; }
+    /** The object DoDoorAction told the creature to ignore, a door or not: its walls don't stop the creature's walk. */
+    uint32_t ignoredObject() const { return _ignoredObject; }
+    void setIgnoredObject(uint32_t door) { _ignoredObject = door; }
+    void setConfused(bool confused) { _confused = confused; }
     void setNotReorienting(bool notReorienting) { _notReorienting = notReorienting; }
     /** Queues a camera command that sets the facing alone. */
     void queueCameraFacing(float facing);
@@ -2679,6 +2685,8 @@ private:
     std::optional<std::string> _livingName;
     EffectId _activePoisonEffectId {kUnassignedEffectId};
     bool _notReorienting {false};
+    bool _confused {false};
+    uint32_t _ignoredObject {script::kObjectInvalid};
     uint8_t _bodyVariation {0};
     /** The texture variation a creature's look starts from. */
     static constexpr int kFirstTextureVariation = 1;

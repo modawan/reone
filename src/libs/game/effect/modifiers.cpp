@@ -784,7 +784,11 @@ bool isNpcFaction(const Object &object, int faction) {
 } // namespace
 
 EffectApplicationResult FactionModifierEffect::onApply(Object &object, EffectInstance &instance) {
+    // While the effect holds a creature, it is confused.
     if (instance.restoring) {
+        if (auto *creature = dyn_cast<Creature>(&object)) {
+            creature->setConfused(true);
+        }
         return EffectApplicationResult::Retained;
     }
     const auto oldFaction = factionOf(object);
@@ -799,6 +803,9 @@ EffectApplicationResult FactionModifierEffect::onApply(Object &object, EffectIns
     const auto other = otherFactionChange(object, instance);
     instance.setIntegerParameter(1, other ? other->get().integerParameter(1) : static_cast<int>(*oldFaction));
     changeFaction(object, static_cast<Faction>(newFaction));
+    if (auto *creature = dyn_cast<Creature>(&object)) {
+        creature->setConfused(true);
+    }
     return EffectApplicationResult::Retained;
 }
 
@@ -824,6 +831,9 @@ void FactionModifierEffect::onRemove(Object &object, const EffectInstance &insta
     const auto faction = static_cast<Faction>(other ? other->get().integerParameter(0) : instance.integerParameter(1));
     if (!other || factionOf(object) != faction) {
         changeFaction(object, faction);
+    }
+    if (auto *creature = dyn_cast<Creature>(&object)) {
+        creature->setConfused(other.has_value());
     }
 }
 

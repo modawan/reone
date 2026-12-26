@@ -1177,7 +1177,7 @@ void Game::registerConsoleCommand(std::string name, std::string description, Con
         "professionaltools", "killroom", "setability", "setskill",
         "addfeat", "removefeat", "addspell", "removespell",
         "castspellatobject", "opendoor", "closedoor",
-        "giveitem", "heal", "invulnerability", "whereami"};
+        "giveitem", "heal", "invulnerability", "whereami", "dancedancemalak"};
     bool marksCheatUsed = cheatCommands.count(name) != 0;
     _console.registerCommand(
         name, description,
@@ -1221,6 +1221,9 @@ void Game::initConsole() {
     registerConsoleCommand("heal", "fully heal and revive the party leader", &Game::consoleHeal);
     registerConsoleCommand("invulnerability", "toggle god mode for the party", &Game::consoleInvulnerability);
     registerConsoleCommand("whereami", "print the module and the party leader's position", &Game::consoleWhereAmI);
+    if (!isTSL()) {
+        registerConsoleCommand("dancedancemalak", "turn on the cheat that GetCheatCode(0) answers", &Game::consoleDanceDanceMalak);
+    }
     registerConsoleCommand("explain", "list the sources holding a resource, the one in use first: explain <resref.ext>", &Game::consoleExplain);
     registerConsoleCommand("logsev", "print the log levels, or replace them from a spec: logsev [info,script=debug]", &Game::consoleLogSeverity);
     registerConsoleCommand("showaabb", "toggle rendering AABB", &Game::consoleShowAABB);
@@ -12442,7 +12445,6 @@ void Game::changeScreen(Screen screen) {
     if (_datapadBox) {
         _datapadBox->hide();
     }
-    _pendingDatapads.clear();
     releaseMessageBoxPause();
     if (_tutorial) {
         _tutorialPopup->hide();
@@ -12941,6 +12943,12 @@ void Game::consoleInvulnerability(const ConsoleArgs &args) {
     _console.printLine(invulnerable ? "invulnerability on" : "invulnerability off");
 }
 
+void Game::consoleDanceDanceMalak(const ConsoleArgs &args) {
+    consoleCheckUsage(args, 0, 0, "");
+    _danceDanceMalak = true;
+    _console.printLine("dancedancemalak on");
+}
+
 void Game::consoleWhereAmI(const ConsoleArgs &args) {
     consoleCheckUsage(args, 0, 0, "");
     auto leader = getConsoleLeader();
@@ -13285,7 +13293,6 @@ ConfirmPopup *Game::topShownPopup() const {
 }
 
 void Game::closeMessagePopup() {
-    _pendingDatapads.clear();
     if (_datapadBox && _datapadBox->isVisible()) {
         _datapadBox->close();
     }
@@ -13423,8 +13430,9 @@ void Game::showDatapad(Item &datapad) {
     if (!_datapadBox) {
         return;
     }
+    // A datapad shown while the box is open replaces the text in it.
     if (_datapadBox->isVisible()) {
-        _pendingDatapads.push_back(datapad.descIdentified());
+        _datapadBox->showDatapad(datapad.descIdentified(), [this]() { onDatapadBoxClosed(); });
         return;
     }
     openDatapadBox(datapad.descIdentified());
@@ -13438,13 +13446,7 @@ void Game::openDatapadBox(const std::string &text) {
 }
 
 void Game::onDatapadBoxClosed() {
-    if (_pendingDatapads.empty()) {
-        releaseBoxPause(_datapadHoldsPause);
-        return;
-    }
-    const std::string text = std::move(_pendingDatapads.front());
-    _pendingDatapads.pop_front();
-    openDatapadBox(text);
+    releaseBoxPause(_datapadHoldsPause);
 }
 
 void Game::consoleSeed(const ConsoleArgs &args) {

@@ -678,13 +678,13 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
                     engine.services().audio,
                     engine.services().resource);
             }));
-        ON_CALL(graph, testWalk(_, _, _, _))
+        ON_CALL(graph, testWalkExcluding(_, _, _, _))
             .WillByDefault(Invoke([](const glm::vec3 &origin,
                                      const glm::vec3 &dest,
-                                     const scene::IUser *excludeUser,
+                                     const std::vector<const scene::IUser *> &excluded,
                                      scene::Collision &collision) {
                 auto *obstruction = walkObstruction();
-                if (!obstruction || obstruction == excludeUser) {
+                if (!obstruction || std::find(excluded.begin(), excluded.end(), obstruction) != excluded.end()) {
                     return false;
                 }
                 collision.user = obstruction;
@@ -692,6 +692,13 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
                 collision.normal = glm::vec3(0.0f, -1.0f, 0.0f);
                 collision.material = 0;
                 return true;
+            }));
+        ON_CALL(graph, testWalk(_, _, _, _))
+            .WillByDefault(Invoke([](const glm::vec3 &origin,
+                                     const glm::vec3 &dest,
+                                     const scene::IUser *excludeUser,
+                                     scene::Collision &collision) {
+                return graph.testWalkExcluding(origin, dest, {excludeUser}, collision);
             }));
         // The ground is one room's walkable surface, material 0, at height 0.
         static std::shared_ptr<graphics::Walkmesh> roomWalkmesh {std::make_shared<graphics::Walkmesh>()};
@@ -5315,13 +5322,10 @@ TEST(AddMultiClass, tsl_companion_takes_the_experience_alone_and_the_player_coun
     VitalityTestClass sentinel(8, ClassType::JediSentinel);
     VitalityTestClass guardian(10, ClassType::JediGuardian);
     VitalityTestClass weaponMaster(10, ClassType::JediWeaponMaster);
-    VitalityTestClass master(8, ClassType::JediMaster);
     EXPECT_CALL(engine.gameModule().classes(), get(ClassType::JediSentinel))
         .WillOnce(Return(sentinel.clazz));
     EXPECT_CALL(engine.gameModule().classes(), get(ClassType::JediWeaponMaster))
         .WillOnce(Return(weaponMaster.clazz));
-    EXPECT_CALL(engine.gameModule().classes(), get(ClassType::JediMaster))
-        .WillOnce(Return(master.clazz));
     auto player = game.newCreature();
     // Neutral creatures: no Pure Good or Evil powers are applied.
     player->setGoodEvil(50);
@@ -5350,7 +5354,7 @@ TEST(AddMultiClass, tsl_companion_takes_the_experience_alone_and_the_player_coun
         {script::Variable::ofInt(static_cast<int>(ClassType::JediWeaponMaster)),
          script::Variable::ofObject(player->id())},
         execution);
-    // A third class is added after the other two.
+    // A third class is not taken.
     routines.get(389).invoke(
         {script::Variable::ofInt(static_cast<int>(ClassType::JediMaster)),
          script::Variable::ofObject(player->id())},
@@ -5362,13 +5366,11 @@ TEST(AddMultiClass, tsl_companion_takes_the_experience_alone_and_the_player_coun
     EXPECT_EQ(3000, companion->xp());
     EXPECT_EQ(1700, companion->joiningXP());
     const auto &playerClasses = player->attributes().classLevels();
-    ASSERT_EQ(3u, playerClasses.size());
+    ASSERT_EQ(2u, playerClasses.size());
     EXPECT_EQ(ClassType::JediGuardian, playerClasses[0].first->type());
     EXPECT_EQ(3, playerClasses[0].second);
     EXPECT_EQ(ClassType::JediWeaponMaster, playerClasses[1].first->type());
     EXPECT_EQ(0, playerClasses[1].second);
-    EXPECT_EQ(ClassType::JediMaster, playerClasses[2].first->type());
-    EXPECT_EQ(0, playerClasses[2].second);
     EXPECT_EQ(7000, player->xp());
     EXPECT_EQ(0, game.party().xp());
 }
