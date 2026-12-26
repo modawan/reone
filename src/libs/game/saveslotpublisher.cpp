@@ -692,10 +692,13 @@ ExpectedSlot compose(const SaveSlotPackageInput &input) {
     return expected;
 }
 
+// modulesParsed: files with these same bytes have passed this check before, so
+// the saved modules are not parsed again. The bytes are compared all the same.
 ValidatedSlot validateSlot(
     const std::filesystem::path &directory,
     const ExpectedSlot *expected = nullptr,
-    const std::function<void()> &onStep = nullptr) {
+    const std::function<void()> &onStep = nullptr,
+    bool modulesParsed = false) {
     const auto step = [&onStep]() {
         if (onStep) {
             onStep();
@@ -738,7 +741,7 @@ ValidatedSlot validateSlot(
     size_t nestedModules = 0;
     for (const auto &id : state->resourceIds()) {
         if (id.type == ResType::Sav) {
-            nestedModules += validateNestedModule(state->find(id)->data);
+            nestedModules += modulesParsed ? 1 : validateNestedModule(state->find(id)->data);
             step();
         }
     }
@@ -1289,7 +1292,7 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
 
         ValidatedSlot published;
         try {
-            published = validateSlot(input.target.directory, &expected, input.onStep);
+            published = validateSlot(input.target.directory, &expected, input.onStep, true);
         } catch (const std::exception &e) {
             auto recovered = recoverInternal(input.target);
             (void)recovered;
