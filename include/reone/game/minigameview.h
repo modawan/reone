@@ -75,14 +75,18 @@ std::string minigameBankAnimation(float lean);
  * Plays the animations minigame scripts ask for (SWMG_PlayAnimation) on the
  * models of a minigame actor.
  *
- * Every request becomes a layered overlay channel, and a new animation
- * replaces any running one that drives the same set of nodes: the K1 dashboard
- * swaps "SecOne3" for "SecOne4" and the radar "HudRot_010" for "HudRot_011"
- * every update, while the six radar contact loops, which drive different
- * nodes, run side by side. An animation asked for again while it runs goes on
- * from where it is, as a loop if that is asked for. Queued requests wait for the
- * model's one-shot animation to end, and then play in turn. One asked for again
- * waits last, and once.
+ * A request becomes a layer, and a new animation replaces any running one that
+ * drives the same set of nodes: the K1 dashboard swaps "SecOne3" for "SecOne4"
+ * and the radar "HudRot_010" for "HudRot_011" every update, while the six radar
+ * contact loops, which drive different nodes, run side by side. A model plays
+ * one animation without overlay at a time. Two kinds of request start nothing:
+ * one without overlay where an overlay drives the same nodes, and one played
+ * once where a script's loop does. So a race's camera, which hangs from one
+ * node, keeps its distance through the shakes and boosts asked for on the way.
+ * An animation asked for again while it runs goes on from where it is, as a loop
+ * if that is asked for, and a loop takes the overlay of the new request. Queued
+ * requests wait for the model's one-shot animation to end, and then play in
+ * turn. One asked for again waits last, and once.
  */
 class MinigameAnimator {
 public:
@@ -116,6 +120,7 @@ private:
         scene::ModelSceneNode *model {nullptr};
         std::string name;
         bool looping {false};
+        bool overlay {false};
     };
 
     struct OneShot {
@@ -131,7 +136,7 @@ private:
     const OneShot *oneShot(const scene::ModelSceneNode &model) const;
     void removePending(const scene::ModelSceneNode &model, const std::string &name);
     const std::set<uint16_t> &nodeSet(const graphics::Animation &anim);
-    void start(scene::ModelSceneNode &model, const std::shared_ptr<graphics::Animation> &anim, bool looping);
+    void start(scene::ModelSceneNode &model, const std::shared_ptr<graphics::Animation> &anim, bool looping, bool overlay);
 };
 
 } // namespace game
