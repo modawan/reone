@@ -21,6 +21,7 @@
 
 #include "reone/graphics/format/lipwriter.h"
 #include "reone/graphics/lipanimation.h"
+#include "reone/resource/typeutil.h"
 #include "reone/system/logutil.h"
 #include "reone/system/stream/fileinput.h"
 #include "reone/system/stream/fileoutput.h"
@@ -227,7 +228,7 @@ void ComposeLipDialog::OnSoundLoadCommand(wxCommandEvent &evt) {
         "Choose audio file",
         wxEmptyString,
         wxEmptyString,
-        "*.wav;*.mp3;*.flac",
+        "*.wav;*.mp3;*.flac;*.ogg",
         wxFD_OPEN | wxFD_FILE_MUST_EXIST);
     if (dialog.ShowModal() != wxID_OK) {
         return;
@@ -237,8 +238,9 @@ void ComposeLipDialog::OnSoundLoadCommand(wxCommandEvent &evt) {
     m_sound.reset();
     try {
         auto sound = FileInputStream(path);
-        auto isMp3 = boost::iequals(path.extension().string(), ".mp3");
-        m_sound = AudioTool::decode(sound, isMp3 ? resource::ResType::Mp3 : resource::ResType::Wav);
+        auto extension = boost::to_lower_copy(path.extension().string());
+        auto type = extension.empty() ? resource::ResType::Wav : resource::getResTypeByExt(extension.substr(1), false);
+        m_sound = AudioTool::decode(sound, type);
     } catch (const std::exception &ex) {
         wxMessageBox(wxString::FromUTF8(ex.what()), "Error", wxICON_ERROR);
     }

@@ -34,6 +34,22 @@ using namespace reone::resource;
 
 namespace reone {
 
+/** The format a sound has to go by its resource's type; none for what is no sound. */
+static std::optional<SoundFormat> soundFormatOf(ResType type) {
+    switch (type) {
+    case ResType::Wav:
+        return SoundFormat::Wav;
+    case ResType::Mp3:
+        return SoundFormat::Mp3;
+    case ResType::Flac:
+        return SoundFormat::Flac;
+    case ResType::Ogg:
+        return SoundFormat::Ogg;
+    default:
+        return std::nullopt;
+    }
+}
+
 void AudioTool::invoke(Operation operation, const std::filesystem::path &input, const std::filesystem::path &outputDir, const std::filesystem::path &gamePath) {
     throw NotImplementedException();
 }
@@ -79,14 +95,19 @@ void AudioTool::unwrap(IInputStream &wav, IOutputStream &unwrapped, ResType &act
 }
 
 bool AudioTool::isSound(ResType type) {
-    return type == ResType::Wav || type == ResType::Mp3;
+    return soundFormatOf(type).has_value();
 }
 
 std::shared_ptr<AudioClip> AudioTool::decode(IInputStream &sound, ResType type) {
     auto mp3DecoderFactory = Mp3DecoderFactory();
-    auto assumed = type == ResType::Mp3 ? SoundFormat::Mp3 : SoundFormat::Wav;
-    auto decoder = openSound(sound, assumed, WavReader::kWholeRun, mp3DecoderFactory);
-    return decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
+    auto assumed = soundFormatOf(type).value_or(SoundFormat::Wav);
+    try {
+        auto decoder = openSound(sound, assumed, WavReader::kWholeRun, mp3DecoderFactory);
+        return decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
+    } catch (const EndOfStreamException &) {
+        // It says nothing itself, and what is thrown here is shown.
+        throw ValidationException("Sound is cut off");
+    }
 }
 
 void AudioTool::toPcmWav(const AudioClip &clip, IOutputStream &wav) {
