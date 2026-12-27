@@ -53,17 +53,31 @@ void Gamepads::handleAxisMotion(const input::GamepadAxisMotionEvent &event) {
     case input::GamepadAxis::LeftY:
         pad.left.y = event.value;
         break;
+    case input::GamepadAxis::RightX:
+        pad.right.x = event.value;
+        break;
+    case input::GamepadAxis::RightY:
+        pad.right.y = event.value;
+        break;
     default:
         break;
     }
 }
 
-glm::vec2 Gamepads::leftStick() const {
+glm::vec2 Gamepads::tiltOf(glm::vec2 Pad::*stick) const {
     glm::vec2 tilt(0.0f);
     for (const auto &[id, pad] : _pads) {
-        tilt += tiltPastDeadZone(pad.left);
+        tilt += tiltPastDeadZone(pad.*stick);
     }
     return noLongerThanFull(tilt);
+}
+
+glm::vec2 Gamepads::leftStick() const {
+    return tiltOf(&Pad::left);
+}
+
+glm::vec2 Gamepads::rightStick() const {
+    return tiltOf(&Pad::right);
 }
 
 } // namespace game

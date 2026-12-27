@@ -230,6 +230,8 @@ private:
     void updateCombatTurn(float dt);
     /** The degrees the combat camera turns over \p dt seconds under the turn \p input. */
     float integrateCombatTurn(float input, float dt);
+    /** How far the controller's right stick turns the camera to the left, from -1 to 1; in TSL a turn ends the party-target mode. */
+    float stickTurnInput() const;
     float projectionFovy() const override;
 
     bool handleGamepadButtonDown(const input::GamepadButtonEvent &event);

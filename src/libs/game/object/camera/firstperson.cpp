@@ -254,9 +254,11 @@ bool FirstPersonCamera::handleAttached(const input::Event &event) {
 
 void FirstPersonCamera::updateAttached(Creature &creature, float dt) {
     bool tsl = _game.isTSL();
-    // Held keys turn the creature with the keyboard profile. Otherwise the
-    // mouse turns it by its travel.
-    const float input = _turnLeft ? 1.0f : (_turnRight ? -1.0f : 0.0f);
+    // Held keys turn the creature with the keyboard profile, and so does the
+    // controller's right stick, as far as it is tilted. Otherwise the mouse
+    // turns it by its travel.
+    const glm::vec2 stick = _game.cameraStick();
+    const float input = _turnLeft ? 1.0f : (_turnRight ? -1.0f : -stick.x);
     float turned = stepKeyboardTurn(_turnVelocity, _turnInput, input, dt);
     // The mouse's strength is its speed, so a movement turns and tilts the
     // same whatever the frame rate.
@@ -282,14 +284,16 @@ void FirstPersonCamera::updateAttached(Creature &creature, float dt) {
         _mouseTilt = -sensitivity * strengthY / kFreeLookTiltDivisorTSL;
     }
     // A mouse tilt pitches directly and stops the keyboard tilt. Otherwise the
-    // forward and back keys pitch with the keyboard profile, up and down, in
-    // KotOR only.
+    // stick, or in KotOR the forward and back keys, pitch with the keyboard
+    // profile, up and down. TSL's reverse option swaps them for the stick too.
     if (_mouseTilt != 0.0f) {
         _lookPitch += _mouseTilt * dt * _style.freeLookTiltSpeed;
         _tiltVelocity = _tiltInput = 0.0f;
     } else {
         const float keys = tsl ? 0.0f : (_pitchUp ? 1.0f : 0.0f) - (_pitchDown ? 1.0f : 0.0f);
-        _lookPitch += stepAcceleratedRate(_tiltVelocity, _tiltInput, keys, dt, kFreeLookTiltRate, kFreeLookTiltGain, kFreeLookTiltGain);
+        const float stickTilt = tsl && _game.options().game.gameplay.reverseInGameYAxis ? -stick.y : stick.y;
+        const float tilt = keys != 0.0f ? keys : stickTilt;
+        _lookPitch += stepAcceleratedRate(_tiltVelocity, _tiltInput, tilt, dt, kFreeLookTiltRate, kFreeLookTiltGain, kFreeLookTiltGain);
     }
     if (_lookPitch < -kHalfTurn) {
         _lookPitch += kFullTurn;
