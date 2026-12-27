@@ -49,7 +49,7 @@ public:
         _walkmesh(std::move(walkmesh)) {
 
         _point = false;
-        initBounds();
+        _aabb = _walkmesh->bounds();
     }
 
     void init();
@@ -57,12 +57,13 @@ public:
 
     const graphics::Walkmesh &walkmesh() const { return *_walkmesh; }
 
+    /** Grows \p bounds to hold the walkmesh where it stands in the world. */
+    void growBounds(graphics::AABB &bounds) const;
+
 private:
     std::shared_ptr<graphics::Walkmesh> _walkmesh;
 
     std::shared_ptr<graphics::Mesh> _mesh;
-
-    void initBounds();
 };
 
 } // namespace scene

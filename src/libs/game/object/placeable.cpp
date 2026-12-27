@@ -1057,12 +1057,8 @@ glm::vec3 Placeable::nearestActionPoint(const glm::vec3 &from) const {
 
 graphics::AABB Placeable::collisionBounds() const {
     graphics::AABB bounds;
-    if (!_walkmesh) {
-        return bounds;
-    }
-    const glm::mat4 &transform = _walkmesh->absoluteTransform();
-    for (const auto &vertex : _walkmesh->walkmesh().vertices) {
-        bounds.expand(glm::vec3(transform * glm::vec4(vertex, 1.0f)));
+    if (_walkmesh) {
+        _walkmesh->growBounds(bounds);
     }
     return bounds;
 }

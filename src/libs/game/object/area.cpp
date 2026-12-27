@@ -3784,10 +3784,9 @@ bool Area::isModelInShownRoom(const ModelSceneNode &model) const {
         return true;
     }
     const glm::mat4 &transform = model.absoluteTransform();
-    const auto &box = model.model().meshBox();
     const glm::vec3 centre {(model.model().classification() & MdlClassification::character) != 0
                                 ? glm::vec3(transform[3])
-                                : glm::vec3(transform * glm::vec4(0.5f * (box.min() + box.max()), 1.0f))};
+                                : glm::vec3(transform * glm::vec4(model.model().meshBox().centre(), 1.0f))};
     return isPointInShownRoom(centre);
 }
 

@@ -16,6 +16,7 @@
  */
 
 #include "reone/scene/drawdebug.h"
+#include "reone/graphics/aabb.h"
 #include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/font.h"
@@ -247,16 +248,10 @@ static void renderBox(const Box &box, const DrawContext &ctx, IRenderPass &pass)
     // FIXME: change setUniform to take an ArrayRef instead of a vector.
     // Then replace this vector with a C array.
 
-    std::vector<glm::vec4> corners = {
-        glm::vec4(box.min.x, box.min.y, box.min.z, 1.0f),
-        glm::vec4(box.min.x, box.min.y, box.max.z, 1.0f),
-        glm::vec4(box.min.x, box.max.y, box.min.z, 1.0f),
-        glm::vec4(box.min.x, box.max.y, box.max.z, 1.0f),
-        glm::vec4(box.max.x, box.min.y, box.min.z, 1.0f),
-        glm::vec4(box.max.x, box.min.y, box.max.z, 1.0f),
-        glm::vec4(box.max.x, box.max.y, box.min.z, 1.0f),
-        glm::vec4(box.max.x, box.max.y, box.max.z, 1.0f),
-    };
+    std::vector<glm::vec4> corners;
+    for (const auto &corner : AABB(box.min, box.max).corners()) {
+        corners.emplace_back(corner, 1.0f);
+    }
     program.setUniform("uCorners", corners);
     ctx.services.uniforms.setLocals([&](LocalUniforms &locals) {
         locals.reset();
