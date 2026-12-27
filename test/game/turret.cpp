@@ -679,7 +679,7 @@ struct RailFixture : FighterFixture {
     }
 
     void moveRail(const glm::vec3 &to) {
-        rail->getNodeByName("modelhook")->setLocalTransform(glm::translate(to));
+        holdNode(*rail, "modelhook", {.place = to});
     }
 };
 

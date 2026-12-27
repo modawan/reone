@@ -17,6 +17,7 @@
 
 #include "scene.h"
 
+#include "reone/system/framerate.h"
 #include "reone/system/randomutil.h"
 
 namespace reone {
@@ -75,6 +76,41 @@ std::shared_ptr<graphics::ModelNode> addSquareNode(graphics::ModelNode &parent, 
     node->setMesh(mesh);
     parent.addChild(node);
     return node;
+}
+
+std::shared_ptr<graphics::Animation> makeStanceClip(const std::string &name, const std::vector<std::pair<const graphics::ModelNode *, Stance>> &chain) {
+    auto root = graphics::makeNode(0, "root", false, nullptr);
+    auto *above = root.get();
+    for (const auto &[node, stance] : chain) {
+        auto held = graphics::makeNode(node->number(), node->name(), false, above);
+        // A clip keys how far a node is from where the model has it.
+        held->vectorTracks()[graphics::ControllerTypes::position].add(0.0f, stance.place - node->restPosition());
+        held->quaternionTracks()[graphics::ControllerTypes::orientation].add(0.0f, stance.turn);
+        held->floatTracks()[graphics::ControllerTypes::scale].add(0.0f, stance.size);
+        above = held.get();
+    }
+    return graphics::newClip(name, 1.0f, 0.0f, "root", root, std::vector<graphics::Animation::Event>());
+}
+
+void expectAt(const glm::mat4 &expected, const glm::mat4 &actual, const std::string &what) {
+    // Float rounding over a few matrix products.
+    const float tolerance = 1e-5f;
+    for (int column = 0; column < 4; ++column) {
+        EXPECT_LT(glm::distance(expected[column], actual[column]), tolerance) << what << ", column " << column;
+    }
+}
+
+void holdNode(ModelSceneNode &model, const std::string &name, const Stance &stance) {
+    const auto node = model.model().getNodeByName(name);
+    std::vector<std::pair<const graphics::ModelNode *, Stance>> chain {{node.get(), stance}};
+    for (auto *above = node->parent(); above->parent(); above = above->parent()) {
+        chain.insert(chain.begin(), {above, Stance {.place = above->restPosition(), .turn = above->restOrientation()}});
+    }
+    auto properties = AnimationProperties::fromFlags(AnimationFlags::loop);
+    // The clip is of no model, so none has a scale for it.
+    properties.scale = 1.0f;
+    model.playAnimation(makeStanceClip("hold", chain), nullptr, properties);
+    model.update(kReferenceFrameTime);
 }
 
 bool leavesDiceAlone(const std::function<void()> &block) {

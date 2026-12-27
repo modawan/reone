@@ -128,9 +128,7 @@ TEST(SceneInitializer, camera_tracks_authored_model_hook_after_initialization) {
     ASSERT_TRUE(camera);
     EXPECT_LT(glm::length(camera->position() - glm::vec3(3.0f, 4.0f, 5.0f)), 1e-5f);
 
-    auto hookNode = sceneModel->getNodeByName("camerahook");
-    ASSERT_TRUE(hookNode);
-    hookNode->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(6.0f, 7.0f, 8.0f)));
+    holdNode(*sceneModel, "camerahook", {.place = glm::vec3(6.0f, 7.0f, 8.0f)});
     EXPECT_LT(glm::length(camera->position() - glm::vec3(6.0f, 7.0f, 8.0f)), 1e-5f);
 }
 
@@ -1456,10 +1454,11 @@ TEST(ModelSceneNode, should_match_a_node_under_the_parent_its_clip_has_it_under)
     TestScene test;
     auto node = test.makeNode<ModelSceneNode>(std::make_shared<Model>("some_model", 0, root, std::vector<std::shared_ptr<Animation>> {clip}, "", 1.0f), ModelUsage::Creature);
     node->init();
-    node->getNodeByName("loose")->setLocalTransform(glm::translate(glm::vec3(7.0f, 0.0f, 0.0f)));
+    // A track without keys leaves the node where the clip below has it.
+    holdNode(*node, "loose", {.place = glm::vec3(7.0f, 0.0f, 0.0f)});
 
-    node->playAnimation("clip", nullptr, AnimationProperties());
-    node->update(kReferenceFrameTime);
+    node->playAnimation("clip", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopOverlay));
+    node->update(1.0f);
 
     const auto x = [&node](const std::string &name) { return node->getNodeByName(name)->localTransform()[3].x; };
     EXPECT_EQ(10.0f, x("left"));
@@ -1475,16 +1474,11 @@ TEST(ModelSceneNode, should_match_a_node_under_the_parent_its_clip_has_it_under)
 // A node's pose is its size, then its turn, then its place, in a clip as in a
 // blend into it from another.
 TEST(ModelSceneNode, should_pose_a_node_by_its_size_turn_and_place) {
-    struct Pose {
-        glm::vec3 place;
-        glm::quat turn;
-        float size;
-    };
     // Arbitrary poses, turned about different axes.
-    const Pose from {.place = glm::vec3(1.0f, 2.0f, 3.0f), .turn = glm::angleAxis(0.7f, glm::normalize(glm::vec3(1.0f, 2.0f, 3.0f))), .size = 1.5f};
-    const Pose to {.place = glm::vec3(-2.0f, 0.5f, 4.0f), .turn = glm::angleAxis(1.1f, glm::normalize(glm::vec3(-1.0f, 0.5f, 2.0f))), .size = 0.75f};
+    const Stance from {.place = glm::vec3(1.0f, 2.0f, 3.0f), .turn = glm::angleAxis(0.7f, glm::normalize(glm::vec3(1.0f, 2.0f, 3.0f))), .size = 1.5f};
+    const Stance to {.place = glm::vec3(-2.0f, 0.5f, 4.0f), .turn = glm::angleAxis(1.1f, glm::normalize(glm::vec3(-1.0f, 0.5f, 2.0f))), .size = 0.75f};
     const float transitionTime = 0.5f;
-    const auto makePosedClip = [transitionTime](const std::string &name, const Pose &pose) {
+    const auto makePosedClip = [transitionTime](const std::string &name, const Stance &pose) {
         const ClipNodes nodes;
         nodes.arm->vectorTracks()[ControllerTypes::position].add(0.0f, pose.place);
         nodes.arm->quaternionTracks()[ControllerTypes::orientation].add(0.0f, pose.turn);
@@ -1492,15 +1486,7 @@ TEST(ModelSceneNode, should_pose_a_node_by_its_size_turn_and_place) {
         return newClip(name, 1.0f, transitionTime, "root_node", nodes.root, std::vector<Animation::Event>());
     };
     BlendFixture fixture({makePosedClip("from", from), makePosedClip("to", to)});
-    auto expectPose = [&fixture](const Pose &pose) {
-        const glm::mat4 expected = glm::translate(pose.place) * glm::mat4_cast(pose.turn) * glm::scale(glm::vec3(pose.size));
-        const glm::mat4 &shown = fixture.node->getNodeByName("arm")->localTransform();
-        for (int column = 0; column < 4; ++column) {
-            for (int row = 0; row < 4; ++row) {
-                EXPECT_NEAR(expected[column][row], shown[column][row], 1e-5f) << "column " << column << " row " << row;
-            }
-        }
-    };
+    auto expectPose = [&fixture](const Stance &pose) { expectAt(pose.transform(), fixture.node->getNodeByName("arm")->localTransform()); };
 
     fixture.startIn("from");
     expectPose(from);

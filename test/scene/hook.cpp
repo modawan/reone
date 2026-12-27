@@ -49,7 +49,7 @@ TEST(Hook, should_go_and_turn_with_the_node_it_was_found_at) {
     EXPECT_EQ(moved * glm::translate(kHandPlace), hook.transform());
 
     // Where the node goes on its body, as a clip may pose it, the hook goes.
-    body->getNodeByName("hand")->setLocalTransform(glm::mat4(1.0f));
+    holdNode(*body, "hand", {});
     EXPECT_EQ(glm::vec3(10.0f, 0.0f, 0.0f), hook.origin());
 }
 

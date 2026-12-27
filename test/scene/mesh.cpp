@@ -73,6 +73,18 @@ struct MeshFixture : TestScene {
         return mesh;
     }
 
+    // Adds a mesh called "skin", without vertices, below a node, skinned to the
+    // bone of this index, whose space its vertices are in.
+    void addSkin(ModelNode &parent, uint16_t number, uint16_t bone) {
+        auto mesh = std::make_shared<ModelNode::TriangleMesh>();
+        mesh->diffuseMap = "some_texture";
+        mesh->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
+        mesh->skin = std::make_shared<ModelNode::Skin>();
+        mesh->skin->boneSerial = {bone};
+        mesh->skin->boneMatrices.assign(bone + 1, glm::mat4(1.0f));
+        graphics::makeNode(number, "skin", true, &parent)->setMesh(mesh);
+    }
+
     void build(ModelUsage usage = ModelUsage::Creature) {
         model = std::make_shared<Model>("some_model", 0, rootNode,
                                         std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
@@ -339,7 +351,7 @@ TEST(MeshSceneNode, should_place_skinned_vertices_by_their_bones_when_the_skin_n
 
     // when an animation turns the skin node off its rest, by an arbitrary
     // angle large enough to tell from rounding
-    skin.setLocalTransform(glm::mat4_cast(skinRest * glm::angleAxis(glm::radians(7.0f), glm::vec3(0.0f, 0.0f, 1.0f))));
+    holdNode(*fixture.node, "skin", {.turn = skinRest * glm::angleAxis(glm::radians(7.0f), glm::vec3(0.0f, 0.0f, 1.0f))});
     SkinnedDrawRecorder pass;
     skin.render(pass);
 
@@ -356,6 +368,22 @@ TEST(MeshSceneNode, should_place_skinned_vertices_by_their_bones_when_the_skin_n
     }
 }
 
+// A skin follows its bones alone, whatever a clip does to the node it is below.
+TEST(MeshSceneNode, should_draw_a_skin_by_its_bones_when_the_node_above_it_has_no_size) {
+    MeshFixture fixture;
+    const glm::vec3 place(0.0f, 0.0f, 1.0f);
+    fixture.rootNode->addChild(std::make_shared<ModelNode>(1, "bone", place, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, fixture.rootNode.get()));
+    fixture.addSkin(*graphics::makeNode(2, "sleeve", true, fixture.rootNode.get()), 3, 1);
+    fixture.build();
+
+    holdNode(*fixture.node, "sleeve", {.size = 0.0f});
+    SkinnedDrawRecorder pass;
+    fixture.meshNode("skin").render(pass);
+
+    ASSERT_FALSE(pass.bones.empty());
+    expectAt(glm::translate(place), pass.transform * pass.bones[0]);
+}
+
 // Some bodies number two of their nodes alike; a skin says which is its bone.
 TEST(MeshSceneNode, should_follow_the_bone_a_skin_names_among_nodes_of_one_number) {
     // given two nodes of one number, the skin's bone the first of them
@@ -363,11 +391,7 @@ TEST(MeshSceneNode, should_follow_the_bone_a_skin_names_among_nodes_of_one_numbe
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
     fixture.rootNode->addChild(std::make_shared<ModelNode>(1, "bone", glm::vec3(0.0f, 0.0f, 1.0f), identity, true, fixture.rootNode.get()));
     fixture.rootNode->addChild(std::make_shared<ModelNode>(1, "twin", glm::vec3(0.0f, 0.0f, 5.0f), identity, true, fixture.rootNode.get()));
-    auto skinMesh = fixture.addMesh(2, "skin", "some_texture");
-    skinMesh->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
-    skinMesh->skin = std::make_shared<ModelNode::Skin>();
-    skinMesh->skin->boneSerial = {1};
-    skinMesh->skin->boneMatrices = {glm::mat4(1.0f), glm::mat4(1.0f)};
+    fixture.addSkin(*fixture.rootNode, 2, 1);
     fixture.build();
 
     // when

@@ -123,7 +123,7 @@ TEST(PositionLog, tells_a_moved_object_from_one_with_a_moved_part) {
         PositionLog log(fixture.path);
         log.writeFrame(fixture.objects, *fixture.graph);
         log.writeFrame(fixture.objects, *fixture.graph);
-        fixture.emitter->setLocalTransform(glm::translate(glm::vec3(1.0f, 0.0f, 0.0f)));
+        scene::holdNode(*fixture.model, "emitter", {.place = glm::vec3(1.0f, 0.0f, 0.0f)});
         log.writeFrame(fixture.objects, *fixture.graph);
         fixture.objects[0]->setPosition(place);
         fixture.objects[1]->setPosition(place);
