@@ -195,6 +195,16 @@ TEST_P(ComputerGUITest, placed_camera_takes_precedence_over_animation) {
     expectRender(true);
 }
 
+TEST_P(ComputerGUITest, terminal_background_only_occludes_the_world_outside_camera_shots) {
+    ON_CALL(*normal, hasBackground()).WillByDefault(Return(true));
+    computer->start(computerDialog(true, true), nullptr);
+    EXPECT_FALSE(computer->coversScreen());
+
+    EXPECT_TRUE(computer->handle(press(input::KeyCode::Return)));
+    computer->update(0.0f);
+    EXPECT_TRUE(computer->coversScreen());
+}
+
 TEST_P(ComputerGUITest, return_auto_selects_empty_reply_once_without_replaying_scripts) {
     auto dialog = computerDialog(true, true);
     dialog->entries[0].script = "camera_entry";
