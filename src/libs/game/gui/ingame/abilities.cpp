@@ -112,13 +112,21 @@ void AbilitiesMenu::onGUILoaded() {
             showPower(static_cast<SpellType>(std::stoi(item)));
         }
     };
-    auto &scrollBar = *_controls.LB_ABILITY->scrollBarOrNull();
-    _listScrollBarExtent = scrollBar.extent();
+    // The list places the scroll bar first, then the chart, each time the GUI
+    // is laid out; the bar then goes where the view shown has it.
+    auto takeListScrollBar = [this]() {
+        _listScrollBarExtent = _controls.LB_ABILITY->scrollBarOrNull()->extent();
+    };
+    takeListScrollBar();
+    _controls.LB_ABILITY->setOnLayoutRefreshed(std::move(takeListScrollBar));
+    callbacks.onLaidOut = [this]() {
+        _chainScrollBarExtent = _controls.LB_ABILITY->scrollBarOrNull()->extent();
+        placeScrollBar();
+    };
     // The chart shows what the character owns.
     _chain = addIconSelectionChain(
         *_gui, _game, _services, "ICONCHAIN_ABILITIES", *_controls.LB_ABILITY, _hilightColor, std::move(callbacks),
         IconChainLook::Owned);
-    _chainScrollBarExtent = scrollBar.extent();
     _chain->setVisible(false);
     // The chart takes its cells from the layout's rows before the skill rows
     // take their own height.
@@ -219,6 +227,10 @@ void AbilitiesMenu::refreshControls() {
     setView(_view);
 }
 
+void AbilitiesMenu::placeScrollBar() {
+    _controls.LB_ABILITY->scrollBarOrNull()->setExtent(_view == View::Skills ? _listScrollBarExtent : _chainScrollBarExtent);
+}
+
 // A character without a Jedi class has no powers view; the skills view takes
 // its place. The chosen view's button is lit, and the feats view has no value
 // readout.
@@ -259,7 +271,7 @@ void AbilitiesMenu::setView(View view) {
         _controls.LB_DESC_FEATS->setVisible(view == View::Feats);
     }
     _controls.LB_ABILITY->setVisible(view == View::Skills);
-    _controls.LB_ABILITY->scrollBarOrNull()->setExtent(view == View::Skills ? _listScrollBarExtent : _chainScrollBarExtent);
+    placeScrollBar();
     _chain->setVisible(view != View::Skills);
     // The view's list or chart takes the keyboard.
     _gui->clearActiveControl();

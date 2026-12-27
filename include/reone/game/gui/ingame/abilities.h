@@ -136,6 +136,8 @@ private:
     void onClick(const std::string &control) override;
 
     void setView(View view);
+    /** Puts the scroll bar that the skill list and the chart share where the view shown has it. */
+    void placeScrollBar();
     void showSkillsView();
     void showFeatsView(const Creature &character);
     void showPowersView(const Creature &character);
