@@ -22,6 +22,14 @@ namespace reone {
 namespace resource {
 
 /**
+ * A time on the clock of whoever asks for resources. Those that keep
+ * resources know only earlier from later by it: a game may count the loads
+ * it has finished, a client that streams a world whatever it measures demand
+ * by.
+ */
+using DemandTime = std::uint64_t;
+
+/**
  * What a decoded value was counted as taking when its cache took it in.
  *
  * Counted from the sizes of the value's own data, once, and not measured:
@@ -57,8 +65,18 @@ struct Residency {
     ResidencyShare held;
     /** Held by the cache alone: nothing uses the value now. */
     ResidencyShare alone;
+    /** Of what the cache holds alone, what was last asked for before the time the census was given. */
+    ResidencyShare stale;
     /** Entries for what could not be made: no value, and nothing counted. */
     ResidencyShare absent;
+};
+
+/** What one turn of retiring did. */
+struct Retired {
+    /** What the cache let go of, as it was counted when taken in. */
+    ResidencyShare released;
+    /** The turn ended with entries it had not come to, or was not taken: there is more to do. */
+    bool more {false};
 };
 
 } // namespace resource

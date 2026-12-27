@@ -406,6 +406,248 @@ TEST_F(TexturesDecodedAhead, what_the_cache_holds_is_counted_once_a_texture_by_t
     EXPECT_EQ(pixelsHeld(4, 4) + pixelsHeld(8, 8), residency.alone.cpuBytes);
 }
 
+const auto kNoHurry = std::chrono::steady_clock::time_point::max();
+
+TEST_F(TexturesDecodedAhead, a_texture_nothing_uses_or_has_asked_for_since_is_let_go_of_and_decoded_again_when_asked_for) {
+    mountGlobal({tga("old", 4, 4), tga("old_used"), tga("asked_again"), tga("new")});
+    _textures->setDemandTime(1);
+    _textures->get("old", TextureUsage::MainTex);
+    auto used = _textures->get("old_used", TextureUsage::MainTex);
+    _textures->get("asked_again", TextureUsage::MainTex);
+    _textures->get("nowhere", TextureUsage::MainTex);
+    _textures->setDemandTime(2);
+    _textures->get("ASKED_AGAIN", TextureUsage::MainTex);
+    _textures->get("new", TextureUsage::MainTex);
+    const int readBefore = readThroughGame("old", ResType::Tga);
+    EXPECT_EQ(pixelsHeld(4, 4), _textures->residency(2).stale.cpuBytes);
+
+    auto retired = _textures->retire(2, kNoHurry);
+
+    EXPECT_EQ(1u, retired.released.entries);
+    EXPECT_EQ(pixelsHeld(4, 4), retired.released.cpuBytes);
+    EXPECT_FALSE(retired.more);
+    auto residency = _textures->residency(2);
+    EXPECT_EQ(1u, residency.held.entries);
+    EXPECT_EQ(2u, residency.alone.entries);
+    EXPECT_EQ(0u, residency.stale.entries);
+    EXPECT_EQ(1u, residency.absent.entries);
+    EXPECT_EQ(used, _textures->get("old_used", TextureUsage::MainTex)) << "a texture in use is the one handed out";
+
+    auto again = _textures->get("old", TextureUsage::MainTex);
+    ASSERT_TRUE(again);
+    EXPECT_EQ(4, again->width());
+    EXPECT_EQ(readBefore + 1, readThroughGame("old", ResType::Tga))
+        << "decoded again as the game reads it now";
+}
+
+TEST_F(TexturesDecodedAhead, no_texture_is_let_go_of_while_textures_are_decoded_ahead_or_taken_in) {
+    mountGlobal({tga("old"), tga("wall")});
+    _textures->setDemandTime(1);
+    _textures->get("old", TextureUsage::MainTex);
+    _textures->setDemandTime(2);
+
+    auto ahead = decodeAhead(view());
+    ahead->request("wall", TextureUsage::MainTex, _through);
+    _through.reset();
+    auto whileDecoded = _textures->retire(2, kNoHurry);
+    EXPECT_EQ(0u, whileDecoded.released.entries);
+    EXPECT_TRUE(whileDecoded.more) << "it is to be come back to";
+
+    settle();
+    _textures->adopt(ahead);
+    ahead.reset();
+    auto whileTakenIn = _textures->retire(2, kNoHurry);
+    EXPECT_EQ(0u, whileTakenIn.released.entries);
+    EXPECT_TRUE(whileTakenIn.more);
+    ASSERT_TRUE(_textures->get("wall", TextureUsage::MainTex));
+
+    _textures->endPreparation();
+    auto after = _textures->retire(2, kNoHurry);
+    EXPECT_EQ(1u, after.released.entries);
+    EXPECT_FALSE(after.more);
+}
+
+// More than one decoding ahead may be outstanding, and they may end in any
+// order. Each was told what the cache holds, so nothing is let go of until
+// the last of them has ended; and once it has, nothing is held back.
+class TexturesDecodedAheadOutstanding : public TexturesDecodedAhead {
+protected:
+    void SetUp() override {
+        TexturesDecodedAhead::SetUp();
+        mountGlobal({tga("old"), tga("wall"), tga("floor")});
+        _textures->setDemandTime(1);
+        _textures->get("old", TextureUsage::MainTex);
+        _textures->setDemandTime(2);
+    }
+};
+
+TEST_F(TexturesDecodedAheadOutstanding, the_first_begun_holds_textures_back_after_the_second_is_let_go_of) {
+    auto first = decodeAhead(view());
+    first->request("wall", TextureUsage::MainTex, _through);
+    auto second = decodeAhead(view());
+    _through.reset();
+
+    second.reset();
+    EXPECT_TRUE(heldBack(*_textures, 2)) << "the first was told what the cache holds, and may yet be taken in";
+
+    settle();
+    EXPECT_TRUE(heldBack(*_textures, 2)) << "decoded, and not yet taken in";
+
+    _textures->adopt(first);
+    first.reset();
+    ASSERT_TRUE(_textures->get("wall", TextureUsage::MainTex));
+    EXPECT_TRUE(heldBack(*_textures, 2));
+
+    _textures->endPreparation();
+    EXPECT_TRUE(letsGoOfOne(*_textures, 2));
+}
+
+// What it costs when a texture is let go of under a decoding: the one it
+// left to the cache is decoded again where the load asks for it.
+TEST_F(TexturesDecodedAheadOutstanding, a_texture_a_decoding_left_to_the_cache_is_there_when_it_is_taken_in_after_a_later_one_was_let_go_of) {
+    auto first = decodeAhead(view());
+    first->request("old", TextureUsage::MainTex, _through);
+    auto second = decodeAhead(view());
+    _through.reset();
+    settle();
+    ASSERT_EQ(1, first->stats().held) << "the cache holds the old texture, so no worker decodes it";
+    const int before = readThroughGame("old", ResType::Tga);
+
+    second.reset();
+    _textures->retire(2, kNoHurry);
+    _textures->adopt(first);
+    first.reset();
+    ASSERT_TRUE(_textures->get("old", TextureUsage::MainTex));
+
+    EXPECT_EQ(before, readThroughGame("old", ResType::Tga)) << "not read a second time, where the load asked for it";
+}
+
+TEST_F(TexturesDecodedAheadOutstanding, the_second_begun_holds_textures_back_after_the_first_is_let_go_of) {
+    auto first = decodeAhead(view());
+    auto second = decodeAhead(view());
+    _through.reset();
+
+    first.reset();
+    EXPECT_TRUE(heldBack(*_textures, 2));
+
+    second.reset();
+    EXPECT_TRUE(letsGoOfOne(*_textures, 2));
+}
+
+TEST_F(TexturesDecodedAheadOutstanding, one_not_taken_in_holds_textures_back_after_the_one_taken_in_has_ended) {
+    auto first = decodeAhead(view());
+    auto second = decodeAhead(view());
+    _through.reset();
+    settle();
+
+    _textures->adopt(second);
+    second.reset();
+    EXPECT_TRUE(heldBack(*_textures, 2));
+
+    _textures->endPreparation();
+    EXPECT_TRUE(heldBack(*_textures, 2)) << "the first is outstanding still";
+
+    first.reset();
+    EXPECT_TRUE(letsGoOfOne(*_textures, 2));
+}
+
+TEST_F(TexturesDecodedAheadOutstanding, two_outstanding_hold_textures_back_until_both_are_let_go_of) {
+    auto first = decodeAhead(view());
+    auto second = decodeAhead(view());
+    _through.reset();
+    EXPECT_TRUE(heldBack(*_textures, 2));
+
+    second.reset();
+    EXPECT_TRUE(heldBack(*_textures, 2));
+
+    first.reset();
+    EXPECT_TRUE(letsGoOfOne(*_textures, 2)) << "nothing holds textures back for good";
+    EXPECT_FALSE(_textures->retire(2, kNoHurry).more);
+}
+
+TEST_F(TexturesDecodedAheadOutstanding, a_decoding_begun_after_others_have_ended_holds_textures_back_as_they_did) {
+    auto first = decodeAhead(view());
+    auto second = decodeAhead(view());
+    first.reset();
+    second.reset();
+
+    auto third = decodeAhead(view());
+    _through.reset();
+    EXPECT_TRUE(heldBack(*_textures, 2));
+
+    third.reset();
+    EXPECT_TRUE(letsGoOfOne(*_textures, 2));
+}
+
+// A decoding made elsewhere was told nothing by the textures. A load taking
+// it in holds them back all the same, until it has ended.
+TEST_F(TexturesDecodedAheadOutstanding, a_decoding_made_elsewhere_holds_textures_back_while_a_load_takes_it_in) {
+    auto elsewhere = std::make_shared<resource::TexturePreparation>(*_jobs, std::make_shared<MemoryBudget>(std::uint64_t(1) << 20), kWorld);
+
+    _textures->adopt(elsewhere);
+    elsewhere.reset();
+    EXPECT_TRUE(heldBack(*_textures, 2));
+
+    _textures->endPreparation();
+    EXPECT_TRUE(letsGoOfOne(*_textures, 2));
+}
+
+// A job reading a model holds the decoding it asks textures of. Once the
+// decoding is ended no load takes anything from it, and what that job
+// still holds keeps no texture back.
+TEST_F(TexturesDecodedAheadOutstanding, a_decoding_ended_holds_no_texture_back_though_something_holds_it_still) {
+    auto first = decodeAhead(view());
+    _through.reset();
+    auto asAJobHoldsIt = first;
+
+    _textures->adopt(first);
+    first.reset();
+    EXPECT_TRUE(heldBack(*_textures, 2));
+
+    _textures->endPreparation();
+    EXPECT_TRUE(letsGoOfOne(*_textures, 2)) << "ended, though held still";
+}
+
+// A texture the cache holds is handed out by another path while textures
+// decoded ahead are taken in: it is asked for all the same.
+TEST_F(TexturesDecodedAhead, a_texture_the_cache_holds_is_asked_for_when_handed_out_while_others_are_taken_in) {
+    mountGlobal({tga("old"), tga("wall")});
+    _textures->setDemandTime(1);
+    _textures->get("old", TextureUsage::MainTex);
+    _textures->get("wall", TextureUsage::MainTex);
+    _textures->setDemandTime(2);
+    auto ahead = decodeAhead(view());
+    _through.reset();
+    settle();
+    _textures->adopt(ahead);
+    ahead.reset();
+
+    ASSERT_TRUE(_textures->get("wall", TextureUsage::MainTex));
+    _textures->endPreparation();
+
+    EXPECT_EQ(1u, _textures->retire(2, kNoHurry).released.entries) << "the old texture, and not the wall";
+    EXPECT_EQ(1u, _textures->residency().alone.entries);
+}
+
+TEST_F(TexturesDecodedAhead, no_texture_is_let_go_of_from_within_a_call_for_a_texture) {
+    mountGlobal({tga("old"), tga("new")});
+    _textures->setDemandTime(1);
+    _textures->get("old", TextureUsage::MainTex);
+    _textures->setDemandTime(2);
+    int refused = 0;
+    ON_CALL(_game, find(_)).WillByDefault([this, &refused](const ResourceId &id) {
+        EXPECT_TRUE(heldBack(*_textures, 2));
+        ++refused;
+        return _sources.find(id);
+    });
+
+    ASSERT_TRUE(_textures->get("new", TextureUsage::MainTex));
+
+    EXPECT_GT(refused, 0);
+    EXPECT_EQ(1u, _textures->residency(2).stale.entries) << "the old texture is still there";
+    EXPECT_EQ(1u, _textures->retire(2, kNoHurry).released.entries);
+}
+
 TEST_F(TexturesDecodedAhead, a_texture_decoded_ahead_is_taken_without_being_read_again_and_given_to_the_device_by_its_owner) {
     mountGlobal({tga("wall")});
     auto through = viewWithModule({tga("floor", 4, 4)});

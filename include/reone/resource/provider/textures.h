@@ -87,8 +87,25 @@ public:
      */
     virtual void endPreparation() {}
 
-    /** What is kept of the textures decoded, and what of it something uses now. */
-    virtual Residency residency() const { return Residency(); }
+    /**
+     * What is kept of the textures decoded, and what of it something uses
+     * now; of the rest, what was last asked for before the time given is
+     * counted as stale.
+     */
+    virtual Residency residency(DemandTime before = 0) const { return Residency(); }
+
+    /** The textures asked for from here on are asked for at this time. */
+    virtual void setDemandTime(DemandTime now) {}
+
+    /**
+     * Lets go of the textures kept that nothing uses and nothing has asked
+     * for since before, until the deadline; one that is asked for again is
+     * decoded again. For the thread that owns the textures. From within a
+     * call to them, and while any decoding ahead that was told what is kept
+     * has not been closed, taken in or not, nothing is let go of and there is
+     * more to do.
+     */
+    virtual Retired retire(DemandTime before, std::chrono::steady_clock::time_point deadline) { return Retired(); }
 };
 
 /**
@@ -195,11 +212,14 @@ public:
      * @param held textures the asker holds: one asked for is not decoded
      *             when the list it is asked for through would read it from
      *             the sources it was decoded from
+     * @param outstanding kept until this is closed: the hold on the textures
+     *                    the asker says it holds
      */
     TexturePreparation(IJobService &jobs,
                        std::shared_ptr<MemoryBudget> budget,
                        std::uint64_t world,
-                       std::shared_ptr<const Held> held = nullptr);
+                       std::shared_ptr<const Held> held = nullptr,
+                       std::shared_ptr<const void> outstanding = nullptr);
     ~TexturePreparation();
 
     // From any thread. The list a texture is asked for through is the one
@@ -281,6 +301,8 @@ private:
     struct State;
 
     std::shared_ptr<State> _state;
+    /** Let go of as this is closed, by the one thread that closes it. */
+    std::shared_ptr<const void> _outstanding;
 };
 
 class Textures : public ITextures, boost::noncopyable {
@@ -295,7 +317,9 @@ public:
     void init();
 
     void clear() override;
-    Residency residency() const override;
+    Residency residency(DemandTime before = 0) const override;
+    void setDemandTime(DemandTime now) override { _cache.setDemandTime(now); }
+    Retired retire(DemandTime before, std::chrono::steady_clock::time_point deadline) override;
 
     std::shared_ptr<graphics::Texture> get(const std::string &resRef, graphics::TextureUsage usage = graphics::TextureUsage::Default) override;
     std::optional<std::shared_ptr<graphics::Texture>> poll(const std::string &resRef, graphics::TextureUsage usage) override;

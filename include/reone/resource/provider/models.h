@@ -65,8 +65,25 @@ public:
      */
     virtual void endPreparation() {}
 
-    /** What is kept of the models read, and what of it something uses now. */
-    virtual Residency residency() const { return Residency(); }
+    /**
+     * What is kept of the models read, and what of it something uses now;
+     * of the rest, what was last asked for before the time given is counted
+     * as stale.
+     */
+    virtual Residency residency(DemandTime before = 0) const { return Residency(); }
+
+    /** The models asked for from here on are asked for at this time. */
+    virtual void setDemandTime(DemandTime now) {}
+
+    /**
+     * Lets go of the models kept that nothing uses and nothing has asked
+     * for since before, until the deadline; one that is asked for again is
+     * read again. A model another is built on is in use while that one is
+     * kept. For the thread that owns the models. From within a call to them,
+     * and while any reading ahead that was told what is kept has not been let
+     * go of, taken in or not, nothing is let go of and there is more to do.
+     */
+    virtual Retired retire(DemandTime before, std::chrono::steady_clock::time_point deadline) { return Retired(); }
 };
 
 /**
@@ -165,6 +182,8 @@ public:
      *
      * @param textures where the textures the models named name are asked
      *                 for, each as its model is read; none are without it
+     * @param outstanding kept for as long as this is: the hold on the
+     *                    models the asker says it holds
      */
     ModelPreparation(IJobService &jobs,
                      std::shared_ptr<MemoryBudget> budget,
@@ -173,7 +192,8 @@ public:
                      std::uint64_t world,
                      const std::function<bool(const std::string &)> &held = nullptr,
                      std::shared_ptr<const Held> heldSuperModels = nullptr,
-                     std::shared_ptr<TexturePreparation> textures = nullptr);
+                     std::shared_ptr<TexturePreparation> textures = nullptr,
+                     std::shared_ptr<const void> outstanding = nullptr);
     ~ModelPreparation();
 
     /** The textures decoded ahead with the models, if any are. */
@@ -252,6 +272,7 @@ private:
     std::uint64_t _world;
     std::shared_ptr<const Held> _heldSuperModels;
     std::shared_ptr<TexturePreparation> _textures;
+    std::shared_ptr<const void> _outstanding;
     std::shared_ptr<State> _state;
     /** Jobs that may not have ended: for the thread that owns the models. */
     std::vector<std::shared_ptr<Job>> _reading;
@@ -285,7 +306,9 @@ public:
     }
 
     void clear();
-    Residency residency() const override;
+    Residency residency(DemandTime before = 0) const override;
+    void setDemandTime(DemandTime now) override { _cache.setDemandTime(now); }
+    Retired retire(DemandTime before, std::chrono::steady_clock::time_point deadline) override;
 
     std::shared_ptr<graphics::Model> get(const std::string &resRef) override;
     std::optional<std::shared_ptr<graphics::Model>> poll(const std::string &resRef) override;

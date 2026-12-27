@@ -26,6 +26,7 @@
 #include "reone/system/logutil.h"
 #include "reone/system/profilezone.h"
 #include "reone/system/stream/memoryinput.h"
+#include "reone/system/threadutil.h"
 
 #include "preparedslots.h"
 
@@ -112,12 +113,14 @@ ModelPreparation::ModelPreparation(IJobService &jobs,
                                    std::uint64_t world,
                                    const std::function<bool(const std::string &)> &held,
                                    std::shared_ptr<const Held> heldSuperModels,
-                                   std::shared_ptr<TexturePreparation> textures) :
+                                   std::shared_ptr<TexturePreparation> textures,
+                                   std::shared_ptr<const void> outstanding) :
     _jobs(jobs),
     _budget(std::move(budget)),
     _world(world),
     _heldSuperModels(std::move(heldSuperModels)),
     _textures(std::move(textures)),
+    _outstanding(std::move(outstanding)),
     _state(std::make_shared<State>()) {
     std::vector<std::string> asked;
     std::unordered_set<std::string> heldNames;
@@ -403,8 +406,20 @@ ResourceCost ModelCost::operator()(const Model &model) const {
     return cost;
 }
 
-Residency Models::residency() const {
-    return _cache.census([](const ModelCache::Entry &entry) { return entry.value.use_count() > 1; });
+Residency Models::residency(DemandTime before) const {
+    return _cache.census(before);
+}
+
+Retired Models::retire(DemandTime before, std::chrono::steady_clock::time_point deadline) {
+    checkMainThread();
+    if (_preparation) {
+        // The load that takes it in counts on finding what the cache held,
+        // and one made elsewhere has no hold on that.
+        Retired retired;
+        retired.more = true;
+        return retired;
+    }
+    return _cache.retire(before, deadline);
 }
 
 void Models::clear() {
@@ -451,7 +466,7 @@ std::shared_ptr<ModelPreparation> Models::readAhead(std::shared_ptr<IResources> 
     // through the same list and against the same budget.
     auto textures = _textures.readAhead(world, _preparationMemory);
     return std::make_shared<ModelPreparation>(
-        *_jobs, _preparationMemory, std::move(view), names, world, held, std::move(heldSuperModels), std::move(textures));
+        *_jobs, _preparationMemory, std::move(view), names, world, held, std::move(heldSuperModels), std::move(textures), _cache.hold());
 }
 
 void Models::adopt(std::shared_ptr<ModelPreparation> preparation) {
@@ -524,6 +539,8 @@ std::optional<std::shared_ptr<Model>> Models::poll(const std::string &resRef) {
 std::optional<std::shared_ptr<Model>> Models::resolve(const std::string &resRef, bool wait) {
     using Parsed = ModelPreparation::Parsed;
     using Look = ModelPreparation::Look;
+    // Nothing is retired from under it.
+    const auto hold = _cache.hold();
     struct Link {
         std::string name;
         std::string builtOn;
@@ -683,7 +700,7 @@ std::optional<std::shared_ptr<Model>> Models::resolve(const std::string &resRef,
             if (!_waiting) {
                 leaveToRoomBuiltOn(std::move(inHand));
             }
-            return _cache.find(resRef)->value;
+            return _cache.use(resRef)->value;
         }
     }
 }

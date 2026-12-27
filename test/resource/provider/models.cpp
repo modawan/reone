@@ -1324,6 +1324,320 @@ TEST_F(ModelsReadAhead, what_the_cache_holds_is_counted_once_a_model_by_the_mesh
     _models->clear();
 }
 
+const auto kNoHurry = std::chrono::steady_clock::time_point::max();
+
+TEST_F(ModelsReadAhead, a_model_nothing_uses_or_has_asked_for_since_is_let_go_of_and_read_again_when_asked_for) {
+    mountGlobal({model("old"), model("old_used"), model("asked_again"), model("new")});
+    _models->setDemandTime(1);
+    _models->get("old");
+    auto used = _models->get("old_used");
+    _models->get("asked_again");
+    _models->get("nowhere");
+    _models->setDemandTime(2);
+    _models->get("ASKED_AGAIN");
+    _models->get("new");
+    ASSERT_EQ(1, readThroughGame("old", ResType::Mdl));
+    EXPECT_EQ(1u, _models->residency(2).stale.entries);
+
+    auto retired = _models->retire(2, kNoHurry);
+
+    EXPECT_EQ(1u, retired.released.entries);
+    EXPECT_FALSE(retired.more);
+    auto residency = _models->residency(2);
+    EXPECT_EQ(1u, residency.held.entries);
+    EXPECT_EQ(2u, residency.alone.entries);
+    EXPECT_EQ(0u, residency.stale.entries);
+    EXPECT_EQ(1u, residency.absent.entries) << "what could not be read is not asked the sources for again";
+    EXPECT_EQ(used, _models->get("old_used")) << "a model in use is the one handed out";
+    EXPECT_EQ(1, readThroughGame("old_used", ResType::Mdl));
+    EXPECT_EQ(1, readThroughGame("asked_again", ResType::Mdl));
+
+    auto again = _models->get("old");
+    ASSERT_TRUE(again);
+    EXPECT_EQ("old", again->name());
+    EXPECT_EQ(2, readThroughGame("old", ResType::Mdl)) << "read again as the game reads it now";
+}
+
+// A model keeps the one it is built on. That one is in use for as long as
+// the cache keeps a model built on it, and is kept through a window of its
+// own from when the last of them is let go of.
+TEST_F(ModelsReadAhead, a_model_another_is_built_on_is_kept_while_that_one_is_and_as_long_again) {
+    mountGlobal({model("base"), model("room", "base"), model("hall", "base")});
+    _models->setDemandTime(1);
+    _models->get("room");
+    _models->setDemandTime(3);
+    _models->get("hall");
+
+    EXPECT_EQ(1u, _models->retire(3, kNoHurry).released.entries) << "the room";
+    EXPECT_EQ(1, readThroughGame("base", ResType::Mdl));
+    _models->setDemandTime(6);
+    EXPECT_EQ(1u, _models->retire(6, kNoHurry).released.entries) << "the hall, and not what it was built on";
+    EXPECT_TRUE(_models->get("room"));
+    EXPECT_EQ(1, readThroughGame("base", ResType::Mdl)) << "the room read again is built on the model kept";
+    EXPECT_EQ(2, readThroughGame("room", ResType::Mdl));
+
+    _models->setDemandTime(9);
+    EXPECT_EQ(1u, _models->retire(9, kNoHurry).released.entries) << "the room again";
+    _models->setDemandTime(10);
+    EXPECT_EQ(1u, _models->retire(10, kNoHurry).released.entries) << "and then the model it was built on";
+    EXPECT_EQ(0u, _models->residency().alone.entries);
+}
+
+// The check a reading ahead makes of what the cache holds asks for nothing.
+TEST_F(ModelsReadAhead, a_model_found_held_when_reading_ahead_is_not_thereby_asked_for) {
+    mountGlobal({model("room_a")});
+    _models->setDemandTime(1);
+    _models->get("room_a");
+    _models->setDemandTime(2);
+
+    ASSERT_FALSE(readAhead({"room_a"}, view())) << "the cache holds it";
+
+    EXPECT_EQ(1u, _models->retire(2, kNoHurry).released.entries);
+}
+
+// What is read ahead was told what the cache holds when it began, and the
+// load it is for is to find that there.
+TEST_F(ModelsReadAhead, no_model_is_let_go_of_while_models_are_read_ahead_or_taken_in) {
+    mountGlobal({model("old"), model("room_a")});
+    _models->setDemandTime(1);
+    _models->get("old");
+    _models->setDemandTime(2);
+
+    auto reading = readAhead({"room_a"}, view());
+    ASSERT_TRUE(reading);
+    auto whileRead = _models->retire(2, kNoHurry);
+    EXPECT_EQ(0u, whileRead.released.entries);
+    EXPECT_TRUE(whileRead.more) << "it is to be come back to";
+
+    settle();
+    _models->adopt(reading);
+    reading.reset();
+    auto whileTakenIn = _models->retire(2, kNoHurry);
+    EXPECT_EQ(0u, whileTakenIn.released.entries);
+    EXPECT_TRUE(whileTakenIn.more);
+    ASSERT_TRUE(_models->get("room_a"));
+
+    _models->endPreparation();
+    auto after = _models->retire(2, kNoHurry);
+    EXPECT_EQ(1u, after.released.entries);
+    EXPECT_FALSE(after.more);
+}
+
+// More than one reading ahead may be outstanding, and they may end in any
+// order. Each was told what the cache holds, so nothing is let go of until
+// the last of them has ended; and once it has, nothing is held back.
+class ModelsReadAheadOutstanding : public ModelsReadAhead {
+protected:
+    void SetUp() override {
+        ModelsReadAhead::SetUp();
+        mountGlobal({model("old"), model("room_a"), model("room_b"), model("room_c")});
+        _models->setDemandTime(1);
+        _models->get("old");
+        _models->setDemandTime(2);
+    }
+};
+
+TEST_F(ModelsReadAheadOutstanding, the_first_begun_holds_models_back_after_the_second_is_let_go_of) {
+    auto first = readAhead({"room_a"}, view());
+    auto second = readAhead({"room_b"}, view());
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(second);
+
+    second.reset();
+    EXPECT_TRUE(heldBack(*_models, 2)) << "the first was told what the cache holds, and may yet be taken in";
+
+    settle();
+    EXPECT_TRUE(heldBack(*_models, 2)) << "read, and not yet taken in";
+
+    _models->adopt(first);
+    first.reset();
+    ASSERT_TRUE(_models->get("room_a"));
+    EXPECT_EQ(0, readThroughGame("room_a", ResType::Mdl)) << "taken as read ahead";
+    EXPECT_TRUE(heldBack(*_models, 2));
+
+    _models->endPreparation();
+    EXPECT_TRUE(letsGoOfOne(*_models, 2));
+}
+
+// What it costs when a model is let go of under a reading: the room the
+// reading left to the cache is read again where the load asks for it.
+TEST_F(ModelsReadAheadOutstanding, a_room_a_reading_left_to_the_cache_is_there_when_it_is_taken_in_after_a_later_one_was_let_go_of) {
+    auto first = readAhead({"old", "room_a"}, view());
+    auto second = readAhead({"room_b"}, view());
+    ASSERT_TRUE(first);
+    ASSERT_EQ(1, first->stats().held) << "the cache holds the old room, so no worker reads it";
+    ASSERT_EQ(1, readThroughGame("old", ResType::Mdl));
+
+    second.reset();
+    _models->retire(2, kNoHurry);
+    settle();
+    _models->adopt(first);
+    first.reset();
+    ASSERT_TRUE(_models->get("old"));
+
+    EXPECT_EQ(1, readThroughGame("old", ResType::Mdl)) << "not read a second time, where the load asked for it";
+}
+
+TEST_F(ModelsReadAheadOutstanding, the_second_begun_holds_models_back_after_the_first_is_let_go_of) {
+    auto first = readAhead({"room_a"}, view());
+    auto second = readAhead({"room_b"}, view());
+
+    first.reset();
+    EXPECT_TRUE(heldBack(*_models, 2));
+
+    second.reset();
+    EXPECT_TRUE(letsGoOfOne(*_models, 2));
+}
+
+TEST_F(ModelsReadAheadOutstanding, one_not_taken_in_holds_models_back_after_the_one_taken_in_has_ended) {
+    auto first = readAhead({"room_a"}, view());
+    auto second = readAhead({"room_b"}, view());
+    settle();
+
+    _models->adopt(second);
+    second.reset();
+    EXPECT_TRUE(heldBack(*_models, 2));
+
+    _models->endPreparation();
+    EXPECT_TRUE(heldBack(*_models, 2)) << "the first is outstanding still";
+
+    first.reset();
+    EXPECT_TRUE(letsGoOfOne(*_models, 2));
+}
+
+TEST_F(ModelsReadAheadOutstanding, two_outstanding_hold_models_back_until_both_are_let_go_of) {
+    auto first = readAhead({"room_a"}, view());
+    auto second = readAhead({"room_b"}, view());
+    EXPECT_TRUE(heldBack(*_models, 2));
+
+    second.reset();
+    EXPECT_TRUE(heldBack(*_models, 2));
+
+    first.reset();
+    EXPECT_TRUE(letsGoOfOne(*_models, 2)) << "nothing holds models back for good";
+    EXPECT_FALSE(_models->retire(2, kNoHurry).more);
+}
+
+TEST_F(ModelsReadAheadOutstanding, a_reading_begun_after_others_have_ended_holds_models_back_as_they_did) {
+    auto first = readAhead({"room_a"}, view());
+    auto second = readAhead({"room_b"}, view());
+    first.reset();
+    second.reset();
+
+    auto third = readAhead({"room_c"}, view());
+    ASSERT_TRUE(third);
+    EXPECT_TRUE(heldBack(*_models, 2));
+
+    third.reset();
+    EXPECT_TRUE(letsGoOfOne(*_models, 2));
+}
+
+// A reading made elsewhere was told nothing by the models. A load taking it
+// in holds them back all the same, until it has ended.
+TEST_F(ModelsReadAheadOutstanding, a_reading_made_elsewhere_holds_models_back_while_a_load_takes_it_in) {
+    auto elsewhere = std::make_shared<ModelPreparation>(
+        _jobs, std::make_shared<MemoryBudget>(std::uint64_t(1) << 20), view(), std::vector<std::string> {"room_a"}, kWorld);
+
+    _models->adopt(elsewhere);
+    elsewhere.reset();
+    EXPECT_TRUE(heldBack(*_models, 2));
+
+    _models->endPreparation();
+    EXPECT_TRUE(letsGoOfOne(*_models, 2));
+}
+
+// A reading let go of while a worker is in the middle of one of its models
+// is over for the cache: the job goes on to its end and nobody takes what
+// it makes.
+TEST_F(ModelsReadAheadOutstanding, a_reading_let_go_of_holds_no_model_back_though_a_job_of_it_still_runs) {
+    HeldRead held(view(), "room_a");
+    auto first = readAhead({"room_a"}, held.view);
+    auto second = readAhead({"room_b"}, view());
+    held.started.wait();
+
+    second.reset();
+    EXPECT_TRUE(heldBack(*_models, 2)) << "the first is outstanding, its job running";
+
+    first.reset();
+    EXPECT_TRUE(letsGoOfOne(*_models, 2)) << "let go of, it is taken in by no load";
+
+    held.release.open();
+    settle();
+}
+
+// A client that asks all the time and has no loads: the clock is its own,
+// and it gives retiring a turn whenever it likes, here with no time at all,
+// which lets go of one model a turn. Two users hold sets that overlap and
+// move on a model a tick, twice round forty models.
+TEST_F(ModelsReadAhead, a_client_with_its_own_clock_and_no_loads_keeps_what_it_uses_and_a_bounded_rest) {
+    constexpr int kModels = 40;
+    // The last tick asks for the last model of the second time round.
+    constexpr int kTicks = 2 * kModels - 5;
+    constexpr DemandTime kKept = 2;
+    std::vector<NamedModel> files;
+    auto name = [](int i) { return "m" + std::to_string(i % kModels); };
+    for (int i = 0; i < kModels; ++i) {
+        files.push_back(model(name(i)));
+    }
+    mountGlobal(files);
+    const auto noTime = std::chrono::steady_clock::time_point::min();
+    std::vector<std::shared_ptr<Model>> first;
+    std::vector<std::shared_ptr<Model>> second;
+    std::uint64_t mostAlone = 0;
+
+    for (int tick = 1; tick <= kTicks; ++tick) {
+        _models->setDemandTime(tick);
+        std::vector<std::shared_ptr<Model>> firstNow;
+        std::vector<std::shared_ptr<Model>> secondNow;
+        for (int i = 0; i < 4; ++i) {
+            firstNow.push_back(_models->get(name(tick - 1 + i)));
+            secondNow.push_back(_models->get(name(tick + 1 + i)));
+            ASSERT_TRUE(firstNow.back());
+            ASSERT_TRUE(secondNow.back());
+        }
+        // What both hold is one model, and what was held a tick ago and is
+        // held still is the model it was.
+        EXPECT_EQ(firstNow[2], secondNow[0]);
+        EXPECT_EQ(firstNow[3], secondNow[1]);
+        if (!first.empty()) {
+            EXPECT_EQ(first[1], firstNow[0]);
+            EXPECT_EQ(second[3], secondNow[2]);
+        }
+        first = std::move(firstNow);
+        second = std::move(secondNow);
+
+        auto retired = _models->retire(tick >= static_cast<int>(kKept) ? tick - kKept + 1 : 0, noTime);
+        EXPECT_LE(retired.released.entries, 1u);
+        auto residency = _models->residency();
+        EXPECT_EQ(6u, residency.held.entries) << "at tick " << tick;
+        mostAlone = std::max(mostAlone, residency.alone.entries);
+    }
+
+    EXPECT_LE(mostAlone, kKept + 1) << "what is kept unused does not grow with the ticks";
+    for (int i = 0; i < kModels; ++i) {
+        EXPECT_EQ(2, readThroughGame(name(i), ResType::Mdl)) << name(i) << " is read once each time round";
+    }
+}
+
+TEST_F(ModelsReadAhead, no_model_is_let_go_of_from_within_a_call_for_a_model) {
+    mountGlobal({model("old"), model("new")});
+    _models->setDemandTime(1);
+    _models->get("old");
+    _models->setDemandTime(2);
+    int refused = 0;
+    ON_CALL(_game, find(_)).WillByDefault([this, &refused](const ResourceId &id) {
+        EXPECT_TRUE(heldBack(*_models, 2));
+        ++refused;
+        return _sources.find(id);
+    });
+
+    ASSERT_TRUE(_models->get("new"));
+
+    EXPECT_GT(refused, 0);
+    EXPECT_EQ(1u, _models->residency(2).stale.entries) << "the old model is still there";
+    EXPECT_EQ(1u, _models->retire(2, kNoHurry).released.entries);
+}
+
 TEST_F(ModelsReadAhead, a_model_read_ahead_has_its_buffers_made_by_the_thread_that_asks_for_it) {
     BufferThreadsGL gl;
     mountGlobal({model("room_a", "NULL", 0, 3)});

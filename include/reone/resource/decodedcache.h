@@ -218,6 +218,11 @@ struct NoResourceCost {
  *
  * Cost says what a value takes, and is asked once, when the value is taken
  * in: what it answers is kept with the entry.
+ *
+ * Each entry keeps the time its value was last asked for: the demand time
+ * the cache had been given when get, use or insert was last called for it.
+ * find and visit ask for nothing, and leave the time as it was. retire lets
+ * go of what nothing uses and nothing has asked for since a given time.
  */
 template <class Key, class Value, class Hash = std::hash<Key>, class Cost = NoResourceCost>
 class DecodedCache : boost::noncopyable {
@@ -227,7 +232,20 @@ public:
         ResourceReads reads;
         /** What the value was counted as taking when it was taken in. */
         ResourceCost cost;
+        /** When the value was last asked for, or was last found in use by retire. */
+        DemandTime demanded {0};
     };
+
+    /** What is asked for from here on is asked for at this time. */
+    void setDemandTime(DemandTime now) { _now = now; }
+    DemandTime demandTime() const { return _now; }
+
+    /**
+     * For whoever counts on the cache keeping what it holds: nothing is
+     * retired while anybody has one. Handed out by the thread that owns the
+     * cache alone, so the count it reads is never short of them.
+     */
+    [[nodiscard]] std::shared_ptr<const void> hold() const { return _hold; }
 
     void clear() {
         _entries.clear();
@@ -243,20 +261,36 @@ public:
         dropStale();
         auto it = _entries.find(key);
         if (it != _entries.end()) {
+            ask(it->second);
             return it->second;
         }
         Entry entry;
         entry.value = decode(entry.reads);
         count(entry);
+        ask(entry);
         watch(entry.reads);
         return _entries.emplace(key, std::move(entry)).first->second;
     }
 
-    /** The current entry under key, if there is one; nothing is decoded. */
+    /**
+     * The current entry under key, if there is one; nothing is decoded, and
+     * the value is not asked for: for looking at what is held.
+     */
     const Entry *find(const Key &key) {
         dropStale();
         auto it = _entries.find(key);
         return it != _entries.end() ? &it->second : nullptr;
+    }
+
+    /** As find, for a value that is handed to whoever asked for it. */
+    const Entry *use(const Key &key) {
+        dropStale();
+        auto it = _entries.find(key);
+        if (it == _entries.end()) {
+            return nullptr;
+        }
+        ask(it->second);
+        return &it->second;
     }
 
     /**
@@ -271,18 +305,19 @@ public:
             return;
         }
         count(entry);
+        ask(entry);
         watch(entry.reads);
         _entries.emplace(key, std::move(entry));
     }
 
     /**
      * What the cache holds, current or not, each entry counted once: with
-     * what is held when inUse(entry) says something outside the cache uses
-     * its value, and with what the cache holds alone otherwise. Looks at
-     * every entry and changes none.
+     * what is held when something outside the cache uses its value, and with
+     * what the cache holds alone otherwise; of that, what was last asked for
+     * before the time given is counted as stale too. Looks at every entry
+     * and changes none.
      */
-    template <class InUse>
-    Residency census(InUse inUse) const {
+    Residency census(DemandTime before = 0) const {
         Residency residency;
         for (const auto &[key, entry] : _entries) {
             if (!entry.value) {
@@ -291,9 +326,61 @@ public:
                 residency.held.add(entry.cost);
             } else {
                 residency.alone.add(entry.cost);
+                if (entry.demanded < before) {
+                    residency.stale.add(entry.cost);
+                }
             }
         }
         return residency;
+    }
+
+    /**
+     * Lets go of the values nothing has asked for since before, unless something
+     * outside the cache uses one: such a value is taken as asked for now, and so
+     * is kept as long after this call as one asked for now. That is settled for
+     * every entry before the first is let go of, so what a value let go of was
+     * holding is kept as what was in use, wherever in the cache it is: before is
+     * to be no later than the demand time.
+     *
+     * Use is seen only here. A value taken into use and let go of between
+     * two calls is kept by when it was last asked for, or last seen in use
+     * by a call.
+     *
+     * Each entry is looked at again as it is come to, and let go of only if
+     * it still may be. Stops once the deadline has passed, having let go of
+     * one value at least, and says so: a later call goes on, starting from
+     * what is held by then, so what was asked for or taken into use in
+     * between is kept. An entry for what could not be made is left: it holds
+     * nothing. Whoever holds a value that is let go of keeps it; the cache
+     * decodes it anew when it is next asked for.
+     *
+     * While anybody has a hold nothing is let go of, and there is more to do.
+     */
+    Retired retire(DemandTime before, std::chrono::steady_clock::time_point deadline) {
+        Retired retired;
+        if (_hold.use_count() > 1) {
+            retired.more = true;
+            return retired;
+        }
+        for (auto &[key, entry] : _entries) {
+            if (entry.value && inUse(entry)) {
+                ask(entry);
+            }
+        }
+        for (auto it = _entries.begin(); it != _entries.end();) {
+            const Entry &entry = it->second;
+            if (!entry.value || entry.demanded >= before || inUse(entry)) {
+                ++it;
+                continue;
+            }
+            if (retired.released.entries > 0 && std::chrono::steady_clock::now() >= deadline) {
+                retired.more = true;
+                break;
+            }
+            retired.released.add(entry.cost);
+            it = _entries.erase(it);
+        }
+        return retired;
     }
 
     /** Calls visit with the key and the entry of everything held, current or not. */
@@ -312,6 +399,18 @@ private:
 
     std::unordered_map<Key, Entry, Hash> _entries;
     std::vector<Watched> _watched;
+    DemandTime _now {0};
+    std::shared_ptr<const void> _hold {std::make_shared<char>()};
+
+    // The cache holds a value once; whatever else holds it uses it. The
+    // thread that owns the cache is the only one to take or let go of one,
+    // so the count stands while that thread looks at it.
+    static bool inUse(const Entry &entry) { return entry.value.use_count() > 1; }
+
+    // A time once given is not taken back by a clock that is set back.
+    void ask(Entry &entry) const {
+        entry.demanded = std::max(entry.demanded, _now);
+    }
 
     void count(Entry &entry) {
         entry.cost = entry.value ? Cost()(*entry.value) : ResourceCost();
