@@ -95,7 +95,7 @@ void Room::markStaticParts() {
         if (node.name() == animationRootName) {
             continue;
         }
-        if (auto *part = _model->getNodeByName(node.name())) {
+        if (auto *part = _model->findPart(node.name())) {
             part->setStatic(true);
         }
         for (const auto &child : node.children()) {

@@ -22,6 +22,7 @@
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/model.h"
 
@@ -151,7 +152,7 @@ TEST(AnimationEvents, are_heard_once_every_model_has_its_pose_of_the_update) {
     std::vector<float> hands;
     test.listenWith(*fighter, [&](const std::string &) {
         for (auto &model : {fighter, target}) {
-            hands.push_back(model->getNodeByName("hand")->origin().x);
+            hands.push_back(model->findHook("hand").origin().x);
         }
     });
 

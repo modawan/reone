@@ -225,9 +225,8 @@ public:
      */
     bool pointerPassesThrough() const { return _pointerPassesThrough; }
 
-    /** The node made from the model node of \p index (ModelNode::index), or null past the last. */
-    ModelNodeSceneNode *getNodeByIndex(uint32_t index);
-    ModelNodeSceneNode *getNodeByName(const std::string &name);
+    /** The mesh, light or emitter at the node of the name, or null when there is none. A bone or a hook is no part. */
+    ModelNodeSceneNode *findPart(const std::string &name);
     /** The model's own meshes, in the order of its nodes. Those of the models on it are theirs. */
     const std::vector<MeshSceneNode *> &meshes() const { return _meshes; }
     /** The model's own lights, as meshes gives its meshes. */
@@ -539,7 +538,7 @@ private:
 
     // Lookups
 
-    std::vector<std::unique_ptr<ModelNodeSceneNode>> _nodes; /**< by index (ModelNode::index) */
+    std::vector<std::unique_ptr<ModelNodeSceneNode>> _parts; /**< a mesh, light or emitter each, in the order of their nodes */
     std::vector<MeshSceneNode *> _meshes;
     std::vector<LightSceneNode *> _lights;
     std::vector<EmitterSceneNode *> _emitters;
@@ -579,7 +578,7 @@ private:
 
     /** A value besides the transform that a clip has keyed on a part, and what it was, as StoodNode has it for a node. */
     struct AnimatedValue {
-        uint32_t node {0}; /**< by its index (ModelNode::index) */
+        uint32_t part {0}; /**< by its place among the model's parts */
         graphics::ControllerType type {0};
         bool vector {false}; /**< three numbers, or one, kept in the first */
         bool base {false};   /**< a base clip has changed it */
@@ -622,6 +621,8 @@ private:
 
     /** Makes the parts of the model, and those of the models its file refers to. */
     void buildParts();
+    /** The place in _parts of the part at \p node, which must have one. */
+    uint32_t partAt(uint32_t node) const;
 
     void link(Link link);
     /** The name of the node something is worn at. */
@@ -655,7 +656,7 @@ private:
     /** Adds the tracks the animation's node at \p animIndex and those below it have for \p modelNode and those below it. */
     void matchTracks(const graphics::ModelNode &modelNode, const graphics::AnimationTree &animTree, uint32_t animIndex, ClipTracks &tracks);
     /** The place in _values of a value of a part, which is added there if no clip has keyed it before. */
-    uint32_t valueIndex(uint32_t node, graphics::ControllerType type, bool vector);
+    uint32_t valueIndex(uint32_t part, graphics::ControllerType type, bool vector);
 
     /**
      * Notes where the nodes and values that clips have moved stand, for what

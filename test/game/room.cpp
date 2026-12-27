@@ -25,14 +25,13 @@ struct RoomModelFixture : TestScene {
     explicit RoomModelFixture(bool animated) {
         const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
         auto root = std::make_shared<ModelNode>(0, "room", glm::vec3(0.0f), identity, false);
-        root->addChild(std::make_shared<ModelNode>(1, "walls", glm::vec3(0.0f), identity, false, root.get()));
+        addSquareNode(*root, 1, "walls");
         if (animated) {
             auto animationRoot = std::make_shared<ModelNode>(2, "rooma", glm::vec3(0.0f), identity, true, root.get());
-            animationRoot->addChild(std::make_shared<ModelNode>(3, "screen", glm::vec3(0.0f), identity, true, animationRoot.get()));
+            addSquareNode(*animationRoot, 3, "screen");
             root->addChild(animationRoot);
         }
         auto roomModel = std::make_shared<Model>("room", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
-        roomModel->init();
         model = scene->newModel(roomModel, ModelUsage::Room);
     }
 };
@@ -47,7 +46,7 @@ TEST(Room, hiding_a_room_keeps_its_animation_root_shown) {
 
     EXPECT_FALSE(room.isVisible());
     EXPECT_TRUE(fixture.model->isEnabled());
-    EXPECT_TRUE(NamedNode(*fixture.model, "rooma").isShown());
+    EXPECT_TRUE(NamedNode(*fixture.model, "screen").isShown());
     EXPECT_FALSE(NamedNode(*fixture.model, "walls").isShown());
 
     room.setVisible(true);
@@ -59,10 +58,8 @@ TEST(Room, nodes_outside_the_animation_root_are_static) {
     RoomModelFixture fixture(/*animated=*/true);
     Room room {"room", glm::vec3(0.0f), fixture.model, nullptr};
 
-    EXPECT_TRUE(fixture.model->getNodeByName("room")->isStatic());
-    EXPECT_TRUE(fixture.model->getNodeByName("walls")->isStatic());
-    EXPECT_FALSE(fixture.model->getNodeByName("rooma")->isStatic());
-    EXPECT_FALSE(fixture.model->getNodeByName("screen")->isStatic());
+    EXPECT_TRUE(fixture.model->findPart("walls")->isStatic());
+    EXPECT_FALSE(fixture.model->findPart("screen")->isStatic());
 }
 
 TEST(Room, hiding_a_room_without_an_animation_root_hides_its_whole_model) {

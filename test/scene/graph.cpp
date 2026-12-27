@@ -495,7 +495,7 @@ TEST(SceneGraph, a_mesh_whose_alpha_an_animation_lowers_leaves_its_model_drawn_b
     auto &character = fixture.addModel("character", ModelUsage::Creature, "blended", MdlClassification::character);
     auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
     fixture.scene->setBlendedModelOrder(BlendedModelOrder::CharactersFirst);
-    static_cast<MeshSceneNode *>(fixture.modelNodes[0]->getNodeByName("character_mesh"))->setAlpha(0.5f);
+    static_cast<MeshSceneNode *>(fixture.modelNodes[0]->findPart("character_mesh"))->setAlpha(0.5f);
 
     fixture.render();
 
@@ -802,7 +802,7 @@ TEST(SceneGraph, a_model_goes_as_it_leaves_the_scene_unless_something_holds_it) 
 
     fixture.scene->clear();
     EXPECT_TRUE(cleared.expired());
-    EXPECT_EQ(static_cast<int>(SceneNodeType::Mesh), static_cast<int>(kept->getNodeByName("mesh_node")->type()));
+    EXPECT_EQ(static_cast<int>(SceneNodeType::Mesh), static_cast<int>(kept->findPart("mesh_node")->type()));
 }
 
 TEST(SceneGraph, a_light_goes_out_as_its_model_leaves_the_scene) {
@@ -950,7 +950,7 @@ TEST(SceneGraph, a_camera_is_held_while_the_scene_is_seen_through_it) {
 TEST(SceneGraph, a_light_on_a_model_that_hangs_from_one_out_of_view_shines) {
     GraphFixture fixture;
     auto body = fixture.newModel("body");
-    body->getNodeByName("light_node")->setEnabled(false);
+    body->findPart("light_node")->setEnabled(false);
     // Behind the camera, which looks along -z, and within reach of a light
     // with no radius.
     body->setLocalTransform(glm::translate(glm::vec3(0.0f, 0.0f, 20.0f)));
@@ -1049,8 +1049,8 @@ TEST(SceneGraph, a_nodes_inverse_transform_stays_current_as_it_or_an_ancestor_mo
     auto body = fixture.newModel("body");
     auto head = fixture.newModel("head");
     body->attach("root_node", head);
-    auto &bodyMesh = *body->getNodeByName("mesh_node");
-    auto &headMesh = *head->getNodeByName("mesh_node");
+    auto &bodyMesh = *body->findPart("mesh_node");
+    auto &headMesh = *head->findPart("mesh_node");
     const auto expectInverse = [](const auto &node) { expectAt(glm::mat4(1.0f), node.absoluteTransformInverse() * node.absoluteTransform()); };
     // Each move follows a read, so a stale inverse shows in the next one.
     expectInverse(*body);

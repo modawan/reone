@@ -94,7 +94,6 @@
 #include "reone/resource/provider/2das.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/node/camera.h"
-#include "reone/scene/node/dummy.h"
 #include "reone/scene/node/light.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
@@ -1054,7 +1053,7 @@ std::shared_ptr<graphics::Model> makeTexturedModel(std::string name, const std::
 std::vector<std::string> drawnTextures(scene::ModelSceneNode &model, int meshCount) {
     MainTextureRecorder pass;
     for (int i = 0; i < meshCount; ++i) {
-        static_cast<scene::MeshSceneNode *>(model.getNodeByName("mesh" + std::to_string(i)))->render(pass);
+        static_cast<scene::MeshSceneNode *>(model.findPart("mesh" + std::to_string(i)))->render(pass);
     }
     return pass.names;
 }
@@ -1145,7 +1144,7 @@ struct ReflectionHarness {
 
     static std::string reflection(scene::ModelSceneNode &model) {
         ReflectionRecorder pass;
-        static_cast<scene::MeshSceneNode *>(model.getNodeByName("mesh0"))->render(pass);
+        static_cast<scene::MeshSceneNode *>(model.findPart("mesh0"))->render(pass);
         return pass.names.empty() ? "not drawn" : pass.names.front();
     }
 };
@@ -1604,7 +1603,7 @@ TEST(Creature, should_blend_its_body_by_alpha_only_where_its_appearance_asks_for
         TestGameModule::setActiveModuleArea(*harness.game, harness.newArea(""));
         auto creature = harness.newCreature();
         auto body = std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode());
-        return static_cast<scene::MeshSceneNode *>(body->getNodeByName("mesh1"))->isTransparent();
+        return static_cast<scene::MeshSceneNode *>(body->findPart("mesh1"))->isTransparent();
     };
 
     EXPECT_TRUE(blendsCloth(""));
@@ -9769,7 +9768,7 @@ TEST_F(ShownOnBody, a_placeables_light_takes_its_colour_from_the_table_and_shows
 
     auto *light = static_cast<scene::ModelSceneNode &>(*lamp->sceneNode()).getAttachment("root");
     ASSERT_NE(nullptr, light);
-    const auto &bulb = static_cast<const scene::LightSceneNode &>(*light->getNodeByName("bulb"));
+    const auto &bulb = static_cast<const scene::LightSceneNode &>(*light->findPart("bulb"));
     EXPECT_EQ(glm::vec3(0.25f, 0.5f, 0.75f), bulb.color());
     EXPECT_TRUE(bulb.isEnabled());
     lamp->setLightState(0);

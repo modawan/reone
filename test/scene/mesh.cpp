@@ -93,7 +93,7 @@ struct MeshFixture : TestScene {
     }
 
     MeshSceneNode &meshNode(const std::string &name) {
-        auto sceneNode = node->getNodeByName(name);
+        auto sceneNode = node->findPart(name);
         return *static_cast<MeshSceneNode *>(sceneNode);
     }
 };
@@ -347,7 +347,6 @@ TEST(MeshSceneNode, should_place_skinned_vertices_by_their_bones_when_the_skin_n
     fixture.rootNode->addChild(skinNode);
     fixture.build();
     auto &skin = fixture.meshNode("skin");
-    auto &boneNode = *fixture.node->getNodeByIndex(bone->index());
 
     // when an animation turns the skin node off its rest, by an arbitrary
     // angle large enough to tell from rounding
@@ -362,7 +361,7 @@ TEST(MeshSceneNode, should_place_skinned_vertices_by_their_bones_when_the_skin_n
     // Float rounding over a few matrix products.
     const float tolerance = 1e-5f;
     const glm::vec4 drawn = pass.transform * pass.bones[0] * vertex;
-    const glm::vec4 expected = boneNode.absoluteTransform() * skinMesh->skin->boneMatrices[1] * vertex;
+    const glm::vec4 expected = fixture.node->nodeTransform(bone->index()) * skinMesh->skin->boneMatrices[1] * vertex;
     for (int i = 0; i < 4; ++i) {
         EXPECT_NEAR(expected[i], drawn[i], tolerance) << "component " << i;
     }

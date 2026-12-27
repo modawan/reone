@@ -38,7 +38,6 @@
 #include "reone/resource/provider/models.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/hook.h"
-#include "reone/scene/node/dummy.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/light.h"
 #include "reone/scene/node/mesh.h"
@@ -94,7 +93,7 @@ ModelSceneNode::~ModelSceneNode() {
 }
 
 void ModelSceneNode::init() {
-    if (!_nodes.empty()) {
+    if (!_below.empty()) {
         return;
     }
     buildParts();
@@ -103,29 +102,21 @@ void ModelSceneNode::init() {
 }
 
 void ModelSceneNode::buildParts() {
-    _nodes.reserve(_model->nodes().size());
+    _parts.reserve(std::ranges::count_if(_model->nodes(), [](const auto &node) { return !node->isDummy(); }));
+    const auto add = [this](auto part, auto &kind) {
+        part->init();
+        kind.push_back(part.get());
+        _parts.push_back(std::move(part));
+    };
     for (const auto &node : _model->nodes()) {
-        std::unique_ptr<ModelNodeSceneNode> part;
         if (node->isMesh()) {
-            auto mesh = std::make_unique<MeshSceneNode>(*this, *node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
-            mesh->init();
-            mesh->setOrderInModel(_numMeshes++);
-            _meshes.push_back(mesh.get());
-            part = std::move(mesh);
+            add(std::make_unique<MeshSceneNode>(*this, *node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc), _meshes);
+            _meshes.back()->setOrderInModel(_numMeshes++);
         } else if (node->isLight()) {
-            auto light = std::make_unique<LightSceneNode>(*this, *node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
-            light->init();
-            _lights.push_back(light.get());
-            part = std::move(light);
+            add(std::make_unique<LightSceneNode>(*this, *node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc), _lights);
         } else if (node->isEmitter()) {
-            auto emitter = std::make_unique<EmitterSceneNode>(*this, *node, _sceneGraph.newRandom(), _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
-            emitter->init();
-            _emitters.push_back(emitter.get());
-            part = std::move(emitter);
-        } else {
-            part = std::make_unique<DummySceneNode>(*this, *node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
+            add(std::make_unique<EmitterSceneNode>(*this, *node, _sceneGraph.newRandom(), _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc), _emitters);
         }
-        _nodes.push_back(std::move(part));
 
         const auto reference = node->reference();
         const auto model = reference && !reference->modelName.empty() ? _resourceSvc.models.get(reference->modelName) : nullptr;
@@ -159,7 +150,9 @@ void ModelSceneNode::orderBelow() {
     const auto addNode = [this, &addHung](const auto &addNode, const ModelNode &node, bool hidden) -> void {
         const uint32_t index = node.index();
         hidden = hidden || std::ranges::binary_search(_hiddenNodes, index);
-        _below.push_back({.part = _nodes[index].get(), .hidden = hidden});
+        if (!node.isDummy()) {
+            _below.push_back({.part = _parts[partAt(index)].get(), .hidden = hidden});
+        }
         addHung(index, /*ofFile=*/true, hidden);
         for (const auto &child : node.children()) {
             if (!child->isSkinMesh()) {
@@ -368,13 +361,14 @@ const std::string &ModelSceneNode::hookName(const Link &link) const {
     return _model->nodes()[*link.at]->name();
 }
 
-ModelNodeSceneNode *ModelSceneNode::getNodeByIndex(uint32_t index) {
-    return index < _nodes.size() ? _nodes[index].get() : nullptr;
+uint32_t ModelSceneNode::partAt(uint32_t node) const {
+    const auto part = std::ranges::lower_bound(_parts, node, {}, [](const auto &part) { return part->modelNode().index(); });
+    return static_cast<uint32_t>(part - _parts.begin());
 }
 
-ModelNodeSceneNode *ModelSceneNode::getNodeByName(const std::string &name) {
+ModelNodeSceneNode *ModelSceneNode::findPart(const std::string &name) {
     const auto node = _model->getNodeByName(name);
-    return node ? getNodeByIndex(node->index()) : nullptr;
+    return node && !node->isDummy() ? _parts[partAt(node->index())].get() : nullptr;
 }
 
 Hook ModelSceneNode::findHook(const std::string &name) {
@@ -1170,15 +1164,18 @@ void ModelSceneNode::matchTracks(const ModelNode &modelNode, const AnimationTree
         }
         // A part takes the keys of its kind; the kinds share controller
         // numbers.
-        const AnimatedKeys keys = animatedKeys(_nodes[node.node]->type());
-        for (const ControllerType type : keys.floats) {
-            if (auto *track = animTree.findTrack<float>(animNode, type)) {
-                tracks.values.push_back({.value = valueIndex(node.node, type, false), .track = track});
+        if (!modelNode.isDummy()) {
+            const uint32_t part = partAt(modelNode.index());
+            const AnimatedKeys keys = animatedKeys(_parts[part]->type());
+            for (const ControllerType type : keys.floats) {
+                if (auto *track = animTree.findTrack<float>(animNode, type)) {
+                    tracks.values.push_back({.value = valueIndex(part, type, false), .track = track});
+                }
             }
-        }
-        for (const ControllerType type : keys.vectors) {
-            if (auto *track = animTree.findTrack<glm::vec3>(animNode, type)) {
-                tracks.values.push_back({.value = valueIndex(node.node, type, true), .track = track});
+            for (const ControllerType type : keys.vectors) {
+                if (auto *track = animTree.findTrack<glm::vec3>(animNode, type)) {
+                    tracks.values.push_back({.value = valueIndex(part, type, true), .track = track});
+                }
             }
         }
     }
@@ -1189,15 +1186,15 @@ void ModelSceneNode::matchTracks(const ModelNode &modelNode, const AnimationTree
     }
 }
 
-uint32_t ModelSceneNode::valueIndex(uint32_t node, ControllerType type, bool vector) {
-    const auto known = std::ranges::find_if(_values, [node, type](const auto &value) { return value.node == node && value.type == type; });
+uint32_t ModelSceneNode::valueIndex(uint32_t part, ControllerType type, bool vector) {
+    const auto known = std::ranges::find_if(_values, [part, type](const auto &value) { return value.part == part && value.type == type; });
     if (known == _values.end()) {
         // No clip has changed it yet.
-        const ModelNodeSceneNode &part = *_nodes[node];
-        _values.push_back({.node = node,
+        const auto &owner = *_parts[part];
+        _values.push_back({.part = part,
                            .type = type,
                            .vector = vector,
-                           .stood = vector ? animatedVector(part, type) : glm::vec3(animatedFloat(part, type), 0.0f, 0.0f)});
+                           .stood = vector ? animatedVector(owner, type) : glm::vec3(animatedFloat(owner, type), 0.0f, 0.0f)});
         return static_cast<uint32_t>(_values.size() - 1);
     }
     return static_cast<uint32_t>(known - _values.begin());
@@ -1365,7 +1362,7 @@ ModelSceneNode::Posing &ModelSceneNode::startPosing() {
     }
     // One for all models, as a thread poses one at a time.
     static thread_local Posing posing;
-    posing.nodes.assign(_nodes.size(), {});
+    posing.nodes.assign(_model->nodes().size(), {});
     for (const auto &stood : _stood) {
         posing.nodes[stood.node] = {stood.pose, stood.base};
     }
@@ -1390,7 +1387,7 @@ bool ModelSceneNode::layClip(const AnimationChannel &clip, Posing &posing, bool 
     const ClipSample ahead(clip, clip.wayTime);
     bool rootMoved = false;
     for (const auto &tracks : clip.tracks->nodes) {
-        const ModelNode &node = _nodes[tracks.node]->modelNode();
+        const ModelNode &node = *_model->nodes()[tracks.node];
         const auto given = now.pose(tracks, node);
         if (!given) {
             continue;
@@ -1430,7 +1427,7 @@ void ModelSceneNode::layBaseClips(Posing &posing) const {
     if (rootMoved) {
         return;
     }
-    const NodePose rest = restPose(_nodes.front()->modelNode());
+    const NodePose rest = restPose(*_model->rootNode());
     auto &root = posing.nodes.front();
     if (!root.moved) {
         root = {rest, false};
@@ -1512,9 +1509,9 @@ void ModelSceneNode::pose(float dt) {
         const AnimatedValue &value = _values[i];
         const glm::vec3 &shown = posing.values[i].value;
         if (value.vector) {
-            setAnimatedVector(*_nodes[value.node], value.type, shown);
+            setAnimatedVector(*_parts[value.part], value.type, shown);
         } else {
-            setAnimatedFloat(*_nodes[value.node], value.type, shown.x);
+            setAnimatedFloat(*_parts[value.part], value.type, shown.x);
         }
     }
     if (std::erase_if(_stood, [&posing](const auto &stood) { return posing.nodes[stood.node].inFull; }) > 0) {
@@ -1582,7 +1579,7 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
     _meshes.clear();
     _lights.clear();
     _emitters.clear();
-    _nodes.clear();
+    _parts.clear();
 
     _model = std::move(model);
 
