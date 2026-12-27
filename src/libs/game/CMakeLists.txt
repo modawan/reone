@@ -223,6 +223,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/gui/credits.h
     ${GAME_INCLUDE_DIR}/gui/deathdisplay.h
     ${GAME_INCLUDE_DIR}/gui/dialog.h
+    ${GAME_INCLUDE_DIR}/gui/controllerlayouts.h
     ${GAME_INCLUDE_DIR}/gui/galaxymap.h
     ${GAME_INCLUDE_DIR}/gui/generated/areatrans.h
     ${GAME_INCLUDE_DIR}/gui/generated/areatransition.h
@@ -468,6 +469,7 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/gui/crafting.cpp
     ${GAME_SOURCE_DIR}/gui/credits.cpp
     ${GAME_SOURCE_DIR}/gui/dialog.cpp
+    ${GAME_SOURCE_DIR}/gui/controllerlayouts.cpp
     ${GAME_SOURCE_DIR}/gui/galaxymap.cpp
     ${GAME_SOURCE_DIR}/gui/hud.cpp
     ${GAME_SOURCE_DIR}/gui/idlecycle.cpp

@@ -87,13 +87,15 @@ void DeathDisplay::present() {
     showButtonsReady(false);
 }
 
-// The panel takes every key and acts on none: Return does not press the
-// button under the pointer, nor do the arrows move between them.
+// The panel takes every key and acts on none of the keyboard's: Return does
+// not press the button under the pointer, nor do the arrows move between them.
+// A controller's buttons press what the layout shows them beside.
 bool DeathDisplay::handle(const input::Event &event) {
-    if (event.type == input::EventType::KeyDown || event.type == input::EventType::KeyUp) {
+    const bool key = event.type == input::EventType::KeyDown || event.type == input::EventType::KeyUp;
+    if (key && event.key.gamepadKey == input::KeyCode::Unknown) {
         return true;
     }
-    return GameGUI::handle(event);
+    return GameGUI::handle(event) || key;
 }
 
 void DeathDisplay::update(float dt) {

@@ -69,6 +69,10 @@ public:
     void refreshScene();
 
     const std::string &musicResRef() const { return _musicResRef; }
+    /** Whether its movie list, its music player or the developer's module list is open. */
+    bool isPageOpen() const;
+    /** The name of its layout. */
+    const std::string &layoutName() const { return _resRef; }
 
 protected:
     /** A control clicks as it is clicked, but for the music page's Play, Loop, Stop and Next. */

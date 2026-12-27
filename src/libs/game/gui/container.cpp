@@ -151,7 +151,10 @@ bool ContainerGUI::handle(const input::Event &event) {
         const auto key {event.key.code};
         const bool escape {key == input::KeyCode::Escape};
         const bool enter {key == input::KeyCode::Return || key == input::KeyCode::KeypadEnter};
-        if (escape || (enter && _mode == Mode::ContainerToPlayer)) {
+        // With a controller's rules the arrows go on to the buttons.
+        const auto active = _gui->activeControl();
+        const bool onButton = active && &active->get() != _controls.LB_ITEMS.get();
+        if (escape || (enter && _mode == Mode::ContainerToPlayer && !onButton)) {
             if (!event.key.repeat) {
                 clickControl(escape ? "BTN_CANCEL" : "BTN_OK");
             }

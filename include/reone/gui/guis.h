@@ -41,6 +41,13 @@ public:
      * font changes as before.
      */
     virtual void clear() = 0;
+    /**
+     * Sets what tells the layout for a controller that takes the place of the
+     * one of a name, none for a layout with none. It holds for every GUI
+     * loaded afterwards: with \p shown each takes that layout, and otherwise
+     * it keeps its own, where a controller's buttons do the same unseen.
+     */
+    virtual void setControllerLayouts(std::function<const ControllerLayout *(const std::string &)> layoutFor, bool shown) {}
     /** Sets how the controls of every GUI loaded afterwards draw their border fills (IGUI::fillRules); set before any GUI loads. */
     virtual void setFillRules(FillRules rules) = 0;
     /**
@@ -84,6 +91,11 @@ public:
         }
         _guis.clear();
         forgetGoneGUIs();
+    }
+
+    void setControllerLayouts(std::function<const ControllerLayout *(const std::string &)> layoutFor, bool shown) override {
+        _controllerLayoutFor = std::move(layoutFor);
+        _controllerLayoutsShown = shown;
     }
 
     void setFillRules(FillRules rules) override {
@@ -138,6 +150,8 @@ private:
     std::unordered_map<std::string, std::shared_ptr<IGUI>> _guis;
     /** How the controls of the GUIs draw their borders and fills. */
     FillRules _fillRules {};
+    std::function<const ControllerLayout *(const std::string &)> _controllerLayoutFor;
+    bool _controllerLayoutsShown {false};
     /** The GUIs loaded apart from the shared ones (load), while they live. */
     std::vector<std::weak_ptr<IGUI>> _loaded;
     /** The GUIs show the small variants of their fonts. */

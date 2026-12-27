@@ -308,7 +308,19 @@ void InGameMenu::openOptions() {
 void InGameMenu::clearSelection() { if (_host) _host->clearSelection(); }
 
 bool InGameMenu::handle(const input::Event &event) { return _host->handle(event); }
-void InGameMenu::update(float dt) { _host->update(dt); }
+void InGameMenu::update(float dt) {
+    // A controller's layouts show the button that changes the character while
+    // there is another to change to.
+    if (_game.isTSL()) {
+        const bool several = _game.party().getSize() > 1 || _equip->browsingRoster();
+        for (PresentationGUI *screen : {static_cast<PresentationGUI *>(_equip.get()), static_cast<PresentationGUI *>(_inventory.get()),
+                                        static_cast<PresentationGUI *>(_character.get()), static_cast<PresentationGUI *>(_abilities.get())}) {
+            screen->showControl("LBL_BLACK", several && !(screen == _equip.get() && _equip->itemListOpen()));
+        }
+    }
+    _host->update(dt);
+}
+
 bool InGameMenu::coversScreen() const {
     return _host->coversScreen();
 }

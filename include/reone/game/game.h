@@ -484,6 +484,12 @@ public:
     /** Where the controllers' sticks stand. */
     const Gamepads &gamepads() const { return _gamepads; }
     /**
+     * Whether any controller is connected. While one is, the screens take the
+     * layouts made for a controller, where the game has them; those on the
+     * screen change once play or the title screen is back.
+     */
+    void setControllerConnected(bool connected) { _controllerConnected = connected; }
+    /**
      * How the right stick turns play's camera: across, then up. It does while
      * the camera's turn keys would: in play and in free look, unless something
      * over play has the input.
@@ -2722,6 +2728,9 @@ private:
     /** See isMouseLookHeld. */
     bool _mouseLookHeld {false};
     Gamepads _gamepads;
+    bool _controllerConnected {false};
+    /** The screens load the layouts made for a controller. */
+    bool _controllerLayouts {false};
     /** The key each controller's key held was pressed as, which it is let go as. */
     std::map<input::KeyCode, input::KeyCode> _gamepadKeysPressed;
     /** An arrow key that a controller's key holds in a menu, and the seconds until it repeats. */
@@ -3807,7 +3816,19 @@ private:
     bool handleGamepad(const input::Event &event);
     /** The key that a controller's key presses, as things stand; none when it presses none. */
     std::optional<input::KeyCode> gamepadKeyAs(input::KeyCode key) const;
-    /** An arrow that a controller holds in a menu repeats, as a keyboard's does. */
+    /** Has the screens loaded from now on take a controller's layouts, or their own, where its buttons work all the same. */
+    void useControllerLayouts(bool use);
+    /** Changes the layouts as controllers come and go, once the screens can be loaded again. */
+    void updateControllerLayouts();
+    /** Play, or the title screen, is up with nothing over it that loading the screens again would lose. */
+    bool canReloadScreens() const;
+    /** Loads the screens again, in the layouts they now take. */
+    void reloadScreens();
+    /** Whether play or a minigame takes a controller's buttons as they are, with no menu or box over it. */
+    bool playTakesButtons() const;
+    /** Whether \p key, one that a controller's key presses, repeats while it is held. */
+    bool gamepadKeyRepeats(input::KeyCode key) const;
+    /** An arrow that a controller holds in a menu repeats, as a keyboard's does, and so does the right stick. */
     void updateGamepadRepeat(float time);
     /** Whether \p key toggles free look: its key or the controller's button for it, while the keymap has the event. */
     bool isFreeLookKey(input::KeyCode key) const;

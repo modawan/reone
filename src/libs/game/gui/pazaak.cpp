@@ -507,6 +507,13 @@ bool PazaakSetupGUI::handle(const input::Event &event) {
         case input::KeyCode::GamepadRightTrigger:
             turnToChosen();
             return true;
+        case input::KeyCode::GamepadNorth:
+            // It is for a card, and not for a button the pointer was last on.
+            if (!keyboardSlot(*_gui, _controls.availableButtons) && !keyboardSlot(*_gui, _controls.chosenButtons)) {
+                turnToAvailable();
+                return true;
+            }
+            break;
         default:
             break;
         }
@@ -553,6 +560,8 @@ void PazaakSetupGUI::turnToChosen() {
 }
 
 static constexpr int kConfirmSideDeckStrRef = 32322;
+static constexpr int kAddCardStrRef = 38601;
+static constexpr int kRemoveCardStrRef = 38602;
 
 // The help TSL gives a card type the player owns, when the pointer is over
 // it among the available cards.
@@ -593,6 +602,12 @@ void PazaakSetupGUI::describeCard(std::optional<size_t> collectionIndex) {
     _controls.help->setTextMessage(strRef ? _services.resource.strings.getText(*strRef) : "");
 }
 
+void PazaakSetupGUI::nameCardAction(int strRef) {
+    if (_controls.cardAction) {
+        _controls.cardAction->setTextMessage(_services.resource.strings.getText(strRef));
+    }
+}
+
 void PazaakSetupGUI::onGUILoaded() {
     loadBackground(BackgroundType::Pazaak);
     _gui->setHilightFollowsKeyboard(true);
@@ -616,6 +631,9 @@ void PazaakSetupGUI::onGUILoaded() {
     _controls.cancel = findControl<Button>("BTN_YTEXT");
     _controls.clear = findControl<Button>("BTN_CLEARCARDS");
     _controls.help = findControl<Label>("LBL_HELP");
+    if (_game.isTSL()) {
+        _controls.cardAction = findControl<Label>("LBL_YTEXT");
+    }
     auto session = _game.pazaakSession();
     size_t requiredAvailableSlots = session ? session->collection().size() : 0;
     for (size_t i = 0; i < _controls.availableButtons.size(); ++i) {
@@ -635,6 +653,7 @@ void PazaakSetupGUI::onGUILoaded() {
         _controls.availableButtons[i]->setOnSelectionChanged([this, i](bool selected) {
             if (selected) {
                 describeCard(i);
+                nameCardAction(kAddCardStrRef);
             }
         });
         _controls.availableButtons[i]->setOnClick([this, i]() {
@@ -656,6 +675,7 @@ void PazaakSetupGUI::onGUILoaded() {
         _controls.chosenButtons[i]->setOnSelectionChanged([this](bool selected) {
             if (selected) {
                 describeCard(std::nullopt);
+                nameCardAction(kRemoveCardStrRef);
             }
         });
         _controls.chosenButtons[i]->setOnClick([this, i]() {
@@ -856,6 +876,16 @@ void PazaakSetupGUI::refresh() {
             true,
             _game.isTSL());
     }
+    // The card a controller is on stays lit.
+    if (_gui->isForController()) {
+        if (const auto card = keyboardSlot(*_gui, _controls.availableButtons)) {
+            _controls.availableButtons[*card]->setSelected(true);
+        }
+        if (const auto slot = keyboardSlot(*_gui, _controls.chosenButtons); slot && *slot < chosen.size()) {
+            _controls.chosenButtons[*slot]->setSelected(true);
+        }
+    }
+
     const bool complete = session->canConfirmSetup();
     _controls.accept->setDisabled(!complete);
     // Accept is blue in KotOR, pazaak gold in TSL, once the side deck is
@@ -901,8 +931,58 @@ bool PazaakBoardGUI::leaveOrForfeit() {
     return _game.queryPazaakForfeit();
 }
 
+// Whether the player still has the card.
+static bool isHeld(const PazaakHandSlot &slot) {
+    return slot.occupied && !slot.used && slot.definition;
+}
+
+std::optional<size_t> PazaakBoardGUI::nextHeldCard(bool previous) const {
+    const auto session = _game.pazaakSession();
+    if (!session || !session->match()) {
+        return std::nullopt;
+    }
+    const auto hand = session->boardProjection().playerHand;
+    const size_t step = previous ? kHandSize - 1 : 1;
+    size_t card = keyboardSlot(*_gui, _controls.playerHandButtons).value_or(previous ? 0 : kHandSize - 1);
+    for (size_t i = 0; i < kHandSize; ++i) {
+        card = (card + step) % kHandSize;
+        if (isHeld(hand[card])) {
+            return card;
+        }
+    }
+    return std::nullopt;
+}
+
+bool PazaakBoardGUI::turnToHand() {
+    const auto session = _game.pazaakSession();
+    const auto slot = keyboardSlot(*_gui, _controls.playerHandButtons);
+    if (slot && session && session->match() && isHeld(session->boardProjection().playerHand[*slot])) {
+        return true;
+    }
+    if (const auto card = nextHeldCard(false)) {
+        _services.game.guiSounds.play(_services.game.guiSounds.getOnEnter());
+        _gui->selectActiveControl(*_controls.playerHandButtons[*card]);
+    }
+    return false;
+}
+
 // Escape leaves or forfeits as the forfeit button does, clicking when it acts.
+// A controller's arrows go from one card of the hand to the next. Its West plays
+// the one that is lit, and lights one first when the pointer was last on
+// something else.
 bool PazaakBoardGUI::handle(const input::Event &event) {
+    if (event.type == input::EventType::KeyDown && event.key.gamepadKey != input::KeyCode::Unknown &&
+        (event.key.code == input::KeyCode::Left || event.key.code == input::KeyCode::Right)) {
+        const auto card = nextHeldCard(event.key.code == input::KeyCode::Left);
+        if (card && card != keyboardSlot(*_gui, _controls.playerHandButtons)) {
+            _services.game.guiSounds.play(_services.game.guiSounds.getOnEnter());
+            _gui->selectActiveControl(*_controls.playerHandButtons[*card]);
+        }
+        return true;
+    }
+    if (event.type == input::EventType::KeyDown && event.key.gamepadKey == input::KeyCode::GamepadWest && !turnToHand()) {
+        return true;
+    }
     if (event.type == input::EventType::KeyDown &&
         event.key.code == input::KeyCode::Escape &&
         !event.key.repeat) {
@@ -1157,12 +1237,13 @@ void PazaakBoardGUI::refresh() {
         light->setBorderFill(lit ? turnLightTexture(tsl) : (tsl ? "pz_playerliteoff" : ""));
     }
 
-    // KotOR gives End Turn the keyboard as each set starts.
+    // KotOR gives End Turn the keyboard as each set starts, but a controller
+    // has buttons for it and for Stand, and the hand the keyboard.
     if (session->match()) {
         const bool setUnderWay = projection.state == PazaakBoardState::PlayerTurn ||
                                  projection.state == PazaakBoardState::AwaitingOpponentPolicy;
         const bool setStarting = !_shownState || *_shownState == PazaakBoardState::SetComplete;
-        if (!tsl && setUnderWay && setStarting) {
+        if (!tsl && !_gui->isForController() && setUnderWay && setStarting) {
             _gui->setActiveControl(*_controls.endTurn);
         }
         _shownState = projection.state;
@@ -1226,7 +1307,7 @@ void PazaakBoardGUI::refresh() {
                 *_controls.playerHandButtons[i],
                 *_controls.playerHandLabels[i]);
         }
-        const bool held = player.occupied && !player.used && player.definition;
+        const bool held = isHeld(player);
         _controls.playerHandButtons[i]->setDraggable(held);
 
         // Only a sign-selectable card carries a sign switch; fixed cards and the
@@ -1292,6 +1373,19 @@ void PazaakBoardGUI::refresh() {
         _controls.opponentScores[i]->setTextMessage("");
         _controls.playerScores[i]->setVisible(true);
         _controls.opponentScores[i]->setVisible(true);
+    }
+
+    // The card a controller is on stays lit, and once it is played the next
+    // is.
+    const auto slot = keyboardSlot(*_gui, _controls.playerHandButtons);
+    if (_gui->isForController() && (slot || !_gui->activeControl())) {
+        const auto card = slot && isHeld(projection.playerHand[*slot]) ? slot : nextHeldCard(false);
+        if (card) {
+            _gui->selectActiveControl(*_controls.playerHandButtons[*card]);
+            _controls.playerHandButtons[*card]->setSelected(true);
+        } else {
+            _gui->clearActiveControl();
+        }
     }
 
     _controls.endTurn->setDisabled(!projection.canEndTurn);

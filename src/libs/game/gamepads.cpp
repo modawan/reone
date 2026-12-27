@@ -88,6 +88,8 @@ void Gamepads::moveAxis(Pad &pad, const input::GamepadAxisMotionEvent &event, st
         break;
     case input::GamepadAxis::RightY:
         pad.right.y = event.value;
+        setPushed(pad, input::KeyCode::GamepadRightStickUp, -event.value, changes);
+        setPushed(pad, input::KeyCode::GamepadRightStickDown, event.value, changes);
         break;
     case input::GamepadAxis::LeftTrigger:
         setPushed(pad, input::KeyCode::GamepadLeftTrigger, event.value, changes);

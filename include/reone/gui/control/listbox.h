@@ -401,6 +401,8 @@ public:
     int getItemCount() const;
     /** Whether the rows need more room than the list has, so that it scrolls. */
     bool isOverflowing() const { return _overflowing; }
+    /** Whether Down leads no further: the last row is selected or, where the rows only scroll, in view; always so of an empty list. */
+    bool isAtEnd() const;
     const Item &getItemAt(int index) const;
     int getItemOffset() const { return _itemOffset; }
     /**

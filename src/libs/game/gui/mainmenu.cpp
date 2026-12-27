@@ -416,6 +416,10 @@ void MainMenu::showMenu(bool shown) {
     }
 }
 
+bool MainMenu::isPageOpen() const {
+    return modalPanelOpen() || _controls.LB_MODULES->isVisible();
+}
+
 void MainMenu::loadModuleNames() {
     _controls.LB_MODULES->clearItems();
     for (auto &module : _game.moduleNames()) {
@@ -445,6 +449,14 @@ bool MainMenu::handle(const input::Event &event) {
     if (event.type == input::EventType::KeyDown && !event.key.repeat && event.key.code == input::KeyCode::Escape &&
         _controls.LB_MODULES && _controls.LB_MODULES->isVisible()) {
         closeModuleSelection();
+        return true;
+    }
+    // The songs have the keyboard on the music page, so a controller's Left and
+    // Right, which do nothing there, turn the volume down and up.
+    if (event.type == input::EventType::KeyDown && event.key.gamepadKey != input::KeyCode::Unknown &&
+        (event.key.code == input::KeyCode::Left || event.key.code == input::KeyCode::Right) &&
+        _musicGUI && isTopModalPanel(*_musicGUI)) {
+        _musicControls.SLI_VOLUME->handleKeyDown(event.key.code);
         return true;
     }
     return GameGUI::handle(event);

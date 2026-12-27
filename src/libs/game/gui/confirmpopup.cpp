@@ -211,6 +211,16 @@ void ConfirmPopup::open(const std::string &message, const std::string &iconResRe
     }
 }
 
+bool ConfirmPopup::handle(const input::Event &event) {
+    if (event.type == input::EventType::KeyDown && event.key.gamepadKey == input::KeyCode::GamepadEast) {
+        if (!event.key.repeat && _controls.BTN_CANCEL->isVisible()) {
+            clickControl("BTN_CANCEL");
+        }
+        return true;
+    }
+    return GameGUI::handle(event);
+}
+
 int ConfirmPopup::buttonWidth(const Button &button) const {
     const float scale = _gui->scale();
     const auto &text = button.text();

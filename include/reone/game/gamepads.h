@@ -33,7 +33,7 @@ namespace game {
 
 /**
  * Where the controllers' sticks stand, and the keys their buttons, triggers
- * and left sticks make. It is told of all they do, whatever screen takes the
+ * and sticks make. It is told of all they do, whatever screen takes the
  * input, so that a stick let go in a menu is at rest on the way out. The
  * sticks of several controllers add up, and a key held on several is one key.
  */

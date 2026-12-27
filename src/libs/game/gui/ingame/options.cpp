@@ -1646,6 +1646,7 @@ void OptionsMenu::showKeymapFilter(int filter, bool chosenByPlayer) {
     for (int i = 0; i < static_cast<int>(buttons.size()); ++i) {
         if (i == filter) {
             buttons[static_cast<size_t>(i)]->setTextColor(chosen);
+            _keymapGUI->setChosenControl(*buttons[static_cast<size_t>(i)]);
         } else if (chosenByPlayer) {
             buttons[static_cast<size_t>(i)]->setTextColor(other);
         }

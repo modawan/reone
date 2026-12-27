@@ -175,6 +175,7 @@ void CraftingPanel::onGUILoaded() {
         _createFilters[group]->setOnClick([this, group]() {
             _createGroup = static_cast<int>(group);
             colourFilters();
+            chooseFilter();
             restockCreatable();
             showCreateList();
         });
@@ -183,6 +184,7 @@ void CraftingPanel::onGUILoaded() {
         button->setOnClick([this, filter = filter]() {
             _breakdownFilter = filter;
             colourFilters();
+            chooseFilter();
             fillBreakdownList(0);
         });
     }
@@ -373,8 +375,10 @@ void CraftingPanel::showView(View view) {
     _controls.LB_SHOPITEMS->setVisible(create);
     _controls.LBL_RELATEDSKILL->setVisible(create);
     _controls.LB_DESCRIPTION->setVisible(create);
-    _controls.LBL_BAR2->setVisible(create);
-    _controls.LBL_BAR3->setVisible(create);
+    // They frame the create list, and in a controller's layout the page.
+    const bool lines = create || _gui->controllerCanvas();
+    _controls.LBL_BAR2->setVisible(lines);
+    _controls.LBL_BAR3->setVisible(lines);
     for (const auto &filter : _createFilters) {
         filter->setVisible(create);
     }
@@ -383,6 +387,7 @@ void CraftingPanel::showView(View view) {
     for (const auto &[filter, button] : _breakdownFilters) {
         button->setVisible(!create);
     }
+    chooseFilter();
     // The view's list holds the keyboard.
     _gui->setActiveControl(currentList());
 
@@ -407,6 +412,18 @@ void CraftingPanel::colourFilters() {
     }
     for (const auto &[filter, button] : _breakdownFilters) {
         button->setTextColor(filterColour(filter == _breakdownFilter));
+    }
+}
+
+void CraftingPanel::chooseFilter() {
+    if (_view == View::Create) {
+        _gui->setChosenControl(*_createFilters[static_cast<size_t>(_createGroup)]);
+        return;
+    }
+    for (const auto &[filter, button] : _breakdownFilters) {
+        if (filter == _breakdownFilter) {
+            _gui->setChosenControl(*button);
+        }
     }
 }
 
@@ -1476,7 +1493,8 @@ void ItemUpgradePanel::open(std::shared_ptr<Item> item,
     // TSL's opening leaves no control hilighted and none holding the keyboard;
     // it titles the panel with the item and clears the slot texts. KotOR opens
     // on the first slot, whose button takes the keyboard without a sound and
-    // describes it.
+    // describes it, and so does TSL with a controller, which has no pointer to
+    // choose a slot with.
     _gui->clearActiveControl();
     if (_game.isTSL()) {
         _gui->clearSelection();
@@ -1486,7 +1504,7 @@ void ItemUpgradePanel::open(std::shared_ptr<Item> item,
     }
     placeInstalledUpgrades();
     showSlots();
-    if (!_game.isTSL()) {
+    if (!_game.isTSL() || _gui->isForController()) {
         _gui->selectActiveControl(*_slots.front().button);
     }
     refresh3D();
@@ -2233,6 +2251,13 @@ bool ItemUpgradePanel::handle(const input::Event &event) {
 bool ItemUpgradePanel::handleActiveControlKey(const input::KeyEvent &key) {
     const auto active = _gui->activeControl();
     if (!active) {
+        // TSL's opens with none for the pointer: a controller's first arrow
+        // goes to the first slot.
+        if (key.gamepadKey != input::KeyCode::Unknown && moveDirectionOf(key.code) && !_slots.empty()) {
+            _services.game.guiSounds.play(_services.game.guiSounds.getOnEnter());
+            _gui->selectActiveControl(*_slots.front().button);
+            return true;
+        }
         return false;
     }
     auto &control = active->get();
@@ -2363,12 +2388,15 @@ void UpgradeSelectionGUI::showCreateItems() {
     if (beside.hasHilight()) {
         create.setHilight(framed(beside.hilight()));
     }
-    auto extent = beside.authoredExtent();
-    extent.width = kUpgradeItemsWidth;
-    beside.setAuthoredExtent(extent);
-    extent.left += extent.width + kCreateItemsGap;
-    extent.width = kCreateItemsWidth;
-    create.setAuthoredExtent(extent);
+    // A controller's layout has places for both.
+    if (!_gui->controllerCanvas()) {
+        auto extent = beside.authoredExtent();
+        extent.width = kUpgradeItemsWidth;
+        beside.setAuthoredExtent(extent);
+        extent.left += extent.width + kCreateItemsGap;
+        extent.width = kCreateItemsWidth;
+        create.setAuthoredExtent(extent);
+    }
     _gui->refreshLayout();
 }
 
@@ -2673,6 +2701,9 @@ std::optional<UpgradableType> UpgradeSelectionGUI::kindOf(UpgradeFilter filter) 
 void UpgradeSelectionGUI::populate() {
     for (const auto &[filter, button] : _filterButtons) {
         button->setTextColor(filter == _filter ? kTSLColorNewHighlight : kTSLColorUpgradeText);
+        if (filter == _filter) {
+            _gui->setChosenControl(*button);
+        }
     }
     _carried = carriedItems();
     _rows = upgradableItems(kindOf(_filter));

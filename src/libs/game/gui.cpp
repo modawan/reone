@@ -69,7 +69,7 @@ void GameGUI::showOnlyNamedControls(
     const std::unordered_set<std::string> &titleControls) {
     for (auto &control : _gui->rootControl().children()) {
         const std::string &tag = control.get().tag();
-        if (controls.count(tag) == 0 && titleControls.count(tag) == 0) {
+        if (controls.count(tag) == 0 && titleControls.count(tag) == 0 && !_gui->isOnlyForController(tag)) {
             control.get().setVisible(false);
         }
     }
