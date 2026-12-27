@@ -219,6 +219,16 @@ public:
         }
         return get(resRef);
     }
+
+    /** The demand times the models were given, and the times retire was told to let go before, as they came. */
+    std::vector<DemandTime> demandTimes;
+    std::vector<DemandTime> retiredBefore;
+
+    void setDemandTime(DemandTime now) override { demandTimes.push_back(now); }
+    Retired retire(DemandTime before, std::chrono::steady_clock::time_point) override {
+        retiredBefore.push_back(before);
+        return Retired();
+    }
 };
 
 class MockTextures : public ITextures, boost::noncopyable {
@@ -229,6 +239,16 @@ public:
     MOCK_METHOD(void, clear, (), (override));
 
     MOCK_METHOD(std::shared_ptr<graphics::Texture>, get, (const std::string &resRef, graphics::TextureUsage usage), (override));
+
+    /** The demand times the textures were given, and the times retire was told to let go before, as they came. */
+    std::vector<DemandTime> demandTimes;
+    std::vector<DemandTime> retiredBefore;
+
+    void setDemandTime(DemandTime now) override { demandTimes.push_back(now); }
+    Retired retire(DemandTime before, std::chrono::steady_clock::time_point) override {
+        retiredBefore.push_back(before);
+        return Retired();
+    }
 };
 
 class MockWalkmeshes : public IWalkmeshes, boost::noncopyable {

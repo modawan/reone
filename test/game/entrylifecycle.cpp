@@ -1121,6 +1121,131 @@ TEST(EntryLifecycleContexts, restoration_predicates_are_orthogonal) {
     EXPECT_TRUE(preservesSavedPlacement(ModuleLoadContext::InitialSaveRestore));
 }
 
+// A game made to keep its resources through one load. The engine is every
+// test's: what its providers were asked before is forgotten, and the window
+// put back.
+struct RetiringEntryLifecycleFixture : EntryLifecycleFixture {
+    void SetUp() override {
+        engine.options().game.resourceWindow = 1;
+        EntryLifecycleFixture::SetUp();
+        forgetWhatWasAsked(engine);
+    }
+
+    void TearDown() override {
+        EntryLifecycleFixture::TearDown();
+        engine.options().game.resourceWindow = 0;
+    }
+
+    static void forgetWhatWasAsked(TestEngine &engine) {
+        auto &models = engine.resourceModule().models();
+        auto &textures = engine.resourceModule().textures();
+        models.demandTimes.clear();
+        models.retiredBefore.clear();
+        textures.demandTimes.clear();
+        textures.retiredBefore.clear();
+    }
+};
+
+// A load asks for its models and textures at the time it will complete at.
+// The frames after it take turns at letting go of what is kept, until the
+// sweep it made due is over; nothing is looked at again before another load
+// completes.
+TEST_P(RetiringEntryLifecycleFixture, a_completed_load_moves_the_time_resources_are_asked_at_and_the_frames_after_it_retire) {
+    using Times = std::vector<resource::DemandTime>;
+    auto &models = engine.resourceModule().models();
+    auto &textures = engine.resourceModule().textures();
+    serveModule(/*savedModuleSnapshot=*/false);
+    game->framePresented();
+    EXPECT_TRUE(models.retiredBefore.empty()) << "no load has completed";
+    // The frames a load presents itself come while it is pending.
+    int loadFrames = 0;
+    resource::DemandTime loadTime = 1;
+    size_t turnsBefore = 0;
+    game->setLoadFramePump([&]() {
+        ++loadFrames;
+        EXPECT_EQ(loadTime, models.demandTimes.back());
+        EXPECT_TRUE(game->isTransitionPending());
+        game->framePresented();
+        EXPECT_EQ(turnsBefore, models.retiredBefore.size()) << "no turn is taken while a load is pending";
+        return true;
+    });
+
+    ASSERT_TRUE(game->loadModule("module_b"));
+
+    EXPECT_GT(loadFrames, 0);
+    EXPECT_EQ((Times {1, 1}), models.demandTimes) << "play asks at the time of the load that led to it";
+    EXPECT_EQ((Times {1, 1}), textures.demandTimes);
+    EXPECT_TRUE(models.retiredBefore.empty()) << "not while the load is pending, nor as it completes";
+
+    game->framePresented();
+    EXPECT_TRUE(models.retiredBefore.empty()) << "nor after the frame it completed in";
+    game->framePresented();
+    EXPECT_EQ(Times {1}, models.retiredBefore) << "with a window of one, what was last asked for before the load";
+    // The textures have their turn in that frame, or in the next if the
+    // models' took the time there was.
+    game->framePresented();
+    game->framePresented();
+    EXPECT_EQ(Times {1}, textures.retiredBefore);
+    EXPECT_EQ(1u, models.retiredBefore.size()) << "the sweep is over until the next load completes";
+
+    loadTime = 2;
+    turnsBefore = 1;
+    ASSERT_TRUE(game->loadModule("module_b"));
+    game->framePresented();
+    game->framePresented();
+    game->framePresented();
+    EXPECT_EQ((Times {1, 1, 2, 2}), models.demandTimes);
+    EXPECT_EQ((Times {1, 2}), models.retiredBefore);
+    EXPECT_EQ((Times {1, 2}), textures.retiredBefore);
+}
+
+// A load given up counts for nothing: play goes on asking at the time of the
+// last load to complete, and nothing is let go of for it.
+TEST_P(RetiringEntryLifecycleFixture, a_load_given_up_moves_no_time_and_retires_nothing) {
+    using Times = std::vector<resource::DemandTime>;
+    auto &models = engine.resourceModule().models();
+    serveModule(/*savedModuleSnapshot=*/false);
+    int frames = 0;
+    game->setLoadFramePump([&frames]() { return ++frames < 2; });
+
+    ASSERT_FALSE(game->loadModule("module_b"));
+    ASSERT_FALSE(game->isTransitionPending());
+    EXPECT_EQ(Times {1}, models.demandTimes);
+    game->framePresented();
+    game->framePresented();
+
+    EXPECT_EQ((Times {1, 0}), models.demandTimes);
+    EXPECT_TRUE(models.retiredBefore.empty());
+}
+
+// With the window a game is made with unless it is told another, nothing is
+// ever let go of.
+TEST_P(EntryLifecycleFixture, a_game_keeps_every_resource_unless_it_is_given_a_window) {
+    RetiringEntryLifecycleFixture::forgetWhatWasAsked(engine);
+    serveModule(/*savedModuleSnapshot=*/false);
+
+    // Frames enough after each load for a game with a window to take its
+    // turns in.
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_TRUE(game->loadModule("module_b"));
+        game->framePresented();
+        game->framePresented();
+        game->framePresented();
+    }
+
+    EXPECT_EQ(0, engine.options().game.resourceWindow);
+    EXPECT_TRUE(engine.resourceModule().models().retiredBefore.empty());
+    EXPECT_TRUE(engine.resourceModule().textures().retiredBefore.empty());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    BothGames,
+    RetiringEntryLifecycleFixture,
+    ::testing::Values(GameID::KotOR, GameID::TSL),
+    [](const ::testing::TestParamInfo<GameID> &info) {
+        return info.param == GameID::TSL ? "TSL" : "KotOR";
+    });
+
 INSTANTIATE_TEST_SUITE_P(
     BothGames,
     EntryLifecycleFixture,

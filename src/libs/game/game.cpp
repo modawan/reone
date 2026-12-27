@@ -194,6 +194,7 @@ Game::Game(
     _path(std::move(path)),
     _options(options),
     _services(services),
+    _resourceRetirement(services.resource.models, services.resource.textures, options.game.resourceWindow),
     _console(console),
     _party(*this),
     _combat(*this, services),
@@ -2133,6 +2134,10 @@ void Game::framePresented() {
     if (isLoadBetweenSteps()) {
         countLoadFrame(_renderBegun);
     }
+    // Between frames, and with no load to ask for what would be let go of.
+    if (!isTransitionPending()) {
+        _resourceRetirement.turn();
+    }
 }
 
 void Game::countLoadFrame(std::chrono::steady_clock::time_point begun) {
@@ -3004,6 +3009,7 @@ std::shared_ptr<Game::ModuleLoad> Game::beginLoad(
         showNextLoadScreenHint(load->name, visitedBefore);
     }
     _load = load;
+    _resourceRetirement.loadBegun();
     return load;
 }
 
@@ -3089,6 +3095,9 @@ bool Game::stepLoad(std::optional<std::chrono::steady_clock::time_point> until) 
     }
     if (!more && _load == load) {
         _load.reset();
+    }
+    if (!more && load->loaded) {
+        _resourceRetirement.loadCompleted();
     }
     return more;
 }

@@ -60,6 +60,7 @@
 #include "party.h"
 #include "pazaaksession.h"
 #include "presentationpointer.h"
+#include "resourceretirement.h"
 #include "savedgame.h"
 #include "savegame.h"
 #include "saveprovenance.h"
@@ -2552,6 +2553,7 @@ private:
     std::filesystem::path _path;
     OptionsView &_options;
     ServicesView &_services;
+    ResourceRetirement _resourceRetirement;
     IConsole &_console;
 
     // Tables
