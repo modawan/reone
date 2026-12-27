@@ -66,7 +66,7 @@ static Layouts layoutsOfTSL() {
     music.rows = {{"LB_MUSIC", "BTN_SONG1", "BTN_SONG8"}};
     music.places = {{"SLI_VOLUME", {478, 414, 106, 22}}};
     // The arrows stay in the songs, and South plays the chosen one.
-    music.hints = {{"LBL_B", {"BTN_BACK"}, kFollows}, {"", {"BTN_STOP"}, kWest}, {"", {"BTN_NEXT"}, kNorth}, {"", {"BTN_LOOP"}, kLeftShoulder}};
+    music.hints = {{"LBL_B", {"BTN_BACK"}, kFollows}, {"", {"BTN_STOP"}, kWest, {}, true}, {"", {"BTN_NEXT"}, kNorth, {}, true}, {"", {"BTN_LOOP"}, kLeftShoulder, {}, true}};
     music.hidden = {"LBL_UPARROW", "LBL_DOWNARROW"};
 
     // Making a character
@@ -77,7 +77,7 @@ static Layouts layoutsOfTSL() {
     for (const char *name : {"custpnl", "quickpnl"}) {
         auto &steps = add(name);
         steps.places = {{"BTN_CANCEL", {324, 428, 128, 22}}, {"BTN_BACK", {458, 428, 128, 22}}};
-        steps.hints = {{"", {"BTN_CANCEL"}, kWest}};
+        steps.hints = {{"", {"BTN_CANCEL"}, kWest, {}, true}};
     }
     add("leveluppnl").places = {{"BTN_BACK", {458, 428, 128, 22}}};
     add("classsel").hints = {{"LBL_B", {"BTN_BACK"}, kFollows}};
@@ -157,7 +157,7 @@ static Layouts layoutsOfTSL() {
     // The orders take the place of the view's name, and the view's button goes
     // below.
     journal.places = {{"BTN_FILTER_TIME", {150, 73, 100, 23}}, {"BTN_FILTER_NAME", {258, 73, 100, 23}}, {"BTN_FILTER_PRIORITY", {366, 73, 100, 23}}, {"BTN_FILTER_PLANET", {474, 73, 100, 23}}, {"BTN_SWAPTEXT", {310, 398, 240, 22}}, {"LBL_SWAPBUTTON", {284, 399, 22, 22}}};
-    journal.hints = {{"LBL_XBUTTON", {"BTN_MESSAGES"}, kWest}, {"LBL_SWAPBUTTON", {"BTN_SWAPTEXT"}, kNorth}, {"", {"BTN_FILTER_TIME", "BTN_FILTER_NAME", "BTN_FILTER_PLANET"}, kLeftShoulder}};
+    journal.hints = {{"LBL_XBUTTON", {"BTN_MESSAGES"}, kWest}, {"LBL_SWAPBUTTON", {"BTN_SWAPTEXT"}, kNorth}, {"", {"BTN_FILTER_TIME", "BTN_FILTER_NAME", "BTN_FILTER_PLANET"}, kLeftShoulder, {}, true}};
     journal.hidden = {"LBL_CURRENTVIEW"};
     journal.scrolled = {"LBL_ITEM_DESCRIPTION"};
 
@@ -192,7 +192,7 @@ static Layouts layoutsOfTSL() {
     auto &autoPause = add("optautopause");
     autoPause.stands = {{"CB_ACTIONMENU", "CB_HORIZMENU", true}};
     autoPause.places = {{"CB_TRIGGERS", {66, 310, 240, 40}}, {"BTN_DEFAULT", {480, 414, 104, 22}}};
-    autoPause.hints = {{"LBL_B", {"BTN_BACK"}, kFollows}, {"", {"BTN_DEFAULT"}, kNorth}};
+    autoPause.hints = {{"LBL_B", {"BTN_BACK"}, kFollows}, {"", {"BTN_DEFAULT"}, kNorth, {}, true}};
     autoPause.hidden = {"CB_VERTMENU"};
     autoPause.columns = {{"CB_ENDROUND", "CB_ENEMYSIGHTED", "CB_MINESIGHTED", "CB_PARTYKILLED", "CB_ACTIONMENU", "CB_TRIGGERS"}};
     autoPause.scrolled = {"LB_DETAILS"};
@@ -243,7 +243,7 @@ static Layouts layoutsOfTSL() {
     // Create Item goes in the row between the other two, which make room.
     auto &upgradeKinds = add("upgradesel");
     upgradeKinds.places = {{"LBL_A", {100, 406, 22, 22}}, {"BTN_UPGRADEITEMS", {127, 399, 126, 34}}, {"BTN_CREATEITEMS", {249, 399, 190, 34}}, {"LBL_B", {443, 406, 22, 22}}, {"BTN_BACK", {470, 399, 70, 34}}};
-    upgradeKinds.hints = {{"LBL_A", {"BTN_UPGRADEITEMS"}, kSouth}, {"LBL_B", {"BTN_BACK"}, kFollows}, {"", {"BTN_ALL", "BTN_LIGHTSABER", "BTN_RANGED", "BTN_MELEE", "BTN_ARMOR"}, kNorth}, {"", {"BTN_CREATEITEMS"}, kWest}};
+    upgradeKinds.hints = {{"LBL_A", {"BTN_UPGRADEITEMS"}, kSouth}, {"LBL_B", {"BTN_BACK"}, kFollows}, {"", {"BTN_ALL", "BTN_LIGHTSABER", "BTN_RANGED", "BTN_MELEE", "BTN_ARMOR"}, kNorth}, {"", {"BTN_CREATEITEMS"}, kWest, {}, true}};
     upgradeKinds.hidden = {"LBL_X", "LBL_CREATE_ITEM"};
     upgradeKinds.scrolled = {"LB_DESCRIPTION"};
 
@@ -311,7 +311,7 @@ static Layouts layoutsOfTSL() {
  * click the buttons the pad cannot step to, or link the ones it should. South's
  * are named even where the screen takes its press as Return.
  */
-static Layouts layoutsOfOwn(bool tsl) {
+static Layouts pressesOnOwn(bool tsl) {
     Layouts layouts;
     for (const char *page : {"optgameplay", "optgraphics", "optgraphicsadv", "optgraphicadv", "optsound", "optsoundadv", "optmouse"}) {
         layouts[page].hints = {{"", {"BTN_DEFAULT"}, kNorth}};
@@ -390,6 +390,17 @@ static Layouts layoutsOfOwn(bool tsl) {
     layouts["pazaaksetup"].hints = {{"", {"BTN_ATEXT"}, kStart}};
     const Tags hand {"BTN_PLRSIDE0", "BTN_PLRSIDE1", "BTN_PLRSIDE2", "BTN_PLRSIDE3"};
     layouts["pazaakgame"].hints = {{"", {"BTN_XTEXT"}, kSouth}, {"", {"BTN_YTEXT"}, kNorth}, {"", hand, kWest, hand}, {"", {"BTN_FLIP0", "BTN_FLIP1", "BTN_FLIP2", "BTN_FLIP3"}, kRightShoulder, hand}};
+    return layouts;
+}
+
+// Those layouts have no pictures of buttons, so each is drawn on its control.
+static Layouts layoutsOfOwn(bool tsl) {
+    Layouts layouts = pressesOnOwn(tsl);
+    for (auto &[name, layout] : layouts) {
+        for (auto &hint : layout.hints) {
+            hint.drawn = true;
+        }
+    }
     return layouts;
 }
 

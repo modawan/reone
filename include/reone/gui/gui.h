@@ -29,6 +29,7 @@
 #include "reone/resource/di/services.h"
 #include "reone/resource/parser/gff/gui.h"
 
+#include "buttonpictures.h"
 #include "control.h"
 #include "controllerlayout.h"
 
@@ -402,6 +403,8 @@ public:
      * that the columns of a layout without a name are linked either way.
      */
     void mindController(const ControllerLayout &layout, bool shown);
+    /** Sets where a controller's layout takes its pictures of buttons from; with none it shows its own. */
+    void setButtonPictures(IButtonPictures *pictures) { _buttonPictures = pictures; }
 
     bool handle(const input::Event &event) override;
     void update(float dt) override;
@@ -627,6 +630,8 @@ private:
         input::KeyCode button;
         /** With any, the controls whose hold of the keyboard picks one of the others. */
         std::vector<std::shared_ptr<Control>> focused;
+        /** The button is drawn on the control a press would click. */
+        bool drawn {false};
         /** Where the picture stands from the first control, in the layout. */
         glm::ivec2 offset;
         /** Of several controls, the one chosen (setChosenControl). */
@@ -634,6 +639,15 @@ private:
     };
     std::vector<ButtonHint> _buttonHints;
     bool _forController {false};
+    /** A control of a controller's layout that is a picture of a button. */
+    struct ButtonPicture {
+        std::shared_ptr<Control> control;
+        input::KeyCode button;
+        /** The layout's picture, for a controller there is no other of. */
+        std::shared_ptr<graphics::Texture> art;
+    };
+    std::vector<ButtonPicture> _shownButtons;
+    IButtonPictures *_buttonPictures {nullptr};
     /** The lists the right stick scrolls. */
     std::vector<std::shared_ptr<Control>> _stickScrolled;
     /** The picture of the right stick, which shows while there is more of the list than fits. */
@@ -696,6 +710,10 @@ private:
     bool walkBelowList(const input::KeyEvent &key);
     /** The list the right stick scrolls: the first of those the layout names that shows; none without one. */
     std::shared_ptr<Control> stickScrolledList() const;
+    /** Shows the buttons of the controller in use in the place of the layout's pictures. */
+    void updateButtonPictures();
+    /** Draws the buttons that the layout has no pictures of, each beside the words of the control a press of it would click. */
+    void renderHintedButtons(scene::IRenderPass &pass);
     /**
      * Clicks what \p button is the hint of, if that shows and is enabled, or
      * for the right stick scrolls its list; whether it did either.

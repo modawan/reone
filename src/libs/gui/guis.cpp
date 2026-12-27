@@ -36,6 +36,7 @@ std::shared_ptr<IGUI> GUIs::doGet(std::string resRef, std::function<void(IGUI &)
     auto gui = std::make_shared<GUI>(_graphicsOpt, _sceneGraphs, _graphicsSvc, _resourceSvc, _clock, _tooltip);
     gui->setFillRules(_fillRules);
     gui->setSmallFonts(_smallFonts);
+    gui->setButtonPictures(_buttonPictures);
     if (preload) {
         preload(*gui);
     }

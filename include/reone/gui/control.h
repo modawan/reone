@@ -374,6 +374,8 @@ public:
      * unrounded; 0 for a control without a font.
      */
     float textLineAdvance() const;
+    /** Where the longest line of the control's text starts, in the GUI's space; none for a control without text. */
+    std::optional<int> textLeft() const;
     const std::string &sceneName() const { return _sceneName; }
     /** The text the tooltip shows while the pointer rests on the control; empty for none. */
     const std::string &tooltip() const { return _tooltip; }

@@ -204,6 +204,9 @@ void Engine::init() {
         _resourceModule->services(),
         _systemModule->services());
 
+    _controllerPictures = std::make_unique<ControllerPictures>();
+    _services->gui.guis.setButtonPictures(*_controllerPictures);
+
     _profiler = std::make_unique<Profiler>(
         _options.graphics,
         _services->graphics,
@@ -294,6 +297,8 @@ void Engine::deinit() {
     _clock.reset();
 
     _optionsView.reset();
+    // Its pictures go before the window whose graphics context holds them.
+    _controllerPictures.reset();
     _window.reset();
 
     SDL_Quit();
@@ -605,6 +610,9 @@ void Engine::processEvents(bool &quit) {
         if (sdlEvent.type == SDL_EVENT_GAMEPAD_ADDED && _gamepads.count(sdlEvent.gdevice.which) == 0) {
             if (auto gamepad = SDL_OpenGamepad(sdlEvent.gdevice.which)) {
                 _gamepads.emplace(sdlEvent.gdevice.which, gamepad);
+                if (_gamepads.size() == 1) {
+                    _controllerPictures->setGamepad(sdlEvent.gdevice.which);
+                }
                 _game->setControllerConnected(true);
             }
         } else if (sdlEvent.type == SDL_EVENT_GAMEPAD_REMOVED) {
@@ -612,6 +620,9 @@ void Engine::processEvents(bool &quit) {
             if (gamepad != _gamepads.end()) {
                 SDL_CloseGamepad(gamepad->second);
                 _gamepads.erase(gamepad);
+                if (!_gamepads.empty() && _controllerPictures->gamepad() == sdlEvent.gdevice.which) {
+                    _controllerPictures->setGamepad(_gamepads.begin()->first);
+                }
                 _game->setControllerConnected(!_gamepads.empty());
             }
             // One that goes away leaves its buttons up and its sticks at rest.
@@ -623,6 +634,10 @@ void Engine::processEvents(bool &quit) {
                 unhandled.push(input::Event::newGamepadAxisMotion(input::GamepadAxisMotionEvent {
                     sdlEvent.gdevice.which, 0, static_cast<input::GamepadAxis>(axis)}));
             }
+        }
+        // The buttons shown are those of the controller in the player's hands.
+        if (sdlEvent.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && _gamepads.count(sdlEvent.gbutton.which) > 0) {
+            _controllerPictures->setGamepad(sdlEvent.gbutton.which);
         }
         if (sdlEvent.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && _window->isAssociatedWith(sdlEvent)) {
             // Asked once the load is done: the question needs a game to pause.

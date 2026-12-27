@@ -48,6 +48,8 @@ public:
      * it keeps its own, where a controller's buttons do the same unseen.
      */
     virtual void setControllerLayouts(std::function<const ControllerLayout *(const std::string &)> layoutFor, bool shown) {}
+    /** Sets where the controller's layouts loaded afterwards take their pictures of buttons from. It outlives every GUI's last frame. */
+    virtual void setButtonPictures(IButtonPictures &pictures) {}
     /** Sets how the controls of every GUI loaded afterwards draw their border fills (IGUI::fillRules); set before any GUI loads. */
     virtual void setFillRules(FillRules rules) = 0;
     /**
@@ -96,6 +98,10 @@ public:
     void setControllerLayouts(std::function<const ControllerLayout *(const std::string &)> layoutFor, bool shown) override {
         _controllerLayoutFor = std::move(layoutFor);
         _controllerLayoutsShown = shown;
+    }
+
+    void setButtonPictures(IButtonPictures &pictures) override {
+        _buttonPictures = &pictures;
     }
 
     void setFillRules(FillRules rules) override {
@@ -152,6 +158,7 @@ private:
     FillRules _fillRules {};
     std::function<const ControllerLayout *(const std::string &)> _controllerLayoutFor;
     bool _controllerLayoutsShown {false};
+    IButtonPictures *_buttonPictures {nullptr};
     /** The GUIs loaded apart from the shared ones (load), while they live. */
     std::vector<std::weak_ptr<IGUI>> _loaded;
     /** The GUIs show the small variants of their fonts. */
