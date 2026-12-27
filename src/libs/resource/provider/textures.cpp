@@ -811,6 +811,15 @@ std::uint64_t TexturePreparation::budgetLimit() const {
 void Textures::init() {
 }
 
+ResourceCost TextureCost::operator()(Texture &texture) const {
+    const std::uint64_t pixels = pixelBytes(texture);
+    return ResourceCost {pixels, pixels};
+}
+
+Residency Textures::residency() const {
+    return _cache.census([](const auto &entry) { return entry.value.use_count() > 1; });
+}
+
 void Textures::clear() {
     _cache.clear();
     _left.clear();

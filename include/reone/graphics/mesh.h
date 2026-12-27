@@ -296,6 +296,15 @@ public:
     glm::vec2 faceUV1(const Face &face, const glm::vec3 &baryPosition) const;
     std::optional<glm::vec2> tryFaceUV2(const Face &face, const glm::vec3 &baryPosition) const;
 
+    /** What the mesh's vertices, their packed copy and its faces take of the heap, by their sizes. */
+    std::uint64_t heapBytes() const {
+        return _vertices.size() * sizeof(Vertex) + _vertexData.size() * sizeof(float) + _faces.size() * sizeof(Face);
+    }
+    /** What the mesh hands the graphics device as vertices and indices, by their sizes. */
+    std::uint64_t deviceBytes() const {
+        return _vertexData.size() * sizeof(float) + 3 * _faces.size() * sizeof(uint16_t);
+    }
+
     int vertexCount() const { return _vertices.size(); }
     const std::vector<Vertex> &vertices() const { return _vertices; }
     const std::vector<Face> &faces() const { return _faces; }

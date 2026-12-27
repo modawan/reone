@@ -2416,6 +2416,7 @@ public:
     bool runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_clock::time_point> until);
     /** Whether the load under way has given its frame back between two steps. */
     bool isLoadBetweenSteps() const;
+    void logResourceResidency() const;
     /** @return whether the source module was left; it is whole if not */
     bool leaveSourceModule(ModuleLoad &load);
     void commitDestination(ModuleLoad &load);

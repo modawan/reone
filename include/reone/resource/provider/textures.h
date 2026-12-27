@@ -86,6 +86,17 @@ public:
      * let go.
      */
     virtual void endPreparation() {}
+
+    /** What is kept of the textures decoded, and what of it something uses now. */
+    virtual Residency residency() const { return Residency(); }
+};
+
+/**
+ * What a texture takes: the pixels it keeps, on the heap and as handed to
+ * the graphics device. Levels the device makes itself are not counted.
+ */
+struct TextureCost {
+    ResourceCost operator()(graphics::Texture &texture) const;
 };
 
 /**
@@ -284,6 +295,7 @@ public:
     void init();
 
     void clear() override;
+    Residency residency() const override;
 
     std::shared_ptr<graphics::Texture> get(const std::string &resRef, graphics::TextureUsage usage = graphics::TextureUsage::Default) override;
     std::optional<std::shared_ptr<graphics::Texture>> poll(const std::string &resRef, graphics::TextureUsage usage) override;
@@ -333,7 +345,7 @@ private:
     // Filtering and wrapping depend on the usage, so the usage is part of the key.
     using Key = TexturePreparation::Key;
 
-    DecodedCache<Key, graphics::Texture, TexturePreparation::KeyHash> _cache;
+    DecodedCache<Key, graphics::Texture, TexturePreparation::KeyHash, TextureCost> _cache;
     std::shared_ptr<TexturePreparation> _preparation;
     /**
      * The textures of a model that a caller is to come back for: those not
