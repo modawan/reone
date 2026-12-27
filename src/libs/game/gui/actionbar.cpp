@@ -46,8 +46,6 @@
 namespace reone {
 namespace game {
 
-/** The tutorial window that scrolling an action menu brings. */
-static constexpr int kActionMenuTutorial = 5;
 /** Each form announces its selection with its own message, in form order. */
 static constexpr uint32_t kFirstFormMessage = 124098;
 /** The words an item entry adds to its name: KotOR's for every item, TSL's for a worn one. */
@@ -143,7 +141,10 @@ void ActionBar::addDescription(std::shared_ptr<gui::Label> desc,
     _descBg->setVisible(false);
     // The place is taken again whenever the GUI is laid out again; the
     // description is fitted to it at the next update.
-    auto takePlace = [this]() { _descExtent = _desc->extent(); };
+    auto takePlace = [this]() {
+        _descExtent = _desc->extent();
+        _descBgExtent = _descBg->extent();
+    };
     takePlace();
     _desc->setOnLayoutRefreshed(std::move(takePlace));
 }
@@ -160,14 +161,20 @@ void ActionBar::fitDescription() {
     gui::Control::Extent extent = _descExtent;
     extent.top = _descExtent.top + _descExtent.height - height;
     extent.height = height;
-    auto same = [&extent](const gui::Control::Extent &shown) {
-        return shown.left == extent.left && shown.top == extent.top && shown.width == extent.width && shown.height == extent.height;
+    gui::Control::Extent background = extent;
+    if (_boxBelowDescription) {
+        background = _descBgExtent;
+        background.top += extent.top - _descExtent.top;
+        background.height = _boxBelowDescription->extent().top - background.top;
+    }
+    auto same = [](const gui::Control::Extent &shown, const gui::Control::Extent &wanted) {
+        return shown.left == wanted.left && shown.top == wanted.top && shown.width == wanted.width && shown.height == wanted.height;
     };
-    if (same(_desc->extent()) && same(_descBg->extent())) {
+    if (same(_desc->extent(), extent) && same(_descBg->extent(), background)) {
         return;
     }
     _desc->setExtent(extent);
-    _descBg->setExtent(extent);
+    _descBg->setExtent(background);
 }
 
 void ActionBar::addNotice(std::shared_ptr<gui::Button> notice) {
@@ -282,6 +289,14 @@ void ActionBar::stepEntry(Slot &guiSlot, bool previous) {
     }
     guiSlot.selection = slot.actions[slot.indexSelected];
     _feedback.scroll(_services);
+}
+
+void ActionBar::selectEntry(size_t index, size_t entry) {
+    if (index >= _slots.size() || entry >= _slots[index].slot.actions.size()) {
+        return;
+    }
+    _slots[index].slot.indexSelected = entry;
+    _slots[index].selection = _slots[index].slot.actions[entry];
 }
 
 bool ActionBar::useSlot(size_t index, bool replacesOrders) {
@@ -762,6 +777,8 @@ void ActionBar::update(float dt) {
     if (described && offersEntry(*described)) {
         const ActionSlot &slot = _slots[*described].slot;
         description = getDescription(slot.actions[slot.indexSelected], *leader, _game, _services);
+    } else if (!described) {
+        description = _givenDescription;
     }
 
     if (_feedback.active()) {
@@ -775,7 +792,7 @@ void ActionBar::update(float dt) {
     fitDescription();
     _desc->setTextOpacity(_feedback.descriptionOpacity());
     _desc->setVisible(showDesc);
-    _descBg->setVisible(showDesc);
+    _descBg->setVisible(showDesc || _boxBelowDescription);
     if (_game.isTSL()) {
         updateNotice();
     }

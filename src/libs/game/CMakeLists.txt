@@ -197,6 +197,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/presentationgui.h
     ${GAME_INCLUDE_DIR}/gui.h
     ${GAME_INCLUDE_DIR}/gui/actionbar.h
+    ${GAME_INCLUDE_DIR}/gui/actionstrip.h
     ${GAME_INCLUDE_DIR}/gui/actionslot.h
     ${GAME_INCLUDE_DIR}/gui/areatransition.h
     ${GAME_INCLUDE_DIR}/gui/barkbubble.h
@@ -444,6 +445,7 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/contextorder.cpp
     ${GAME_SOURCE_DIR}/itemdescription.cpp
     ${GAME_SOURCE_DIR}/gui/actionbar.cpp
+    ${GAME_SOURCE_DIR}/gui/actionstrip.cpp
     ${GAME_SOURCE_DIR}/gui/actionslot.cpp
     ${GAME_SOURCE_DIR}/gui/areatransition.cpp
     ${GAME_SOURCE_DIR}/gui/barkbubble.cpp

@@ -255,6 +255,13 @@ public:
      */
     void dropPendingEvents(const Object &target);
 
+    /**
+     * The order a click on a shown mine gives \p leader: disabling it while
+     * it is hostile to the leader, otherwise recovering it; none without the
+     * Demolitions skill.
+     */
+    std::optional<ContextAction> mineClickAction(const Trigger &mine, const Creature &leader) const;
+
 private:
     friend class ModuleSnapshotBuilder;
     friend class TestGameModule;
@@ -332,12 +339,6 @@ private:
     void onPlaceableClick(const std::shared_ptr<Placeable> &placeable, bool sound = true);
     void onMineClick(const std::shared_ptr<Trigger> &mine, bool sound = true);
     void playActionAccepted();
-    /**
-     * The order a click on a shown mine gives \p leader: disabling it while
-     * it is hostile to the leader, otherwise recovering it; none without the
-     * Demolitions skill.
-     */
-    std::optional<ContextAction> mineClickAction(const Trigger &mine, const Creature &leader) const;
 
     void getEntryPoint(const std::string &waypoint, glm::vec3 &position, float &facing) const;
 

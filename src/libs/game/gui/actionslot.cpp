@@ -67,8 +67,6 @@ static constexpr uint32_t kInsufficientVitalityMessage = 48437;
 static constexpr float kRejectionDuration = 5.0f;
 /** The seconds a form, implant-mode or behaviour selection announces itself. */
 static constexpr float kAnnouncementDuration = 4.0f;
-/** The opacity of an icon that cannot be used. */
-static constexpr float kUnavailableIconOpacity = 0.25f;
 /** The seconds a blinking icon takes to fade out, and again to fade back in. */
 static constexpr float kIconBlinkStepSeconds = 0.1f;
 

@@ -273,6 +273,12 @@ resource::generated::GUI adaptControllerLayout(
             controller.EXTENT = extent;
         } else if (GUI_CONTROLS *control = findControl(controls, rule.tag)) {
             placeAt(*control, extent);
+            if (const GUI_CONTROLS *look = findControl(controls, rule.look)) {
+                control->BORDER = look->BORDER;
+                if (control->TEXT && look->TEXT) {
+                    control->TEXT->FONT = look->TEXT->FONT;
+                }
+            }
             if (rule.behind) {
                 // The first of the controls is drawn first.
                 const auto at = controls.begin() + (control - controls.data());

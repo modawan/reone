@@ -87,6 +87,9 @@ private:
     std::optional<uint32_t> _announcement;
 };
 
+/** The tutorial window that the first scroll of an action menu brings. */
+inline constexpr int kActionMenuTutorial = 5;
+
 struct ActionSlot {
     std::vector<ContextAction> actions;
     size_t indexSelected {0};
@@ -94,6 +97,8 @@ struct ActionSlot {
 
 /** The opacity of the frame of a personal bar or target column with no entries, hovered or not. */
 inline constexpr float kEmptyActionFrameAlpha = 0.5f;
+/** The opacity of the icon of an entry that can't be taken now. */
+inline constexpr float kUnavailableIconOpacity = 0.25f;
 
 /**
  * A personal bar's icon blinks as its entry is taken: it fades out over a

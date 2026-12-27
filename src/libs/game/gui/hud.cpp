@@ -196,6 +196,17 @@ static constexpr const char *kPlainArt[] = {
     "LBL_JOURNAL", "LBL_CASH", "LBL_PLOTXP", "LBL_STEALTHXP",
     "LBL_DARKSHIFT", "LBL_LIGHTSHIFT", "LBL_ITEMRCVD", "LBL_ITEMLOST"};
 
+/** The art of KotOR's vitality bars on a controller's layout, bent round the portraits. */
+static constexpr char kVitalityArt[] = "lbl_health";
+static constexpr char kPoisonedVitalityArt[] = "lbl_healthp";
+
+/** The art of the target's health bar and of the box behind it on KotOR's. */
+static constexpr char kFriendBarArt[] = "friend_bar";
+static constexpr char kEnemyBarArt[] = "enemy_bar";
+static constexpr char kPoisonBarArt[] = "poison_bar";
+static constexpr char kFriendBoxArt[] = "lbl_miindic01f";
+static constexpr char kEnemyBoxArt[] = "lbl_miindic01e";
+
 void HUD::init() {
     // Picked as the HUD loads rather than as it is made, so making one reads
     // no files.
@@ -250,7 +261,8 @@ static void placeOnCanvasAxis(int &position, int &length, int size, int extra, b
 }
 
 void HUD::placeOnCanvas() {
-    if (_layout.size == kLayoutCanvasSize) {
+    // A controller's layout has a canvas of its own.
+    if (_layout.size == kLayoutCanvasSize || _gui->controllerCanvas()) {
         return;
     }
     const auto gff = _services.resource.gffs.get(_layout.resRef, ResType::Gui);
@@ -335,9 +347,12 @@ void HUD::onGUILoaded() {
         // from the live layout inputs so rebuilding a HUD cannot feed the
         // previous presentation scale back into itself.
         const float combatTextScale = _gui->scale() * _gui->textScale() * kK1CombatTextScale;
+        // A controller's layout has a font of its own for the combat line, the
+        // name and the description.
+        const bool ownFonts = _gui->controllerCanvas().has_value();
         for (Control *control : {
-                 static_cast<Control *>(_controls.LBL_CMBTMODEMSG.get()),
-                 static_cast<Control *>(_controls.LBL_NAME.get()),
+                 ownFonts ? nullptr : static_cast<Control *>(_controls.LBL_CMBTMODEMSG.get()),
+                 ownFonts ? nullptr : static_cast<Control *>(_controls.LBL_NAME.get()),
                  static_cast<Control *>(_controls.BTN_CLEARALL.get()),
                  static_cast<Control *>(_controls.BTN_CLEARONE.get()),
                  static_cast<Control *>(_controls.BTN_CLEARONE2.get())}) {
@@ -345,13 +360,14 @@ void HUD::onGUILoaded() {
                 control->setScale(combatTextScale);
             }
         }
-        if (auto actionDescription = findControl<gui::Label>("LBL_ACTIONDESC")) {
+        if (auto actionDescription = ownFonts ? nullptr : findControl<gui::Label>("LBL_ACTIONDESC")) {
             actionDescription->setScale(combatTextScale);
         }
     }
 
-    // TSL's party bars show their art at the bar's size, cut to the value.
-    if (_game.isTSL()) {
+    // TSL's party bars, and those of a controller's layout, show their art at
+    // the bar's size, cut to the value.
+    if (_game.isTSL() || _gui->controllerCanvas()) {
         for (auto &bar : {_controls.PB_VIT1, _controls.PB_VIT2, _controls.PB_VIT3,
                           _controls.PB_FORCE1, _controls.PB_FORCE2, _controls.PB_FORCE3}) {
             bar->setRevealsArt(true);
@@ -607,8 +623,256 @@ void HUD::onGUILoaded() {
         portrait.button->setTakesKeyboardOnHover(false);
     }
 
+    loadControllerControls();
     gatherPlainArt();
     loadPausePanel();
+}
+
+/** TSL's notice box on a controller's layout, above its solo mode's. */
+static const gui::Control::Extent kControllerNoticeBoxExtent {48, 164, 244, 96};
+
+/** How far the top of a controller's play interface moves down for the combat line, in layout pixels. */
+static constexpr int kCombatLineRoom = 25;
+/** How far below a controller's target box and status marks the bark bubble and the transition's banner stay, in layout pixels. */
+static constexpr int kMessageGap = 6;
+
+void HUD::loadControllerControls() {
+    if (!_gui->controllerCanvas()) {
+        return;
+    }
+    _strip = std::make_unique<ActionStrip>(_game, _services, _select, _actionBar, *_gui);
+    _select.setMenuShown(false);
+    auto &controls = _controllerControls;
+    controls.LBL_INDICATE = _gui->findControl("LBL_INDICATE");
+    if (controls.LBL_INDICATE) {
+        controls.indicateColor = controls.LBL_INDICATE->border().color;
+    }
+    controls.LBL_ACTIONDESCBG = _gui->findControl("LBL_ACTIONDESCBG");
+    controls.LBL_ACTIONDESCBG2 = _gui->findControl("LBL_ACTIONDESCBG2");
+    _actionBar.setDescriptionBox(controls.LBL_ACTIONDESCBG2);
+    controls.LBL_SOLOMODE = _gui->findControl("LBL_SOLOMODE");
+    controls.LBL_BG2 = _gui->findControl("LBL_BG2");
+    controls.LBL_B = _gui->findControl("LBL_B");
+    for (size_t i = 0; i < controls.LBL_PICKNPC.size(); ++i) {
+        controls.LBL_PICKNPC[i] = _gui->findControl("LBL_PICKNPC" + std::to_string(i + 1));
+    }
+    if (auto notice = _gui->findControl(kNoticeBoxTag)) {
+        notice->setAuthoredExtent(kControllerNoticeBoxExtent);
+    }
+    // A HUD made before this one may have left controls away from their places.
+    _gui->refreshLayout();
+    for (std::shared_ptr<Control> control : std::initializer_list<std::shared_ptr<Control>> {
+             controls.LBL_INDICATE, _controls.LBL_NAME, _controls.PB_HEALTH,
+             _controls.LBL_MAPBORDER, _controls.LBL_MAPVIEW, _controls.BTN_MINIMAP,
+             _controls.LBL_JOURNAL, _controls.LBL_CASH, _controls.LBL_PLOTXP, _controls.LBL_STEALTHXP,
+             _controls.LBL_DARKSHIFT, _controls.LBL_LIGHTSHIFT, _controls.LBL_ITEMRCVD, _controls.LBL_ITEMLOST,
+             _controls.BTN_EQU}) {
+        if (control) {
+            const int top = control->extent().top;
+            controls.lowered.push_back({std::move(control), top, top});
+        }
+    }
+}
+
+static bool isAt(const Control &control, const Control::Extent &place) {
+    const auto &extent = control.extent();
+    return extent.left == place.left && extent.top == place.top && extent.width == place.width && extent.height == place.height;
+}
+
+// A control already there is left as it is, its text laid out.
+static void placeAt(Control &control, const Control::Extent &place) {
+    if (!isAt(control, place)) {
+        control.setExtent(place);
+    }
+}
+
+static void placeAcross(Control &control, float scale, int screenWidth) {
+    const auto &authored = control.authoredExtent();
+    const int left = static_cast<int>(std::lround(authored.left * scale));
+    placeAt(control, {left,
+                      static_cast<int>(std::lround(authored.top * scale)),
+                      screenWidth - 2 * left,
+                      static_cast<int>(std::lround(authored.height * scale))});
+}
+
+// The band reaches from side to side whatever the screen's shape. What the
+// interface has at the top stands below it while it shows, and in its place in
+// the layout otherwise.
+void HUD::makeRoomForCombatLine() {
+    const float scale = _gui->scale();
+    const int screenWidth = _game.options().graphics.width;
+    for (Control *control : {static_cast<Control *>(_controls.LBL_CMBTMSGBG.get()),
+                             static_cast<Control *>(_controls.LBL_CMBTMODEMSG.get())}) {
+        placeAcross(*control, scale, screenWidth);
+    }
+    placeAt(*_tooltipMessage, _controls.LBL_CMBTMODEMSG->extent());
+
+    const int room = _controls.LBL_CMBTMSGBG->isVisible() ? static_cast<int>(std::lround(kCombatLineRoom * scale)) : 0;
+    for (auto &lowered : _controllerControls.lowered) {
+        auto extent = lowered.control->extent();
+        // The layout was placed again since.
+        if (extent.top != lowered.top) {
+            lowered.laidOutTop = extent.top;
+        }
+        lowered.top = lowered.laidOutTop + room;
+        if (extent.top != lowered.top) {
+            extent.top = lowered.top;
+            lowered.control->setExtent(std::move(extent));
+        }
+    }
+}
+
+// Below the target's box and the status marks, wherever those now stand.
+std::optional<int> HUD::highestMessageTop() const {
+    const auto &indicate = _controllerControls.LBL_INDICATE;
+    if (!_strip || !indicate) {
+        return std::nullopt;
+    }
+    const auto bottom = [](const Control &control) { return control.extent().top + control.extent().height; };
+    return std::max(bottom(*indicate), bottom(*_controls.LBL_JOURNAL)) + static_cast<int>(std::lround(kMessageGap * _gui->scale()));
+}
+
+void HUD::updateControllerControls() {
+    if (!_strip) {
+        return;
+    }
+    const auto show = [](const std::shared_ptr<Control> &control, bool shown) {
+        if (control) {
+            control->setVisible(shown);
+        }
+    };
+    auto &controls = _controllerControls;
+    const auto &target = _select.target();
+    show(controls.LBL_INDICATE, target != nullptr);
+    _controls.LBL_NAME->setVisible(target != nullptr);
+    _controls.PB_HEALTH->setVisible(target != nullptr);
+    if (target) {
+        showText(*_controls.LBL_NAME, _select.title());
+        _controls.PB_HEALTH->setMaxValue(std::max(1, target->maxHitPoints()));
+        _controls.PB_HEALTH->setCurValue(std::max(0, target->currentHitPoints()));
+        showTargetArt(*target);
+    }
+    show(controls.LBL_ACTIONDESCBG2, controls.LBL_ACTIONDESCBG && controls.LBL_ACTIONDESCBG->isVisible());
+    show(controls.LBL_SOLOMODE, _game.party().isSoloMode());
+    // The solo mode's box stands on the description's, as high as that is.
+    if (controls.LBL_SOLOMODE && controls.LBL_ACTIONDESCBG) {
+        auto extent = controls.LBL_SOLOMODE->extent();
+        const int top = controls.LBL_ACTIONDESCBG->extent().top - extent.height;
+        if (extent.top != top) {
+            extent.top = top;
+            controls.LBL_SOLOMODE->setExtent(std::move(extent));
+        }
+    }
+    // What tells that the character can be changed goes with the companions.
+    show(controls.LBL_BG2, _game.party().getSize() > 1);
+    const bool choosing = _actionBar.isChoosingPartyItemTarget();
+    show(controls.LBL_B, choosing);
+    const auto pointed = choosing ? _actionBar.pointedPartyMember() : std::nullopt;
+    for (int i = 0; i < static_cast<int>(controls.LBL_PICKNPC.size()); ++i) {
+        show(controls.LBL_PICKNPC[i], pointed && portraitMemberIndex(i) == pointed);
+    }
+    makeRoomForCombatLine();
+}
+
+/** How long the portraits take to change places, in seconds. */
+static constexpr float kPortraitSlideDuration = 0.25f;
+
+HUD::PortraitParts HUD::portraitParts(int portrait) const {
+    const PortraitControls &p = _portraits[portrait];
+    const auto &c = _controls;
+    const std::array<Control *, 3> gains {c.LBL_CMBTEFCTINC1.get(), c.LBL_CMBTEFCTINC2.get(), c.LBL_CMBTEFCTINC3.get()};
+    const std::array<Control *, 3> losses {c.LBL_CMBTEFCTRED1.get(), c.LBL_CMBTEFCTRED2.get(), c.LBL_CMBTEFCTRED3.get()};
+    return {p.button, p.portrait, p.back, p.levelUp, p.levelUpBackground, p.debilitated, p.vitality, p.force, gains[portrait], losses[portrait]};
+}
+
+static Control::Extent between(const Control::Extent &from, const Control::Extent &to, float share) {
+    const auto mix = [share](int a, int b) { return static_cast<int>(std::lround(glm::mix(static_cast<float>(a), static_cast<float>(b), share))); };
+    return {mix(from.left, to.left), mix(from.top, to.top), mix(from.width, to.width), mix(from.height, to.height)};
+}
+
+// When another of the same party takes the lead, each portrait goes from the
+// place its member had to the one it has now.
+void HUD::slidePortraits(float dt) {
+    if (!_strip) {
+        return;
+    }
+    std::array<uint32_t, 3> members;
+    members.fill(script::kObjectInvalid);
+    for (int i = 0; i < static_cast<int>(members.size()); ++i) {
+        if (const auto index = portraitMemberIndex(i)) {
+            members[i] = _game.party().getMember(*index)->id();
+        }
+    }
+    // The layout was placed again, and has every portrait in its own place.
+    if (_portraitSlide && !isAt(*_portraits[0].back, _portraitSlide->shown)) {
+        _portraitSlide.reset();
+    }
+    if (members != _portraitMembers) {
+        if (_portraitSlide) {
+            showPortraitSlide(1.0f);
+            _portraitSlide.reset();
+        }
+        if (members[0] != _portraitMembers[0] && std::is_permutation(members.begin(), members.end(), _portraitMembers.begin())) {
+            PortraitSlide slide;
+            for (int i = 0; i < static_cast<int>(members.size()); ++i) {
+                slide.from[i] = static_cast<int>(std::find(_portraitMembers.begin(), _portraitMembers.end(), members[i]) - _portraitMembers.begin());
+                const auto parts = portraitParts(i);
+                for (size_t j = 0; j < parts.size(); ++j) {
+                    if (parts[j]) {
+                        slide.places[i][j] = parts[j]->extent();
+                    }
+                }
+            }
+            _portraitSlide = std::move(slide);
+        }
+        _portraitMembers = members;
+    }
+    if (!_portraitSlide) {
+        return;
+    }
+    _portraitSlide->time += dt;
+    const float share = std::min(_portraitSlide->time / kPortraitSlideDuration, 1.0f);
+    showPortraitSlide(glm::smoothstep(0.0f, 1.0f, share));
+    if (share >= 1.0f) {
+        _portraitSlide.reset();
+    }
+}
+
+void HUD::showPortraitSlide(float share) {
+    auto &slide = *_portraitSlide;
+    for (int i = 0; i < static_cast<int>(slide.places.size()); ++i) {
+        const auto parts = portraitParts(i);
+        for (size_t j = 0; j < parts.size(); ++j) {
+            if (parts[j]) {
+                parts[j]->setExtent(between(slide.places[slide.from[i]][j], slide.places[i][j], share));
+            }
+        }
+    }
+    slide.shown = _portraits[0].back->extent();
+}
+
+// KotOR has pictures for a friend, an enemy and a poisoned target. TSL's box is
+// one picture, coloured.
+void HUD::showTargetArt(const Object &target) {
+    auto &controls = _controllerControls;
+    const bool hostile = _select.isTargetHostile();
+    if (_game.isTSL()) {
+        if (controls.LBL_INDICATE) {
+            controls.LBL_INDICATE->setBorderColor(hostile ? kColorRed : controls.indicateColor);
+        }
+        return;
+    }
+    const auto *creature = dyn_cast<Creature>(&target);
+    const std::string bar = creature && creature->isPoisoned() ? kPoisonBarArt : (hostile ? kEnemyBarArt : kFriendBarArt);
+    if (controls.targetBarArt != bar) {
+        controls.targetBarArt = bar;
+        _controls.PB_HEALTH->setProgressFill(bar);
+    }
+    const std::string box = hostile ? kEnemyBoxArt : kFriendBoxArt;
+    if (controls.LBL_INDICATE && controls.targetBoxArt != box) {
+        controls.targetBoxArt = box;
+        controls.LBL_INDICATE->setBorderFill(box);
+    }
 }
 
 void HUD::gatherPlainArt() {
@@ -709,7 +973,7 @@ void HUD::updatePausePanel(float dt) {
         return;
     }
     const PauseReason reason = _game.pauseReason();
-    if (_pauseLayoutReason != reason || _pauseLayoutPlace != pausePlace()) {
+    if (_pauseLayoutReason != reason || _pauseLayoutPlace != pausePlace() || _pauseLayoutMenuTop != _controls.BTN_EQU->extent().top) {
         layoutPausePanel(reason);
     }
     _pauseGUI->update(dt);
@@ -735,6 +999,7 @@ void HUD::renderMinigamePause() {
 void HUD::layoutPausePanel(PauseReason reason) {
     _pauseLayoutReason = reason;
     _pauseLayoutPlace = pausePlace();
+    _pauseLayoutMenuTop = _controls.BTN_EQU->extent().top;
     const bool swoop = _pauseLayoutPlace == 1;
     const bool minigame = _pauseLayoutPlace != 0;
     const auto text = *pauseReasonText(reason);
@@ -1211,7 +1476,11 @@ void HUD::update(float dt) {
             const bool poisoned {member->isPoisoned()};
             if (_portraitPoisoned[i] != poisoned) {
                 _portraitPoisoned[i] = poisoned;
-                showVitalityPoisoned(*portrait.vitality, poisoned);
+                if (_strip && !_game.isTSL()) {
+                    portrait.vitality->setProgressFill(poisoned ? kPoisonedVitalityArt : kVitalityArt);
+                } else {
+                    showVitalityPoisoned(*portrait.vitality, poisoned);
+                }
             }
 
             portrait.force->setVisible(true);
@@ -1233,6 +1502,8 @@ void HUD::update(float dt) {
             portrait.force->setVisible(false);
         }
     }
+
+    slidePortraits(dt);
 
     // With no one under control there is no combat mode to show.
     if (auto leader = party.getLeader(); leader && leader->partyCombatMode()) {
@@ -1264,12 +1535,20 @@ void HUD::update(float dt) {
 
     _select.update(dt);
     _actionBar.update(dt);
+    // The strip is filled from the menus as they now stand, so that the entry
+    // taken is the one shown; the bar describes the chosen one from the next
+    // frame on.
+    if (_strip) {
+        _strip->update();
+    }
+    updateControllerControls();
     // The minimap's frame and button show with the minimap, and the bark
     // bubble takes its width from whether it shows this frame.
     const bool minimap {minimapShown()};
     _controls.LBL_MAPBORDER->setVisible(minimap);
     _controls.BTN_MINIMAP->setVisible(minimap);
     _barkBubble->setMinimapVisible(minimap);
+    _barkBubble->setHighestTop(highestMessageTop());
     _barkBubble->update(worldStep);
     // The banner goes under the bubble as it stands this frame.
     updateTransitionPresentation();
@@ -1349,7 +1628,8 @@ void HUD::updateTransitionPresentation() {
         _areaTransition->hide();
     }
     // While a bark shows, the banner stands under its bubble.
-    _areaTransition->setTop(_barkBubble->shownBottom());
+    const auto barkBottom = _barkBubble->shownBottom();
+    _areaTransition->setTop(barkBottom ? barkBottom : highestMessageTop());
 }
 
 std::optional<TransitionPortal> HUD::currentTransitionCandidate() const {
@@ -1416,7 +1696,11 @@ void HUD::render() {
     // The target menu is drawn over the action bar, as it takes the pointer
     // before it, and the floating text and the portraits' effects over the
     // menu.
-    _actionBar.render();
+    if (_strip) {
+        _strip->render(_actionBar.isLeaderDown());
+    } else {
+        _actionBar.render();
+    }
     _select.render(_actionBar.isLeaderDown());
     _game.floatingText().render();
     renderEffectStacks();
@@ -1802,7 +2086,9 @@ bool HUD::pressActionMenuButton(input::KeyCode button) {
     if (left || right) {
         stepActionMenuChoice(left);
     } else if (up || down) {
-        if (const auto column = _select.chosenColumn()) {
+        if (_strip) {
+            _strip->turn(up);
+        } else if (const auto column = _select.chosenColumn()) {
             _select.turnColumn(*column, up);
         } else if (const auto bar = _actionBar.chosenSlot()) {
             _actionBar.scrollSlot(*bar, up ? 1 : -1);
@@ -1818,11 +2104,18 @@ bool HUD::pressActionMenuButton(input::KeyCode button) {
 }
 
 void HUD::dropActionMenuChoice() {
+    if (_strip) {
+        _strip->chooseFirst();
+    }
     _select.setChosenColumn(std::nullopt);
     _actionBar.setChosenSlot(std::nullopt);
 }
 
 void HUD::stepActionMenuChoice(bool previous) {
+    if (_strip) {
+        _strip->step(previous);
+        return;
+    }
     // The places run from none through the target columns to the bars.
     constexpr int kColumns = SelectionOverlay::kNumActionSlots;
     const int places = 1 + kColumns + static_cast<int>(_actionBar.slotCount());
@@ -1857,7 +2150,11 @@ void HUD::stepActionMenuChoice(bool previous) {
 
 bool HUD::useChosenActionMenu(bool replacesOrders) {
     bool taken = false;
-    if (const auto column = _select.chosenColumn()) {
+    if (_strip) {
+        if (!_strip->take(replacesOrders)) {
+            return false;
+        }
+    } else if (const auto column = _select.chosenColumn()) {
         taken = _select.useColumn(*column, replacesOrders);
     } else if (const auto bar = _actionBar.chosenSlot()) {
         taken = _actionBar.useSlot(*bar, replacesOrders);

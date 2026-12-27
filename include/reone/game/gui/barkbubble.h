@@ -68,6 +68,8 @@ public:
      * its authored width.
      */
     void setMinimapVisible(bool visible);
+    /** Keeps the bubble's top from standing above \p screenTop on screen, whatever else places it; none lets it. */
+    void setHighestTop(std::optional<int> screenTop);
 
 private:
     /** The minimap shows, and the bubble keeps its authored width. */
@@ -82,6 +84,8 @@ private:
     Timer _timer;
     /** The last update came after a long frame. */
     bool _longFrame {false};
+    /** How high on screen the bubble's top may stand; none for anywhere. */
+    std::optional<int> _highestTop;
     /** A bark is up and its text shows. */
     bool _barking {false};
     /** Who barked; invalid for a bark with no speaker. */

@@ -28,9 +28,9 @@ namespace game {
 /**
  * The layout for a controller that takes the place of the one named \p resRef,
  * or null when there is none: TSL's end in _x, and carry the screens but for
- * the settings a controller's layout has no place for. A screen that keeps its
- * own layout has one without a name, which gives a controller's buttons their
- * work there.
+ * the settings a controller's layout has no place for. KotOR's files have one
+ * for play alone. A screen that keeps its own layout has one without a name,
+ * which gives a controller's buttons their work there.
  */
 const gui::ControllerLayout *controllerLayoutFor(const std::string &resRef, bool tsl);
 

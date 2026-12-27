@@ -46,7 +46,7 @@ static constexpr float kLongFrameSeconds = 1.5f;
 void BarkBubble::preload(IGUI &gui) {
     GameGUI::preload(gui);
     // Laid out on the HUD's canvas, so the bubble keeps its size and place
-    // against the HUD.
+    // against the HUD. A controller's layout has a canvas of its own.
     gui.setResolution(kHUDCanvasWidth, kHUDCanvasHeight);
     gui.setScaling(GUI::ScalingMode::PositionRelativeToCenter);
 }
@@ -80,6 +80,9 @@ void BarkBubble::place() {
             rootExtent.top = static_cast<int>(std::lround(_placeY * scale));
         }
     }
+    if (_highestTop) {
+        rootExtent.top = std::max(rootExtent.top, *_highestTop);
+    }
     // While the minimap does not show, the bubble spans the screen less the
     // safe margin on either side, at the GUI's scale as its left edge is,
     // and wherever it starts it ends that margin short of the right edge,
@@ -111,6 +114,14 @@ void BarkBubble::setMinimapVisible(bool visible) {
         return;
     }
     _minimapVisible = visible;
+    refit();
+}
+
+void BarkBubble::setHighestTop(std::optional<int> screenTop) {
+    if (_highestTop == screenTop) {
+        return;
+    }
+    _highestTop = screenTop;
     refit();
 }
 

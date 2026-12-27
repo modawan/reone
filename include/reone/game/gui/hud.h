@@ -33,6 +33,7 @@
 #include "../transitioncandidate.h"
 
 #include "actionbar.h"
+#include "actionstrip.h"
 #include "areatransition.h"
 #include "barkbubble.h"
 #include "selectoverlay.h"
@@ -274,6 +275,8 @@ private:
     std::optional<PauseReason> _pauseLayoutReason;
     /** What the indicator was laid out for: play (0), a swoop race (1) or another minigame (2). */
     int _pauseLayoutPlace {0};
+    /** Where the menu bar's top, which the indicator hangs under, was as it was laid out. */
+    int _pauseLayoutMenuTop {0};
     int pausePlace() const;
 
     /** A layout of the HUD and the screen size it is made for. */
@@ -287,6 +290,33 @@ private:
 
     SelectionOverlay _select;
     ActionBar _actionBar;
+    /** With a controller's layout: the slots it has in place of the target menu and the bars, and what else it alone has. */
+    std::unique_ptr<ActionStrip> _strip;
+    struct ControllerControls {
+        /** Behind the target's name and health bar, and its colour in the layout. */
+        std::shared_ptr<gui::Control> LBL_INDICATE;
+        glm::vec3 indicateColor {1.0f};
+        /** The pictures KotOR's bar and box last showed for the target. */
+        std::string targetBarArt;
+        std::string targetBoxArt;
+        std::shared_ptr<gui::Control> LBL_ACTIONDESCBG;
+        /** Below the description's box, round the strip. */
+        std::shared_ptr<gui::Control> LBL_ACTIONDESCBG2;
+        std::shared_ptr<gui::Control> LBL_SOLOMODE;
+        /** What tells that the character can be changed: KotOR's curve, or in TSL the button for it. */
+        std::shared_ptr<gui::Control> LBL_BG2;
+        /** The picture of the button that calls off the choice of a party member, and what points at the member. */
+        std::shared_ptr<gui::Control> LBL_B;
+        std::array<std::shared_ptr<gui::Control>, 3> LBL_PICKNPC;
+        /** What stands at the top of the screen, with its top in the layout and as last placed. */
+        struct Lowered {
+            std::shared_ptr<gui::Control> control;
+            int laidOutTop {0};
+            int top {0};
+        };
+        std::vector<Lowered> lowered;
+    };
+    ControllerControls _controllerControls;
     std::unique_ptr<BarkBubble> _barkBubble;
     std::unique_ptr<StatusSummary> _statusSummary;
     std::unique_ptr<AreaTransition> _areaTransition;
@@ -318,6 +348,26 @@ private:
     };
     /** The leader's portrait and the two after it. */
     std::array<PortraitControls, 3> _portraits;
+    /** The controls that move with a portrait, in one order for each; null for one the layout lacks. */
+    using PortraitParts = std::array<gui::Control *, 10>;
+    PortraitParts portraitParts(int portrait) const;
+    /** The portraits on their way to new places. */
+    struct PortraitSlide {
+        float time {0.0f};
+        /** The portrait whose place each comes from. */
+        std::array<int, 3> from {};
+        /** Where each portrait's parts belong. */
+        std::array<std::array<gui::Control::Extent, std::tuple_size<PortraitParts>::value>, 3> places {};
+        /** Where the leader's box was last put. */
+        gui::Control::Extent shown;
+    };
+    std::optional<PortraitSlide> _portraitSlide;
+    /** The members the portraits last showed; invalid for none. */
+    std::array<uint32_t, 3> _portraitMembers {script::kObjectInvalid, script::kObjectInvalid, script::kObjectInvalid};
+    /** On a controller's layout, slides the portraits to their places when the lead changes. */
+    void slidePortraits(float dt);
+    /** Puts the sliding portraits \p share of the way to their places. */
+    void showPortraitSlide(float share);
     /** The HUD's art that takes no clicks but keeps the pointer from the world. */
     std::vector<std::shared_ptr<gui::Control>> _plainArt;
     /** What a portrait's tooltip was last made from, so it is made again only when that changes. */
@@ -476,6 +526,15 @@ private:
         _controls.TB_STEALTH = findControl<gui::ToggleButton>("TB_STEALTH");
     }
 
+    /** Makes what a controller's layout has in the place of the target menu and the bars, if it is one. */
+    void loadControllerControls();
+    void updateControllerControls();
+    /** With a controller's layout: puts the combat line and its band across the screen, and what stands at the top below them while they show. */
+    void makeRoomForCombatLine();
+    /** How high on screen a bark or the transition's banner may stand with a controller's layout; none otherwise. */
+    std::optional<int> highestMessageTop() const;
+    /** Gives the target's health bar and the box behind it the look of a friend or an enemy. */
+    void showTargetArt(const Object &target);
     void loadPausePanel();
     /** Lay the indicator out again whenever the pause reason changes, and hide it when play resumes. */
     void updatePausePanel(float dt);
@@ -508,7 +567,9 @@ private:
     bool minimapShown() const;
 
     /** Whether a target column or a personal bar is chosen with a controller. */
-    bool isActionMenuChosen() const { return _select.chosenColumn() || _actionBar.chosenSlot(); }
+    bool isActionMenuChosen() const {
+        return _strip ? !_strip->isFirstChosen() : _select.chosenColumn() || _actionBar.chosenSlot();
+    }
     void dropActionMenuChoice();
     /** Choose the target column or personal bar with entries before or after the chosen one; none is a place too. */
     void stepActionMenuChoice(bool previous);
