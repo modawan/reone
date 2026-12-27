@@ -11552,7 +11552,9 @@ std::string Creature::getReadyAnimation() const {
     } else if (weaponClass == 8 && _game.isTSL() && hasEffectiveFeat(FeatType::ComplexUnarmedAnims)) {
         weaponClass = 10;
     }
-    return str(boost::format("g%dr1") % weaponClass);
+    // Worked out each frame for most standing characters. A name this short
+    // needs no allocation.
+    return "g" + std::to_string(weaponClass) + "r1";
 }
 
 bool Creature::showsClassZeroReady() const {
