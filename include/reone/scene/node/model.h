@@ -216,8 +216,6 @@ public:
 
     /** The node made from the model node of \p index (ModelNode::index), or null past the last. */
     ModelNodeSceneNode *getNodeByIndex(uint32_t index);
-    /** The first node with the number, or null. */
-    ModelNodeSceneNode *getNodeByNumber(uint16_t number);
     ModelNodeSceneNode *getNodeByName(const std::string &name);
     /** The model's own meshes, in the order of its nodes. Those of the models on it are theirs. */
     const std::vector<MeshSceneNode *> &meshes() const { return _meshes; }
@@ -507,7 +505,6 @@ private:
     std::vector<MeshSceneNode *> _meshes;
     std::vector<LightSceneNode *> _lights;
     std::vector<EmitterSceneNode *> _emitters;
-    std::unordered_map<std::string, ModelNodeSceneNode *> _nodeByName;
     std::vector<Link> _links; /**< in the order they were made */
 
     // END Lookups
