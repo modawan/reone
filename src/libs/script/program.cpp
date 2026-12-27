@@ -32,13 +32,28 @@ void ScriptProgram::add(Instruction instr) {
         instr.nextOffset = instr.offset + size;
     }
     _length += size;
-    _insIdxByOffset.insert(std::make_pair(instr.offset, static_cast<int>(_instructions.size())));
+    if (instr.offset >= _insIdxByOffset.size()) {
+        _insIdxByOffset.resize(size_t {instr.offset} + 1, -1);
+    }
+    if (_insIdxByOffset[instr.offset] == -1) {
+        _insIdxByOffset[instr.offset] = static_cast<int>(_instructions.size());
+    }
     _instructions.push_back(std::move(instr));
 }
 
+const Instruction *ScriptProgram::findInstruction(uint32_t offset) const {
+    if (offset >= _insIdxByOffset.size() || _insIdxByOffset[offset] == -1) {
+        return nullptr;
+    }
+    return &_instructions[_insIdxByOffset[offset]];
+}
+
 const Instruction &ScriptProgram::getInstruction(uint32_t offset) const {
-    int idx = _insIdxByOffset.find(offset)->second;
-    return _instructions[idx];
+    const Instruction *instruction = findInstruction(offset);
+    if (!instruction) {
+        throw std::out_of_range(str(boost::format("Script '%s' has no instruction at %04x") % _name % offset));
+    }
+    return *instruction;
 }
 
 Instruction Instruction::newCPDOWNSP(int stackOffset, uint16_t size) {

@@ -408,6 +408,40 @@ TEST(VirtualMachine, should_halt_at_an_action_without_routines) {
     EXPECT_EQ(1, machine.getStackSize());
 }
 
+TEST(VirtualMachine, should_halt_where_no_instruction_begins) {
+    // given
+    auto program = std::make_shared<ScriptProgram>("some_program");
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction::newJMP(7)); // a byte into the next
+    program->add(Instruction::newCONSTI(2));
+
+    auto machine = VirtualMachine(program, std::make_unique<ExecutionContext>());
+
+    // when
+    auto result = machine.run();
+
+    // then
+    EXPECT_EQ(0, result);
+    EXPECT_EQ(1, machine.getStackSize());
+}
+
+// A run that ends in good order answers with the one integer it leaves.
+TEST(VirtualMachine, should_answer_nothing_when_it_goes_past_the_end) {
+    // given
+    auto program = std::make_shared<ScriptProgram>("some_program");
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction::newJMP(7)); // a byte past the end
+
+    auto machine = VirtualMachine(program, std::make_unique<ExecutionContext>());
+
+    // when
+    auto result = machine.run();
+
+    // then
+    EXPECT_EQ(0, result);
+    EXPECT_EQ(1, machine.getStackSize());
+}
+
 TEST(VirtualMachine, should_run_script_program__action_with_vectors) {
     // given
     auto program = std::make_shared<ScriptProgram>("some_program");

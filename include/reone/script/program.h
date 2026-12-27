@@ -88,8 +88,11 @@ public:
 
     const std::string &name() const { return _name; }
     uint32_t length() const { return _length; }
-    const std::vector<Instruction> instructions() const { return _instructions; }
+    const std::vector<Instruction> &instructions() const { return _instructions; }
 
+    /** The instruction that begins at the offset, or null when none does. */
+    const Instruction *findInstruction(uint32_t offset) const;
+    /** The instruction that begins at the offset; throws when none does. */
     const Instruction &getInstruction(uint32_t offset) const;
 
     void setLength(uint32_t length) { _length = length; }
@@ -99,7 +102,8 @@ private:
 
     uint32_t _length {13};
     std::vector<Instruction> _instructions;
-    std::unordered_map<uint32_t, int> _insIdxByOffset;
+    /** By offset, the index of the instruction that begins there, or -1. */
+    std::vector<int> _insIdxByOffset;
 };
 
 } // namespace script

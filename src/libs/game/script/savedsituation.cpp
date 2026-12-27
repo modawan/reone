@@ -41,15 +41,6 @@ SavedScriptSituationImportResult failure(
     return result;
 }
 
-bool hasInstructionAt(const script::ScriptProgram &program, uint32_t offset) {
-    for (const auto &instruction : program.instructions()) {
-        if (instruction.offset == offset) {
-            return true;
-        }
-    }
-    return false;
-}
-
 ByteBuffer withNcsHeader(const ByteBuffer &code) {
     uint64_t length = static_cast<uint64_t>(code.size()) + kNcsHeaderSize;
     if (length > std::numeric_limits<uint32_t>::max()) {
@@ -264,7 +255,7 @@ SavedScriptSituationImportResult SavedScriptSituationImporter::import(
     }
     uint32_t instructionPointer =
         static_cast<uint32_t>(situation.instructionPointer) + kNcsHeaderSize;
-    if (!hasInstructionAt(*program, instructionPointer)) {
+    if (!program->findInstruction(instructionPointer)) {
         return failure(
             SavedScriptSituationImportError::InvalidInstructionPointer,
             "InstructionPtr is not an instruction boundary");

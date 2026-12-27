@@ -349,13 +349,20 @@ int VirtualMachine::execute(uint32_t insOff) {
         return 0;
     }
     const auto &knownHandlers = handlers();
-    while (insOff < _program->length()) {
+    // A run ends at the end of the program and nowhere past it.
+    while (insOff != _program->length()) {
         if (++*_context->instructionsRun > kMaxInstructionsPerRun) {
             error(str(boost::format("Script '%s' stopped at %04x: too many instructions") % _program->name() % insOff),
                   LogChannel::Script);
             return 0;
         }
-        const Instruction &ins = _program->getInstruction(insOff);
+        const Instruction *next = _program->findInstruction(insOff);
+        if (!next) {
+            error(str(boost::format("Script '%s' halted at %04x: no instruction begins there") % _program->name() % insOff),
+                  LogChannel::Script);
+            return 0;
+        }
+        const Instruction &ins = *next;
         const auto handler = knownHandlers.find(ins.type);
 
         if (handler == knownHandlers.end()) {
