@@ -924,31 +924,48 @@ ModelSceneNode::NodePose ModelSceneNode::applyLookAt(float dt, const NodePose &s
         }
         return pose;
     }
-    // Measure from the pose the look held last frame.
-    const glm::mat4 world {parent * joinNodePose(turned())};
-    const glm::vec3 toPoint {look.point - glm::vec3 {world[3]}};
-    // A point on the bone itself gives no direction, so the look stays as it
-    // is. A bone facing straight up or down, or a point straight above or
-    // below, gives no level turn.
-    if (glm::length(toPoint) <= kMinLookLength) {
+    // Where the point is from the pose the look held last frame, had the bone
+    // hung there. A point on the bone itself gives no direction, so the look
+    // stays as it is. A bone facing straight up or down, or a point straight
+    // above or below, gives no level turn.
+    struct Aim {
+        glm::quat rotation;
+        float beyond;
+    };
+    const auto aimFrom = [&look, &turned](const glm::mat4 &hungAt) -> std::optional<Aim> {
+        const glm::mat4 world {hungAt * joinNodePose(turned())};
+        const glm::vec3 toPoint {look.point - glm::vec3 {world[3]}};
+        if (glm::length(toPoint) <= kMinLookLength) {
+            return std::nullopt;
+        }
+        const glm::vec3 forward {world * glm::vec4 {0.0f, 1.0f, 0.0f, 0.0f}};
+        const glm::vec3 direction {glm::normalize(toPoint)};
+        const glm::vec3 levelForward {forward.x, forward.y, 0.0f};
+        const glm::vec3 levelDirection {direction.x, direction.y, 0.0f};
+        const glm::quat arc = glm::length(levelForward) > kMinLookLength && glm::length(levelDirection) > kMinLookLength
+                                  ? glm::rotation(glm::normalize(levelForward), glm::normalize(levelDirection))
+                                  : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        const glm::vec3 facing {(arc * look.rotation) * glm::vec3 {0.0f, 1.0f, 0.0f}};
+        const float yaw = glm::degrees(std::atan2(-facing.x, facing.y));
+        const float pitch = glm::degrees(std::asin(glm::clamp(direction.z, -1.0f, 1.0f)));
+        const float clampedYaw = glm::clamp(yaw, -look.arcH, look.arcH);
+        const float clampedPitch = glm::clamp(pitch, -look.arcV, look.arcV);
+        return Aim {glm::angleAxis(glm::radians(clampedYaw), glm::vec3(0.0f, 0.0f, 1.0f)) *
+                        glm::angleAxis(glm::radians(clampedPitch), glm::vec3(1.0f, 0.0f, 0.0f)),
+                    std::abs(yaw - clampedYaw)};
+    };
+    const auto aim = aimFrom(parent);
+    const auto hungAt = std::exchange(look.hungAt, parent);
+    if (!aim) {
         return turned();
     }
-    const glm::vec3 forward {world * glm::vec4 {0.0f, 1.0f, 0.0f, 0.0f}};
-    const glm::vec3 direction {glm::normalize(toPoint)};
-    const glm::vec3 levelForward {forward.x, forward.y, 0.0f};
-    const glm::vec3 levelDirection {direction.x, direction.y, 0.0f};
-    const glm::quat arc = glm::length(levelForward) > kMinLookLength && glm::length(levelDirection) > kMinLookLength
-                              ? glm::rotation(glm::normalize(levelForward), glm::normalize(levelDirection))
-                              : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-    const glm::vec3 facing {(arc * look.rotation) * glm::vec3 {0.0f, 1.0f, 0.0f}};
-    const float yaw = glm::degrees(std::atan2(-facing.x, facing.y));
-    const float pitch = glm::degrees(std::asin(glm::clamp(direction.z, -1.0f, 1.0f)));
-    const float clampedYaw = glm::clamp(yaw, -look.arcH, look.arcH);
-    const float clampedPitch = glm::clamp(pitch, -look.arcV, look.arcV);
-    const glm::quat target =
-        glm::angleAxis(glm::radians(clampedYaw), glm::vec3(0.0f, 0.0f, 1.0f)) *
-        glm::angleAxis(glm::radians(clampedPitch), glm::vec3(1.0f, 0.0f, 0.0f));
-    look.rotation = glm::slerp(look.rotation, target, 1.0f - std::exp(-dt / kLookAtBlendTime));
+    // As the body turns or walks on, the head goes on facing the way it did,
+    // rather than along with the body. One behind the body can be on its other
+    // side at once, and the head then turns round to that.
+    if (const auto before = hungAt ? aimFrom(*hungAt) : std::nullopt; before && (before->beyond == 0.0f || aim->beyond == 0.0f)) {
+        look.rotation = glm::normalize(aim->rotation * glm::inverse(before->rotation) * look.rotation);
+    }
+    look.rotation = glm::slerp(look.rotation, aim->rotation, 1.0f - std::exp(-dt / kLookAtBlendTime));
     return turned();
 }
 
