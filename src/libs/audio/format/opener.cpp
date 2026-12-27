@@ -134,6 +134,9 @@ std::unique_ptr<IAudioDecoder> openSound(IInputStream &sound, SoundFormat assume
         case SoundFormat::Flac:
             content = Content::Flac;
             break;
+        case SoundFormat::Ogg:
+            content = Content::Ogg;
+            break;
         }
     }
     switch (content) {

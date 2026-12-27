@@ -81,7 +81,8 @@ static std::unordered_map<ResType, std::string> g_extByType {
     {ResType::Mdx, "mdx"},
     {ResType::Mp3, "mp3"},
     {ResType::Glsl, "glsl"},
-    {ResType::Flac, "flac"}};
+    {ResType::Flac, "flac"},
+    {ResType::Ogg, "ogg"}};
 
 static std::unordered_map<std::string, ResType> g_typeByExt;
 static bool g_typeByExtInited = false;

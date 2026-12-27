@@ -78,6 +78,7 @@ enum class ResType : uint16_t {
     Ndb = 2064,
     Ptm = 2065,
     Ptt = 2066,
+    Ogg = 2078,
     Lyt = 3000,
     Vis = 3001,
     Pth = 3003,
