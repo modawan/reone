@@ -512,12 +512,16 @@ void ResourceExplorerFrame::OnPopupCommandSelected(wxCommandEvent &event) {
             return;
         }
         auto destPath = std::filesystem::path(std::string(dialog->GetPath()));
-        if (event.GetId() == CommandID::exportTgaTxi) {
-            m_viewModel.exportTgaTxi(resItemId, destPath);
-        } else if (event.GetId() == CommandID::exportWavMp3) {
-            m_viewModel.exportWavMp3(resItemId, destPath);
-        } else {
-            m_viewModel.exportResource(resItemId, destPath);
+        try {
+            if (event.GetId() == CommandID::exportTgaTxi) {
+                m_viewModel.exportTgaTxi(resItemId, destPath);
+            } else if (event.GetId() == CommandID::exportWavMp3) {
+                m_viewModel.exportWavMp3(resItemId, destPath);
+            } else {
+                m_viewModel.exportResource(resItemId, destPath);
+            }
+        } catch (const std::exception &ex) {
+            wxMessageBox(wxString::FromUTF8(ex.what()), "Error", wxICON_ERROR);
         }
 
     } else if (event.GetId() == CommandID::exportPcmWav) {
