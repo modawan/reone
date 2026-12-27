@@ -848,14 +848,14 @@ void ModelSceneNode::updateAnimations(float dt) {
 
 // Head look-at
 
-// The time constant of a look's turn, and how long a bone let go takes to turn
-// to rest and to ease into its animated pose.
+// How long a bone let go takes to turn to rest, and to ease into its animated
+// pose.
 static constexpr float kLookAtBlendTime = 0.25f;
 static constexpr float kMaxLookAtArc = 89.0f;
 // Shorter than this, a direction to look along has no length.
 static constexpr float kMinLookLength = 1e-4f;
 
-bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV, bool returnViaRest) {
+bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV, bool returnViaRest, float seconds) {
     const auto node = _model->getNodeByName(bone);
     if (!node) {
         endLookAt();
@@ -866,6 +866,7 @@ bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV
     look.arcH = std::min(kMaxLookAtArc, std::abs(arcH));
     look.arcV = std::min(kMaxLookAtArc, std::abs(arcV));
     look.returnViaRest = returnViaRest;
+    look.seconds = seconds;
     // The turn starts from wherever the bone is now. One that a clip shrinks to
     // nothing has no turn to start from.
     glm::mat3 turn {nodeTransformOnParent(node->index())};
@@ -895,8 +896,8 @@ void ModelSceneNode::endLookAt() {
 // The bone's rotation becomes a yaw toward the point, then a pitch toward it,
 // each held within its arc. The yaw is the level turn from where the bone
 // faces to where the point lies, and the pitch the point's height. The bone
-// closes the gap over a quarter-second time constant, so it turns at the same
-// pace at any frame rate.
+// closes the gap over the look's time constant, so it turns at the same pace at
+// any frame rate.
 ModelSceneNode::NodePose ModelSceneNode::applyLookAt(float dt, const NodePose &shown, const glm::mat4 &parent) {
     R_PROFILE_ZONE("ModelSceneNode::applyLookAt");
     auto &look = *_lookAt;
@@ -965,7 +966,7 @@ ModelSceneNode::NodePose ModelSceneNode::applyLookAt(float dt, const NodePose &s
     if (const auto before = hungAt ? aimFrom(*hungAt) : std::nullopt; before && (before->beyond == 0.0f || aim->beyond == 0.0f)) {
         look.rotation = glm::normalize(aim->rotation * glm::inverse(before->rotation) * look.rotation);
     }
-    look.rotation = glm::slerp(look.rotation, aim->rotation, 1.0f - std::exp(-dt / kLookAtBlendTime));
+    look.rotation = glm::slerp(look.rotation, aim->rotation, 1.0f - std::exp(-dt / look.seconds));
     return turned();
 }
 

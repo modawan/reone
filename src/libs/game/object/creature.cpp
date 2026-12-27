@@ -2820,6 +2820,7 @@ void Creature::update(float dt) {
     updateTurning();
     updateCombatTurn();
     turnModel();
+    leadTurn();
     if (_weaponDrawPending && !_game.isPaused()) {
         playWeaponDraw();
     }
@@ -4867,6 +4868,10 @@ void Creature::turnTo(float facing) {
     rotateStep(_desiredFacing);
 }
 
+void Creature::setSteeredFacing(float facing) {
+    _steeredFacing = wrapFacing(facing);
+}
+
 void Creature::turnToward(const glm::vec3 &point) {
     if (point == _position) {
         return;
@@ -5025,7 +5030,7 @@ void Creature::turnModel() {
     static constexpr float kStandingGather = 25.0f; // radians a second, each second
     static constexpr float kMovingGather = 60.0f;
     static constexpr int kMostSteps = 3;
-    const int steps = std::min(kMostSteps, std::exchange(_turnSteps, 0));
+    const int steps = std::min(kMostSteps, _turnSteps);
     const auto goal = _unfinishedTurn;
     if (steps == 0 || !goal || _modelCombatFacing || *goal == _presentationFacing) {
         _turnSpeed = 0.0f;
@@ -5075,6 +5080,62 @@ void Creature::updateCombatTurn() {
         _modelCombatFacing.reset();
     }
     updateTransform();
+}
+
+// Where one is turning to: the facing taken in combat, or else the one he is
+// steered to, or else the one he was told to turn to in this update.
+void Creature::leadTurn() {
+    const bool told = std::exchange(_turnSteps, 0) > 0;
+    const auto steeredFacing = std::exchange(_steeredFacing, std::nullopt);
+    if (!_sceneNode || _frameMilliseconds <= 0) {
+        return;
+    }
+    auto goal = _modelCombatFacing;
+    if (!goal) {
+        goal = steeredFacing;
+    }
+    if (!goal && told) {
+        goal = _unfinishedTurn;
+    }
+    const bool turns = goal && !isDead() && !isDebilitated() && !holdsCutsceneAnimation();
+    lookAlongTurn(turns ? wrapFacing(*goal - _presentationFacing) : 0.0f);
+}
+
+// The head goes ahead of the body. In a conversation and in combat it is turned,
+// or not, for what goes on there.
+void Creature::lookAlongTurn(float left) {
+    static constexpr float kWorthLook = glm::radians(20.0f);
+    static constexpr float kThere = glm::radians(5.0f);
+    static constexpr float kSeconds = 0.14f;
+    static constexpr float kFar = 20.0f; // metres
+    static constexpr float kPast = 5.0f; // degrees
+    const bool free = _headTrack && !_headLookSuspended && !_lookAtRunning && !_combatState.active &&
+                      !_game.isConversationSpeakerOrListener(*this);
+    if (!_looksAlongTurn && (!free || std::abs(left) < kWorthLook)) {
+        return;
+    }
+    const auto &models = lookAtModels();
+    if (_looksAlongTurn && (!free || std::abs(left) < kThere)) {
+        _looksAlongTurn = false;
+        // A look at something that has begun meanwhile goes on.
+        if (!_lookAtRunning) {
+            for (auto &model : models) {
+                model.get().endLookAt();
+            }
+        }
+        return;
+    }
+    // A head that has turned as far as it can comes round with the body, by the
+    // side that the body turns to.
+    const float reach = glm::radians(_headArcH + kPast);
+    const float facing = _presentationFacing + glm::clamp(left, -reach, reach);
+    const glm::vec3 point {_position + glm::vec3(-kFar * std::sin(facing), kFar * std::cos(facing), headHeight())};
+    for (auto &model : models) {
+        if (model.get().isLookingAt() || model.get().beginLookAt(_headBone, _headArcH, _headArcV, /*returnViaRest=*/false, kSeconds)) {
+            model.get().setLookAtPoint(point);
+        }
+    }
+    _looksAlongTurn = true;
 }
 
 // Standing in a pause, ready, listen or talk pose, a creature turning plays

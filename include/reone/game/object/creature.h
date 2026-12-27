@@ -899,6 +899,8 @@ public:
      * next update on.
      */
     void turnTo(float facing);
+    /** Says where one whose facing is set bit by bit (setFacing) is steered to, for the body to show it. Good for one update. */
+    void setSteeredFacing(float facing);
     void turnToward(const glm::vec3 &point);
     void turnToward(const Object &object);
     void turnAwayFrom(const Object &object);
@@ -2825,6 +2827,8 @@ private:
     std::optional<float> _unfinishedTurn;
     /** How often it was told so since the last update. */
     int _turnSteps {0};
+    /** The facing the creature was last steered to, if it was since the last update. Taking a facing on the way there leaves it. */
+    std::optional<float> _steeredFacing;
     /** How fast the model turns to it, in radians a second, to the left. */
     float _turnSpeed {0.0f};
     /**
@@ -3031,6 +3035,8 @@ private:
     RuntimeObjectRef<Object> _lookAtTarget;
     float _lookAtDistance {0.0f};
     bool _lookAtRunning {false};
+    /** The head looks where the body is turning to. */
+    bool _looksAlongTurn {false};
     /** The buffer lookAtModels() fills. */
     mutable std::vector<std::reference_wrapper<scene::ModelSceneNode>> _lookAtModels;
     bool _headLookSuspended {false};
@@ -3265,6 +3271,10 @@ private:
     void updateCombatTurn();
     /** Turns the model on to where it was told to turn to. */
     void turnModel();
+    /** Has the head show where a turn goes before the body is there. */
+    void leadTurn();
+    /** Has the head look where a turn goes that has \p left radians to go, to the left, unless it has something else to look at. */
+    void lookAlongTurn(float left);
     bool isHostileCombatTurn() const;
     void playTurnAnimation(float sign);
     void updateFidget();

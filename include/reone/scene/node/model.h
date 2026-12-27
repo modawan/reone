@@ -445,12 +445,12 @@ public:
 
     /**
      * Turn the named bone toward a world point, within the horizontal and
-     * vertical arcs (degrees), easing toward it over a quarter-second time
+     * vertical arcs (degrees), easing toward it over \p seconds, a time
      * constant. False when this model has no such bone. The look ends if
      * setModel swaps in a model without the bone. With \p returnViaRest, the
      * bone turns back to rest before it is let go when the look ends.
      */
-    bool beginLookAt(const std::string &bone, float arcH, float arcV, bool returnViaRest);
+    bool beginLookAt(const std::string &bone, float arcH, float arcV, bool returnViaRest, float seconds = 0.25f);
     /** Whether a look-at runs, one returning to rest not counted. */
     bool isLookingAt() const { return _lookAt && !_lookAt->returning; }
     /** Moves the world point a running look-at turns toward. */
@@ -506,6 +506,7 @@ private:
         float arcH {0.0f};
         float arcV {0.0f};
         glm::vec3 point {0.0f};
+        float seconds {0.25f}; /**< the time constant of the turn */
         bool returnViaRest {false};
         bool returning {false};
         float returnTime {0.0f};
