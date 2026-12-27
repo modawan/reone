@@ -24,7 +24,13 @@ namespace scene {
 struct AnimationProperties {
     int flags {0};
     float speed {1.0f};
-    float scale {0.0f};     /**< 0.0 for the playing model's scale for the animation (graphics::Model::animationScaleFor); a clip of another model carries that model's */
+    /**
+     * None for the playing model's scale for the animation
+     * (graphics::Model::animationScaleFor). A clip of another model carries
+     * the scale of the chain it was taken from, which the playing model
+     * cannot give.
+     */
+    std::optional<float> scale;
     float duration {-1.0f}; /**< -1.0 is infinity */
     float startTime {0.0f}; /**< where a new channel starts; one already playing goes on from where it is */
 

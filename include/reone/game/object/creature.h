@@ -2640,7 +2640,7 @@ private:
         scene::AnimationProperties properties;
         bool stateDriven {true};
         AnimationSource source;
-        /** A clip of another model, played as it is; none for the model's own. */
+        /** A clip of another model, played as it is at the scale the properties carry; none for the model's own. */
         std::shared_ptr<graphics::Animation> external;
     };
 
