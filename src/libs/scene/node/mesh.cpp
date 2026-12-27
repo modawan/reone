@@ -63,6 +63,9 @@ void MeshSceneNode::init() {
 
     initTextures();
     initDanglyMesh();
+    if (_modelNode.isSaberMesh()) {
+        _saber = std::make_unique<SaberMesh>();
+    }
 }
 
 void MeshSceneNode::initTextures() {
@@ -71,12 +74,12 @@ void MeshSceneNode::initTextures() {
         return;
     }
     visitMeshTextures(*mesh, [this](const std::string &name, TextureUsage usage) {
-        nodeTexture(usage) = _resourceSvc.textures.get(name, usage);
+        nodeTexture(usage) = resourceServices().textures.get(name, usage);
     });
     if (mesh->diffuseMap.empty() && _model.usage() == ModelUsage::Room) {
         // A room's mesh that names no texture shows in its own colour, lit as
         // any other. An object's may be waiting for its skin.
-        _nodeTextures.diffuse = _graphicsSvc.textureRegistry.get(TextureName::white2dRgb);
+        _nodeTextures.diffuse = graphicsServices().textureRegistry.get(TextureName::white2dRgb);
     }
     refreshAdditionalTextures();
 }
@@ -103,7 +106,7 @@ void MeshSceneNode::refreshAdditionalTextures() {
         return;
     }
     visitCompanionTextures(_nodeTextures.diffuse->features(), [this](const std::string &name, TextureUsage usage) {
-        nodeTexture(usage) = _resourceSvc.textures.get(name, usage);
+        nodeTexture(usage) = resourceServices().textures.get(name, usage);
     });
 }
 
@@ -137,47 +140,47 @@ static std::string vectorToString(const glm::vec3 &vec) {
 // goes into the first. The mesh is drawn between its last two steps by the
 // time carried, so it moves on every frame.
 void MeshSceneNode::updateDanglyAnimation(float dt, const ModelNode::Danglymesh &mesh) {
-    _dangly.pendingTime = glm::min(_dangly.pendingTime + glm::max(0.0f, dt), kDanglyMaxSteps * kDanglyStep);
-    const int steps = static_cast<int>(_dangly.pendingTime / kDanglyStep);
+    _dangly->pendingTime = glm::min(_dangly->pendingTime + glm::max(0.0f, dt), kDanglyMaxSteps * kDanglyStep);
+    const int steps = static_cast<int>(_dangly->pendingTime / kDanglyStep);
     if (steps > 0) {
-        _dangly.pendingTime = glm::max(0.0f, _dangly.pendingTime - steps * kDanglyStep);
+        _dangly->pendingTime = glm::max(0.0f, _dangly->pendingTime - steps * kDanglyStep);
         stepDanglyAnimation(steps, mesh);
     }
-    _dangly.stepFraction = glm::clamp(_dangly.pendingTime / kDanglyStep, 0.0f, 1.0f);
+    _dangly->stepFraction = glm::clamp(_dangly->pendingTime / kDanglyStep, 0.0f, 1.0f);
 }
 
 void MeshSceneNode::stepDanglyAnimation(int steps, const ModelNode::Danglymesh &mesh) {
     glm::vec3 worldPos = origin();
     // The first step starts from where the mesh is.
-    if (!_dangly.started) {
-        _dangly.prevWorldPos = worldPos;
-        _dangly.started = true;
+    if (!_dangly->started) {
+        _dangly->prevWorldPos = worldPos;
+        _dangly->started = true;
     }
-    glm::vec3 deltaPos {worldPos - _dangly.prevWorldPos};
+    glm::vec3 deltaPos {worldPos - _dangly->prevWorldPos};
     const glm::mat4 toLocal {absoluteTransformInverse()};
     glm::vec3 objSpaceDeltaPos = toLocal * glm::vec4 {deltaPos, 0.0f};
     // A mesh that jumped starts again at rest.
     if (glm::length(deltaPos) <= 5.0f) {
-        glm::vec3 objSpaceWind = toLocal * glm::vec4 {_sceneGraph.windAt(worldPos), 0.0f};
+        glm::vec3 objSpaceWind = toLocal * glm::vec4 {graph().windAt(worldPos), 0.0f};
         for (int i = 0; i < steps; ++i) {
             swingDanglyMesh(kDanglyStep, i == 0 ? objSpaceDeltaPos : glm::vec3 {0.0f}, objSpaceWind, mesh);
         }
     } else {
-        for (auto &vertex : _dangly.vertices) {
+        for (auto &vertex : _dangly->vertices) {
             vertex.displacement = glm::vec3 {0.0f};
             vertex.prevDisplacement = glm::vec3 {0.0f};
             vertex.velocity = glm::vec3 {0.0f};
         }
     }
-    _dangly.prevWorldPos = std::move(worldPos);
+    _dangly->prevWorldPos = worldPos;
 }
 
 void MeshSceneNode::swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPos, const glm::vec3 &objSpaceWind, const ModelNode::Danglymesh &mesh) {
-    for (size_t i = 0; i < _dangly.vertices.size(); ++i) {
+    for (size_t i = 0; i < _dangly->vertices.size(); ++i) {
         if (mesh.constraints[i] == 0.0f) {
             continue;
         }
-        auto &vertex = _dangly.vertices[i];
+        auto &vertex = _dangly->vertices[i];
         vertex.prevDisplacement = vertex.displacement;
         auto displacement = vertex.displacement - objSpaceDeltaPos;
 
@@ -204,19 +207,19 @@ void MeshSceneNode::swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPo
 // is final only once it is drawn: by now the body has moved, but the arm has
 // not yet swung.
 void MeshSceneNode::updateSaberAnimation(float dt) {
-    _saber.prevTransform = _saber.drawnTransform;
-    _saber.trailSpan = kSaberTrailLife / glm::max(dt, kSaberMinFrameTime);
+    _saber->prevTransform = _saber->drawnTransform;
+    _saber->trailSpan = kSaberTrailLife / glm::max(dt, kSaberMinFrameTime);
 }
 
 // The blur sweeps the blade over its last 12 ms of movement, behind it and as
 // far ahead, at any frame rate. A frame counts as at least 1 ms, as the first
 // after a load takes none. A jump of more than a unit leaves no trail.
 glm::mat4 MeshSceneNode::saberTrailEnd(const glm::mat4 &drawnAt) const {
-    glm::vec3 jump = drawnAt[3] - _saber.prevTransform[3];
+    glm::vec3 jump = drawnAt[3] - _saber->prevTransform[3];
     if (glm::length(jump) > 1.0f) {
         return drawnAt;
     }
-    return drawnAt + _saber.trailSpan * (_saber.prevTransform - drawnAt);
+    return drawnAt + _saber->trailSpan * (_saber->prevTransform - drawnAt);
 }
 
 bool MeshSceneNode::shouldRender() const {
@@ -272,7 +275,7 @@ bool MeshSceneNode::isTransparent() const {
     }
     // Under Force Sight, glowing and see-through models are blended over the
     // scene.
-    if (_sceneGraph.isForceSightEnabled() && _model.forceSightStyle() != ModelSceneNode::ForceSightStyle::Grey) {
+    if (graph().isForceSightEnabled() && _model.forceSightStyle() != ModelSceneNode::ForceSightStyle::Grey) {
         return true;
     }
     if (!_nodeTextures.diffuse) {
@@ -306,7 +309,7 @@ bool MeshSceneNode::writesBlendedDepth() const {
     if (isHologram()) {
         return true;
     }
-    if (_sceneGraph.isForceSightEnabled() && _model.forceSightStyle() != ModelSceneNode::ForceSightStyle::Grey) {
+    if (graph().isForceSightEnabled() && _model.forceSightStyle() != ModelSceneNode::ForceSightStyle::Grey) {
         return false;
     }
     return isTransparent() && _nodeTextures.diffuse->features().blending != Texture::Blending::Additive;
@@ -354,12 +357,12 @@ void MeshSceneNode::renderProjectedBeam(IRenderPass &pass) {
 
     beam.sourceVertices.clear();
     if (deformed) {
-        buildSkinBoneTransforms();
+        const auto &bones = skinBoneTransforms();
         for (const auto &vertex : sourceMesh.vertices()) {
             glm::vec3 position {0.0f};
             for (int i = 0; i < 4; ++i) {
                 int boneIndex = std::max(0, (*vertex.boneIndices)[i]);
-                position += glm::vec3 {_skinBones[boneIndex] * glm::vec4 {vertex.position, 1.0f}} * (*vertex.boneWeights)[i];
+                position += glm::vec3 {bones[boneIndex] * glm::vec4 {vertex.position, 1.0f}} * (*vertex.boneWeights)[i];
             }
             beam.sourceVertices.push_back(position);
         }
@@ -461,7 +464,7 @@ void MeshSceneNode::renderProjectedBeam(IRenderPass &pass) {
 void MeshSceneNode::addMainTexture(Material &material, Texture &texture) const {
     if (texture.is2DArray()) {
         material.setTexture<TextureUnits::mainTexArray>(&texture);
-        material.mainTexFrame = getCycleFrame(texture, _sceneGraph.textureTime());
+        material.mainTexFrame = getCycleFrame(texture, graph().textureTime());
     } else {
         material.setTexture<TextureUnits::mainTex>(&texture);
     }
@@ -475,7 +478,7 @@ void MeshSceneNode::addHologramTexture(Material &material) const {
     auto &texture = *_model.hologramTexture();
     if (texture.is2DArray()) {
         material.setTexture<TextureUnits::hologramArray>(&texture);
-        material.hologramFrame = getCycleFrame(texture, _sceneGraph.textureTime());
+        material.hologramFrame = getCycleFrame(texture, graph().textureTime());
     } else {
         material.setTexture<TextureUnits::hologram>(&texture);
     }
@@ -503,7 +506,7 @@ void MeshSceneNode::render(IRenderPass &pass) {
         if (_nodeTextures.envmap->isCubeMap()) {
             // A cube map that cycles through frames shows the one the scene's
             // texture clock is at.
-            auto &envmap = _nodeTextures.envmap->cubeFrame(getCycleFrame(*_nodeTextures.envmap, _sceneGraph.textureTime()));
+            auto &envmap = _nodeTextures.envmap->cubeFrame(getCycleFrame(*_nodeTextures.envmap, graph().textureTime()));
             material.setTexture<TextureUnits::envMapCube>(&envmap);
         } else {
             material.setTexture<TextureUnits::envMap>(_nodeTextures.envmap.get());
@@ -514,7 +517,7 @@ void MeshSceneNode::render(IRenderPass &pass) {
             material.setTexture<TextureUnits::bumpMapArray>(_nodeTextures.bumpmap.get());
             // A cycling bump map runs on the scene's texture clock, which a
             // pause doesn't stop.
-            material.bumpMapFrame = getCycleFrame(*_nodeTextures.bumpmap, _sceneGraph.textureTime());
+            material.bumpMapFrame = getCycleFrame(*_nodeTextures.bumpmap, graph().textureTime());
         } else {
             material.setTexture<TextureUnits::normalMap>(_nodeTextures.bumpmap.get());
         }
@@ -536,10 +539,10 @@ void MeshSceneNode::render(IRenderPass &pass) {
         material.illumination = glm::vec4(*illumination, 1.0f);
     }
     material.staticObject = isStatic();
-    if (_sceneGraph.hasShadowLight() && isReceivingShadows(_model, *this)) {
+    if (graph().hasShadowLight() && isReceivingShadows(_model, *this)) {
         material.affectedByShadows = true;
     }
-    if (_sceneGraph.isFogEnabled() && _model.model().isAffectedByFog()) {
+    if (graph().isFogEnabled() && _model.model().isAffectedByFog()) {
         material.affectedByFog = true;
     }
     material.unscaledLights = isLitUnscaled(_model.usage());
@@ -554,14 +557,14 @@ void MeshSceneNode::render(IRenderPass &pass) {
 static constexpr float kForceSightTranslucentAlpha = 0.75f;
 
 void MeshSceneNode::applyForceSight(Material &material) const {
-    if (!_sceneGraph.isForceSightEnabled()) {
+    if (!graph().isForceSightEnabled()) {
         return;
     }
     switch (_model.forceSightStyle()) {
     case ModelSceneNode::ForceSightStyle::Glow: {
         const glm::vec4 &glow = _model.forceGlowColor();
         material.forceGlow = true;
-        material.forceSightColor = glm::vec4(glm::vec3(glow), glow.a * _sceneGraph.forceSightPulse());
+        material.forceSightColor = glm::vec4(glm::vec3(glow), glow.a * graph().forceSightPulse());
         break;
     }
     case ModelSceneNode::ForceSightStyle::Translucent:
@@ -591,20 +594,21 @@ void MeshSceneNode::drawWithMaterial(IRenderPass &pass, Material &material) {
     const glm::mat4 transform {absoluteTransform()};
     const glm::mat4 transformInv {absoluteTransformInverse()};
     if (_modelNode.isSkinMesh()) {
-        buildSkinBoneTransforms();
-        pass.drawSkinned(*mesh->mesh, material, transform, transformInv, _skinBones);
+        pass.drawSkinned(*mesh->mesh, material, transform, transformInv, skinBoneTransforms());
     } else if (_modelNode.isDanglymesh()) {
-        _danglyPositions.clear();
-        for (const auto &vertex : _dangly.vertices) {
-            _danglyPositions.emplace_back(vertex.position + glm::mix(vertex.prevDisplacement, vertex.displacement, _dangly.stepFraction), 1.0f);
+        // One for all meshes, as a thread draws one at a time.
+        static thread_local std::vector<glm::vec4> positions;
+        positions.clear();
+        for (const auto &vertex : _dangly->vertices) {
+            positions.emplace_back(vertex.position + glm::mix(vertex.prevDisplacement, vertex.displacement, _dangly->stepFraction), 1.0f);
         }
         pass.drawDangly(*mesh->mesh,
                         material,
                         transform,
                         transformInv,
-                        _danglyPositions);
+                        positions);
     } else if (_modelNode.isSaberMesh()) {
-        _saber.drawnTransform = transform;
+        _saber->drawnTransform = transform;
         pass.drawSaber(*mesh->mesh,
                        material,
                        transform,
@@ -615,9 +619,11 @@ void MeshSceneNode::drawWithMaterial(IRenderPass &pass, Material &material) {
     }
 }
 
-void MeshSceneNode::buildSkinBoneTransforms() {
+const std::vector<glm::mat4> &MeshSceneNode::skinBoneTransforms() const {
     const auto &skin = *_modelNode.mesh()->skin;
-    _skinBones.assign(kMaxBones, glm::mat4(1.0f));
+    // One for all meshes, as a thread draws one at a time.
+    static thread_local std::vector<glm::mat4> bones;
+    bones.assign(kMaxBones, glm::mat4(1.0f));
     const auto numNodes = _model.model().nodes().size();
     const glm::mat4 toSkin {_model.nodeTransformOnModelInverse(_modelNode.index())};
     for (size_t i = 0; i < kMaxBones; ++i) {
@@ -628,9 +634,10 @@ void MeshSceneNode::buildSkinBoneTransforms() {
             continue;
         }
         // Skinned vertices follow their bones alone, so an animation of the skin node itself does not move them.
-        _skinBones[i] = toSkin * _model.nodeTransformOnModel(skin.boneSerial[i]);
-        _skinBones[i] *= skin.boneMatrices[skin.boneSerial[i]]; // extract changes to the bone transform in this model node space
+        bones[i] = toSkin * _model.nodeTransformOnModel(skin.boneSerial[i]);
+        bones[i] *= skin.boneMatrices[skin.boneSerial[i]]; // extract changes to the bone transform in this model node space
     }
+    return bones;
 }
 
 void MeshSceneNode::renderBlendedDepth(IRenderPass &pass) {
@@ -653,7 +660,7 @@ void MeshSceneNode::renderShadow(IRenderPass &pass) {
         return;
     }
     Material material;
-    material.type = _sceneGraph.isShadowLightDirectional()
+    material.type = graph().isShadowLightDirectional()
                         ? MaterialType::DirLightShadow
                         : MaterialType::PointLightShadow;
     material.color = glm::vec4(1.0f, 1.0f, 1.0f, _alpha * _model.fadeAlpha());
@@ -686,11 +693,12 @@ void MeshSceneNode::initDanglyMesh() {
     if (!mesh || !mesh->danglymesh) {
         return;
     }
-    _dangly.vertices.reserve(mesh->danglymesh->positions.size());
+    _dangly = std::make_unique<DanglyMesh>();
+    _dangly->vertices.reserve(mesh->danglymesh->positions.size());
     for (const auto &position : mesh->danglymesh->positions) {
         DanglyVertex vertex;
         vertex.position = position;
-        _dangly.vertices.push_back(std::move(vertex));
+        _dangly->vertices.push_back(vertex);
     }
 }
 

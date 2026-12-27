@@ -35,14 +35,12 @@
 #include "../node.h"
 #include "../types.h"
 
-#include "modelnode.h"
-
 namespace reone {
 
 namespace graphics {
 
-class Textures;
-class Uniforms;
+class ModelNode;
+class Texture;
 
 } // namespace graphics
 
@@ -52,6 +50,7 @@ class EmitterSceneNode;
 class Hook;
 class LightSceneNode;
 class MeshSceneNode;
+class ModelNodeSceneNode;
 
 class ModelSceneNode : public SceneNode, public std::enable_shared_from_this<ModelSceneNode> {
 public:
@@ -180,17 +179,7 @@ public:
         ISceneGraph &sceneGraph,
         graphics::GraphicsServices &graphicsSvc,
         audio::AudioServices &audioSvc,
-        resource::ResourceServices &resourceSvc) :
-        SceneNode(
-            SceneNodeType::Model,
-            sceneGraph,
-            graphicsSvc,
-            audioSvc,
-            resourceSvc),
-        _model(std::move(model)),
-        _usage(usage) {
-    }
-
+        resource::ResourceServices &resourceSvc);
     ~ModelSceneNode() override;
 
     void init();
@@ -509,6 +498,8 @@ public:
     // END Hilite
 
 private:
+    friend class ModelNodeSceneNode; /**< takes the services from its model */
+
     /** A bone turned toward a world point, or returning to rest from one. */
     struct LookAt {
         std::string bone;

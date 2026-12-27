@@ -400,7 +400,7 @@ void EmitterSceneNode::updateParticle(Particle &particle, float dt, const std::o
 
     glm::vec3 wind(0.0f);
     if (inWind) {
-        wind = inWind->toLocal * glm::vec4(_sceneGraph.windAt(placedBy(inWind->toWorld, particle.position)), 0.0f);
+        wind = inWind->toLocal * glm::vec4(graph().windAt(placedBy(inWind->toWorld, particle.position)), 0.0f);
     }
     particle.position += particle.velocity * dt;
     particle.position += wind * dt;
@@ -427,7 +427,7 @@ void EmitterSceneNode::render(IRenderPass &pass) const {
     if (_particles.empty()) {
         return;
     }
-    const auto &cameraNode = _sceneGraph.camera()->get();
+    const auto &cameraNode = graph().camera()->get();
     const auto camera = cameraNode.camera();
     const auto &view = camera->view();
     const Eye eye {.origin = cameraNode.origin(),
@@ -445,7 +445,7 @@ void EmitterSceneNode::render(IRenderPass &pass) const {
     if (instances.empty()) {
         return;
     }
-    const auto texture = _resourceSvc.textures.get(emitter.textureName, TextureUsage::Sprite);
+    const auto texture = resourceServices().textures.get(emitter.textureName, TextureUsage::Sprite);
     if (!texture) {
         return;
     }

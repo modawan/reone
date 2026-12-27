@@ -34,6 +34,7 @@
 #include "reone/game/types.h"
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/model.h"
+#include "reone/graphics/modelnode.h"
 #include "reone/gui/guis.h"
 #include "reone/gui/sceneinitializer.h"
 #include "reone/resource/2da.h"

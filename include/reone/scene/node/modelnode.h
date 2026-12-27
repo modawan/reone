@@ -23,12 +23,6 @@
 
 namespace reone {
 
-namespace audio {
-
-struct AudioServices;
-
-}
-
 namespace graphics {
 
 struct GraphicsServices;
@@ -74,27 +68,18 @@ public:
 protected:
     ModelSceneNode &_model;
     graphics::ModelNode &_modelNode;
-    ISceneGraph &_sceneGraph;
-    graphics::GraphicsServices &_graphicsSvc;
-    audio::AudioServices &_audioSvc;
-    resource::ResourceServices &_resourceSvc;
 
-    ModelNodeSceneNode(
-        ModelSceneNode &model,
-        graphics::ModelNode &modelNode,
-        SceneNodeType type,
-        ISceneGraph &sceneGraph,
-        graphics::GraphicsServices &graphicsSvc,
-        audio::AudioServices &audioSvc,
-        resource::ResourceServices &resourceSvc) :
+    ModelNodeSceneNode(ModelSceneNode &model, graphics::ModelNode &modelNode, SceneNodeType type) :
         _model(model),
         _modelNode(modelNode),
-        _sceneGraph(sceneGraph),
-        _graphicsSvc(graphicsSvc),
-        _audioSvc(audioSvc),
-        _resourceSvc(resourceSvc),
         _type(type) {
     }
+
+    // The model's own, so that a part holds none.
+
+    ISceneGraph &graph() const;
+    graphics::GraphicsServices &graphicsServices() const;
+    resource::ResourceServices &resourceServices() const;
 
 private:
     SceneNodeType _type;

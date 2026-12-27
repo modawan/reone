@@ -65,11 +65,11 @@ void LightSceneNode::update(float dt) {
 }
 
 void LightSceneNode::renderLensFlare(IRenderPass &pass, const ModelNode::LensFlare &flare) {
-    std::shared_ptr<Camera> camera(_sceneGraph.camera()->get().camera());
+    std::shared_ptr<Camera> camera(graph().camera()->get().camera());
     if (!camera) {
         return;
     }
-    auto texture = _resourceSvc.textures.get(flare.textureName, TextureUsage::Sprite);
+    auto texture = resourceServices().textures.get(flare.textureName, TextureUsage::Sprite);
     if (!texture) {
         return;
     }

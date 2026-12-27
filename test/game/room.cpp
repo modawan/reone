@@ -7,6 +7,7 @@
 #include "reone/graphics/modelnode.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/node/model.h"
+#include "reone/scene/node/modelnode.h"
 
 #include "../fixtures/scene.h"
 

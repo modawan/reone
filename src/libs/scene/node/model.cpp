@@ -88,6 +88,23 @@ static glm::mat4 joinNodePose(const NodePose &pose) {
     return transform;
 }
 
+ModelSceneNode::ModelSceneNode(
+    std::shared_ptr<Model> model,
+    ModelUsage usage,
+    ISceneGraph &sceneGraph,
+    GraphicsServices &graphicsSvc,
+    AudioServices &audioSvc,
+    ResourceServices &resourceSvc) :
+    SceneNode(
+        SceneNodeType::Model,
+        sceneGraph,
+        graphicsSvc,
+        audioSvc,
+        resourceSvc),
+    _model(std::move(model)),
+    _usage(usage) {
+}
+
 ModelSceneNode::~ModelSceneNode() {
     dropLinks();
 }
@@ -110,12 +127,12 @@ void ModelSceneNode::buildParts() {
     };
     for (const auto &node : _model->nodes()) {
         if (node->isMesh()) {
-            add(std::make_unique<MeshSceneNode>(*this, *node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc), _meshes);
+            add(std::make_unique<MeshSceneNode>(*this, *node), _meshes);
             _meshes.back()->setOrderInModel(_numMeshes++);
         } else if (node->isLight()) {
-            add(std::make_unique<LightSceneNode>(*this, *node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc), _lights);
+            add(std::make_unique<LightSceneNode>(*this, *node), _lights);
         } else if (node->isEmitter()) {
-            add(std::make_unique<EmitterSceneNode>(*this, *node, _sceneGraph.newRandom(), _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc), _emitters);
+            add(std::make_unique<EmitterSceneNode>(*this, *node, _sceneGraph.newRandom()), _emitters);
         }
 
         const auto reference = node->reference();
