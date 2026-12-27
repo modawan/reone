@@ -141,7 +141,11 @@ void ActionBar::addDescription(std::shared_ptr<gui::Label> desc,
 
     _desc->setVisible(false);
     _descBg->setVisible(false);
-    _descExtent = _desc->extent();
+    // The place is taken again whenever the GUI is laid out again; the
+    // description is fitted to it at the next update.
+    auto takePlace = [this]() { _descExtent = _desc->extent(); };
+    takePlace();
+    _desc->setOnLayoutRefreshed(std::move(takePlace));
 }
 
 // The description and its background share one extent: the description's
