@@ -1210,6 +1210,13 @@ public:
     void pressTargetActionKey(int column);
     /** A personal bar's key, \p bar from the left, for the main interface, under the same rule. */
     void pressPersonalActionKey(int bar);
+    /**
+     * A controller's button for the main interface's action menus, under the
+     * same rule but not in free look (see HUD::pressActionMenuButton).
+     *
+     * @return whether the main interface took it
+     */
+    bool pressActionMenuButton(input::KeyCode button);
     /** Append a feedback line from a string reference, filling the given custom tokens. */
     void addFeedbackMessage(int strRef, const std::map<int, std::string> &tokens = {});
 
@@ -1761,6 +1768,13 @@ public:
      * pending, force-clear its actions: only a cast not yet committed stays.
      */
     void clearOneCombatAction(Creature &leader);
+    /**
+     * Make way for an order that comes in place of all \p leader was to do:
+     * its pending round entries go, then its actions as clearAllActions clears
+     * them, and an autopause ends. One that cannot be commanded takes no order
+     * and keeps what it has.
+     */
+    void replaceOrders(Creature &leader);
     /**
      * The Cancel Combat key: in combat mode, the leader leaves it and its
      * orders are cleared as the Clear All button clears them.
