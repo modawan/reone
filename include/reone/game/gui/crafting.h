@@ -767,12 +767,6 @@ private:
     void linkSlotButtons();
     /** Puts the upgrades the item holds in their slots, and dims or lights each slot by the upgrades the party has for it. */
     void placeInstalledUpgrades();
-    /**
-     * KotOR gives the keyboard to the first slot of the item's kind, selecting
-     * its button without a sound, which describes the slot unless the button
-     * held the keyboard already.
-     */
-    void activateFirstSlot();
     /** Shows the slots, closing a list. */
     void showSlots();
     /**
