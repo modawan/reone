@@ -1054,8 +1054,7 @@ void Area::buildGrass() {
         if (!aabbNode) {
             continue;
         }
-        auto grass = sceneGraph.newGrass(_grass, *aabbNode);
-        grass->setLocalTransform(glm::translate(room->position()) * aabbNode->absoluteTransform());
+        auto grass = sceneGraph.newGrass(_grass, *aabbNode, glm::translate(room->position()) * aabbNode->absoluteTransform());
         sceneGraph.addRoot(grass);
         room->setGrass(std::move(grass));
     }

@@ -40,12 +40,13 @@ namespace scene {
 
 class CameraSceneNode;
 
-/** The grass of a room's ground. It grows round the camera, and in the same places each time. */
+/** The grass of a room's ground. It grows round the camera, in the same places each time, and stays where it is made. */
 class GrassSceneNode : public SceneNode {
 public:
     GrassSceneNode(
         GrassProperties properties,
         graphics::ModelNode &aabbNode,
+        const glm::mat4 &place,
         ISceneGraph &sceneGraph,
         graphics::GraphicsServices &graphicsSvc,
         audio::AudioServices &audioSvc,
@@ -58,6 +59,7 @@ public:
             resourceSvc),
         _properties(std::move(properties)),
         _aabbNode(aabbNode) {
+        setLocalTransform(place);
     }
 
     void init();
@@ -87,7 +89,6 @@ private:
     /** How far the tops of the clusters in each square of the wind lean. */
     std::array<std::array<glm::vec2, kNumWindCells>, kNumWindCells> _sway {};
 
-    void onAbsoluteTransformChanged() override;
     void updateSway(float dt);
 
     size_t numClustersOn(const graphics::Mesh::Face &face) const;
