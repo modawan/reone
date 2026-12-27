@@ -95,6 +95,8 @@ ResType typeOf(SoundFormat format) {
         return ResType::Mp3;
     case SoundFormat::Flac:
         return ResType::Flac;
+    case SoundFormat::Ogg:
+        return ResType::Ogg;
     default:
         return ResType::Wav;
     }
@@ -103,7 +105,7 @@ ResType typeOf(SoundFormat format) {
 /**
  * Whether a clip that decodes to no samples is, in a format, a clip with
  * nothing to hear in it. A WAV of no samples is one: it is how a sound is
- * silenced. An MP3 or a FLAC that comes to nothing has not decoded.
+ * silenced. One of any other format that comes to nothing has not decoded.
  */
 bool isSilentWhenEmpty(SoundFormat format) {
     return format == SoundFormat::Wav;
@@ -150,8 +152,11 @@ bool comesBefore(const ClipPlace &a, const ClipPlace &b, IResources &resources, 
 /** The formats the games know, the first tried first wherever each is. */
 const std::vector<SoundFormat> kGameFormats {SoundFormat::Mp3, SoundFormat::Wav};
 
-/** The formats they do not know, the first tried first of those from one source. */
-const std::vector<SoundFormat> kAddedFormats {SoundFormat::Flac};
+/**
+ * The formats they do not know, the first tried first of those from one
+ * source. A FLAC is before an Ogg because it has lost nothing of the sound.
+ */
+const std::vector<SoundFormat> kAddedFormats {SoundFormat::Flac, SoundFormat::Ogg};
 
 /**
  * The formats to look for a clip in, the first to be tried first. They are
@@ -160,9 +165,9 @@ const std::vector<SoundFormat> kAddedFormats {SoundFormat::Flac};
  *
  * The games know no other format, so one is measured against the MP3 or WAV
  * they would take. Whichever comes from the source above is tried first, and
- * what they do not know is where the two come from one source. So a FLAC
- * beside the sound it stands for plays in its place, and a sound that a mod
- * put above both is still the one that plays.
+ * what they do not know is where the two come from one source. So a FLAC or
+ * an Ogg beside the sound it stands for plays in its place, and a sound that
+ * a mod put above both is still the one that plays.
  */
 std::vector<SoundFormat> clipFormats(IResources &resources, IResources &streamResources, const std::string &resRef, ResourceReads &reads) {
     auto locate = [&](SoundFormat format) {

@@ -31,7 +31,8 @@ class IMp3DecoderFactory;
 enum class SoundFormat {
     Mp3,
     Wav,
-    Flac
+    Flac,
+    Ogg
 };
 
 /**
