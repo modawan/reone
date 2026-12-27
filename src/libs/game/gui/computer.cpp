@@ -79,6 +79,11 @@ void ComputerGUI::render() {
     }
 }
 
+bool ComputerGUI::coversScreen() const {
+    // The terminal keeps its background while the camera overlay shows the world.
+    return _presentation == Presentation::Camera ? _cameraGUI.coversScreen() : Conversation::coversScreen();
+}
+
 void ComputerGUI::onStart() {
     applyPanelFrame();
     loadBackground(BackgroundType::Computer, _computerType);
