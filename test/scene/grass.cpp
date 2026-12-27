@@ -111,7 +111,7 @@ struct Field : TestScene {
         properties.tops = glm::vec4(0.6f, 0.7f, 0.8f, 0.9f);
         properties.materials = {kGrassMaterial};
         properties.texture = texture;
-        grass = addRoom(kGroundOffset);
+        grass = addRoom(glm::translate(kGroundOffset));
 
         camera = scene->newCamera();
         seeWithin(100.0f);
@@ -119,10 +119,9 @@ struct Field : TestScene {
         lookFrom(0.0f);
     }
 
-    /** Adds the grass of a room with this ground at \p offset. */
-    std::shared_ptr<GrassSceneNode> addRoom(const glm::vec3 &offset) {
-        auto node = scene->newGrass(properties, *ground);
-        node->setLocalTransform(glm::translate(offset));
+    /** Adds the grass of a room with this ground at \p place. */
+    std::shared_ptr<GrassSceneNode> addRoom(const glm::mat4 &place) {
+        auto node = scene->newGrass(properties, *ground, place);
         scene->addRoot(node);
         return node;
     }
@@ -299,7 +298,8 @@ TEST(GrassSceneNode, is_scattered_over_a_face_by_the_faces_own_numbers) {
 TEST(GrassSceneNode, is_scattered_by_where_a_face_is_in_the_world) {
     Field field({{0.0f}}, 8);
     const auto offset = glm::vec3(-300.0f, -100.0f, 5.0f);
-    field.grass->setLocalTransform(glm::translate(offset) * glm::rotate(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f)));
+    field.scene->removeRoot(*field.grass);
+    field.addRoom(glm::translate(offset) * glm::rotate(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f)));
     field.camera->setLocalTransform(glm::translate(offset));
 
     const auto instances = field.updateAndDraw();
@@ -400,7 +400,7 @@ TEST(GrassSceneNode, does_not_grow_where_the_area_gives_it_a_negative_density) {
 TEST(GrassSceneNode, is_drawn_by_itself_in_each_room) {
     Field field({{0.0f}}, 16);
     const float nextRoomY = kGroundOffset.y + 10.0f;
-    field.addRoom({kGroundOffset.x, nextRoomY, kGroundOffset.z});
+    field.addRoom(glm::translate(glm::vec3(kGroundOffset.x, nextRoomY, kGroundOffset.z)));
     field.scene->update(0.0f);
 
     const auto draws = field.draws();

@@ -118,7 +118,7 @@ public:
     MOCK_METHOD(std::shared_ptr<WalkmeshSceneNode>, newWalkmesh, (std::shared_ptr<graphics::Walkmesh> walkmesh), (override));
     MOCK_METHOD(std::shared_ptr<TriggerSceneNode>, newTrigger, (std::vector<glm::vec3> geometry), (override));
     MOCK_METHOD(std::shared_ptr<SoundSceneNode>, newSound, (), (override));
-    MOCK_METHOD(std::shared_ptr<GrassSceneNode>, newGrass, (GrassProperties properties, graphics::ModelNode &aabbNode), (override));
+    MOCK_METHOD(std::shared_ptr<GrassSceneNode>, newGrass, (GrassProperties properties, graphics::ModelNode &aabbNode, const glm::mat4 &place), (override));
 
     MOCK_METHOD(std::shared_ptr<graphics::Camera>, camera, (), (const override));
     MOCK_METHOD(const glm::vec3 &, ambientLightColor, (), (const override));

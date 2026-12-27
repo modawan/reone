@@ -59,12 +59,17 @@ void GrassSceneNode::init() {
         if (!_properties.materials.contains(face.material) || numClustersOn(face) == 0) {
             continue;
         }
-        _patches.push_back({.face = i});
+        auto &patch = _patches.emplace_back(Patch {.face = i});
+        const auto [a, b, c] = cornersOf(patch);
+        const auto min = glm::min(glm::min(a, b), c);
+        const auto max = glm::max(glm::max(a, b), c);
+        patch.centre = 0.5f * (min + max);
+        // The farthest an upright quad goes from its root is to a top corner.
+        patch.radius = 0.5f * glm::distance(min, max) + _properties.quadSize * glm::length(glm::vec2(0.5f * kMaxHeight, kMaxHeight));
         if (!mesh.tryFaceUV2(face, glm::vec3(1.0f, 0.0f, 0.0f))) {
             _hasLightmapUV = false;
         }
     }
-    onAbsoluteTransformChanged();
 }
 
 size_t GrassSceneNode::numClustersOn(const Mesh::Face &face) const {
@@ -81,18 +86,6 @@ std::array<glm::vec3, 3> GrassSceneNode::cornersOf(const Patch &patch) const {
         return glm::vec3(absoluteTransform() * glm::vec4(mesh.vertices()[vertex].position, 1.0f));
     });
     return corners;
-}
-
-void GrassSceneNode::onAbsoluteTransformChanged() {
-    for (auto &patch : _patches) {
-        const auto [a, b, c] = cornersOf(patch);
-        const auto min = glm::min(glm::min(a, b), c);
-        const auto max = glm::max(glm::max(a, b), c);
-        patch.centre = 0.5f * (min + max);
-        // The farthest an upright quad goes from its root is to a top corner.
-        patch.radius = 0.5f * glm::distance(min, max) + _properties.quadSize * glm::length(glm::vec2(0.5f * kMaxHeight, kMaxHeight));
-        patch.clusters.clear();
-    }
 }
 
 // The tops settle where the wind holds them, as far from upright as its speed,

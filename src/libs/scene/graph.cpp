@@ -1861,8 +1861,8 @@ std::shared_ptr<TriggerSceneNode> SceneGraph::newTrigger(std::vector<glm::vec3> 
     return std::move(node);
 }
 
-std::shared_ptr<GrassSceneNode> SceneGraph::newGrass(GrassProperties properties, ModelNode &aabbNode) {
-    auto node = newSceneNode<GrassSceneNode, GrassProperties, ModelNode &>(properties, aabbNode);
+std::shared_ptr<GrassSceneNode> SceneGraph::newGrass(GrassProperties properties, ModelNode &aabbNode, const glm::mat4 &place) {
+    auto node = newSceneNode<GrassSceneNode, GrassProperties, ModelNode &, const glm::mat4 &>(properties, aabbNode, place);
     node->init();
     return std::move(node);
 }
