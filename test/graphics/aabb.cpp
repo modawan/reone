@@ -118,6 +118,18 @@ TEST(AABB, grows_to_hold_another) {
     EXPECT_EQ(glm::vec3(1.0f, 1.0f, 2.0f), box.max());
 }
 
+// A mesh without vertices has an empty box. Its zeroes are no place.
+TEST(AABB, takes_nothing_from_an_empty_one) {
+    AABB box(glm::vec3(5.0f), glm::vec3(6.0f));
+    box.expand(AABB());
+    EXPECT_EQ(glm::vec3(5.0f), box.min());
+    EXPECT_EQ(glm::vec3(6.0f), box.max());
+
+    AABB empty;
+    empty.expand(AABB());
+    EXPECT_TRUE(empty.isDegenerate());
+}
+
 TEST(AABB, is_empty_once_reset) {
     AABB box(glm::vec3(1.0f), glm::vec3(2.0f));
 

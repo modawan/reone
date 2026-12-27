@@ -64,6 +64,9 @@ void AABB::expand(const glm::vec3 &p) {
 }
 
 void AABB::expand(const AABB &aabb) {
+    if (aabb._degenerate) {
+        return;
+    }
     expand(aabb._min);
     expand(aabb._max);
 }
