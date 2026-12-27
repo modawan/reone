@@ -152,6 +152,24 @@ std::shared_ptr<graphics::ModelNode> addEmitterNode(graphics::ModelNode &parent,
  */
 std::shared_ptr<graphics::ModelNode> addSquareNode(graphics::ModelNode &parent, uint16_t number, const std::string &name = "square");
 
+/** Where a node of a model stands on its parent. */
+struct Stance {
+    glm::vec3 place {0.0f};
+    glm::quat turn {1.0f, 0.0f, 0.0f, 0.0f};
+    float size {1.0f};
+
+    glm::mat4 transform() const { return glm::translate(place) * glm::mat4_cast(turn) * glm::scale(glm::vec3(size)); }
+};
+
+/** A clip that holds nodes of a model in a stance each: one at its root, and each of the rest below the one before it. */
+std::shared_ptr<graphics::Animation> makeStanceClip(const std::string &name, const std::vector<std::pair<const graphics::ModelNode *, Stance>> &chain);
+
+/** Expects two transforms to be the same but for rounding. */
+void expectAt(const glm::mat4 &expected, const glm::mat4 &actual, const std::string &what = "");
+
+/** Has a clip hold a node of a model in a stance from now on, in place of what the model played. */
+void holdNode(ModelSceneNode &model, const std::string &name, const Stance &stance);
+
 /** Whether \p block takes none of the random numbers that the game rolls by. */
 bool leavesDiceAlone(const std::function<void()> &block);
 
