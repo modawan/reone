@@ -969,8 +969,10 @@ void Turret::updateAim(float dt) {
     if (_motion.lateralAcceleration() == 0.0f) {
         _motion.setLateralVelocity(glm::vec3(0.0f));
     }
-    _motion.steer(0, static_cast<float>(pitchSign() * _keys.vertical()), 0.0f, dt);
-    _motion.steer(2, static_cast<float>(-_keys.horizontal()), 0.0f, dt);
+    // The keys and a controller's sticks aim together, no faster than one.
+    const glm::vec2 aim = glm::clamp(glm::vec2(_keys.horizontal(), _keys.vertical()) + _game.minigameStick(), -1.0f, 1.0f);
+    _motion.steer(0, static_cast<float>(pitchSign()) * aim.y, 0.0f, dt);
+    _motion.steer(2, -aim.x, 0.0f, dt);
 }
 
 void Turret::updateTrackRate() {

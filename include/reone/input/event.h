@@ -221,7 +221,32 @@ enum class KeyCode {
     RightControl = 228 | (1 << 30),
     RightShift = 229 | (1 << 30),
     RightAlt = 230 | (1 << 30),
-    RightGUI = 231 | (1 << 30)
+    RightGUI = 231 | (1 << 30),
+
+    // A controller's buttons, in the order of GamepadButton, then its triggers
+    // pulled and its left stick tilted. The game takes them as keys; no
+    // keyboard gives them.
+    GamepadSouth = 1 << 28,
+    GamepadEast,
+    GamepadWest,
+    GamepadNorth,
+    GamepadBack,
+    GamepadGuide,
+    GamepadStart,
+    GamepadLeftStick,
+    GamepadRightStick,
+    GamepadLeftShoulder,
+    GamepadRightShoulder,
+    GamepadDPadUp,
+    GamepadDPadDown,
+    GamepadDPadLeft,
+    GamepadDPadRight,
+    GamepadLeftTrigger,
+    GamepadRightTrigger,
+    GamepadLeftStickUp,
+    GamepadLeftStickDown,
+    GamepadLeftStickLeft,
+    GamepadLeftStickRight
 };
 
 struct KeyModifiers {

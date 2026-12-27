@@ -1338,9 +1338,9 @@ bool Game::handle(const input::Event &event) {
                inputClassTakesKey(event.key.code, _inputClass)) {
         _alternateActionsHeld = true;
     }
-    // The sticks' every move is followed, before anything takes the input.
-    if (event.type == input::EventType::GamepadAxisMotion) {
-        _gamepads.handleAxisMotion(event.gamepadAxisMotion);
+    if (event.type == input::EventType::GamepadButtonDown || event.type == input::EventType::GamepadButtonUp ||
+        event.type == input::EventType::GamepadAxisMotion) {
+        return handleGamepad(event);
     }
     // With the mouse buttons reversed, each acts as the other.
     const bool button = event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseButtonUp;
@@ -1458,21 +1458,6 @@ bool Game::handleInput(const input::Event &event) {
     }
 
     switch (event.type) {
-    case input::EventType::GamepadButtonDown:
-        if (handleGamepadButtonDown(event.gamepadButton)) {
-            return true;
-        }
-        break;
-    case input::EventType::GamepadButtonUp:
-        if (handleGamepadButtonUp(event.gamepadButton)) {
-            return true;
-        }
-        break;
-    case input::EventType::GamepadAxisMotion:
-        if (handleGamepadAxisMotion(event.gamepadAxisMotion)) {
-            return true;
-        }
-        break;
     case input::EventType::KeyDown:
         if (handleKeyDown(event.key)) {
             return true;
@@ -2223,16 +2208,37 @@ void Game::renderGamma() {
     });
 }
 
-bool Game::handleGamepadButtonDown(const input::GamepadButtonEvent &event) {
-    return false;
+bool Game::handleGamepad(const input::Event &event) {
+    bool taken = false;
+    for (const auto &change : _gamepads.handle(event)) {
+        if (change.pressed) {
+            const auto key = gamepadKeyAs(change.key);
+            if (!key) {
+                continue;
+            }
+            _gamepadKeysPressed[change.key] = *key;
+            taken |= handleInput(input::Event::newKeyDown(input::KeyEvent {true, *key, 0, false}));
+            continue;
+        }
+        const auto pressed = _gamepadKeysPressed.find(change.key);
+        if (pressed == _gamepadKeysPressed.end()) {
+            continue;
+        }
+        const auto key = pressed->second;
+        _gamepadKeysPressed.erase(pressed);
+        taken |= handleInput(input::Event::newKeyUp(input::KeyEvent {false, key, 0, false}));
+    }
+    return taken;
 }
 
-bool Game::handleGamepadButtonUp(const input::GamepadButtonEvent &event) {
-    return false;
-}
-
-bool Game::handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event) {
-    return false;
+// In play and in the minigames the keymap's events have controller keys of
+// their own.
+std::optional<input::KeyCode> Game::gamepadKeyAs(input::KeyCode key) const {
+    if (_movie || _credits || _keyCapture || topShownPopup()) {
+        return std::nullopt;
+    }
+    const bool minigame = _screen == Screen::Turret || _screen == Screen::SwoopRace;
+    return minigame || playTakesKeys() ? std::optional<input::KeyCode>(key) : std::nullopt;
 }
 
 // A conversation waiting for its first line, or one that has given them back,
@@ -2251,6 +2257,13 @@ glm::vec2 Game::cameraStick() const {
         return glm::vec2(0.0f);
     }
     return _gamepads.rightStick();
+}
+
+glm::vec2 Game::minigameStick() const {
+    if (isPlayerInputHeld() || topShownPopup()) {
+        return glm::vec2(0.0f);
+    }
+    return glm::clamp(_gamepads.leftStick() + _gamepads.rightStick(), -1.0f, 1.0f);
 }
 
 void Game::setInputClass(InputClass inputClass, bool hidesHUD) {
@@ -5397,7 +5410,7 @@ bool Game::handleDeathSequenceKey(const input::KeyEvent &event) {
 // running, from behind the leader or from a conversation's camera.
 bool Game::handleFreeLookKey(const input::KeyEvent &event) {
     auto leader = _party.getLeader();
-    if (_freeLookKey && event.code == *_freeLookKey) {
+    if (isFreeLookKey(event.code)) {
         if (!leader || leader->isInCombat() || _gameOver) {
             return true;
         }
@@ -8036,6 +8049,52 @@ static std::optional<input::KeyCode> keyOfName(const std::string &name) {
     return named != kNamedKeys.end() ? std::optional<input::KeyCode>(named->second) : std::nullopt;
 }
 
+/** An input event, or one key of a two-key one, and a controller's key that makes it too. */
+struct GamepadInputEvent {
+    int event;
+    bool alternate;
+    input::KeyCode key;
+};
+
+// The controller's layout. A key may make several events, as those of play, of
+// the minigames and of the in-game menu are taken in different places. The
+// sticks steer the minigames as far as they are tilted (minigameStick).
+static constexpr std::array<GamepadInputEvent, 26> kGamepadInputEvents {{
+    {InputEvents::defaultAction, false, input::KeyCode::GamepadSouth},
+    {InputEvents::cancelCombat, false, input::KeyCode::GamepadEast},
+    {InputEvents::flourish, false, input::KeyCode::GamepadNorth},
+    {InputEvents::clearOneAction, false, input::KeyCode::GamepadNorth},
+    {InputEvents::soloMode, false, input::KeyCode::GamepadBack},
+    {InputEvents::menu, false, input::KeyCode::GamepadStart},
+    {InputEvents::stealth, false, input::KeyCode::GamepadLeftStick},
+    {InputEvents::freeLook, false, input::KeyCode::GamepadRightStick},
+    {InputEvents::pause, false, input::KeyCode::GamepadLeftShoulder},
+    {InputEvents::changeCharacter, false, input::KeyCode::GamepadRightShoulder},
+    {InputEvents::selectPrevious, false, input::KeyCode::GamepadLeftTrigger},
+    {InputEvents::selectNext, false, input::KeyCode::GamepadRightTrigger},
+    {InputEvents::minigameFire, false, input::KeyCode::GamepadSouth},
+    {InputEvents::minigameFire, false, input::KeyCode::GamepadEast},
+    {InputEvents::minigameFire, false, input::KeyCode::GamepadWest},
+    {InputEvents::minigameFire, false, input::KeyCode::GamepadNorth},
+    {InputEvents::minigameFire, false, input::KeyCode::GamepadLeftTrigger},
+    {InputEvents::minigameFire, false, input::KeyCode::GamepadRightTrigger},
+    {InputEvents::minigamePause, false, input::KeyCode::GamepadLeftShoulder},
+    {InputEvents::minigamePause, false, input::KeyCode::GamepadStart},
+    {InputEvents::arrowsUpDown, true, input::KeyCode::GamepadDPadUp},
+    {InputEvents::arrowsUpDown, false, input::KeyCode::GamepadDPadDown},
+    {InputEvents::arrowsLeftRight, true, input::KeyCode::GamepadDPadLeft},
+    {InputEvents::arrowsLeftRight, false, input::KeyCode::GamepadDPadRight},
+    {InputEvents::previousMenuPage, false, input::KeyCode::GamepadLeftShoulder},
+    {InputEvents::nextMenuPage, false, input::KeyCode::GamepadRightShoulder},
+}};
+
+/** Whether a controller's \p key makes \p event, or with \p alternate given, that key of a two-key one. */
+static bool isGamepadKeyOf(int event, input::KeyCode key, std::optional<bool> alternate = std::nullopt) {
+    return std::any_of(kGamepadInputEvents.begin(), kGamepadInputEvents.end(), [&](const GamepadInputEvent &entry) {
+        return entry.event == event && entry.key == key && (!alternate || entry.alternate == *alternate);
+    });
+}
+
 /** An action of play, the keymap.2da event whose key it takes, and which of a two-key event's keys. */
 struct PlayerBoundEvent {
     Keybind KeybindOptions::*binding;
@@ -8157,10 +8216,12 @@ void Game::initInputEvents() {
     // A single-key row makes an event only when it gives a key that is not
     // negative. KotOR's free-look row makes no event, but names the key.
     _freeLookKey.reset();
+    _freeLookOffered = false;
     for (int event = InputEvents::firstMapped; event <= lastMappedEvent; ++event) {
         const int row = rowOf(event, "");
         const std::string label {"action" + std::to_string(event)};
         if (!tsl && event == InputEvents::freeLook && enabled(row)) {
+            _freeLookOffered = true;
             _freeLookKey = keyCodeOf(keyOfRow(row, label));
         }
         const int key = makesEvent(event, row) ? keyOfRow(row, label) : -1;
@@ -8190,6 +8251,7 @@ void Game::initInputEvents() {
     }
     if (tsl) {
         if (const auto freeLook = _inputEvents.find(InputEvents::freeLook); freeLook != _inputEvents.end()) {
+            _freeLookOffered = true;
             _freeLookKey = keyCodeOf(freeLook->second.key);
         }
     }
@@ -8208,16 +8270,22 @@ void Game::initInputEvents() {
     };
     std::stable_partition(mappedKeys.begin(), mappedKeys.end(), [&isLookAbout](const MappedKey &mapped) { return !isLookAbout(mapped); });
     for (const MappedKey &mapped : mappedKeys) {
-        const auto &eventKeys = _inputEvents.at(mapped.event);
-        const auto code {keyCodeOf(mapped.alternate ? eventKeys.alternateKey.value_or(-1) : eventKeys.key)};
-        if (!code) {
-            continue;
-        }
         const int classes {inputClassesOfRow(*keymap, mapped.row)};
-        if ((classes & kPlayClasses) != 0 || isAlternateActionsKey(*code) || mapped.event == InputEvents::tooltips) {
-            const auto [bound, added] = _playKeyInputClasses.try_emplace(*code, classes);
-            if (!added && !isLookAbout(mapped)) {
-                bound->second |= classes;
+        const auto addKey = [&](input::KeyCode code) {
+            if ((classes & kPlayClasses) != 0 || isAlternateActionsKey(code) || mapped.event == InputEvents::tooltips) {
+                const auto [bound, added] = _playKeyInputClasses.try_emplace(code, classes);
+                if (!added && !isLookAbout(mapped)) {
+                    bound->second |= classes;
+                }
+            }
+        };
+        const auto &eventKeys = _inputEvents.at(mapped.event);
+        if (const auto code {keyCodeOf(mapped.alternate ? eventKeys.alternateKey.value_or(-1) : eventKeys.key)}) {
+            addKey(*code);
+        }
+        for (const GamepadInputEvent &entry : kGamepadInputEvents) {
+            if (entry.event == mapped.event && entry.alternate == mapped.alternate) {
+                addKey(entry.key);
             }
         }
     }
@@ -8229,8 +8297,9 @@ bool Game::isLookAboutKey(input::KeyCode key) const {
 }
 
 // Each action takes the key its event has, or none when the event's key is
-// not a keyboard key. An action whose event the keymap does not make keeps
-// its key unless one of play's events has taken it.
+// not a keyboard key, and the controller's key for that event. An action whose
+// event the keymap does not make keeps its key unless one of play's events has
+// taken it.
 void Game::bindPlayerKeys() {
     static const KeybindOptions kDefaults {};
     auto &binds = _options.game.activeKeybinds();
@@ -8248,6 +8317,11 @@ void Game::bindPlayerKeys() {
         }
         const int key = bound.alternate ? eventKeys->second.alternateKey.value_or(0) : eventKeys->second.key;
         keyCode = keyCodeOf(key).value_or(input::KeyCode::Unknown);
+        for (const GamepadInputEvent &entry : kGamepadInputEvents) {
+            if (entry.event == bound.event && entry.alternate == bound.alternate) {
+                binding.gamepadKey = entry.key;
+            }
+        }
     }
 }
 
@@ -8274,13 +8348,20 @@ bool Game::isInputEventKey(int inputEvent, input::KeyCode key) const {
         return false;
     }
     const auto makes = [this, key](int eventKey) { return keyCodeOf(eventKey) == key; };
-    return makes(eventKeys->second.key) || (eventKeys->second.alternateKey && makes(*eventKeys->second.alternateKey));
+    return isGamepadKeyOf(inputEvent, key) || makes(eventKeys->second.key) || (eventKeys->second.alternateKey && makes(*eventKeys->second.alternateKey));
+}
+
+bool Game::isFreeLookKey(input::KeyCode key) const {
+    return _freeLookOffered && (key == _freeLookKey || isGamepadKeyOf(InputEvents::freeLook, key));
 }
 
 bool Game::isTwoKeyEventKey(int inputEvent, bool alternate, input::KeyCode key) const {
     const auto eventKeys = _inputEvents.find(inputEvent);
     if (eventKeys == _inputEvents.end()) {
         return false;
+    }
+    if (isGamepadKeyOf(inputEvent, key, alternate)) {
+        return true;
     }
     const auto eventKey = alternate ? eventKeys->second.alternateKey : std::optional<int>(eventKeys->second.key);
     return eventKey && keyCodeOf(*eventKey) == key;

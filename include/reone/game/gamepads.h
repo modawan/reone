@@ -19,6 +19,8 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
+#include <vector>
 
 #include <boost/noncopyable.hpp>
 #include <glm/vec2.hpp>
@@ -30,13 +32,21 @@ namespace reone {
 namespace game {
 
 /**
- * Where the controllers' sticks stand. It is told of every move of theirs,
- * whatever screen takes the input, so that a stick let go in a menu is at rest
- * on the way out. The sticks of several controllers add up.
+ * Where the controllers' sticks stand, and the keys their buttons, triggers
+ * and left sticks make. It is told of all they do, whatever screen takes the
+ * input, so that a stick let go in a menu is at rest on the way out. The
+ * sticks of several controllers add up, and a key held on several is one key.
  */
 class Gamepads : boost::noncopyable {
 public:
-    void handleAxisMotion(const input::GamepadAxisMotionEvent &event);
+    /** One of the controllers' keys, pressed or let go. */
+    struct KeyChange {
+        input::KeyCode key;
+        bool pressed;
+    };
+
+    /** @return the keys that a controller's event presses and lets go; none for an event of another kind */
+    std::vector<KeyChange> handle(const input::Event &event);
 
     /**
      * The left sticks' tilt: across, then ahead, no longer than 1. A stick
@@ -52,12 +62,20 @@ private:
         /** As the controller gives them: across, then down, each from -1 to 1. */
         glm::vec2 left {0.0f};
         glm::vec2 right {0.0f};
+        /** The keys it holds. */
+        std::set<input::KeyCode> held;
     };
 
     /** By the controllers' ids. */
     std::map<uint32_t, Pad> _pads;
 
     glm::vec2 tiltOf(glm::vec2 Pad::*stick) const;
+    bool isHeld(input::KeyCode key) const;
+    /** Presses or lets go \p key of \p pad, adding it to \p changes when that changes whether it is held at all. */
+    void setHeld(Pad &pad, input::KeyCode key, bool held, std::vector<KeyChange> &changes);
+    /** As setHeld, for a key that a trigger or a stick makes as it goes \p amount of the way. */
+    void setPushed(Pad &pad, input::KeyCode key, float amount, std::vector<KeyChange> &changes);
+    void moveAxis(Pad &pad, const input::GamepadAxisMotionEvent &event, std::vector<KeyChange> &changes);
 };
 
 } // namespace game

@@ -610,7 +610,11 @@ void Engine::processEvents(bool &quit) {
                 SDL_CloseGamepad(gamepad->second);
                 _gamepads.erase(gamepad);
             }
-            // One that goes away leaves its sticks at rest.
+            // One that goes away leaves its buttons up and its sticks at rest.
+            for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {
+                unhandled.push(input::Event::newGamepadButtonUp(input::GamepadButtonEvent {
+                    sdlEvent.gdevice.which, false, static_cast<input::GamepadButton>(button)}));
+            }
             for (int axis = 0; axis < SDL_GAMEPAD_AXIS_COUNT; ++axis) {
                 unhandled.push(input::Event::newGamepadAxisMotion(input::GamepadAxisMotionEvent {
                     sdlEvent.gdevice.which, 0, static_cast<input::GamepadAxis>(axis)}));
@@ -626,11 +630,12 @@ void Engine::processEvents(bool &quit) {
             continue;
         }
         // The window's own events reach it whatever the developer overlay
-        // holds, and so does a stick's every move, so that none is left tilted;
-        // any other event the overlay takes goes no further.
+        // holds, and so does a stick's every move and a controller's button let
+        // go, so that none is left tilted or held; any other event the overlay
+        // takes goes no further.
         const bool windowEvent = sdlEvent.type >= SDL_EVENT_WINDOW_FIRST && sdlEvent.type <= SDL_EVENT_WINDOW_LAST;
-        const bool stickMove = sdlEvent.type == SDL_EVENT_GAMEPAD_AXIS_MOTION;
-        if (imguiHandle(sdlEvent) && !windowEvent && !stickMove) {
+        const bool gamepadLetGo = sdlEvent.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || sdlEvent.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
+        if (imguiHandle(sdlEvent) && !windowEvent && !gamepadLetGo) {
             continue;
         }
         if (!_window->isAssociatedWith(sdlEvent)) {

@@ -412,8 +412,9 @@ void SwoopRace::publishSteering(float dt) {
         _mouseMotion = 0.0f;
         _mouseTime = 0.0f;
     }
-    // The keys steer while the mouse does not move.
-    _game.minigameInput().steer = _mouseSteering != 0.0f ? _mouseSteering : static_cast<float>(_keys.horizontal());
+    // The keys and a controller's sticks steer while the mouse does not move.
+    const float steering = glm::clamp(static_cast<float>(_keys.horizontal()) + _game.minigameStick().x, -1.0f, 1.0f);
+    _game.minigameInput().steer = _mouseSteering != 0.0f ? _mouseSteering : steering;
 }
 
 void SwoopRace::press(int &presses) {
@@ -437,9 +438,11 @@ bool SwoopRace::handle(const input::Event &event) {
         } else if (!down) {
             _keys.release(code);
         }
-        // The key that cancels combat gives up a paused TSL race.
-        if (down && !event.key.repeat && _game.isTSL() && _game.isPaused() &&
-            _game.options().game.activeKeybinds().cancelCombat.check(code)) {
+        // The key that cancels combat gives up a paused TSL race. A controller
+        // does with Back, as its East would be pressed to go back to the race.
+        const bool givesUp = code == input::KeyCode::GamepadBack ||
+                             (code != input::KeyCode::GamepadEast && _game.options().game.activeKeybinds().cancelCombat.check(code));
+        if (down && !event.key.repeat && _game.isTSL() && _game.isPaused() && givesUp) {
             _game.setGlobalBoolean(kForfeitGlobal, true);
             _game.setPaused(false, PauseReason::Player);
             return true;
@@ -448,9 +451,14 @@ bool SwoopRace::handle(const input::Event &event) {
         const bool pressed {down && !event.key.repeat};
         bool taken {direction == MinigameDirection::Left || direction == MinigameDirection::Right};
         if (_game.isInputEventKey(InputEvents::minigameFire, code)) {
-            // The gear shift.
+            // The gear shift. In TSL a controller's East brakes instead, and
+            // its left trigger fires.
             if (pressed) {
-                press(_game.isTSL() ? in.accelerate : in.fire);
+                if (!_game.isTSL() || code == input::KeyCode::GamepadLeftTrigger) {
+                    press(in.fire);
+                } else {
+                    press(code == input::KeyCode::GamepadEast ? in.brake : in.accelerate);
+                }
             }
             taken = true;
         }
