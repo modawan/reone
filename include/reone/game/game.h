@@ -489,6 +489,11 @@ public:
      * over play has the input.
      */
     glm::vec2 cameraStick() const;
+    /**
+     * How a controller's sticks steer a minigame: across, then up, each from
+     * -1 to 1, as far as they are tilted. The two add up.
+     */
+    glm::vec2 minigameStick() const;
     /** Stops the leader's steering and the camera's turning; in TSL it ends the mouse-look hold too. */
     void stopMovement();
     /** The leader's drive comes to rest at once, as at a quick save or load, a conversation, a script's movie or a change of leader. */
@@ -1507,7 +1512,7 @@ public:
      * when \p inputEvent has a keyboard key with a name, " : " and that name.
      */
     std::string tooltipText(int strRef, int inputEvent) const;
-    /** Whether \p key is one of the keys that make \p inputEvent (see InputEvents). */
+    /** Whether \p key is one of the keys that make \p inputEvent (see InputEvents), a controller's among them. */
     bool isInputEventKey(int inputEvent, input::KeyCode key) const;
     /** Whether \p key turns the camera with the mouse while held, as bound. */
     bool isLookAboutKey(input::KeyCode key) const;
@@ -2633,6 +2638,8 @@ private:
     std::vector<std::string> _keyNames;
     /** The free-look key, which KotOR takes outside its input events. */
     std::optional<input::KeyCode> _freeLookKey;
+    /** The keymap has free look's event, whether or not a keyboard key makes it. */
+    bool _freeLookOffered {false};
     /** Whether each keyboard key of bindablekeys.2da may be bound, from the first. */
     std::vector<bool> _bindableKeys;
     /** The key number each keymap.2da row takes now, and the one the keymap gives it, by label. */
@@ -2701,6 +2708,8 @@ private:
     /** See isMouseLookHeld. */
     bool _mouseLookHeld {false};
     Gamepads _gamepads;
+    /** The key each controller's key held was pressed as, which it is let go as. */
+    std::map<input::KeyCode, input::KeyCode> _gamepadKeysPressed;
     float _followCameraZoom {1.0f};
     /**
      * An arrival in a minigame area took the leader out of the scene, which
@@ -3770,9 +3779,15 @@ private:
      */
     void tickSwoopRace(float dt);
 
-    bool handleGamepadButtonDown(const input::GamepadButtonEvent &event);
-    bool handleGamepadButtonUp(const input::GamepadButtonEvent &event);
-    bool handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event);
+    /**
+     * A controller's buttons, its triggers and its left stick press keys, which
+     * the game takes as it takes the keyboard's (see gamepadKeyAs).
+     */
+    bool handleGamepad(const input::Event &event);
+    /** The key that a controller's key presses, as things stand; none when it presses none. */
+    std::optional<input::KeyCode> gamepadKeyAs(input::KeyCode key) const;
+    /** Whether \p key toggles free look: its key or the controller's button for it, while the keymap has the event. */
+    bool isFreeLookKey(input::KeyCode key) const;
     bool handleKeyDown(const input::KeyEvent &event);
     bool handleMouseMotion(const input::MouseMotionEvent &event);
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);

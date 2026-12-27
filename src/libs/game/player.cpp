@@ -53,6 +53,9 @@ bool Player::handle(const input::Event &event) {
 
 bool Player::handleKeyDown(const input::KeyEvent &event) {
     auto &keybinds = _module.game().options().game.activeKeybinds();
+    // A key that both flourishes and clears an action does the latter in
+    // combat mode.
+    const bool clearsAction = _module.game().partyCombatMode() && keybinds.clearOneAction.check(event.code);
 
     if (keybinds.moveForward.check(event.code)) {
         _moveForward = true;
@@ -66,7 +69,7 @@ bool Player::handleKeyDown(const input::KeyEvent &event) {
     } else if (keybinds.moveRight.check(event.code)) {
         _moveRight = true;
         return true;
-    } else if (keybinds.flourish.check(event.code)) {
+    } else if (keybinds.flourish.check(event.code) && !clearsAction) {
         // The flourish answers the press only; holding the key repeats nothing.
         if (!event.repeat) {
             std::shared_ptr<Creature> partyLeader(_party.getLeader());

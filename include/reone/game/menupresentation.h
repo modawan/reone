@@ -48,9 +48,11 @@ struct MenuPresentation {
 struct Keybind {
     input::KeyCode keyCode;
     input::KeyCode keyCodeAlt;
+    /** The controller's button that does the same. */
+    input::KeyCode gamepadKey;
 
     bool check(input::KeyCode keyCode) {
-        return this->keyCode == keyCode || keyCodeAlt == keyCode;
+        return this->keyCode == keyCode || keyCodeAlt == keyCode || gamepadKey == keyCode;
     }
 };
 /**
