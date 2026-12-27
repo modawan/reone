@@ -17,6 +17,8 @@
 
 #include "reone/game/gui/chargen/nameentry.h"
 
+#include <string_view>
+
 #include <boost/algorithm/string.hpp>
 
 #include "reone/game/game.h"
@@ -48,9 +50,64 @@ static constexpr int kEmptyNameStrRef = 42360;
 /** The controls the panel shows in both titles. */
 static const std::unordered_set<std::string> kPanelControls {"BTN_BACK", "BTN_RANDOM", "END_BTN", "MAIN_TITLE_LBL", "NAME_BOX_EDIT", "SUB_TITLE_LBL"};
 
+/** What a layout's own keys type, a row after another. */
+static constexpr std::string_view kKeyRows[] {"ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "abcdefghijklm", "nopqrstuvwxyz", "0123456789-'."};
+
+static std::string keyTag(size_t key) {
+    return "BTN_STD" + std::to_string(key + 1);
+}
+
+void NameEntry::loadKeys() {
+    if (!_gui->findControl(keyTag(0))) {
+        return;
+    }
+    _showsKeys = true;
+    size_t key = 0;
+    for (std::string_view row : kKeyRows) {
+        for (char character : row) {
+            if (auto button = findControl<Button>(keyTag(key++))) {
+                button->setTextMessage(std::string(1, character));
+                button->setOnClick([this, character]() {
+                    type(input::Event::newTextInput(input::TextInputEvent(static_cast<unsigned char>(character))));
+                });
+            }
+        }
+    }
+    auto space = findControl<Button>("SPACE_BTN");
+    auto backspace = findControl<Button>("BACKSPACE_BTN");
+    if (space) {
+        space->setOnClick([this]() { type(input::Event::newTextInput(input::TextInputEvent(' '))); });
+    }
+    if (backspace) {
+        backspace->setOnClick([this]() { type(input::Event::newKeyDown(input::KeyEvent(true, input::KeyCode::Backspace, 0, false))); });
+    }
+    // The buttons below the keys lead up to the last row and round to the
+    // first.
+    const size_t columns = kKeyRows[0].size();
+    const size_t lastRow = key - columns;
+    const auto link = [&](const std::shared_ptr<Button> &button, size_t column) {
+        auto above = _gui->findControl(keyTag(lastRow + column));
+        auto below = _gui->findControl(keyTag(column));
+        if (button && above && below) {
+            button->setMoveTo(Control::MoveDirection::Up, above->id());
+            button->setMoveTo(Control::MoveDirection::Down, below->id());
+        }
+    };
+    link(backspace, 2);
+    link(space, 6);
+    link(_controls.END_BTN, 10);
+}
+
+void NameEntry::type(const input::Event &event) {
+    if (_input.handle(event)) {
+        _controls.NAME_BOX_EDIT->setTextMessage(std::string(_buffer.str()));
+    }
+}
+
 void NameEntry::onGUILoaded() {
     bindControls();
     showOnlyNamedControls(kPanelControls);
+    loadKeys();
     _input.setMaxLength(kMaxNameLength);
     _input.setCodePage(resource::codePageOfLanguage(_services.resource.strings.language()));
 
@@ -71,7 +128,11 @@ void NameEntry::reset() {
     playEnterSound();
     // The box takes the keyboard without being highlighted: an edit box is
     // drawn with its border and text alone.
-    _gui->setActiveControl(*_controls.NAME_BOX_EDIT);
+    if (_showsKeys) {
+        _gui->selectActiveControl(*_gui->findControl(keyTag(0)));
+    } else {
+        _gui->setActiveControl(*_controls.NAME_BOX_EDIT);
+    }
     const std::string &name = _charGen.character().name;
     setText(name);
     if (name.empty()) {
@@ -96,6 +157,11 @@ bool NameEntry::handle(const input::Event &event) {
         // Enter and the keypad's Enter confirm the name, as Done does; their
         // repeats do nothing.
         const auto key = event.key.code;
+        // A controller's presses the key it is on.
+        const bool pressesKey = _showsKeys && event.key.gamepadKey != input::KeyCode::Unknown;
+        if (pressesKey) {
+            return _gui->handle(event);
+        }
         if (key == input::KeyCode::Return || key == input::KeyCode::KeypadEnter) {
             if (!event.key.repeat) {
                 confirm();
