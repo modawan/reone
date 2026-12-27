@@ -142,14 +142,16 @@ public:
      */
     void pressPersonalActionKey(int bar);
     /**
-     * A controller's button for the action menus. The pad's sides choose a
-     * target column or a personal bar, or none, and its top and bottom step
-     * the chosen one's entry. South takes that entry in place of all the
-     * leader was to do and West after it; East drops the choice out of combat
-     * mode. With none chosen, West orders an attack on a hostile target.
+     * A controller's button for the action menus, as bound. The previous and
+     * next menu buttons choose a target column or a personal bar, or none, and
+     * the up and down ones step the chosen one's entry. The default action's
+     * takes that entry in place of all the leader was to do and the queue's
+     * after it; cancel combat's drops the choice out of combat mode. With none
+     * chosen, the queue's orders an attack on a hostile target.
      *
-     * While the action bar waits for a party member to use an item on, the
-     * pad picks the member, South or West uses the item and East ends the wait.
+     * While the action bar waits for a party member to use an item on, up and
+     * down pick the member, the default action's or the queue's uses the item
+     * and cancel combat's ends the wait.
      *
      * @return whether the button was one of these and had something to do
      */

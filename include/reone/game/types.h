@@ -1481,9 +1481,14 @@ struct InputEvents {
     static constexpr int previousMenuPage = 243;
     static constexpr int nextMenuPage = 244;
     static constexpr int clearOneAction = 245;
+    /** A controller's choice among the action menus, the one before and the next. */
+    static constexpr int actionMenuPrevious = 246;
+    static constexpr int actionMenuNext = 247;
     /** The action bars' arrows. */
     static constexpr int actionMenuUp = 248;
     static constexpr int actionMenuDown = 249;
+    /** A controller's order of the action menus' entry after those under way. */
+    static constexpr int actionMenuQueue = 250;
     /** The minigames' pause. */
     static constexpr int minigamePause = 253;
     static constexpr int quickLoad = 263;

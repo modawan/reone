@@ -123,6 +123,8 @@ public:
     void setControlTooltip(const std::string &tag, std::string text);
     /** Shows or hides the named control, if the layout has it. */
     void showControl(const std::string &tag, bool shown);
+    /** Has a picture of a controller's button show another, or none (see IGUI::setShownButton). */
+    void setShownButton(const std::string &tag, std::optional<input::KeyCode> button);
 
     /** The screen comes up with the pointer at \p pointer: its GUI hovers what is under it, as IGUI::hoverOnOpening does. */
     virtual void hoverOnOpening(glm::ivec2 pointer);

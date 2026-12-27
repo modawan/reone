@@ -115,7 +115,7 @@ void GUI::loadForController(const Gff &controller, const Gff &keyboard, const Co
         auto shown = button ? findControl(control.TAG) : nullptr;
         if (shown && shown->hasBorder()) {
             auto art = shown->border().fill;
-            _shownButtons.push_back(ButtonPicture {std::move(shown), *button, std::move(art)});
+            _shownButtons.push_back(ButtonPicture {std::move(shown), *button, std::move(art), *button});
         }
     }
     mindController(layout, true);
@@ -213,6 +213,14 @@ void GUI::updateButtonHints() {
     }
 }
 
+void GUI::setShownButton(const std::string &tag, std::optional<input::KeyCode> button) {
+    for (auto &shown : _shownButtons) {
+        if (shown.control->tag() == tag) {
+            shown.button = button;
+        }
+    }
+}
+
 void GUI::updateButtonPictures() {
     if (!_buttonPictures) {
         return;
@@ -222,8 +230,8 @@ void GUI::updateButtonPictures() {
             continue;
         }
         const auto &extent = shown.control->extent();
-        auto picture = _buttonPictures->get(shown.button, {extent.width, extent.height});
-        if (!picture) {
+        auto picture = shown.button ? _buttonPictures->get(*shown.button, {extent.width, extent.height}) : nullptr;
+        if (!picture && shown.button == shown.artButton) {
             picture = shown.art;
         }
         if (shown.control->border().fill != picture) {
@@ -635,6 +643,12 @@ void GUI::setChosenControl(const Control &control) {
             hint.chosen = static_cast<size_t>(chosen - hint.controls.begin());
         }
     }
+}
+
+bool GUI::takesButton(input::KeyCode button) const {
+    return std::any_of(_buttonHints.begin(), _buttonHints.end(), [this, button](const ButtonHint &hint) {
+        return hint.button == button && hintedControl(hint);
+    });
 }
 
 std::shared_ptr<Control> GUI::hintedControl(const ButtonHint &hint) const {

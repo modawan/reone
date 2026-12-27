@@ -94,12 +94,18 @@ struct KeybindOptions {
  * keymap's key.
  */
 struct KeymappingOptions {
+    /** What the keys are of. A controller's buttons have sections of their own, as Controller Mapping. */
+    enum class Device {
+        Keyboard,
+        Controller
+    };
+
     /** The keys by row label, lower case ("action209", "action280a"). */
     std::map<std::string, int> keys;
 
-    static KeymappingOptions load(const std::filesystem::path &path, bool tsl);
+    static KeymappingOptions load(const std::filesystem::path &path, bool tsl, Device device = Device::Keyboard);
     /** Write the keys into the configuration, keeping every other line. */
-    void save(const std::filesystem::path &path, bool tsl) const;
+    void save(const std::filesystem::path &path, bool tsl, Device device = Device::Keyboard) const;
 };
 
 /**

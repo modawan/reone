@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <set>
 #include <tuple>
 
 #include <boost/format.hpp>
@@ -350,6 +351,12 @@ void OptionsMenu::update(float dt) {
         if (row >= 0 && row != _feedbackDescribedRow) {
             showFeedbackDescription(row);
         }
+    }
+    // The keyboard configuration page names a controller's buttons, and shows
+    // the rows that they alone have, as soon as one is connected.
+    if (isTopModalPanel(*_keymapGUI) && _keymapForController != _game.isControllerConnected()) {
+        captureKeymapKey(std::nullopt);
+        showKeymapFilter(_keymapFilter, false);
     }
 }
 
@@ -1491,6 +1498,8 @@ static constexpr int kKeymapTwoKeyRows = InputEvents::lastTwoKey - InputEvents::
 // A row's key is drawn in a box this wide at the row's right end, this far
 // from the row's name, in the list's authored pixels.
 static constexpr int kKeymapKeyBoxWidth = 195;
+// It is wider while it names a controller's button as well.
+static constexpr int kKeymapKeyAndButtonBoxWidth = 240;
 static constexpr int kKeymapKeyBoxGap = 2;
 
 void OptionsMenu::loadKeymapPanel() {
@@ -1544,16 +1553,17 @@ void OptionsMenu::loadKeymapPanel() {
         _keymapControls.LST_EventList->setTooltip(std::move(text));
         _services.gui.guis.tooltip().restart();
     });
-    // Default gives every row that can change the keymap's key; Accept keeps
-    // the changes and Cancel drops them.
+    // Default gives every row that can change the keymap's key and, while a
+    // controller is connected, its first button; Accept keeps the changes and
+    // Cancel drops them.
     controls.BTN_Default->setOnClick([this]() {
         for (size_t i = 0; i < _keymapRows.size(); ++i) {
             auto &row = _keymapRows[i];
             if (row.fixed) {
                 continue;
             }
-            row.key = _game.keymapDefaultKey(row.label);
-            row.changed = row.key != row.originalKey;
+            setKeymapRow(row, row.takesKey ? _game.keymapDefaultKey(row.label) : 0,
+                         _game.isControllerConnected() ? Game::keymapDefaultButton(row.label) : row.button);
             row.touched = true;
         }
         for (size_t i = 0; i < _keymapShown.size(); ++i) {
@@ -1590,8 +1600,15 @@ void OptionsMenu::openKeymapPanel() {
     _keymapGUI->setActiveControl(list);
 }
 
+// The events of the action menus, which a controller's buttons alone make.
+static bool isActionMenuRow(const std::string &label) {
+    static const std::set<std::string> kLabels {"action246", "action247", "action248", "action249", "action250"};
+    return kLabels.count(label) != 0;
+}
+
 // A row shows unless it is disabled, or neither can be remapped nor must be
 // shown; one that must be shown is fixed, whether or not it can be remapped.
+// The action menus' rows are read disabled or not, for a controller's buttons.
 void OptionsMenu::readKeymapRows() {
     _keymapRows.clear();
     auto keymap = _services.resource.twoDas.get("keymap");
@@ -1615,20 +1632,25 @@ void OptionsMenu::readKeymapRows() {
         }
         const bool remappable = keymap->getInt(index, "remappable", 0) != 0;
         const bool forceDisplay = keymap->getInt(index, "forcedisplay", 0) != 0;
-        if ((!remappable && !forceDisplay) || keymap->getInt(index, "disabled", 0) == 1) {
+        const bool enabled = keymap->getInt(index, "disabled", 0) != 1;
+        if ((!remappable && !forceDisplay) || (!enabled && !isActionMenuRow(label))) {
             continue;
         }
         KeymapRow row;
         row.label = label;
+        row.takesKey = enabled;
         row.filter = keymap->getInt(index, "page", 0);
         row.sortPosition = keymap->getInt(index, "sortpos", -1);
         row.nameStrRef = keymap->getInt(index, "actionstrref", -1);
         row.descriptionStrRef = keymap->getInt(index, "descstrref", -1);
         // Rows that share an input class cannot share a key.
         row.inputClasses = Game::inputClassesOfRow(*keymap, index);
+        row.buttonClasses = Game::buttonClassesOfRow(*keymap, label);
         row.fixed = forceDisplay;
-        row.originalKey = _game.keymapRowKey(label);
+        row.originalKey = enabled ? _game.keymapRowKey(label) : 0;
         row.key = row.originalKey;
+        row.originalButton = _game.keymapRowButton(label);
+        row.button = row.originalButton;
         _keymapRows.push_back(std::move(row));
     }
 }
@@ -1652,9 +1674,12 @@ void OptionsMenu::showKeymapFilter(int filter, bool chosenByPlayer) {
         }
     }
 
+    // A row that takes no key shows while a controller is connected.
+    _keymapFilter = filter;
+    _keymapForController = _game.isControllerConnected();
     _keymapShown.clear();
     for (size_t i = 0; i < _keymapRows.size(); ++i) {
-        if (_keymapRows[i].filter == filter) {
+        if (_keymapRows[i].filter == filter && (_keymapRows[i].takesKey || _keymapForController)) {
             _keymapShown.push_back(i);
         }
     }
@@ -1670,6 +1695,22 @@ void OptionsMenu::showKeymapFilter(int filter, bool chosenByPlayer) {
     }
 }
 
+void OptionsMenu::setKeymapRow(KeymapRow &row, int key, std::optional<input::KeyCode> button) {
+    row.key = key;
+    row.button = button;
+    row.changed = row.key != row.originalKey || row.button != row.originalButton;
+}
+
+// The key comes first and the button after it. A row with a button alone has a
+// dash for its key.
+std::string OptionsMenu::keymapKeyText(const KeymapRow &row) const {
+    const auto button = row.button ? _game.buttonName(*row.button) : std::nullopt;
+    if (!button) {
+        return _game.keyName(row.key);
+    }
+    return (row.key != 0 ? _game.keyName(row.key) : "-") + " / " + *button;
+}
+
 // A row names its action, and its key in a box at its right end, "None Set"
 // for none. Once its key has been set or its binding ended, a changed row is
 // framed in KotOR's purple or TSL's bonus colour and another in KotOR's blue or
@@ -1682,8 +1723,8 @@ ListBox::Item OptionsMenu::keymapItem(size_t index) const {
     item.tag = std::to_string(index);
     item.text = _services.resource.strings.getText(row.nameStrRef);
     ListBox::Item::SideBox box;
-    box.text = _game.keyName(row.key);
-    box.width = kKeymapKeyBoxWidth;
+    box.text = keymapKeyText(row);
+    box.width = _keymapForController ? kKeymapKeyAndButtonBoxWidth : kKeymapKeyBoxWidth;
     box.gap = kKeymapKeyBoxGap;
     std::optional<glm::vec3> frame;
     if (row.touched) {
@@ -1719,10 +1760,11 @@ void OptionsMenu::showKeymapRow(size_t row) {
     });
 }
 
-// While a row is being bound every keyboard key goes to it, and the pointer
-// leaves it chosen until another row is clicked. A row stops being bound once
-// a key is set, Escape is pressed, another row or a filter is clicked or the
-// page closes, and then shows whether it changed.
+// While a row is being bound every keyboard key and controller's button goes to
+// it, and the pointer leaves it chosen until another row is clicked. A row stops
+// being bound once a key is set, Escape or Start is pressed, another row or a
+// filter is clicked, a controller comes or goes or the page closes, and then
+// shows whether it changed.
 void OptionsMenu::captureKeymapKey(std::optional<size_t> row) {
     if (_keymapCapture && _keymapCapture != row) {
         const size_t previous = *_keymapCapture;
@@ -1745,7 +1787,8 @@ void OptionsMenu::captureKeymapKey(std::optional<size_t> row) {
 // Escape ends the binding with a click. A key the player may not bind is
 // passed over and the binding goes on. Another key is set with a click, and
 // leaves every other row with that key that shares an input class with the row
-// without one.
+// without one. A controller's button does the same among the buttons, but two
+// rows that both had it to begin with may both have it.
 void OptionsMenu::bindCapturedKey(input::KeyCode code) {
     if (!_keymapCapture) {
         return;
@@ -1755,37 +1798,50 @@ void OptionsMenu::bindCapturedKey(input::KeyCode code) {
         playClickSound();
         return;
     }
-    const auto key = _game.bindableKeyOf(code);
-    if (!key) {
+    const size_t bound = *_keymapCapture;
+    auto &row = _keymapRows[bound];
+    const auto key = row.takesKey ? _game.bindableKeyOf(code) : std::nullopt;
+    const bool isButton = Game::isBindableButton(code, row.buttonClasses);
+    if (!key && !isButton) {
         return;
     }
-    const size_t bound = *_keymapCapture;
+    const bool hadButton = isButton && Game::keymapDefaultButton(row.label) == code;
     for (size_t i = 0; i < _keymapRows.size(); ++i) {
         auto &other = _keymapRows[i];
-        if (i == bound || (other.inputClasses & _keymapRows[bound].inputClasses) == 0 || other.key != *key) {
+        if (i == bound) {
             continue;
         }
-        other.key = 0;
-        other.changed = other.key != other.originalKey;
+        const bool sharesKey = key && other.key == *key && (other.inputClasses & row.inputClasses) != 0;
+        const bool sharesButton = isButton && other.button == code && (other.buttonClasses & row.buttonClasses) != 0 &&
+                                  !(hadButton && Game::keymapDefaultButton(other.label) == code);
+        if (!sharesKey && !sharesButton) {
+            continue;
+        }
+        setKeymapRow(other, sharesKey ? 0 : other.key, sharesButton ? std::nullopt : other.button);
         other.touched = true;
         showKeymapRow(i);
     }
-    auto &row = _keymapRows[bound];
-    row.key = *key;
-    row.changed = row.key != row.originalKey;
+    setKeymapRow(row, key.value_or(row.key), isButton ? std::optional(code) : row.button);
     captureKeymapKey(std::nullopt);
     playClickSound();
 }
 
 void OptionsMenu::acceptKeymap() {
     std::map<std::string, int> keys;
+    std::map<std::string, std::optional<input::KeyCode>> buttons;
     for (const auto &row : _keymapRows) {
-        if (!row.fixed && row.changed) {
+        if (row.fixed) {
+            continue;
+        }
+        if (row.key != row.originalKey) {
             keys[row.label] = row.key;
         }
+        if (row.button != row.originalButton) {
+            buttons[row.label] = row.button;
+        }
     }
-    if (!keys.empty()) {
-        _game.bindKeymapKeys(keys);
+    if (!keys.empty() || !buttons.empty()) {
+        _game.bindKeymapKeys(keys, buttons);
     }
     closeModalPanel();
 }

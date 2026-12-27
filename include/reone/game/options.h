@@ -66,6 +66,8 @@ struct GameOptions {
     KeybindOptions keybinds;
     /** The keys bound on the keyboard configuration page. */
     KeymappingOptions keymapping;
+    /** A controller's buttons bound there, by number from 1 for South; 0 for none. */
+    KeymappingOptions controllerMapping;
     std::filesystem::path configurationPath; // Empty for embedded/test hosts.
 
     KeybindOptions &activeKeybinds() {

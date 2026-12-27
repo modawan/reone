@@ -255,11 +255,18 @@ private:
         int descriptionStrRef {-1};
         /** The input classes whose keys the row's key must not share, one bit each. */
         int inputClasses {0};
+        /** The same for a controller's button. */
+        int buttonClasses {0};
         /** Shown, but its key cannot be changed. */
         bool fixed {false};
+        /** A keyboard key can make the row's event; else a controller's button alone. */
+        bool takesKey {true};
         /** The key the row has as the page opens, and the key the page gives it, by number; 0 for none. */
         int originalKey {0};
         int key {0};
+        /** The same for a controller's button. */
+        std::optional<input::KeyCode> originalButton;
+        std::optional<input::KeyCode> button;
         bool changed {false};
         /** The row's key was set or its binding ended, so its frames show whether it changed. */
         bool touched {false};
@@ -315,6 +322,9 @@ private:
     std::array<glm::vec3, 3> _keymapFilterColors {};
     /** The rows of the filter shown, by list row, as indices into the page's rows. */
     std::vector<size_t> _keymapShown;
+    /** The filter shown, and whether its rows were shown with a controller connected. */
+    int _keymapFilter {0};
+    bool _keymapForController {false};
     /** The row a key is being bound to, as an index into the page's rows. */
     std::optional<size_t> _keymapCapture;
 
@@ -445,11 +455,15 @@ private:
     void showKeymapFilter(int filter, bool chosenByPlayer);
     /** Draw a page row's list row again: its key, its frames and its key's frame. */
     void showKeymapRow(size_t row);
+    /** Gives a row a key and a controller's button, and notes whether that changes it. */
+    void setKeymapRow(KeymapRow &row, int key, std::optional<input::KeyCode> button);
+    /** What a row's key and, while a controller is connected, its button are called. */
+    std::string keymapKeyText(const KeymapRow &row) const;
     /** A row's list row as the page draws it. */
     gui::ListBox::Item keymapItem(size_t row) const;
     /** Bind the next key to \p row, or to none, which ends a binding. */
     void captureKeymapKey(std::optional<size_t> row);
-    /** A key pressed while a row is being bound. */
+    /** A key or a controller's button pressed while a row is being bound. */
     void bindCapturedKey(input::KeyCode code);
     /** Give each changed row its key, and close the page. */
     void acceptKeymap();

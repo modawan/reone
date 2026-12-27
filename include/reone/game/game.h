@@ -422,6 +422,8 @@ public:
     bool inputClassTakesKey(input::KeyCode key, InputClass inputClass) const;
     /** The input classes whose columns of keymap.2da's row \p row take its event, one bit per class. */
     static int inputClassesOfRow(const resource::TwoDA &keymap, int row);
+    /** The same for a controller's button, by the row's label; none for a row the table lacks. */
+    static int buttonClassesOfRow(const resource::TwoDA &keymap, const std::string &label);
     /**
      * Free look ends other than by one of its own ways out: at the first line
      * of a conversation under which it was entered, or when its camera takes
@@ -489,6 +491,7 @@ public:
      * screen change once play or the title screen is back.
      */
     void setControllerConnected(bool connected) { _controllerConnected = connected; }
+    bool isControllerConnected() const { return _controllerConnected; }
     /**
      * Sets what the buttons of the controller in use are called, by the key
      * each makes; empty while there is none. The texts and tooltips that name
@@ -1533,6 +1536,12 @@ public:
     std::string tooltipText(int strRef, int inputEvent) const;
     /** Whether \p key is one of the keys that make \p inputEvent (see InputEvents), a controller's among them. */
     bool isInputEventKey(int inputEvent, input::KeyCode key) const;
+    /** The controller's button for an input event, or for a two-key one's alternate key; none for none. */
+    std::optional<input::KeyCode> controllerButtonOf(int inputEvent, bool alternate = false) const;
+    /** The same over a menu, where a button the menu walks and clicks with makes no event. */
+    std::optional<input::KeyCode> menuButtonOf(int inputEvent) const;
+    /** Whether \p key is a controller's button that makes \p inputEvent, or with \p alternate given, that key of a two-key one. */
+    bool isGamepadKeyOf(int inputEvent, input::KeyCode key, std::optional<bool> alternate = std::nullopt) const;
     /** Whether \p key turns the camera with the mouse while held, as bound. */
     bool isLookAboutKey(input::KeyCode key) const;
     /**
@@ -1551,17 +1560,32 @@ public:
     int keymapDefaultKey(const std::string &label) const;
     /** The key number of a keyboard key the player may bind (bindablekeys.2da), the console's left out; none for another key. */
     std::optional<int> bindableKeyOf(input::KeyCode code) const;
+    /** The controller's button a keymap.2da row takes now; none for none. */
+    std::optional<input::KeyCode> keymapRowButton(const std::string &label) const;
+    /** The controller's button a keymap.2da row has before the player binds it; none for none. */
+    static std::optional<input::KeyCode> keymapDefaultButton(const std::string &label);
+    /**
+     * Whether the player may bind a controller's button to a row of these
+     * input classes. Start always opens the menu. The buttons a menu walks and
+     * clicks with make no event that menus alone take, nor Back one that the
+     * minigames alone take, as it gives up a race.
+     */
+    static bool isBindableButton(input::KeyCode button, int inputClasses);
+    /** What a button of the controller in use is called; none without one. */
+    std::optional<std::string> buttonName(input::KeyCode button) const;
     /** What a key number reads as: its bindablekeys.2da name, or the title's "None Set" for none or a key off the keyboard. */
     std::string keyName(int key) const;
     /**
-     * Bind keys to keymap.2da rows by label, as the keyboard configuration
-     * page accepts them: they are written to the configuration, every input
-     * event takes its keys again, and the tooltips name the new keys.
+     * Bind keys, and a controller's buttons or none, to keymap.2da rows by
+     * label, as the keyboard configuration page accepts them: they are written
+     * to the configuration, every input event takes its keys again, and the
+     * tooltips name the new keys.
      */
-    void bindKeymapKeys(const std::map<std::string, int> &keys);
+    void bindKeymapKeys(const std::map<std::string, int> &keys, const std::map<std::string, std::optional<input::KeyCode>> &buttons);
     /**
-     * While set, every press of a keyboard key goes to \p capture alone, and
-     * its release nowhere, until stopCapturingKeys.
+     * While set, every press of a keyboard key or a controller's button goes to
+     * \p capture alone, and its release nowhere, until stopCapturingKeys.
+     * Start is the Escape key to it.
      */
     void captureKeys(std::function<void(input::KeyCode)> capture);
     void stopCapturingKeys();
@@ -2656,6 +2680,16 @@ private:
     std::unordered_map<std::string, StringTokenRow> _stringTokens;
     /** The input events, by number: the built-in ones and keymap.2da's. */
     std::unordered_map<int, InputEventKeys> _inputEvents;
+    /** A controller's button that makes an input event, or one key of a two-key one. */
+    struct GamepadInputEvent {
+        int event {0};
+        bool alternate {false};
+        input::KeyCode key {input::KeyCode::Unknown};
+    };
+    /** The controller's buttons as bound: each row's own, then the further ones that the minigames take. */
+    std::vector<GamepadInputEvent> _gamepadInputEvents;
+    /** The controller's button each keymap.2da row takes now, by label. */
+    std::map<std::string, input::KeyCode> _keymapRowButtons;
     /** The key-name strings of bindablekeys.2da, by keyboard key from the first. */
     std::vector<int> _keyNameStrRefs;
     /** The keyboard keys of bindablekeys.2da, by keyboard key from the first; none for one the game does not know. */
@@ -4099,6 +4133,8 @@ private:
      * names.
      */
     void initInputEvents();
+    /** Gives the input events the controller's buttons bound to their rows. */
+    void initGamepadInputEvents(const resource::TwoDA &keymap);
     /** Play's actions take the keys of their input events. */
     void bindPlayerKeys();
     /** What the keyboard key of a bindablekeys.2da row, from the first, is called. */

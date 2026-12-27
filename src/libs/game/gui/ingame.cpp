@@ -65,6 +65,14 @@ void InGameMenu::loadTooltips() {
         _host->setControlTooltip(tooltip.tag, _game.tooltipText(tooltip.strRef, tooltip.inputEvent));
     }
     if (_game.isTSL()) {
+        // A controller's layouts show the buttons that change the page and the
+        // character.
+        _host->setShownButton("LBL_LEFT_ARROW", _game.menuButtonOf(InputEvents::previousMenuPage));
+        _host->setShownButton("LBL_RIGHT_ARROW", _game.menuButtonOf(InputEvents::nextMenuPage));
+        for (PresentationGUI *screen : {static_cast<PresentationGUI *>(_equip.get()), static_cast<PresentationGUI *>(_inventory.get()),
+                                        static_cast<PresentationGUI *>(_character.get()), static_cast<PresentationGUI *>(_abilities.get())}) {
+            screen->setShownButton("LBL_BLACK", _game.menuButtonOf(InputEvents::changeCharacter));
+        }
         return;
     }
     const auto setChangeTooltips = [this](PresentationGUI &screen) {
