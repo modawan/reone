@@ -1651,6 +1651,7 @@ void Game::updateFrame(float frameTime) {
         }
         frameTime = 0.0f;
     }
+    updateGamepadRepeat(frameTime);
     updateMouseLookPointer();
     // What the pointer is over is picked once a frame, after the frame's
     // mouse moves, and also while paused; not while play is off the screen
@@ -2208,6 +2209,15 @@ void Game::renderGamma() {
     });
 }
 
+// The seconds an arrow a controller holds waits before it repeats, and between
+// its repeats.
+static constexpr float kGamepadRepeatDelay = 0.5f;
+static constexpr float kGamepadRepeatInterval = 0.06f;
+
+static bool isArrowKey(input::KeyCode key) {
+    return key == input::KeyCode::Up || key == input::KeyCode::Down || key == input::KeyCode::Left || key == input::KeyCode::Right;
+}
+
 bool Game::handleGamepad(const input::Event &event) {
     bool taken = false;
     for (const auto &change : _gamepads.handle(event)) {
@@ -2217,8 +2227,14 @@ bool Game::handleGamepad(const input::Event &event) {
                 continue;
             }
             _gamepadKeysPressed[change.key] = *key;
+            if (isArrowKey(*key)) {
+                _gamepadRepeat = GamepadRepeat {change.key, *key, kGamepadRepeatDelay};
+            }
             taken |= handleInput(input::Event::newKeyDown(input::KeyEvent {true, *key, 0, false}));
             continue;
+        }
+        if (_gamepadRepeat && _gamepadRepeat->gamepadKey == change.key) {
+            _gamepadRepeat.reset();
         }
         const auto pressed = _gamepadKeysPressed.find(change.key);
         if (pressed == _gamepadKeysPressed.end()) {
@@ -2231,14 +2247,72 @@ bool Game::handleGamepad(const input::Event &event) {
     return taken;
 }
 
-// In play and in the minigames the keymap's events have controller keys of
-// their own.
-std::optional<input::KeyCode> Game::gamepadKeyAs(input::KeyCode key) const {
-    if (_movie || _credits || _keyCapture || topShownPopup()) {
+// It repeats once a frame at most, and no more once the menu it was held in has
+// gone.
+void Game::updateGamepadRepeat(float time) {
+    if (!_gamepadRepeat) {
+        return;
+    }
+    if (gamepadKeyAs(_gamepadRepeat->gamepadKey) != _gamepadRepeat->arrow) {
+        _gamepadRepeat.reset();
+        return;
+    }
+    _gamepadRepeat->wait -= time;
+    if (_gamepadRepeat->wait > 0.0f) {
+        return;
+    }
+    _gamepadRepeat->wait = std::max(_gamepadRepeat->wait + kGamepadRepeatInterval, 0.0f);
+    handleInput(input::Event::newKeyDown(input::KeyEvent {true, _gamepadRepeat->arrow, 0, true}));
+}
+
+// In a menu the pad and the left stick are the arrow keys, South is Return and
+// East is Escape. The shoulders and Start stay themselves, for the in-game
+// menu's events and the change of character.
+static std::optional<input::KeyCode> menuKeyOf(input::KeyCode key) {
+    switch (key) {
+    case input::KeyCode::GamepadSouth:
+        return input::KeyCode::Return;
+    case input::KeyCode::GamepadEast:
+        return input::KeyCode::Escape;
+    case input::KeyCode::GamepadDPadUp:
+    case input::KeyCode::GamepadLeftStickUp:
+        return input::KeyCode::Up;
+    case input::KeyCode::GamepadDPadDown:
+    case input::KeyCode::GamepadLeftStickDown:
+        return input::KeyCode::Down;
+    case input::KeyCode::GamepadDPadLeft:
+    case input::KeyCode::GamepadLeftStickLeft:
+        return input::KeyCode::Left;
+    case input::KeyCode::GamepadDPadRight:
+    case input::KeyCode::GamepadLeftStickRight:
+        return input::KeyCode::Right;
+    case input::KeyCode::GamepadLeftShoulder:
+    case input::KeyCode::GamepadRightShoulder:
+    case input::KeyCode::GamepadStart:
+        return key;
+    default:
         return std::nullopt;
     }
-    const bool minigame = _screen == Screen::Turret || _screen == Screen::SwoopRace;
-    return minigame || playTakesKeys() ? std::optional<input::KeyCode>(key) : std::nullopt;
+}
+
+// South, East and Start each end a movie or the credits. While a key is being
+// bound, East alone acts, to end that: no other button stands for a key the
+// player could mean to bind. In play and in the minigames the keymap's events
+// have controller keys of their own.
+std::optional<input::KeyCode> Game::gamepadKeyAs(input::KeyCode key) const {
+    if (_movie || _credits) {
+        const bool ends = key == input::KeyCode::GamepadSouth || key == input::KeyCode::GamepadEast || key == input::KeyCode::GamepadStart;
+        return ends ? std::optional<input::KeyCode>(input::KeyCode::Escape) : std::nullopt;
+    }
+    if (!topShownPopup()) {
+        if (_keyCapture) {
+            return key == input::KeyCode::GamepadEast ? std::optional<input::KeyCode>(input::KeyCode::Escape) : std::nullopt;
+        }
+        if (_screen == Screen::Turret || _screen == Screen::SwoopRace || playTakesKeys()) {
+            return key;
+        }
+    }
+    return menuKeyOf(key);
 }
 
 // A conversation waiting for its first line, or one that has given them back,

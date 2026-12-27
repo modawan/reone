@@ -85,8 +85,14 @@ private:
 
     Controls _controls;
     std::optional<size_t> _selectedAvailable;
+    /** The available card that held the keyboard before a chosen one took it. */
+    size_t _lastAvailable {0};
 
     void onGUILoaded() override;
+    /** Gives the keyboard to the available card that last held it. */
+    void turnToAvailable();
+    /** Gives the keyboard to the last chosen card, or with none chosen to an available one. */
+    void turnToChosen();
     /** Links the cards' arrow keys as the game does. */
     void linkCardMoves();
     void describeCard(std::optional<size_t> collectionIndex);
