@@ -2423,8 +2423,16 @@ float Creature::drivenClipSpeed() const {
 }
 
 bool Creature::drivesAtRun() const {
+    return runsAtSpeed(drivenClipSpeed());
+}
+
+// A run slows a little further before it becomes a walk, so that a speed held
+// between the two does not flicker from one to the other.
+bool Creature::runsAtSpeed(float speed) const {
     static constexpr float kDriveWalkThreshold = 0.6f;
-    return drivenClipSpeed() > kDriveWalkThreshold * driveTopSpeed();
+    static constexpr float kDriveRunKeptThreshold = 0.55f;
+    const float threshold = _movementType == MovementType::Run ? kDriveRunKeptThreshold : kDriveWalkThreshold;
+    return speed > threshold * driveTopSpeed();
 }
 
 // The top speed follows the movement rate as speed effects come and go.

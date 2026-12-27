@@ -58,7 +58,7 @@ public:
     void resetDriveAcceleration();
 
     bool isMovementRequested() const;
-    /** Whether the movement keys steer the leader back; see keysSteer. */
+    /** Whether the left stick, or with it at rest the movement keys, steers the leader back; see keysSteer. */
     bool steersBack() const;
     /** Whether the player drives the leader. */
     bool isMoving() const;
@@ -96,11 +96,13 @@ private:
     /** While the busy leader is steered, the seconds before the steering passes; none while it is not. */
     std::optional<float> _busySteeringWait;
 
-    /** The steering of the movement keys and the left button held in mouse look: across, then ahead. */
+    /** The steering of the movement input and the left button held in mouse look: across, then ahead. */
     glm::vec2 steeringInput() const;
+    /** The steering of the left stick, or with it at rest of the movement keys: across, then ahead. */
+    glm::vec2 movementSteering() const;
     /**
-     * Whether the movement keys steer: in TSL they do not while the global
-     * fade is drawn at an opacity of 0.01 or more.
+     * Whether the movement keys and the left stick steer: in TSL they do not
+     * while the global fade is drawn at an opacity of 0.01 or more.
      */
     bool keysSteer() const;
     /**
