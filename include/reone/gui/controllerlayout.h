@@ -51,6 +51,8 @@ struct ControllerLayout {
         glm::ivec4 rect; /**< left, top, width and height */
         /** The control lies behind the others. */
         bool behind {false};
+        /** The control whose box, and font, it takes; empty for its own. */
+        std::string look;
     };
     /** A list, which takes the place of the rows from one to another. */
     struct Rows {

@@ -68,6 +68,20 @@ public:
      */
     std::optional<size_t> chosenSlot() const { return _chosenSlot; }
     void setChosenSlot(std::optional<size_t> index) { _chosenSlot = index; }
+    /** What slot \p index offers. */
+    const ActionSlot &slotActions(size_t index) const { return _slots[index].slot; }
+    /** Sets slot \p index to its entry at \p entry, silently. */
+    void selectEntry(size_t index, size_t entry);
+    /** What the description says while no slot is described: an entry chosen elsewhere; none for nothing. */
+    void setGivenDescription(std::optional<std::string> description) { _givenDescription = std::move(description); }
+    /**
+     * Has the description's background be a box that shows without a text too.
+     * It keeps the layout's distance above and beside the text, and reaches
+     * down to the box \p below.
+     */
+    void setDescriptionBox(std::shared_ptr<gui::Control> below) { _boxBelowDescription = std::move(below); }
+    /** The party member pointed at while the bar waits for one. */
+    std::optional<int> pointedPartyMember() const { return _pointedMember; }
 
     /** The slot whose frame, around its icon and arrows, lies under the screen point; none elsewhere. */
     std::optional<size_t> slotAt(int x, int y) const;
@@ -198,6 +212,7 @@ private:
     std::shared_ptr<gui::Label> _descBg;
     /** Where the layout places the description, whose bottom the description and its background keep. */
     gui::Control::Extent _descExtent;
+    gui::Control::Extent _descBgExtent;
     std::shared_ptr<gui::Button> _notice;
 
     std::vector<Slot> _slots;
@@ -221,6 +236,9 @@ private:
     /** The pointer was taken from the bar and has not moved here since (losePointer). */
     bool _pointerLost {false};
     std::optional<size_t> _chosenSlot;
+    std::optional<std::string> _givenDescription;
+    /** See setDescriptionBox; none while the background is as large as the description. */
+    std::shared_ptr<gui::Control> _boxBelowDescription;
 
     /**
      * Gives the description and its background the description's width and

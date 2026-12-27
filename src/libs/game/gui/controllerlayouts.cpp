@@ -18,6 +18,7 @@
 #include "reone/game/gui/controllerlayouts.h"
 
 #include <map>
+#include <set>
 
 using namespace reone::gui;
 
@@ -392,11 +393,74 @@ static Layouts layoutsOfOwn(bool tsl) {
     return layouts;
 }
 
+// Play's interface with a controller, the same in both titles but for its name.
+static ControllerLayout layoutOfPlay(bool tsl) {
+    ControllerLayout play;
+    play.resRef = tsl ? "maininterface_x" : "maininterface";
+    play.canvas = glm::ivec2 {640, 480};
+    play.stands = {{"LBL_COMBATBG3", "LBL_BG1"}};
+    // The combat line is on a band across the top of the screen, whose edges
+    // lie past the screen's. The portraits and the map take the pointer, and
+    // the reticles keep inside its edges. The place of the menu's buttons is
+    // where the pause's box hangs from, below the map.
+    play.places = {{"BTN_CHAR1", {483, 378, 58, 58}},
+                   {"BTN_CHAR2", {534, 341, 32, 32}},
+                   {"BTN_CHAR3", {545, 305, 32, 32}},
+                   {"BTN_MINIMAP", {518, 39, 68, 68}},
+                   {"LBL_ARROW_MARGIN", {32, 24, 576, 432}},
+                   {"LBL_CMBTMSGBG", {-10, -10, 660, tsl ? 72 : 69}, true, "LBL_SOLOMODE"},
+                   {"LBL_CMBTMODEMSG", {48, 34, 544, 21}, false, "LBL_NAME"},
+                   {"LBL_JOURNAL", {343, 74, 32, 32}},
+                   {"BTN_EQU", {-200, tsl ? 138 : 112, 1, 1}}};
+    play.hidden = {"LBL_HIGHLIGHT"};
+    return play;
+}
+
+static ControllerLayout layoutOfPause() {
+    ControllerLayout pause;
+    pause.resRef = "pause_x";
+    pause.places = {{"BTN_UNPAUSE", {0, 0, 231, 66}}};
+    return pause;
+}
+
+// The bark bubble and the transition's banner keep their layouts, which fit
+// beside the map on the play interface's screen.
+static ControllerLayout layoutOverPlay(const std::string &resRef) {
+    ControllerLayout over;
+    over.resRef = resRef;
+    over.canvas = glm::ivec2 {640, 480};
+    return over;
+}
+
 const ControllerLayout *controllerLayoutFor(const std::string &resRef, bool tsl) {
     static const Layouts kTSL {layoutsOfTSL()};
     static const Layouts kOwnK1 {layoutsOfOwn(false)};
     static const Layouts kOwnTSL {layoutsOfOwn(true)};
     static const std::string kEnding {"_p"};
+    static const ControllerLayout kPlayK1 {layoutOfPlay(false)};
+    static const ControllerLayout kPlayTSL {layoutOfPlay(true)};
+    static const ControllerLayout kPauseTSL {layoutOfPause()};
+    // KotOR's play interface has a layout for each screen size it offered.
+    static const std::set<std::string> kPlayNamesK1 {"mipc28x6", "mipc210x7", "mipc212x9", "mipc212x10", "mipc216x12"};
+    if (!tsl && kPlayNamesK1.count(resRef) > 0) {
+        return &kPlayK1;
+    }
+    if (tsl && resRef == "mipc28x6_p") {
+        return &kPlayTSL;
+    }
+    static const std::string kBark {tsl ? "barkbubble_p" : "barkbubble"};
+    static const std::string kTransition {tsl ? "areatrans_p" : "areatransition"};
+    static const ControllerLayout kBarkLayout {layoutOverPlay(kBark)};
+    static const ControllerLayout kTransitionLayout {layoutOverPlay(kTransition)};
+    if (resRef == kBark) {
+        return &kBarkLayout;
+    }
+    if (resRef == kTransition) {
+        return &kTransitionLayout;
+    }
+    if (tsl && resRef == "pause_p") {
+        return &kPauseTSL;
+    }
     std::string name = resRef;
     if (tsl) {
         if (resRef.size() <= kEnding.size() || resRef.compare(resRef.size() - kEnding.size(), kEnding.size(), kEnding) != 0) {

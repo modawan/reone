@@ -77,8 +77,6 @@ static constexpr int kActionBarPadding = 3;
 static constexpr int kActionWidth = 35;
 static constexpr int kActionHeight = 59;
 static constexpr int kActionArrowHeight = (kActionHeight - kActionWidth) / 2;
-/** The tutorial window that the first action-menu scroll brings. */
-static constexpr int kActionMenuTutorial = 5;
 // The hover reticle shows only this many pixels inside the edges of the HUD's
 // arrow margin. Nearer the edges a selected target shows an arrow this size
 // instead of its reticle.
@@ -369,7 +367,7 @@ bool SelectionOverlay::hoverAt(float x, float y) {
     clearHover();
 
     // Columns not shown take no pointer.
-    if (!columnsShown())
+    if (!columnsShown() || !_menuShown)
         return false;
 
     // The pointer anywhere on a column, its frame, arrows or icon, is on it.
@@ -434,6 +432,18 @@ bool SelectionOverlay::offersEntry(int index) const {
 
 bool SelectionOverlay::isForHostileCreature() const {
     return columnsShown() && _selectionGroup == SelectionGroup::HostileCreature;
+}
+
+void SelectionOverlay::selectEntry(int index, size_t entry) {
+    if (!offersEntry(index) || entry >= _actionSlots[index].actions.size()) {
+        return;
+    }
+    _actionSlots[index].indexSelected = entry;
+    _selections[_selectionGroup][index] = EntryIdentity(_actionSlots[index].actions[entry]);
+}
+
+std::string SelectionOverlay::entryName(const ContextAction &entry) const {
+    return _selectedObject ? targetEntryName(entry, *_selectedObject, _game, _services) : std::string();
 }
 
 bool SelectionOverlay::useColumn(int index, bool replacesOrders) {
@@ -791,7 +801,7 @@ void SelectionOverlay::render(bool leaderDown) {
             renderReticle(_hilightedHostile ? *_hostileReticle : *_friendlyReticle, _hilightedScreenCoords,
                           size, size, kHoverReticleAlpha);
         }
-        if (_selectedObject) {
+        if (_selectedObject && _menuShown) {
             renderActionBar(leaderDown);
             renderTitleBar();
             renderHealthBar();
@@ -944,6 +954,9 @@ std::string SelectionOverlay::nameLabel(const Object &object) const {
 }
 
 std::string SelectionOverlay::hoveredEntryName() const {
+    if (!_menuShown) {
+        return "";
+    }
     const int column = _selectedActionSlot != -1 ? _selectedActionSlot : _chosenColumn.value_or(-1);
     if (!columnsShown() || column == -1 || column >= _actionSlots.size()) {
         return "";
@@ -1036,7 +1049,7 @@ glm::vec4 SelectionOverlay::healthBarRect() const {
 }
 
 TargetMenuPart SelectionOverlay::partAt(float x, float y) const {
-    if (!_selectedObject) {
+    if (!_selectedObject || !_menuShown) {
         return TargetMenuPart::None;
     }
     const glm::vec4 health = healthBarRect();
@@ -1065,7 +1078,7 @@ TargetMenuPart SelectionOverlay::partAt(float x, float y) const {
 }
 
 bool SelectionOverlay::controlAt(float x, float y) const {
-    if (columnsShown()) {
+    if (columnsShown() && _menuShown) {
         for (int i = 0; i < kNumActionSlots; ++i) {
             if (rectContains(getColumnScreenBounds(i), x, y)) {
                 return true;

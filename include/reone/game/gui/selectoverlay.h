@@ -126,6 +126,25 @@ public:
     std::optional<int> chosenColumn() const { return _chosenColumn; }
     void setChosenColumn(std::optional<int> index) { _chosenColumn = index; }
     /**
+     * Whether the menu is drawn by its target, and takes the pointer there.
+     * Without it the reticles alone are, and another part of the interface
+     * shows the target and what the columns offer.
+     */
+    void setMenuShown(bool shown) { _menuShown = shown; }
+    /** The target the menu is for; none while none shows. */
+    const std::shared_ptr<Object> &target() const { return _selectedObject; }
+    bool isTargetHostile() const { return _selectedHostile; }
+    /** What the menu's title says of the target; empty without one. */
+    const std::string &title() const { return _title; }
+    /** Whether the target menu's columns are offered, and shown where the menu is. */
+    bool columnsShown() const;
+    /** What column \p index offers, while the columns are. */
+    const ActionSlot &column(int index) const { return _actionSlots[index]; }
+    /** Sets column \p index to its entry at \p entry, silently. */
+    void selectEntry(int index, size_t entry);
+    /** The name of an entry of a column. */
+    std::string entryName(const ContextAction &entry) const;
+    /**
      * Step column \p index to its next entry, as its down arrow does but for
      * the autopause, the tutorial and the end of the choice of a party
      * member to use an item on.
@@ -222,6 +241,7 @@ private:
     int _hilightedReticleSize {0};
     int _selectedActionSlot {-1};
     std::optional<int> _chosenColumn;
+    bool _menuShown {true};
     ActionBand _hilightedActionBand {ActionBand::None};
     bool _hilightedHostile {false};
     /**
@@ -339,8 +359,6 @@ private:
     glm::vec4 getColumnScreenBounds(int index) const;
     /** The part of column \p index under the point, None between its parts. */
     ActionBand getColumnBand(int index, float x, float y) const;
-    /** Whether the target menu's columns are shown, and so take the pointer. */
-    bool columnsShown() const;
     /** The width of the target's name on screen: the layout's name. */
     float titleWidth() const;
     /** The title's lines, broken to the name's width. */

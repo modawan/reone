@@ -47,7 +47,8 @@ void AreaTransition::onGUILoaded() {
     // The banner is centred across the screen at its authored top.
     auto &root = _gui->rootControl();
     auto panel = root.authoredExtent();
-    panel.left = (kHUDCanvasWidth - panel.width) / 2;
+    const int canvasWidth = _gui->controllerCanvas() ? _gui->controllerCanvas()->x : kHUDCanvasWidth;
+    panel.left = (canvasWidth - panel.width) / 2;
     root.setAuthoredExtent(panel);
     _gui->refreshLayout();
     // The banner's colour tints its images as well as their frames. A dimmed
