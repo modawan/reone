@@ -141,22 +141,42 @@ void StatusSummary::onGUILoaded() {
         row.description = findControl<Label>(kDescriptionTags[i]);
         if (row.icon) {
             row.icon->setSharpenBorderFillAlpha(true);
-            row.iconExtent = row.icon->extent();
         }
         if (row.description) {
-            row.descriptionExtent = row.description->extent();
             row.authoredText = row.description->text().text;
         }
     }
-    _rootExtent = _gui->rootControl().extent();
     if (_ok) {
-        _okExtent = _ok->extent();
         _ok->setOnClick([this]() {
             acknowledge();
         });
     }
+    takeLayout();
+    // A summary shown while the GUI is laid out again, as on a screen of
+    // another size, is laid out again with it.
+    _gui->rootControl().setOnLayoutRefreshed([this]() {
+        takeLayout();
+        if (_visible) {
+            layoutDisplayedBatch();
+        }
+    });
     _loaded = true;
     clearPresentation();
+}
+
+void StatusSummary::takeLayout() {
+    _rootExtent = _gui->rootControl().extent();
+    if (_ok) {
+        _okExtent = _ok->extent();
+    }
+    for (auto &row : _rows) {
+        if (row.icon) {
+            row.iconExtent = row.icon->extent();
+        }
+        if (row.description) {
+            row.descriptionExtent = row.description->extent();
+        }
+    }
 }
 
 bool StatusSummary::presentPending() {
@@ -173,13 +193,20 @@ bool StatusSummary::presentPending() {
         return false;
     }
     layoutDisplayedBatch();
+    const auto &displayed = _accumulator.displayed();
+    if (_flash && displayed) {
+        for (auto category : displayed->activeCategories()) {
+            if (displayed->flashes(category)) {
+                _flash(category);
+            }
+        }
+    }
     _visible = true;
     // The pointer goes to the middle of OK, and back where it was as the
     // summary closes.
     _pointerReturn = pointAtControl("BTN_OK");
     hoverOnOpening(_game.pointerPosition());
     // A summary that reports a journal update asks for its tutorial window.
-    const auto &displayed = _accumulator.displayed();
     if (displayed && displayed->entry(StatusSummaryCategory::Journal).active) {
         _game.requestTutorialWindow(kJournalSummaryTutorial);
     }
@@ -348,10 +375,6 @@ void StatusSummary::layoutDisplayedBatch() {
         }
         description.setVisible(true);
         placed.push_back(description);
-
-        if (_flash && displayed->flashes(category)) {
-            _flash(category);
-        }
 
         if (tsl && itemsReceived) {
             const int height = textHeight(description);
