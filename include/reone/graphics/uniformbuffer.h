@@ -21,18 +21,28 @@ namespace reone {
 
 namespace graphics {
 
+/**
+ * A block of uniform values that changes between draws.
+ *
+ * Each update is written past the ones that draws already issued read from, so
+ * it waits for no draw. Once the storage is full the buffer is given new
+ * storage, and the driver keeps the old for as long as a draw needs it.
+ */
 class UniformBuffer : boost::noncopyable {
 public:
     ~UniformBuffer() { deinit(); }
 
+    /** Makes the buffer for a block of the size last set, which can't be zero. */
     void init();
     void deinit();
 
+    /** Binds the values as last updated. An update has to be bound after it to be seen. */
     void bind(int index);
     void unbind(int index);
 
     void refresh();
 
+    /** An update can write less than the block, or nothing, but not more. */
     void setData(const void *data, ptrdiff_t size, bool refresh = true) {
         _data = data;
         _size = size;
@@ -50,14 +60,21 @@ private:
     bool _inited {false};
     const void *_data {nullptr};
     ptrdiff_t _size {0};
-    /** The size the buffer was made with, which every update keeps. */
+    /** The size of the block, which is what is bound, however little of it an update writes. */
     ptrdiff_t _capacity {0};
+    /** From one update's place to the next: the block's size, aligned as the driver asks. */
+    ptrdiff_t _stride {0};
+    ptrdiff_t _storageSize {0};
+    /** Where the last update was written. */
+    ptrdiff_t _offset {0};
 
     // OpenGL
 
     uint32_t _nameGL {0};
 
     // END OpenGL
+
+    void write();
 };
 
 } // namespace graphics

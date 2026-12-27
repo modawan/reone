@@ -81,60 +81,60 @@ void Uniforms::deinit() {
 
 void Uniforms::setGlobals(FunctionRef<void(GlobalUniforms &)> block) {
     block(_globals);
-    _context.bindUniformBuffer(*_ubGlobals, UniformBlockBindingPoints::globals);
     _ubGlobals->setData(&_globals, sizeof(GlobalUniforms));
+    _context.bindUniformBuffer(*_ubGlobals, UniformBlockBindingPoints::globals);
 }
 
 void Uniforms::setLocals(FunctionRef<void(LocalUniforms &)> block) {
     block(_locals);
-    _context.bindUniformBuffer(*_ubLocals, UniformBlockBindingPoints::locals);
     _ubLocals->setData(&_locals, sizeof(LocalUniforms));
+    _context.bindUniformBuffer(*_ubLocals, UniformBlockBindingPoints::locals);
 }
 
 void Uniforms::setBones(FunctionRef<void(BoneUniforms &)> block) {
     block(_bones);
-    _context.bindUniformBuffer(*_ubBones, UniformBlockBindingPoints::bones);
     _ubBones->setData(&_bones, sizeof(BoneUniforms));
+    _context.bindUniformBuffer(*_ubBones, UniformBlockBindingPoints::bones);
 }
 
 void Uniforms::setDangly(const std::vector<glm::vec4> &positions) {
     const size_t count = std::min(positions.size(), static_cast<size_t>(kMaxDanglyVertices));
     std::copy_n(positions.begin(), count, _dangly.positions);
-    _context.bindUniformBuffer(*_ubDangly, UniformBlockBindingPoints::dangly);
     // The whole block is 12 KB, and the shader reads only the mesh's own vertices.
     _ubDangly->setData(&_dangly, static_cast<ptrdiff_t>(count * sizeof(glm::vec4)));
+    _context.bindUniformBuffer(*_ubDangly, UniformBlockBindingPoints::dangly);
 }
 
 void Uniforms::setParticles(FunctionRef<void(ParticleUniforms &)> block) {
     block(_particles);
-    _context.bindUniformBuffer(*_ubParticles, UniformBlockBindingPoints::particles);
     _ubParticles->setData(&_particles, sizeof(ParticleUniforms));
+    _context.bindUniformBuffer(*_ubParticles, UniformBlockBindingPoints::particles);
 }
 
 void Uniforms::setGrass(FunctionRef<void(GrassUniforms &)> block) {
     block(_grass);
-    _context.bindUniformBuffer(*_ubGrass, UniformBlockBindingPoints::grass);
     _ubGrass->setData(&_grass, sizeof(GrassUniforms));
+    _context.bindUniformBuffer(*_ubGrass, UniformBlockBindingPoints::grass);
 }
 
 void Uniforms::setWalkmesh(FunctionRef<void(WalkmeshUniforms &)> block) {
     block(_walkmesh);
-    _context.bindUniformBuffer(*_ubWalkmesh, UniformBlockBindingPoints::walkmesh);
     _ubWalkmesh->setData(&_walkmesh, sizeof(WalkmeshUniforms));
+    _context.bindUniformBuffer(*_ubWalkmesh, UniformBlockBindingPoints::walkmesh);
 }
 
 void Uniforms::setText(FunctionRef<void(TextUniforms &)> block, int count) {
     block(_text);
-    _context.bindUniformBuffer(*_ubText, UniformBlockBindingPoints::text);
     // The block holds 4 KB of characters, and the shader reads only the line's own.
     const auto chars = static_cast<ptrdiff_t>(std::clamp(count, 0, kMaxTextChars));
     _ubText->setData(&_text, chars * static_cast<ptrdiff_t>(sizeof(TextUniformsCharacter)));
+    _context.bindUniformBuffer(*_ubText, UniformBlockBindingPoints::text);
 }
 
 void Uniforms::setScreenEffect(FunctionRef<void(ScreenEffectUniforms &)> block) {
     block(_screenEffect);
-    _context.bindUniformBuffer(*_ubScreenEffect, UniformBlockBindingPoints::screenEffect);
     _ubScreenEffect->setData(&_screenEffect, sizeof(ScreenEffectUniforms));
+    _context.bindUniformBuffer(*_ubScreenEffect, UniformBlockBindingPoints::screenEffect);
 }
 
 std::unique_ptr<UniformBuffer> Uniforms::initBuffer(const void *data, ptrdiff_t size) {
