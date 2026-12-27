@@ -977,6 +977,37 @@ TEST(SceneGraph, shadow_cascades_span_the_distances_of_ordinary_play_however_far
     EXPECT_FLOAT_EQ(337.5f, globals.shadowCascadeFarPlanes[3]);
 }
 
+TEST(SceneGraph, a_shadow_cascade_covers_its_part_of_the_view_from_side_to_side) {
+    GraphFixture fixture;
+    fixture.addShadowLight(glm::vec3(100.0f, 200.0f, 500.0f));
+    constexpr float kNear = 0.1f;
+    const float fovy = glm::radians(65.0f);
+    const float aspect = 16.0f / 9.0f;
+    auto camera = fixture.scene->newCamera();
+    camera->setPerspectiveProjection(fovy, aspect, kNear, 2500.0f);
+    fixture.scene->setActiveCamera(camera);
+    fixture.scene->update(0.0f);
+
+    const auto &globals = fixture.renderGlobals();
+
+    float near = kNear;
+    for (int cascade = 0; cascade < kNumShadowCascades; ++cascade) {
+        const float far = globals.shadowCascadeFarPlanes[cascade];
+        const glm::mat4 toView = glm::inverse(glm::perspective(fovy, aspect, near, far));
+        AABB covered;
+        for (const glm::vec3 &corner : AABB(glm::vec3(-1.0f), glm::vec3(1.0f)).corners()) {
+            const glm::vec4 seen = toView * glm::vec4(corner, 1.0f);
+            covered.expand(glm::vec3(globals.shadowLightSpace[cascade] * (seen / seen.w)));
+        }
+        EXPECT_LT(glm::distance(glm::vec2(-1.0f), glm::vec2(covered.min())), 1e-4f) << "cascade " << cascade;
+        EXPECT_LT(glm::distance(glm::vec2(1.0f), glm::vec2(covered.max())), 1e-4f) << "cascade " << cascade;
+        // What stands between the light and the view casts into it too.
+        EXPECT_GT(covered.min().z, -1.0f) << "cascade " << cascade;
+        EXPECT_LT(covered.max().z, 1.0f) << "cascade " << cascade;
+        near = far;
+    }
+}
+
 TEST(SceneGraph, a_nodes_inverse_transform_stays_current_as_it_or_an_ancestor_moves_or_it_is_detached) {
     GraphFixture fixture;
     auto body = fixture.newModel("body");

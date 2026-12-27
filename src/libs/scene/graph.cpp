@@ -943,23 +943,16 @@ void SceneGraph::renderLensFlares(IRenderPass &pass) {
     });
 }
 
-static std::vector<glm::vec4> computeFrustumCornersWorldSpace(const glm::mat4 &projection, const glm::mat4 &view) {
+static std::array<glm::vec4, 8> computeFrustumCornersWorldSpace(const glm::mat4 &projection, const glm::mat4 &view) {
     auto inv = glm::inverse(projection * view);
 
-    std::vector<glm::vec4> corners;
-    for (auto x = 0; x < 2; ++x) {
-        for (auto y = 0; y < 2; ++y) {
-            for (auto z = 0; z < 2; ++z) {
-                auto pt = inv * glm::vec4(
-                                    2.0f * x - 1.0f,
-                                    2.0f * y - 1.0f,
-                                    2.0f * z - 1.0f,
-                                    1.0f);
-                corners.push_back(pt / pt.w);
-            }
-        }
-    }
-
+    // What is seen is the box from -1 to 1 on each axis, as the camera
+    // projects it.
+    std::array<glm::vec4, 8> corners;
+    std::ranges::transform(AABB(glm::vec3(-1.0f), glm::vec3(1.0f)).corners(), corners.begin(), [&inv](const glm::vec3 &corner) {
+        const glm::vec4 pt = inv * glm::vec4(corner, 1.0f);
+        return pt / pt.w;
+    });
     return corners;
 }
 
@@ -981,21 +974,12 @@ static glm::mat4 computeDirectionalLightSpaceMatrix(
 
     auto lightView = glm::lookAt(center - lightDir, center, glm::vec3(0.0f, 1.0f, 0.0f));
 
-    float minX = std::numeric_limits<float>::max();
-    float maxX = std::numeric_limits<float>::lowest();
-    float minY = std::numeric_limits<float>::max();
-    float maxY = std::numeric_limits<float>::lowest();
-    float minZ = std::numeric_limits<float>::max();
-    float maxZ = std::numeric_limits<float>::lowest();
+    AABB seen;
     for (auto &v : corners) {
-        auto trf = lightView * v;
-        minX = std::min(minX, trf.x);
-        maxX = std::max(maxX, trf.x);
-        minY = std::min(minY, trf.y);
-        maxY = std::max(maxY, trf.y);
-        minZ = std::min(minZ, trf.z);
-        maxZ = std::max(maxZ, trf.z);
+        seen.expand(glm::vec3(lightView * v));
     }
+    float minZ = seen.min().z;
+    float maxZ = seen.max().z;
     float zMult = 10.0f;
     if (minZ < 0.0f) {
         minZ *= zMult;
@@ -1008,7 +992,7 @@ static glm::mat4 computeDirectionalLightSpaceMatrix(
         maxZ *= zMult;
     }
 
-    auto lightProjection = glm::ortho(minX, maxX, minY, maxY, minZ, maxZ);
+    auto lightProjection = glm::ortho(seen.min().x, seen.max().x, seen.min().y, seen.max().y, minZ, maxZ);
     return lightProjection * lightView;
 }
 
