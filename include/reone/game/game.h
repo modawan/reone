@@ -2629,6 +2629,8 @@ private:
     /** See isPlayerBoundKey. */
     std::set<input::KeyCode> _playerBoundKeys;
     bool _playerInputBlocked {false};
+    /** The size of the screen the tooltips' panel was loaded for; none before the first load. */
+    std::optional<glm::ivec2> _tooltipPanelScreenSize;
     /** The tooltips key holds tooltips at once. */
     bool _tooltipsInstant {false};
     /** When the left button last started cooling down, in real microseconds. */
