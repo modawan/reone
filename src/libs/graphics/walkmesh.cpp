@@ -28,6 +28,16 @@ namespace reone {
 
 namespace graphics {
 
+graphics::AABB Walkmesh::bounds() const {
+    graphics::AABB bounds;
+    for (const auto &face : faces) {
+        for (const auto index : face.indices) {
+            bounds.expand(vertices[index]);
+        }
+    }
+    return bounds;
+}
+
 Raycast Walkmesh::raycast(
     const std::set<uint32_t> &surfaces,
     const glm::vec3 &origin,

@@ -368,12 +368,7 @@ void Door::applyRestingPose() {
 }
 
 void Door::loadOutline(const Walkmesh &walkmesh) {
-    AABB bounds;
-    for (const auto &face : walkmesh.faces) {
-        for (const auto &vertex : face.indices) {
-            bounds.expand(walkmesh.vertices[vertex]);
-        }
-    }
+    const AABB bounds {walkmesh.bounds()};
     if (bounds.isDegenerate() || bounds.min().x == bounds.max().x || bounds.min().y == bounds.max().y) {
         return;
     }
@@ -1004,12 +999,8 @@ bool canBashDoor(const Door &door) {
 graphics::AABB Door::collisionBounds() const {
     graphics::AABB bounds;
     for (const auto &node : {_walkmeshClosed, _walkmeshOpen1, _walkmeshOpen2}) {
-        if (!node) {
-            continue;
-        }
-        const glm::mat4 &transform = node->absoluteTransform();
-        for (const auto &vertex : node->walkmesh().vertices) {
-            bounds.expand(glm::vec3(transform * glm::vec4(vertex, 1.0f)));
+        if (node) {
+            node->growBounds(bounds);
         }
     }
     return bounds;

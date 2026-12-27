@@ -127,3 +127,9 @@ TEST(AABB, is_empty_once_reset) {
     box.expand(glm::vec3(3.0f));
     EXPECT_EQ(glm::vec3(3.0f), box.min());
 }
+
+TEST(AABB, has_its_centre_halfway_between_its_corners) {
+    const AABB box(glm::vec3(-1.0f, -2.0f, -3.0f), glm::vec3(3.0f, 2.0f, 1.0f));
+
+    EXPECT_EQ(glm::vec3(1.0f, 0.0f, -1.0f), box.centre());
+}

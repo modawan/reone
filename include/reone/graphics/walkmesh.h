@@ -295,6 +295,9 @@ public:
         };
     }
 
+    /** The box of its faces. */
+    graphics::AABB bounds() const;
+
     void setRootAABB(std::shared_ptr<AABB> aabb) {
         _rootAabb = std::move(aabb);
     }
