@@ -1970,6 +1970,11 @@ void Game::updateFrame(float frameTime) {
     if (_tutorialPopup && _tutorialPopup->isVisible()) {
         _tutorialPopup->update(dt);
     }
+    // A screen of another size takes the tooltips' panel made for it.
+    if (_tooltipPanelScreenSize &&
+        *_tooltipPanelScreenSize != glm::ivec2(_options.graphics.width, _options.graphics.height)) {
+        loadTooltipPanel();
+    }
     // The tooltip waits in real time, and not at all in free-look or while
     // the mouse turns the camera.
     if (!_freeLook && !isMouseLooking()) {
@@ -9048,6 +9053,7 @@ void Game::setFeedbackOptions(const FeedbackOptions &options) {
 void Game::loadTooltipPanel() {
     const int width = _options.graphics.width;
     const int height = _options.graphics.height;
+    _tooltipPanelScreenSize = glm::ivec2(width, height);
     const auto load = [this](const std::string &resRef) {
         return _services.gui.guis.get(resRef, [](gui::IGUI &gui) {
             gui.setScaling(gui::IGUI::ScalingMode::PositionRelativeToCenter);
