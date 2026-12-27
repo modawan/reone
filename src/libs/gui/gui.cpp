@@ -18,7 +18,10 @@
 #include "reone/gui/gui.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <iterator>
+#include <map>
 
 #include "reone/graphics/context.h"
 #include "reone/graphics/mesh.h"
@@ -59,6 +62,33 @@ namespace gui {
 /** How far, in pixels along either axis, a pressed control moves before it is dragged. */
 static constexpr int kDragThreshold = 12;
 
+// The button that \p art, a layout's picture, is of. White and black are the
+// shoulders, which do what those two would.
+static std::optional<input::KeyCode> buttonOfArt(const std::string &art) {
+    static const std::map<std::string, input::KeyCode> kButtons {
+        {"uibut_a", input::KeyCode::GamepadSouth},
+        {"abutton", input::KeyCode::GamepadSouth},
+        {"uibut_b", input::KeyCode::GamepadEast},
+        {"bbutton", input::KeyCode::GamepadEast},
+        {"uibut_x", input::KeyCode::GamepadWest},
+        {"xbutton", input::KeyCode::GamepadWest},
+        {"uibut_y", input::KeyCode::GamepadNorth},
+        {"ybutton", input::KeyCode::GamepadNorth},
+        {"uibut_start", input::KeyCode::GamepadStart},
+        {"uibut_white", input::KeyCode::GamepadLeftShoulder},
+        {"uibut_black", input::KeyCode::GamepadRightShoulder},
+        {"uibut_ltrig", input::KeyCode::GamepadLeftTrigger},
+        {"uibut_rtrig", input::KeyCode::GamepadRightTrigger},
+        {"uibut_4way", input::KeyCode::GamepadLeftStickUp},
+        {"uibut_rstick_ud", input::KeyCode::GamepadRightStickUp},
+        {"lbl_ralog", input::KeyCode::GamepadRightStickUp},
+    };
+    std::string name;
+    std::transform(art.begin(), art.end(), std::back_inserter(name), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    const auto button = kButtons.find(name);
+    return button != kButtons.end() ? std::optional(button->second) : std::nullopt;
+}
+
 void GUI::load(const Gff &gui) {
     loadParsed(resource::generated::parseGUI(gui));
 }
@@ -80,6 +110,14 @@ void GUI::loadForController(const Gff &controller, const Gff &keyboard, const Co
         _controllerTags.erase(control.TAG);
     }
     loadParsed(adapted);
+    for (const auto &control : adapted.CONTROLS) {
+        const auto button = buttonOfArt(control.BORDER.FILL);
+        auto shown = button ? findControl(control.TAG) : nullptr;
+        if (shown && shown->hasBorder()) {
+            auto art = shown->border().fill;
+            _shownButtons.push_back(ButtonPicture {std::move(shown), *button, std::move(art)});
+        }
+    }
     mindController(layout, true);
     _stickPicture = findControl("LBL_RANALOG");
 }
@@ -93,6 +131,7 @@ void GUI::mindController(const ControllerLayout &layout, bool shown) {
         }
         ButtonHint hint;
         hint.button = rule.button;
+        hint.drawn = shown && rule.drawn;
         hint.picture = shown ? findControl(rule.picture) : nullptr;
         for (size_t i = 0; i < rule.controls.size(); ++i) {
             auto control = findControl(rule.controls[i]);
@@ -170,6 +209,25 @@ void GUI::updateButtonHints() {
             extent.left = left;
             extent.top = top;
             hint.picture->setExtent(std::move(extent));
+        }
+    }
+}
+
+void GUI::updateButtonPictures() {
+    if (!_buttonPictures) {
+        return;
+    }
+    for (const auto &shown : _shownButtons) {
+        if (!shown.control->isVisible()) {
+            continue;
+        }
+        const auto &extent = shown.control->extent();
+        auto picture = _buttonPictures->get(shown.button, {extent.width, extent.height});
+        if (!picture) {
+            picture = shown.art;
+        }
+        if (shown.control->border().fill != picture) {
+            shown.control->setBorderFill(std::move(picture));
         }
     }
 }
@@ -1102,6 +1160,7 @@ void GUI::update(float dt) {
 
 void GUI::render() {
     updateButtonHints();
+    updateButtonPictures();
     withRenderPass([this](IRenderPass &pass) {
         if (_background) {
             renderBackground(pass);
@@ -1133,8 +1192,43 @@ void GUI::render() {
         } else {
             renderControls();
         }
+        renderHintedButtons(pass);
         renderDragged(screenSize, pass);
     });
+}
+
+// A picture is a little lower than its control, up to a set size. It stands just
+// before the control's words. On a control without any it lies at the left, near
+// the top of a high one, or beside one too narrow for it.
+void GUI::renderHintedButtons(IRenderPass &pass) {
+    static constexpr float kLargestSide = 22.0f;
+    static constexpr float kShareOfHeight = 0.8f;
+    if (!_buttonPictures) {
+        return;
+    }
+    // A control more than one button would click shows the first's.
+    std::set<const Control *> shown;
+    for (const auto &hint : _buttonHints) {
+        const auto control = hint.drawn ? hintedControl(hint) : nullptr;
+        if (!control || !shown.insert(control.get()).second) {
+            continue;
+        }
+        const auto &extent = control->extent();
+        const int side = static_cast<int>(std::min(kShareOfHeight * extent.height, kLargestSide * scale()));
+        const auto picture = _buttonPictures->get(hint.button, {side, side});
+        if (!picture) {
+            continue;
+        }
+        glm::ivec2 place;
+        if (const auto words = control->textLeft()) {
+            place = {*words - side - side / 4, extent.top + (extent.height - side) / 2};
+        } else {
+            const int margin = (std::min(extent.height, 2 * side) - side) / 2;
+            const bool fits = extent.width >= 5 * side / 2;
+            place = {extent.left + (fits ? margin : -side - margin), extent.top + margin};
+        }
+        pass.drawImage(*picture, renderOffset(*control) + place, {side, side});
+    }
 }
 
 void GUI::renderDragged(const glm::ivec2 &screenSize, IRenderPass &pass) {

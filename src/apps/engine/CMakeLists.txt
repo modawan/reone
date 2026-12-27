@@ -17,6 +17,7 @@ set(ENGINE_SOURCE_DIR ${CMAKE_SOURCE_DIR}/src/apps/engine)
 
 set(ENGINE_HEADERS
     ${ENGINE_SOURCE_DIR}/console.h
+    ${ENGINE_SOURCE_DIR}/controllerpictures.h
     ${ENGINE_SOURCE_DIR}/engine.h
     ${ENGINE_SOURCE_DIR}/options.h
     ${ENGINE_SOURCE_DIR}/optionsparser.h
@@ -25,6 +26,7 @@ set(ENGINE_HEADERS
 set(ENGINE_HEADERS
     ${CMAKE_SOURCE_DIR}/src/apps/highperfgfx.cpp
     ${ENGINE_SOURCE_DIR}/console.cpp
+    ${ENGINE_SOURCE_DIR}/controllerpictures.cpp
     ${ENGINE_SOURCE_DIR}/engine.cpp
     ${ENGINE_SOURCE_DIR}/main.cpp
     ${ENGINE_SOURCE_DIR}/optionsparser.cpp
@@ -46,7 +48,10 @@ add_library(imgui STATIC
 add_executable(engine ${ENGINE_HEADERS} ${ENGINE_HEADERS} ${CLANG_FORMAT_PATH})
 set_target_properties(engine PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}$<$<CONFIG:Debug>:/debug>/bin)
 target_precompile_headers(engine PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.h)
-target_link_libraries(engine PRIVATE game ${Boost_PROGRAM_OPTIONS_LIBRARY} imgui)
+target_link_libraries(engine PRIVATE game ${Boost_PROGRAM_OPTIONS_LIBRARY} imgui controllerimage)
+# The pictures of a controller's buttons are made with the engine, also where
+# it is the only target built.
+add_dependencies(engine create_controllerimage_data)
 
 # Releases ship this PDB as engine.pdb. It holds the function names a crash
 # report needs, without the full PDB's types and line tables.

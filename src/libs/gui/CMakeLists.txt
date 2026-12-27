@@ -17,6 +17,7 @@ set(GUI_INCLUDE_DIR ${REONE_INCLUDE_DIR}/reone/gui)
 set(GUI_SOURCE_DIR ${CMAKE_SOURCE_DIR}/src/libs/gui)
 
 set(GUI_HEADERS
+    ${GUI_INCLUDE_DIR}/buttonpictures.h
     ${GUI_INCLUDE_DIR}/control.h
     ${GUI_INCLUDE_DIR}/control/button.h
     ${GUI_INCLUDE_DIR}/control/iconchain.h

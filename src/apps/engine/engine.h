@@ -36,6 +36,7 @@
 #include "reone/system/di/module.h"
 
 #include "console.h"
+#include "controllerpictures.h"
 #include "options.h"
 #include "profiler.h"
 
@@ -114,6 +115,8 @@ private:
     uint32_t _barPresses {0};
     /** The controllers attached, opened as they come. */
     std::map<SDL_JoystickID, SDL_Gamepad *> _gamepads;
+    /** The pictures of the buttons of the controller in use. */
+    std::unique_ptr<ControllerPictures> _controllerPictures;
     /** The motor strengths last sent to the controllers, low and high frequency. */
     glm::u16vec2 _rumbleSent {0};
     /** When the motor strengths were last sent, in milliseconds. */

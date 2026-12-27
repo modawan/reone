@@ -75,6 +75,8 @@ struct ControllerLayout {
         input::KeyCode button {input::KeyCode::Unknown};
         /** With any, a press clicks the control in the place here of the one that holds the keyboard. */
         std::vector<std::string> focused;
+        /** The button is drawn on the control it clicks, as the layout has no picture of it. */
+        bool drawn {false};
     };
 
     /** The name of the controller's layout; empty where the screen keeps its own, and only the hints, the columns and the lists to scroll count. */

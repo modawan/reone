@@ -756,6 +756,22 @@ int Control::textLineUnit() const {
     return static_cast<int>(std::lround(_text.font->lineAdvance(_scale)));
 }
 
+std::optional<int> Control::textLeft() const {
+    if (!_text.font || _textLines.empty()) {
+        return std::nullopt;
+    }
+    float width = 0.0f;
+    for (const auto &line : _textLines) {
+        width = std::max(width, _text.font->measure(line, _scale));
+    }
+    glm::ivec2 position;
+    TextGravity gravity;
+    getTextPosition(position, static_cast<int>(_textLines.size()), innerExtent(textExtent()), gravity);
+    const int horizontal = static_cast<int>(_text.align) & kTextAlignHorizontal;
+    const float before = horizontal == kTextAlignCenter ? 0.5f : (horizontal == kTextAlignRight ? 1.0f : 0.0f);
+    return position.x - static_cast<int>(std::ceil(before * width));
+}
+
 // Text is centred or put at the right only by those bits, and in the middle
 // or at the bottom only by those; any other alignment is left and top.
 void Control::getTextPosition(glm::ivec2 &position, int lineCount, const Extent &area, TextGravity &gravity) const {
