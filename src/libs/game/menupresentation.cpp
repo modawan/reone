@@ -39,6 +39,8 @@ const std::string kGameOptionsSection {"Game Options"};
 const std::string kAutoPauseSection {"Autopause Options"};
 const std::string kKeymappingSectionK1 {"Keymapping"};
 const std::string kKeymappingSectionTSL {"Keymapping TSL"};
+const std::string kControllerMappingSectionK1 {"Controller Mapping"};
+const std::string kControllerMappingSectionTSL {"Controller Mapping TSL"};
 const std::string kMoviesShownSection {"Movies Shown"};
 
 // Top-level keys of the sound and graphics options, as the engine reads them
@@ -387,19 +389,23 @@ void MenuPresentation::save(const std::filesystem::path &path) const {
 constexpr char kActionLabel[] = "action";
 
 // Each title has a section of its own, as their keymaps have different rows.
-static const std::string &keymappingSection(bool tsl) {
+static const std::string &keymappingSection(bool tsl, KeymappingOptions::Device device) {
+    if (device == KeymappingOptions::Device::Controller) {
+        return tsl ? kControllerMappingSectionTSL : kControllerMappingSectionK1;
+    }
     return tsl ? kKeymappingSectionTSL : kKeymappingSectionK1;
 }
 
 // A row's label is kept lower case; the section names it as the games do,
 // "Action" and the event, with a two-key row's letter upper case. Anything
 // else in the section is no row's.
-KeymappingOptions KeymappingOptions::load(const std::filesystem::path &path, bool tsl) {
+KeymappingOptions KeymappingOptions::load(const std::filesystem::path &path, bool tsl, Device device) {
     const auto configuration = ConfigurationFile::read(path);
+    const std::string &section = keymappingSection(tsl, device);
     KeymappingOptions result;
-    for (const auto &key : configuration.keys(keymappingSection(tsl))) {
+    for (const auto &key : configuration.keys(section)) {
         const std::string label {boost::to_lower_copy(key)};
-        const auto number = configuration.number(keymappingSection(tsl), key);
+        const auto number = configuration.number(section, key);
         if (number && boost::starts_with(label, kActionLabel)) {
             result.keys[label] = *number;
         }
@@ -407,8 +413,9 @@ KeymappingOptions KeymappingOptions::load(const std::filesystem::path &path, boo
     return result;
 }
 
-void KeymappingOptions::save(const std::filesystem::path &path, bool tsl) const {
+void KeymappingOptions::save(const std::filesystem::path &path, bool tsl, Device device) const {
     auto configuration = ConfigurationFile::read(path);
+    const std::string &section = keymappingSection(tsl, device);
     std::vector<ConfigurationValue> values;
     std::set<std::string> names;
     for (const auto &[label, key] : keys) {
@@ -420,12 +427,12 @@ void KeymappingOptions::save(const std::filesystem::path &path, bool tsl) const 
         values.emplace_back(std::move(name), key);
     }
     // A row named in another case goes, as the key written takes its place.
-    for (const auto &name : configuration.keys(keymappingSection(tsl))) {
+    for (const auto &name : configuration.keys(section)) {
         if (names.count(name) == 0 && keys.count(boost::to_lower_copy(name)) != 0) {
             values.emplace_back(name, std::nullopt);
         }
     }
-    configuration.set(keymappingSection(tsl), values);
+    configuration.set(section, values);
     configuration.write(path);
 }
 

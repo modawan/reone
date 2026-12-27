@@ -92,6 +92,10 @@ std::map<input::KeyCode, std::string> controllerButtonNames(SDL_Gamepad &gamepad
         {input::KeyCode::GamepadRightStick, names.rightStick},
         {input::KeyCode::GamepadLeftShoulder, names.leftShoulder},
         {input::KeyCode::GamepadRightShoulder, names.rightShoulder},
+        {input::KeyCode::GamepadDPadUp, "D-Pad Up"},
+        {input::KeyCode::GamepadDPadDown, "D-Pad Down"},
+        {input::KeyCode::GamepadDPadLeft, "D-Pad Left"},
+        {input::KeyCode::GamepadDPadRight, "D-Pad Right"},
         {input::KeyCode::GamepadLeftTrigger, names.leftTrigger},
         {input::KeyCode::GamepadRightTrigger, names.rightTrigger}};
 }

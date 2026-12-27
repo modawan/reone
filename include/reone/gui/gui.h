@@ -286,6 +286,10 @@ public:
     virtual std::optional<glm::ivec2> controllerCanvas() const { return std::nullopt; }
     /** Tells that \p control is the one chosen of those a controller's button goes through, which its next press goes on from. */
     virtual void setChosenControl(const Control &control) {}
+    /** Has a control that is a picture of a button show another, or none; one that is no such picture stays as it is. */
+    virtual void setShownButton(const std::string &tag, std::optional<input::KeyCode> button) {}
+    /** Whether a controller's button would click a control now. */
+    virtual bool takesButton(input::KeyCode button) const { return false; }
     /** Whether the screen shows and minds a controller's buttons: with a layout made for one, or with its own. */
     virtual bool isForController() const { return false; }
     /** Whether the tag's control is only in the controller's layout loaded, so the screen knows nothing of it. */
@@ -476,6 +480,8 @@ public:
 
     std::optional<glm::ivec2> controllerCanvas() const override { return _controllerCanvas; }
     void setChosenControl(const Control &control) override;
+    void setShownButton(const std::string &tag, std::optional<input::KeyCode> button) override;
+    bool takesButton(input::KeyCode button) const override;
     bool isForController() const override { return _forController; }
     bool isOnlyForController(const std::string &tag) const override { return _controllerTags.count(tag) > 0; }
 
@@ -642,9 +648,11 @@ private:
     /** A control of a controller's layout that is a picture of a button. */
     struct ButtonPicture {
         std::shared_ptr<Control> control;
-        input::KeyCode button;
-        /** The layout's picture, for a controller there is no other of. */
+        /** None when what it stands for has no button, which draws no picture. */
+        std::optional<input::KeyCode> button;
+        /** The layout's picture, for a controller there is no other of, and the button it is of. */
         std::shared_ptr<graphics::Texture> art;
+        input::KeyCode artButton;
     };
     std::vector<ButtonPicture> _shownButtons;
     IButtonPictures *_buttonPictures {nullptr};

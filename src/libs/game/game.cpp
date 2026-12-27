@@ -27,6 +27,7 @@
 #include <numeric>
 #include <optional>
 #include <set>
+#include <string_view>
 
 #include <chrono>
 #include <thread>
@@ -916,6 +917,7 @@ void Game::init() {
     R_PROFILE_ZONE("Game::init");
     _services.scene.graphs.setBlendedModelOrder(isTSL() ? scene::BlendedModelOrder::DoorsFirst : scene::BlendedModelOrder::CharactersFirst);
     _options.game.keymapping = KeymappingOptions::load(_options.game.configurationPath, isTSL());
+    _options.game.controllerMapping = KeymappingOptions::load(_options.game.configurationPath, isTSL(), KeymappingOptions::Device::Controller);
     _options.game.autoPause = AutoPauseOptions::load(_options.game.configurationPath, isTSL());
     _options.game.feedback = FeedbackOptions::load(_options.game.configurationPath);
     // TSL stretches a border fill of the whole-extent style over its
@@ -1420,8 +1422,8 @@ bool Game::handleInput(const input::Event &event) {
         _credits->handle(event);
         return true;
     }
-    // While a key is being bound, the keyboard's keys go to the binding alone,
-    // unless a message box is up.
+    // While a key is being bound, the keyboard's keys and a controller's
+    // buttons go to the binding alone, unless a message box is up.
     if (_keyCapture && !topShownPopup() && (event.type == input::EventType::KeyDown || event.type == input::EventType::KeyUp)) {
         if (event.type == input::EventType::KeyDown && !event.key.repeat) {
             auto capture = _keyCapture;
@@ -1501,8 +1503,11 @@ bool Game::handleInput(const input::Event &event) {
         }
         // A key that changes the in-game menu's page is not the page's, though
         // it may be bound to one that moves in it, unless a box is over the
-        // page.
-        if (event.type == input::EventType::KeyDown && _screen == Screen::InGameMenu && isMenuPageKey(event.key.code) &&
+        // page. A controller's West and North go to the page first, whose own
+        // buttons they click.
+        const bool pageFirst {event.type == input::EventType::KeyDown &&
+                              (event.key.gamepadKey == input::KeyCode::GamepadWest || event.key.gamepadKey == input::KeyCode::GamepadNorth)};
+        if (!pageFirst && event.type == input::EventType::KeyDown && _screen == Screen::InGameMenu && isMenuPageKey(event.key.code) &&
             !_inGame->isPageCovered()) {
             handleMenuKey(event.key);
             return true;
@@ -2357,6 +2362,10 @@ void Game::reloadScreens() {
     _mainMenu->open();
 }
 
+static constexpr int classBit(InputClass inputClass) {
+    return 1 << static_cast<int>(inputClass);
+}
+
 // In a menu the pad and the left stick are the arrow keys, South is Return and
 // East is Escape. The other buttons and the right stick stay themselves, for the
 // in-game menu's events, the change of character and what a layout made for a
@@ -2381,6 +2390,9 @@ static std::optional<input::KeyCode> menuKeyOf(input::KeyCode key) {
         return input::KeyCode::Right;
     case input::KeyCode::GamepadWest:
     case input::KeyCode::GamepadNorth:
+    case input::KeyCode::GamepadBack:
+    case input::KeyCode::GamepadLeftStick:
+    case input::KeyCode::GamepadRightStick:
     case input::KeyCode::GamepadLeftShoulder:
     case input::KeyCode::GamepadRightShoulder:
     case input::KeyCode::GamepadLeftTrigger:
@@ -2395,9 +2407,9 @@ static std::optional<input::KeyCode> menuKeyOf(input::KeyCode key) {
 }
 
 // South, East and Start each end a movie or the credits. While a key is being
-// bound, East alone acts, to end that: no other button stands for a key the
-// player could mean to bind. In play and in the minigames the keymap's events
-// have controller keys of their own.
+// bound the buttons are there to be bound and the sticks do nothing, and Start,
+// which is never bound, ends that. In play and in the minigames the keymap's
+// events have controller keys of their own.
 std::optional<input::KeyCode> Game::gamepadKeyAs(input::KeyCode key) const {
     if (_movie || _credits) {
         const bool ends = key == input::KeyCode::GamepadSouth || key == input::KeyCode::GamepadEast || key == input::KeyCode::GamepadStart;
@@ -2405,7 +2417,10 @@ std::optional<input::KeyCode> Game::gamepadKeyAs(input::KeyCode key) const {
     }
     if (!topShownPopup()) {
         if (_keyCapture) {
-            return key == input::KeyCode::GamepadEast ? std::optional<input::KeyCode>(input::KeyCode::Escape) : std::nullopt;
+            if (key == input::KeyCode::GamepadStart) {
+                return input::KeyCode::Escape;
+            }
+            return isBindableButton(key, classBit(InputClass::Play)) ? std::optional(key) : std::nullopt;
         }
         if (playTakesButtons()) {
             return key;
@@ -8226,51 +8241,56 @@ static std::optional<input::KeyCode> keyOfName(const std::string &name) {
     return named != kNamedKeys.end() ? std::optional<input::KeyCode>(named->second) : std::nullopt;
 }
 
-/** An input event, or one key of a two-key one, and a controller's key that makes it too. */
-struct GamepadInputEvent {
-    int event;
-    bool alternate;
-    input::KeyCode key;
+/** A keymap.2da row and the controller's button it has until the player binds another. */
+struct RowButton {
+    std::string_view label;
+    input::KeyCode button;
 };
 
-// The controller's layout. A key may make several events, as those of play, of
-// the minigames and of the in-game menu are taken in different places. The
-// sticks steer the minigames as far as they are tilted (minigameStick).
-static constexpr std::array<GamepadInputEvent, 26> kGamepadInputEvents {{
-    {InputEvents::defaultAction, false, input::KeyCode::GamepadSouth},
-    {InputEvents::cancelCombat, false, input::KeyCode::GamepadEast},
-    {InputEvents::flourish, false, input::KeyCode::GamepadNorth},
-    {InputEvents::clearOneAction, false, input::KeyCode::GamepadNorth},
-    {InputEvents::soloMode, false, input::KeyCode::GamepadBack},
-    {InputEvents::menu, false, input::KeyCode::GamepadStart},
-    {InputEvents::stealth, false, input::KeyCode::GamepadLeftStick},
-    {InputEvents::freeLook, false, input::KeyCode::GamepadRightStick},
-    {InputEvents::pause, false, input::KeyCode::GamepadLeftShoulder},
-    {InputEvents::changeCharacter, false, input::KeyCode::GamepadRightShoulder},
-    {InputEvents::selectPrevious, false, input::KeyCode::GamepadLeftTrigger},
-    {InputEvents::selectNext, false, input::KeyCode::GamepadRightTrigger},
-    {InputEvents::minigameFire, false, input::KeyCode::GamepadSouth},
-    {InputEvents::minigameFire, false, input::KeyCode::GamepadEast},
-    {InputEvents::minigameFire, false, input::KeyCode::GamepadWest},
-    {InputEvents::minigameFire, false, input::KeyCode::GamepadNorth},
-    {InputEvents::minigameFire, false, input::KeyCode::GamepadLeftTrigger},
-    {InputEvents::minigameFire, false, input::KeyCode::GamepadRightTrigger},
-    {InputEvents::minigamePause, false, input::KeyCode::GamepadLeftShoulder},
-    {InputEvents::minigamePause, false, input::KeyCode::GamepadStart},
-    {InputEvents::arrowsUpDown, true, input::KeyCode::GamepadDPadUp},
-    {InputEvents::arrowsUpDown, false, input::KeyCode::GamepadDPadDown},
-    {InputEvents::arrowsLeftRight, true, input::KeyCode::GamepadDPadLeft},
-    {InputEvents::arrowsLeftRight, false, input::KeyCode::GamepadDPadRight},
-    {InputEvents::previousMenuPage, false, input::KeyCode::GamepadLeftTrigger},
-    {InputEvents::nextMenuPage, false, input::KeyCode::GamepadRightTrigger},
+// The controller's layout. A button may make several events, as those of play,
+// of the minigames and of the in-game menu are taken in different places, and
+// flourishing and clearing an action are told apart by what the leader is
+// doing. The sticks move, turn the camera and steer as far as they are tilted.
+static constexpr std::array<RowButton, 25> kRowButtons {{
+    {"action239", input::KeyCode::GamepadSouth},
+    {"action240", input::KeyCode::GamepadEast},
+    {"action250", input::KeyCode::GamepadWest},
+    {"action242", input::KeyCode::GamepadNorth},
+    {"action245", input::KeyCode::GamepadNorth},
+    {"action207", input::KeyCode::GamepadBack},
+    {"action223", input::KeyCode::GamepadStart},
+    {"action264", input::KeyCode::GamepadLeftStick},
+    {"action208", input::KeyCode::GamepadRightStick},
+    {"action241", input::KeyCode::GamepadLeftShoulder},
+    {"action206", input::KeyCode::GamepadRightShoulder},
+    {"action204", input::KeyCode::GamepadLeftTrigger},
+    {"action205", input::KeyCode::GamepadRightTrigger},
+    {"action243", input::KeyCode::GamepadLeftTrigger},
+    {"action244", input::KeyCode::GamepadRightTrigger},
+    {"action246", input::KeyCode::GamepadDPadLeft},
+    {"action247", input::KeyCode::GamepadDPadRight},
+    {"action248", input::KeyCode::GamepadDPadUp},
+    {"action249", input::KeyCode::GamepadDPadDown},
+    {"action217", input::KeyCode::GamepadSouth},
+    {"action253", input::KeyCode::GamepadLeftShoulder},
+    {"action282a", input::KeyCode::GamepadDPadUp},
+    {"action282b", input::KeyCode::GamepadDPadDown},
+    {"action283a", input::KeyCode::GamepadDPadLeft},
+    {"action283b", input::KeyCode::GamepadDPadRight},
 }};
 
-/** Whether a controller's \p key makes \p event, or with \p alternate given, that key of a two-key one. */
-static bool isGamepadKeyOf(int event, input::KeyCode key, std::optional<bool> alternate = std::nullopt) {
-    return std::any_of(kGamepadInputEvents.begin(), kGamepadInputEvents.end(), [&](const GamepadInputEvent &entry) {
-        return entry.event == event && entry.key == key && (!alternate || entry.alternate == *alternate);
-    });
-}
+// The further buttons that do what a row's does, but for those the player has
+// bound to something else there: any button fires in the minigames, and Start
+// pauses them as well.
+static constexpr std::array<RowButton, 7> kFurtherButtons {{
+    {"action217", input::KeyCode::GamepadSouth},
+    {"action217", input::KeyCode::GamepadEast},
+    {"action217", input::KeyCode::GamepadWest},
+    {"action217", input::KeyCode::GamepadNorth},
+    {"action217", input::KeyCode::GamepadLeftTrigger},
+    {"action217", input::KeyCode::GamepadRightTrigger},
+    {"action253", input::KeyCode::GamepadStart},
+}};
 
 /** An action of play, the keymap.2da event whose key it takes, and which of a two-key event's keys. */
 struct PlayerBoundEvent {
@@ -8307,6 +8327,15 @@ static constexpr std::array<PlayerBoundEvent, 23> kPlayerBoundEvents {{
     {&KeybindOptions::personalMinesAction, InputEvents::personalMinesAction, false, false},
 }};
 
+// A controller's buttons are numbered from South, by their keys' order, which
+// the triggers end.
+static constexpr int kNumButtons = static_cast<int>(input::KeyCode::GamepadRightTrigger) - static_cast<int>(input::KeyCode::GamepadSouth) + 1;
+
+/** The input event of a keymap.2da row, by its label: 209 for "action209", 280 for "action280a". */
+static int eventOfRow(const std::string &label) {
+    return std::atoi(label.c_str() + sizeof("action") - 1);
+}
+
 int Game::inputClassesOfRow(const TwoDA &keymap, int row) {
     int classes {0};
     for (size_t inputClass = 0; inputClass < kInputClassColumns.size(); ++inputClass) {
@@ -8315,6 +8344,93 @@ int Game::inputClassesOfRow(const TwoDA &keymap, int row) {
         }
     }
     return classes;
+}
+
+// Giving up a race is Back's and not the button's that cancels combat, which
+// the minigames then leave free.
+int Game::buttonClassesOfRow(const TwoDA &keymap, const std::string &label) {
+    const int row = keymap.indexByLabel(label);
+    if (row == -1) {
+        return 0;
+    }
+    const int classes {inputClassesOfRow(keymap, row)};
+    return eventOfRow(label) == InputEvents::cancelCombat ? classes & ~classBit(InputClass::Minigame) : classes;
+}
+
+bool Game::isBindableButton(input::KeyCode button, int inputClasses) {
+    const bool inPlay = (inputClasses & classBit(InputClass::Play)) != 0;
+    const bool inMinigames = (inputClasses & classBit(InputClass::Minigame)) != 0;
+    switch (button) {
+    case input::KeyCode::GamepadLeftStick:
+    case input::KeyCode::GamepadRightStick:
+    case input::KeyCode::GamepadLeftShoulder:
+    case input::KeyCode::GamepadRightShoulder:
+    case input::KeyCode::GamepadLeftTrigger:
+    case input::KeyCode::GamepadRightTrigger:
+        return true;
+    case input::KeyCode::GamepadBack:
+        return inPlay || !inMinigames;
+    case input::KeyCode::GamepadSouth:
+    case input::KeyCode::GamepadEast:
+    case input::KeyCode::GamepadWest:
+    case input::KeyCode::GamepadNorth:
+    case input::KeyCode::GamepadDPadUp:
+    case input::KeyCode::GamepadDPadDown:
+    case input::KeyCode::GamepadDPadLeft:
+    case input::KeyCode::GamepadDPadRight:
+        return inPlay || inMinigames;
+    default:
+        return false;
+    }
+}
+
+// Every row has at most one button, the player's in place of its own. A row
+// that must be shown is not the player's to change.
+void Game::initGamepadInputEvents(const TwoDA &keymap) {
+    _keymapRowButtons.clear();
+    for (const RowButton &row : kRowButtons) {
+        _keymapRowButtons.emplace(row.label, row.button);
+    }
+    for (const auto &[label, number] : _options.game.controllerMapping.keys) {
+        const int row = keymap.indexByLabel(label);
+        if (row == -1 || keymap.getInt(row, "forcedisplay", 0) != 0) {
+            continue;
+        }
+        if (number == 0) {
+            _keymapRowButtons.erase(label);
+        }
+        if (number < 1 || number > kNumButtons) {
+            continue;
+        }
+        const auto button = static_cast<input::KeyCode>(static_cast<int>(input::KeyCode::GamepadSouth) + number - 1);
+        if (isBindableButton(button, buttonClassesOfRow(keymap, label))) {
+            _keymapRowButtons[label] = button;
+        }
+    }
+
+    _gamepadInputEvents.clear();
+    const auto add = [this](const std::string &label, input::KeyCode button) {
+        _gamepadInputEvents.push_back({eventOfRow(label), label.back() == 'a', button});
+    };
+    for (const auto &[label, button] : _keymapRowButtons) {
+        add(label, button);
+    }
+    for (const RowButton &further : kFurtherButtons) {
+        const std::string label {further.label};
+        const int classes {buttonClassesOfRow(keymap, label)};
+        const bool taken = std::any_of(_keymapRowButtons.begin(), _keymapRowButtons.end(), [&](const auto &row) {
+            return row.second == further.button && (buttonClassesOfRow(keymap, row.first) & classes) != 0;
+        });
+        if (!taken) {
+            add(label, further.button);
+        }
+    }
+}
+
+bool Game::isGamepadKeyOf(int inputEvent, input::KeyCode key, std::optional<bool> alternate) const {
+    return std::any_of(_gamepadInputEvents.begin(), _gamepadInputEvents.end(), [&](const GamepadInputEvent &entry) {
+        return entry.event == inputEvent && entry.key == key && (!alternate || entry.alternate == *alternate);
+    });
 }
 
 void Game::initInputEvents() {
@@ -8433,7 +8549,9 @@ void Game::initInputEvents() {
         }
     }
 
-    static constexpr int kPlayClasses {(1 << static_cast<int>(InputClass::Play)) | (1 << static_cast<int>(InputClass::FreeLook))};
+    initGamepadInputEvents(*keymap);
+
+    static constexpr int kPlayClasses {classBit(InputClass::Play) | classBit(InputClass::FreeLook)};
 
     // Play's events are those that play or free look takes. A keyboard key
     // that makes one reaches play in the input classes whose column takes
@@ -8460,7 +8578,7 @@ void Game::initInputEvents() {
         if (const auto code {keyCodeOf(mapped.alternate ? eventKeys.alternateKey.value_or(-1) : eventKeys.key)}) {
             addKey(*code);
         }
-        for (const GamepadInputEvent &entry : kGamepadInputEvents) {
+        for (const GamepadInputEvent &entry : _gamepadInputEvents) {
             if (entry.event == mapped.event && entry.alternate == mapped.alternate) {
                 addKey(entry.key);
             }
@@ -8483,6 +8601,9 @@ void Game::bindPlayerKeys() {
     for (const PlayerBoundEvent &bound : kPlayerBoundEvents) {
         Keybind &binding = binds.*bound.binding;
         auto &keyCode = bound.secondKey ? binding.keyCodeAlt : binding.keyCode;
+        if (!bound.secondKey) {
+            binding.gamepadKey = input::KeyCode::Unknown;
+        }
         const auto eventKeys = _inputEvents.find(bound.event);
         if (eventKeys == _inputEvents.end()) {
             const Keybind &kept = kDefaults.*bound.binding;
@@ -8494,7 +8615,7 @@ void Game::bindPlayerKeys() {
         }
         const int key = bound.alternate ? eventKeys->second.alternateKey.value_or(0) : eventKeys->second.key;
         keyCode = keyCodeOf(key).value_or(input::KeyCode::Unknown);
-        for (const GamepadInputEvent &entry : kGamepadInputEvents) {
+        for (const GamepadInputEvent &entry : _gamepadInputEvents) {
             if (entry.event == bound.event && entry.alternate == bound.alternate) {
                 binding.gamepadKey = entry.key;
             }
@@ -8579,6 +8700,21 @@ int Game::keymapDefaultKey(const std::string &label) const {
     return key != _keymapDefaultKeys.end() ? key->second : 0;
 }
 
+std::optional<input::KeyCode> Game::keymapRowButton(const std::string &label) const {
+    const auto button = _keymapRowButtons.find(label);
+    return button != _keymapRowButtons.end() ? std::optional(button->second) : std::nullopt;
+}
+
+std::optional<input::KeyCode> Game::keymapDefaultButton(const std::string &label) {
+    const auto row = std::find_if(kRowButtons.begin(), kRowButtons.end(), [&label](const RowButton &each) { return each.label == label; });
+    return row != kRowButtons.end() ? std::optional(row->button) : std::nullopt;
+}
+
+std::optional<std::string> Game::buttonName(input::KeyCode button) const {
+    const auto name = _controllerButtonNames.find(button);
+    return name != _controllerButtonNames.end() ? std::optional(name->second) : std::nullopt;
+}
+
 // The key that opens the developer console is never bound.
 std::optional<int> Game::bindableKeyOf(input::KeyCode code) const {
     if (code == input::KeyCode::Backquote) {
@@ -8618,11 +8754,19 @@ std::string Game::nameOfKeyRow(size_t row) const {
     return code > ' ' && code < 0x7f ? std::string(1, static_cast<char>(code)) : _keyNames[row];
 }
 
-void Game::bindKeymapKeys(const std::map<std::string, int> &keys) {
+void Game::bindKeymapKeys(const std::map<std::string, int> &keys, const std::map<std::string, std::optional<input::KeyCode>> &buttons) {
     for (const auto &[label, key] : keys) {
         _options.game.keymapping.keys[label] = key;
     }
-    _options.game.keymapping.save(_options.game.configurationPath, isTSL());
+    for (const auto &[label, button] : buttons) {
+        _options.game.controllerMapping.keys[label] = button ? static_cast<int>(*button) - static_cast<int>(input::KeyCode::GamepadSouth) + 1 : 0;
+    }
+    if (!keys.empty()) {
+        _options.game.keymapping.save(_options.game.configurationPath, isTSL());
+    }
+    if (!buttons.empty()) {
+        _options.game.controllerMapping.save(_options.game.configurationPath, isTSL(), KeymappingOptions::Device::Controller);
+    }
     // The tooltips and look-about keys held now may be others once the keys
     // are bound.
     if (_tooltipsInstant) {
@@ -8650,21 +8794,25 @@ void Game::setControllerButtonNames(std::map<input::KeyCode, std::string> names)
 // A paused TSL race is given up with Back (SwoopRace::handle), not with the
 // button that cancels combat.
 std::optional<std::string> Game::controllerButtonName(int inputEvent, bool alternate) const {
-    std::optional<input::KeyCode> button;
     if (inputEvent == InputEvents::cancelCombat && _screen == Screen::SwoopRace) {
-        button = input::KeyCode::GamepadBack;
-    } else {
-        // Either pause event does the same.
-        const int event = inputEvent == InputEvents::pauseAlternate ? InputEvents::pause : inputEvent;
-        const auto entry = std::find_if(kGamepadInputEvents.begin(), kGamepadInputEvents.end(), [&](const GamepadInputEvent &each) {
-            return each.event == event && each.alternate == alternate;
-        });
-        if (entry != kGamepadInputEvents.end()) {
-            button = entry->key;
-        }
+        return buttonName(input::KeyCode::GamepadBack);
     }
-    const auto name = button ? _controllerButtonNames.find(*button) : _controllerButtonNames.end();
-    return name != _controllerButtonNames.end() ? std::optional(name->second) : std::nullopt;
+    const auto button = controllerButtonOf(inputEvent, alternate);
+    return button ? buttonName(*button) : std::nullopt;
+}
+
+std::optional<input::KeyCode> Game::controllerButtonOf(int inputEvent, bool alternate) const {
+    // Either pause event does the same.
+    const int event = inputEvent == InputEvents::pauseAlternate ? InputEvents::pause : inputEvent;
+    const auto entry = std::find_if(_gamepadInputEvents.begin(), _gamepadInputEvents.end(), [&](const GamepadInputEvent &each) {
+        return each.event == event && each.alternate == alternate;
+    });
+    return entry != _gamepadInputEvents.end() ? std::optional(entry->key) : std::nullopt;
+}
+
+std::optional<input::KeyCode> Game::menuButtonOf(int inputEvent) const {
+    const auto button = controllerButtonOf(inputEvent);
+    return button && menuKeyOf(*button) == button ? button : std::nullopt;
 }
 
 void Game::captureKeys(std::function<void(input::KeyCode)> capture) {

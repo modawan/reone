@@ -1820,6 +1820,10 @@ static constexpr int kNextLevelStrRefTSL = 109865;
 // the last three places; every bar's arrows have theirs.
 void HUD::loadTooltips() {
     const bool tsl = _game.isTSL();
+    // A controller's layout shows the buttons that change the character and end
+    // the choice of a party member.
+    setShownButton("LBL_BG2", _game.controllerButtonOf(InputEvents::changeCharacter));
+    setShownButton("LBL_B", _game.controllerButtonOf(InputEvents::cancelCombat));
     auto setTooltip = [this](const std::string &tag, int strRef, int inputEvent) {
         setControlTooltip(tag, _game.tooltipText(strRef, inputEvent));
     };
@@ -2060,27 +2064,28 @@ void HUD::pressPersonalActionKey(int bar) {
 }
 
 bool HUD::pressActionMenuButton(input::KeyCode button) {
-    const bool up = button == input::KeyCode::GamepadDPadUp;
-    const bool down = button == input::KeyCode::GamepadDPadDown;
-    const bool left = button == input::KeyCode::GamepadDPadLeft;
-    const bool right = button == input::KeyCode::GamepadDPadRight;
-    const bool south = button == input::KeyCode::GamepadSouth;
-    const bool west = button == input::KeyCode::GamepadWest;
-    const bool east = button == input::KeyCode::GamepadEast;
-    if (!up && !down && !left && !right && !south && !west && !east) {
+    const auto makes = [this, button](int inputEvent) { return _game.isGamepadKeyOf(inputEvent, button); };
+    const bool up = makes(InputEvents::actionMenuUp);
+    const bool down = makes(InputEvents::actionMenuDown);
+    const bool left = makes(InputEvents::actionMenuPrevious);
+    const bool right = makes(InputEvents::actionMenuNext);
+    const bool act = makes(InputEvents::defaultAction);
+    const bool queue = makes(InputEvents::actionMenuQueue);
+    const bool cancel = makes(InputEvents::cancelCombat);
+    if (!up && !down && !left && !right && !act && !queue && !cancel) {
         return false;
     }
     if (_actionBar.isChoosingPartyItemTarget()) {
         if (up || down) {
             _actionBar.stepPartyItemTarget(up);
-        } else if (south || west) {
+        } else if (act || queue) {
             _actionBar.usePointedPartyItemTarget();
-        } else if (east) {
+        } else if (cancel) {
             _actionBar.cancelPartyItemTarget();
         }
         return true;
     }
-    if (east) {
+    if (cancel) {
         if (_game.partyCombatMode() || !isActionMenuChosen()) {
             return false;
         }
@@ -2100,9 +2105,9 @@ bool HUD::pressActionMenuButton(input::KeyCode button) {
         } else if (const auto bar = _actionBar.chosenSlot()) {
             _actionBar.scrollSlot(*bar, up ? 1 : -1);
         }
-    } else if (!useChosenActionMenu(south)) {
-        // With nothing chosen South is the default action's key.
-        if (south) {
+    } else if (!useChosenActionMenu(act)) {
+        // With nothing chosen the default action is the world's.
+        if (act) {
             return false;
         }
         _select.queueAttack();

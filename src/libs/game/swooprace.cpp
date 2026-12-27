@@ -439,9 +439,10 @@ bool SwoopRace::handle(const input::Event &event) {
             _keys.release(code);
         }
         // The key that cancels combat gives up a paused TSL race. A controller
-        // does with Back, as its East would be pressed to go back to the race.
+        // does with Back, as the button that cancels combat would be pressed to
+        // go back to the race.
         const bool givesUp = code == input::KeyCode::GamepadBack ||
-                             (code != input::KeyCode::GamepadEast && _game.options().game.activeKeybinds().cancelCombat.check(code));
+                             (!_game.isGamepadKeyOf(InputEvents::cancelCombat, code) && _game.options().game.activeKeybinds().cancelCombat.check(code));
         if (down && !event.key.repeat && _game.isTSL() && _game.isPaused() && givesUp) {
             _game.setGlobalBoolean(kForfeitGlobal, true);
             _game.setPaused(false, PauseReason::Player);
@@ -452,12 +453,13 @@ bool SwoopRace::handle(const input::Event &event) {
         bool taken {direction == MinigameDirection::Left || direction == MinigameDirection::Right};
         if (_game.isInputEventKey(InputEvents::minigameFire, code)) {
             // The gear shift. In TSL a controller's East brakes instead, and
-            // its left trigger fires.
+            // its left trigger fires, unless bound to it.
             if (pressed) {
-                if (!_game.isTSL() || code == input::KeyCode::GamepadLeftTrigger) {
+                const bool bound = code == _game.keymapRowButton("action217");
+                if (!_game.isTSL() || (!bound && code == input::KeyCode::GamepadLeftTrigger)) {
                     press(in.fire);
                 } else {
-                    press(code == input::KeyCode::GamepadEast ? in.brake : in.accelerate);
+                    press(!bound && code == input::KeyCode::GamepadEast ? in.brake : in.accelerate);
                 }
             }
             taken = true;

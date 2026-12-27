@@ -618,6 +618,10 @@ void PresentationGUI::showControl(const std::string &tag, bool shown) {
     }
 }
 
+void PresentationGUI::setShownButton(const std::string &tag, std::optional<input::KeyCode> button) {
+    _gui->setShownButton(tag, button);
+}
+
 void PresentationGUI::onClick(const std::string &control) {
     playClickSound();
 }
@@ -634,9 +638,11 @@ void PresentationGUI::playCheckBoxSound() {
     _audioSource = _presentation.sounds.play(_presentation.sounds.getCheckboxCheck());
 }
 
+// A controller's button that clicks a control of the screen does that instead.
 bool PresentationGUI::isPartyKey(const input::Event &event) const {
     return event.type == input::EventType::KeyDown && _presentation.changeCharacterKey &&
-           _presentation.changeCharacterKey(event.key);
+           _presentation.changeCharacterKey(event.key) &&
+           (event.key.gamepadKey == input::KeyCode::Unknown || !_gui->takesButton(event.key.gamepadKey));
 }
 
 bool PresentationGUI::changeCharacterOnKey(const MenuCharacterChange &change) {
