@@ -41,6 +41,11 @@ struct GameOptions {
     int brightness {kDefaultBrightness};
     /** TSL's Force Speed option: an asked-for speed blur is drawn. */
     bool forceSpeed {true};
+    /**
+     * How many completed loads a model or texture nothing uses is kept
+     * through without being asked for; 0 keeps everything.
+     */
+    int resourceWindow {0};
     MenuPresentation menuPresentation;
     AutoPauseOptions autoPause;
     /** How the mouse turns the camera. */
