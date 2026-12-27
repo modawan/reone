@@ -1244,6 +1244,43 @@ TEST(Creature, restores_the_creation_script_flag_only_from_a_saved_record) {
     EXPECT_FALSE(restoredUnspawned->spawnScriptFired());
 }
 
+TEST(Creature, stands_ready_by_the_weapons_in_its_hands) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeAppearanceTable()));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeLightsaberBaseItemsTable()));
+    // The row of a character. A creature model has one ready pose for all.
+    static constexpr int kCharacterAppearance = 3;
+    auto actor = game.newCreature();
+    actor->changeAppearance(kCharacterAppearance);
+    const Object &shown = *actor;
+
+    EXPECT_EQ("g8r1", shown.getAnimationName(AnimationType::LoopingReady)) << "with empty hands";
+
+    auto pistol = makeItem(game, "g_w_blstrpstl01", 12, 1);
+    ASSERT_TRUE(actor->equip(InventorySlots::rightWeapon, pistol));
+    EXPECT_EQ("g5r1", shown.getAnimationName(AnimationType::LoopingReady)) << "with a pistol";
+
+    ASSERT_TRUE(actor->moveEquippedItemTo(pistol, *actor));
+    ASSERT_TRUE(actor->equip(InventorySlots::rightWeapon, makeItem(game, "g_w_lghtsbr01", 8, 1)));
+    EXPECT_EQ("g2r1", shown.getAnimationName(AnimationType::LoopingReady)) << "with a sword";
+
+    ASSERT_TRUE(actor->equip(InventorySlots::leftWeapon, makeItem(game, "g_w_vbroswrd01", 3, 1)));
+    EXPECT_EQ("g4r1", shown.getAnimationName(AnimationType::LoopingReady)) << "with two swords";
+
+    Game tsl(GameID::TSL, "", engine.options(), engine.services(), console);
+    auto brawler = tsl.newCreature();
+    brawler->changeAppearance(kCharacterAppearance);
+    brawler->attributes().addFeat(FeatType::ComplexUnarmedAnims);
+    const Object &trained = *brawler;
+    EXPECT_EQ("g10r1", trained.getAnimationName(AnimationType::LoopingReady)) << "trained to fight with empty hands";
+}
+
 TEST(Creature, takes_the_record_portrait_resref_when_its_portrait_id_names_no_row) {
     TestEngine &engine = testEngine();
     StubConsole console;
