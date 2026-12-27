@@ -30,7 +30,6 @@ set(SCENE_HEADERS
     ${SCENE_INCLUDE_DIR}/hook.h
     ${SCENE_INCLUDE_DIR}/node.h
     ${SCENE_INCLUDE_DIR}/node/camera.h
-    ${SCENE_INCLUDE_DIR}/node/dummy.h
     ${SCENE_INCLUDE_DIR}/node/emitter.h
     ${SCENE_INCLUDE_DIR}/node/grass.h
     ${SCENE_INCLUDE_DIR}/node/light.h

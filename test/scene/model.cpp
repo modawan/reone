@@ -184,25 +184,23 @@ TEST(ModelSceneNode, should_build_from_model) {
     modelSceneNode->init();
 
     // then
-    auto rootNodeSceneNode = modelSceneNode->getNodeByName("root_node");
-    EXPECT_TRUE(static_cast<bool>(rootNodeSceneNode));
-    EXPECT_EQ(static_cast<int>(SceneNodeType::Dummy), static_cast<int>(rootNodeSceneNode->type()));
+    EXPECT_EQ(nullptr, modelSceneNode->findPart("root_node")) << "a bone is no part";
 
-    auto meshSceneNode = modelSceneNode->getNodeByName("mesh_node");
+    auto meshSceneNode = modelSceneNode->findPart("mesh_node");
     EXPECT_TRUE(static_cast<bool>(meshSceneNode));
     EXPECT_EQ(static_cast<int>(SceneNodeType::Mesh), static_cast<int>(meshSceneNode->type()));
 
-    auto lightSceneNode = modelSceneNode->getNodeByName("light_node");
+    auto lightSceneNode = modelSceneNode->findPart("light_node");
     EXPECT_TRUE(static_cast<bool>(lightSceneNode));
     EXPECT_EQ(static_cast<int>(SceneNodeType::Light), static_cast<int>(lightSceneNode->type()));
 
-    auto emitterSceneNode = modelSceneNode->getNodeByName("emitter_node");
+    auto emitterSceneNode = modelSceneNode->findPart("emitter_node");
     EXPECT_TRUE(static_cast<bool>(emitterSceneNode));
     EXPECT_EQ(static_cast<int>(SceneNodeType::Emitter), static_cast<int>(emitterSceneNode->type()));
 
     std::vector<const ModelNodeSceneNode *> parts;
     std::ranges::transform(modelSceneNode->below(), std::back_inserter(parts), &ModelSceneNode::Below::part);
-    EXPECT_EQ((std::vector<const ModelNodeSceneNode *> {rootNodeSceneNode, meshSceneNode, lightSceneNode, emitterSceneNode}), parts);
+    EXPECT_EQ((std::vector<const ModelNodeSceneNode *> {meshSceneNode, lightSceneNode, emitterSceneNode}), parts);
 
     ASSERT_EQ(1ll, modelSceneNode->meshes().size());
     EXPECT_EQ(meshSceneNode, static_cast<ModelNodeSceneNode *>(modelSceneNode->meshes().front()));
@@ -1129,7 +1127,7 @@ TEST(ModelSceneNode, should_key_an_emitters_alpha_and_colour_and_blend_them_in) 
     model->init();
     auto node = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);
     node->init();
-    auto &emitter = static_cast<EmitterSceneNode &>(*node->getNodeByName("emitter"));
+    auto &emitter = static_cast<EmitterSceneNode &>(*node->findPart("emitter"));
     const float frameTime = 1.0f / kReferenceFrameRate;
 
     // A clip with no transition sets both at once.
@@ -1221,7 +1219,7 @@ struct BlendFixture : TestScene {
 
     /** The alpha the spark's particles start at. */
     float alpha() const {
-        return static_cast<EmitterSceneNode &>(*node->getNodeByName("spark")).animatedFloat(ControllerTypes::alphaStart);
+        return static_cast<EmitterSceneNode &>(*node->findPart("spark")).animatedFloat(ControllerTypes::alphaStart);
     }
 
     /** The way the arm points, in degrees about z. */
@@ -1649,7 +1647,7 @@ TEST(ModelSceneNode, should_pull_from_where_the_model_has_what_a_clip_keys) {
 
     const float left = shareLeft(frames, transitionFrames);
     EXPECT_NEAR(armRest + 1.0f - left, fixture.x("arm"), 1e-5);
-    const auto &spark = static_cast<EmitterSceneNode &>(*fixture.node->getNodeByName("spark"));
+    const auto &spark = static_cast<EmitterSceneNode &>(*fixture.node->findPart("spark"));
     EXPECT_NEAR(5.0f - 4.0f * left, spark.animatedFloat(ControllerTypes::lifeExp), 1e-5);
 }
 
@@ -2864,10 +2862,10 @@ TEST(ModelSceneNode, children_keep_the_order_the_model_lists_them_in) {
 
     // Enough children that an order by hash would show.
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    std::vector<std::string> names {"root_node"};
+    std::vector<std::string> names;
     for (uint16_t number = 1; number <= 32; ++number) {
         names.push_back("child_" + std::to_string(number));
-        rootNode->addChild(std::make_shared<ModelNode>(number, names.back(), glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get()));
+        addSquareNode(*rootNode, number, names.back());
     }
     auto model = std::make_shared<Model>("some_model", 0, rootNode, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
     auto modelSceneNode = test.makeNode<ModelSceneNode>(model, ModelUsage::Creature);

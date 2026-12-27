@@ -22,6 +22,7 @@
 
 #include "reone/resource/provider/models.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
@@ -75,7 +76,7 @@ void SceneInitializer::invoke() {
 
     if (_cameraNodeName.empty()) {
         cameraNode->setLocalTransform(_cameraTransform);
-    } else if (model->getNodeByName(_cameraNodeName)) {
+    } else if (model->findHook(_cameraNodeName)) {
         model->hang(_cameraNodeName, cameraNode);
         cameraNode->setLocalTransform(_cameraTransform);
     }

@@ -77,10 +77,7 @@ static void hashModel(size_t &hash, const ModelSceneNode &model) {
     }
     for (const auto &below : model.below()) {
         if (below.part) {
-            // A bone shows nothing.
-            if (!below.part->modelNode().isDummy()) {
-                boost::hash_combine(hash, !below.hidden && below.part->isEnabled());
-            }
+            boost::hash_combine(hash, !below.hidden && below.part->isEnabled());
             continue;
         }
         boost::hash_combine(hash, !below.hidden && isShown(*below.hung));

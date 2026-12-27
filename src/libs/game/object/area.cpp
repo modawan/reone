@@ -537,13 +537,13 @@ void Area::loadSun(const resource::generated::ARE &are) {
     _sun = sceneGraph.newModel(model, ModelUsage::Room);
     _sun->setLocalTransform(glm::translate(kSunPosition));
     const auto setLight = [this](const std::string &name, uint32_t color) {
-        auto node = _sun->getNodeByName(name);
-        if (!node || node->type() != SceneNodeType::Light) {
+        auto *part = _sun->findPart(name);
+        if (!part || part->type() != SceneNodeType::Light) {
             return;
         }
-        static_cast<LightSceneNode &>(*node).setColor(Gff::colorFromUint32(color));
+        static_cast<LightSceneNode &>(*part).setColor(Gff::colorFromUint32(color));
         // A black light gives nothing, and does not cast shadows either.
-        node->setEnabled(color != 0);
+        part->setEnabled(color != 0);
     };
     setLight(kSunAmbientLight, are.SunAmbientColor);
     setLight(kSunDiffuseLight, are.SunDiffuseColor);
@@ -2085,7 +2085,7 @@ void Area::updateReleasedPresentation(float dt) {
     }
     // A released effect model goes once its emitter has no live particles.
     std::erase_if(_releasedEffectModels, [](const ShownModel &model) {
-        const auto *emitter = model->getNodeByName("OmenEmitter01");
+        const auto *emitter = model->findPart("OmenEmitter01");
         return !emitter || emitter->type() != SceneNodeType::Emitter || static_cast<const EmitterSceneNode *>(emitter)->particles().empty();
     });
     // Models shown for a time stand still with the world while time is
