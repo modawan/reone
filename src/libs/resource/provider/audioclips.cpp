@@ -147,33 +147,54 @@ bool comesBefore(const ClipPlace &a, const ClipPlace &b, IResources &resources, 
     return false;
 }
 
+/** The formats the games know, the first tried first wherever each is. */
+const std::vector<SoundFormat> kGameFormats {SoundFormat::Mp3, SoundFormat::Wav};
+
+/** The formats they do not know, the first tried first of those from one source. */
+const std::vector<SoundFormat> kAddedFormats {SoundFormat::Flac};
+
 /**
  * The formats to look for a clip in, the first to be tried first. They are
  * formats of one clip, not sources of one resource: an MP3 is taken before a
  * WAV wherever the two are, as the games take them.
  *
- * The games know no FLAC, so one is measured against what they would play. It
- * is tried first unless the MP3 or WAV they would take comes from a source
- * above the FLAC's, and then it is tried last. So a FLAC beside the sound it
- * stands for plays in its place, and a sound that a mod put above both is
- * still the one that plays.
+ * The games know no other format, so one is measured against the MP3 or WAV
+ * they would take. Whichever comes from the source above is tried first, and
+ * what they do not know is where the two come from one source. So a FLAC
+ * beside the sound it stands for plays in its place, and a sound that a mod
+ * put above both is still the one that plays.
  */
 std::vector<SoundFormat> clipFormats(IResources &resources, IResources &streamResources, const std::string &resRef, ResourceReads &reads) {
     auto locate = [&](SoundFormat format) {
         return locateClip(resources, streamResources, resRef, format, reads);
     };
-    auto flac = locate(SoundFormat::Flac);
-    if (!flac) {
-        return {SoundFormat::Mp3, SoundFormat::Wav};
+    struct Candidate {
+        std::vector<SoundFormat> formats;
+        ClipPlace place;
+    };
+    std::vector<Candidate> candidates;
+    for (auto format : kAddedFormats) {
+        if (auto place = locate(format)) {
+            candidates.push_back({{format}, *place});
+        }
     }
-    auto played = locate(SoundFormat::Mp3);
-    if (!played) {
-        played = locate(SoundFormat::Wav);
+    if (candidates.empty()) {
+        return kGameFormats;
     }
-    if (played && comesBefore(*played, *flac, resources, streamResources)) {
-        return {SoundFormat::Mp3, SoundFormat::Wav, SoundFormat::Flac};
+    for (auto format : kGameFormats) {
+        if (auto place = locate(format)) {
+            candidates.push_back({kGameFormats, *place});
+            break;
+        }
     }
-    return {SoundFormat::Flac, SoundFormat::Mp3, SoundFormat::Wav};
+    std::stable_sort(candidates.begin(), candidates.end(), [&](auto &a, auto &b) {
+        return comesBefore(a.place, b.place, resources, streamResources);
+    });
+    std::vector<SoundFormat> formats;
+    for (auto &candidate : candidates) {
+        formats.insert(formats.end(), candidate.formats.begin(), candidate.formats.end());
+    }
+    return formats;
 }
 
 /**
@@ -275,9 +296,11 @@ public:
         _clock(clock),
         _mostDecoded(mostDecoded) {
         // Every lookup the clip can be made from, as the sources answer now.
-        for (auto type : {ResType::Flac, ResType::Mp3, ResType::Wav}) {
-            _reads.locate(streamResources, ResourceId(_key, type));
-            _reads.locate(resources, ResourceId(_key, type));
+        for (auto *formats : {&kAddedFormats, &kGameFormats}) {
+            for (auto format : *formats) {
+                _reads.locate(streamResources, ResourceId(_key, typeOf(format)));
+                _reads.locate(resources, ResourceId(_key, typeOf(format)));
+            }
         }
     }
 
