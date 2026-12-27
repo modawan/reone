@@ -335,7 +335,7 @@ void MainMenu::refreshScene() {
         ModelNodeSceneNode *hook {nullptr};
         for (const auto &child : model->rootNode()->children()) {
             if (child->name() == "camerahook") {
-                hook = environment->getNodeByNumber(child->number());
+                hook = environment->getNodeByIndex(child->index());
                 break;
             }
         }

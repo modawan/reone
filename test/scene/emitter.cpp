@@ -268,6 +268,7 @@ struct EmitterScene : TestScene {
 /**
  * A model carrying one emitter of the given mode, emitting at the given
  * birthrate for the given particle life expectancy, with the given clips.
+ * \p more has the emitter's node before the model is made of it.
  */
 std::shared_ptr<Model> newEmitterModel(
     const std::string &name,
@@ -275,7 +276,8 @@ std::shared_ptr<Model> newEmitterModel(
     float birthrate,
     float lifeExpectancy,
     float randomBirthrate = 0.0f,
-    std::vector<std::shared_ptr<Animation>> animations = {}) {
+    std::vector<std::shared_ptr<Animation>> animations = {},
+    const std::function<void(ModelNode &)> &more = nullptr) {
 
     auto rootNode = std::make_shared<ModelNode>(
         0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
@@ -299,6 +301,10 @@ std::shared_ptr<Model> newEmitterModel(
     emitterNode->vectorTracks()[ControllerTypes::colorStart].add(0.0f, glm::vec3(1.0f, 0.0f, 0.0f));
     emitterNode->vectorTracks()[ControllerTypes::colorMid].add(0.0f, glm::vec3(0.0f, 1.0f, 0.0f));
     emitterNode->vectorTracks()[ControllerTypes::colorEnd].add(0.0f, glm::vec3(0.0f, 0.0f, 1.0f));
+
+    if (more) {
+        more(*emitterNode);
+    }
 
     auto model = std::make_shared<Model>(name, 0, rootNode, std::move(animations), "", 1.0f);
     model->init();
@@ -783,9 +789,9 @@ TEST(EmitterParticles, without_a_life_are_seen_once_as_they_start) {
 TEST(EmitterParticles, started_again_by_a_looping_clip_leave_the_emitters_under_theirs_alone) {
     auto clip = newClip("default", 1.0f, 0.0f, "root", nullptr, std::vector<Animation::Event>());
     EmitterScene fixture;
-    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 10.0f, 0.0f, {clip});
-    auto ring = source->rootNode()->children().front();
-    addEmitterNode(*ring, 2, "symbol", ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 10.0f, 0.0f, {clip}, [](ModelNode &ring) {
+        addEmitterNode(ring, 2, "symbol", ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    });
     auto emitter = fixture.build(source, false);
     const auto &symbol = static_cast<const EmitterSceneNode &>(*fixture.model->getNodeByName("symbol"));
     fixture.model->playAnimation("default", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
@@ -801,11 +807,10 @@ TEST(EmitterParticles, started_again_by_a_looping_clip_leave_the_emitters_under_
 
 TEST(EmitterParticles, of_a_looping_single_emitter_with_a_node_under_it_start_again_once_dead) {
     EmitterScene fixture;
-    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 1.0f);
-    auto ring = source->rootNode()->children().front();
-    ring->emitter()->loop = true;
-    auto child = std::make_shared<ModelNode>(2, "child", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, ring.get());
-    ring->addChild(child);
+    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 1.0f, 0.0f, {}, [](ModelNode &ring) {
+        ring.emitter()->loop = true;
+        makeNode(2, "child", true, &ring);
+    });
     auto emitter = fixture.build(source, false);
 
     fixture.scene->update(0.75f);
@@ -848,8 +853,9 @@ TEST(EmitterParticles, go_and_turn_with_their_emitter) {
 
 TEST(EmitterParticles, of_an_emitter_under_another_are_updated_with_the_others) {
     EmitterScene fixture;
-    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 10.0f);
-    addEmitterNode(*source->rootNode()->children().front(), 2, "symbol", ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 10.0f, 0.0f, {}, [](ModelNode &ring) {
+        addEmitterNode(ring, 2, "symbol", ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    });
     auto emitter = fixture.build(source, false);
     const auto &symbol = static_cast<const EmitterSceneNode &>(*fixture.model->getNodeByName("symbol"));
 

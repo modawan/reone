@@ -347,7 +347,7 @@ TEST(MeshSceneNode, should_place_skinned_vertices_by_their_bones_when_the_skin_n
     fixture.rootNode->addChild(skinNode);
     fixture.build();
     auto &skin = fixture.meshNode("skin");
-    auto &boneNode = *fixture.node->getNodeByNumber(1);
+    auto &boneNode = *fixture.node->getNodeByIndex(bone->index());
 
     // when an animation turns the skin node off its rest, by an arbitrary
     // angle large enough to tell from rounding

@@ -573,6 +573,24 @@ TEST(SceneGraph, a_model_referred_to_between_skinned_meshes_is_drawn_between_the
               meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
 }
 
+TEST(SceneGraph, a_model_referred_to_by_a_node_whose_name_comes_again_stands_at_that_node) {
+    PassFixture fixture;
+    fixture.addReferredModel("gun", "blended");
+    auto root = graphics::makeNode(0, "root_node", true, nullptr);
+    const glm::vec3 place(1.0f, 2.0f, 3.0f);
+    auto mount = std::make_shared<ModelNode>(1, "mount", place, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
+    mount->setReference(std::make_shared<ModelNode::Reference>(ModelNode::Reference {.modelName = "gun"}));
+    root->addChild(mount);
+    graphics::makeNode(2, "mount", true, root.get());
+
+    auto turret = fixture.scene->newModel(std::make_shared<Model>("turret", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Placeable);
+
+    const SceneNode *gun = nullptr;
+    turret->forEachBelow([&gun](SceneNode &node) { gun = node.type() == SceneNodeType::Model ? &node : gun; });
+    ASSERT_TRUE(gun);
+    EXPECT_EQ(place, gun->origin());
+}
+
 TEST(SceneGraph, under_force_sight_blended_models_are_drawn_the_rest_and_effects_first_then_characters_then_doors) {
     PassFixture fixture;
     auto &effect = fixture.addModel("effect", ModelUsage::Placeable, "blended", MdlClassification::effect);

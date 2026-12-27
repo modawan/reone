@@ -153,7 +153,6 @@ void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
     }
     // Built in the order the model gives its nodes their index.
     auto &built = *_nodes.emplace_back(std::move(sceneNode));
-    _nodeByName[node.name()] = &built;
 
     if (node.isReference()) {
         auto reference = node.reference();
@@ -171,7 +170,8 @@ void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
                     }
                 });
                 _numMeshes += refModelNode->_numMeshes;
-                attach(node.name(), std::move(refModelNode));
+                auto *worn = refModelNode.get();
+                link(built, std::move(refModelNode), worn);
             }
         }
     }
@@ -313,14 +313,9 @@ ModelNodeSceneNode *ModelSceneNode::getNodeByIndex(uint32_t index) {
     return index < _nodes.size() ? _nodes[index].get() : nullptr;
 }
 
-ModelNodeSceneNode *ModelSceneNode::getNodeByNumber(uint16_t number) {
-    auto it = std::ranges::find(_nodes, number, [](const auto &node) { return node->modelNode().number(); });
-    return it != _nodes.end() ? it->get() : nullptr;
-}
-
 ModelNodeSceneNode *ModelSceneNode::getNodeByName(const std::string &name) {
-    auto it = _nodeByName.find(name);
-    return it != _nodeByName.end() ? it->second : nullptr;
+    const auto node = _model->getNodeByName(name);
+    return node ? getNodeByIndex(node->index()) : nullptr;
 }
 
 Hook ModelSceneNode::findHook(const std::string &name) {
@@ -798,8 +793,8 @@ static constexpr float kMaxLookAtArc = 89.0f;
 static constexpr float kMinLookLength = 1e-4f;
 
 bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV, bool returnViaRest) {
-    auto node = _nodeByName.find(bone);
-    if (node == _nodeByName.end()) {
+    const auto *node = getNodeByName(bone);
+    if (!node) {
         endLookAt();
         return false;
     }
@@ -810,9 +805,9 @@ bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV
     look.returnViaRest = returnViaRest;
     // The turn starts from wherever the bone is now.
     NodePose pose;
-    splitNodePose(node->second->localTransform(), pose);
+    splitNodePose(node->localTransform(), pose);
     look.rotation = pose.rotation;
-    look.point = glm::vec3(node->second->absoluteTransform()[3]);
+    look.point = node->origin();
     _lookAt = std::move(look);
     return true;
 }
@@ -843,12 +838,12 @@ void ModelSceneNode::applyLookAt(float dt) {
     }
     R_PROFILE_ZONE("ModelSceneNode::applyLookAt");
     // A model without the bone ends the look.
-    auto node = _nodeByName.find(_lookAt->bone);
-    if (node == _nodeByName.end()) {
+    auto *node = getNodeByName(_lookAt->bone);
+    if (!node) {
         _lookAt.reset();
         return;
     }
-    auto &bone = *node->second;
+    auto &bone = *node;
     auto &look = *_lookAt;
     // The look turns the bone; it keeps the bone's place and size. A bone with
     // no size keeps the look's turn.
@@ -1530,7 +1525,6 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
     _sceneGraph.forget(*this);
     dropLinks();
     _children.clear();
-    _nodeByName.clear();
     _meshes.clear();
     _lights.clear();
     _emitters.clear();
@@ -1548,7 +1542,7 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
 
     // A look carries over, turned as it was, to a model with its bone, and
     // ends on one without.
-    if (_lookAt && _nodeByName.find(_lookAt->bone) == _nodeByName.end()) {
+    if (_lookAt && !getNodeByName(_lookAt->bone)) {
         _lookAt.reset();
     }
 }
