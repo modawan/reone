@@ -45,7 +45,7 @@ struct GameOptions {
      * How many completed loads a model or texture nothing uses is kept
      * through without being asked for; 0 keeps everything.
      */
-    int resourceWindow {0};
+    int resourceWindow {4};
     MenuPresentation menuPresentation;
     AutoPauseOptions autoPause;
     /** How the mouse turns the camera. */
