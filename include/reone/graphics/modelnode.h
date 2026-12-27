@@ -211,6 +211,8 @@ public:
     bool isLight() const { return static_cast<bool>(_light); }
     bool isEmitter() const { return static_cast<bool>(_emitter); }
     bool isReference() const { return static_cast<bool>(_reference); }
+    /** Whether it is a bone, a hook or the like: neither a mesh, a light nor an emitter. */
+    bool isDummy() const { return !_mesh && !_light && !_emitter; }
     bool isSkinMesh() const { return _mesh && _mesh->skin; }
     bool isDanglymesh() const { return _mesh && _mesh->danglymesh; }
     bool isAABBMesh() const { return _mesh && _mesh->aabbTree; }
