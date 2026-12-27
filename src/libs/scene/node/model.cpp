@@ -858,7 +858,7 @@ void ModelSceneNode::applyLookAt(float dt) {
         // A look that returns via rest first turns the bone back to rest. The
         // bone then eases from where the look left it into its animated pose,
         // and is let go. A bone no clip has moved still shows what the look last
-        // set; its animated pose is then rest.
+        // set, and goes back to where the model has it.
         look.returnTime += dt;
         const glm::quat rest {1.0f, 0.0f, 0.0f, 0.0f};
         const float turnTime = look.returnViaRest ? kLookAtBlendTime : 0.0f;
@@ -867,7 +867,7 @@ void ModelSceneNode::applyLookAt(float dt) {
             look.rotation = glm::slerp(look.returnFrom, rest, look.returnTime / turnTime);
         } else {
             release = std::min(1.0f, (look.returnTime - turnTime) / kLookAtBlendTime);
-            const glm::quat animated = bone.localTransform() == look.lastSet ? rest : shown.rotation;
+            const glm::quat animated = bone.localTransform() == look.lastSet ? bone.modelNode().restOrientation() : shown.rotation;
             look.rotation = glm::slerp(look.returnViaRest ? rest : look.returnFrom, animated, release);
         }
         turnBone();
