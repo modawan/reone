@@ -66,17 +66,19 @@ public:
      * held, and get gives it without reading anything. Waits for a worker
      * that is decoding one of them now.
      */
-    virtual void load(const graphics::Model &model) {}
+    virtual void load(const std::shared_ptr<graphics::Model> &model) {}
 
     /**
      * As load, without waiting for a worker and for no longer than until: a
      * texture a worker is still decoding is passed over, and what is left
      * when the time is up is left. A caller with a frame to give back asks
-     * this, and comes back.
+     * this, and comes back: with the model it asked for, or with any that
+     * shares it. Another model is taken in by its own names, though it has
+     * the name of the first, or is made where the first was.
      *
      * @return whether every one of the textures is held now
      */
-    virtual bool poll(const graphics::Model &model, std::chrono::steady_clock::time_point until) { return true; }
+    virtual bool poll(const std::shared_ptr<graphics::Model> &model, std::chrono::steady_clock::time_point until) { return true; }
 
     /**
      * Ends what was decoded ahead for a load: the load has asked for every
@@ -285,8 +287,8 @@ public:
 
     std::shared_ptr<graphics::Texture> get(const std::string &resRef, graphics::TextureUsage usage = graphics::TextureUsage::Default) override;
     std::optional<std::shared_ptr<graphics::Texture>> poll(const std::string &resRef, graphics::TextureUsage usage) override;
-    void load(const graphics::Model &model) override;
-    bool poll(const graphics::Model &model, std::chrono::steady_clock::time_point until) override;
+    void load(const std::shared_ptr<graphics::Model> &model) override;
+    bool poll(const std::shared_ptr<graphics::Model> &model, std::chrono::steady_clock::time_point until) override;
     using ITextures::poll;
     void endPreparation() override;
 
@@ -334,16 +336,19 @@ private:
     DecodedCache<Key, graphics::Texture, TexturePreparation::KeyHash> _cache;
     std::shared_ptr<TexturePreparation> _preparation;
     /**
-     * The textures of a model that a caller is to come back for, by the
-     * model: those not yet looked at and those still being decoded. Kept
-     * for the length of one load, which holds the models it comes back for.
+     * The textures of a model that a caller is to come back for: those not
+     * yet looked at and those still being decoded. By the model as those
+     * that share it know it, which holds no model here and is no other
+     * model's while the list stands: not one of the same name, nor one made
+     * at the address of a model that is gone. Kept for the length of one
+     * load.
      */
-    std::unordered_map<const graphics::Model *, std::vector<Key>> _left;
+    std::map<std::weak_ptr<const graphics::Model>, std::vector<Key>, std::owner_less<>> _left;
     /** What textures decoded where they were asked for hold while textures are decoded ahead: counted, not limited. */
     std::shared_ptr<MemoryBudget> _memoryDecodedHere {std::make_shared<MemoryBudget>(std::numeric_limits<std::uint64_t>::max())};
 
     std::optional<std::shared_ptr<graphics::Texture>> resolve(const Key &key, bool wait);
-    bool resolve(const graphics::Model &model, bool wait, std::optional<std::chrono::steady_clock::time_point> until);
+    bool resolve(const std::shared_ptr<graphics::Model> &model, bool wait, std::optional<std::chrono::steady_clock::time_point> until);
     std::shared_ptr<graphics::Texture> decodeHere(const Key &key, ResourceReads &reads);
     void giveToDevice(graphics::Texture &texture);
 };

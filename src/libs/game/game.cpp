@@ -3119,12 +3119,12 @@ bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_cloc
             }
             if (until) {
                 auto model = models.poll(room->name);
-                if (!model || (*model && !textures.poll(**model, *until))) {
+                if (!model || (*model && !textures.poll(*model, *until))) {
                     ++room;
                     continue;
                 }
             } else if (auto model = models.get(room->name)) {
-                textures.load(*model);
+                textures.load(model);
             }
             room = load.rooms.erase(room);
             showLoadProgress(load.name, _loadScreenProgress);

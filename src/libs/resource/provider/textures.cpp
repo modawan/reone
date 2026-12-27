@@ -881,11 +881,11 @@ std::optional<std::shared_ptr<Texture>> Textures::poll(const std::string &resRef
     return resolve(Key {boost::to_lower_copy(resRef), usage}, false);
 }
 
-void Textures::load(const Model &model) {
+void Textures::load(const std::shared_ptr<Model> &model) {
     resolve(model, true, std::nullopt);
 }
 
-bool Textures::poll(const Model &model, std::chrono::steady_clock::time_point until) {
+bool Textures::poll(const std::shared_ptr<Model> &model, std::chrono::steady_clock::time_point until) {
     return resolve(model, false, until);
 }
 
@@ -942,13 +942,16 @@ std::optional<std::shared_ptr<Texture>> Textures::resolve(const Key &key, bool w
 // the order a scene asks for them. A caller that comes back goes on with
 // those it was left with, and no name is looked at twice: a model with more
 // names than one step can look at would otherwise never be done with.
-bool Textures::resolve(const Model &model, bool wait, std::optional<std::chrono::steady_clock::time_point> until) {
+bool Textures::resolve(const std::shared_ptr<Model> &model, bool wait, std::optional<std::chrono::steady_clock::time_point> until) {
+    if (!model) {
+        return true;
+    }
     std::vector<Key> names;
-    if (auto left = _left.find(&model); left != _left.end()) {
+    if (auto left = _left.find(model); left != _left.end()) {
         names = std::move(left->second);
         _left.erase(left);
     } else {
-        names = TexturePreparation::named(model);
+        names = TexturePreparation::named(*model);
     }
     std::vector<Key> still;
     auto one = [&](Key key) -> std::shared_ptr<Texture> {
@@ -975,7 +978,7 @@ bool Textures::resolve(const Model &model, bool wait, std::optional<std::chrono:
     if (still.empty()) {
         return true;
     }
-    _left.insert_or_assign(&model, std::move(still));
+    _left.insert_or_assign(model, std::move(still));
     return false;
 }
 
