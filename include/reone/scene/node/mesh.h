@@ -36,21 +36,8 @@ class ModelSceneNode;
 
 class MeshSceneNode : public ModelNodeSceneNode {
 public:
-    MeshSceneNode(
-        ModelSceneNode &model,
-        graphics::ModelNode &modelNode,
-        ISceneGraph &sceneGraph,
-        graphics::GraphicsServices &graphicsSvc,
-        audio::AudioServices &audioSvc,
-        resource::ResourceServices &resourceSvc) :
-        ModelNodeSceneNode(
-            model,
-            modelNode,
-            SceneNodeType::Mesh,
-            sceneGraph,
-            graphicsSvc,
-            audioSvc,
-            resourceSvc) {
+    MeshSceneNode(ModelSceneNode &model, graphics::ModelNode &modelNode) :
+        ModelNodeSceneNode(model, modelNode, SceneNodeType::Mesh) {
     }
 
     void init();
@@ -132,6 +119,7 @@ private:
         glm::vec3 velocity {0.0f};
     };
 
+    /** The swing of a dangly mesh. */
     struct DanglyMesh {
         std::vector<DanglyVertex> vertices;
         glm::vec3 prevWorldPos {0.0f};
@@ -141,29 +129,24 @@ private:
         float pendingTime {0.0f};
         /** How far into the next step the swing is drawn, from 0 to 1. */
         float stepFraction {0.0f};
-    } _dangly;
-
-    struct SaberVertex {
-        glm::vec3 position {0.0f};
-        glm::vec3 displacement {0.0f};
     };
 
+    /** The trail of a lightsaber's blade. */
     struct SaberMesh {
         glm::mat4 drawnTransform {1.0f};
         glm::mat4 prevTransform {1.0f};
         float trailSpan {0.0f};
-    } _saber;
+    };
 
     glm::vec2 _uvOffset {0.0f};
     float _alpha {1.0f};
     int _orderInModel {0};
     glm::vec3 _selfIllumColor {0.0f};
 
+    // Each only on a mesh of its kind.
+    std::unique_ptr<DanglyMesh> _dangly;
+    std::unique_ptr<SaberMesh> _saber;
     std::unique_ptr<ProjectedBeam> _projectedBeam;
-
-    // Kept between draws, so drawing a skinned or dangly mesh does not allocate.
-    std::vector<glm::mat4> _skinBones;
-    std::vector<glm::vec4> _danglyPositions;
 
     void initTextures();
     void initDanglyMesh();
@@ -172,8 +155,8 @@ private:
     std::shared_ptr<graphics::Texture> &nodeTexture(graphics::TextureUsage usage);
 
     bool isLightingEnabled() const;
-    /** Fills _skinBones with the skinning transforms of the bones, in this node's space. */
-    void buildSkinBoneTransforms();
+    /** The skinning transforms of the bones, in this node's space. The next call reuses what it returns. */
+    const std::vector<glm::mat4> &skinBoneTransforms() const;
     /** Draws the mesh, skinned or dangling as it is, with \p material. */
     void drawWithMaterial(IRenderPass &pass, graphics::Material &material);
     /** Adds \p texture to \p material as its main texture, at its current frame if it has frames. */

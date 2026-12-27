@@ -626,7 +626,7 @@ TEST(EmitterParticles, take_a_place_two_angles_and_a_speed_from_the_random_numbe
     const auto fountain = newRandomFountain();
     const auto model = test.scene->newModel(fountain, ModelUsage::Placeable);
     // The seed is arbitrary.
-    auto emitter = test.makeNode<EmitterSceneNode>(*model, *fountain->rootNode()->children().front(), VisualRandom(7));
+    const auto emitter = std::make_unique<EmitterSceneNode>(*model, *fountain->rootNode()->children().front(), VisualRandom(7));
     emitter->init();
 
     emitter->update(0.5f);

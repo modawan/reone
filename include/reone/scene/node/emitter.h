@@ -51,22 +51,8 @@ struct Particle {
 
 class EmitterSceneNode : public ModelNodeSceneNode {
 public:
-    EmitterSceneNode(
-        ModelSceneNode &model,
-        graphics::ModelNode &modelNode,
-        graphics::VisualRandom random,
-        ISceneGraph &sceneGraph,
-        graphics::GraphicsServices &graphicsSvc,
-        audio::AudioServices &audioSvc,
-        resource::ResourceServices &resourceSvc) :
-        ModelNodeSceneNode(
-            model,
-            modelNode,
-            SceneNodeType::Emitter,
-            sceneGraph,
-            graphicsSvc,
-            audioSvc,
-            resourceSvc),
+    EmitterSceneNode(ModelSceneNode &model, graphics::ModelNode &modelNode, graphics::VisualRandom random) :
+        ModelNodeSceneNode(model, modelNode, SceneNodeType::Emitter),
         _random(random) {
     }
 

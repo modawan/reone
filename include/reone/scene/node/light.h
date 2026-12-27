@@ -28,21 +28,8 @@ class ModelSceneNode;
 
 class LightSceneNode : public ModelNodeSceneNode {
 public:
-    LightSceneNode(
-        ModelSceneNode &model,
-        graphics::ModelNode &modelNode,
-        ISceneGraph &sceneGraph,
-        graphics::GraphicsServices &graphicsSvc,
-        audio::AudioServices &audioSvc,
-        resource::ResourceServices &resourceSvc) :
-        ModelNodeSceneNode(
-            model,
-            modelNode,
-            SceneNodeType::Light,
-            sceneGraph,
-            graphicsSvc,
-            audioSvc,
-            resourceSvc) {
+    LightSceneNode(ModelSceneNode &model, graphics::ModelNode &modelNode) :
+        ModelNodeSceneNode(model, modelNode, SceneNodeType::Light) {
     }
 
     void init();

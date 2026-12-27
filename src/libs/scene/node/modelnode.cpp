@@ -19,6 +19,9 @@
 
 #include "reone/scene/node/model.h"
 
+using namespace reone::graphics;
+using namespace reone::resource;
+
 namespace reone {
 
 namespace scene {
@@ -33,6 +36,18 @@ glm::mat4 ModelNodeSceneNode::absoluteTransformInverse() const {
 
 glm::vec3 ModelNodeSceneNode::origin() const {
     return glm::vec3(absoluteTransform()[3]);
+}
+
+ISceneGraph &ModelNodeSceneNode::graph() const {
+    return _model.graph();
+}
+
+GraphicsServices &ModelNodeSceneNode::graphicsServices() const {
+    return _model._graphicsSvc;
+}
+
+ResourceServices &ModelNodeSceneNode::resourceServices() const {
+    return _model._resourceSvc;
 }
 
 } // namespace scene
