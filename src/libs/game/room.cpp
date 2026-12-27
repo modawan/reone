@@ -23,8 +23,8 @@
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/types.h"
 #include "reone/scene/node/grass.h"
+#include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
-#include "reone/scene/node/modelnode.h"
 
 #include "reone/game/object.h"
 
@@ -84,23 +84,15 @@ void Room::markStaticParts() {
     if (!_model) {
         return;
     }
-    // Nodes outside the animation root, a node named for the model with an
-    // "a" after it, are static.
+    // What is outside the animation root, a node named for the model with an "a"
+    // after it, doesn't move. A room can have several.
     const std::string animationRootName {_model->model().name() + "a"};
-    std::stack<std::reference_wrapper<const ModelNode>> nodes;
-    nodes.push(*_model->model().rootNode());
-    while (!nodes.empty()) {
-        const ModelNode &node = nodes.top();
-        nodes.pop();
-        if (node.name() == animationRootName) {
-            continue;
+    for (auto *mesh : _model->meshes()) {
+        const ModelNode *node = &mesh->modelNode();
+        while (node && node->name() != animationRootName) {
+            node = node->parent();
         }
-        if (auto *part = _model->findPart(node.name())) {
-            part->setStatic(true);
-        }
-        for (const auto &child : node.children()) {
-            nodes.push(*child);
-        }
+        mesh->setStatic(!node);
     }
     const auto animationRoot = _model->model().getNodeByName(animationRootName);
     _animationRoot = animationRoot != nullptr;
