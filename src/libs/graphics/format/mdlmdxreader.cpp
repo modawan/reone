@@ -52,9 +52,10 @@ static constexpr std::uint64_t kKeyframeBytesPerValue = sizeof(Keyframe<glm::qua
 // old and the new one at once.
 static constexpr std::uint64_t kGrowingArray = 3;
 
-// The model finds a node by name and by number: an entry in each of two
-// tables, a block of links, key and node each.
-static constexpr std::uint64_t kNodeLookupBytes = 2 * heapBytes(4 * sizeof(void *) + sizeof(std::string) + sizeof(std::shared_ptr<ModelNode>));
+// The model finds a node by name and by number, in a table each (a block of
+// links, key and node), and by index in an array.
+static constexpr std::uint64_t kNodeLookupBytes =
+    2 * heapBytes(4 * sizeof(void *) + sizeof(std::string) + sizeof(std::shared_ptr<ModelNode>)) + kGrowingArray * sizeof(std::shared_ptr<ModelNode>);
 
 // The model finds an animation by name: a block of a link, key and animation.
 static constexpr std::uint64_t kAnimationLookupBytes = heapBytes(2 * sizeof(void *) + sizeof(std::string) + sizeof(std::shared_ptr<Animation>));
