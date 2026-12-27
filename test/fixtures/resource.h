@@ -462,6 +462,29 @@ private:
     std::unique_ptr<ResourceServices> _services;
 };
 
+/** Whether a turn given to \p provider now lets go of nothing and is to be come back to. */
+template <class Provider>
+testing::AssertionResult heldBack(Provider &provider, DemandTime before) {
+    auto retired = provider.retire(before, std::chrono::steady_clock::time_point::max());
+    if (retired.released.entries != 0) {
+        return testing::AssertionFailure() << retired.released.entries << " let go of";
+    }
+    if (!retired.more) {
+        return testing::AssertionFailure() << "nothing let go of, and no more said to be left";
+    }
+    return testing::AssertionSuccess();
+}
+
+/** Whether a turn given to \p provider now lets go of the one resource nothing has asked for. */
+template <class Provider>
+testing::AssertionResult letsGoOfOne(Provider &provider, DemandTime before) {
+    auto retired = provider.retire(before, std::chrono::steady_clock::time_point::max());
+    if (retired.released.entries != 1 || retired.more) {
+        return testing::AssertionFailure() << retired.released.entries << " let go of, more " << retired.more;
+    }
+    return testing::AssertionSuccess();
+}
+
 } // namespace resource
 
 } // namespace reone

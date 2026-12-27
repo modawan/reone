@@ -423,8 +423,10 @@ struct TexturePreparation::State {
 TexturePreparation::TexturePreparation(IJobService &jobs,
                                        std::shared_ptr<MemoryBudget> budget,
                                        std::uint64_t world,
-                                       std::shared_ptr<const Held> held) :
-    _state(std::make_shared<State>(jobs, std::move(budget), world, std::move(held))) {
+                                       std::shared_ptr<const Held> held,
+                                       std::shared_ptr<const void> outstanding) :
+    _state(std::make_shared<State>(jobs, std::move(budget), world, std::move(held))),
+    _outstanding(std::move(outstanding)) {
 }
 
 TexturePreparation::~TexturePreparation() {
@@ -432,6 +434,8 @@ TexturePreparation::~TexturePreparation() {
 }
 
 void TexturePreparation::close() {
+    // Nothing is taken from it from here on, whoever holds it still.
+    _outstanding.reset();
     // A job still running keeps the table its slot is in: what the others
     // made is let go now, off the lock, and not when that job ends.
     std::vector<std::unique_ptr<Decoded>> made;
@@ -816,8 +820,20 @@ ResourceCost TextureCost::operator()(Texture &texture) const {
     return ResourceCost {pixels, pixels};
 }
 
-Residency Textures::residency() const {
-    return _cache.census([](const auto &entry) { return entry.value.use_count() > 1; });
+Residency Textures::residency(DemandTime before) const {
+    return _cache.census(before);
+}
+
+Retired Textures::retire(DemandTime before, std::chrono::steady_clock::time_point deadline) {
+    checkMainThread();
+    if (_preparation) {
+        // The load that takes it in counts on finding what the cache held,
+        // and one made elsewhere has no hold on that.
+        Retired retired;
+        retired.more = true;
+        return retired;
+    }
+    return _cache.retire(before, deadline);
 }
 
 void Textures::clear() {
@@ -842,7 +858,7 @@ std::shared_ptr<TexturePreparation> Textures::readAhead(std::uint64_t world,
     _cache.visit([&held](const Key &key, const auto &entry) {
         held->emplace(key, entry.reads.records());
     });
-    return std::make_shared<TexturePreparation>(*_jobs, std::move(budget), world, std::move(held));
+    return std::make_shared<TexturePreparation>(*_jobs, std::move(budget), world, std::move(held), _cache.hold());
 }
 
 void Textures::adopt(std::shared_ptr<TexturePreparation> preparation) {
@@ -905,8 +921,10 @@ bool Textures::poll(const std::shared_ptr<Model> &model, std::chrono::steady_clo
 // taken too: the game would find none either. Otherwise it is let go, and
 // the texture decoded as though it had never been.
 std::optional<std::shared_ptr<Texture>> Textures::resolve(const Key &key, bool wait) {
+    // Nothing is retired from under it.
+    const auto hold = _cache.hold();
     if (_preparation) {
-        if (auto cached = _cache.find(key)) {
+        if (auto cached = _cache.use(key)) {
             return cached->value;
         }
         auto look = _preparation->look(key, wait, &_resources);
