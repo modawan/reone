@@ -17,12 +17,15 @@
 
 #pragma once
 
-#include "aabb.h"
+#include <array>
+
 #include "types.h"
 
 namespace reone {
 
 namespace graphics {
+
+class AABB;
 
 class Camera {
 public:

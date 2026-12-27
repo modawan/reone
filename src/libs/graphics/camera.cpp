@@ -17,6 +17,8 @@
 
 #include "reone/graphics/camera.h"
 
+#include "reone/graphics/aabb.h"
+
 namespace reone {
 
 namespace graphics {
