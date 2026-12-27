@@ -2652,6 +2652,28 @@ TEST(ModelSceneNode, should_follow_the_new_lip_sync_of_a_replayed_talk) {
     expectShape(11);
 }
 
+// A head that looks at something stays on it as the body turns under it.
+TEST(ModelSceneNode, should_keep_looking_as_the_body_turns) {
+    TestScene test;
+    auto node = test.scene->newModel(makeHookedModel("body", {{"hturn_g", glm::vec3(0.0f)}}), ModelUsage::Creature);
+    // A look shows only while a clip plays.
+    holdNode(*node, "hturn_g", {});
+    const auto head = node->findHook("hturn_g");
+    const float angle = glm::radians(20.0f);
+    ASSERT_TRUE(node->beginLookAt("hturn_g", 60.0f, 30.0f, false));
+    node->setLookAtPoint(glm::vec3(-10.0f * std::sin(angle), 10.0f * std::cos(angle), 0.0f));
+    for (int frame = 0; frame < 120; ++frame) {
+        node->update(kReferenceFrameTime);
+    }
+    ASSERT_NEAR(20.0f, degreesFaced(head.transform()), 0.1f);
+
+    for (int frame = 1; frame <= 5; ++frame) {
+        node->setLocalTransform(glm::rotate(glm::mat4(1.0f), glm::radians(4.0f * frame), glm::vec3(0.0f, 0.0f, 1.0f)));
+        node->update(kReferenceFrameTime);
+        EXPECT_NEAR(20.0f, degreesFaced(head.transform()), 0.1f) << frame;
+    }
+}
+
 TEST(ModelSceneNode, a_look_at_ends_when_a_new_model_has_no_such_bone) {
     // given
     TestScene test;

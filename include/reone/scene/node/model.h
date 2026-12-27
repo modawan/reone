@@ -511,6 +511,7 @@ private:
         float returnTime {0.0f};
         glm::quat rotation {1.0f, 0.0f, 0.0f, 0.0f};
         glm::quat returnFrom {1.0f, 0.0f, 0.0f, 0.0f};
+        std::optional<glm::mat4> hungAt; /**< where in the world what the bone hangs from was as the look last turned it */
     };
 
     std::shared_ptr<graphics::Model> _model;
