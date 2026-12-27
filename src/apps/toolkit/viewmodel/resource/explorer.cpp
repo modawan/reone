@@ -856,7 +856,7 @@ void ResourceExplorerViewModel::onResourcesListBoxDoubleClick(const ResourcesIte
                 bool container;
                 if (file.is_directory() || kFilesArchiveExtensions.count(extension) > 0) {
                     container = true;
-                } else if (file.is_regular_file() && getResTypeByExt(extension.substr(1), false) != ResType::Invalid) {
+                } else if (file.is_regular_file() && !extension.empty() && getResTypeByExt(extension.substr(1), false) != ResType::Invalid) {
                     container = false;
                 } else {
                     continue;
