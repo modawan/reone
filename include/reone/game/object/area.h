@@ -26,7 +26,6 @@
 #include "reone/game/areamapstate.h"
 #include "reone/game/minigame.h"
 #include "reone/game/transitioncandidate.h"
-#include "reone/graphics/aabb.h"
 #include "reone/graphics/texture.h"
 #include "reone/graphics/types.h"
 #include "reone/input/event.h"
@@ -53,6 +52,12 @@ namespace reone {
 namespace audio {
 
 class AudioSource;
+
+}
+
+namespace graphics {
+
+class AABB;
 
 }
 
