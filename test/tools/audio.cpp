@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include "reone/audio/clip.h"
+#include "reone/resource/typeutil.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/stream/memoryoutput.h"
@@ -40,12 +41,27 @@ ByteBuffer pcmWavOf(const AudioClip &clip) {
 
 } // namespace
 
+TEST(AudioTool, should_know_a_sound_by_the_type_of_its_resource) {
+    for (auto type : {ResType::Wav, ResType::Mp3, ResType::Flac, ResType::Ogg}) {
+        EXPECT_TRUE(AudioTool::isSound(type)) << getExtByResType(type);
+    }
+    EXPECT_FALSE(AudioTool::isSound(ResType::Lip));
+
+    // Bytes that do not say what they are are taken as the name says, and are
+    // not a FLAC or an Ogg.
+    ByteBuffer unclear(64, '\x55');
+    for (auto type : {ResType::Flac, ResType::Ogg}) {
+        MemoryInputStream sound(unclear);
+        EXPECT_THROW(AudioTool::decode(sound, type), ValidationException) << getExtByResType(type);
+    }
+}
+
 TEST(AudioTool, should_decode_a_sound_by_its_bytes_whatever_its_name) {
     const FlacLayout layout {2, 24, 48000};
     auto samples = flacTestSamples(layout, 1000);
     auto flac = flacOf(layout, samples, 400);
 
-    for (auto type : {ResType::Wav, ResType::Mp3}) {
+    for (auto type : {ResType::Wav, ResType::Mp3, ResType::Flac, ResType::Ogg}) {
         MemoryInputStream sound(flac);
         auto clip = AudioTool::decode(sound, type);
 
@@ -57,6 +73,18 @@ TEST(AudioTool, should_decode_a_sound_by_its_bytes_whatever_its_name) {
             given.insert(given.end(), frame.samples.begin(), frame.samples.end());
         }
         EXPECT_EQ(flacDecoded(layout, samples), given);
+    }
+}
+
+TEST(AudioTool, should_say_that_a_sound_is_cut_off) {
+    std::string cutOff("RIFF\x24\0\0\0WAVEfmt ", 16);
+    MemoryInputStream sound(cutOff);
+
+    try {
+        AudioTool::decode(sound, ResType::Wav);
+        FAIL() << "a WAV that is cut off was decoded";
+    } catch (const ValidationException &e) {
+        EXPECT_STREQ("Sound is cut off", e.what());
     }
 }
 

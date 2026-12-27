@@ -53,7 +53,7 @@ public:
      *
      * @return the sound; null when it holds none
      * @throws ValidationException when it is of a kind the engine does not
-     *         play, or longer than a clip may be
+     *         play, cut off, or longer than a clip may be
      */
     static std::shared_ptr<audio::AudioClip> decode(IInputStream &sound, resource::ResType type);
 
