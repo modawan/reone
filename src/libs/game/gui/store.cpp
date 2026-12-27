@@ -72,6 +72,10 @@ void StoreGUI::onGUILoaded() {
     configureItemList(*_controls.LB_INVITEMS);
     _controls.LB_DESCRIPTION->setProtoMatchContent(true);
     _controls.LB_DESCRIPTION->setOwnSound(true);
+    // The list shown holds the keyboard; the buttons never take it.
+    _controls.BTN_Cancel->setTakesKeyboardOnHover(false);
+    _controls.BTN_Examine->setTakesKeyboardOnHover(false);
+    _controls.BTN_Accept->setTakesKeyboardOnHover(false);
 
     _controls.BTN_Cancel->setOnClick([this]() {
         close();
@@ -94,6 +98,9 @@ void StoreGUI::onGUILoaded() {
         _controls.BTN_WEAPONS->setOnClick([this]() { setFilter(Filter::Weapons); });
         _controls.BTN_ARMOR->setOnClick([this]() { setFilter(Filter::Armor); });
         _controls.BTN_MISC->setOnClick([this]() { setFilter(Filter::Misc); });
+        for (const auto &filter : {_controls.BTN_ALL, _controls.BTN_WEAPONS, _controls.BTN_ARMOR, _controls.BTN_MISC}) {
+            filter->setTakesKeyboardOnHover(false);
+        }
     }
 }
 
@@ -154,6 +161,7 @@ void StoreGUI::showBuyList() {
     _controls.BTN_Examine->setTextMessage(_game.getInterfaceText(kShowSellListStrRef));
     _controls.LBL_COST->setTextMessage(_game.getInterfaceText(kItemCostStrRef));
     listShopItems();
+    _gui->setActiveControl(*_controls.LB_SHOPITEMS);
 }
 
 void StoreGUI::showSellList() {
@@ -165,6 +173,7 @@ void StoreGUI::showSellList() {
     _controls.BTN_Examine->setTextMessage(_game.getInterfaceText(kShowBuyListStrRef));
     _controls.LBL_COST->setTextMessage(_game.getInterfaceText(kItemValueStrRef));
     listInventoryItems();
+    _gui->setActiveControl(*_controls.LB_INVITEMS);
 }
 
 void StoreGUI::toggleLists() {
