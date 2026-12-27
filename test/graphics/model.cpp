@@ -25,6 +25,14 @@
 using namespace reone;
 using namespace reone::graphics;
 
+namespace {
+
+std::shared_ptr<Animation> clipNamed(const std::string &name) {
+    return newClip(name, 1.0f, 0.0f, "root_node", makeNode(0, "root_node", false, nullptr), std::vector<Animation::Event>());
+}
+
+} // namespace
+
 // A node's index follows the depth-first order in which a skin names its
 // bones, so a branch comes in full before the next one.
 TEST(Model, should_give_its_nodes_in_depth_first_order_by_their_index) {
@@ -39,4 +47,33 @@ TEST(Model, should_give_its_nodes_in_depth_first_order_by_their_index) {
     for (uint32_t i = 0; i < model.nodes().size(); ++i) {
         EXPECT_EQ(i, model.nodes()[i]->index()) << model.nodes()[i]->name();
     }
+}
+
+TEST(Model, should_scale_a_clip_by_each_model_before_its_owner) {
+    auto own = clipNamed("own");
+    auto mid = clipNamed("mid");
+    auto far = clipNamed("far");
+    auto top = newScaledModel("top", {far}, 5.0f);
+    auto super = newScaledModel("super", {mid}, 3.0f, top);
+    auto model = newScaledModel("model", {own}, 2.0f, super);
+
+    EXPECT_EQ(1.0f, model->animationScaleFor(*own));
+    EXPECT_EQ(2.0f, model->animationScaleFor(*mid));
+    EXPECT_EQ(6.0f, model->animationScaleFor(*far));
+}
+
+// A clip kept from a model that is gone, asked of the model read again
+// under its name: the new chain has a clip of that name, and it is another.
+TEST(Model, should_have_no_scale_for_a_clip_none_of_its_chain_owns) {
+    auto kept = clipNamed("walk");
+    {
+        auto super = newScaledModel("super", {kept}, 3.0f);
+        auto body = newScaledModel("body", {}, 2.0f, super);
+        ASSERT_EQ(2.0f, body->animationScaleFor(*kept));
+    }
+    auto super = newScaledModel("super", {clipNamed("walk")}, 3.0f);
+    auto body = newScaledModel("body", {}, 2.0f, super);
+
+    EXPECT_EQ(std::nullopt, body->animationScaleFor(*kept));
+    EXPECT_EQ(2.0f, body->animationScaleFor(*body->getAnimation("walk")));
 }

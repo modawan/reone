@@ -81,9 +81,11 @@ public:
      * The scale of the positions of \p animation, played by this model: the
      * product of the animation scales of each model of the supermodel chain
      * that comes before the model that owns it. An animation of this model
-     * plays unscaled. \p animation must belong to a model of the chain.
+     * plays unscaled. None for an animation no model of the chain owns: the
+     * scale is the chain's to give, so whoever keeps such an animation to
+     * play it later keeps the scale of the chain it took it from with it.
      */
-    float animationScaleFor(const Animation &animation) const;
+    std::optional<float> animationScaleFor(const Animation &animation) const;
 
     const std::unordered_map<std::string, std::shared_ptr<Animation>> &animations() const {
         return _animations;

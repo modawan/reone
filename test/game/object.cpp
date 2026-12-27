@@ -2968,9 +2968,73 @@ TEST(DialogGUI, should_take_a_held_clip_of_the_creatures_own_chain_from_its_new_
 
     ASSERT_EQ(node->animationChannels().size(), 1);
     EXPECT_EQ(node->animationChannels().front().anim, newClip);
-    EXPECT_FLOAT_EQ(node->animationChannels().front().properties.scale, 2.0f);
+    EXPECT_EQ(node->animationChannels().front().properties.scale, 2.0f);
     EXPECT_FLOAT_EQ(node->animationChannels().front().time, 0.4f);
     EXPECT_TRUE(player->isStuntMode());
+}
+
+// A loop the conversation gives of the creature's own clip is the creature's
+// by name: on a body shown since, it is that body's clip of the name, at that
+// body's scale. The creature's own change of body poses it anew before it
+// can return to the loop, so the body is changed under it here.
+TEST(Creature, should_return_to_a_conversation_loop_of_its_own_chain_on_the_body_it_has_by_then) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto oldLoop = makeAnimation("cut001w");
+    auto creature = scene.newCreature(game, engine, 1, "npc", makeModel("body_a", {oldLoop, makeAnimation("cpause1")}));
+    auto node = modelNodeOf(creature);
+    ASSERT_TRUE(creature->playExternalAnimation(oldLoop, scene::AnimationProperties::fromFlags(scene::AnimationFlags::loop)));
+    ASSERT_EQ(node->animationChannels().front().anim, oldLoop);
+
+    // The new body's clips are its supermodel's, which the body scales by 2.
+    auto newLoop = makeAnimation("cut001w");
+    auto bow = makeAnimation("bow");
+    auto replacement = std::make_shared<graphics::Model>(
+        "body_b",
+        graphics::MdlClassification::other,
+        std::make_shared<graphics::ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr),
+        std::vector<std::shared_ptr<graphics::Animation>> {},
+        "body_b_super",
+        2.0f);
+    replacement->setSuperModel(makeModel("body_b_super", {newLoop, bow, makeAnimation("cpause1")}));
+    node->setModel(replacement);
+
+    // A one-shot ends in the loop.
+    ASSERT_TRUE(creature->playAnimation(bow, scene::AnimationProperties()));
+    node->update(1.5f);
+    creature->update(0.0f);
+
+    ASSERT_FALSE(node->animationChannels().empty());
+    EXPECT_EQ(node->animationChannels().front().anim, newLoop);
+    EXPECT_EQ(node->animationChannels().front().properties.scale, 2.0f);
+}
+
+// A loop of another model's clip is that clip, at the scale it came with,
+// whatever body the creature returns to it on.
+TEST(Creature, should_return_to_a_conversation_loop_of_another_model_as_it_came) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto bow = makeAnimation("bow");
+    auto creature = scene.newCreature(game, engine, 1, "npc", makeModel("body_a", {makeAnimation("cut001w"), bow, makeAnimation("cpause1")}));
+    auto node = modelNodeOf(creature);
+    auto stuntLoop = makeAnimation("cut001w");
+    auto properties = scene::AnimationProperties::fromFlags(scene::AnimationFlags::loop);
+    properties.scale = 3.0f;
+    ASSERT_TRUE(creature->playExternalAnimation(stuntLoop, properties));
+
+    ASSERT_TRUE(creature->playAnimation(bow, scene::AnimationProperties()));
+    node->update(1.5f);
+    creature->update(0.0f);
+
+    ASSERT_FALSE(node->animationChannels().empty());
+    EXPECT_EQ(node->animationChannels().front().anim, stuntLoop);
+    EXPECT_EQ(node->animationChannels().front().properties.scale, 3.0f);
 }
 
 TEST(Creature, should_keep_lip_sync_going_across_a_model_swap) {

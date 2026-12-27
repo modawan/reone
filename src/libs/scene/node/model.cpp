@@ -591,8 +591,13 @@ void ModelSceneNode::playAnimation(const std::string &name, std::shared_ptr<LipA
 void ModelSceneNode::playAnimation(std::shared_ptr<Animation> anim, std::shared_ptr<LipAnimation> lipAnim, AnimationProperties properties) {
     // An animation of this model's chain plays at the chain's scale for it; a
     // caller playing an animation of another model gives that model's scale.
-    if (properties.scale == 0.0f) {
+    // One of another model that comes with none has no scale to play at.
+    if (!properties.scale) {
         properties.scale = _model->animationScaleFor(*anim);
+        if (!properties.scale) {
+            warn(LogChannel::Scene, "Animation %s is not of model %s and came with no scale: it is not played", anim->name(), _model->name());
+            return;
+        }
     }
 
     if (properties.flags & AnimationFlags::layer) {
@@ -624,7 +629,7 @@ void ModelSceneNode::playAnimation(std::shared_ptr<Animation> anim, std::shared_
             // state animation (for example, a lightsaber's "off" pose). The
             // attachment's own animation plays at its own chain's scale.
             auto attachedProperties = properties;
-            attachedProperties.scale = 0.0f;
+            attachedProperties.scale.reset();
             attachedModel.playAnimation(anim->name(), lipAnim, std::move(attachedProperties));
         });
     }
@@ -1241,7 +1246,7 @@ public:
     ClipSample(const ModelSceneNode::AnimationChannel &clip, float time) :
         _tree(clip.anim->tree()),
         _time(time),
-        _scale(clip.properties.scale),
+        _scale(*clip.properties.scale),
         _lips(clip.lipAnim != nullptr) {
         if (!_lips) {
             return;

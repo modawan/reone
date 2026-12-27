@@ -1681,7 +1681,7 @@ void Creature::updateModel() {
             cutsceneProperties.startTime = channel.time;
             if (model->model().getAnimation(channel.anim->name()) == channel.anim) {
                 cutsceneClip = replacement->getAnimation(channel.anim->name());
-                cutsceneProperties.scale = 0.0f;
+                cutsceneProperties.scale.reset();
             }
         }
     }
@@ -1698,7 +1698,7 @@ void Creature::updateModel() {
         talkLip = talk->lipAnim;
         talkProperties = talk->properties;
         talkProperties->startTime = talk->time;
-        talkProperties->scale = 0.0f;
+        talkProperties->scale.reset();
     }
     model->setModel(replacement);
     finalizeModel(*model);
@@ -5624,10 +5624,15 @@ bool Creature::playExternalAnimation(const std::shared_ptr<Animation> &anim, Ani
     // clips does.
     properties.flags |= AnimationFlags::external | AnimationFlags::propagate | bodyClipFlags(fireForget);
     bool started = doPlayAnimation(fireForget, [&]() {
-        if (!fireForget && !storeLoop(anim->name(), properties, false, source, anim)) {
+        auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
+        // A loop of the creature's own chain is held by its name, and is the
+        // clip of whatever body the creature has when it returns to it, at
+        // that body's scale. Only a clip of another model is held itself,
+        // with the scale it came with.
+        const bool own = model && model->model().getAnimation(anim->name()) == anim;
+        if (!fireForget && !storeLoop(anim->name(), properties, false, source, own ? nullptr : anim)) {
             return;
         }
-        auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
         if (model) {
             // The one-shot played again starts over. The ended one is still
             // the model's clip when no pause went on in its place (the stored

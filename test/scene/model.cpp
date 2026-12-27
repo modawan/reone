@@ -2528,6 +2528,71 @@ TEST(ModelSceneNode, should_keep_a_clip_alive_while_it_plays) {
     EXPECT_TRUE(kept.expired());
 }
 
+namespace {
+
+/** A clip that carries the root node from the origin to (1, 0, 0) over a second. */
+std::shared_ptr<Animation> newMovingClip(const std::string &name) {
+    auto root = makeNode(0, "root_node", false, nullptr);
+    root->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
+    root->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(1.0f, 0.0f, 0.0f));
+    return newClip(name, 1.0f, 0.0f, "root_node", root, std::vector<Animation::Event>());
+}
+
+float rootX(ModelSceneNode &node) {
+    return NamedNode(node, "root_node").localTransform()[3].x;
+}
+
+} // namespace
+
+// A clip kept from a model that is gone has no scale in the chain of the
+// model read again under its name. Played with none it is not played, and
+// what the model was playing goes on; with the scale it was taken at, it
+// plays at that.
+TEST(ModelSceneNode, should_play_a_clip_of_a_model_that_is_gone_only_with_the_scale_it_was_taken_at) {
+    TestScene test;
+    auto kept = newMovingClip("cut");
+    std::optional<float> taken;
+    {
+        auto gone = newScaledModel("body", {}, 3.0f, newScaledModel("super", {kept}, 1.0f));
+        taken = gone->animationScaleFor(*kept);
+    }
+    auto pause = newMovingClip("pause");
+    auto node = test.makeNode<ModelSceneNode>(
+        newScaledModel("body", {pause}, 3.0f, newScaledModel("super", {newMovingClip("cut")}, 1.0f)), ModelUsage::Creature);
+    node->init();
+    node->playAnimation("pause", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+
+    auto properties = AnimationProperties::fromFlags(AnimationFlags::loop);
+    node->playAnimation(kept, nullptr, properties);
+    ASSERT_EQ(1ll, node->animationChannels().size());
+    EXPECT_EQ(pause, node->animationChannels().front().anim);
+
+    properties.scale = taken;
+    node->playAnimation(kept, nullptr, properties);
+    node->update(0.5f);
+    ASSERT_EQ(1ll, node->animationChannels().size());
+    EXPECT_EQ(kept, node->animationChannels().front().anim);
+    EXPECT_NEAR(1.5f, rootX(*node), 1e-5);
+}
+
+// A scale of nothing is a scale: the clip of another model plays, and moves
+// nothing.
+TEST(ModelSceneNode, should_play_a_clip_of_another_model_at_a_scale_of_zero) {
+    TestScene test;
+    auto node = test.makeNode<ModelSceneNode>(newScaledModel("body", {}, 1.0f), ModelUsage::Creature);
+    node->init();
+    auto stunt = newMovingClip("cut");
+    auto properties = AnimationProperties::fromFlags(AnimationFlags::loop);
+    properties.scale = 0.0f;
+
+    node->playAnimation(stunt, nullptr, properties);
+    node->update(0.5f);
+
+    ASSERT_EQ(1ll, node->animationChannels().size());
+    EXPECT_EQ(stunt, node->animationChannels().front().anim);
+    EXPECT_NEAR(0.0f, rootX(*node), 1e-5);
+}
+
 TEST(ModelSceneNode, should_keep_lip_animation_alive_for_channel_lifetime) {
     // given
     TestScene test;

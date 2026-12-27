@@ -24,6 +24,7 @@
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/framebuffer.h"
 #include "reone/graphics/meshregistry.h"
+#include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/pbrtextures.h"
 #include "reone/graphics/shaderregistry.h"
@@ -225,6 +226,12 @@ std::shared_ptr<Animation> newClip(std::string name,
                                    std::string root,
                                    const std::shared_ptr<ModelNode> &rootNode,
                                    std::vector<Animation::Event> events);
+
+/** A model of a root node and the clips given, built on another when given, whose clips it plays at the scale given. */
+std::shared_ptr<Model> newScaledModel(const std::string &name,
+                                      std::vector<std::shared_ptr<Animation>> clips,
+                                      float scale,
+                                      std::shared_ptr<Model> super = nullptr);
 
 } // namespace graphics
 
