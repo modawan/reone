@@ -1189,9 +1189,6 @@ static constexpr int kLightsaberFirstCrystalSlot = 0;
 static constexpr int kLightsaberColourSlot = 1;
 static constexpr int kLightsaberSecondCrystalSlot = 2;
 
-// The button of a KotOR ranged weapon's first slot.
-static constexpr char kK1RangedFirstSlotButton[] = "BTN_UPGRADE41";
-
 // The 3D view: the light model whose hooks hold the camera and the item, and
 // the turn of an item standing on no hook.
 static constexpr char kUpgradeLightModel[] = "upgitem_light";
@@ -1477,22 +1474,21 @@ void ItemUpgradePanel::open(std::shared_ptr<Item> item,
     }
     linkSlotButtons();
     // TSL's opening leaves no control hilighted and none holding the keyboard;
-    // it titles the panel with the item and clears the slot texts. KotOR's
-    // first slot takes the keyboard from the control holding it since the
-    // last opening, and the slot texts keep what they showed until that slot
-    // is described, before the upgrades are placed, from what the slot
-    // records still hold.
+    // it titles the panel with the item and clears the slot texts. KotOR opens
+    // on the first slot, whose button takes the keyboard without a sound and
+    // describes it.
+    _gui->clearActiveControl();
     if (_game.isTSL()) {
         _gui->clearSelection();
-        _gui->clearActiveControl();
         _controls.LBL_TITLE->setTextMessage(_game.substituteLogTokens(_item->localizedName()));
         _controls.LBL_SLOTNAME->setTextMessage("");
         _controls.LBL_PROPERTY->setTextMessage("");
-    } else {
-        activateFirstSlot();
     }
     placeInstalledUpgrades();
     showSlots();
+    if (!_game.isTSL()) {
+        _gui->selectActiveControl(*_slots.front().button);
+    }
     refresh3D();
 }
 
@@ -1740,15 +1736,6 @@ void ItemUpgradePanel::placeInstalledUpgrades() {
             break;
         }
     }
-}
-
-// The first slot's button takes the keyboard and is selected without a sound,
-// which describes the slot; a button holding the keyboard already stays as it
-// is and describes nothing. A melee weapon's first slot is activated through a
-// ranged weapon's first button, which stays hidden and acts for the slot.
-void ItemUpgradePanel::activateFirstSlot() {
-    auto &button = _type == UpgradableType::Melee ? *_controls.slots.at(kK1RangedFirstSlotButton).first : *_slots.front().button;
-    _gui->selectActiveControl(button);
 }
 
 void ItemUpgradePanel::showSlots() {
