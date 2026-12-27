@@ -1257,7 +1257,7 @@ TEST_F(ModelsReadAhead, a_room_the_cache_holds_is_taken_in_with_a_texture_that_c
     _sources.addMemERF(erfWith("wall", ResType::Tga, tga(1)), ResourceOwner::Global);
     auto room = _models->get("room_a");
     ASSERT_TRUE(room);
-    _textures.load(*room);
+    _textures.load(room);
     ASSERT_EQ(1, _textures.get("wall", TextureUsage::MainTex)->width());
 
     // The destination's module has a wall of its own.
@@ -1272,7 +1272,7 @@ TEST_F(ModelsReadAhead, a_room_the_cache_holds_is_taken_in_with_a_texture_that_c
     auto taken = _models->poll("room_a");
     ASSERT_TRUE(taken);
     EXPECT_EQ(room, *taken);
-    EXPECT_TRUE(_textures.poll(**taken, std::chrono::steady_clock::now() + std::chrono::seconds(10)));
+    EXPECT_TRUE(_textures.poll(*taken, std::chrono::steady_clock::now() + std::chrono::seconds(10)));
     auto wall = _textures.get("wall", TextureUsage::MainTex);
     ASSERT_TRUE(wall);
     EXPECT_EQ(2, wall->width()) << "the wall the destination's module holds";
