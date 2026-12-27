@@ -2728,10 +2728,11 @@ TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
     // given
     TestScene test;
 
-    // The body's clip moves its root only.
+    // The body's clip moves its root only. The model has the head nod.
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
+    const glm::quat nod {glm::angleAxis(0.25f, glm::vec3(1.0f, 0.0f, 0.0f))};
     auto bodyRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, true, nullptr);
-    bodyRoot->addChild(std::make_shared<ModelNode>(1, "hturn_g", glm::vec3(0.0f), identity, true, bodyRoot.get()));
+    bodyRoot->addChild(std::make_shared<ModelNode>(1, "hturn_g", glm::vec3(0.0f), nod, true, bodyRoot.get()));
     auto animRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, false, nullptr);
     animRoot->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     std::vector<std::shared_ptr<Animation>> animations;
@@ -2745,7 +2746,7 @@ TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
     for (int frame = 0; frame < 60; ++frame) {
         modelSceneNode->update(1.0f / 60.0f);
     }
-    auto head = modelSceneNode->getNodeByName("hturn_g");
+    auto *head = modelSceneNode->getNodeByName("hturn_g");
     ASSERT_TRUE(head);
     ASSERT_LT(head->localTransform()[1].y, 0.9f);
 
@@ -2757,7 +2758,7 @@ TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
 
     // then
     EXPECT_FALSE(modelSceneNode->isLookingAt());
-    EXPECT_NEAR(1.0f, head->localTransform()[1].y, 1e-5);
+    EXPECT_LT(glm::distance(nod * glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(head->localTransform()[1])), 1e-5f);
 }
 
 // A look let go through rest, as TSL does, turns the head back to rest over a
