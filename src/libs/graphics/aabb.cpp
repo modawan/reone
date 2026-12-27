@@ -21,16 +21,15 @@ namespace reone {
 
 namespace graphics {
 
-void AABB::updateCorners() {
-    _corners.resize(8);
-    _corners[0] = {_min.x, _min.y, _min.z};
-    _corners[1] = {_min.x, _min.y, _max.z};
-    _corners[2] = {_min.x, _max.y, _min.z};
-    _corners[3] = {_min.x, _max.y, _max.z};
-    _corners[4] = {_max.x, _min.y, _min.z};
-    _corners[5] = {_max.x, _min.y, _max.z};
-    _corners[6] = {_max.x, _max.y, _min.z};
-    _corners[7] = {_max.x, _max.y, _max.z};
+std::array<glm::vec3, 8> AABB::corners() const {
+    return {{{_min.x, _min.y, _min.z},
+             {_min.x, _min.y, _max.z},
+             {_min.x, _max.y, _min.z},
+             {_min.x, _max.y, _max.z},
+             {_max.x, _min.y, _min.z},
+             {_max.x, _min.y, _max.z},
+             {_max.x, _max.y, _min.z},
+             {_max.x, _max.y, _max.z}}};
 }
 
 AABB AABB::operator*(const glm::mat4 &m) const {
@@ -39,7 +38,7 @@ AABB AABB::operator*(const glm::mat4 &m) const {
     }
     glm::vec3 min {std::numeric_limits<float>::max()};
     glm::vec3 max {std::numeric_limits<float>::lowest()};
-    for (auto &corner : _corners) {
+    for (const auto &corner : corners()) {
         glm::vec3 p = m * glm::vec4 {corner, 1.0f};
         min = glm::min(min, p);
         max = glm::max(max, p);
@@ -51,7 +50,6 @@ void AABB::reset() {
     _degenerate = true;
     _min = glm::vec3 {0.0f};
     _max = glm::vec3 {0.0f};
-    _corners.clear();
 }
 
 void AABB::expand(const glm::vec3 &p) {
@@ -59,28 +57,10 @@ void AABB::expand(const glm::vec3 &p) {
         _degenerate = false;
         _min = p;
         _max = p;
-        updateCorners();
         return;
     }
-    if (p.x < _min.x) {
-        _min.x = p.x;
-    }
-    if (p.y < _min.y) {
-        _min.y = p.y;
-    }
-    if (p.z < _min.z) {
-        _min.z = p.z;
-    }
-    if (p.x > _max.x) {
-        _max.x = p.x;
-    }
-    if (p.y > _max.y) {
-        _max.y = p.y;
-    }
-    if (p.z > _max.z) {
-        _max.z = p.z;
-    }
-    updateCorners();
+    _min = glm::min(_min, p);
+    _max = glm::max(_max, p);
 }
 
 void AABB::expand(const AABB &aabb) {
