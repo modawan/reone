@@ -1754,6 +1754,76 @@ TEST(Creature, turns_its_model_to_an_enemy_in_combat_at_a_set_speed) {
     EXPECT_NEAR(90.0f, ramp.modelTurn(), 0.01f);
 }
 
+// A turn takes a moment to get going, and ends where it is to without going past.
+TEST(Creature, gathers_speed_as_it_turns_and_settles) {
+    RampHarness ramp;
+    auto &creature = *ramp.creature;
+    creature.setFacing(0.0f);
+    creature.update(0.0f);
+    const auto turnOn = [&ramp]() {
+        ramp.passFrame(0.02f);
+        return ramp.modelTurn();
+    };
+
+    creature.setDesiredFacing(glm::half_pi<float>());
+    float turned = turnOn();
+    const float first = turned;
+    float fastest = 0.0f;
+    for (int i = 0; i < 100; ++i) {
+        const float next = turnOn();
+        EXPECT_GE(next, turned - 0.01f);
+        EXPECT_LE(next, 90.01f);
+        fastest = std::max(fastest, next - turned);
+        turned = next;
+    }
+
+    EXPECT_GT(first, 0.0f);
+    EXPECT_LT(first, 0.25f * fastest);
+    EXPECT_NEAR(90.0f, turned, 0.01f);
+}
+
+// The leader is told to turn only once, as by a script, and turns all the way.
+TEST(Creature, turns_all_the_way_as_the_leader_when_told_once) {
+    RampHarness ramp;
+    auto &game = *ramp.harness.game;
+    auto &creature = *ramp.creature;
+    // A leader without hit points, as one without a level is, is down and doesn't turn.
+    VitalityTestClass soldier(10);
+    creature.attributes().addClassLevels(soldier.clazz.get(), 1);
+    creature.setMaxHitPoints(10);
+    creature.setCurrentHitPoints(10);
+    game.party().addMember(kNpcPlayer, ramp.creature);
+    ASSERT_EQ(ramp.creature, game.party().getLeader());
+    creature.setFacing(0.0f);
+    creature.update(0.0f);
+
+    creature.turnTo(glm::half_pi<float>());
+    for (int i = 0; i < 100; ++i) {
+        ramp.passFrame(0.02f);
+    }
+
+    EXPECT_NEAR(90.0f, ramp.modelTurn(), 0.01f);
+}
+
+// One who keeps facing something that goes round him turns as evenly as it goes.
+TEST(Creature, turns_evenly_after_what_goes_round) {
+    static constexpr float kStep = 0.5f; // degrees
+    RampHarness ramp;
+    auto &creature = *ramp.creature;
+    creature.setFacing(0.0f);
+    creature.update(0.0f);
+    float turned = 0.0f;
+    for (int i = 1; i <= 100; ++i) {
+        creature.setDesiredFacing(glm::radians(i * kStep));
+        ramp.passFrame(0.016f);
+        const float next = ramp.modelTurn();
+        if (i > 50) {
+            EXPECT_NEAR(kStep, next - turned, 0.05f * kStep);
+        }
+        turned = next;
+    }
+}
+
 TEST(Creature, moved_in_a_cutscene_that_holds_it_at_the_origin_stands_there_once_that_ends) {
     ReflectionHarness harness("");
     auto creature = harness.newCreature();
