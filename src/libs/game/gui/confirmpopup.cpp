@@ -113,35 +113,37 @@ void ConfirmPopup::onGUILoaded() {
     _controls.LB_MESSAGE->setOwnSound(true);
     _controls.LB_MESSAGE->setItemsInteractive(false);
 
-    // The box as authored, centred in the authored canvas so the Scaled
-    // layout lands it mid-screen at any resolution. Every message is laid
-    // out from it.
-    centerRootInCanvas(kAuthoredCanvasWidth, kAuthoredCanvasHeight);
-
-    const int iconSize = static_cast<int>(std::lround(kIconSize * _gui->scale()));
     auto icon = _gui->newControl(ControlType::Label, kIconControlTag);
-    Control::Extent iconExtent;
-    iconExtent.width = iconSize;
-    iconExtent.height = iconSize;
-    icon->setExtent(std::move(iconExtent));
     // KotOR tiles the icon's art over the icon, measured at the layout's
     // scale; TSL stretches it.
-    icon->setPresentationScale(_gui->scale());
     icon->setBorderFillStyle(_game.isTSL() ? Control::Border::FillStyle::Stretch : Control::Border::FillStyle::Tile);
     icon->setSharpenBorderFillAlpha(true);
     icon->setVisible(false);
     _icon = std::shared_ptr<Control>(std::move(icon));
     _gui->addControlToFront(_icon, IGUI::ControlCoordinates::Screen);
 
-    _rootExtent = _gui->rootControl().extent();
-    _listExtent = _controls.LB_MESSAGE->extent();
     _messageFont = _controls.LB_MESSAGE->protoItem().text().baseFont;
     _messageAlign = _controls.LB_MESSAGE->protoItem().text().align;
-    _okExtent = _controls.BTN_OK->extent();
-    _cancelExtent = _controls.BTN_CANCEL->extent();
-    if (auto scrollBar = _controls.LB_MESSAGE->scrollBarOrNull()) {
-        _scrollBarExtent = scrollBar->extent();
-    }
+
+    // The GUI recomputes the child offset from the scaled root on every
+    // refresh. Capture the same layout before resizing the box for its text.
+    _gui->rootControl().setOnLayoutRefreshed([this]() {
+        _rootExtent = _gui->rootControl().extent();
+        _listExtent = _controls.LB_MESSAGE->extent();
+        _okExtent = _controls.BTN_OK->extent();
+        _cancelExtent = _controls.BTN_CANCEL->extent();
+        if (auto scrollBar = _controls.LB_MESSAGE->scrollBarOrNull()) {
+            _scrollBarExtent = scrollBar->extent();
+        }
+        const float scale = _gui->scale();
+        const int iconSize = static_cast<int>(std::lround(kIconSize * scale));
+        _icon->setPresentationScale(scale);
+        _icon->setExtent({0, 0, iconSize, iconSize});
+        if (_visible) {
+            layoutMessage();
+        }
+    });
+    centerRootInCanvas(kAuthoredCanvasWidth, kAuthoredCanvasHeight);
 }
 
 void ConfirmPopup::applyColors(const PopupColors &colors) {
