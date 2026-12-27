@@ -246,7 +246,9 @@ enum class KeyCode {
     GamepadLeftStickUp,
     GamepadLeftStickDown,
     GamepadLeftStickLeft,
-    GamepadLeftStickRight
+    GamepadLeftStickRight,
+    GamepadRightStickUp,
+    GamepadRightStickDown
 };
 
 struct KeyModifiers {
@@ -277,17 +279,21 @@ struct KeyEvent {
      * shortcut.
      */
     uint32_t character;
+    /** The controller's button that made the key, which may be another; Unknown for the keyboard's. */
+    KeyCode gamepadKey;
 
     KeyEvent(bool pressed,
              KeyCode code,
              uint16_t mod,
              bool repeat,
-             uint32_t character = 0) :
+             uint32_t character = 0,
+             KeyCode gamepadKey = KeyCode::Unknown) :
         pressed(pressed),
         code(code),
         mod(mod),
         repeat(repeat),
-        character(character) {
+        character(character),
+        gamepadKey(gamepadKey) {
     }
 };
 

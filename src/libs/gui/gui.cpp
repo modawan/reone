@@ -17,6 +17,7 @@
 
 #include "reone/gui/gui.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "reone/graphics/context.h"
@@ -59,7 +60,121 @@ namespace gui {
 static constexpr int kDragThreshold = 12;
 
 void GUI::load(const Gff &gui) {
-    auto guiParsed = resource::generated::parseGUI(gui);
+    loadParsed(resource::generated::parseGUI(gui));
+}
+
+void GUI::loadForController(const Gff &controller, const Gff &keyboard, const ControllerLayout &layout) {
+    if (layout.canvas) {
+        setResolution(layout.canvas->x, layout.canvas->y);
+        _controllerCanvas = layout.canvas;
+    }
+    // The pad passes over what does not show, as a message box's Cancel when it
+    // offers OK alone.
+    _arrowWalkVisibleOnly = true;
+    const auto own = resource::generated::parseGUI(keyboard);
+    const auto adapted = adaptControllerLayout(resource::generated::parseGUI(controller), own, layout);
+    for (const auto &control : adapted.CONTROLS) {
+        _controllerTags.insert(control.TAG);
+    }
+    for (const auto &control : own.CONTROLS) {
+        _controllerTags.erase(control.TAG);
+    }
+    loadParsed(adapted);
+    mindController(layout, true);
+    _stickPicture = findControl("LBL_RANALOG");
+}
+
+void GUI::mindController(const ControllerLayout &layout, bool shown) {
+    _forController = shown;
+    for (const auto &rule : layout.hints) {
+        // One without a button is a picture alone.
+        if (!shown && rule.button == input::KeyCode::Unknown) {
+            continue;
+        }
+        ButtonHint hint;
+        hint.button = rule.button;
+        hint.picture = shown ? findControl(rule.picture) : nullptr;
+        for (size_t i = 0; i < rule.controls.size(); ++i) {
+            auto control = findControl(rule.controls[i]);
+            auto focused = i < rule.focused.size() ? findControl(rule.focused[i]) : nullptr;
+            if (!control || (!rule.focused.empty() && !focused)) {
+                continue;
+            }
+            hint.controls.push_back(std::move(control));
+            if (focused) {
+                hint.focused.push_back(std::move(focused));
+            }
+        }
+        if (hint.controls.empty() && !rule.controls.empty()) {
+            continue;
+        }
+        if (hint.picture && !hint.controls.empty()) {
+            const auto &picture = hint.picture->authoredExtent();
+            const auto &control = hint.controls.front()->authoredExtent();
+            hint.offset = {picture.left - control.left, picture.top - control.top};
+        }
+        _buttonHints.push_back(std::move(hint));
+    }
+    // The links of a controller's layout are for its own controls.
+    static const std::vector<std::vector<std::string>> kNoColumns;
+    for (const auto &column : shown || layout.resRef.empty() ? layout.columns : kNoColumns) {
+        for (size_t i = 0; i < column.size(); ++i) {
+            const auto control = findControl(column[i]);
+            const auto below = findControl(column[(i + 1) % column.size()]);
+            const auto above = findControl(column[(i + column.size() - 1) % column.size()]);
+            if (control && below && above) {
+                control->setMoveTo(Control::MoveDirection::Down, below->id());
+                control->setMoveTo(Control::MoveDirection::Up, above->id());
+            }
+        }
+    }
+    if (layout.below) {
+        for (const auto &tag : layout.below->lists) {
+            if (auto list = std::dynamic_pointer_cast<ListBox>(findControl(tag))) {
+                _listsAbove.push_back(std::move(list));
+            }
+        }
+        for (const auto &tag : layout.below->buttons) {
+            if (auto button = findControl(tag)) {
+                _buttonsBelow.push_back(std::move(button));
+            }
+        }
+    }
+    for (const auto &tag : layout.scrolled) {
+        if (auto control = findControl(tag)) {
+            _stickScrolled.push_back(std::move(control));
+        }
+    }
+}
+
+std::shared_ptr<Control> GUI::stickScrolledList() const {
+    const auto list = std::find_if(_stickScrolled.begin(), _stickScrolled.end(), [](const auto &control) { return control->isVisible(); });
+    return list != _stickScrolled.end() ? *list : nullptr;
+}
+
+void GUI::updateButtonHints() {
+    if (_stickPicture) {
+        const auto list = std::dynamic_pointer_cast<ListBox>(stickScrolledList());
+        _stickPicture->setVisible(list && list->isOverflowing());
+    }
+    for (auto &hint : _buttonHints) {
+        if (!hint.picture || hint.controls.empty()) {
+            continue;
+        }
+        hint.picture->setVisible(std::any_of(hint.controls.begin(), hint.controls.end(), [](const auto &control) { return control->isVisible(); }));
+        const auto &beside = hint.controls.front()->extent();
+        auto extent = hint.picture->extent();
+        const int left = beside.left + static_cast<int>(hint.offset.x * scale());
+        const int top = beside.top + static_cast<int>(hint.offset.y * scale());
+        if (extent.left != left || extent.top != top) {
+            extent.left = left;
+            extent.top = top;
+            hint.picture->setExtent(std::move(extent));
+        }
+    }
+}
+
+void GUI::loadParsed(const resource::generated::GUI &guiParsed) {
     auto type = Control::getType(guiParsed);
     auto tag = Control::getTag(guiParsed);
     auto rootControl = newControl(type, tag);
@@ -434,9 +549,118 @@ static bool isButton(const Control &control) {
     }
 }
 
+bool GUI::pressHintedButton(input::KeyCode button) {
+    if (button == input::KeyCode::GamepadRightStickUp || button == input::KeyCode::GamepadRightStickDown) {
+        const auto list = stickScrolledList();
+        return list && list->handleMouseWheel(0, button == input::KeyCode::GamepadRightStickUp ? 1 : -1);
+    }
+    for (const auto &hint : _buttonHints) {
+        const auto control = hint.button == button ? hintedControl(hint) : nullptr;
+        if (control) {
+            debug(LogChannel::GUI, "Control clicked by controller: %s", control->tag());
+            onClick(control->tag());
+            control->handleClick(0, 0);
+            return true;
+        }
+    }
+    return false;
+}
+
+static std::shared_ptr<Control> clickable(const std::shared_ptr<Control> &control) {
+    return control->isVisible() && !control->isDisabled() && isButton(*control) ? control : nullptr;
+}
+
+void GUI::setChosenControl(const Control &control) {
+    for (auto &hint : _buttonHints) {
+        const auto chosen = std::find_if(hint.controls.begin(), hint.controls.end(), [&control](const auto &hinted) { return hinted.get() == &control; });
+        if (chosen != hint.controls.end()) {
+            hint.chosen = static_cast<size_t>(chosen - hint.controls.begin());
+        }
+    }
+}
+
+std::shared_ptr<Control> GUI::hintedControl(const ButtonHint &hint) const {
+    // South clicks the button below a list that holds the keyboard.
+    if (hint.button == input::KeyCode::GamepadSouth && _activeControl) {
+        const Control *active = &_activeControl->get();
+        const auto held = std::find_if(_buttonsBelow.begin(), _buttonsBelow.end(), [active](const auto &button) { return button.get() == active; });
+        if (held != _buttonsBelow.end()) {
+            return clickable(*held);
+        }
+    }
+    if (hint.controls.empty() || !hint.focused.empty()) {
+        if (!_activeControl) {
+            return nullptr;
+        }
+        const Control *active = &_activeControl->get();
+        const auto &among = hint.focused.empty() ? _controls : hint.focused;
+        const auto held = std::find_if(among.begin(), among.end(), [active](const auto &control) { return control.get() == active; });
+        if (held == among.end()) {
+            return nullptr;
+        }
+        return clickable(hint.focused.empty() ? *held : hint.controls[held - among.begin()]);
+    }
+    // Of several controls the next after the one chosen, round to that one.
+    for (size_t step = 1; step <= hint.controls.size(); ++step) {
+        if (auto control = clickable(hint.controls[(hint.chosen + step) % hint.controls.size()])) {
+            return control;
+        }
+    }
+    return nullptr;
+}
+
+// A held arrow stops at the end of the list, and at the last button.
+bool GUI::walkBelowList(const input::KeyEvent &key) {
+    const auto direction = moveDirectionOf(key.code);
+    if (_buttonsBelow.empty() || !_activeControl || !direction) {
+        return false;
+    }
+    // On a screen that is not a controller's, its arrows alone do.
+    if (!_forController && key.gamepadKey == input::KeyCode::Unknown) {
+        return false;
+    }
+    const auto list = std::find_if(_listsAbove.begin(), _listsAbove.end(), [](const auto &control) { return control->isVisible(); });
+    if (list == _listsAbove.end()) {
+        return false;
+    }
+    Control &active = _activeControl->get();
+    auto held = std::find_if(_buttonsBelow.begin(), _buttonsBelow.end(), [&active](const auto &button) { return button.get() == &active; });
+    if (held == _buttonsBelow.end() && (&active != list->get() || *direction != Control::MoveDirection::Down || !(*list)->isAtEnd())) {
+        return false;
+    }
+    if (key.repeat) {
+        return true;
+    }
+    std::shared_ptr<Control> next;
+    if (*direction == Control::MoveDirection::Down || *direction == Control::MoveDirection::Right) {
+        const auto from = held != _buttonsBelow.end() ? held + 1 : _buttonsBelow.begin();
+        const auto found = std::find_if(from, _buttonsBelow.end(), [](const auto &button) { return clickable(button) != nullptr; });
+        next = found != _buttonsBelow.end() ? *found : nullptr;
+    } else {
+        const auto found = std::find_if(std::make_reverse_iterator(held), _buttonsBelow.rend(), [](const auto &button) { return clickable(button) != nullptr; });
+        if (found != _buttonsBelow.rend()) {
+            next = *found;
+        } else if (*direction == Control::MoveDirection::Up && (*list)->getItemCount() > 0) {
+            next = *list;
+        }
+    }
+    if (next) {
+        onEntered(next->tag());
+        selectActiveControl(*next);
+    }
+    return true;
+}
+
 bool GUI::handleKeyDown(const input::KeyEvent &key) {
+    const bool scrolls = key.gamepadKey == input::KeyCode::GamepadRightStickUp || key.gamepadKey == input::KeyCode::GamepadRightStickDown;
+    if (key.gamepadKey != input::KeyCode::Unknown && (scrolls || !key.repeat) && pressHintedButton(key.gamepadKey)) {
+        return true;
+    }
     if (!_activeControl) {
         return false;
+    }
+    if (walkBelowList(key)) {
+        return true;
     }
     auto &control = _activeControl->get();
     const bool enter = key.code == input::KeyCode::Return || key.code == input::KeyCode::KeypadEnter;
@@ -877,6 +1101,7 @@ void GUI::update(float dt) {
 }
 
 void GUI::render() {
+    updateButtonHints();
     withRenderPass([this](IRenderPass &pass) {
         if (_background) {
             renderBackground(pass);

@@ -179,6 +179,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/gui/control/progressbar.cpp
     ${TESTS_SOURCE_DIR}/gui/control/border.cpp
     ${TESTS_SOURCE_DIR}/gui/control/slider.cpp
+    ${TESTS_SOURCE_DIR}/gui/controllerlayout.cpp
     ${TESTS_SOURCE_DIR}/gui/controlrender.cpp
     ${TESTS_SOURCE_DIR}/gui/gui.cpp
     ${TESTS_SOURCE_DIR}/gui/guiinput.cpp

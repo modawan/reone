@@ -19,6 +19,8 @@
 
 #include <algorithm>
 #include <functional>
+#include <set>
+#include <string>
 #include <unordered_set>
 
 #include "reone/graphics/di/services.h"
@@ -28,6 +30,7 @@
 #include "reone/resource/parser/gff/gui.h"
 
 #include "control.h"
+#include "controllerlayout.h"
 
 namespace reone {
 
@@ -39,6 +42,7 @@ class ISceneGraphs;
 
 namespace gui {
 
+class ListBox;
 class Tooltip;
 
 constexpr int kDefaultResolutionX = 640;
@@ -277,6 +281,14 @@ public:
      * Scaled mode with a panel wider than this takes the layout's own size.
      */
     virtual void setResolution(int x, int y) = 0;
+    /** The size of the screen a controller's layout, loaded in the place of the screen's own, is made for. */
+    virtual std::optional<glm::ivec2> controllerCanvas() const { return std::nullopt; }
+    /** Tells that \p control is the one chosen of those a controller's button goes through, which its next press goes on from. */
+    virtual void setChosenControl(const Control &control) {}
+    /** Whether the screen shows and minds a controller's buttons: with a layout made for one, or with its own. */
+    virtual bool isForController() const { return false; }
+    /** Whether the tag's control is only in the controller's layout loaded, so the screen knows nothing of it. */
+    virtual bool isOnlyForController(const std::string &tag) const { return false; }
     virtual void setScaling(ScalingMode scaling) = 0;
     virtual void setTextScale(float scale) = 0;
     /** Sets whether the image buttons loaded afterwards pulse their text while selected. */
@@ -378,6 +390,18 @@ public:
     }
 
     void load(const resource::Gff &gui) override;
+    /**
+     * Loads the layout \p layout makes of \p controller for a screen whose
+     * own is \p keyboard, and minds the controller's buttons it shows.
+     */
+    void loadForController(const resource::Gff &controller, const resource::Gff &keyboard, const ControllerLayout &layout);
+    /**
+     * Minds the controller's buttons that \p layout names for the controls
+     * loaded. With \p shown they are for a controller, and show the buttons.
+     * Without, they look and take the keyboard as they do without one, but
+     * that the columns of a layout without a name are linked either way.
+     */
+    void mindController(const ControllerLayout &layout, bool shown);
 
     bool handle(const input::Event &event) override;
     void update(float dt) override;
@@ -446,6 +470,11 @@ public:
         _resolutionX = x;
         _resolutionY = y;
     }
+
+    std::optional<glm::ivec2> controllerCanvas() const override { return _controllerCanvas; }
+    void setChosenControl(const Control &control) override;
+    bool isForController() const override { return _forController; }
+    bool isOnlyForController(const std::string &tag) const override { return _controllerTags.count(tag) > 0; }
 
     void setScaling(ScalingMode scaling) override {
         _scaling = scaling;
@@ -589,6 +618,32 @@ private:
     std::unordered_map<std::string, std::vector<std::reference_wrapper<Control>>> _controlTagToChildren;
     /** The control each control of the layout is placed in (its Obj_Parent), but the root's. */
     std::unordered_map<const Control *, Control *> _layoutParents;
+    /** A controller's button the layout shows (ControllerLayout::Hint). */
+    struct ButtonHint {
+        /** The picture of the button; none when the layout has none. */
+        std::shared_ptr<Control> picture;
+        /** The controls it goes with; with none, the one holding the keyboard. */
+        std::vector<std::shared_ptr<Control>> controls;
+        input::KeyCode button;
+        /** With any, the controls whose hold of the keyboard picks one of the others. */
+        std::vector<std::shared_ptr<Control>> focused;
+        /** Where the picture stands from the first control, in the layout. */
+        glm::ivec2 offset;
+        /** Of several controls, the one chosen (setChosenControl). */
+        size_t chosen {0};
+    };
+    std::vector<ButtonHint> _buttonHints;
+    bool _forController {false};
+    /** The lists the right stick scrolls. */
+    std::vector<std::shared_ptr<Control>> _stickScrolled;
+    /** The picture of the right stick, which shows while there is more of the list than fits. */
+    std::shared_ptr<Control> _stickPicture;
+    /** The lists, one of which shows, and the buttons below them, which the arrows go on to from a list's end. */
+    std::vector<std::shared_ptr<ListBox>> _listsAbove;
+    std::vector<std::shared_ptr<Control>> _buttonsBelow;
+    std::optional<glm::ivec2> _controllerCanvas;
+    /** The controls of a controller's layout that the screen's own lacks. */
+    std::set<std::string> _controllerTags;
 
     std::optional<std::reference_wrapper<Control>> _rootControl;
     std::optional<std::reference_wrapper<Control>> _selection;
@@ -633,7 +688,21 @@ private:
 
     // END GUI Colors
 
+    void loadParsed(const resource::generated::GUI &gui);
     void loadControl(const resource::generated::GUI_CONTROLS &gui);
+    /** Shows each hint's picture while a control it goes with shows, in its place beside the first. */
+    void updateButtonHints();
+    /** Whether \p key, an arrow, goes between the list that shows and the buttons below it, or from one of those to the next. */
+    bool walkBelowList(const input::KeyEvent &key);
+    /** The list the right stick scrolls: the first of those the layout names that shows; none without one. */
+    std::shared_ptr<Control> stickScrolledList() const;
+    /**
+     * Clicks what \p button is the hint of, if that shows and is enabled, or
+     * for the right stick scrolls its list; whether it did either.
+     */
+    bool pressHintedButton(input::KeyCode button);
+    /** The control a press of the hint's button clicks; none while there is nothing to click. */
+    std::shared_ptr<Control> hintedControl(const ButtonHint &hint) const;
 
     void onClick(const std::string &control) {
         if (_eventListener) {

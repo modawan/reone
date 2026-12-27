@@ -72,7 +72,9 @@ void StoreGUI::onGUILoaded() {
     configureItemList(*_controls.LB_INVITEMS);
     _controls.LB_DESCRIPTION->setProtoMatchContent(true);
     _controls.LB_DESCRIPTION->setOwnSound(true);
-    // The list shown holds the keyboard; the buttons never take it.
+    // The list shown holds the keyboard. The pointer never gives it to the
+    // buttons; a controller's arrows do, and each lights while it has it.
+    _gui->setHilightFollowsKeyboard(true);
     _controls.BTN_Cancel->setTakesKeyboardOnHover(false);
     _controls.BTN_Examine->setTakesKeyboardOnHover(false);
     _controls.BTN_Accept->setTakesKeyboardOnHover(false);

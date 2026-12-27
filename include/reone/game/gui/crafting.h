@@ -282,6 +282,8 @@ private:
     void showView(View view);
     /** Highlights the current filter of each view. */
     void colourFilters();
+    /** The controller's button that goes through the filters goes on from the view's own. */
+    void chooseFilter();
 
     /**
      * Stocks the station from its table under the current group. A blank

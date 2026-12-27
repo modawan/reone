@@ -32,8 +32,9 @@ namespace game {
  * Each time the panel is put up it ignores its buttons for half a second,
  * showing them unready until then. Every button ends the game-over state. Load
  * Game and Last Save say so when there are no saves and leave the panel up, as
- * does Last Save when no save of the current character can be loaded. Only the
- * pointer presses its buttons: the keys do nothing on it.
+ * does Last Save when no save of the current character can be loaded. The
+ * pointer presses its buttons, and so does a controller; the keyboard does
+ * nothing on it.
  */
 class DeathDisplay : public GameGUI {
 public:

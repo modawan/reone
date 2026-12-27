@@ -175,7 +175,9 @@ void CharGenFeats::reset(bool levelUp, bool bonus, std::set<FeatType> originalFe
 }
 
 bool CharGenFeats::handle(const input::Event &event) {
-    return clickOnEnter(*this, event, "BTN_SELECT") || GameGUI::handle(event);
+    // A controller has West to choose the feat, and accepts with South.
+    const bool controller = event.type == input::EventType::KeyDown && event.key.gamepadKey != input::KeyCode::Unknown;
+    return clickOnEnter(*this, event, controller ? "BTN_ACCEPT" : "BTN_SELECT") || GameGUI::handle(event);
 }
 
 CreatureAttributes CharGenFeats::choiceAttributes() const {

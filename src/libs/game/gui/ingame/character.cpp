@@ -189,12 +189,16 @@ bool CharacterMenu::handle(const input::Event &event) {
             return true;
         }
         // Return opens the controlled character's level-up when the sheet
-        // offers it, with a click, and still goes to the sheet.
+        // offers it, with a click, and still goes to the sheet, but for a
+        // controller's South, which the sheet would take for the button's.
         if (event.type == input::EventType::KeyDown && !event.key.repeat &&
             (event.key.code == input::KeyCode::Return || event.key.code == input::KeyCode::KeypadEnter) &&
             levelUpOffered()) {
             playClickSound();
             _levelUpOpened = _game.openLevelUp();
+            if (event.key.gamepadKey != input::KeyCode::Unknown) {
+                return true;
+            }
         }
     } else if (event.type == input::EventType::KeyDown &&
                (event.key.code == input::KeyCode::Return || event.key.code == input::KeyCode::KeypadEnter)) {

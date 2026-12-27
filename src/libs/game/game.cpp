@@ -59,6 +59,7 @@
 #include "reone/game/gui/computer.h"
 #include "reone/game/gui/confirmpopup.h"
 #include "reone/game/gui/container.h"
+#include "reone/game/gui/controllerlayouts.h"
 #include "reone/game/gui/conversation.h"
 #include "reone/game/gui/crafting.h"
 #include "reone/game/gui/credits.h"
@@ -946,6 +947,7 @@ void Game::init() {
     initConsole();
     initTables();
     loadTooltipPanel();
+    useControllerLayouts(_controllerConnected);
     // The load screen shows between modules, while a save is written and
     // before character generation.
     _loadScreen = std::make_unique<LoadingScreen>(*this, _services);
@@ -1652,6 +1654,7 @@ void Game::updateFrame(float frameTime) {
         frameTime = 0.0f;
     }
     updateGamepadRepeat(frameTime);
+    updateControllerLayouts();
     updateMouseLookPointer();
     // What the pointer is over is picked once a frame, after the frame's
     // mouse moves, and also while paused; not while play is off the screen
@@ -2218,6 +2221,10 @@ static bool isArrowKey(input::KeyCode key) {
     return key == input::KeyCode::Up || key == input::KeyCode::Down || key == input::KeyCode::Left || key == input::KeyCode::Right;
 }
 
+static bool isRightStickKey(input::KeyCode key) {
+    return key == input::KeyCode::GamepadRightStickUp || key == input::KeyCode::GamepadRightStickDown;
+}
+
 bool Game::handleGamepad(const input::Event &event) {
     bool taken = false;
     for (const auto &change : _gamepads.handle(event)) {
@@ -2227,10 +2234,10 @@ bool Game::handleGamepad(const input::Event &event) {
                 continue;
             }
             _gamepadKeysPressed[change.key] = *key;
-            if (isArrowKey(*key)) {
+            if (gamepadKeyRepeats(*key)) {
                 _gamepadRepeat = GamepadRepeat {change.key, *key, kGamepadRepeatDelay};
             }
-            taken |= handleInput(input::Event::newKeyDown(input::KeyEvent {true, *key, 0, false}));
+            taken |= handleInput(input::Event::newKeyDown(input::KeyEvent {true, *key, 0, false, 0, change.key}));
             continue;
         }
         if (_gamepadRepeat && _gamepadRepeat->gamepadKey == change.key) {
@@ -2242,9 +2249,14 @@ bool Game::handleGamepad(const input::Event &event) {
         }
         const auto key = pressed->second;
         _gamepadKeysPressed.erase(pressed);
-        taken |= handleInput(input::Event::newKeyUp(input::KeyEvent {false, key, 0, false}));
+        taken |= handleInput(input::Event::newKeyUp(input::KeyEvent {false, key, 0, false, 0, change.key}));
     }
     return taken;
+}
+
+// The right stick scrolls a list in a menu, or in a box over play.
+bool Game::gamepadKeyRepeats(input::KeyCode key) const {
+    return isArrowKey(key) || (isRightStickKey(key) && !playTakesButtons());
 }
 
 // It repeats once a frame at most, and no more once the menu it was held in has
@@ -2253,7 +2265,7 @@ void Game::updateGamepadRepeat(float time) {
     if (!_gamepadRepeat) {
         return;
     }
-    if (gamepadKeyAs(_gamepadRepeat->gamepadKey) != _gamepadRepeat->arrow) {
+    if (gamepadKeyAs(_gamepadRepeat->gamepadKey) != _gamepadRepeat->arrow || !gamepadKeyRepeats(_gamepadRepeat->arrow)) {
         _gamepadRepeat.reset();
         return;
     }
@@ -2262,12 +2274,93 @@ void Game::updateGamepadRepeat(float time) {
         return;
     }
     _gamepadRepeat->wait = std::max(_gamepadRepeat->wait + kGamepadRepeatInterval, 0.0f);
-    handleInput(input::Event::newKeyDown(input::KeyEvent {true, _gamepadRepeat->arrow, 0, true}));
+    handleInput(input::Event::newKeyDown(input::KeyEvent {true, _gamepadRepeat->arrow, 0, true, 0, _gamepadRepeat->gamepadKey}));
+}
+
+void Game::useControllerLayouts(bool use) {
+    _controllerLayouts = use;
+    _services.gui.guis.setControllerLayouts([tsl = isTSL()](const std::string &resRef) { return controllerLayoutFor(resRef, tsl); }, use);
+}
+
+void Game::updateControllerLayouts() {
+    if (_controllerConnected == _controllerLayouts || !canReloadScreens()) {
+        return;
+    }
+    useControllerLayouts(_controllerConnected);
+    reloadScreens();
+}
+
+bool Game::canReloadScreens() const {
+    if (_movie || _credits || _tutorial || _keyCapture || _pendingSave || topShownPopup() || !_stationReturnScreens.empty()) {
+        return false;
+    }
+    // A page of the title screen has the music to give back as it closes.
+    if (_screen == Screen::MainMenu) {
+        return !_mainMenu->isPageOpen();
+    }
+    return _screen == Screen::InGame && _inputClass == InputClass::Play && playTakesKeys() && !isPlayerInputHeld() &&
+           !_dialogUnderWay && !isConversationActive() && !_gameOver && !_freeLook && !_pazaakSession;
+}
+
+// Each screen is loaded again as it is next opened; play's all at once, and
+// the save screen and the loading screen, which are always there, and the title
+// screen, unless it has no layout for a controller. None of the time it takes
+// is the world's.
+void Game::reloadScreens() {
+    const bool play = _screen == Screen::InGame;
+    _timingDiscontinuity = true;
+    // A conversation that is over may still be the last one's screen.
+    _conversation = nullptr;
+    _hud.reset();
+    _inGame.reset();
+    _dialog.reset();
+    _computer.reset();
+    _container.reset();
+    _storeGUI.reset();
+    _partySelect.reset();
+    if (_mainMenu) {
+        const auto *layout = controllerLayoutFor(_mainMenu->layoutName(), isTSL());
+        if (layout && !layout->resRef.empty()) {
+            _mainMenu.reset();
+        }
+    }
+    _mainMenuOptions.reset();
+    _charGen.reset();
+    _confirmPopup.reset();
+    _datapadBox.reset();
+    _tutorialPopup.reset();
+    _deathMessage.reset();
+    _deathDisplay.reset();
+    _saveLoad.reset();
+    _galaxyMap.reset();
+    _upgradeSelection.reset();
+    _labStation.reset();
+    _pazaakWager.reset();
+    _pazaakSetup.reset();
+    _pazaakBoard.reset();
+    _pazaakGUIsReady = false;
+    _services.gui.guis.clear();
+
+    _loadScreen = std::make_unique<LoadingScreen>(*this, _services);
+    _loadScreen->init();
+    _saveLoad = tryLoadGUI<SaveLoad>();
+    if (play) {
+        loadInGameMenus();
+        return;
+    }
+    if (_mainMenu) {
+        return;
+    }
+    _mainMenu = std::make_unique<MainMenu>(*this, _services);
+    _mainMenu->init();
+    _mainMenu->hoverOnOpening(pointerPosition());
+    _mainMenu->open();
 }
 
 // In a menu the pad and the left stick are the arrow keys, South is Return and
-// East is Escape. The shoulders and Start stay themselves, for the in-game
-// menu's events and the change of character.
+// East is Escape. The other buttons and the right stick stay themselves, for the
+// in-game menu's events, the change of character and what a layout made for a
+// controller has them do.
 static std::optional<input::KeyCode> menuKeyOf(input::KeyCode key) {
     switch (key) {
     case input::KeyCode::GamepadSouth:
@@ -2286,8 +2379,14 @@ static std::optional<input::KeyCode> menuKeyOf(input::KeyCode key) {
     case input::KeyCode::GamepadDPadRight:
     case input::KeyCode::GamepadLeftStickRight:
         return input::KeyCode::Right;
+    case input::KeyCode::GamepadWest:
+    case input::KeyCode::GamepadNorth:
     case input::KeyCode::GamepadLeftShoulder:
     case input::KeyCode::GamepadRightShoulder:
+    case input::KeyCode::GamepadLeftTrigger:
+    case input::KeyCode::GamepadRightTrigger:
+    case input::KeyCode::GamepadRightStickUp:
+    case input::KeyCode::GamepadRightStickDown:
     case input::KeyCode::GamepadStart:
         return key;
     default:
@@ -2308,11 +2407,15 @@ std::optional<input::KeyCode> Game::gamepadKeyAs(input::KeyCode key) const {
         if (_keyCapture) {
             return key == input::KeyCode::GamepadEast ? std::optional<input::KeyCode>(input::KeyCode::Escape) : std::nullopt;
         }
-        if (_screen == Screen::Turret || _screen == Screen::SwoopRace || playTakesKeys()) {
+        if (playTakesButtons()) {
             return key;
         }
     }
     return menuKeyOf(key);
+}
+
+bool Game::playTakesButtons() const {
+    return !topShownPopup() && (_screen == Screen::Turret || _screen == Screen::SwoopRace || playTakesKeys());
 }
 
 // A conversation waiting for its first line, or one that has given them back,
@@ -8158,8 +8261,8 @@ static constexpr std::array<GamepadInputEvent, 26> kGamepadInputEvents {{
     {InputEvents::arrowsUpDown, false, input::KeyCode::GamepadDPadDown},
     {InputEvents::arrowsLeftRight, true, input::KeyCode::GamepadDPadLeft},
     {InputEvents::arrowsLeftRight, false, input::KeyCode::GamepadDPadRight},
-    {InputEvents::previousMenuPage, false, input::KeyCode::GamepadLeftShoulder},
-    {InputEvents::nextMenuPage, false, input::KeyCode::GamepadRightShoulder},
+    {InputEvents::previousMenuPage, false, input::KeyCode::GamepadLeftTrigger},
+    {InputEvents::nextMenuPage, false, input::KeyCode::GamepadRightTrigger},
 }};
 
 /** Whether a controller's \p key makes \p event, or with \p alternate given, that key of a two-key one. */

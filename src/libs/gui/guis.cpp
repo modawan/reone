@@ -39,8 +39,19 @@ std::shared_ptr<IGUI> GUIs::doGet(std::string resRef, std::function<void(IGUI &)
     if (preload) {
         preload(*gui);
     }
+    const auto *layout = _controllerLayoutFor ? _controllerLayoutFor(resRef) : nullptr;
+    if (layout && _controllerLayoutsShown && !layout->resRef.empty()) {
+        if (auto controllerGff = _resourceSvc.gffs.get(layout->resRef, ResType::Gui)) {
+            debug(LogChannel::GUI, "Loading GUI: %s for a controller: %s", resRef, layout->resRef);
+            gui->loadForController(*controllerGff, *gff, *layout);
+            return gui;
+        }
+    }
     debug(LogChannel::GUI, "Loading GUI: %s", resRef);
     gui->load(*gff);
+    if (layout) {
+        gui->mindController(*layout, _controllerLayoutsShown && layout->resRef.empty());
+    }
     return gui;
 }
 

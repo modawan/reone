@@ -157,7 +157,8 @@ void CharGenAbilities::refreshControls() {
             row.plus.setVisible(score != kMaxAbilityScore);
         }
 
-        // TSL shows every modifier, K1 only that of the selected ability.
+        // TSL shows every modifier; KotOR's layout, and TSL's for a
+        // controller, that of the selected ability (focusAbility).
         if (_game.isTSL()) {
             _bonusLabels[index]->setTextMessage(getModifierText(ability));
         }
@@ -177,7 +178,7 @@ void CharGenAbilities::focusAbility(Ability ability) {
     }
 
     _controls.COST_POINTS_LBL->setTextMessage(std::to_string(getPointCost(_attributes.getAbilityScore(ability))));
-    if (!_game.isTSL()) {
+    if (_controls.LBL_ABILITY_MOD) {
         _controls.LBL_ABILITY_MOD->setTextMessage(getModifierText(ability));
     }
 

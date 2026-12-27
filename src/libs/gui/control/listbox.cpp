@@ -56,6 +56,8 @@ void ListBox::clearItems() {
     _anchoredItemIndex = -1;
     _selectedItemIndex = -1;
     _pointedItemIndex = -1;
+    _slotCount = 0;
+    _overflowing = false;
 }
 
 void ListBox::addItem(Item &&item) {
@@ -837,6 +839,13 @@ bool ListBox::selectAdjacentItem(bool next, bool repeat) {
     selectItem(index);
     scrollToItem(index);
     return true;
+}
+
+bool ListBox::isAtEnd() const {
+    if (!_itemsInteractive) {
+        return _itemOffset >= getScrollPositions() - 1;
+    }
+    return _items.empty() || _selectedItemIndex == getItemCount() - 1;
 }
 
 bool ListBox::stepSelection(bool next, bool repeat) {

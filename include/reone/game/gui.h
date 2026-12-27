@@ -98,7 +98,8 @@ protected:
 
     /**
      * Shows only the controls the panel names: every control of the layout
-     * whose tag is in neither \p controls nor \p titleControls is hidden.
+     * whose tag is in neither \p controls nor \p titleControls is hidden, but
+     * one that only a controller's layout has.
      *
      * @param controls the controls the panel names in both titles
      * @param titleControls the controls it names in the current title only

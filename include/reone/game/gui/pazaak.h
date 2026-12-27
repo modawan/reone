@@ -76,6 +76,8 @@ private:
         std::shared_ptr<gui::Button> cancel;
         std::shared_ptr<gui::Button> clear;
         std::shared_ptr<gui::Label> help;
+        /** What a controller's North does to the lit card, in a layout made for one. */
+        std::shared_ptr<gui::Label> cardAction;
         std::array<std::shared_ptr<gui::Button>, 24> availableButtons;
         std::array<std::shared_ptr<gui::Label>, 24> availableLabels;
         std::array<std::shared_ptr<gui::Label>, 24> availableCounts;
@@ -96,6 +98,8 @@ private:
     /** Links the cards' arrow keys as the game does. */
     void linkCardMoves();
     void describeCard(std::optional<size_t> collectionIndex);
+    /** Names what North does to the lit card, where the layout says so. */
+    void nameCardAction(int strRef);
     /** A collection card dropped on a chosen slot takes that slot. */
     void dropAvailable(size_t collectionIndex);
     /**
@@ -168,6 +172,10 @@ private:
     void startFlash(Flash &flash, const glm::vec3 &color);
     /** Colours End Turn or Stand as enabled or not, or by its flash. */
     void colorActionButton(gui::Button &button, const Flash &flash);
+    /** The card still held before or after the one that holds the keyboard, wrapping; the first or last when none does. */
+    std::optional<size_t> nextHeldCard(bool previous) const;
+    /** Whether a card still held has the keyboard; if none has, gives it to the first, if there is one. */
+    bool turnToHand();
     void refreshAfterCommand(pazaak::ActionError error);
     /** Plays the hand card, asking first while the tutorial asks. */
     void playHandCard(size_t handIndex);

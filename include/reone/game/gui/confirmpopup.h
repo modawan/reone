@@ -127,6 +127,8 @@ public:
 
     bool isVisible() const { return _visible; }
 
+    /** A controller's East presses Cancel, where the box offers it. */
+    bool handle(const input::Event &event) override;
     void update(float dt) override;
 
 protected:

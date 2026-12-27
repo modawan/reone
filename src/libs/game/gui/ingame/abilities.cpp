@@ -257,6 +257,9 @@ void AbilitiesMenu::setView(View view) {
             updateK2FilterButton(button, buttonView == view);
         } else {
             button->setTextColor(buttonView == view ? kGUIColorHilight : kK1ColorBlue);
+            if (buttonView == view) {
+                _gui->setChosenControl(*button);
+            }
         }
     }
 

@@ -467,6 +467,11 @@ void PresentationGUI::useSkillEntryHeight(ListBox &listBox) const {
 }
 
 void PresentationGUI::centerRootInCanvas(int canvasWidth, int canvasHeight) {
+    // A controller's layout may be made for another screen.
+    if (const auto canvas = _gui->controllerCanvas()) {
+        canvasWidth = canvas->x;
+        canvasHeight = canvas->y;
+    }
     auto &root = _gui->rootControl();
     auto authored = root.authoredExtent();
     authored.left = std::max(0, (canvasWidth - authored.width) / 2);
@@ -569,6 +574,9 @@ void PresentationGUI::updateK2FilterButton(const std::shared_ptr<Control> &butto
     // The chosen filter is told apart by its text colour alone; it is not
     // selected, so its text pulses only while hovered, as any button's.
     button->setTextColor(selected ? kTSLColorNewHighlight : otherColor);
+    if (selected) {
+        _gui->setChosenControl(*button);
+    }
 }
 
 void PresentationGUI::turnK1PartyArrowRight() {
@@ -601,6 +609,12 @@ void PresentationGUI::clickControl(const std::string &tag) {
 void PresentationGUI::setControlTooltip(const std::string &tag, std::string text) {
     if (auto control = _gui->findControl(tag)) {
         control->setTooltip(std::move(text));
+    }
+}
+
+void PresentationGUI::showControl(const std::string &tag, bool shown) {
+    if (auto control = _gui->findControl(tag)) {
+        control->setVisible(shown);
     }
 }
 

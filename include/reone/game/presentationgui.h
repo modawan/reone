@@ -121,6 +121,8 @@ public:
     void clickControl(const std::string &tag);
     /** Sets the tooltip text of the named control (Control::setTooltip). */
     void setControlTooltip(const std::string &tag, std::string text);
+    /** Shows or hides the named control, if the layout has it. */
+    void showControl(const std::string &tag, bool shown);
 
     /** The screen comes up with the pointer at \p pointer: its GUI hovers what is under it, as IGUI::hoverOnOpening does. */
     virtual void hoverOnOpening(glm::ivec2 pointer);
@@ -270,7 +272,8 @@ protected:
 
     /**
      * Colours a TSL filter button's text: the chosen one in the active
-     * entry's colour, the others in \p otherColor.
+     * entry's colour, the others in \p otherColor. The controller's button
+     * that goes through the filters goes on from the chosen one.
      */
     void updateK2FilterButton(const std::shared_ptr<gui::Control> &button, bool selected, const glm::vec3 &otherColor = kTSLColorNewText);
     /**

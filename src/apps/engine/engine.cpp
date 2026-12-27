@@ -233,6 +233,8 @@ void Engine::init() {
         *_console,
         _pointer);
     _game->setLoadFramePump([this]() { return showLoadFrame(); });
+    // The controllers attached at the start are known before their events come.
+    _game->setControllerConnected(SDL_HasGamepad());
     _game->init();
 }
 
@@ -603,12 +605,14 @@ void Engine::processEvents(bool &quit) {
         if (sdlEvent.type == SDL_EVENT_GAMEPAD_ADDED && _gamepads.count(sdlEvent.gdevice.which) == 0) {
             if (auto gamepad = SDL_OpenGamepad(sdlEvent.gdevice.which)) {
                 _gamepads.emplace(sdlEvent.gdevice.which, gamepad);
+                _game->setControllerConnected(true);
             }
         } else if (sdlEvent.type == SDL_EVENT_GAMEPAD_REMOVED) {
             auto gamepad = _gamepads.find(sdlEvent.gdevice.which);
             if (gamepad != _gamepads.end()) {
                 SDL_CloseGamepad(gamepad->second);
                 _gamepads.erase(gamepad);
+                _game->setControllerConnected(!_gamepads.empty());
             }
             // One that goes away leaves its buttons up and its sticks at rest.
             for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {

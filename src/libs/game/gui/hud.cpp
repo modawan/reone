@@ -417,6 +417,9 @@ void HUD::onGUILoaded() {
     _controls.LBL_CMBTEFCTRED1->setVisible(false);
     _controls.LBL_CMBTEFCTRED2->setVisible(false);
     _controls.LBL_CMBTEFCTRED3->setVisible(false);
+    // The layout's own text is a placeholder, and the interface can be loaded
+    // in the middle of a fight.
+    setCombatMessage(_game.party().idleCombatMessage());
     _controls.LBL_CMBTMODEMSG->setVisible(false);
     _controls.LBL_CMBTMSGBG->setVisible(false);
     _controls.LBL_COMBATBG3->setVisible(false);
