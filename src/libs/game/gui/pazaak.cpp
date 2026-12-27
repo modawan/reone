@@ -470,16 +470,86 @@ PazaakSetupGUI::PazaakSetupGUI(Game &game, ServicesView &services) :
     _resRef = guiResRef("pazaaksetup");
 }
 
-// Escape asks whether to quit.
-bool PazaakSetupGUI::handle(const input::Event &event) {
-    if (event.type == input::EventType::KeyDown &&
-        event.key.code == input::KeyCode::Escape &&
-        !event.key.repeat) {
-        _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
-        _game.queryPazaakQuit();
-        return true;
+// The place among \p cards of the one that holds the keyboard.
+template <size_t Size>
+static std::optional<size_t> keyboardSlot(const IGUI &gui, const std::array<std::shared_ptr<Button>, Size> &cards) {
+    const auto active = gui.activeControl();
+    for (size_t i = 0; active && i < cards.size(); ++i) {
+        if (cards[i].get() == &active->get()) {
+            return i;
+        }
     }
-    return GameGUI::handle(event);
+    return std::nullopt;
+}
+
+// Escape asks whether to quit. The arrows keep to the available cards or to the
+// chosen ones, so a controller's triggers go from one to the other, and its
+// Start accepts.
+bool PazaakSetupGUI::handle(const input::Event &event) {
+    if (event.type != input::EventType::KeyDown) {
+        return GameGUI::handle(event);
+    }
+    if (!event.key.repeat) {
+        switch (event.key.code) {
+        case input::KeyCode::Escape:
+            _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
+            _game.queryPazaakQuit();
+            return true;
+        case input::KeyCode::GamepadStart:
+            if (!_controls.accept->isDisabled()) {
+                _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
+                _controls.accept->handleClick(0, 0);
+            }
+            return true;
+        case input::KeyCode::GamepadLeftTrigger:
+            turnToAvailable();
+            return true;
+        case input::KeyCode::GamepadRightTrigger:
+            turnToChosen();
+            return true;
+        default:
+            break;
+        }
+    }
+    const bool taken = GameGUI::handle(event);
+    // The last chosen card given back leaves its slot empty.
+    if (const auto slot = keyboardSlot(*_gui, _controls.chosenButtons); slot && _controls.chosenButtons[*slot]->isDisabled()) {
+        turnToChosen();
+    }
+    return taken;
+}
+
+void PazaakSetupGUI::turnToAvailable() {
+    const auto &card = _controls.availableButtons[_lastAvailable];
+    if (!card || keyboardSlot(*_gui, _controls.availableButtons)) {
+        return;
+    }
+    _services.game.guiSounds.play(_services.game.guiSounds.getOnEnter());
+    _gui->selectActiveControl(*card);
+}
+
+void PazaakSetupGUI::turnToChosen() {
+    const auto session = _game.pazaakSession();
+    if (!session) {
+        return;
+    }
+    const auto slot = keyboardSlot(*_gui, _controls.chosenButtons);
+    if (slot && !_controls.chosenButtons[*slot]->isDisabled()) {
+        return;
+    }
+    const size_t count = session->chosenCards().size();
+    if (count == 0) {
+        turnToAvailable();
+        return;
+    }
+    if (const auto available = keyboardSlot(*_gui, _controls.availableButtons)) {
+        _lastAvailable = *available;
+    }
+    // The available card last taken is lit no more.
+    _selectedAvailable.reset();
+    refresh();
+    _services.game.guiSounds.play(_services.game.guiSounds.getOnEnter());
+    _gui->selectActiveControl(*_controls.chosenButtons[count - 1]);
 }
 
 static constexpr int kConfirmSideDeckStrRef = 32322;

@@ -2710,6 +2710,13 @@ private:
     Gamepads _gamepads;
     /** The key each controller's key held was pressed as, which it is let go as. */
     std::map<input::KeyCode, input::KeyCode> _gamepadKeysPressed;
+    /** An arrow key that a controller's key holds in a menu, and the seconds until it repeats. */
+    struct GamepadRepeat {
+        input::KeyCode gamepadKey;
+        input::KeyCode arrow;
+        float wait;
+    };
+    std::optional<GamepadRepeat> _gamepadRepeat;
     float _followCameraZoom {1.0f};
     /**
      * An arrival in a minigame area took the leader out of the scene, which
@@ -3786,6 +3793,8 @@ private:
     bool handleGamepad(const input::Event &event);
     /** The key that a controller's key presses, as things stand; none when it presses none. */
     std::optional<input::KeyCode> gamepadKeyAs(input::KeyCode key) const;
+    /** An arrow that a controller holds in a menu repeats, as a keyboard's does. */
+    void updateGamepadRepeat(float time);
     /** Whether \p key toggles free look: its key or the controller's button for it, while the keymap has the event. */
     bool isFreeLookKey(input::KeyCode key) const;
     bool handleKeyDown(const input::KeyEvent &event);
