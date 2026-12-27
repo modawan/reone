@@ -129,7 +129,7 @@ TEST(SceneInitializer, camera_tracks_authored_model_hook_after_initialization) {
     EXPECT_LT(glm::length(camera->position() - glm::vec3(3.0f, 4.0f, 5.0f)), 1e-5f);
 
     holdNode(*sceneModel, "camerahook", {.place = glm::vec3(6.0f, 7.0f, 8.0f)});
-    EXPECT_LT(glm::length(camera->position() - glm::vec3(6.0f, 7.0f, 8.0f)), 1e-5f);
+    EXPECT_LT(glm::length(maybeCameraNode->get().camera()->position() - glm::vec3(6.0f, 7.0f, 8.0f)), 1e-5f);
 }
 
 TEST(SceneInitializer, static_camera_hook_preserves_local_camera_transform) {
