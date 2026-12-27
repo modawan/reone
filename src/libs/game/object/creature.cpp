@@ -2819,6 +2819,7 @@ void Creature::update(float dt) {
     updateFidget();
     updateTurning();
     updateCombatTurn();
+    turnModel();
     if (_weaponDrawPending && !_game.isPaused()) {
         playWeaponDraw();
     }
@@ -4850,6 +4851,9 @@ static float facingToward(const glm::vec3 &from, const glm::vec3 &to) {
 void Creature::setFacing(float facing) {
     _presentationFacing = _desiredFacing = _movementFacing = wrapFacing(facing);
     _modelCombatFacing.reset();
+    _turnSteps = 0;
+    _turnSpeed = 0.0f;
+    _unfinishedTurn.reset();
     Object::setFacing(facing);
 }
 
@@ -4932,10 +4936,14 @@ int Creature::followSlot() const {
 // facing its follow slot keeps. Anyone else standing still turns toward the
 // facing it wants, which a lock points at the locked object, and moving
 // other than by an action toward its movement. The controlled leader acting
-// freely turns only as its facing is set.
+// freely is told to turn only once, and goes on until it is there or its facing
+// is set.
 void Creature::updateTurning() {
     switch (animationUpdater()) {
     case AnimationUpdater::Drive:
+        if (_unfinishedTurn && !isDead() && !isDebilitated()) {
+            tellModel(*_unfinishedTurn);
+        }
         return;
     case AnimationUpdater::Follow: {
         const int slot = followSlot();
@@ -4981,11 +4989,9 @@ bool Creature::isHostileCombatTurn() const {
     return hostile(_combatState.attemptedAttackTarget.resolve()) || hostile(_combatState.attemptedSpellTarget.resolve());
 }
 
-// One frame's turn of the model toward a facing. A dead creature, or one
+// Has the model turn toward a facing in this update. A dead creature, or one
 // held by a state, does not turn. In hostile combat the facing itself turns at
-// once, and the model follows it (updateCombatTurn). Otherwise the model turns
-// at 2.2 to 4 radians a second, faster the farther off it is (reaching full
-// speed sooner running), and settles once within a step.
+// once, and the model follows it (updateCombatTurn).
 void Creature::rotateStep(float target) {
     if (isDead() || isDebilitated()) {
         return;
@@ -4995,28 +5001,60 @@ void Creature::rotateStep(float target) {
         _orientation = glm::quat(glm::vec3(0.0f, 0.0f, target));
         _desiredFacing = _movementFacing = target;
         _modelCombatFacing = target;
+        _unfinishedTurn.reset();
         return;
     }
     _modelCombatFacing.reset();
-    const float theta = wrapFacing(target - _presentationFacing);
-    const float dot = std::cos(theta);
-    const float sign = theta >= 0.0f ? 1.0f : -1.0f;
+    tellModel(target);
+}
+
+void Creature::tellModel(float facing) {
+    _unfinishedTurn = facing;
+    ++_turnSteps;
+    const float theta = wrapFacing(facing - _presentationFacing);
     if (std::abs(theta) > glm::radians(15.0f)) {
-        playTurnAnimation(sign);
+        playTurnAnimation(theta > 0.0f ? 1.0f : -1.0f);
     }
-    float speed = (1.0f - dot) * 3.0f;
+}
+
+// The model turns at up to 2.2 to 4 radians a second, faster the farther off it
+// is (reaching full speed sooner running). It gathers that speed and loses it
+// again on the way, sooner when it moves already. One who takes a step is told to
+// turn by that as well, twice, and turns as many times as fast.
+void Creature::turnModel() {
+    static constexpr float kStandingGather = 25.0f; // radians a second, each second
+    static constexpr float kMovingGather = 60.0f;
+    static constexpr int kMostSteps = 3;
+    const int steps = std::min(kMostSteps, std::exchange(_turnSteps, 0));
+    const auto goal = _unfinishedTurn;
+    if (steps == 0 || !goal || _modelCombatFacing || *goal == _presentationFacing) {
+        _turnSpeed = 0.0f;
+        return;
+    }
+    const float theta = wrapFacing(*goal - _presentationFacing);
+    const float off = std::abs(theta);
+    const float sign = theta > 0.0f ? 1.0f : -1.0f;
+    float speed = (1.0f - std::cos(theta)) * 3.0f;
     if (currentAnimationId() == kRunAnimationId) {
         speed += speed;
     }
     speed = speed <= 0.55f ? 0.55f : std::min(speed, 1.0f);
-    const float step = static_cast<float>(_frameMilliseconds) * speed * 4000.0f / 1000000.0f;
-    const float facing = static_cast<double>(dot) >= std::cos(static_cast<double>(step))
-                             ? target
-                             : wrapFacing(_presentationFacing + sign * step);
-    if (facing == _presentationFacing) {
+    const float seconds = static_cast<float>(steps * _frameMilliseconds) / 1000.0f;
+    const float gather = _movementType == MovementType::None ? kStandingGather : kMovingGather;
+    const float wanted = sign * std::min(4.0f * speed, std::sqrt(2.0f * gather * off));
+    _turnSpeed += glm::clamp(wanted - _turnSpeed, -gather * seconds, gather * seconds);
+    const float step = _turnSpeed * seconds;
+    if (step == 0.0f) {
         return;
     }
-    _presentationFacing = facing;
+    // It keeps the speed it got there with, for a facing that goes on round.
+    if (sign * step >= off) {
+        _presentationFacing = *goal;
+        _turnSpeed = theta / seconds;
+        _unfinishedTurn.reset();
+    } else {
+        _presentationFacing = wrapFacing(_presentationFacing + step);
+    }
     updateTransform();
 }
 
