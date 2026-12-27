@@ -1824,6 +1824,86 @@ TEST(Creature, turns_evenly_after_what_goes_round) {
     }
 }
 
+namespace {
+
+// A body that stands in its pause, with a head to turn.
+std::shared_ptr<graphics::Model> makeStandingBody() {
+    auto root = graphics::makeNode(0, "root_node", true, nullptr);
+    graphics::makeNode(1, "hturn_g", true, root.get());
+    std::vector<std::shared_ptr<graphics::Animation>> clips {
+        graphics::newClip("pause1", 1.0f, 0.0f, "root_node", graphics::makeNode(0, "root_node", false, nullptr), {})};
+    return std::make_shared<graphics::Model>("body", graphics::MdlClassification::character, std::move(root), std::move(clips), "", 1.0f);
+}
+
+// A creature that stands and faces north, and turns its head to what it looks at.
+struct StandingHarness {
+    ReflectionHarness harness {""};
+    std::shared_ptr<Creature> creature;
+
+    StandingHarness() {
+        EXPECT_CALL(harness.engine.resourceModule().models(), get("body")).WillRepeatedly(Return(makeStandingBody()));
+        EXPECT_CALL(harness.engine.resourceModule().twoDas(), get("appearance"))
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+                TwoDA::Builder()
+                    .columns({"modeltype", "race", "modela", "headtrack", "head_arc_h", "head_arc_v"})
+                    .row({"F", "body", "body", "1", "60", "30"})
+                    .build())));
+        auto area = harness.newArea("");
+        TestGameModule::setActiveModuleArea(*harness.game, area);
+        creature = harness.newCreature();
+        area->add(creature);
+        creature->setFacing(0.0f);
+        goOn(0.1f);
+    }
+
+    scene::ModelSceneNode &body() { return *std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode()); }
+
+    void goOn(float seconds) {
+        static constexpr float kFrame = 0.02f;
+        for (int frames = static_cast<int>(std::lround(seconds / kFrame)); frames > 0; --frames) {
+            harness.passFrame(*creature, kFrame);
+            body().update(kFrame);
+        }
+    }
+
+    // How many degrees to the left of north a node of the body faces.
+    float facingOf(const std::string &node) { return scene::degreesFaced(body().findHook(node).transform()); }
+};
+
+} // namespace
+
+// The head goes ahead of the body, and is let go once that is there.
+TEST(Creature, looks_where_it_turns_to_before_it_is_there) {
+    StandingHarness standing;
+
+    standing.creature->turnTo(glm::half_pi<float>());
+    standing.goOn(0.2f);
+
+    EXPECT_GT(standing.facingOf("hturn_g"), standing.facingOf("root_node") + 20.0f);
+    EXPECT_TRUE(standing.body().isLookingAt());
+    standing.goOn(2.0f);
+    EXPECT_FALSE(standing.body().isLookingAt());
+    EXPECT_NEAR(90.0f, standing.facingOf("root_node"), 0.1f);
+    EXPECT_NEAR(90.0f, standing.facingOf("hturn_g"), 0.1f);
+}
+
+// One who is given something to look at on the way looks at that, and goes on so
+// after the turn.
+TEST(Creature, goes_on_looking_at_something_after_a_turn) {
+    StandingHarness standing;
+    const auto target = standing.harness.newCreature();
+    target->setPosition(glm::vec3(-5.0f, 5.0f, 0.0f));
+
+    standing.creature->turnTo(glm::half_pi<float>());
+    standing.goOn(0.1f);
+    ASSERT_TRUE(standing.creature->lookAt(target, 20.0f));
+    standing.goOn(3.0f);
+
+    EXPECT_TRUE(standing.body().isLookingAt());
+    EXPECT_NEAR(90.0f, standing.facingOf("root_node"), 0.1f);
+    EXPECT_NEAR(45.0f, standing.facingOf("hturn_g"), 1.0f);
+}
+
 TEST(Creature, moved_in_a_cutscene_that_holds_it_at_the_origin_stands_there_once_that_ends) {
     ReflectionHarness harness("");
     auto creature = harness.newCreature();

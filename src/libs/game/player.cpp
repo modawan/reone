@@ -293,6 +293,7 @@ void Player::turnTowardSteering(Creature &leader, glm::vec2 steering, float topS
         return;
     }
     leader.setFacing(glm::mod(facing + glm::radians(turn), glm::two_pi<float>()));
+    leader.setSteeredFacing(-std::atan2(way.x, way.y));
 }
 
 // The heading the view looks along: the third-person camera's facing, or
