@@ -8630,12 +8630,41 @@ void Game::bindKeymapKeys(const std::map<std::string, int> &keys) {
     }
     _mouseLookHeld = false;
     initInputEvents();
+    loadTooltips();
+}
+
+void Game::loadTooltips() {
     if (_hud) {
         _hud->loadTooltips();
     }
     if (_inGame) {
         _inGame->loadTooltips();
     }
+}
+
+void Game::setControllerButtonNames(std::map<input::KeyCode, std::string> names) {
+    _controllerButtonNames = std::move(names);
+    loadTooltips();
+}
+
+// A paused TSL race is given up with Back (SwoopRace::handle), not with the
+// button that cancels combat.
+std::optional<std::string> Game::controllerButtonName(int inputEvent, bool alternate) const {
+    std::optional<input::KeyCode> button;
+    if (inputEvent == InputEvents::cancelCombat && _screen == Screen::SwoopRace) {
+        button = input::KeyCode::GamepadBack;
+    } else {
+        // Either pause event does the same.
+        const int event = inputEvent == InputEvents::pauseAlternate ? InputEvents::pause : inputEvent;
+        const auto entry = std::find_if(kGamepadInputEvents.begin(), kGamepadInputEvents.end(), [&](const GamepadInputEvent &each) {
+            return each.event == event && each.alternate == alternate;
+        });
+        if (entry != kGamepadInputEvents.end()) {
+            button = entry->key;
+        }
+    }
+    const auto name = button ? _controllerButtonNames.find(*button) : _controllerButtonNames.end();
+    return name != _controllerButtonNames.end() ? std::optional(name->second) : std::nullopt;
 }
 
 void Game::captureKeys(std::function<void(input::KeyCode)> capture) {
@@ -8656,6 +8685,9 @@ std::string Game::tooltipText(int strRef, int inputEvent) const {
     const auto event = _inputEvents.find(inputEvent);
     if (event == _inputEvents.end()) {
         return text;
+    }
+    if (const auto button = controllerButtonName(inputEvent, false)) {
+        return text + " : " + *button;
     }
     const int keyRow {event->second.key - kFirstKeyboardKey};
     if (keyRow < 0 || keyRow >= static_cast<int>(_keyNameStrRefs.size())) {
@@ -8860,14 +8892,20 @@ std::string Game::getTokenValue(const std::string &name, const std::map<int, std
             // The name of the key bound to the input event the default names;
             // a two-key event names its alternate key when strref1 is 2 or
             // more. Without an event or a key it reads string 0. A keyboard
-            // key is named as keyName has it.
+            // key is named as keyName has it, and while a controller is in use
+            // its button for the event comes first.
             value = strings.getText(0);
             const auto event = _inputEvents.find(defaultValue);
             if (event == _inputEvents.end()) {
                 break;
             }
             const auto &eventKeys = event->second;
-            const int key = eventKeys.alternateKey && strRef(0) >= 2 ? *eventKeys.alternateKey : eventKeys.key;
+            const bool alternate = eventKeys.alternateKey && strRef(0) >= 2;
+            if (const auto button = controllerButtonName(defaultValue, alternate)) {
+                value = *button;
+                break;
+            }
+            const int key = alternate ? *eventKeys.alternateKey : eventKeys.key;
             if (key == 0) {
                 break;
             }

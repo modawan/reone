@@ -61,7 +61,10 @@ public:
     /** Picks the layout for the screen (chooseLayout) and loads it. */
     void init() override;
     bool handle(const input::Event &event) override;
-    /** Gives the menu bar, the mode buttons and the action bars their tooltips, naming their keys as bound now. */
+    /**
+     * Gives the menu bar, the mode buttons and the action bars their tooltips,
+     * and a pause box that is up its text, naming their keys as bound now.
+     */
     void loadTooltips();
     /**
      * Whether a HUD control that takes clicks, an action slot's frame around
@@ -271,6 +274,8 @@ private:
     /** The paused-play indicator, a non-modal panel under the menu bar. */
     std::shared_ptr<gui::IGUI> _pauseGUI;
     PauseControls _pauseControls;
+    /** The layout's text for how to go on, before its tokens are resolved. */
+    std::string _pausePrompt;
     /** The pause reason the indicator is laid out for; none while it is hidden. */
     std::optional<PauseReason> _pauseLayoutReason;
     /** What the indicator was laid out for: play (0), a swoop race (1) or another minigame (2). */

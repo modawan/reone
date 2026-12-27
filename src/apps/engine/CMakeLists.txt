@@ -17,6 +17,7 @@ set(ENGINE_SOURCE_DIR ${CMAKE_SOURCE_DIR}/src/apps/engine)
 
 set(ENGINE_HEADERS
     ${ENGINE_SOURCE_DIR}/console.h
+    ${ENGINE_SOURCE_DIR}/controllernames.h
     ${ENGINE_SOURCE_DIR}/controllerpictures.h
     ${ENGINE_SOURCE_DIR}/engine.h
     ${ENGINE_SOURCE_DIR}/options.h
@@ -26,6 +27,7 @@ set(ENGINE_HEADERS
 set(ENGINE_HEADERS
     ${CMAKE_SOURCE_DIR}/src/apps/highperfgfx.cpp
     ${ENGINE_SOURCE_DIR}/console.cpp
+    ${ENGINE_SOURCE_DIR}/controllernames.cpp
     ${ENGINE_SOURCE_DIR}/controllerpictures.cpp
     ${ENGINE_SOURCE_DIR}/engine.cpp
     ${ENGINE_SOURCE_DIR}/main.cpp

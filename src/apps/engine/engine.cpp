@@ -17,6 +17,8 @@
 
 #include "engine.h"
 
+#include "controllernames.h"
+
 #include "SDL3/SDL.h"
 #include "backends/imgui_impl_opengl3.h"
 #include "backends/imgui_impl_sdl3.h"
@@ -611,7 +613,7 @@ void Engine::processEvents(bool &quit) {
             if (auto gamepad = SDL_OpenGamepad(sdlEvent.gdevice.which)) {
                 _gamepads.emplace(sdlEvent.gdevice.which, gamepad);
                 if (_gamepads.size() == 1) {
-                    _controllerPictures->setGamepad(sdlEvent.gdevice.which);
+                    useGamepad(sdlEvent.gdevice.which);
                 }
                 _game->setControllerConnected(true);
             }
@@ -620,8 +622,11 @@ void Engine::processEvents(bool &quit) {
             if (gamepad != _gamepads.end()) {
                 SDL_CloseGamepad(gamepad->second);
                 _gamepads.erase(gamepad);
-                if (!_gamepads.empty() && _controllerPictures->gamepad() == sdlEvent.gdevice.which) {
-                    _controllerPictures->setGamepad(_gamepads.begin()->first);
+                if (_gamepads.empty()) {
+                    _gamepadInUse.reset();
+                    _game->setControllerButtonNames({});
+                } else if (_gamepadInUse == sdlEvent.gdevice.which) {
+                    useGamepad(_gamepads.begin()->first);
                 }
                 _game->setControllerConnected(!_gamepads.empty());
             }
@@ -637,7 +642,7 @@ void Engine::processEvents(bool &quit) {
         }
         // The buttons shown are those of the controller in the player's hands.
         if (sdlEvent.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && _gamepads.count(sdlEvent.gbutton.which) > 0) {
-            _controllerPictures->setGamepad(sdlEvent.gbutton.which);
+            useGamepad(sdlEvent.gbutton.which);
         }
         if (sdlEvent.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && _window->isAssociatedWith(sdlEvent)) {
             // Asked once the load is done: the question needs a game to pause.
@@ -794,6 +799,15 @@ void Engine::setRelativeMouseMode(bool relative) {
     }
     _window->setRelativeMouseMode(relative);
     _relativeMouseMode = relative;
+}
+
+void Engine::useGamepad(SDL_JoystickID gamepad) {
+    if (_gamepadInUse == gamepad) {
+        return;
+    }
+    _gamepadInUse = gamepad;
+    _controllerPictures->setGamepad(gamepad);
+    _game->setControllerButtonNames(controllerButtonNames(*_gamepads.at(gamepad)));
 }
 
 // The motors take a strength for a quarter of a second, and a strength is sent
