@@ -64,6 +64,19 @@ public:
      * it needs, or is over. What was read and never asked for is let go.
      */
     virtual void endPreparation() {}
+
+    /** What is kept of the models read, and what of it something uses now. */
+    virtual Residency residency() const { return Residency(); }
+};
+
+/**
+ * What a model takes: the vertices and faces of its own meshes, on the heap
+ * and as handed to the graphics device. The model it is built on is counted
+ * where it is kept itself. Nodes, animations and what a model's emitters and
+ * lights hold are not counted.
+ */
+struct ModelCost {
+    ResourceCost operator()(const graphics::Model &model) const;
 };
 
 /**
@@ -272,6 +285,7 @@ public:
     }
 
     void clear();
+    Residency residency() const override;
 
     std::shared_ptr<graphics::Model> get(const std::string &resRef) override;
     std::optional<std::shared_ptr<graphics::Model>> poll(const std::string &resRef) override;
@@ -314,7 +328,7 @@ public:
     }
 
 private:
-    using ModelCache = DecodedCache<std::string, graphics::Model>;
+    using ModelCache = DecodedCache<std::string, graphics::Model, std::hash<std::string>, ModelCost>;
 
     Textures &_textures;
     IResources &_resources;

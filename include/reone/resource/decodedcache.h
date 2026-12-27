@@ -20,6 +20,7 @@
 #include "reone/system/logutil.h"
 
 #include "exception/readfailed.h"
+#include "residency.h"
 #include "resources.h"
 
 namespace reone {
@@ -191,6 +192,14 @@ private:
     std::vector<Read> _reads;
 };
 
+/** Counts nothing: for a cache that does not say what its values take. */
+struct NoResourceCost {
+    template <class Value>
+    ResourceCost operator()(const Value &) const {
+        return ResourceCost();
+    }
+};
+
 /**
  * Decoded values by key, each served only while it is current.
  *
@@ -206,13 +215,18 @@ private:
  * ones are dropped, so the cache holds nothing from a retired source.
  * Dropping an entry only stops the cache serving it: whoever holds the value
  * keeps it.
+ *
+ * Cost says what a value takes, and is asked once, when the value is taken
+ * in: what it answers is kept with the entry.
  */
-template <class Key, class Value, class Hash = std::hash<Key>>
+template <class Key, class Value, class Hash = std::hash<Key>, class Cost = NoResourceCost>
 class DecodedCache : boost::noncopyable {
 public:
     struct Entry {
         std::shared_ptr<Value> value;
         ResourceReads reads;
+        /** What the value was counted as taking when it was taken in. */
+        ResourceCost cost;
     };
 
     void clear() {
@@ -233,6 +247,7 @@ public:
         }
         Entry entry;
         entry.value = decode(entry.reads);
+        count(entry);
         watch(entry.reads);
         return _entries.emplace(key, std::move(entry)).first->second;
     }
@@ -255,8 +270,30 @@ public:
         if (_entries.count(key) > 0 || !entry.reads.current()) {
             return;
         }
+        count(entry);
         watch(entry.reads);
         _entries.emplace(key, std::move(entry));
+    }
+
+    /**
+     * What the cache holds, current or not, each entry counted once: with
+     * what is held when inUse(entry) says something outside the cache uses
+     * its value, and with what the cache holds alone otherwise. Looks at
+     * every entry and changes none.
+     */
+    template <class InUse>
+    Residency census(InUse inUse) const {
+        Residency residency;
+        for (const auto &[key, entry] : _entries) {
+            if (!entry.value) {
+                residency.absent.add(entry.cost);
+            } else if (inUse(entry)) {
+                residency.held.add(entry.cost);
+            } else {
+                residency.alone.add(entry.cost);
+            }
+        }
+        return residency;
     }
 
     /** Calls visit with the key and the entry of everything held, current or not. */
@@ -275,6 +312,10 @@ private:
 
     std::unordered_map<Key, Entry, Hash> _entries;
     std::vector<Watched> _watched;
+
+    void count(Entry &entry) {
+        entry.cost = entry.value ? Cost()(*entry.value) : ResourceCost();
+    }
 
     void dropStale() {
         bool changed = false;

@@ -22,7 +22,9 @@
 #include <gtest/gtest.h>
 
 #include "reone/audio/clip.h"
+#include "reone/graphics/mesh.h"
 #include "reone/graphics/model.h"
+#include "reone/graphics/modelnode.h"
 #include "reone/graphics/options.h"
 #include "reone/resource/format/erfwriter.h"
 #include "reone/resource/format/rimwriter.h"
@@ -1280,6 +1282,46 @@ TEST_F(ModelsReadAhead, a_room_the_cache_holds_is_taken_in_with_a_texture_that_c
     // While the stand-ins for the device are there to let go of them on.
     _models->clear();
     _textures.clear();
+}
+
+TEST_F(ModelsReadAhead, what_the_cache_holds_is_counted_once_a_model_by_the_meshes_of_its_own) {
+    BufferThreadsGL gl;
+    // Under each root but the last, a mesh of 8 vertices and no faces.
+    mountGlobal({model("base", "NULL", 0, 8), model("room", "base", 0, 8), model("crate", "NULL", 0, 8), model("bare")});
+
+    auto room = _models->get("room");
+    auto alsoRoom = _models->get("room");
+    _models->get("crate");
+    _models->get("bare");
+    _models->get("nowhere");
+    auto residency = _models->residency();
+
+    ASSERT_TRUE(room);
+    ASSERT_EQ(1u, room->rootNode()->children().size());
+    const auto &mesh = *room->rootNode()->children().front()->mesh()->mesh;
+    ASSERT_EQ(8, mesh.vertexCount());
+    EXPECT_EQ(8 * sizeof(Mesh::Vertex) + mesh.deviceBytes(), mesh.heapBytes()) << "the vertices and their packed copy";
+    EXPECT_GT(mesh.deviceBytes(), 0u);
+    EXPECT_EQ(2u, residency.held.entries) << "the room two users share, once, and the model it is built on, which it holds";
+    EXPECT_EQ(2 * mesh.heapBytes(), residency.held.cpuBytes) << "the model a room is built on is counted where it is kept itself";
+    EXPECT_EQ(2 * mesh.deviceBytes(), residency.held.deviceBytes);
+    EXPECT_EQ(2u, residency.alone.entries);
+    EXPECT_EQ(mesh.heapBytes(), residency.alone.cpuBytes) << "a model of no mesh counts nothing";
+    EXPECT_EQ(mesh.deviceBytes(), residency.alone.deviceBytes);
+    EXPECT_EQ(1u, residency.absent.entries);
+
+    // when: nothing uses the room any more
+    const std::uint64_t each = mesh.heapBytes();
+    room.reset();
+    alsoRoom.reset();
+    residency = _models->residency();
+
+    EXPECT_EQ(1u, residency.held.entries) << "the cache's room still holds the model it is built on";
+    EXPECT_EQ(each, residency.held.cpuBytes);
+    EXPECT_EQ(3u, residency.alone.entries);
+    EXPECT_EQ(2 * each, residency.alone.cpuBytes);
+    // While the stand-in for the device is there to let go of the buffers on.
+    _models->clear();
 }
 
 TEST_F(ModelsReadAhead, a_model_read_ahead_has_its_buffers_made_by_the_thread_that_asks_for_it) {

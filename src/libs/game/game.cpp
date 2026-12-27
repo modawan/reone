@@ -3093,6 +3093,25 @@ bool Game::stepLoad(std::optional<std::chrono::steady_clock::time_point> until) 
     return more;
 }
 
+// What the model and texture caches hold once a load has asked for all it
+// needs. The bytes are counted from the data of each model and texture, the
+// device's from what was handed to it: neither is the memory of the process.
+void Game::logResourceResidency() const {
+    if (!Logger::instance.isEnabled(LogChannel::Loading, LogSeverity::Debug)) {
+        return;
+    }
+    auto line = [](const char *what, const resource::Residency &residency) {
+        debug(LogChannel::Loading,
+              "Cached %s: %d in use (%d KiB of heap, %d KiB given to the device), %d held by the cache alone (%d KiB, %d KiB), %d not found",
+              what,
+              residency.held.entries, residency.held.cpuBytes / 1024, residency.held.deviceBytes / 1024,
+              residency.alone.entries, residency.alone.cpuBytes / 1024, residency.alone.deviceBytes / 1024,
+              residency.absent.entries);
+    };
+    line("models", _services.resource.models.residency());
+    line("textures", _services.resource.textures.residency());
+}
+
 // How long a step that gives its frames back to the main loop reads rooms
 // for: a frame is then drawn at about the rate a load's own frames are.
 static constexpr std::chrono::milliseconds kLoadStepBudget {25};
@@ -3481,6 +3500,7 @@ void Game::buildDestination(ModuleLoad &load) {
     loadYield();
 
     info(LogChannel::Loading, "Module '%s' loaded in %d ms", name, toMillis(std::chrono::steady_clock::now() - loadStart));
+    logResourceResidency();
 
     showLoadProgress(name, 100);
     render();

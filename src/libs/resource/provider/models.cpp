@@ -385,6 +385,28 @@ ModelPreparation::Stats ModelPreparation::stats() const {
     return stats;
 }
 
+static void addMeshes(const ModelNode &node, ResourceCost &cost) {
+    if (auto triangles = node.mesh(); triangles && triangles->mesh) {
+        cost.cpuBytes += triangles->mesh->heapBytes();
+        cost.deviceBytes += triangles->mesh->deviceBytes();
+    }
+    for (const auto &child : node.children()) {
+        addMeshes(*child, cost);
+    }
+}
+
+ResourceCost ModelCost::operator()(const Model &model) const {
+    ResourceCost cost;
+    if (auto root = model.rootNode()) {
+        addMeshes(*root, cost);
+    }
+    return cost;
+}
+
+Residency Models::residency() const {
+    return _cache.census([](const ModelCache::Entry &entry) { return entry.value.use_count() > 1; });
+}
+
 void Models::clear() {
     _cache.clear();
     _superModels.clear();

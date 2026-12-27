@@ -378,6 +378,34 @@ protected:
 };
 
 
+TEST_F(TexturesDecodedAhead, what_the_cache_holds_is_counted_once_a_texture_by_the_pixels_it_keeps) {
+    mountGlobal({tga("wall"), tga("floor", 4, 4), tga("sky", 8, 8)});
+
+    auto wall = _textures->get("wall", TextureUsage::MainTex);
+    auto alsoWall = _textures->get("WALL", TextureUsage::MainTex);
+    auto floor = _textures->get("floor", TextureUsage::MainTex);
+    _textures->get("sky", TextureUsage::MainTex);
+    _textures->get("nowhere", TextureUsage::MainTex);
+    auto residency = _textures->residency();
+
+    EXPECT_EQ(wall, alsoWall);
+    EXPECT_EQ(2u, residency.held.entries) << "a texture two users share is counted once";
+    EXPECT_EQ(pixelsHeld(2, 2) + pixelsHeld(4, 4), residency.held.cpuBytes);
+    EXPECT_EQ(residency.held.cpuBytes, residency.held.deviceBytes) << "the pixels kept are the pixels given to the device";
+    EXPECT_EQ(1u, residency.alone.entries);
+    EXPECT_EQ(pixelsHeld(8, 8), residency.alone.cpuBytes);
+    EXPECT_EQ(1u, residency.absent.entries);
+
+    // when: nothing uses the floor any more
+    floor.reset();
+    residency = _textures->residency();
+
+    EXPECT_EQ(1u, residency.held.entries);
+    EXPECT_EQ(pixelsHeld(2, 2), residency.held.cpuBytes);
+    EXPECT_EQ(2u, residency.alone.entries);
+    EXPECT_EQ(pixelsHeld(4, 4) + pixelsHeld(8, 8), residency.alone.cpuBytes);
+}
+
 TEST_F(TexturesDecodedAhead, a_texture_decoded_ahead_is_taken_without_being_read_again_and_given_to_the_device_by_its_owner) {
     mountGlobal({tga("wall")});
     auto through = viewWithModule({tga("floor", 4, 4)});
