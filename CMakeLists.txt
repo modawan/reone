@@ -109,6 +109,8 @@ if(NOT MSVC)
     add_subdirectory(cmake/libbacktrace ${CMAKE_BINARY_DIR}/extern/libbacktrace) # backtrace static library
 endif()
 
+add_subdirectory(cmake/controllerimage ${CMAKE_BINARY_DIR}/extern/controllerimage) # controllerimage static library
+
 if(ENABLE_TRACY)
     add_subdirectory(cmake/tracy ${CMAKE_BINARY_DIR}/extern/tracy) # tracy static library
     # reone's libraries don't all link each other, and a file that misses
