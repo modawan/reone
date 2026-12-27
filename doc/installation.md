@@ -21,6 +21,7 @@ Dependencies:
 * [GLM](https://glm.g-truc.net/) (bundled in `extern/glm`)
 * [glad](https://github.com/Dav1dde/glad) (bundled in `extern/glad`)
 * [Dear ImGui](https://github.com/ocornut/imgui) (bundled in `extern/dearimgui`)
+* [ControllerImage](https://github.com/icculus/ControllerImage) (bundled in `extern/controllerimage`)
 * [OpenAL](https://github.com/kcat/openal-soft)
 * [MAD](https://www.underbit.com/products/mad/)
 * [libFLAC](https://xiph.org/flac/) 1.4.3 or later
