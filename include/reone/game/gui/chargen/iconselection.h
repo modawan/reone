@@ -54,11 +54,15 @@ struct IconSelectionCallbacks {
     std::function<void(const std::string &)> onItemFocus;
     std::function<void()> onItemFocusCleared;
     std::function<void(const std::string &)> onItemDoubleClick;
+    /** The grid was laid out, as it was built or as the GUI was laid out again, and has placed the list's scroll bar for itself. */
+    std::function<void()> onLaidOut;
 };
 
 /**
  * Builds the icon grid shared by the feat and power selection screens on top
- * of the authored list box: same geometry, cell art and palette in both.
+ * of the authored list box: same geometry, cell art and palette in both. The
+ * grid is laid out again with the GUI, whose layout hook for the grid
+ * (gui::Control::setOnLayoutRefreshed) it takes.
  */
 std::shared_ptr<gui::IconChain> addIconSelectionChain(
     gui::IGUI &gui,

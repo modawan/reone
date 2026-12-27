@@ -56,24 +56,23 @@ static int scalePixels(int pixels, float scale) {
     return std::max(1, static_cast<int>(std::lround(pixels * scale)));
 }
 
-std::shared_ptr<IconChain> addIconSelectionChain(
+// Lays the grid out over its list as the GUI has the list laid out, and draws
+// its cells at the GUI's scale.
+static void layOutIconSelectionChain(
+    IconChain &chain,
     IGUI &gui,
     Game &game,
     ServicesView &services,
-    std::string tag,
     ListBox &sourceList,
     const glm::vec3 &hilightColor,
-    IconSelectionCallbacks callbacks,
     IconChainLook look) {
 
-    auto chainControl = std::shared_ptr<Control>(gui.newControl(ControlType::IconChain, std::move(tag)));
-    auto chain = std::static_pointer_cast<IconChain>(chainControl);
-    chain->setExtent(sourceList.extent());
-    chain->setPadding(sourceList.padding());
-    chain->setBorder(sourceList.border());
+    chain.setExtent(sourceList.extent());
+    chain.setPadding(sourceList.padding());
+    chain.setBorder(sourceList.border());
     if (!game.isTSL()) {
-        chain->setHilight(sourceList.border());
-        chain->setHilightColor(hilightColor);
+        chain.setHilight(sourceList.border());
+        chain.setHilightColor(hilightColor);
     }
     float layoutScale = gui.scale();
     auto scrollBar = sourceList.scrollBarOrNull();
@@ -91,13 +90,13 @@ std::shared_ptr<IconChain> addIconSelectionChain(
         scrollBar->setExtent(std::move(scrollBarExtent));
         ListBox::insetScrollBar(
             *scrollBar,
-            chain->extent(),
-            chain->border().dimension,
+            chain.extent(),
+            chain.border().dimension,
             sourceList.hasLeftScrollBar(),
             layoutScale);
     }
     int cellSize = scalePixels(kIconCellSize, layoutScale);
-    chain->setCellSize(cellSize);
+    chain.setCellSize(cellSize);
     auto &listExtent = sourceList.extent();
     // The cells keep to the place the layout gives the prototype, which the
     // list's own rows no longer take.
@@ -129,7 +128,7 @@ std::shared_ptr<IconChain> addIconSelectionChain(
             rowOffsets.push_back(
                 fillInsetY + (row * rowRange + gapCount / 2) / gapCount);
         }
-        chain->setRowOffsets(std::move(rowOffsets));
+        chain.setRowOffsets(std::move(rowOffsets));
     }
     int cellOriginX = protoLeft;
     int cellRangeX = protoWidth - cellSize;
@@ -147,8 +146,8 @@ std::shared_ptr<IconChain> addIconSelectionChain(
             cellRangeX = std::max(0, std::min(cellRangeX, scrollBarLeft - gap - cellOriginX - cellSize));
         }
     }
-    chain->setCellOrigin(cellOriginX, originY);
-    chain->setCellStep(
+    chain.setCellOrigin(cellOriginX, originY);
+    chain.setCellStep(
         cellRangeX / (kIconSelectionColumnCount - 1),
         rowStep);
 
@@ -203,11 +202,36 @@ std::shared_ptr<IconChain> addIconSelectionChain(
     cellStyle.dimLockedBackground = !game.isTSL();
     cellStyle.drawItemBorderFill = true;
     cellStyle.drawItemBorderBeforeIcon = game.isTSL();
-    chain->setCellStyle(std::move(cellStyle));
-    chain->setScrollBar(std::move(scrollBar));
+    chain.setCellStyle(std::move(cellStyle));
+}
+
+std::shared_ptr<IconChain> addIconSelectionChain(
+    IGUI &gui,
+    Game &game,
+    ServicesView &services,
+    std::string tag,
+    ListBox &sourceList,
+    const glm::vec3 &hilightColor,
+    IconSelectionCallbacks callbacks,
+    IconChainLook look) {
+
+    auto chainControl = std::shared_ptr<Control>(gui.newControl(ControlType::IconChain, std::move(tag)));
+    auto chain = std::static_pointer_cast<IconChain>(chainControl);
+    chain->setScrollBar(sourceList.scrollBarOrNull());
     chain->setOnItemFocus(std::move(callbacks.onItemFocus));
     chain->setOnItemFocusCleared(std::move(callbacks.onItemFocusCleared));
     chain->setOnItemDoubleClick(std::move(callbacks.onItemDoubleClick));
+    // The grid and its list are the GUI's own controls, so they are there
+    // whenever it lays them out again.
+    auto layOut = [&gui, &game, &services, &sourceList, hilightColor, look,
+                   grid = chain.get(), onLaidOut = std::move(callbacks.onLaidOut)]() {
+        layOutIconSelectionChain(*grid, gui, game, services, sourceList, hilightColor, look);
+        if (onLaidOut) {
+            onLaidOut();
+        }
+    };
+    layOut();
+    chain->setOnLayoutRefreshed(std::move(layOut));
     gui.addControlToBack(chain, IGUI::ControlCoordinates::Screen);
     return chain;
 }
