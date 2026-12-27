@@ -28,10 +28,6 @@ namespace reone {
 
 namespace scene {
 
-void SoundSceneNode::update(float dt) {
-    SceneNode::update(dt);
-}
-
 void SoundSceneNode::playSound(const std::string &resRef, float gain, bool positional, bool loop, std::optional<float> pitch) {
     auto clip = _resourceSvc.audioClips.get(resRef);
     std::optional<glm::vec3> position;

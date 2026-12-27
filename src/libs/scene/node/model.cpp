@@ -82,24 +82,9 @@ static NodePose restPose(const ModelNode &node) {
     return {.translation = node.restPosition(), .rotation = node.restOrientation()};
 }
 
-// Reads a node's place, turn and size into the pose. A node with no size has
-// no turn to read, and keeps the pose's.
-static void splitNodePose(const glm::mat4 &transform, NodePose &pose) {
-    glm::vec3 skew;
-    glm::vec4 perspective;
-    if (glm::decompose(transform, pose.scale, pose.rotation, pose.translation, skew, perspective)) {
-        return;
-    }
-    pose.translation = glm::vec3(transform[3]);
-    pose.scale = glm::vec3(glm::length(glm::vec3(transform[0])), glm::length(glm::vec3(transform[1])), glm::length(glm::vec3(transform[2])));
-}
-
 // A node's transform from its place, turn and size.
 static glm::mat4 joinNodePose(const NodePose &pose) {
-    glm::mat4 transform {glm::mat4_cast(pose.rotation)};
-    transform[0] *= pose.scale.x;
-    transform[1] *= pose.scale.y;
-    transform[2] *= pose.scale.z;
+    glm::mat4 transform {pose.scale * glm::mat3_cast(pose.rotation)};
     transform[3] = glm::vec4(pose.translation, 1.0f);
     return transform;
 }
@@ -112,72 +97,136 @@ void ModelSceneNode::init() {
     if (!_nodes.empty()) {
         return;
     }
-    if (_model->rootNode()) {
-        buildNodeTree(*_model->rootNode(), *this);
-    }
+    buildParts();
     computeAABB();
     _point = _aabb.isDegenerate();
 }
 
-void ModelSceneNode::buildNodeTree(ModelNode &node, SceneNode &parent) {
-    // Convert model node to scene node
-    std::unique_ptr<ModelNodeSceneNode> sceneNode;
-    if (node.isMesh()) {
-        auto mesh = std::make_unique<MeshSceneNode>(*this, node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
-        mesh->init();
-        mesh->setOrderInModel(_numMeshes++);
-        _meshes.push_back(mesh.get());
-        sceneNode = std::move(mesh);
-    } else if (node.isLight()) {
-        auto light = std::make_unique<LightSceneNode>(*this, node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
-        light->init();
-        _lights.push_back(light.get());
-        sceneNode = std::move(light);
-    } else if (node.isEmitter()) {
-        auto emitter = std::make_unique<EmitterSceneNode>(node, _sceneGraph.newRandom(), _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
-        emitter->init();
-        _emitters.push_back(emitter.get());
-        sceneNode = std::move(emitter);
-    } else {
-        sceneNode = std::make_unique<DummySceneNode>(node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
-    }
+void ModelSceneNode::buildParts() {
+    _nodes.reserve(_model->nodes().size());
+    for (const auto &node : _model->nodes()) {
+        std::unique_ptr<ModelNodeSceneNode> part;
+        if (node->isMesh()) {
+            auto mesh = std::make_unique<MeshSceneNode>(*this, *node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
+            mesh->init();
+            mesh->setOrderInModel(_numMeshes++);
+            _meshes.push_back(mesh.get());
+            part = std::move(mesh);
+        } else if (node->isLight()) {
+            auto light = std::make_unique<LightSceneNode>(*this, *node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
+            light->init();
+            _lights.push_back(light.get());
+            part = std::move(light);
+        } else if (node->isEmitter()) {
+            auto emitter = std::make_unique<EmitterSceneNode>(*this, *node, _sceneGraph.newRandom(), _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
+            emitter->init();
+            _emitters.push_back(emitter.get());
+            part = std::move(emitter);
+        } else {
+            part = std::make_unique<DummySceneNode>(*this, *node, _sceneGraph, _graphicsSvc, _audioSvc, _resourceSvc);
+        }
+        _nodes.push_back(std::move(part));
 
-    if (node.isSkinMesh()) {
-        // Reparent skin meshes to prevent animation being applied twice
-        glm::mat4 transform(node.parent()->absoluteTransform() * node.localTransform());
-        sceneNode->setLocalTransform(std::move(transform));
-        addChild(*sceneNode);
-    } else {
-        sceneNode->setLocalTransform(node.localTransform());
-        parent.addChild(*sceneNode);
-    }
-    // Built in the order the model gives its nodes their index.
-    auto &built = *_nodes.emplace_back(std::move(sceneNode));
-
-    if (node.isReference()) {
-        auto reference = node.reference();
-        if (!reference->modelName.empty()) {
-            auto model = _resourceSvc.models.get(reference->modelName);
-            if (model) {
-                // The meshes of a model this one refers to are numbered on
-                // from this one's, and this one's on from theirs.
-                auto refModelNode = _sceneGraph.newModel(model, _usage);
-                refModelNode->init();
-                refModelNode->forEachBelow([this](SceneNode &below) {
-                    if (below.type() == SceneNodeType::Mesh) {
-                        auto &mesh = static_cast<MeshSceneNode &>(below);
-                        mesh.setOrderInModel(mesh.orderInModel() + _numMeshes);
-                    }
-                });
-                _numMeshes += refModelNode->_numMeshes;
-                auto *worn = refModelNode.get();
-                link(built, std::move(refModelNode), worn);
-            }
+        const auto reference = node->reference();
+        const auto model = reference && !reference->modelName.empty() ? _resourceSvc.models.get(reference->modelName) : nullptr;
+        if (model) {
+            // The meshes of a model this one refers to are numbered on from
+            // this one's, and this one's on from theirs.
+            auto referred = _sceneGraph.newModel(model, _usage);
+            referred->init();
+            referred->forEachModel([this](const ModelSceneNode &each) {
+                for (auto *mesh : each.meshes()) {
+                    mesh->setOrderInModel(mesh->orderInModel() + _numMeshes);
+                }
+            });
+            _numMeshes += referred->_numMeshes;
+            auto *worn = referred.get();
+            link({.at = node->index(), .node = std::move(referred), .worn = worn, .ofFile = true});
         }
     }
-    for (auto &child : node.children()) {
-        buildNodeTree(*child, built);
+    orderBelow();
+}
+
+void ModelSceneNode::orderBelow() {
+    _below.clear();
+    const auto addHung = [this](std::optional<uint32_t> at, bool ofFile, bool hidden) {
+        for (const auto &link : _links) {
+            if (link.at == at && link.ofFile == ofFile) {
+                _below.push_back({.hung = link.node.get(), .hidden = hidden});
+            }
+        }
+    };
+    const auto addNode = [this, &addHung](const auto &addNode, const ModelNode &node, bool hidden) -> void {
+        const uint32_t index = node.index();
+        hidden = hidden || std::ranges::binary_search(_hiddenNodes, index);
+        _below.push_back({.part = _nodes[index].get(), .hidden = hidden});
+        addHung(index, /*ofFile=*/true, hidden);
+        for (const auto &child : node.children()) {
+            if (!child->isSkinMesh()) {
+                addNode(addNode, *child, hidden);
+            }
+        }
+        addHung(index, /*ofFile=*/false, hidden);
+    };
+    for (const auto &node : _model->nodes()) {
+        if (node->index() == 0 || node->isSkinMesh()) {
+            addNode(addNode, *node, false);
+        }
     }
+    addHung(std::nullopt, /*ofFile=*/false, false);
+}
+
+void ModelSceneNode::showNodes(std::span<const uint32_t> indices, bool shown) {
+    for (const uint32_t index : indices) {
+        const auto at = std::ranges::lower_bound(_hiddenNodes, index);
+        const bool hidden = at != _hiddenNodes.end() && *at == index;
+        if (shown && hidden) {
+            _hiddenNodes.erase(at);
+        } else if (!shown && !hidden) {
+            _hiddenNodes.insert(at, index);
+        }
+    }
+    orderBelow();
+}
+
+ModelSceneNode *ModelSceneNode::Below::model() const {
+    return hung && hung->type() == SceneNodeType::Model ? static_cast<ModelSceneNode *>(hung) : nullptr;
+}
+
+void ModelSceneNode::forEachModel(FunctionRef<void(const ModelSceneNode &)> visit) const {
+    visit(*this);
+    for (const auto &below : _below) {
+        if (const auto *model = below.model()) {
+            model->forEachModel(visit);
+        }
+    }
+}
+
+glm::mat4 ModelSceneNode::nodeTransformOnModel(uint32_t index) const {
+    return _posed.empty() ? _model->nodes()[index]->absoluteTransform() : glm::mat4(_posed[index]);
+}
+
+glm::mat4 ModelSceneNode::nodeTransformOnModelInverse(uint32_t index) const {
+    return _posed.empty() ? _model->nodes()[index]->absoluteTransformInverse() : glm::affineInverse(glm::mat4(_posed[index]));
+}
+
+glm::mat4 ModelSceneNode::nodeTransform(uint32_t index) const {
+    return absoluteTransform() * nodeTransformOnModel(index);
+}
+
+glm::mat4 ModelSceneNode::nodeTransformInverse(uint32_t index) const {
+    return nodeTransformOnModelInverse(index) * absoluteTransformInverse();
+}
+
+glm::mat4 ModelSceneNode::nodeTransformOnParent(uint32_t index) const {
+    const ModelNode &node = *_model->nodes()[index];
+    if (_posed.empty()) {
+        return node.localTransform();
+    }
+    if (!node.parent()) {
+        return nodeTransformOnModel(index);
+    }
+    return nodeTransformOnModelInverse(node.parent()->index()) * nodeTransformOnModel(index);
 }
 
 void ModelSceneNode::update(float dt) {
@@ -188,13 +237,21 @@ void ModelSceneNode::update(float dt) {
         _skipTransitions = false;
         return;
     }
-    SceneNode::update(dt);
+    // What is below goes first: a clip's events are heard after those of what
+    // hangs from the model.
+    for (const auto &below : _below) {
+        if (below.part) {
+            below.part->update(dt);
+        } else {
+            below.hung->update(dt);
+        }
+    }
     updateAnimations(dt);
     _skipTransitions = false;
 }
 
 void ModelSceneNode::renderAABB(IRenderPass &pass) {
-    auto aabbWorld = _aabb * _absTransform;
+    auto aabbWorld = _aabb * absoluteTransform();
     std::vector<glm::vec4> corners;
     corners.reserve(8);
     for (const auto &corner : aabbWorld.corners()) {
@@ -222,42 +279,44 @@ void ModelSceneNode::signalEvent(const std::string &name) {
 }
 
 void ModelSceneNode::prewarmEmitters() {
-    forEachBelow([](SceneNode &node) {
-        if (node.type() == SceneNodeType::Emitter) {
-            static_cast<EmitterSceneNode &>(node).prewarmContinuousParticles();
+    forEachModel([](const ModelSceneNode &each) {
+        for (auto *emitter : each.emitters()) {
+            emitter->prewarmContinuousParticles();
         }
     });
 }
 
 void ModelSceneNode::attach(const std::string &hook, std::shared_ptr<ModelSceneNode> model) {
-    if (auto *at = getNodeByName(hook)) {
+    if (const auto at = _model->getNodeByName(hook)) {
         auto *worn = model.get();
-        link(*at, std::move(model), worn);
+        link({.at = at->index(), .node = std::move(model), .worn = worn});
+        orderBelow();
         computeAABB();
     }
 }
 
 void ModelSceneNode::hang(const std::string &hook, std::shared_ptr<SceneNode> node) {
-    if (auto *at = getNodeByName(hook)) {
-        hang(*at, std::move(node));
+    if (const auto at = _model->getNodeByName(hook)) {
+        hang(at->index(), std::move(node));
     }
 }
 
-void ModelSceneNode::hang(ModelNodeSceneNode &at, std::shared_ptr<SceneNode> node) {
-    link(at, std::move(node));
+void ModelSceneNode::hang(uint32_t index, std::shared_ptr<SceneNode> node) {
+    link({.at = index, .node = std::move(node)});
+    orderBelow();
 }
 
 void ModelSceneNode::hang(std::shared_ptr<SceneNode> node) {
-    link(*this, std::move(node));
+    link({.node = std::move(node)});
+    orderBelow();
 }
 
-void ModelSceneNode::link(SceneNode &at, std::shared_ptr<SceneNode> node, ModelSceneNode *worn) {
-    if (node->_holder) {
-        node->_holder->detach(*node);
+void ModelSceneNode::link(Link link) {
+    if (link.node->_holder) {
+        link.node->_holder->detach(*link.node);
     }
-    at.addChild(*node);
-    node->_holder = this;
-    _links.push_back({&at, std::move(node), worn});
+    link.node->hangFrom(this, link.at);
+    _links.push_back(std::move(link));
 }
 
 void ModelSceneNode::detach(SceneNode &node) {
@@ -269,20 +328,20 @@ void ModelSceneNode::detach(SceneNode &node) {
     const Link taken = std::move(*it);
     _links.erase(it);
     _sceneGraph.forget(node);
-    node._holder = nullptr;
-    taken.at->removeChild(node);
+    node.hangFrom(nullptr);
+    orderBelow();
     if (taken.worn) {
         computeAABB();
     }
 }
 
 void ModelSceneNode::clearHook(const std::string &hook) {
-    const SceneNode *at = getNodeByName(hook);
+    const auto at = _model->getNodeByName(hook);
     if (!at) {
         return;
     }
     for (size_t i = _links.size(); i-- > 0;) {
-        if (_links[i].at == at) {
+        if (_links[i].at == at->index()) {
             detach(*_links[i].node);
         }
     }
@@ -290,8 +349,9 @@ void ModelSceneNode::clearHook(const std::string &hook) {
 
 void ModelSceneNode::dropLinks() {
     for (auto &link : _links) {
-        link.node->_parent = nullptr;
-        link.node->_holder = nullptr;
+        auto place = std::make_unique<glm::mat4>(link.node->absoluteTransform());
+        link.node->hangFrom(nullptr);
+        link.node->_leftAt = std::move(place);
     }
     _links.clear();
 }
@@ -304,9 +364,8 @@ void ModelSceneNode::forEachWorn(FunctionRef<void(ModelSceneNode &)> visit) cons
     }
 }
 
-// The name of the node something is worn at.
-static const std::string &hookName(const SceneNode &at) {
-    return static_cast<const ModelNodeSceneNode &>(at).modelNode().name();
+const std::string &ModelSceneNode::hookName(const Link &link) const {
+    return _model->nodes()[*link.at]->name();
 }
 
 ModelNodeSceneNode *ModelSceneNode::getNodeByIndex(uint32_t index) {
@@ -319,12 +378,12 @@ ModelNodeSceneNode *ModelSceneNode::getNodeByName(const std::string &name) {
 }
 
 Hook ModelSceneNode::findHook(const std::string &name) {
-    const auto *node = getNodeByName(name);
-    return node ? Hook(weak_from_this(), _model, node->modelNode().index()) : Hook();
+    const auto node = _model->getNodeByName(name);
+    return node ? Hook(weak_from_this(), _model, node->index()) : Hook();
 }
 
 Hook ModelSceneNode::rootHook() {
-    return Hook(weak_from_this(), _model, 0);
+    return _model->rootNode() ? Hook(weak_from_this(), _model, 0) : Hook();
 }
 
 static bool doesNodeHaveAncestor(const ModelNode &node, const std::string &name) {
@@ -342,6 +401,9 @@ static bool doesNodeHaveAncestor(const ModelNode &node, const std::string &name)
 }
 
 std::optional<ModelSceneNode::SegmentHit> ModelSceneNode::findSegmentHit(const glm::vec3 &from, const glm::vec3 &to, const std::string &under, SegmentMeshes meshes, bool frontFacesOnly) const {
+    const glm::mat4 toModel {absoluteTransformInverse()};
+    const glm::vec4 fromOnModel {toModel * glm::vec4(from, 1.0f)};
+    const glm::vec4 toOnModel {toModel * glm::vec4(to, 1.0f)};
     std::optional<SegmentHit> nearest;
     for (const auto *node : _meshes) {
         auto mesh = node->modelNode().mesh();
@@ -354,8 +416,9 @@ std::optional<ModelSceneNode::SegmentHit> ModelSceneNode::findSegmentHit(const g
         if (meshes == SegmentMeshes::Opaque && node->isTransparent()) {
             continue;
         }
-        const glm::vec3 localFrom {node->absoluteTransformInverse() * glm::vec4(from, 1.0f)};
-        const glm::vec3 localTo {node->absoluteTransformInverse() * glm::vec4(to, 1.0f)};
+        const glm::mat4 toLocal {nodeTransformOnModelInverse(node->modelNode().index())};
+        const glm::vec3 localFrom {toLocal * fromOnModel};
+        const glm::vec3 localTo {toLocal * toOnModel};
         const float length = glm::length(localTo - localFrom);
         if (length == 0.0f) {
             continue;
@@ -396,7 +459,7 @@ std::optional<float> ModelSceneNode::intersectSegment(const glm::vec3 &from, con
 std::optional<float> ModelSceneNode::intersectAttachments(const glm::vec3 &from, const glm::vec3 &to, const std::string &skipped, HitTest test) const {
     std::optional<float> nearest;
     for (const auto &link : _links) {
-        if (!link.worn || !link.worn->isEnabled() || hookName(*link.at) == skipped || !link.worn->takesSceneHits(test)) {
+        if (!link.worn || !link.worn->isEnabled() || hookName(link) == skipped || !link.worn->takesSceneHits(test)) {
             continue;
         }
         if (auto share = link.worn->intersectWithAttachments(from, to, test); share && (!nearest || *share < *nearest)) {
@@ -435,20 +498,19 @@ ModelSceneNode *ModelSceneNode::getAttachment(const std::string &hook) {
     if (!node) {
         return nullptr;
     }
-    const auto it = std::ranges::find_if(_links, [&node](const Link &link) { return link.worn && hookName(*link.at) == node->name(); });
+    const auto it = std::ranges::find_if(_links, [this, &node](const Link &link) { return link.worn && hookName(link) == node->name(); });
     return it != _links.end() ? it->worn : nullptr;
 }
 
-// Whether a node stands for a model its own model's file refers to: such a
-// model is part of the one that refers to it. A model the game hangs from
-// another, a head from its body or a weapon from a hand, is not.
-static bool isReferenceNode(const SceneNode &node) {
-    return node.type() == SceneNodeType::Dummy && static_cast<const ModelNodeSceneNode &>(node).modelNode().isReference();
+// A model the game puts on another, a head on its body or a weapon in a hand, is
+// not one the file refers to.
+bool ModelSceneNode::refersTo(const ModelSceneNode &model) const {
+    return std::ranges::any_of(_links, [&model](const Link &link) { return link.ofFile && link.worn == &model; });
 }
 
 const ModelSceneNode &ModelSceneNode::wholeModel() const {
     const ModelSceneNode *model = this;
-    while (model->_holder && isReferenceNode(*model->_parent)) {
+    while (model->_holder && model->_holder->refersTo(*model)) {
         model = model->_holder;
     }
     return *model;
@@ -460,24 +522,18 @@ bool ModelSceneNode::hasSeeThroughMesh() const {
                mesh->modelNode().floatValueAtTime(ControllerTypes::alpha, 0.0f, alpha);
                return alpha < 1.0f;
            }) ||
-           std::ranges::any_of(_links, [](const Link &link) {
-               return link.worn && isReferenceNode(*link.at) && link.worn->hasSeeThroughMesh();
-           });
+           std::ranges::any_of(_links, [](const Link &link) { return link.ofFile && link.worn->hasSeeThroughMesh(); });
 }
 
 void ModelSceneNode::setMainTexture(std::shared_ptr<Texture> texture) {
-    for (auto &child : _children) {
-        if (child->type() == SceneNodeType::Dummy || child->type() == SceneNodeType::Mesh) {
-            static_cast<ModelNodeSceneNode *>(child)->setMainTexture(texture);
-        }
+    for (auto *mesh : _meshes) {
+        mesh->setMainTexture(texture);
     }
 }
 
 void ModelSceneNode::setEnvironmentMap(std::shared_ptr<Texture> texture) {
-    for (auto &child : _children) {
-        if (child->type() == SceneNodeType::Dummy || child->type() == SceneNodeType::Mesh) {
-            static_cast<ModelNodeSceneNode *>(child)->setEnvironmentMap(texture);
-        }
+    for (auto *mesh : _meshes) {
+        mesh->setEnvironmentMap(texture);
     }
 }
 
@@ -775,11 +831,7 @@ void ModelSceneNode::updateAnimations(float dt) {
 
     // Pose the nodes only when this model is not culled
     if (!_culled) {
-        pose();
-        // The look-at reads the head's absolute transform, so the pose must
-        // be in place first.
-        computeAbsoluteTransforms();
-        applyLookAt(dt);
+        pose(dt);
     }
 }
 
@@ -793,7 +845,7 @@ static constexpr float kMaxLookAtArc = 89.0f;
 static constexpr float kMinLookLength = 1e-4f;
 
 bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV, bool returnViaRest) {
-    const auto *node = getNodeByName(bone);
+    const auto node = _model->getNodeByName(bone);
     if (!node) {
         endLookAt();
         return false;
@@ -803,11 +855,13 @@ bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV
     look.arcH = std::min(kMaxLookAtArc, std::abs(arcH));
     look.arcV = std::min(kMaxLookAtArc, std::abs(arcV));
     look.returnViaRest = returnViaRest;
-    // The turn starts from wherever the bone is now.
-    NodePose pose;
-    splitNodePose(node->localTransform(), pose);
-    look.rotation = pose.rotation;
-    look.point = node->origin();
+    // The turn starts from wherever the bone is now. One that a clip shrinks to
+    // nothing has no turn to start from.
+    glm::mat3 turn {nodeTransformOnParent(node->index())};
+    if (const float size = glm::length(turn[0]); size > 0.0f) {
+        look.rotation = glm::quat_cast(turn / size);
+    }
+    look.point = glm::vec3(nodeTransform(node->index())[3]);
     _lookAt = std::move(look);
     return true;
 }
@@ -832,33 +886,17 @@ void ModelSceneNode::endLookAt() {
 // faces to where the point lies, and the pitch the point's height. The bone
 // closes the gap over a quarter-second time constant, so it turns at the same
 // pace at any frame rate.
-void ModelSceneNode::applyLookAt(float dt) {
-    if (!_lookAt) {
-        return;
-    }
+ModelSceneNode::NodePose ModelSceneNode::applyLookAt(float dt, const NodePose &shown, const glm::mat4 &parent) {
     R_PROFILE_ZONE("ModelSceneNode::applyLookAt");
-    // A model without the bone ends the look.
-    auto *node = getNodeByName(_lookAt->bone);
-    if (!node) {
-        _lookAt.reset();
-        return;
-    }
-    auto &bone = *node;
     auto &look = *_lookAt;
-    // The look turns the bone; it keeps the bone's place and size. A bone with
-    // no size keeps the look's turn.
-    NodePose shown;
-    shown.rotation = look.rotation;
-    splitNodePose(bone.localTransform(), shown);
-    const auto turnBone = [&bone, &look, &shown]() {
-        look.lastSet = joinNodePose({.translation = shown.translation, .rotation = look.rotation, .scale = shown.scale});
-        bone.setLocalTransform(look.lastSet);
+    // The look turns the bone; it keeps the bone's place and size.
+    const auto turned = [&look, &shown]() {
+        return NodePose {.translation = shown.translation, .rotation = look.rotation, .scale = shown.scale};
     };
     if (look.returning) {
         // A look that returns via rest first turns the bone back to rest. The
         // bone then eases from where the look left it into its animated pose,
-        // and is let go. A bone no clip has moved still shows what the look last
-        // set, and goes back to where the model has it.
+        // and is let go.
         look.returnTime += dt;
         const glm::quat rest {1.0f, 0.0f, 0.0f, 0.0f};
         const float turnTime = look.returnViaRest ? kLookAtBlendTime : 0.0f;
@@ -867,24 +905,22 @@ void ModelSceneNode::applyLookAt(float dt) {
             look.rotation = glm::slerp(look.returnFrom, rest, look.returnTime / turnTime);
         } else {
             release = std::min(1.0f, (look.returnTime - turnTime) / kLookAtBlendTime);
-            const glm::quat animated = bone.localTransform() == look.lastSet ? bone.modelNode().restOrientation() : shown.rotation;
-            look.rotation = glm::slerp(look.returnViaRest ? rest : look.returnFrom, animated, release);
+            look.rotation = glm::slerp(look.returnViaRest ? rest : look.returnFrom, shown.rotation, release);
         }
-        turnBone();
+        const NodePose pose {turned()};
         if (release >= 1.0f) {
             _lookAt.reset();
         }
-        return;
+        return pose;
     }
     // Measure from the pose the look held last frame.
-    turnBone();
-    const glm::mat4 &world = bone.absoluteTransform();
+    const glm::mat4 world {parent * joinNodePose(turned())};
     const glm::vec3 toPoint {look.point - glm::vec3 {world[3]}};
     // A point on the bone itself gives no direction, so the look stays as it
     // is. A bone facing straight up or down, or a point straight above or
     // below, gives no level turn.
     if (glm::length(toPoint) <= kMinLookLength) {
-        return;
+        return turned();
     }
     const glm::vec3 forward {world * glm::vec4 {0.0f, 1.0f, 0.0f, 0.0f}};
     const glm::vec3 direction {glm::normalize(toPoint)};
@@ -893,8 +929,8 @@ void ModelSceneNode::applyLookAt(float dt) {
     const glm::quat arc = glm::length(levelForward) > kMinLookLength && glm::length(levelDirection) > kMinLookLength
                               ? glm::rotation(glm::normalize(levelForward), glm::normalize(levelDirection))
                               : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-    const glm::vec3 turned {(arc * look.rotation) * glm::vec3 {0.0f, 1.0f, 0.0f}};
-    const float yaw = glm::degrees(std::atan2(-turned.x, turned.y));
+    const glm::vec3 facing {(arc * look.rotation) * glm::vec3 {0.0f, 1.0f, 0.0f}};
+    const float yaw = glm::degrees(std::atan2(-facing.x, facing.y));
     const float pitch = glm::degrees(std::asin(glm::clamp(direction.z, -1.0f, 1.0f)));
     const float clampedYaw = glm::clamp(yaw, -look.arcH, look.arcH);
     const float clampedPitch = glm::clamp(pitch, -look.arcV, look.arcV);
@@ -902,7 +938,7 @@ void ModelSceneNode::applyLookAt(float dt) {
         glm::angleAxis(glm::radians(clampedYaw), glm::vec3(0.0f, 0.0f, 1.0f)) *
         glm::angleAxis(glm::radians(clampedPitch), glm::vec3(1.0f, 0.0f, 0.0f));
     look.rotation = glm::slerp(look.rotation, target, 1.0f - std::exp(-dt / kLookAtBlendTime));
-    turnBone();
+    return turned();
 }
 
 // END Head look-at
@@ -1025,7 +1061,7 @@ static AnimatedKeys animatedKeys(SceneNodeType kind) {
 
 // A value of a part an animation keys, by its controller (animatedKeys); a
 // controller the part's kind does not take reads 0 and sets nothing.
-static float animatedFloat(const SceneNode &node, ControllerType type) {
+static float animatedFloat(const ModelNodeSceneNode &node, ControllerType type) {
     switch (node.type()) {
     case SceneNodeType::Mesh:
         return type == ControllerTypes::alpha ? static_cast<const MeshSceneNode &>(node).alpha() : 0.0f;
@@ -1047,7 +1083,7 @@ static float animatedFloat(const SceneNode &node, ControllerType type) {
     }
 }
 
-static glm::vec3 animatedVector(const SceneNode &node, ControllerType type) {
+static glm::vec3 animatedVector(const ModelNodeSceneNode &node, ControllerType type) {
     switch (node.type()) {
     case SceneNodeType::Mesh:
         return type == ControllerTypes::selfIllumColor ? static_cast<const MeshSceneNode &>(node).selfIllumColor() : glm::vec3(0.0f);
@@ -1060,7 +1096,7 @@ static glm::vec3 animatedVector(const SceneNode &node, ControllerType type) {
     }
 }
 
-static void setAnimatedFloat(SceneNode &node, ControllerType type, float value) {
+static void setAnimatedFloat(ModelNodeSceneNode &node, ControllerType type, float value) {
     switch (node.type()) {
     case SceneNodeType::Mesh:
         if (type == ControllerTypes::alpha) {
@@ -1089,7 +1125,7 @@ static void setAnimatedFloat(SceneNode &node, ControllerType type, float value) 
     }
 }
 
-static void setAnimatedVector(SceneNode &node, ControllerType type, const glm::vec3 &value) {
+static void setAnimatedVector(ModelNodeSceneNode &node, ControllerType type, const glm::vec3 &value) {
     switch (node.type()) {
     case SceneNodeType::Mesh:
         if (type == ControllerTypes::selfIllumColor) {
@@ -1157,7 +1193,7 @@ uint32_t ModelSceneNode::valueIndex(uint32_t node, ControllerType type, bool vec
     const auto known = std::ranges::find_if(_values, [node, type](const auto &value) { return value.node == node && value.type == type; });
     if (known == _values.end()) {
         // No clip has changed it yet.
-        const SceneNode &part = *_nodes[node];
+        const ModelNodeSceneNode &part = *_nodes[node];
         _values.push_back({.node = node,
                            .type = type,
                            .vector = vector,
@@ -1224,7 +1260,7 @@ public:
         if (tracks.scale) {
             float scale = 1.0f;
             _tree.valueAtTime(*tracks.scale, _time, scale);
-            pose.scale = glm::vec3(scale);
+            pose.scale = scale;
         }
         return pose;
     }
@@ -1445,16 +1481,32 @@ void ModelSceneNode::settle(FunctionRef<bool(const AnimationChannel &)> goes) {
     }
 }
 
-void ModelSceneNode::pose() {
+void ModelSceneNode::pose(float dt) {
     Posing &posing = startPosing();
     layBaseClips(posing);
     for (size_t i = layerCount(); i-- > 0;) {
         layClip(_animChannels[i], posing, /*note=*/false);
     }
-    for (size_t index = 0; index < _nodes.size(); ++index) {
-        if (const auto &slot = posing.nodes[index]; slot.moved) {
-            _nodes[index]->setLocalTransformDeferred(joinNodePose(slot.value));
+    const auto lookingBone = _lookAt ? _model->getNodeByName(_lookAt->bone) : nullptr;
+    const auto &nodes = _model->nodes();
+    _posed.resize(nodes.size());
+    for (size_t index = 0; index < nodes.size(); ++index) {
+        const ModelNode &node = *nodes[index];
+        const auto &slot = posing.nodes[index];
+        // A skinned mesh stands under the model itself. It follows its bones
+        // alone, also when a clip shrinks the node it is below to nothing.
+        const bool skinned = node.isSkinMesh();
+        const ModelNode *parent = skinned ? nullptr : node.parent();
+        glm::mat4 onParent;
+        if (&node == lookingBone.get()) {
+            const glm::mat4 above {parent ? glm::mat4(_posed[parent->index()]) : glm::mat4(1.0f)};
+            onParent = joinNodePose(applyLookAt(dt, slot.moved ? slot.value : restPose(node), absoluteTransform() * above));
+        } else if (slot.moved) {
+            onParent = joinNodePose(slot.value);
+        } else {
+            onParent = skinned ? node.absoluteTransform() : node.localTransform();
         }
+        _posed[index] = parent ? _posed[parent->index()] * onParent : glm::mat4x3(onParent);
     }
     for (size_t i = 0; i < _values.size(); ++i) {
         const AnimatedValue &value = _values[i];
@@ -1524,7 +1576,9 @@ std::string ModelSceneNode::activeAnimationName() const {
 void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
     _sceneGraph.forget(*this);
     dropLinks();
-    _children.clear();
+    _below.clear();
+    _hiddenNodes.clear();
+    _posed.clear();
     _meshes.clear();
     _lights.clear();
     _emitters.clear();
@@ -1537,12 +1591,12 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
     _stood.clear();
     _values.clear();
 
-    buildNodeTree(*_model->rootNode(), *this);
+    buildParts();
     computeAABB();
 
     // A look carries over, turned as it was, to a model with its bone, and
     // ends on one without.
-    if (_lookAt && !getNodeByName(_lookAt->bone)) {
+    if (_lookAt && !_model->getNodeByName(_lookAt->bone)) {
         _lookAt.reset();
     }
 }

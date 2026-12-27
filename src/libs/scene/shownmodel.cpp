@@ -32,7 +32,7 @@ ShownModel::ShownModel(std::shared_ptr<graphics::Model> model, const Hook &hook)
     if (!model || !hook) {
         return;
     }
-    _node = hook.node()->graph().newModel(std::move(model), ModelUsage::Projectile);
+    _node = hook.owner()->graph().newModel(std::move(model), ModelUsage::Projectile);
     hangOn(hook);
 }
 
@@ -63,8 +63,8 @@ bool ShownModel::isHanging() const {
 void ShownModel::hangOn(const Hook &hook) {
     assert(_node && "there is no model to hang");
     takeOff();
-    if (auto *node = hook.node()) {
-        hook._owner.lock()->hang(*node, _node);
+    if (auto owner = hook.owner()) {
+        owner->hang(hook._index, _node);
     }
 }
 

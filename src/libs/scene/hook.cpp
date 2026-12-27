@@ -32,9 +32,9 @@ Hook::Hook(std::weak_ptr<ModelSceneNode> owner, std::weak_ptr<const graphics::Mo
     _index(index) {
 }
 
-ModelNodeSceneNode *Hook::node() const {
+std::shared_ptr<ModelSceneNode> Hook::owner() const {
     auto owner = _owner.lock();
-    return owner && _model.lock().get() == &owner->model() ? owner->getNodeByIndex(_index) : nullptr;
+    return owner && _model.lock().get() == &owner->model() ? owner : nullptr;
 }
 
 glm::vec3 Hook::origin() const {
@@ -42,9 +42,9 @@ glm::vec3 Hook::origin() const {
 }
 
 glm::mat4 Hook::transform() const {
-    const auto *hook = node();
-    assert(hook && "a hook that is gone has no place");
-    return hook->absoluteTransform();
+    const auto owner = this->owner();
+    assert(owner && "a hook that is gone has no place");
+    return owner->nodeTransform(_index);
 }
 
 } // namespace scene

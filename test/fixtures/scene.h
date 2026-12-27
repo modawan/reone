@@ -277,12 +277,27 @@ inline std::vector<const ModelSceneNode *> standingModels(const ISceneGraph &sce
     return models;
 }
 
-/** The number of nodes of a type below a node. */
-inline size_t countBelow(const SceneNode &node, SceneNodeType type) {
-    size_t count = 0;
-    node.forEachBelow([&count, type](const SceneNode &below) { count += below.type() == type ? 1 : 0; });
-    return count;
-}
+/** A node of a model by its name, as the model is posed when it is asked. */
+class NamedNode {
+public:
+    NamedNode(const ModelSceneNode &model, const std::string &name) :
+        _model(model),
+        _node(model.model().getNodeByName(name)) {
+    }
+
+    explicit operator bool() const { return _node != nullptr; }
+
+    glm::mat4 localTransform() const { return _model.nodeTransformOnParent(_node->index()); }
+    /** Whether the part at the node is shown, as far as the model's nodes go. */
+    bool isShown() const;
+
+private:
+    const ModelSceneNode &_model;
+    std::shared_ptr<graphics::ModelNode> _node;
+};
+
+/** The models that hang from a model, but not those that hang from them. */
+std::vector<const ModelSceneNode *> hungModels(const ModelSceneNode &model);
 
 /** A scene graph over mocked graphics, audio and resources, for a test of what is in a scene. */
 struct TestScene : boost::noncopyable {

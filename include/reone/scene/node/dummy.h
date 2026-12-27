@@ -26,12 +26,14 @@ namespace scene {
 class DummySceneNode : public ModelNodeSceneNode {
 public:
     DummySceneNode(
+        ModelSceneNode &model,
         graphics::ModelNode &modelNode,
         ISceneGraph &sceneGraph,
         graphics::GraphicsServices &graphicsSvc,
         audio::AudioServices &audioSvc,
         resource::ResourceServices &resourceSvc) :
         ModelNodeSceneNode(
+            model,
             modelNode,
             SceneNodeType::Dummy,
             sceneGraph,

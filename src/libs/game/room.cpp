@@ -95,24 +95,24 @@ void Room::markStaticParts() {
         if (node.name() == animationRootName) {
             continue;
         }
-        if (auto *sceneNode = _model->getNodeByName(node.name())) {
-            sceneNode->setStatic(true);
+        if (auto *part = _model->getNodeByName(node.name())) {
+            part->setStatic(true);
         }
         for (const auto &child : node.children()) {
             nodes.push(*child);
         }
     }
-    const auto *animationRoot = _model->getNodeByName(animationRootName);
+    const auto animationRoot = _model->model().getNodeByName(animationRootName);
     _animationRoot = animationRoot != nullptr;
     if (!animationRoot) {
         return;
     }
     // The animation root's ancestors stay shown with it, so the static part is
     // everything else under them.
-    for (const ModelNode *part = &animationRoot->modelNode(); part->parent(); part = part->parent()) {
-        for (const auto &sibling : part->parent()->children()) {
-            if (sibling.get() != part) {
-                _staticParts.push_back(_model->getNodeByIndex(sibling->index()));
+    for (const ModelNode *node = animationRoot.get(); node->parent(); node = node->parent()) {
+        for (const auto &sibling : node->parent()->children()) {
+            if (sibling.get() != node) {
+                _staticNodes.push_back(sibling->index());
             }
         }
     }
@@ -123,9 +123,7 @@ void Room::setVisible(bool visible) {
         return;
     }
     if (_animationRoot) {
-        for (SceneNode *part : _staticParts) {
-            part->setEnabled(visible);
-        }
+        _model->showNodes(_staticNodes, visible);
     } else if (_model) {
         _model->setEnabled(visible);
     }

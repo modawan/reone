@@ -60,6 +60,7 @@ class EmitterSceneNode;
 class GrassSceneNode;
 class LightSceneNode;
 class MeshSceneNode;
+class ModelNodeSceneNode;
 
 struct Collision;
 struct GrassProperties;
@@ -743,11 +744,14 @@ private:
 
     void refresh();
     /**
-     * Collects the meshes, lights and emitters under a node. Under a model
-     * that is culled but rendered, only its lights are collected. A light is
-     * collected when \p roomTest, if any, passes at its position.
+     * Collects the meshes, lights and emitters of a model and of those that
+     * hang from it. Of a model that is culled but rendered, only its lights
+     * are collected. A light is collected when \p roomTest, if any, passes at
+     * its position.
      */
-    void refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool lightsOnly);
+    void refreshFromModel(ModelSceneNode &model, const RoomTest *roomTest, bool lightsOnly);
+    void refreshFromPart(ModelNodeSceneNode &part, const RoomTest *roomTest, bool lightsOnly);
+    void refreshFromMesh(MeshSceneNode &mesh);
 
     /** Moves the walkmesh revision on when a walkmesh root has come, gone, been switched or moved. */
     void updateWalkmeshRevision();

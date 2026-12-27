@@ -438,9 +438,9 @@ void Placeable::enterDestroyedState() {
     if (auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode)) {
         model->playAnimation(_services.game.animations.getNameById(kDestroyedAnimation));
         // A destroyed placeable's lights go out.
-        model->forEachBelow([](SceneNode &node) {
-            if (node.type() == SceneNodeType::Light) {
-                node.setEnabled(false);
+        model->forEachModel([](const ModelSceneNode &each) {
+            for (auto *light : each.lights()) {
+                light->setEnabled(false);
             }
         });
     }

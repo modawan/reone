@@ -18,51 +18,88 @@
 #pragma once
 
 #include "reone/graphics/modelnode.h"
-#include "reone/graphics/texture.h"
 
-#include "../node.h"
+#include "../types.h"
 
 namespace reone {
 
+namespace audio {
+
+struct AudioServices;
+
+}
+
+namespace graphics {
+
+struct GraphicsServices;
+
+}
+
+namespace resource {
+
+struct ResourceServices;
+
+}
+
 namespace scene {
 
-class ModelNodeSceneNode : public SceneNode {
+class ISceneGraph;
+class ModelSceneNode;
+
+/** A part of a model at one of its nodes. It has no place of its own: it is where its model has the node. */
+class ModelNodeSceneNode : boost::noncopyable {
 public:
-    const graphics::ModelNode &modelNode() const {
-        return _modelNode;
-    }
+    virtual ~ModelNodeSceneNode() = default;
 
-    bool isStatic() const {
-        return _static;
-    }
+    virtual void update(float dt) {}
 
-    void setStatic(bool stat) {
-        _static = stat;
-    }
+    SceneNodeType type() const { return _type; }
+    ModelSceneNode &model() { return _model; }
+    const ModelSceneNode &model() const { return _model; }
+    const graphics::ModelNode &modelNode() const { return _modelNode; }
 
-    virtual void setMainTexture(std::shared_ptr<graphics::Texture> texture);
-    virtual void setEnvironmentMap(std::shared_ptr<graphics::Texture> texture);
+    /** Whether it is drawn and shines while its model shows; see ModelSceneNode::showNodes too. */
+    bool isEnabled() const { return _enabled; }
+    void setEnabled(bool enabled) { _enabled = enabled; }
+
+    /** Whether it is part of a room that doesn't move, which is lit apart. */
+    bool isStatic() const { return _static; }
+    void setStatic(bool stat) { _static = stat; }
+
+    /** Where it is in the world, by where its model is and how that is posed now. */
+    glm::mat4 absoluteTransform() const;
+    glm::mat4 absoluteTransformInverse() const;
+    glm::vec3 origin() const;
 
 protected:
+    ModelSceneNode &_model;
     graphics::ModelNode &_modelNode;
-
-    bool _static {false};
+    ISceneGraph &_sceneGraph;
+    graphics::GraphicsServices &_graphicsSvc;
+    audio::AudioServices &_audioSvc;
+    resource::ResourceServices &_resourceSvc;
 
     ModelNodeSceneNode(
+        ModelSceneNode &model,
         graphics::ModelNode &modelNode,
         SceneNodeType type,
         ISceneGraph &sceneGraph,
         graphics::GraphicsServices &graphicsSvc,
         audio::AudioServices &audioSvc,
         resource::ResourceServices &resourceSvc) :
-        SceneNode(
-            type,
-            sceneGraph,
-            graphicsSvc,
-            audioSvc,
-            resourceSvc),
-        _modelNode(modelNode) {
+        _model(model),
+        _modelNode(modelNode),
+        _sceneGraph(sceneGraph),
+        _graphicsSvc(graphicsSvc),
+        _audioSvc(audioSvc),
+        _resourceSvc(resourceSvc),
+        _type(type) {
     }
+
+private:
+    SceneNodeType _type;
+    bool _enabled {true};
+    bool _static {false};
 };
 
 } // namespace scene

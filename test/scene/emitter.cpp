@@ -624,8 +624,9 @@ std::shared_ptr<Model> newRandomFountain(float randomBirthrate = 0.0f) {
 TEST(EmitterParticles, take_a_place_two_angles_and_a_speed_from_the_random_numbers_in_that_order) {
     TestScene test;
     const auto fountain = newRandomFountain();
+    const auto model = test.scene->newModel(fountain, ModelUsage::Placeable);
     // The seed is arbitrary.
-    auto emitter = test.makeNode<EmitterSceneNode>(*fountain->rootNode()->children().front(), VisualRandom(7));
+    auto emitter = test.makeNode<EmitterSceneNode>(*model, *fountain->rootNode()->children().front(), VisualRandom(7));
     emitter->init();
 
     emitter->update(0.5f);
@@ -802,7 +803,6 @@ TEST(EmitterParticles, started_again_by_a_looping_clip_leave_the_emitters_under_
 
     EXPECT_EQ(1u, particlesOf(*emitter).size());
     EXPECT_EQ(1u, particlesOf(symbol).size());
-    EXPECT_EQ(1u, countBelow(*emitter, SceneNodeType::Emitter)) << "it is still under its ring";
 }
 
 TEST(EmitterParticles, of_a_looping_single_emitter_with_a_node_under_it_start_again_once_dead) {

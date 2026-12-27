@@ -23,6 +23,7 @@ namespace reone {
 
 namespace scene {
 
+class IRenderPass;
 class ModelSceneNode;
 
 class LightSceneNode : public ModelNodeSceneNode {
@@ -35,13 +36,13 @@ public:
         audio::AudioServices &audioSvc,
         resource::ResourceServices &resourceSvc) :
         ModelNodeSceneNode(
+            model,
             modelNode,
             SceneNodeType::Light,
             sceneGraph,
             graphicsSvc,
             audioSvc,
-            resourceSvc),
-        _model(model) {
+            resourceSvc) {
     }
 
     void init();
@@ -52,7 +53,6 @@ public:
 
     bool isDirectional() const;
 
-    const ModelSceneNode &model() const { return _model; }
     const glm::vec3 &color() const { return _color; }
     float radius() const { return _radius; }
     float multiplier() const { return _multiplier; }
@@ -73,8 +73,6 @@ public:
     // END Fading
 
 private:
-    ModelSceneNode &_model;
-
     glm::vec3 _color {0.0f};
     float _radius {0.0f};
     float _multiplier {0.0f};

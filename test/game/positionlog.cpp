@@ -53,8 +53,8 @@ public:
     }
 };
 
-// An object with a model, whose root holds an emitter of moving particles, and
-// a waypoint, which has no scene node, with a log of their own.
+// An object with a model, whose root holds an emitter of moving particles and a
+// hook, and a waypoint, which has no scene node, with a log of their own.
 struct LogFixture {
     TestEngine engine;
     StubConsole console;
@@ -77,6 +77,7 @@ struct LogFixture {
         auto root = std::make_shared<graphics::ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
         auto source = scene::addEmitterNode(*root, 1, "emitter", graphics::ModelNode::Emitter::UpdateMode::Single, 10.0f);
         source->floatTracks()[graphics::ControllerTypes::velocity].add(0.0f, 1.0f);
+        graphics::makeNode(2, "hook", true, root.get());
         model = graph->newModel(
             std::make_shared<graphics::Model>("model", 0, root, std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f),
             scene::ModelUsage::Placeable);
@@ -91,11 +92,15 @@ struct LogFixture {
         std::filesystem::remove(path, ignored);
     }
 
-    // The log's lines, each split at its spaces.
+    // The log's lines but the first, which gives its format, each split at its
+    // spaces.
     std::vector<std::vector<std::string>> read() const {
         std::vector<std::vector<std::string>> lines;
         std::ifstream in(path);
-        for (std::string line; std::getline(in, line);) {
+        std::string line;
+        std::getline(in, line);
+        EXPECT_TRUE(line.starts_with("format ")) << line;
+        while (std::getline(in, line)) {
             std::istringstream words(line);
             lines.emplace_back(std::istream_iterator<std::string>(words), std::istream_iterator<std::string>());
         }
@@ -158,6 +163,34 @@ TEST(PositionLog, tells_when_a_particle_has_moved) {
     ASSERT_EQ(6u, lines.size());
     EXPECT_EQ(partsIn(lines[0]), partsIn(lines[2]));
     EXPECT_NE(partsIn(lines[2]), partsIn(lines[4]));
+}
+
+TEST(PositionLog, tells_when_what_hangs_from_a_model_has_moved_or_is_hidden) {
+    LogFixture fixture;
+    auto held = fixture.graph->newModel(scene::makeHookedModel("held", {}), scene::ModelUsage::Equipment);
+    fixture.model->hang("hook", held);
+    {
+        PositionLog log(fixture.path);
+        const auto write = [&] { log.writeFrame(std::span(fixture.objects).first(1), *fixture.graph); };
+        write();
+        write();
+        held->setLocalTransform(glm::translate(glm::vec3(1.0f, 0.0f, 0.0f)));
+        write();
+        held->setEnabled(false);
+        write();
+        held->setEnabled(true);
+        write();
+        fixture.model->showNode(fixture.model->model().getNodeByName("hook")->index(), false);
+        write();
+    }
+
+    const auto lines = fixture.read();
+    ASSERT_EQ(6u, lines.size());
+    EXPECT_EQ(partsIn(lines[0]), partsIn(lines[1]));
+    EXPECT_NE(partsIn(lines[1]), partsIn(lines[2])) << "it moved";
+    EXPECT_NE(partsIn(lines[2]), partsIn(lines[3])) << "it is hidden";
+    EXPECT_EQ(partsIn(lines[2]), partsIn(lines[4]));
+    EXPECT_NE(partsIn(lines[4]), partsIn(lines[5])) << "the node it hangs from is hidden";
 }
 
 TEST(PositionLog, says_whether_an_object_and_its_parts_are_shown) {

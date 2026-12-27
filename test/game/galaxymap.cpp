@@ -28,6 +28,7 @@
 #include "reone/gui/control/label.h"
 #include "reone/resource/2da.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/hook.h"
 #include "reone/game/script/routines.h"
 #include "reone/scene/node/model.h"
 #include "reone/script/executioncontext.h"
@@ -479,9 +480,12 @@ TEST_F(GalaxyMapFixture, revisiting_a_planet_does_not_stack_cameras_on_its_hook)
     ASSERT_NE(nullptr, first);
 
     auto camerasOnHook = [](const std::shared_ptr<ModelSceneNode> &model) {
-        return countBelow(*model->getNodeByName("camerahook"), SceneNodeType::Camera);
+        const glm::mat4 hook = model->findHook("camerahook").transform();
+        return std::ranges::count_if(model->below(), [&hook](const auto &below) {
+            return below.hung && below.hung->type() == SceneNodeType::Camera && below.hung->absoluteTransform() == hook * below.hung->localTransform();
+        });
     };
-    ASSERT_EQ(1u, camerasOnHook(first));
+    ASSERT_EQ(1, camerasOnHook(first));
 
     // Away and back: the cached preview is initialized a second time, and the
     // camera the first initialization hung off its hook must not still be there.
@@ -489,7 +493,7 @@ TEST_F(GalaxyMapFixture, revisiting_a_planet_does_not_stack_cameras_on_its_hook)
     GalaxyMapTestAccess::select(*_map, 0);
 
     EXPECT_EQ(first.get(), GalaxyMapTestAccess::planetModelNode(*_map).get());
-    EXPECT_EQ(1u, camerasOnHook(first));
+    EXPECT_EQ(1, camerasOnHook(first));
 }
 
 namespace {

@@ -17,26 +17,22 @@
 
 #include "reone/scene/node/modelnode.h"
 
-using namespace reone::graphics;
+#include "reone/scene/node/model.h"
 
 namespace reone {
 
 namespace scene {
 
-void ModelNodeSceneNode::setMainTexture(std::shared_ptr<Texture> texture) {
-    for (auto &child : _children) {
-        if (child->type() == SceneNodeType::Dummy || child->type() == SceneNodeType::Mesh) {
-            static_cast<ModelNodeSceneNode *>(child)->setMainTexture(texture);
-        }
-    }
+glm::mat4 ModelNodeSceneNode::absoluteTransform() const {
+    return _model.nodeTransform(_modelNode.index());
 }
 
-void ModelNodeSceneNode::setEnvironmentMap(std::shared_ptr<Texture> texture) {
-    for (auto &child : _children) {
-        if (child->type() == SceneNodeType::Dummy || child->type() == SceneNodeType::Mesh) {
-            static_cast<ModelNodeSceneNode *>(child)->setEnvironmentMap(texture);
-        }
-    }
+glm::mat4 ModelNodeSceneNode::absoluteTransformInverse() const {
+    return _model.nodeTransformInverse(_modelNode.index());
+}
+
+glm::vec3 ModelNodeSceneNode::origin() const {
+    return glm::vec3(absoluteTransform()[3]);
 }
 
 } // namespace scene
