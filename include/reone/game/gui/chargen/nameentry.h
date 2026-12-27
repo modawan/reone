@@ -53,7 +53,8 @@ public:
 
     /**
      * Types into the name box, up to its length limit; the box always holds
-     * the keyboard, as no other control takes it. Enter confirms the name as
+     * the keyboard, as no other control takes it, but where the layout shows
+     * keys of its own, which a controller presses. Enter confirms the name as
      * Done does, and its repeats do nothing. Escape is the panel's Back
      * (CharacterGeneration::handle).
      */
@@ -82,7 +83,15 @@ private:
     TextBuffer _buffer;
     gui::TextInput _input;
 
+    /** The layout shows keys to type with (loadKeys). */
+    bool _showsKeys {false};
+
     void onGUILoaded() override;
+
+    /** Gives the keys a layout made for a controller shows what they type, if there are any. */
+    void loadKeys();
+    /** Types into the box as the keyboard does. */
+    void type(const input::Event &event);
 
     /**
      * Draws a random name for the character's gender into the box; without
