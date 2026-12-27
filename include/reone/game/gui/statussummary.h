@@ -67,8 +67,11 @@ private:
      */
     void acknowledge();
     void clearPresentation();
+    /** Takes the places the layout gives the panel, its rows and its button, which each summary is laid out from. */
+    void takeLayout();
     /** Puts the pointer back where it stood when the summary opened. */
     void returnPointer();
+    /** Lays out the rows of the summary shown, their button and the panel round them, from the places taken. */
     void layoutDisplayedBatch();
     std::string descriptionText(
         StatusSummaryCategory category,
