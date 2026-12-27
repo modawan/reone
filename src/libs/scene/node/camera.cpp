@@ -27,9 +27,12 @@ namespace reone {
 namespace scene {
 
 std::shared_ptr<Camera> CameraSceneNode::camera() const {
-    if (_camera && _seesFrom != absoluteTransform()) {
-        _seesFrom = absoluteTransform();
-        _camera->setView(absoluteTransformInverse());
+    if (!_camera) {
+        return nullptr;
+    }
+    if (const glm::mat4 place {absoluteTransform()}; _seesFrom != place) {
+        _seesFrom = place;
+        _camera->setView(glm::inverse(place));
     }
     return _camera;
 }

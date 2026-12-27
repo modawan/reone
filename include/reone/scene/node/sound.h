@@ -42,8 +42,6 @@ public:
             resourceSvc) {
     }
 
-    void update(float dt) override;
-
     /**
      * @param pitch the sound's pitch, in place of its group's playback
      *        variance; none takes the group's

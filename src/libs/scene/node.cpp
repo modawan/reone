@@ -23,73 +23,39 @@ namespace reone {
 
 namespace scene {
 
-void SceneNode::addChild(SceneNode &node) {
-    node._parent = this;
-    node.computeAbsoluteTransforms();
-    _children.push_back(&node);
+glm::mat4 SceneNode::absoluteTransform() const {
+    if (_leftAt) {
+        return *_leftAt;
+    }
+    glm::mat4 transform {_localTransform};
+    if (_holder) {
+        transform = (_heldAt ? _holder->nodeTransform(*_heldAt) : _holder->absoluteTransform()) * transform;
+    }
+    transform[3] += glm::vec4(_worldOffset, 0.0f);
+    return transform;
 }
 
-void SceneNode::computeAbsoluteTransforms() {
-    if (_parent) {
-        _absTransform = _parent->_absTransform * _localTransform;
-    } else {
-        _absTransform = _localTransform;
+glm::mat4 SceneNode::absoluteTransformInverse() const {
+    // What it hangs from can move without telling it, so this one is not kept.
+    if (_holder) {
+        return glm::affineInverse(absoluteTransform());
     }
-    _absTransform[3] += glm::vec4(_worldOffset, 0.0f);
-    _absTransformInvStale = true;
-
-    for (auto &child : _children) {
-        child->computeAbsoluteTransforms();
+    if (!_standingInverse) {
+        _standingInverse = glm::affineInverse(absoluteTransform());
     }
-
-    onAbsoluteTransformChanged();
-}
-
-void SceneNode::removeChild(SceneNode &node) {
-    auto maybeChild = std::find(_children.begin(), _children.end(), &node);
-    if (maybeChild == _children.end()) {
-        return;
-    }
-    auto child = *maybeChild;
-    child->_parent = nullptr;
-    child->computeAbsoluteTransforms();
-    _children.erase(maybeChild);
+    return *_standingInverse;
 }
 
 bool SceneNode::isAtOrBelow(const SceneNode &node) const {
     const SceneNode *at = this;
     while (at && at != &node) {
-        at = at->_holder ? at->_holder : at->_parent;
+        at = at->_holder;
     }
     return at != nullptr;
 }
 
-void SceneNode::forEachBelow(FunctionRef<void(SceneNode &)> visit) {
-    for (auto *child : _children) {
-        visit(*child);
-        child->forEachBelow(visit);
-    }
-}
-
-void SceneNode::forEachBelow(FunctionRef<void(const SceneNode &)> visit) const {
-    for (const SceneNode *child : _children) {
-        visit(*child);
-        child->forEachBelow(visit);
-    }
-}
-
-void SceneNode::update(float dt) {
-    for (auto &child : _children) {
-        child->update(dt);
-    }
-}
-
 glm::vec3 SceneNode::origin() const {
-    return glm::vec3(_absTransform[3]);
-}
-
-glm::vec2 SceneNode::origin2D() const {
-    return glm::vec2(_absTransform[3]);
+    return glm::vec3(absoluteTransform()[3]);
 }
 
 float SceneNode::getDistanceTo(const glm::vec3 &point) const {
@@ -108,22 +74,18 @@ float SceneNode::getSquareDistanceTo(const SceneNode &other) const {
     return glm::distance2(origin(), other.origin());
 }
 
-float SceneNode::getSquareDistanceTo2D(const glm::vec2 &point) const {
-    return glm::distance2(origin2D(), point);
-}
-
 glm::vec3 SceneNode::getWorldCenterOfAABB() const {
-    return _absTransform * glm::vec4(_aabb.centre(), 1.0f);
+    return absoluteTransform() * glm::vec4(_aabb.centre(), 1.0f);
 }
 
 void SceneNode::setLocalTransform(glm::mat4 transform) {
     _localTransform = std::move(transform);
-    computeAbsoluteTransforms();
+    placeChanged();
 }
 
 void SceneNode::setWorldOffset(glm::vec3 offset) {
     _worldOffset = std::move(offset);
-    computeAbsoluteTransforms();
+    placeChanged();
 }
 
 } // namespace scene

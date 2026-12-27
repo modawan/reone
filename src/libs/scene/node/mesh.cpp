@@ -58,7 +58,6 @@ static constexpr float kDanglyStep = kReferenceFrameTime;
 static constexpr int kDanglyMaxSteps = 8;
 
 void MeshSceneNode::init() {
-    _point = false;
     _modelNode.floatValueAtTime(ControllerTypes::alpha, 0.0f, _alpha);
     _modelNode.vectorValueAtTime(ControllerTypes::selfIllumColor, 0.0f, _selfIllumColor);
 
@@ -109,8 +108,6 @@ void MeshSceneNode::refreshAdditionalTextures() {
 }
 
 void MeshSceneNode::update(float dt) {
-    SceneNode::update(dt);
-
     std::shared_ptr<ModelNode::TriangleMesh> mesh(_modelNode.mesh());
     if (mesh) {
         updateUVAnimation(dt, *mesh);
@@ -150,17 +147,18 @@ void MeshSceneNode::updateDanglyAnimation(float dt, const ModelNode::Danglymesh 
 }
 
 void MeshSceneNode::stepDanglyAnimation(int steps, const ModelNode::Danglymesh &mesh) {
-    glm::vec3 worldPos = _absTransform[3];
+    glm::vec3 worldPos = origin();
     // The first step starts from where the mesh is.
     if (!_dangly.started) {
         _dangly.prevWorldPos = worldPos;
         _dangly.started = true;
     }
     glm::vec3 deltaPos {worldPos - _dangly.prevWorldPos};
-    glm::vec3 objSpaceDeltaPos = absoluteTransformInverse() * glm::vec4 {deltaPos, 0.0f};
+    const glm::mat4 toLocal {absoluteTransformInverse()};
+    glm::vec3 objSpaceDeltaPos = toLocal * glm::vec4 {deltaPos, 0.0f};
     // A mesh that jumped starts again at rest.
     if (glm::length(deltaPos) <= 5.0f) {
-        glm::vec3 objSpaceWind = absoluteTransformInverse() * glm::vec4 {_sceneGraph.windAt(worldPos), 0.0f};
+        glm::vec3 objSpaceWind = toLocal * glm::vec4 {_sceneGraph.windAt(worldPos), 0.0f};
         for (int i = 0; i < steps; ++i) {
             swingDanglyMesh(kDanglyStep, i == 0 ? objSpaceDeltaPos : glm::vec3 {0.0f}, objSpaceWind, mesh);
         }
@@ -213,12 +211,12 @@ void MeshSceneNode::updateSaberAnimation(float dt) {
 // The blur sweeps the blade over its last 12 ms of movement, behind it and as
 // far ahead, at any frame rate. A frame counts as at least 1 ms, as the first
 // after a load takes none. A jump of more than a unit leaves no trail.
-glm::mat4 MeshSceneNode::saberTrailEnd() const {
-    glm::vec3 jump = _absTransform[3] - _saber.prevTransform[3];
+glm::mat4 MeshSceneNode::saberTrailEnd(const glm::mat4 &drawnAt) const {
+    glm::vec3 jump = drawnAt[3] - _saber.prevTransform[3];
     if (glm::length(jump) > 1.0f) {
-        return _absTransform;
+        return drawnAt;
     }
-    return _absTransform + _saber.trailSpan * (_saber.prevTransform - _absTransform);
+    return drawnAt + _saber.trailSpan * (_saber.prevTransform - drawnAt);
 }
 
 bool MeshSceneNode::shouldRender() const {
@@ -455,7 +453,7 @@ void MeshSceneNode::renderProjectedBeam(IRenderPass &pass) {
         beam.mesh->update(beam.vertices, beam.faces);
     }
 
-    pass.drawProjectedBeam(*beam.mesh, _absTransform, absoluteTransformInverse(), kProjectedBeamColor);
+    pass.drawProjectedBeam(*beam.mesh, absoluteTransform(), absoluteTransformInverse(), kProjectedBeamColor);
 }
 
 // A main texture of frames is drawn one frame at a time, on the scene's
@@ -537,7 +535,7 @@ void MeshSceneNode::render(IRenderPass &pass) {
     if (const auto &illumination = _model.illumination()) {
         material.illumination = glm::vec4(*illumination, 1.0f);
     }
-    material.staticObject = _static;
+    material.staticObject = isStatic();
     if (_sceneGraph.hasShadowLight() && isReceivingShadows(_model, *this)) {
         material.affectedByShadows = true;
     }
@@ -590,9 +588,11 @@ void MeshSceneNode::renderBumpedOutShell(IRenderPass &pass, Texture &texture, fl
 
 void MeshSceneNode::drawWithMaterial(IRenderPass &pass, Material &material) {
     auto mesh = _modelNode.mesh();
+    const glm::mat4 transform {absoluteTransform()};
+    const glm::mat4 transformInv {absoluteTransformInverse()};
     if (_modelNode.isSkinMesh()) {
         buildSkinBoneTransforms();
-        pass.drawSkinned(*mesh->mesh, material, _absTransform, absoluteTransformInverse(), _skinBones);
+        pass.drawSkinned(*mesh->mesh, material, transform, transformInv, _skinBones);
     } else if (_modelNode.isDanglymesh()) {
         _danglyPositions.clear();
         for (const auto &vertex : _dangly.vertices) {
@@ -600,35 +600,35 @@ void MeshSceneNode::drawWithMaterial(IRenderPass &pass, Material &material) {
         }
         pass.drawDangly(*mesh->mesh,
                         material,
-                        _absTransform,
-                        absoluteTransformInverse(),
+                        transform,
+                        transformInv,
                         _danglyPositions);
     } else if (_modelNode.isSaberMesh()) {
-        _saber.drawnTransform = _absTransform;
+        _saber.drawnTransform = transform;
         pass.drawSaber(*mesh->mesh,
                        material,
-                       _absTransform,
-                       absoluteTransformInverse(),
-                       saberTrailEnd());
+                       transform,
+                       transformInv,
+                       saberTrailEnd(transform));
     } else {
-        pass.draw(*mesh->mesh, material, _absTransform, absoluteTransformInverse());
+        pass.draw(*mesh->mesh, material, transform, transformInv);
     }
 }
 
 void MeshSceneNode::buildSkinBoneTransforms() {
     const auto &skin = *_modelNode.mesh()->skin;
     _skinBones.assign(kMaxBones, glm::mat4(1.0f));
+    const auto numNodes = _model.model().nodes().size();
+    const glm::mat4 toSkin {_model.nodeTransformOnModelInverse(_modelNode.index())};
     for (size_t i = 0; i < kMaxBones; ++i) {
         if (i >= skin.boneSerial.size()) {
             break;
         }
-        auto bone = _model.getNodeByIndex(skin.boneSerial[i]);
-        if (!bone) {
+        if (skin.boneSerial[i] >= numNodes) {
             continue;
         }
         // Skinned vertices follow their bones alone, so an animation of the skin node itself does not move them.
-        _skinBones[i] = absoluteTransformInverse();
-        _skinBones[i] *= bone->absoluteTransform();
+        _skinBones[i] = toSkin * _model.nodeTransformOnModel(skin.boneSerial[i]);
         _skinBones[i] *= skin.boneMatrices[skin.boneSerial[i]]; // extract changes to the bone transform in this model node space
     }
 }
@@ -657,7 +657,8 @@ void MeshSceneNode::renderShadow(IRenderPass &pass) {
                         ? MaterialType::DirLightShadow
                         : MaterialType::PointLightShadow;
     material.color = glm::vec4(1.0f, 1.0f, 1.0f, _alpha * _model.fadeAlpha());
-    pass.draw(*mesh->mesh, material, _absTransform, absoluteTransformInverse());
+    // The inverse turns normals, and a shadow has none.
+    pass.draw(*mesh->mesh, material, absoluteTransform(), glm::mat4(1.0f));
 }
 
 bool MeshSceneNode::isLightingEnabled() const {
@@ -672,13 +673,11 @@ bool MeshSceneNode::isLightingEnabled() const {
 }
 
 void MeshSceneNode::setMainTexture(std::shared_ptr<Texture> texture) {
-    ModelNodeSceneNode::setMainTexture(texture);
     _nodeTextures.diffuse = std::move(texture);
     refreshAdditionalTextures();
 }
 
 void MeshSceneNode::setEnvironmentMap(std::shared_ptr<Texture> texture) {
-    ModelNodeSceneNode::setEnvironmentMap(texture);
     _nodeTextures.envmap = std::move(texture);
 }
 

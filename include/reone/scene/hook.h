@@ -33,7 +33,6 @@ class Model;
 
 namespace scene {
 
-class ModelNodeSceneNode;
 class ModelSceneNode;
 
 /**
@@ -48,7 +47,7 @@ public:
     Hook() = default;
 
     /** Whether the hook is there. Its place may only be read if it is. */
-    explicit operator bool() const { return node() != nullptr; }
+    explicit operator bool() const { return owner() != nullptr; }
 
     /** Where it is in the world. */
     glm::vec3 origin() const;
@@ -65,8 +64,8 @@ private:
 
     Hook(std::weak_ptr<ModelSceneNode> owner, std::weak_ptr<const graphics::Model> model, uint32_t index);
 
-    /** The node, or null when it is gone. */
-    ModelNodeSceneNode *node() const;
+    /** The model it is a hook of, or null when the hook is gone. */
+    std::shared_ptr<ModelSceneNode> owner() const;
 };
 
 } // namespace scene

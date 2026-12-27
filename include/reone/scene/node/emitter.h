@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include "reone/graphics/visualrandom.h"
 #include "reone/system/timer.h"
 
@@ -31,6 +33,8 @@ struct ParticleInstance;
 }
 
 namespace scene {
+
+class IRenderPass;
 
 /** A particle, in the space of the emitter that keeps it. */
 struct Particle {
@@ -48,6 +52,7 @@ struct Particle {
 class EmitterSceneNode : public ModelNodeSceneNode {
 public:
     EmitterSceneNode(
+        ModelSceneNode &model,
         graphics::ModelNode &modelNode,
         graphics::VisualRandom random,
         ISceneGraph &sceneGraph,
@@ -55,6 +60,7 @@ public:
         audio::AudioServices &audioSvc,
         resource::ResourceServices &resourceSvc) :
         ModelNodeSceneNode(
+            model,
             modelNode,
             SceneNodeType::Emitter,
             sceneGraph,
@@ -194,6 +200,12 @@ private:
 
     bool isExpired(const Particle &particle) const { return particle.lifetime >= _lifeExpectancy; }
 
+    /** Where the emitter is, both ways. */
+    struct Place {
+        glm::mat4 toWorld;
+        glm::mat4 toLocal;
+    };
+
     /** Where particles are seen from, and which way is right and up there. */
     struct Eye {
         glm::vec3 origin;
@@ -208,9 +220,12 @@ private:
     void restartParticle(Particle &particle);
     int fountainSpawnCount(float elapsed);
     void spawnLightningParticles();
-    void updateParticle(Particle &particle, float dt, bool windy) const;
+    /** Where the emitter is, if the wind takes its particles. */
+    std::optional<Place> placeInWind() const;
+    /** Has a particle live on for \p dt seconds, in the wind when \p inWind says where the emitter is. */
+    void updateParticle(Particle &particle, float dt, const std::optional<Place> &inWind) const;
     void updateLook(Particle &particle) const;
-    graphics::ParticleInstance instanceOf(const Particle &particle, graphics::ModelNode::Emitter::RenderMode mode, const Eye &eye) const;
+    graphics::ParticleInstance instanceOf(const Particle &particle, graphics::ModelNode::Emitter::RenderMode mode, const glm::mat4 &toWorld, const Eye &eye) const;
 };
 
 } // namespace scene

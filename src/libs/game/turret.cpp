@@ -46,9 +46,9 @@
 #include "reone/scene/graphs.h"
 #include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"
+#include "reone/scene/node/emitter.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
-#include "reone/scene/node/modelnode.h"
 #include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
 
@@ -164,9 +164,9 @@ void playOrRestart(ModelSceneNode &model, const std::string &name, int flags) {
  * bolt mesh unchanged.
  */
 void silenceEmitters(ModelSceneNode &model, bool silent = true) {
-    model.forEachBelow([silent](SceneNode &node) {
-        if (node.type() == SceneNodeType::Emitter) {
-            node.setEnabled(!silent);
+    model.forEachModel([silent](const ModelSceneNode &each) {
+        for (auto *emitter : each.emitters()) {
+            emitter->setEnabled(!silent);
         }
     });
 }
@@ -1770,8 +1770,8 @@ void Turret::suppressCanopyGlass() {
     for (const auto *name : kGlassNodes) {
         bool found = false;
         for (const auto &model : _player->models) {
-            if (auto node = model->getNodeByName(name)) {
-                node->setEnabled(false);
+            if (auto node = model->model().getNodeByName(name)) {
+                model->showNode(node->index(), false);
                 found = true;
             }
         }

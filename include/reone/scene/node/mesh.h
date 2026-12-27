@@ -31,6 +31,7 @@ struct Material;
 
 namespace scene {
 
+class IRenderPass;
 class ModelSceneNode;
 
 class MeshSceneNode : public ModelNodeSceneNode {
@@ -43,13 +44,13 @@ public:
         audio::AudioServices &audioSvc,
         resource::ResourceServices &resourceSvc) :
         ModelNodeSceneNode(
+            model,
             modelNode,
             SceneNodeType::Mesh,
             sceneGraph,
             graphicsSvc,
             audioSvc,
-            resourceSvc),
-        _model(model) {
+            resourceSvc) {
     }
 
     void init();
@@ -80,11 +81,8 @@ public:
      */
     bool writesBlendedDepth() const;
 
-    ModelSceneNode &model() { return _model; }
-    const ModelSceneNode &model() const { return _model; }
-
-    void setMainTexture(std::shared_ptr<graphics::Texture> texture) override;
-    void setEnvironmentMap(std::shared_ptr<graphics::Texture> texture) override;
+    void setMainTexture(std::shared_ptr<graphics::Texture> texture);
+    void setEnvironmentMap(std::shared_ptr<graphics::Texture> texture);
     /** The texture the mesh is drawn with, if it has one. */
     const graphics::Texture *diffuseTexture() const { return _nodeTextures.diffuse.get(); }
     /**
@@ -156,8 +154,6 @@ private:
         float trailSpan {0.0f};
     } _saber;
 
-    ModelSceneNode &_model;
-
     glm::vec2 _uvOffset {0.0f};
     float _alpha {1.0f};
     int _orderInModel {0};
@@ -188,8 +184,8 @@ private:
     void applyForceSight(graphics::Material &material) const;
     /** Rebuilds the beam geometry for where the target is now and draws it. */
     void renderProjectedBeam(IRenderPass &pass);
-    /** Where the saber blade's trail ends, in world space. */
-    glm::mat4 saberTrailEnd() const;
+    /** Where the trail of a saber blade drawn at \p drawnAt ends, in world space. */
+    glm::mat4 saberTrailEnd(const glm::mat4 &drawnAt) const;
 
     // Animation
 

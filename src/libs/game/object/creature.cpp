@@ -3020,8 +3020,8 @@ int Creature::freeLookVideoEffect() const {
 
 float Creature::cameraHookHeight() const {
     auto model = objectModel(*this);
-    if (auto hook = model->getNodeByName(kCameraHookNode)) {
-        return hook->localTransform()[3].z;
+    if (auto hook = model->model().getNodeByName(kCameraHookNode)) {
+        return model->nodeTransformOnParent(hook->index())[3].z;
     }
     return headHeight();
 }

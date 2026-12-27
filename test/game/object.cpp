@@ -1652,19 +1652,6 @@ TEST(Creature, should_give_its_head_the_reflection_its_appearance_gives_its_body
 
 namespace {
 
-// Counts how often it is placed.
-class PlacedCounter : public scene::SceneNode {
-public:
-    int count {0};
-
-    PlacedCounter(scene::ISceneGraph &graph, ServicesView &services) :
-        SceneNode(scene::SceneNodeType::Dummy, graph, services.graphics, services.audio, services.resource) {
-    }
-
-protected:
-    void onAbsoluteTransformChanged() override { ++count; }
-};
-
 // A creature whose appearance tilts with the ground, on a ramp that climbs
 // along x. A living creature follows a slope this steep.
 struct RampHarness {
@@ -1729,27 +1716,18 @@ TEST(Creature, tilts_its_model_to_its_ground) {
     EXPECT_NEAR(0.0f, glm::distance(ramp.normal, ramp.modelUp()), 1e-5f);
 }
 
-TEST(Creature, moving_it_places_its_model_once) {
+TEST(Creature, moved_in_a_cutscene_that_holds_it_at_the_origin_stands_there_once_that_ends) {
     ReflectionHarness harness("");
     auto creature = harness.newCreature();
-    const auto counter = std::make_shared<PlacedCounter>(*harness.graph, harness.engine.services());
-    std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode())->hang(counter);
-    counter->count = 0;
-
     creature->setPosition(glm::vec3(1.0f, 2.0f, 3.0f));
+    ASSERT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), creature->sceneNode()->origin());
 
-    EXPECT_EQ(1, counter->count);
-    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), counter->origin());
-
-    // Leaving a cutscene that held it at the origin places it where it now
-    // stands.
     creature->setPlacedAtOrigin(true);
     creature->setPosition(glm::vec3(4.0f, 5.0f, 6.0f));
-    counter->count = 0;
+    EXPECT_EQ(glm::vec3(0.0f), creature->sceneNode()->origin());
     creature->setPlacedAtOrigin(false);
 
-    EXPECT_EQ(1, counter->count) << "leaving a cutscene";
-    EXPECT_EQ(glm::vec3(4.0f, 5.0f, 6.0f), counter->origin());
+    EXPECT_EQ(glm::vec3(4.0f, 5.0f, 6.0f), creature->sceneNode()->origin());
 }
 
 // A TSL head wears the alternate texture its row names wherever none of its
@@ -2019,9 +1997,9 @@ TEST(Creature, should_return_a_finished_external_animation_to_the_pause) {
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().weight, 1.0f);
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().time, 0.7f);
 
-    auto rootSceneNode = modelNode->getNodeByName("root_node");
+    const scene::NamedNode rootSceneNode(*modelNode, "root_node");
     ASSERT_TRUE(rootSceneNode);
-    EXPECT_NEAR(rootSceneNode->localTransform()[3].x, 0.7f, 1e-5);
+    EXPECT_NEAR(rootSceneNode.localTransform()[3].x, 0.7f, 1e-5);
 
     // A finished one-shot returns to the pause.
     modelNode->update(0.5f);
@@ -2029,7 +2007,7 @@ TEST(Creature, should_return_a_finished_external_animation_to_the_pause) {
     EXPECT_EQ(modelNode->activeAnimationName(), "cpause1");
     EXPECT_FALSE(modelNode->isAnimationFinished());
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().time, 0.0f);
-    EXPECT_NEAR(rootSceneNode->localTransform()[3].x, 1.0f, 1e-5);
+    EXPECT_NEAR(rootSceneNode.localTransform()[3].x, 1.0f, 1e-5);
 
     ASSERT_TRUE(creature.playExternalAnimation(first, properties));
     EXPECT_EQ(modelNode->activeAnimationName(), "first");
@@ -2184,9 +2162,9 @@ TEST(DialogGUI, should_place_a_stunt_clip_by_its_id_and_put_the_participant_back
     EXPECT_FALSE(modelNode->isAnimationFinished());
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().time, 0.7f);
 
-    auto rootSceneNode = modelNode->getNodeByName("root_node");
+    const scene::NamedNode rootSceneNode(*modelNode, "root_node");
     ASSERT_TRUE(rootSceneNode);
-    EXPECT_NEAR(rootSceneNode->localTransform()[3].x, 0.7f, 1e-5);
+    EXPECT_NEAR(rootSceneNode.localTransform()[3].x, 0.7f, 1e-5);
 
     // A finished one-shot returns to the pause.
     modelNode->update(0.5f);
@@ -2194,7 +2172,7 @@ TEST(DialogGUI, should_place_a_stunt_clip_by_its_id_and_put_the_participant_back
     EXPECT_EQ(modelNode->activeAnimationName(), "cpause1");
     EXPECT_FALSE(modelNode->isAnimationFinished());
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().time, 0.0f);
-    EXPECT_NEAR(rootSceneNode->localTransform()[3].x, 1.0f, 1e-5);
+    EXPECT_NEAR(rootSceneNode.localTransform()[3].x, 1.0f, 1e-5);
 
     ASSERT_TRUE(MixedStuntTestAccess::applyAnimation(gui, "PLAYER", 1200));
     EXPECT_EQ(modelNode->activeAnimationName(), "cut001w");
@@ -7358,7 +7336,7 @@ TEST(Creature, should_play_a_world_space_cut_one_shot_at_full_weight) {
     node->update(kReferenceFrameTime);
 
     ASSERT_EQ("cut001w", node->activeAnimationName());
-    EXPECT_NEAR(kReferenceFrameTime, node->getNodeByName("root_node")->localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(kReferenceFrameTime, scene::NamedNode(*node, "root_node").localTransform()[3].x, 1e-5);
 }
 
 // A creature back from a world-space cut clip shows its pause's own pose from
@@ -7399,7 +7377,7 @@ TEST(Creature, should_show_its_pause_at_full_weight_back_from_a_world_space_cut)
     // The cut left the root at (1, 1, 1), and the pause's own pose has it by
     // the origin. Halfway is arbitrary: a blend from the cut's pose would
     // leave the root near (1, 1, 1).
-    EXPECT_LT(node->getNodeByName("root_node")->localTransform()[3].x, 0.5f);
+    EXPECT_LT(scene::NamedNode(*node, "root_node").localTransform()[3].x, 0.5f);
 }
 
 namespace {
@@ -7496,7 +7474,7 @@ TEST(Creature, should_blend_into_its_pause_from_the_end_of_a_turn) {
     // The turn left the root at (1, 1, 1), and the pause has only just begun
     // to pull it back toward the origin. Halfway is arbitrary: a snap to the
     // pause would leave the root by the origin.
-    EXPECT_GT(scene.node->getNodeByName("root_node")->localTransform()[3].x, 0.5f);
+    EXPECT_GT(scene::NamedNode(*scene.node, "root_node").localTransform()[3].x, 0.5f);
 }
 
 // A one-shot of the pause's own clip, as some scripted one-shots are, hands
@@ -9666,18 +9644,12 @@ public:
     // The nodes of the scene that show the model of that name.
     std::vector<const scene::ModelSceneNode *> shown(const std::string &name) const {
         std::vector<const scene::ModelSceneNode *> found;
-        const auto collect = [&](const scene::SceneNode &node) {
-            if (node.type() != scene::SceneNodeType::Model) {
-                return;
-            }
-            const auto &model = static_cast<const scene::ModelSceneNode &>(node);
-            if (model.model().name() == name) {
-                found.push_back(&model);
-            }
-        };
         for (const auto *root : scene::standingModels(scene->graph)) {
-            collect(*root);
-            root->forEachBelow(collect);
+            root->forEachModel([&found, &name](const scene::ModelSceneNode &model) {
+                if (model.model().name() == name) {
+                    found.push_back(&model);
+                }
+            });
         }
         return found;
     }

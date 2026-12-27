@@ -422,11 +422,7 @@ bool VisualEffect::startProgram(int program, Object &object, const EffectInstanc
         _beam = true;
         _beamModel->setCullingEnabled(false);
         _beamModel->playAnimation("cast01");
-        _beamModel->forEachBelow([this](scene::SceneNode &node) {
-            if (node.type() == scene::SceneNodeType::Mesh) {
-                _beamMeshes.push_back(static_cast<scene::MeshSceneNode *>(&node));
-            }
-        });
+        _beamModel->forEachModel([this](const scene::ModelSceneNode &each) { std::ranges::copy(each.meshes(), std::back_inserter(_beamMeshes)); });
         aimBeam(ends);
         return true;
     }

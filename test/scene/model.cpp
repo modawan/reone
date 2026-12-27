@@ -200,9 +200,9 @@ TEST(ModelSceneNode, should_build_from_model) {
     EXPECT_TRUE(static_cast<bool>(emitterSceneNode));
     EXPECT_EQ(static_cast<int>(SceneNodeType::Emitter), static_cast<int>(emitterSceneNode->type()));
 
-    std::vector<const SceneNode *> below;
-    modelSceneNode->forEachBelow([&below](SceneNode &node) { below.push_back(&node); });
-    EXPECT_EQ((std::vector<const SceneNode *> {rootNodeSceneNode, meshSceneNode, lightSceneNode, emitterSceneNode}), below);
+    std::vector<const ModelNodeSceneNode *> parts;
+    std::ranges::transform(modelSceneNode->below(), std::back_inserter(parts), &ModelSceneNode::Below::part);
+    EXPECT_EQ((std::vector<const ModelNodeSceneNode *> {rootNodeSceneNode, meshSceneNode, lightSceneNode, emitterSceneNode}), parts);
 
     ASSERT_EQ(1ll, modelSceneNode->meshes().size());
     EXPECT_EQ(meshSceneNode, static_cast<ModelNodeSceneNode *>(modelSceneNode->meshes().front()));
@@ -345,9 +345,9 @@ TEST(ModelSceneNode, should_play_single_fire_forget_animation) {
     EXPECT_EQ(1ll, channels.size());
     EXPECT_EQ(1.0f, channels[0].time);
     EXPECT_TRUE(channels[0].finished);
-    auto rootSceneNode = modelSceneNode->getNodeByName("root_node");
+    const NamedNode rootSceneNode(*modelSceneNode, "root_node");
     EXPECT_TRUE(static_cast<bool>(rootSceneNode));
-    auto &rootPosition = rootSceneNode->localTransform()[3];
+    const glm::vec4 rootPosition {rootSceneNode.localTransform()[3]};
     EXPECT_NEAR(1.0f, rootPosition.x, 1e-5);
     EXPECT_NEAR(2.0f, rootPosition.y, 1e-5);
     EXPECT_NEAR(3.0f, rootPosition.z, 1e-5);
@@ -383,9 +383,9 @@ TEST(ModelSceneNode, should_retarget_external_animation_root_to_live_model_root)
     modelSceneNode->update(1.0f);
 
     // then
-    auto rootSceneNode = modelSceneNode->getNodeByName("pmbbs");
+    const NamedNode rootSceneNode(*modelSceneNode, "pmbbs");
     ASSERT_TRUE(static_cast<bool>(rootSceneNode));
-    const auto &rootPosition = rootSceneNode->localTransform()[3];
+    const glm::vec4 rootPosition {rootSceneNode.localTransform()[3]};
     EXPECT_NEAR(4.0f, rootPosition.x, 1e-5);
     EXPECT_NEAR(5.0f, rootPosition.y, 1e-5);
     EXPECT_NEAR(6.0f, rootPosition.z, 1e-5);
@@ -417,9 +417,9 @@ TEST(ModelSceneNode, should_animate_whole_model_when_animation_root_names_a_miss
     modelSceneNode->update(0.5f);
 
     // then
-    auto rootSceneNode = modelSceneNode->getNodeByName("planet_04");
+    const NamedNode rootSceneNode(*modelSceneNode, "planet_04");
     ASSERT_TRUE(static_cast<bool>(rootSceneNode));
-    const auto &rootPosition = rootSceneNode->localTransform()[3];
+    const glm::vec4 rootPosition {rootSceneNode.localTransform()[3]};
     EXPECT_NEAR(0.5f, rootPosition.x, 1e-5);
     EXPECT_NEAR(1.0f, rootPosition.y, 1e-5);
     EXPECT_NEAR(1.5f, rootPosition.z, 1e-5);
@@ -458,21 +458,21 @@ TEST(ModelSceneNode, should_animate_only_the_branch_an_animation_tree_holds) {
     modelSceneNode->update(1.0f);
 
     // then
-    auto armSceneNode = modelSceneNode->getNodeByName("arm");
-    auto handSceneNode = modelSceneNode->getNodeByName("hand");
-    auto legSceneNode = modelSceneNode->getNodeByName("leg");
+    const NamedNode armSceneNode(*modelSceneNode, "arm");
+    const NamedNode handSceneNode(*modelSceneNode, "hand");
+    const NamedNode legSceneNode(*modelSceneNode, "leg");
     ASSERT_TRUE(static_cast<bool>(armSceneNode));
     ASSERT_TRUE(static_cast<bool>(handSceneNode));
     ASSERT_TRUE(static_cast<bool>(legSceneNode));
-    EXPECT_NEAR(1.0f, armSceneNode->localTransform()[3].x, 1e-5);
-    EXPECT_NEAR(2.0f, armSceneNode->localTransform()[3].y, 1e-5);
-    EXPECT_NEAR(3.0f, armSceneNode->localTransform()[3].z, 1e-5);
-    EXPECT_NEAR(4.0f, handSceneNode->localTransform()[3].x, 1e-5);
-    EXPECT_NEAR(5.0f, handSceneNode->localTransform()[3].y, 1e-5);
-    EXPECT_NEAR(6.0f, handSceneNode->localTransform()[3].z, 1e-5);
-    EXPECT_NEAR(0.0f, legSceneNode->localTransform()[3].x, 1e-5);
-    EXPECT_NEAR(0.0f, legSceneNode->localTransform()[3].y, 1e-5);
-    EXPECT_NEAR(0.0f, legSceneNode->localTransform()[3].z, 1e-5);
+    EXPECT_NEAR(1.0f, armSceneNode.localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(2.0f, armSceneNode.localTransform()[3].y, 1e-5);
+    EXPECT_NEAR(3.0f, armSceneNode.localTransform()[3].z, 1e-5);
+    EXPECT_NEAR(4.0f, handSceneNode.localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(5.0f, handSceneNode.localTransform()[3].y, 1e-5);
+    EXPECT_NEAR(6.0f, handSceneNode.localTransform()[3].z, 1e-5);
+    EXPECT_NEAR(0.0f, legSceneNode.localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(0.0f, legSceneNode.localTransform()[3].y, 1e-5);
+    EXPECT_NEAR(0.0f, legSceneNode.localTransform()[3].z, 1e-5);
 }
 
 TEST(ModelSceneNode, should_not_animate_nodes_above_the_models_animation_root) {
@@ -499,16 +499,16 @@ TEST(ModelSceneNode, should_not_animate_nodes_above_the_models_animation_root) {
     modelSceneNode->update(1.0f);
 
     // then
-    auto rootSceneNode = modelSceneNode->getNodeByName("root_node");
-    auto bodySceneNode = modelSceneNode->getNodeByName("body");
+    const NamedNode rootSceneNode(*modelSceneNode, "root_node");
+    const NamedNode bodySceneNode(*modelSceneNode, "body");
     ASSERT_TRUE(static_cast<bool>(rootSceneNode));
     ASSERT_TRUE(static_cast<bool>(bodySceneNode));
-    EXPECT_NEAR(0.0f, rootSceneNode->localTransform()[3].x, 1e-5);
-    EXPECT_NEAR(0.0f, rootSceneNode->localTransform()[3].y, 1e-5);
-    EXPECT_NEAR(0.0f, rootSceneNode->localTransform()[3].z, 1e-5);
-    EXPECT_NEAR(1.0f, bodySceneNode->localTransform()[3].x, 1e-5);
-    EXPECT_NEAR(2.0f, bodySceneNode->localTransform()[3].y, 1e-5);
-    EXPECT_NEAR(3.0f, bodySceneNode->localTransform()[3].z, 1e-5);
+    EXPECT_NEAR(0.0f, rootSceneNode.localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(0.0f, rootSceneNode.localTransform()[3].y, 1e-5);
+    EXPECT_NEAR(0.0f, rootSceneNode.localTransform()[3].z, 1e-5);
+    EXPECT_NEAR(1.0f, bodySceneNode.localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(2.0f, bodySceneNode.localTransform()[3].y, 1e-5);
+    EXPECT_NEAR(3.0f, bodySceneNode.localTransform()[3].z, 1e-5);
 }
 
 TEST(ModelSceneNode, should_apply_external_stunt_tracks_to_an_attached_appearance_head) {
@@ -588,17 +588,17 @@ TEST(ModelSceneNode, should_apply_external_stunt_tracks_to_an_attached_appearanc
     body->update(1.0f);
 
     // then
-    auto bodyRootNode = body->getNodeByName("pmbbs");
-    auto headRootNode = head->getNodeByName("pmhb05");
-    auto eyelidNode = head->getNodeByName("eyeLid");
+    const NamedNode bodyRootNode(*body, "pmbbs");
+    const NamedNode headRootNode(*head, "pmhb05");
+    const NamedNode eyelidNode(*head, "eyeLid");
     ASSERT_TRUE(static_cast<bool>(bodyRootNode));
     ASSERT_TRUE(static_cast<bool>(headRootNode));
     ASSERT_TRUE(static_cast<bool>(eyelidNode));
-    EXPECT_NEAR(4.0f, bodyRootNode->localTransform()[3].x, 1e-5);
-    EXPECT_NEAR(5.0f, bodyRootNode->localTransform()[3].y, 1e-5);
-    EXPECT_NEAR(6.0f, bodyRootNode->localTransform()[3].z, 1e-5);
-    EXPECT_NEAR(0.0f, headRootNode->localTransform()[3].x, 1e-5);
-    EXPECT_NEAR(-0.25f, eyelidNode->localTransform()[3].z, 1e-5);
+    EXPECT_NEAR(4.0f, bodyRootNode.localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(5.0f, bodyRootNode.localTransform()[3].y, 1e-5);
+    EXPECT_NEAR(6.0f, bodyRootNode.localTransform()[3].z, 1e-5);
+    EXPECT_NEAR(0.0f, headRootNode.localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(-0.25f, eyelidNode.localTransform()[3].z, 1e-5);
     EXPECT_EQ("local_overlay", accessory->activeAnimationName());
     EXPECT_EQ(1u, accessory->animationChannels().size());
 }
@@ -788,9 +788,9 @@ TEST(ModelSceneNode, should_play_single_looping_animation) {
     EXPECT_EQ(1ll, channels.size());
     EXPECT_NEAR(0.25f, channels[0].time, 1e-5);
     EXPECT_TRUE(!channels[0].finished);
-    auto rootSceneNode = modelSceneNode->getNodeByName("root_node");
+    const NamedNode rootSceneNode(*modelSceneNode, "root_node");
     EXPECT_TRUE(static_cast<bool>(rootSceneNode));
-    auto &rootPosition = rootSceneNode->localTransform()[3];
+    const glm::vec4 rootPosition {rootSceneNode.localTransform()[3]};
     EXPECT_NEAR(0.25f, rootPosition.x, 1e-5);
     EXPECT_NEAR(0.5f, rootPosition.y, 1e-5);
     EXPECT_NEAR(0.75f, rootPosition.z, 1e-5);
@@ -849,22 +849,6 @@ TEST(ModelSceneNode, should_compose_world_transforms_of_animated_chain_and_attac
     body->update(0.5f);
 
     // then
-    auto rootNode = body->getNodeByName("root");
-    auto spineNode = body->getNodeByName("spine");
-    auto hookNode = body->getNodeByName("hook");
-    ASSERT_TRUE(static_cast<bool>(rootNode));
-    ASSERT_TRUE(static_cast<bool>(spineNode));
-    ASSERT_TRUE(static_cast<bool>(hookNode));
-    const std::vector<const SceneNode *> chain {body.get(), rootNode, spineNode, hookNode, prop.get()};
-    for (size_t i = 1; i < chain.size(); ++i) {
-        const auto *node = chain[i];
-        const glm::mat4 expected = chain[i - 1]->absoluteTransform() * node->localTransform();
-        for (int column = 0; column < 4; ++column) {
-            for (int row = 0; row < 4; ++row) {
-                EXPECT_NEAR(expected[column][row], node->absoluteTransform()[column][row], 1e-5);
-            }
-        }
-    }
     // Animated positions add to the rest position, so the spine sits at
     // z = 1 + 3. It turns a quarter about Z, so the hook's offset along +Y
     // lands along -X: (10 + 2 - 1, 0, 4).
@@ -902,7 +886,7 @@ TEST(ModelSceneNode, should_restart_a_completed_queued_animation_explicitly) {
     modelSceneNode->update(0.25f);
     EXPECT_FALSE(modelSceneNode->isAnimationFinished());
     EXPECT_FLOAT_EQ(0.25f, modelSceneNode->animationChannels().front().time);
-    EXPECT_NEAR(1.0f, modelSceneNode->getNodeByName("root_node")->localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(1.0f, NamedNode(*modelSceneNode, "root_node").localTransform()[3].x, 1e-5);
 }
 
 TEST(ModelSceneNode, should_not_restart_an_animation_that_is_not_queued) {
@@ -987,15 +971,15 @@ TEST(ModelSceneNode, should_play_two_overlayed_animations) {
     EXPECT_NEAR(0.25f, channels[1].time, 1e-5);
     EXPECT_TRUE(!channels[0].finished);
     EXPECT_TRUE(!channels[1].finished);
-    auto rootSceneNode = modelSceneNode->getNodeByName("root_node");
+    const NamedNode rootSceneNode(*modelSceneNode, "root_node");
     EXPECT_TRUE(static_cast<bool>(rootSceneNode));
-    auto &rootPosition = rootSceneNode->localTransform()[3];
+    const glm::vec4 rootPosition {rootSceneNode.localTransform()[3]};
     EXPECT_NEAR(0.25f, rootPosition.x, 1e-5);
     EXPECT_NEAR(0.5f, rootPosition.y, 1e-5);
     EXPECT_NEAR(0.75f, rootPosition.z, 1e-5);
-    auto dummySceneNode = modelSceneNode->getNodeByName("dummy_node");
+    const NamedNode dummySceneNode(*modelSceneNode, "dummy_node");
     EXPECT_TRUE(static_cast<bool>(dummySceneNode));
-    auto &dummyPosition = dummySceneNode->localTransform()[3];
+    const glm::vec4 dummyPosition {dummySceneNode.localTransform()[3]};
     EXPECT_NEAR(2.5f, dummyPosition.x, 1e-5);
     EXPECT_NEAR(3.125f, dummyPosition.y, 1e-5);
     EXPECT_NEAR(3.75f, dummyPosition.z, 1e-5);
@@ -1023,7 +1007,7 @@ TEST(ModelSceneNode, a_scale_key_leaves_a_node_where_it_is) {
     modelSceneNode->update(0.1f);
 
     // then
-    const glm::mat4 &transform = modelSceneNode->getNodeByName("root_node")->localTransform();
+    const glm::mat4 &transform = NamedNode(*modelSceneNode, "root_node").localTransform();
     EXPECT_NEAR(1.0f, transform[3].x, 1e-5);
     EXPECT_NEAR(2.0f, glm::length(glm::vec3(transform[0])), 1e-5);
 }
@@ -1060,9 +1044,9 @@ TEST(ModelSceneNode, should_transition_between_two_animations) {
     ASSERT_EQ(1ll, channels.size());
     EXPECT_NEAR(1.25f, channels[0].time, 1e-5);
     EXPECT_TRUE(!channels[0].finished);
-    auto rootSceneNode = modelSceneNode->getNodeByName("root_node");
+    const NamedNode rootSceneNode(*modelSceneNode, "root_node");
     EXPECT_TRUE(static_cast<bool>(rootSceneNode));
-    auto &rootPosition = rootSceneNode->localTransform()[3];
+    const glm::vec4 rootPosition {rootSceneNode.localTransform()[3]};
     EXPECT_NEAR(2.5f, rootPosition.x, 1e-5);
     EXPECT_NEAR(3.125f, rootPosition.y, 1e-5);
     EXPECT_NEAR(3.75f, rootPosition.z, 1e-5);
@@ -1109,11 +1093,11 @@ TEST(ModelSceneNode, should_blend_a_clip_in_alike_at_any_frame_rate) {
         node->playAnimation("from", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
         node->update(frameTime);
         node->playAnimation("to", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
-        float x = node->getNodeByName("root_node")->localTransform()[3].x;
+        float x = NamedNode(*node, "root_node").localTransform()[3].x;
         bool movesEveryFrame = true;
         for (int frame = 0; frame < rate / 6; ++frame) {
             node->update(frameTime);
-            const float next = node->getNodeByName("root_node")->localTransform()[3].x;
+            const float next = NamedNode(*node, "root_node").localTransform()[3].x;
             movesEveryFrame = movesEveryFrame && next > x;
             x = next;
         }
@@ -1206,7 +1190,7 @@ TEST(ModelSceneNode, should_blend_in_past_a_clip_replaced_before_it_posed) {
     // pose.
     const float weight = kReferenceFrameTime / transitionTime;
     const float target = 3.0f * kReferenceFrameTime;
-    EXPECT_NEAR(1.0f + weight * (target - 1.0f), node->getNodeByName("root_node")->localTransform()[3].x, 1e-5);
+    EXPECT_NEAR(1.0f + weight * (target - 1.0f), NamedNode(*node, "root_node").localTransform()[3].x, 1e-5);
 }
 
 namespace {
@@ -1232,7 +1216,7 @@ struct BlendFixture : TestScene {
     }
 
     float x(const std::string &nodeName) const {
-        return node->getNodeByName(nodeName)->localTransform()[3].x;
+        return NamedNode(*node, nodeName).localTransform()[3].x;
     }
 
     /** The alpha the spark's particles start at. */
@@ -1242,7 +1226,7 @@ struct BlendFixture : TestScene {
 
     /** The way the arm points, in degrees about z. */
     float degrees() const {
-        const glm::mat4 &transform = node->getNodeByName("arm")->localTransform();
+        const glm::mat4 &transform = NamedNode(*node, "arm").localTransform();
         return glm::degrees(std::atan2(transform[0].y, transform[0].x));
     }
 
@@ -1419,7 +1403,7 @@ TEST(ModelSceneNode, should_animate_every_node_of_a_number) {
     const float shown = 1.0f + kReferenceFrameTime / transitionTime;
     EXPECT_NEAR(shown, fixture.x("arm"), 1e-5);
     EXPECT_NEAR(shown, fixture.x("twin"), 1e-5);
-    EXPECT_NEAR(4.0f, fixture.node->getNodeByName("twin")->localTransform()[3].y, 1e-5);
+    EXPECT_NEAR(4.0f, NamedNode(*fixture.node, "twin").localTransform()[3].y, 1e-5);
 }
 
 // A clip's node moves the node of its number under the node its parent moves,
@@ -1460,7 +1444,7 @@ TEST(ModelSceneNode, should_match_a_node_under_the_parent_its_clip_has_it_under)
     node->playAnimation("clip", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopOverlay));
     node->update(1.0f);
 
-    const auto x = [&node](const std::string &name) { return node->getNodeByName(name)->localTransform()[3].x; };
+    const auto x = [&node](const std::string &name) { return NamedNode(*node, name).localTransform()[3].x; };
     EXPECT_EQ(10.0f, x("left"));
     EXPECT_EQ(1.0f, x("left_tip"));
     EXPECT_EQ(0.0f, x("left_other"));
@@ -1486,7 +1470,7 @@ TEST(ModelSceneNode, should_pose_a_node_by_its_size_turn_and_place) {
         return newClip(name, 1.0f, transitionTime, "root_node", nodes.root, std::vector<Animation::Event>());
     };
     BlendFixture fixture({makePosedClip("from", from), makePosedClip("to", to)});
-    auto expectPose = [&fixture](const Stance &pose) { expectAt(pose.transform(), fixture.node->getNodeByName("arm")->localTransform()); };
+    auto expectPose = [&fixture](const Stance &pose) { expectAt(pose.transform(), NamedNode(*fixture.node, "arm").localTransform()); };
 
     fixture.startIn("from");
     expectPose(from);
@@ -1497,28 +1481,6 @@ TEST(ModelSceneNode, should_pose_a_node_by_its_size_turn_and_place) {
 
     fixture.node->update(transitionTime);
     expectPose(to);
-}
-
-// A node's index follows the depth-first order in which a skin names its
-// bones, so a branch comes in full before the next one.
-TEST(ModelSceneNode, should_index_nodes_depth_first) {
-    BlendFixture fixture({});
-    const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
-    auto root = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), identity, true, nullptr);
-    auto arm = std::make_shared<ModelNode>(1, "arm", glm::vec3(0.0f), identity, true, root.get());
-    arm->addChild(std::make_shared<ModelNode>(3, "hand", glm::vec3(0.0f), identity, true, arm.get()));
-    root->addChild(arm);
-    root->addChild(std::make_shared<ModelNode>(2, "leg", glm::vec3(0.0f), identity, true, root.get()));
-    auto model = std::make_shared<Model>("some_model", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
-
-    auto node = fixture.scene->newModel(model, ModelUsage::Creature);
-
-    const std::vector<std::string> names {"root_node", "arm", "hand", "leg"};
-    for (uint32_t i = 0; i < names.size(); ++i) {
-        EXPECT_EQ(i, model->getNodeByName(names[i])->index()) << names[i];
-        EXPECT_EQ(node->getNodeByName(names[i]), node->getNodeByIndex(i)) << names[i];
-    }
-    EXPECT_EQ(nullptr, node->getNodeByIndex(static_cast<uint32_t>(names.size())));
 }
 
 // A clip that ends before it has blended in keeps blending in from its last
@@ -1966,7 +1928,7 @@ TEST(ModelSceneNode, should_keep_a_node_whole_where_a_turn_has_no_way_round) {
     fixture.play("spin", AnimationFlags::loopBlend);
     for (int frame = 0; frame < transitionFrames; ++frame) {
         fixture.run(1);
-        EXPECT_NEAR(1.0f, glm::determinant(glm::mat3(fixture.node->getNodeByName("arm")->localTransform())), 1e-3) << "frame " << frame;
+        EXPECT_NEAR(1.0f, glm::determinant(glm::mat3(NamedNode(*fixture.node, "arm").localTransform())), 1e-3) << "frame " << frame;
     }
 }
 
@@ -2476,9 +2438,9 @@ TEST(ModelSceneNode, should_propagate_animation_object_to_creature_attachment) {
     EXPECT_EQ(bodyModel->getAnimation("some_animation"), headChannels[0].anim);
 
     // then: the body controller reaches the node that only the head owns
-    auto eyelidSceneNode = headSceneNode->getNodeByName("eyelid_node");
+    const NamedNode eyelidSceneNode(*headSceneNode, "eyelid_node");
     ASSERT_TRUE(static_cast<bool>(eyelidSceneNode));
-    auto &eyelidPosition = eyelidSceneNode->localTransform()[3];
+    const glm::vec4 eyelidPosition {eyelidSceneNode.localTransform()[3]};
     EXPECT_NEAR(1.0f, eyelidPosition.x, 1e-5);
     EXPECT_NEAR(2.0f, eyelidPosition.y, 1e-5);
     EXPECT_NEAR(3.0f, eyelidPosition.z, 1e-5);
@@ -2539,9 +2501,9 @@ TEST(ModelSceneNode, should_keep_equipment_attachment_animation_local) {
     EXPECT_EQ(weaponModel->getAnimation("off"), weaponChannels[0].anim);
 
     // then: the body controller does not reach the weapon blade
-    auto bladeSceneNode = weaponSceneNode->getNodeByName("blade_node");
+    const NamedNode bladeSceneNode(*weaponSceneNode, "blade_node");
     ASSERT_TRUE(static_cast<bool>(bladeSceneNode));
-    auto &bladePosition = bladeSceneNode->localTransform()[3];
+    const glm::vec4 bladePosition {bladeSceneNode.localTransform()[3]};
     EXPECT_NEAR(-1.0f, bladePosition.x, 1e-5);
     EXPECT_NEAR(-2.0f, bladePosition.y, 1e-5);
     EXPECT_NEAR(-3.0f, bladePosition.z, 1e-5);
@@ -2632,9 +2594,9 @@ TEST(ModelSceneNode, lip_sync_shows_in_full_from_its_first_frame) {
     modelSceneNode->update(0.1f);
 
     // then: shape 0 is the talk animation's pose a sixteenth of the way in
-    auto root = modelSceneNode->getNodeByName("root_node");
+    const NamedNode root(*modelSceneNode, "root_node");
     ASSERT_TRUE(root);
-    EXPECT_NEAR(1.0f / 16.0f, root->localTransform()[3].x, 1e-4);
+    EXPECT_NEAR(1.0f / 16.0f, root.localTransform()[3].x, 1e-4);
 }
 
 // Lip sync that is over fades out over half a second, whatever the transition
@@ -2679,7 +2641,7 @@ TEST(ModelSceneNode, should_follow_the_new_lip_sync_of_a_replayed_talk) {
     auto expectShape = [&fixture](uint8_t shape) {
         const float share = (shape + 1) / 16.0f;
         const float angle = share * glm::half_pi<float>();
-        const glm::mat4 &shown = fixture.node->getNodeByName("arm")->localTransform();
+        const glm::mat4 &shown = NamedNode(*fixture.node, "arm").localTransform();
         EXPECT_NEAR(share, shown[3].x, 1e-4f);
         EXPECT_NEAR(std::cos(angle), shown[0].x, 1e-4f);
         EXPECT_NEAR(std::sin(angle), shown[0].y, 1e-4f);
@@ -2746,9 +2708,9 @@ TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
     for (int frame = 0; frame < 60; ++frame) {
         modelSceneNode->update(1.0f / 60.0f);
     }
-    auto *head = modelSceneNode->getNodeByName("hturn_g");
+    const NamedNode head(*modelSceneNode, "hturn_g");
     ASSERT_TRUE(head);
-    ASSERT_LT(head->localTransform()[1].y, 0.9f);
+    ASSERT_LT(head.localTransform()[1].y, 0.9f);
 
     // when: past the quarter second it takes
     modelSceneNode->endLookAt();
@@ -2758,7 +2720,7 @@ TEST(ModelSceneNode, a_head_no_clip_moves_is_let_go_at_rest) {
 
     // then
     EXPECT_FALSE(modelSceneNode->isLookingAt());
-    EXPECT_LT(glm::distance(nod * glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(head->localTransform()[1])), 1e-5f);
+    EXPECT_LT(glm::distance(nod * glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(head.localTransform()[1])), 1e-5f);
 }
 
 // A look let go through rest, as TSL does, turns the head back to rest over a
@@ -2783,7 +2745,7 @@ TEST(ModelSceneNode, a_look_let_go_through_rest_turns_back_to_rest_then_to_the_c
     auto modelSceneNode = test.scene->newModel(body, ModelUsage::Creature);
     modelSceneNode->playAnimation("turned", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     modelSceneNode->update(1.0f / 60.0f);
-    auto head = modelSceneNode->getNodeByName("hturn_g");
+    const NamedNode head(*modelSceneNode, "hturn_g");
     ASSERT_TRUE(head);
 
     ASSERT_TRUE(modelSceneNode->beginLookAt("hturn_g", 60.0f, 30.0f, true));
@@ -2794,13 +2756,13 @@ TEST(ModelSceneNode, a_look_let_go_through_rest_turns_back_to_rest_then_to_the_c
     // A turn shows as where it points the head's forward axis.
     auto facing = [](const glm::quat &turn) { return glm::vec3(glm::mat4_cast(turn)[1]); };
     // Where the look left the head: well away from both rest and the clip's pose.
-    const glm::quat looked = glm::quat_cast(glm::mat3(head->localTransform()));
+    const glm::quat looked = glm::quat_cast(glm::mat3(head.localTransform()));
     const float apart = std::cos(glm::radians(30.0f));
     ASSERT_LT(glm::dot(facing(looked), facing(identity)), apart);
     ASSERT_LT(glm::dot(facing(looked), facing(clipTurn)), apart);
 
     auto expectFacing = [&head, &facing](const glm::quat &expected) {
-        const glm::vec3 shown {head->localTransform()[1]};
+        const glm::vec3 shown {head.localTransform()[1]};
         const glm::vec3 wanted {facing(expected)};
         EXPECT_NEAR(wanted.x, shown.x, 1e-4);
         EXPECT_NEAR(wanted.y, shown.y, 1e-4);
@@ -2863,7 +2825,7 @@ TEST(ModelSceneNode, a_looking_head_keeps_its_size_and_place) {
     auto modelSceneNode = test.scene->newModel(body, ModelUsage::Creature);
     modelSceneNode->playAnimation("grow", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     modelSceneNode->update(1.0f / 60.0f);
-    auto head = modelSceneNode->getNodeByName("hturn_g");
+    const NamedNode head(*modelSceneNode, "hturn_g");
     ASSERT_TRUE(head);
 
     // when
@@ -2874,20 +2836,26 @@ TEST(ModelSceneNode, a_looking_head_keeps_its_size_and_place) {
     }
 
     // then
-    EXPECT_LT(glm::normalize(glm::vec3(head->localTransform()[1])).y, 0.9f);
-    EXPECT_NEAR(2.0f, glm::length(glm::vec3(head->localTransform()[1])), 1e-4);
-    EXPECT_NEAR(1.5f, head->localTransform()[3].z, 1e-5);
+    EXPECT_LT(glm::normalize(glm::vec3(head.localTransform()[1])).y, 0.9f);
+    EXPECT_NEAR(2.0f, glm::length(glm::vec3(head.localTransform()[1])), 1e-4);
+    EXPECT_NEAR(1.5f, head.localTransform()[3].z, 1e-5);
 
     // when
     modelSceneNode->playAnimation("hide", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     modelSceneNode->update(1.0f / 60.0f);
 
     // then
-    const glm::mat4 &transform = head->localTransform();
+    const glm::mat4 &transform = head.localTransform();
     EXPECT_NEAR(0.0f, glm::length(glm::vec3(transform[0])), 1e-5);
     EXPECT_NEAR(0.0f, glm::length(glm::vec3(transform[1])), 1e-5);
     EXPECT_NEAR(0.0f, glm::length(glm::vec3(transform[2])), 1e-5);
     EXPECT_NEAR(1.5f, transform[3].z, 1e-5);
+
+    // A look that starts while the head has no size has no turn to start from.
+    ASSERT_TRUE(modelSceneNode->beginLookAt("hturn_g", 60.0f, 30.0f, false));
+    modelSceneNode->playAnimation("grow", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+    modelSceneNode->update(1.0f / 60.0f);
+    EXPECT_NEAR(2.0f, glm::length(glm::vec3(head.localTransform()[1])), 1e-4);
 }
 
 TEST(ModelSceneNode, children_keep_the_order_the_model_lists_them_in) {
@@ -2896,7 +2864,7 @@ TEST(ModelSceneNode, children_keep_the_order_the_model_lists_them_in) {
 
     // Enough children that an order by hash would show.
     auto rootNode = std::make_shared<ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
-    std::vector<std::string> names;
+    std::vector<std::string> names {"root_node"};
     for (uint16_t number = 1; number <= 32; ++number) {
         names.push_back("child_" + std::to_string(number));
         rootNode->addChild(std::make_shared<ModelNode>(number, names.back(), glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, rootNode.get()));
@@ -2909,9 +2877,7 @@ TEST(ModelSceneNode, children_keep_the_order_the_model_lists_them_in) {
 
     // then
     std::vector<std::string> order;
-    modelSceneNode->getNodeByName("root_node")->forEachBelow([&order](SceneNode &node) {
-        order.push_back(static_cast<ModelNodeSceneNode &>(node).modelNode().name());
-    });
+    std::ranges::transform(modelSceneNode->below(), std::back_inserter(order), [](const auto &below) { return below.part->modelNode().name(); });
     EXPECT_EQ(order, names);
 }
 
@@ -3108,6 +3074,8 @@ TEST(ModelSceneNode, should_hold_what_it_wears_and_what_hangs_from_it_and_let_th
     EXPECT_TRUE(mask.expired());
     EXPECT_FALSE(gun->isHanging());
     EXPECT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), gun->origin()) << "something held elsewhere stays where it was";
+    gun->setLocalTransform(glm::mat4(1.0f));
+    EXPECT_EQ(glm::vec3(0.0f), gun->origin()) << "until it is given a place";
 }
 
 TEST(ModelSceneNode, should_take_a_node_from_where_it_hung) {

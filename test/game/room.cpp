@@ -47,12 +47,12 @@ TEST(Room, hiding_a_room_keeps_its_animation_root_shown) {
 
     EXPECT_FALSE(room.isVisible());
     EXPECT_TRUE(fixture.model->isEnabled());
-    EXPECT_TRUE(fixture.model->getNodeByName("rooma")->isEnabled());
-    EXPECT_FALSE(fixture.model->getNodeByName("walls")->isEnabled());
+    EXPECT_TRUE(NamedNode(*fixture.model, "rooma").isShown());
+    EXPECT_FALSE(NamedNode(*fixture.model, "walls").isShown());
 
     room.setVisible(true);
 
-    EXPECT_TRUE(fixture.model->getNodeByName("walls")->isEnabled());
+    EXPECT_TRUE(NamedNode(*fixture.model, "walls").isShown());
 }
 
 TEST(Room, nodes_outside_the_animation_root_are_static) {

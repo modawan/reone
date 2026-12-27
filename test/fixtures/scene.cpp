@@ -17,6 +17,7 @@
 
 #include "scene.h"
 
+#include "reone/scene/node/modelnode.h"
 #include "reone/system/framerate.h"
 #include "reone/system/randomutil.h"
 
@@ -111,6 +112,20 @@ void holdNode(ModelSceneNode &model, const std::string &name, const Stance &stan
     properties.scale = 1.0f;
     model.playAnimation(makeStanceClip("hold", chain), nullptr, properties);
     model.update(kReferenceFrameTime);
+}
+
+bool NamedNode::isShown() const {
+    return std::ranges::any_of(_model.below(), [this](const auto &below) { return below.part && &below.part->modelNode() == _node.get() && !below.hidden; });
+}
+
+std::vector<const ModelSceneNode *> hungModels(const ModelSceneNode &model) {
+    std::vector<const ModelSceneNode *> models;
+    for (const auto &below : model.below()) {
+        if (const auto *hung = below.model()) {
+            models.push_back(hung);
+        }
+    }
+    return models;
 }
 
 bool leavesDiceAlone(const std::function<void()> &block) {

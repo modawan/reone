@@ -103,8 +103,8 @@ private:
     bool _visible {true};
     /** Whether the model has an animation root (see setVisible). */
     bool _animationRoot {false};
-    /** The roots of the model's parts outside its animation root, which are hidden with the room. */
-    std::vector<scene::SceneNode *> _staticParts;
+    /** The nodes of the model, by index, whose branches lie outside its animation root and are hidden with the room. */
+    std::vector<uint32_t> _staticNodes;
 
     // Scene Nodes
 

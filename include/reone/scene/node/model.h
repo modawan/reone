@@ -20,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -102,7 +103,17 @@ public:
     struct NodePose {
         glm::vec3 translation {0.0f};
         glm::quat rotation {1.0f, 0.0f, 0.0f, 0.0f};
-        glm::vec3 scale {1.0f};
+        float scale {1.0f};
+    };
+
+    /** What is below a model: a part of it, or what hangs from it. Exactly one of the two is set. */
+    struct Below {
+        ModelNodeSceneNode *part {nullptr};
+        SceneNode *hung {nullptr};
+        bool hidden {false}; /**< with the node it is at, or one above that */
+
+        /** What hangs there, if it is a model, or null. */
+        ModelSceneNode *model() const;
     };
 
     /** The tracks of a node's transform in a clip, each null if the clip has none. */
@@ -223,6 +234,33 @@ public:
     const std::vector<LightSceneNode *> &lights() const { return _lights; }
     /** The model's own emitters, as meshes gives its meshes. */
     const std::vector<EmitterSceneNode *> &emitters() const { return _emitters; }
+    /**
+     * What is below the model in the order it is drawn, which see-through
+     * geometry is composited in: a node's part, what the model's file refers
+     * to there, what is below the node, and what was hung from it.
+     * Skinned meshes come after the rest, and what hangs from the model itself
+     * last.
+     */
+    const std::vector<Below> &below() const { return _below; }
+    /** Visits this model, the models that hang from it, as part of it or not, those that hang from them, and so on. */
+    void forEachModel(FunctionRef<void(const ModelSceneNode &)> visit) const;
+
+    /**
+     * Hides or shows nodes, by index, each with all that is below it. A skinned
+     * mesh stands under the model itself, so only its own index hides it.
+     */
+    void showNodes(std::span<const uint32_t> indices, bool shown);
+    void showNode(uint32_t index, bool shown) { showNodes({&index, 1}, shown); }
+
+    /** Where the node of \p index is in the world, by where the model is and how it is posed now. */
+    glm::mat4 nodeTransform(uint32_t index) const;
+    glm::mat4 nodeTransformInverse(uint32_t index) const;
+    /** Where the node of \p index is on the model, as that is posed now. */
+    glm::mat4 nodeTransformOnModel(uint32_t index) const;
+    glm::mat4 nodeTransformOnModelInverse(uint32_t index) const;
+    /** Where the node of \p index is on its parent, as the model is posed now. */
+    glm::mat4 nodeTransformOnParent(uint32_t index) const;
+
     /** The hook at the node of the name, or one that is gone when there is no such node. */
     Hook findHook(const std::string &name);
     /** The hook at the model's root node. */
@@ -391,8 +429,8 @@ public:
     void attach(const std::string &hook, std::shared_ptr<ModelSceneNode> model);
     /** Hangs a node from that of the name, to go and turn with it and nothing more: an effect, a camera. */
     void hang(const std::string &hook, std::shared_ptr<SceneNode> node);
-    /** Hangs a node from one of this model's own, \p at. */
-    void hang(ModelNodeSceneNode &at, std::shared_ptr<SceneNode> node);
+    /** Hangs a node from that of the index (ModelNode::index). */
+    void hang(uint32_t index, std::shared_ptr<SceneNode> node);
     /** Hangs a node from the model itself, whatever its own nodes do. */
     void hang(std::shared_ptr<SceneNode> node);
     /** Takes off a node this model wears or that hangs from it. Any other stays where it is. */
@@ -483,7 +521,6 @@ private:
         float returnTime {0.0f};
         glm::quat rotation {1.0f, 0.0f, 0.0f, 0.0f};
         glm::quat returnFrom {1.0f, 0.0f, 0.0f, 0.0f};
-        glm::mat4 lastSet {1.0f}; /**< the bone's transform as the look last set it */
     };
 
     std::shared_ptr<graphics::Model> _model;
@@ -494,9 +531,10 @@ private:
 
     /** A node held at one of this model's, or at the model itself. */
     struct Link {
-        SceneNode *at;
+        std::optional<uint32_t> at; /**< by its index (ModelNode::index); none at the model itself */
         std::shared_ptr<SceneNode> node;
         ModelSceneNode *worn {nullptr}; /**< the node again when it is part of this model (attach) */
+        bool ofFile {false};            /**< the model's file refers to it */
     };
 
     // Lookups
@@ -506,8 +544,17 @@ private:
     std::vector<LightSceneNode *> _lights;
     std::vector<EmitterSceneNode *> _emitters;
     std::vector<Link> _links; /**< in the order they were made */
+    std::vector<Below> _below;
+    std::vector<uint32_t> _hiddenNodes; /**< in ascending order */
 
     // END Lookups
+
+    /**
+     * The transform of each node on the model, by its index
+     * (ModelNode::index), so a parent comes first. Made when a clip first
+     * poses the model; until then each is where the model's file has it.
+     */
+    std::vector<glm::mat4x3> _posed;
 
     // Animation
 
@@ -573,9 +620,17 @@ private:
 
     // END Flags
 
-    void buildNodeTree(graphics::ModelNode &node, SceneNode &parent);
+    /** Makes the parts of the model, and those of the models its file refers to. */
+    void buildParts();
 
-    void link(SceneNode &at, std::shared_ptr<SceneNode> node, ModelSceneNode *worn = nullptr);
+    void link(Link link);
+    /** The name of the node something is worn at. */
+    const std::string &hookName(const Link &link) const;
+    /** Whether this model's file refers to \p model, which is on it and part of it then. */
+    bool refersTo(const ModelSceneNode &model) const;
+    /** Puts what is below the model in order. Call it when something is hung, taken off, hidden or shown. */
+    void orderBelow();
+
     /** Lets go of all that hangs from the model. What something else holds stays where it last was and hangs from nothing. */
     void dropLinks();
     /** Visits the models this one wears, but not those that they wear. */
@@ -608,8 +663,8 @@ private:
      * picks those that go, start over or change places.
      */
     void settle(FunctionRef<bool(const AnimationChannel &)> goes);
-    /** Poses the nodes and sets the values as the clips have them now. */
-    void pose();
+    /** Poses the nodes and sets the values as the clips have them now, and turns the look-at bone by \p dt seconds. */
+    void pose(float dt);
     /** Finds the tracks of the channels that show, and gives every node and value where it stood. The next call reuses what it returns. */
     Posing &startPosing();
     void layBaseClips(Posing &posing) const;
@@ -620,8 +675,12 @@ private:
 
     // END Animation
 
-    /** Turns the look-at bone, if any, by one frame. */
-    void applyLookAt(float dt);
+    /**
+     * Turns the look by \p dt seconds. \p shown is how the clips have the bone
+     * on its parent, which stands at \p parent in the world. Gives how the bone
+     * is posed with the look, and ends one that has let go of it.
+     */
+    NodePose applyLookAt(float dt, const NodePose &shown, const glm::mat4 &parent);
 };
 
 } // namespace scene
