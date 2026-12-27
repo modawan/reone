@@ -999,6 +999,8 @@ bool HUD::handle(const input::Event &event) {
         return _select.handle(event) || taken;
     }
     case input::EventType::MouseButtonDown:
+        // The mouse takes over from a controller.
+        dropActionMenuChoice();
         if (holdsPointer(event.button.x, event.button.y)) {
             // A left press off the HUD's buttons, on an action slot's frame
             // or on plain art, is taken and does nothing.
@@ -1761,6 +1763,113 @@ void HUD::pressPersonalActionKey(int bar) {
     } else {
         _actionBar.useSlot(bar);
     }
+}
+
+bool HUD::pressActionMenuButton(input::KeyCode button) {
+    const bool up = button == input::KeyCode::GamepadDPadUp;
+    const bool down = button == input::KeyCode::GamepadDPadDown;
+    const bool left = button == input::KeyCode::GamepadDPadLeft;
+    const bool right = button == input::KeyCode::GamepadDPadRight;
+    const bool south = button == input::KeyCode::GamepadSouth;
+    const bool west = button == input::KeyCode::GamepadWest;
+    const bool east = button == input::KeyCode::GamepadEast;
+    if (!up && !down && !left && !right && !south && !west && !east) {
+        return false;
+    }
+    if (_actionBar.isChoosingPartyItemTarget()) {
+        if (up || down) {
+            _actionBar.stepPartyItemTarget(up);
+        } else if (south || west) {
+            _actionBar.usePointedPartyItemTarget();
+        } else if (east) {
+            _actionBar.cancelPartyItemTarget();
+        }
+        return true;
+    }
+    if (east) {
+        if (_game.partyCombatMode() || !isActionMenuChosen()) {
+            return false;
+        }
+        dropActionMenuChoice();
+        return true;
+    }
+    if (_actionBar.isLeaderDown()) {
+        return false;
+    }
+    if (left || right) {
+        stepActionMenuChoice(left);
+    } else if (up || down) {
+        if (const auto column = _select.chosenColumn()) {
+            _select.turnColumn(*column, up);
+        } else if (const auto bar = _actionBar.chosenSlot()) {
+            _actionBar.scrollSlot(*bar, up ? 1 : -1);
+        }
+    } else if (!useChosenActionMenu(south)) {
+        // With nothing chosen South is the default action's key.
+        if (south) {
+            return false;
+        }
+        _select.queueAttack();
+    }
+    return true;
+}
+
+void HUD::dropActionMenuChoice() {
+    _select.setChosenColumn(std::nullopt);
+    _actionBar.setChosenSlot(std::nullopt);
+}
+
+void HUD::stepActionMenuChoice(bool previous) {
+    // The places run from none through the target columns to the bars.
+    constexpr int kColumns = SelectionOverlay::kNumActionSlots;
+    const int places = 1 + kColumns + static_cast<int>(_actionBar.slotCount());
+    int from = 0;
+    if (const auto column = _select.chosenColumn()) {
+        from = 1 + *column;
+    } else if (const auto bar = _actionBar.chosenSlot()) {
+        from = 1 + kColumns + static_cast<int>(*bar);
+    }
+    const auto offersEntry = [this](int place) {
+        return place <= kColumns ? _select.offersEntry(place - 1) : _actionBar.offersEntry(place - 1 - kColumns);
+    };
+    int place = from;
+    do {
+        place = (place + (previous ? places - 1 : 1)) % places;
+    } while (place != 0 && !offersEntry(place));
+    if (place == from) {
+        return;
+    }
+    dropActionMenuChoice();
+    if (place > kColumns) {
+        _actionBar.setChosenSlot(place - 1 - kColumns);
+    } else if (place > 0) {
+        _select.setChosenColumn(place - 1);
+    }
+    auto &sounds = _services.game.guiSounds;
+    sounds.play(sounds.getOnEnter());
+    if (_select.isForHostileCreature()) {
+        _game.requestAutoPause(AutoPauseReason::ActionMenu);
+    }
+}
+
+bool HUD::useChosenActionMenu(bool replacesOrders) {
+    bool taken = false;
+    if (const auto column = _select.chosenColumn()) {
+        taken = _select.useColumn(*column, replacesOrders);
+    } else if (const auto bar = _actionBar.chosenSlot()) {
+        taken = _actionBar.useSlot(*bar, replacesOrders);
+    } else {
+        return false;
+    }
+    // Once its entry is taken at once, South is the default action again.
+    if (taken && replacesOrders) {
+        dropActionMenuChoice();
+    }
+    // A choice of a party member starts at the first.
+    if (_actionBar.isChoosingPartyItemTarget()) {
+        _actionBar.stepPartyItemTarget(false);
+    }
+    return true;
 }
 
 void HUD::toggleCombat(bool enabled) {

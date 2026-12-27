@@ -211,7 +211,7 @@ void ActionBar::addSlot(std::shared_ptr<gui::Button> button,
     down->setOnMouseWheel(cycleOnMouseWheel);
 
     action->setOnClick([slotIndex, this]() {
-        handleMouseButtonDown(slotIndex);
+        takeEntry(slotIndex, false);
     });
     // The arrows of a slot of fewer than two entries show nothing and take
     // no click.
@@ -284,10 +284,8 @@ void ActionBar::stepEntry(Slot &guiSlot, bool previous) {
     _feedback.scroll(_services);
 }
 
-void ActionBar::useSlot(size_t index) {
-    if (index < _slots.size()) {
-        handleMouseButtonDown(index);
-    }
+bool ActionBar::useSlot(size_t index, bool replacesOrders) {
+    return index < _slots.size() && takeEntry(index, replacesOrders);
 }
 
 void ActionBar::stepSlot(size_t index) {
@@ -296,7 +294,7 @@ void ActionBar::stepSlot(size_t index) {
     }
 }
 
-void ActionBar::handleMouseButtonDown(size_t slotIndex) {
+bool ActionBar::takeEntry(size_t slotIndex, bool replacesOrders) {
     // With the alternate actions key held, all the leader's actions are
     // cleared first, whatever the slot holds.
     if (_game.alternateActionsHeld() && _clearAll) {
@@ -306,12 +304,12 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
     cancelPartyItemTarget();
     ActionSlot &slot = _slots[slotIndex].slot;
     if (slot.actions.empty()) {
-        return;
+        return false;
     }
 
     std::shared_ptr<Creature> leader = _game.party().getLeader();
     if (!leader) {
-        return;
+        return false;
     }
 
     ContextAction &ctxAction = slot.actions[slot.indexSelected];
@@ -322,13 +320,13 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
     }
     if (!ctxAction.availability.available()) {
         _feedback.reject(ctxAction.availability.reason, _game, _services);
-        return;
+        return false;
     }
     // The mines slot sets none while the area holds as many as the party may
     // set, and says so.
     if (ctxAction.type == ActionType::UseSkill && !_game.module()->area()->playerCanSetMines()) {
         showMineLimit(_game, _services);
-        return;
+        return false;
     }
     _slots[slotIndex].blink.start(ctxAction, _services);
     // Every entry runs inside the bar's wrapper. Out of combat mode it first
@@ -342,6 +340,13 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
         // In combat mode an entry taken during an autopause shows its own
         // pause reason.
         _game.setPauseReason(PauseReason::CombatOrder);
+    }
+    // A form, an implant mode or a behaviour leaves the orders as they are,
+    // and an item for a party member waits until one is picked.
+    const bool ordersNothing = ctxAction.form || ctxAction.implant || ctxAction.behavior;
+    const bool forPartyMember = ctxAction.item && slotIndex == kHealingSlot && _game.isTSL();
+    if (replacesOrders && !ordersNothing && !forPartyMember) {
+        _game.replaceOrders(*leader);
     }
     std::function<void()> order;
     // A leader that cannot be commanded takes no power or mine; a form, an
@@ -400,9 +405,11 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
             }
         }
         if (cast) {
-            if (auto item = ctxAction.item; item && slotIndex == kHealingSlot && _game.isTSL()) {
+            if (auto item = ctxAction.item; forPartyMember) {
                 // TSL asks whom a healing item is for.
-                order = [this, leader, item, spell = ctxAction.spell]() { selectPartyItemTarget(leader, item, spell); };
+                order = [this, leader, item, spell = ctxAction.spell, replacesOrders]() {
+                    selectPartyItemTarget(leader, item, spell, replacesOrders);
+                };
             } else if (item) {
                 // An item goes out as its use on the leader, a power as its cast.
                 order = [this, leader, item, spell = ctxAction.spell]() {
@@ -421,14 +428,18 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
     if (order) {
         order();
     }
+    return true;
 }
 
 void ActionBar::selectPartyItemTarget(const std::shared_ptr<Creature> &leader, const std::shared_ptr<Item> &item,
-                                      const std::shared_ptr<Spell> &spell) {
+                                      const std::shared_ptr<Spell> &spell, bool replacesOrders) {
     Party &party = _game.party();
     // A squad kit treats the party, so there is no one to pick.
     if (party.getSize() == 1 || item->itemType() == Item::kSquadRecoveryItemType) {
         if (canTreatMember(*leader, *item)) {
+            if (replacesOrders) {
+                _game.replaceOrders(*leader);
+            }
             _game.useMenuItem(*leader, item, item->spellProperty(spell->type), leader,
                               menuItemLocation(*leader, *leader));
         }
@@ -437,6 +448,7 @@ void ActionBar::selectPartyItemTarget(const std::shared_ptr<Creature> &leader, c
     PartyItemTarget target;
     target.item = item;
     target.spell = spell;
+    target.replacesOrders = replacesOrders;
     // A place in the party that names no one is not offered.
     for (int i = 0; i < party.getSize(); ++i) {
         if (auto member = party.getMember(i)) {
@@ -459,6 +471,9 @@ void ActionBar::usePartyItemOn(int memberIndex) {
     // of its kind works in the one who uses it, so the member takes either.
     const bool takesItself = target.item->itemType() == Item::kStimItemType || isAntidote(*target.item);
     Creature &user = takesItself ? *member : *leader;
+    if (target.replacesOrders) {
+        _game.replaceOrders(user);
+    }
     _game.useMenuItem(user, target.item, target.item->spellProperty(target.spell->type), member,
                       menuItemLocation(user, *member));
 }
@@ -471,6 +486,34 @@ void ActionBar::pointAtPartyItemTarget(std::optional<int> memberIndex, bool poin
         _pointedMember = memberIndex;
     } else if (_pointedMember == memberIndex) {
         _pointedMember.reset();
+    }
+}
+
+void ActionBar::stepPartyItemTarget(bool previous) {
+    if (!_partyItemTarget) {
+        return;
+    }
+    // A place in the party that names no one is stepped over.
+    const Party &party = _game.party();
+    const int size = party.getSize();
+    int index = _pointedMember.value_or(previous ? size : -1);
+    for (int i = 0; i < size; ++i) {
+        index = previous ? (index > 0 ? index - 1 : size - 1) : (index + 1) % size;
+        if (party.getMember(index)) {
+            _pointedMember = index;
+            return;
+        }
+    }
+}
+
+void ActionBar::usePointedPartyItemTarget() {
+    if (!_partyItemTarget) {
+        return;
+    }
+    if (_pointedMember) {
+        usePartyItemOn(*_pointedMember);
+    } else {
+        stepPartyItemTarget(false);
     }
 }
 
@@ -610,14 +653,24 @@ void ActionBar::update(float dt) {
     };
     const bool leaderChanged = leader->id() != _leaderId;
     _leaderId = leader->id();
+    if (leaderChanged) {
+        _chosenSlot.reset();
+    }
+    // The slot whose entry the description names: the one the pointer is on,
+    // else the one chosen with a controller.
+    std::optional<size_t> described;
 
     for (size_t i = 0; i < _slots.size(); ++i) {
         Slot &guiSlot = _slots[i];
         ActionSlot &slot = guiSlot.slot;
         // The pointer on the slot's frame, its icon or its arrows is on the
         // slot, which hilights its frame and shows its description.
-        guiSlot.button->setSelected(_pointedSlot == i || guiSlot.action->isSelected() || guiSlot.up->isSelected() ||
-                                    guiSlot.down->isSelected());
+        const bool pointed = _pointedSlot == i || guiSlot.action->isSelected() || guiSlot.up->isSelected() ||
+                             guiSlot.down->isSelected();
+        if (pointed) {
+            described = i;
+        }
+        guiSlot.button->setSelected(pointed || _chosenSlot == i);
         slot.actions.clear();
         switch (i) {
         case 0: {
@@ -696,18 +749,19 @@ void ActionBar::update(float dt) {
         guiSlot.button->setHilightAlpha(frameAlpha);
     }
 
+    if (_chosenSlot && !offersEntry(*_chosenSlot)) {
+        _chosenSlot.reset();
+    }
+    if (!described) {
+        described = _chosenSlot;
+    }
+
     // The description is set only when its text changes, as setting it wraps
     // the text again.
     std::optional<std::string> description;
-    for (Slot &guiSlot : _slots) {
-        ActionSlot &slot = guiSlot.slot;
-
-        if (slot.actions.empty() || !guiSlot.button->isSelected()) {
-            continue;
-        }
-
-        const ContextAction &selectedAction = slot.actions[slot.indexSelected];
-        description = getDescription(selectedAction, *leader, _game, _services);
+    if (described && offersEntry(*described)) {
+        const ActionSlot &slot = _slots[*described].slot;
+        description = getDescription(slot.actions[slot.indexSelected], *leader, _game, _services);
     }
 
     if (_feedback.active()) {

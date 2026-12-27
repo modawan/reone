@@ -1917,6 +1917,11 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
 bool Module::handleKeyDown(const input::KeyEvent &event) {
     auto &keybinds = game().options().game.activeKeybinds();
 
+    // A controller's button for the action menus comes before the event the
+    // button makes.
+    if (!event.repeat && _game.pressActionMenuButton(event.code)) {
+        return true;
+    }
     if (keybinds.pause.check(event.code)) {
         // Pause keys do not repeat: holding one toggles once.
         if (!event.repeat) {

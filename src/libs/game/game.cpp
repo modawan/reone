@@ -10042,6 +10042,17 @@ void Game::clearOneCombatAction(Creature &leader) {
     leader.clearAllActions(true);
 }
 
+void Game::replaceOrders(Creature &leader) {
+    if (!leader.isCommandable()) {
+        return;
+    }
+    _combat.removeAllScheduled(leader);
+    _combat.clearActions(leader);
+    if (_autoPaused) {
+        setPaused(false);
+    }
+}
+
 void Game::cancelCombat() {
     auto leader = _party.getLeader();
     if (!leader || !_partyCombatMode) {
@@ -13093,6 +13104,10 @@ void Game::pressPersonalActionKey(int bar) {
     if (actionKeysLive()) {
         _hud->pressPersonalActionKey(bar);
     }
+}
+
+bool Game::pressActionMenuButton(input::KeyCode button) {
+    return actionKeysLive() && _inputClass == InputClass::Play && _hud->pressActionMenuButton(button);
 }
 
 void Game::submitStatusSummary(

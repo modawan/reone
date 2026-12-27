@@ -137,6 +137,19 @@ public:
      * alternate actions key held steps it to its next entry.
      */
     void pressPersonalActionKey(int bar);
+    /**
+     * A controller's button for the action menus. The pad's sides choose a
+     * target column or a personal bar, or none, and its top and bottom step
+     * the chosen one's entry. South takes that entry in place of all the
+     * leader was to do and West after it; East drops the choice out of combat
+     * mode. With none chosen, West orders an attack on a hostile target.
+     *
+     * While the action bar waits for a party member to use an item on, the
+     * pad picks the member, South or West uses the item and East ends the wait.
+     *
+     * @return whether the button was one of these and had something to do
+     */
+    bool pressActionMenuButton(input::KeyCode button);
 
     /** Exposes representative HUD state for the scripted gallery fixture. */
     void showCapturePresentation(bool combat);
@@ -494,6 +507,13 @@ private:
      */
     bool minimapShown() const;
 
+    /** Whether a target column or a personal bar is chosen with a controller. */
+    bool isActionMenuChosen() const { return _select.chosenColumn() || _actionBar.chosenSlot(); }
+    void dropActionMenuChoice();
+    /** Choose the target column or personal bar with entries before or after the chosen one; none is a place too. */
+    void stepActionMenuChoice(bool previous);
+    /** Take the chosen menu's entry; see useColumn and useSlot of the two. Whether one is chosen. */
+    bool useChosenActionMenu(bool replacesOrders);
     void toggleCombat(bool enabled);
     /**
      * Clear All: the leader leaves combat mode and drops its actions, the

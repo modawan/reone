@@ -58,6 +58,17 @@ public:
                  std::shared_ptr<gui::Button> down);
 
     void update(float dt);
+
+    size_t slotCount() const { return _slots.size(); }
+    /** Slot \p index has an entry to take. */
+    bool offersEntry(size_t index) const { return index < _slots.size() && !_slots[index].slot.actions.empty(); }
+    /**
+     * The slot chosen with a controller, which shows as one pointed at does.
+     * It is dropped once it has no entries or another creature leads.
+     */
+    std::optional<size_t> chosenSlot() const { return _chosenSlot; }
+    void setChosenSlot(std::optional<size_t> index) { _chosenSlot = index; }
+
     /** The slot whose frame, around its icon and arrows, lies under the screen point; none elsewhere. */
     std::optional<size_t> slotAt(int x, int y) const;
     /**
@@ -90,8 +101,20 @@ public:
     void clearRejection() { _feedback.clearRejection(); }
     /** What clears all the leader's actions, which an entry clicked with the alternate actions key held does first. */
     void setOnClearAll(std::function<void()> clearAll) { _clearAll = std::move(clearAll); }
-    /** Take the entry slot \p index shows, as a click on its icon does. */
-    void useSlot(size_t index);
+    /**
+     * Take the entry slot \p index shows, as a click on its icon does, or in
+     * place of all the leader was to do (Game::replaceOrders).
+     *
+     * @return whether the entry was taken, rather than missing or refused
+     */
+    bool useSlot(size_t index, bool replacesOrders = false);
+    /**
+     * The wheel or an arrow on slot \p index: steps it to an earlier entry
+     * for each of a positive \p steps, otherwise to a later one, then
+     * autopauses if the options ask and brings the action menu's tutorial,
+     * whether or not it stepped. No steps do nothing.
+     */
+    void scrollSlot(size_t index, int steps);
     /**
      * Step slot \p index to its next entry, as its down arrow does but for
      * the autopause, the tutorial and the end of the choice of a party
@@ -116,6 +139,13 @@ public:
      * last is left.
      */
     void pointAtPartyItemTarget(std::optional<int> memberIndex, bool pointed);
+    /**
+     * Point at the party member before or after the one pointed at, wrapping,
+     * while the bar waits for one; at the first or last when at none.
+     */
+    void stepPartyItemTarget(bool previous);
+    /** Use the item on the party member pointed at, or point at the first when at none. */
+    void usePointedPartyItemTarget();
     /** Stop waiting for the party member to use a healing item on. */
     void cancelPartyItemTarget();
 
@@ -157,6 +187,8 @@ private:
         std::shared_ptr<Spell> spell;
         /** The party as it stood when the wait began; any of them leaving ends it. */
         std::vector<uint32_t> members;
+        /** The item is used in place of all its user was to do. */
+        bool replacesOrders {false};
     };
 
     Game &_game;
@@ -188,20 +220,15 @@ private:
     std::optional<size_t> _pointedSlot;
     /** The pointer was taken from the bar and has not moved here since (losePointer). */
     bool _pointerLost {false};
+    std::optional<size_t> _chosenSlot;
 
-    /**
-     * The wheel or an arrow on slot \p index: steps it to an earlier entry
-     * for each of a positive \p steps, otherwise to a later one, then
-     * autopauses if the options ask and brings the action menu's tutorial,
-     * whether or not it stepped. No steps do nothing.
-     */
-    void scrollSlot(size_t index, int steps);
     /**
      * Gives the description and its background the description's width and
      * the height its lines want, ending at the description's layout bottom.
      */
     void fitDescription();
-    void handleMouseButtonDown(size_t slotIndex);
+    /** Takes the entry the slot shows; see useSlot. */
+    bool takeEntry(size_t slotIndex, bool replacesOrders);
     /** The entry of \p slot that is the leader's current form, implant mode or behaviour, if it offers one. */
     static std::optional<size_t> currentEntry(const ActionSlot &slot, const Creature &leader);
     /** Move \p guiSlot to its previous entry if \p previous, otherwise to its next, wrapping, when it has two or more. */
@@ -213,7 +240,7 @@ private:
      * one it treats is hurt.
      */
     void selectPartyItemTarget(const std::shared_ptr<Creature> &leader, const std::shared_ptr<Item> &item,
-                               const std::shared_ptr<Spell> &spell);
+                               const std::shared_ptr<Spell> &spell, bool replacesOrders);
     /** The prompt of the choice of a party member, naming the one pointed at. */
     std::string partyItemTargetPrompt() const;
     /** Show the prompt, or else a selection's announcement, in the notice box. */

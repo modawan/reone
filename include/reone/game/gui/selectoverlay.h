@@ -99,8 +99,32 @@ public:
     void setOnClearAll(std::function<void()> clearAll) { _clearAll = std::move(clearAll); }
     /** What tells whether one of the HUD's own controls takes the pointer at a screen point, before the menu. */
     void setHudHoldsPointer(std::function<bool(int, int)> holds) { _hudHoldsPointer = std::move(holds); }
-    /** Take the entry column \p index shows, as a click on its icon does. */
-    void useColumn(int index);
+    /**
+     * Take the entry column \p index shows, as a click on its icon does, or
+     * in place of all the leader was to do (Game::replaceOrders).
+     *
+     * @return whether the entry was taken, rather than missing or refused
+     */
+    bool useColumn(int index, bool replacesOrders = false);
+    /** Order an attack on the target, as its entry in the menu does, when the target is a hostile creature. */
+    void queueAttack();
+    /**
+     * An arrow on column \p index: steps it to its previous or next entry,
+     * then autopauses if the options ask and brings the action menu's
+     * tutorial, whether or not it stepped.
+     */
+    void turnColumn(int index, bool previous);
+    /** Column \p index shows and has an entry to take. */
+    bool offersEntry(int index) const;
+    /** The menu shows for a hostile creature. */
+    bool isForHostileCreature() const;
+    /**
+     * The column chosen with a controller, which shows as one pointed at
+     * does. It is dropped once it has no entries, or the target is of a kind
+     * whose columns are set apart (SelectionGroup).
+     */
+    std::optional<int> chosenColumn() const { return _chosenColumn; }
+    void setChosenColumn(std::optional<int> index) { _chosenColumn = index; }
     /**
      * Step column \p index to its next entry, as its down arrow does but for
      * the autopause, the tutorial and the end of the choice of a party
@@ -197,6 +221,7 @@ private:
     /** The hover reticle's size in pixels, by the object's distance from the leader. */
     int _hilightedReticleSize {0};
     int _selectedActionSlot {-1};
+    std::optional<int> _chosenColumn;
     ActionBand _hilightedActionBand {ActionBand::None};
     bool _hilightedHostile {false};
     /**
@@ -250,6 +275,8 @@ private:
     /** The title bar's text broken into the lines it is drawn in (refreshTitle). */
     std::vector<std::string> _titleLines;
 
+    /** Gives the leader the order \p entry stands for; see useColumn. */
+    bool takeEntry(ContextAction &entry, bool replacesOrders);
     bool handleMouseMotion(const input::MouseMotionEvent &event);
     /** The part of the menu the pointer reaches at the screen point: none where a HUD control takes it. */
     TargetMenuPart pointedPartAt(int x, int y) const;
@@ -271,10 +298,11 @@ private:
     void renderTitleBar();
     /**
      * What the title bar says: the object's feedback, the menu's error, the
-     * entry of the column under the pointer, or its name; empty for no bar.
+     * entry of the column under the pointer or else of the chosen one, or its
+     * name; empty for no bar.
      */
     std::string titleText() const;
-    /** The name of the entry the column under the pointer shows; empty when it is on none. */
+    /** The name of the entry the column under the pointer shows, or else the chosen one; empty for none. */
     std::string hoveredEntryName() const;
     /** The font of the layout's name, in the variant the GUI shows; none without one. */
     graphics::Font *titleFont() const;

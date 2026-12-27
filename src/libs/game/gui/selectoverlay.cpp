@@ -413,31 +413,38 @@ bool SelectionOverlay::handleMouseButtonDown(const input::MouseButtonEvent &even
         useColumn(_selectedActionSlot);
         return true;
     }
-    // The arrows end the choice of a party member to use an item on.
-    _game.cancelPartyItemTarget();
-    if (band == ActionBand::Previous) {
-        cycleActionSlot(slot, _selections[_selectionGroup][_selectedActionSlot], true, _feedback, _services);
-        _game.requestAutoPause(AutoPauseReason::ActionMenu);
-        _game.requestTutorialWindow(kActionMenuTutorial);
-        return true;
-    }
-    if (band == ActionBand::Next) {
-        cycleActionSlot(slot, _selections[_selectionGroup][_selectedActionSlot], false, _feedback, _services);
-        _game.requestAutoPause(AutoPauseReason::ActionMenu);
-        _game.requestTutorialWindow(kActionMenuTutorial);
-    }
+    turnColumn(_selectedActionSlot, band == ActionBand::Previous);
     return true;
 }
 
-void SelectionOverlay::useColumn(int index) {
-    if (index < 0 || index >= kNumActionSlots) {
+void SelectionOverlay::turnColumn(int index, bool previous) {
+    if (!columnsShown() || index < 0 || index >= kNumActionSlots) {
         return;
+    }
+    // The arrows end the choice of a party member to use an item on.
+    _game.cancelPartyItemTarget();
+    cycleActionSlot(_actionSlots[index], _selections[_selectionGroup][index], previous, _feedback, _services);
+    _game.requestAutoPause(AutoPauseReason::ActionMenu);
+    _game.requestTutorialWindow(kActionMenuTutorial);
+}
+
+bool SelectionOverlay::offersEntry(int index) const {
+    return columnsShown() && index >= 0 && index < kNumActionSlots && !_actionSlots[index].actions.empty();
+}
+
+bool SelectionOverlay::isForHostileCreature() const {
+    return columnsShown() && _selectionGroup == SelectionGroup::HostileCreature;
+}
+
+bool SelectionOverlay::useColumn(int index, bool replacesOrders) {
+    if (index < 0 || index >= kNumActionSlots) {
+        return false;
     }
     // A column's key ends the choice of a party member to use an item on,
     // whether or not the menu shows, and so does the entry.
     _game.cancelPartyItemTarget();
     if (!columnsShown()) {
-        return;
+        return false;
     }
     // With the alternate actions key held, all the leader's actions are
     // cleared first.
@@ -445,25 +452,44 @@ void SelectionOverlay::useColumn(int index) {
         _clearAll();
     }
 
+    ActionSlot &slot = _actionSlots[index];
+    return slot.indexSelected < slot.actions.size() && takeEntry(slot.actions[slot.indexSelected], replacesOrders);
+}
+
+void SelectionOverlay::queueAttack() {
+    if (!isForHostileCreature()) {
+        return;
+    }
+    // The attack stands in the first column.
+    auto &entries = _actionSlots[0].actions;
+    const auto attack = std::find_if(entries.begin(), entries.end(), [](const ContextAction &entry) {
+        return entry.type == ActionType::AttackObject;
+    });
+    if (attack != entries.end()) {
+        takeEntry(*attack, false);
+    }
+}
+
+bool SelectionOverlay::takeEntry(ContextAction &entry, bool replacesOrders) {
     std::shared_ptr<Creature> leader(_game.party().getLeader());
     if (!leader)
-        return;
+        return false;
 
     std::shared_ptr<Area> area(_game.module()->area());
     auto selectedObject = area->selectedObject();
     if (!selectedObject)
-        return;
+        return false;
 
-    ActionSlot &slot = _actionSlots[index];
-    if (slot.indexSelected >= slot.actions.size())
-        return;
-
-    ContextAction &ctxAction = slot.actions[slot.indexSelected];
-    const auto outcome = giveContextOrder(_game, _services, leader, selectedObject, ctxAction, _selectedHostile,
-                                          [this]() { _feedback.accept(_services); });
+    const auto outcome = giveContextOrder(_game, _services, leader, selectedObject, entry, _selectedHostile, [&]() {
+        _feedback.accept(_services);
+        if (replacesOrders) {
+            _game.replaceOrders(*leader);
+        }
+    });
     if (!outcome.available) {
         _feedback.reject(outcome.reason, _game, _services);
     }
+    return outcome.available;
 }
 
 void SelectionOverlay::stepColumn(int index) {
@@ -624,6 +650,7 @@ void SelectionOverlay::update(float dt) {
             // Hostile creatures share their column entries; so do the other
             // creatures and the placeables without an inventory, the doors and
             // the containers, and the mines.
+            const SelectionGroup lastGroup = _selectionGroup;
             if (selectedCreature) {
                 _selectionGroup = _selectedHostile ? SelectionGroup::HostileCreature : SelectionGroup::OtherCreatureOrFixture;
             } else if (auto placeable = std::dynamic_pointer_cast<Placeable>(selectedObject)) {
@@ -634,6 +661,9 @@ void SelectionOverlay::update(float dt) {
                 _selectionGroup = SelectionGroup::Mine;
             } else {
                 _selectionGroup = SelectionGroup::None;
+            }
+            if (_selectionGroup != lastGroup) {
+                _chosenColumn.reset();
             }
             // Each column stays on the entry it was set to for the group,
             // across its targets; while it does not offer that entry, it
@@ -655,6 +685,9 @@ void SelectionOverlay::update(float dt) {
         }
     }
 
+    if (_chosenColumn && !offersEntry(*_chosenColumn)) {
+        _chosenColumn.reset();
+    }
     refreshTitle();
 
     // The selected reticle is sized as the hover one. The combat reticle
@@ -911,10 +944,11 @@ std::string SelectionOverlay::nameLabel(const Object &object) const {
 }
 
 std::string SelectionOverlay::hoveredEntryName() const {
-    if (!columnsShown() || _selectedActionSlot == -1 || _selectedActionSlot >= _actionSlots.size()) {
+    const int column = _selectedActionSlot != -1 ? _selectedActionSlot : _chosenColumn.value_or(-1);
+    if (!columnsShown() || column == -1 || column >= _actionSlots.size()) {
         return "";
     }
-    const ActionSlot &slot = _actionSlots[_selectedActionSlot];
+    const ActionSlot &slot = _actionSlots[column];
     if (slot.indexSelected >= slot.actions.size()) {
         return "";
     }
@@ -1137,7 +1171,7 @@ void SelectionOverlay::renderActionBar(bool leaderDown) {
 
 void SelectionOverlay::renderActionFrame(int index) {
     std::shared_ptr<Texture> frameTexture;
-    if (index == _selectedActionSlot) {
+    if (index == _selectedActionSlot || index == _chosenColumn) {
         frameTexture = _hilightedScroll;
     } else if (_selectedHostile) {
         frameTexture = _hostileScroll;
