@@ -1126,6 +1126,7 @@ TEST(EntryLifecycleContexts, restoration_predicates_are_orthogonal) {
 // put back.
 struct RetiringEntryLifecycleFixture : EntryLifecycleFixture {
     void SetUp() override {
+        _window = engine.options().game.resourceWindow;
         engine.options().game.resourceWindow = 1;
         EntryLifecycleFixture::SetUp();
         forgetWhatWasAsked(engine);
@@ -1133,8 +1134,10 @@ struct RetiringEntryLifecycleFixture : EntryLifecycleFixture {
 
     void TearDown() override {
         EntryLifecycleFixture::TearDown();
-        engine.options().game.resourceWindow = 0;
+        engine.options().game.resourceWindow = _window;
     }
+
+    int _window {0};
 
     static void forgetWhatWasAsked(TestEngine &engine) {
         auto &models = engine.resourceModule().models();
@@ -1218,29 +1221,50 @@ TEST_P(RetiringEntryLifecycleFixture, a_load_given_up_moves_no_time_and_retires_
     EXPECT_TRUE(models.retiredBefore.empty());
 }
 
-// With the window a game is made with unless it is told another, nothing is
-// ever let go of.
-TEST_P(EntryLifecycleFixture, a_game_keeps_every_resource_unless_it_is_given_a_window) {
-    RetiringEntryLifecycleFixture::forgetWhatWasAsked(engine);
+// A game told to keep everything lets go of nothing, however many loads
+// complete.
+struct KeepingEntryLifecycleFixture : RetiringEntryLifecycleFixture {
+    void SetUp() override {
+        _window = engine.options().game.resourceWindow;
+        engine.options().game.resourceWindow = 0;
+        EntryLifecycleFixture::SetUp();
+        forgetWhatWasAsked(engine);
+    }
+};
+
+TEST_P(KeepingEntryLifecycleFixture, a_game_given_a_window_of_none_keeps_every_resource) {
     serveModule(/*savedModuleSnapshot=*/false);
 
     // Frames enough after each load for a game with a window to take its
     // turns in.
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 6; ++i) {
         ASSERT_TRUE(game->loadModule("module_b"));
         game->framePresented();
         game->framePresented();
         game->framePresented();
     }
 
-    EXPECT_EQ(0, engine.options().game.resourceWindow);
     EXPECT_TRUE(engine.resourceModule().models().retiredBefore.empty());
     EXPECT_TRUE(engine.resourceModule().textures().retiredBefore.empty());
+}
+
+// Unless it is told another, a game keeps what nothing uses through four
+// loads.
+TEST(GameOptions, should_keep_unused_resources_through_four_loads_unless_told_otherwise) {
+    EXPECT_EQ(4, GameOptions().resourceWindow);
 }
 
 INSTANTIATE_TEST_SUITE_P(
     BothGames,
     RetiringEntryLifecycleFixture,
+    ::testing::Values(GameID::KotOR, GameID::TSL),
+    [](const ::testing::TestParamInfo<GameID> &info) {
+        return info.param == GameID::TSL ? "TSL" : "KotOR";
+    });
+
+INSTANTIATE_TEST_SUITE_P(
+    BothGames,
+    KeepingEntryLifecycleFixture,
     ::testing::Values(GameID::KotOR, GameID::TSL),
     [](const ::testing::TestParamInfo<GameID> &info) {
         return info.param == GameID::TSL ? "TSL" : "KotOR";
