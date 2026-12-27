@@ -48,6 +48,7 @@
 #include "event.h"
 #include "floatingtext.h"
 #include "gamepadrumble.h"
+#include "gamepads.h"
 #include "globalfade.h"
 #include "gui/conversationautoskip.h"
 #include "gui/popupcolors.h"
@@ -480,6 +481,8 @@ public:
     bool isMouseLookHeld() const { return _mouseLookHeld; }
     /** Starts or ends the mouse-look hold of the right button or a look-about key. */
     void setMouseLookHeld(bool held) { _mouseLookHeld = held; }
+    /** Where the controllers' sticks stand. */
+    const Gamepads &gamepads() const { return _gamepads; }
     /** Stops the leader's steering and the camera's turning; in TSL it ends the mouse-look hold too. */
     void stopMovement();
     /** The leader's drive comes to rest at once, as at a quick save or load, a conversation, a script's movie or a change of leader. */
@@ -2691,6 +2694,7 @@ private:
     bool _leftPressUsedUp {false};
     /** See isMouseLookHeld. */
     bool _mouseLookHeld {false};
+    Gamepads _gamepads;
     float _followCameraZoom {1.0f};
     /**
      * An arrival in a minigame area took the leader out of the scene, which

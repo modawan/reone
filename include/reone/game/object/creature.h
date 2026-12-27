@@ -811,10 +811,15 @@ public:
     float driveWalkClipSpeed() const { return _stealthWalkSpeed; }
     /**
      * Whether the player's drive shows the run clip: its speed, held to the
-     * walk clip's pace while sneaking, is beyond six tenths of the drive's top
-     * speed.
+     * walk clip's pace while sneaking, is a run (see runsAtSpeed).
      */
     bool drivesAtRun() const;
+    /**
+     * Whether a speed is a run for one who moves as the player drives: beyond
+     * six tenths of the drive's top speed, or a little less for one already
+     * running.
+     */
+    bool runsAtSpeed(float speed) const;
     /** How fast the player's driving gathers speed, metres a second each second at a standstill. */
     float driveAcceleration() const;
     /**

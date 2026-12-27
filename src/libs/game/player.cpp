@@ -17,6 +17,7 @@
 
 #include "reone/game/player.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "reone/game/action/drive.h"
@@ -116,6 +117,23 @@ static float headingDegrees(const glm::vec2 &dir) {
     return degrees < 0.0f ? degrees + 360.0f : degrees;
 }
 
+/** The drive moves the leader only while it is faster than this, in metres a second. */
+static constexpr float kMovingSpeed = 1.0f;
+/** The least the drive is steered to: enough to be on the move within a quarter of a second. */
+static constexpr float kSlowestSteeredSpeed = 1.2f;
+
+// The drive's speed settles at the steering's share of the top speed. A light
+// tilt of the stick, or the walk key while sneaking, would settle at a speed
+// that never moves the leader, and steers it to its slowest walk instead.
+static glm::vec2 strongEnoughToMove(const glm::vec2 &steering, float topSpeed) {
+    const float strength = glm::length(steering);
+    if (strength <= 0.0f || topSpeed <= 0.0f) {
+        return steering;
+    }
+    const float least = std::min(1.0f, kSlowestSteeredSpeed / topSpeed);
+    return strength < least ? steering * (least / strength) : steering;
+}
+
 void Player::update(float dt) {
     static constexpr float kLongestUpdate = 1.0f;
     std::shared_ptr<Creature> partyLeader(_party.getLeader());
@@ -162,6 +180,7 @@ void Player::update(float dt) {
     dt = std::min(kLongestUpdate, dt);
     // A sneaking leader drives at its walk clip's pace at most.
     const float topSpeed = partyLeader->movesStealthily() ? partyLeader->driveWalkClipSpeed() : partyLeader->driveTopSpeed();
+    steering = strongEnoughToMove(steering, topSpeed);
     if (steering != glm::vec2(0.0f)) {
         turnTowardSteering(*partyLeader, steering, topSpeed, dt);
     }
@@ -212,7 +231,8 @@ void Player::driveLeader(Creature &leader, float dt) {
     }
 }
 
-// The opacity of the global fade from which TSL's movement keys stop steering.
+// The opacity of the global fade from which TSL's movement input stops
+// steering.
 static constexpr float kKeysStopFadeOpacity = 0.01f;
 
 bool Player::keysSteer() const {
@@ -220,24 +240,33 @@ bool Player::keysSteer() const {
     return !game.isTSL() || game.globalFade().opacity() < kKeysStopFadeOpacity;
 }
 
-bool Player::steersBack() const {
-    return keysSteer() && _moveBackward && !_moveForward;
+// The stick steers as far as it is tilted, so that one tilted part of the way
+// walks the leader. With it at rest, each axis comes from its two keys.
+glm::vec2 Player::movementSteering() const {
+    if (!keysSteer()) {
+        return glm::vec2(0.0f);
+    }
+    const glm::vec2 stick = _module.game().gamepads().leftStick();
+    if (stick != glm::vec2(0.0f)) {
+        return stick;
+    }
+    return glm::vec2((_moveRight ? 1.0f : 0.0f) - (_moveLeft ? 1.0f : 0.0f),
+                     (_moveForward ? 1.0f : 0.0f) - (_moveBackward ? 1.0f : 0.0f));
 }
 
-// Each axis comes from its two keys, while they steer. The left button held in
-// mouse look steers ahead, unless the keys steer back. Steering along both axes
-// at once points the same full way as along one, and walking steers at half
-// strength.
+bool Player::steersBack() const {
+    return movementSteering().y < 0.0f;
+}
+
+// The left button held in mouse look steers ahead, unless the movement input
+// steers back. Steering along both axes at once is no stronger than along one,
+// and walking steers at half strength.
 glm::vec2 Player::steeringInput() const {
-    glm::vec2 steering(0.0f);
-    if (keysSteer()) {
-        steering = glm::vec2((_moveRight ? 1.0f : 0.0f) - (_moveLeft ? 1.0f : 0.0f),
-                             (_moveForward ? 1.0f : 0.0f) - (_moveBackward ? 1.0f : 0.0f));
-    }
+    glm::vec2 steering = movementSteering();
     if (_module.game().isLeftButtonHeld() && _module.game().isMouseLooking() && steering.y >= 0.0f) {
         steering.y = 1.0f;
     }
-    if (steering.x != 0.0f && steering.y != 0.0f) {
+    if (glm::length(steering) > 1.0f) {
         steering = glm::normalize(steering);
     }
     if (_walk) {
@@ -383,7 +412,6 @@ glm::vec2 Player::holdBusySteering(Creature &leader, glm::vec2 steering, float d
 Player::DriveOutcome Player::accelerateDrive(const Creature &leader, glm::vec2 steering, float topSpeed, float dt) {
     static constexpr float kRestSpeed = 0.25f;
     static constexpr float kSlowTopSpeed = 1.8f;
-    static constexpr float kMovingSpeed = 1.0f;
     const bool steered = steering != glm::vec2(0.0f);
     if (!steered && _driveVelocity != glm::vec2(0.0f) &&
         std::abs(_driveVelocity.x) < kRestSpeed && std::abs(_driveVelocity.y) < kRestSpeed) {
@@ -443,7 +471,8 @@ void Player::resetDriveAcceleration() {
 }
 
 bool Player::isMovementRequested() const {
-    return _moveForward || _moveLeft || _moveBackward || _moveRight;
+    return _moveForward || _moveLeft || _moveBackward || _moveRight ||
+           _module.game().gamepads().leftStick() != glm::vec2(0.0f);
 }
 
 bool Player::isMoving() const {

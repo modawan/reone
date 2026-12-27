@@ -610,6 +610,11 @@ void Engine::processEvents(bool &quit) {
                 SDL_CloseGamepad(gamepad->second);
                 _gamepads.erase(gamepad);
             }
+            // One that goes away leaves its sticks at rest.
+            for (int axis = 0; axis < SDL_GAMEPAD_AXIS_COUNT; ++axis) {
+                unhandled.push(input::Event::newGamepadAxisMotion(input::GamepadAxisMotionEvent {
+                    sdlEvent.gdevice.which, 0, static_cast<input::GamepadAxis>(axis)}));
+            }
         }
         if (sdlEvent.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && _window->isAssociatedWith(sdlEvent)) {
             // Asked once the load is done: the question needs a game to pause.
@@ -621,9 +626,11 @@ void Engine::processEvents(bool &quit) {
             continue;
         }
         // The window's own events reach it whatever the developer overlay
-        // holds; any other event the overlay takes goes no further.
+        // holds, and so does a stick's every move, so that none is left tilted;
+        // any other event the overlay takes goes no further.
         const bool windowEvent = sdlEvent.type >= SDL_EVENT_WINDOW_FIRST && sdlEvent.type <= SDL_EVENT_WINDOW_LAST;
-        if (imguiHandle(sdlEvent) && !windowEvent) {
+        const bool stickMove = sdlEvent.type == SDL_EVENT_GAMEPAD_AXIS_MOTION;
+        if (imguiHandle(sdlEvent) && !windowEvent && !stickMove) {
             continue;
         }
         if (!_window->isAssociatedWith(sdlEvent)) {

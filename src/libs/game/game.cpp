@@ -1338,6 +1338,10 @@ bool Game::handle(const input::Event &event) {
                inputClassTakesKey(event.key.code, _inputClass)) {
         _alternateActionsHeld = true;
     }
+    // The sticks' every move is followed, before anything takes the input.
+    if (event.type == input::EventType::GamepadAxisMotion) {
+        _gamepads.handleAxisMotion(event.gamepadAxisMotion);
+    }
     // With the mouse buttons reversed, each acts as the other.
     const bool button = event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseButtonUp;
     if (button && _options.game.mouse.reverseButtons &&
