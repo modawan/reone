@@ -52,11 +52,6 @@ static constexpr std::uint64_t kKeyframeBytesPerValue = sizeof(Keyframe<glm::qua
 // old and the new one at once.
 static constexpr std::uint64_t kGrowingArray = 3;
 
-// A box keeps its eight corners in a block of their own, made the first time
-// it grows. Every node of an AABB tree has a box, as does every mesh, and the
-// model has two.
-static constexpr std::uint64_t kBoxCornersBytes = heapBytes(8 * sizeof(glm::vec3));
-
 // The model finds a node by name and by number: an entry in each of two
 // tables, a block of links, key and node each.
 static constexpr std::uint64_t kNodeLookupBytes = 2 * heapBytes(4 * sizeof(void *) + sizeof(std::string) + sizeof(std::shared_ptr<ModelNode>));
@@ -168,8 +163,8 @@ void MdlMdxReader::load() {
         warn(LogChannel::Graphics, "Model %s: tracks left out, their rows being of an unknown width: %d", name, _numTracksLeftOut);
     }
 
-    // The model, its two boxes, and the tables it finds its nodes by.
-    hold(sizeof(Model) + 2 * kBoxCornersBytes + std::uint64_t {_nodes.size()} * kNodeLookupBytes);
+    // The model and the tables it finds its nodes by.
+    hold(sizeof(Model) + std::uint64_t {_nodes.size()} * kNodeLookupBytes);
     _model = std::make_unique<Model>(
         name,
         classification,
@@ -355,10 +350,10 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
     uint32_t offVertices = _mdl.readUint32();
 
     // The mesh and the node's hold on it, each made alone and shared after,
-    // so with a count block apiece; the mesh's box; its vertices as they are
-    // read, as the mesh keeps them packed and as it keeps them apart, its
-    // faces, and its indices as they are read. A saber's vertices are made
-    // here, eight floats to a vertex, from three arrays read first.
+    // so with a count block apiece; its vertices as they are read, as the mesh
+    // keeps them packed and as it keeps them apart, its faces, and its indices
+    // as they are read. A saber's vertices are made here, eight floats to a
+    // vertex, from three arrays read first.
     const bool saber = flags & MdlNodeFlags::saber;
     if (!saber) {
         ensureInModel(faceArrayDef, kFileFaceBytes);
@@ -366,7 +361,7 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
     }
     const std::uint64_t vertexBytes = saber ? 16 * sizeof(float) : std::uint64_t {mdxVertexSize};
     const std::uint64_t numFaces = saber ? kNumSaberFaces : faceArrayDef.count;
-    hold(sizeof(ModelNode::TriangleMesh) + sizeof(Mesh) + 2 * kSharedBlockBytes + kBoxCornersBytes +
+    hold(sizeof(ModelNode::TriangleMesh) + sizeof(Mesh) + 2 * kSharedBlockBytes +
          heapBytes(std::uint64_t {numVertices} * vertexBytes) +
          heapBytes(std::uint64_t {numVertices} * sizeof(Mesh::Vertex)) +
          heapBytes(numFaces * sizeof(Mesh::Face)) +
@@ -632,7 +627,7 @@ std::shared_ptr<ModelNode::AABBTree> MdlMdxReader::readAABBTree(uint32_t offset)
     int faceIndex = _mdl.readInt32();
     uint32_t mostSignificantPlane = _mdl.readUint32();
 
-    hold(sizeof(ModelNode::AABBTree) + kSharedBlockBytes + kBoxCornersBytes);
+    hold(sizeof(ModelNode::AABBTree) + kSharedBlockBytes);
     auto node = std::make_shared<ModelNode::AABBTree>();
     node->faceIndex = faceIndex;
     node->mostSignificantPlane = static_cast<ModelNode::AABBTree::Plane>(mostSignificantPlane);
