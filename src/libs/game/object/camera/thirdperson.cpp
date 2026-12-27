@@ -303,7 +303,8 @@ void ThirdPersonCamera::update(float dt) {
         easeStiffChase(dt);
     }
     const bool turnKey {_takesInput && (_rotateCW || _rotateCCW)};
-    if (turnKey) {
+    const float stickTurn = stickTurnInput();
+    if (turnKey || stickTurn != 0.0f) {
         releaseLookAt();
     }
     updateMouseTurn(dt);
@@ -317,6 +318,9 @@ void ThirdPersonCamera::update(float dt) {
         }
         _facing += (_rotateCCW ? 1.0f : -1.0f) * _rotationSpeed * dt;
         _facing = glm::mod(_facing, glm::two_pi<float>());
+    } else if (stickTurn != 0.0f) {
+        // The stick turns it as fast as it is tilted, mouse look or not.
+        _facing = glm::mod(_facing + stickTurn * kMaxRotationSpeed * dt, glm::two_pi<float>());
     }
     // Placed when the view moved this frame, or when nothing has placed it
     // since the last update, so that it is placed every frame: the dolly
@@ -425,15 +429,27 @@ void ThirdPersonCamera::updateTilt(float dt) {
     clampTilt();
 }
 
+// The controller's right stick turns the camera the way it is tilted: a tilt to
+// the left is positive, as a turn that way is. In TSL a turn ends the
+// party-target mode, as the turn keys do.
+float ThirdPersonCamera::stickTurnInput() const {
+    const float turn = _takesInput ? -_game.cameraStick().x : 0.0f;
+    if (turn != 0.0f && _game.isTSL()) {
+        _game.cancelPartyItemTarget();
+    }
+    return turn;
+}
+
 float ThirdPersonCamera::integrateCombatTurn(float input, float dt) {
     return stepKeyboardTurn(_turnVelocity, _turnInput, input, dt);
 }
 
-// Held turn keys win. Otherwise a mouse look moved this frame turns by its
-// travel at once and leaves its speed as a velocity to coast off; with
-// neither, the turn brakes. Both follow the mouse whatever the frame rate.
+// Held turn keys win, then the stick. Otherwise a mouse look moved this frame
+// turns by its travel at once and leaves its speed as a velocity to coast off;
+// with neither, the turn brakes. Both follow the mouse whatever the frame rate.
 void ThirdPersonCamera::updateCombatTurn(float dt) {
-    const float input {!_takesInput ? 0.0f : (_rotateCCW ? 1.0f : (_rotateCW ? -1.0f : 0.0f))};
+    const float keys {!_takesInput ? 0.0f : (_rotateCCW ? 1.0f : (_rotateCW ? -1.0f : 0.0f))};
+    const float input {keys != 0.0f ? keys : stickTurnInput()};
     float turned;
     const float sensitivity = isMouseLookMode() ? mouseSensitivity(_game.options().game.mouse.sensitivity) : 0.0f;
     const float mouse = mouseTravelStrength(_mouseTurn, dt) * sensitivity;

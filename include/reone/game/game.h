@@ -483,6 +483,12 @@ public:
     void setMouseLookHeld(bool held) { _mouseLookHeld = held; }
     /** Where the controllers' sticks stand. */
     const Gamepads &gamepads() const { return _gamepads; }
+    /**
+     * How the right stick turns play's camera: across, then up. It does while
+     * the camera's turn keys would: in play and in free look, unless something
+     * over play has the input.
+     */
+    glm::vec2 cameraStick() const;
     /** Stops the leader's steering and the camera's turning; in TSL it ends the mouse-look hold too. */
     void stopMovement();
     /** The leader's drive comes to rest at once, as at a quick save or load, a conversation, a script's movie or a change of leader. */

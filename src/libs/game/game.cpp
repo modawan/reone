@@ -2245,6 +2245,14 @@ bool Game::playTakesKeys() const {
     return playHasKeys() && !(_hud && _hud->isStatusSummaryShown());
 }
 
+glm::vec2 Game::cameraStick() const {
+    const bool turnsCamera = _inputClass == InputClass::Play || _inputClass == InputClass::FreeLook;
+    if (!turnsCamera || !playTakesKeys() || isPlayerInputHeld()) {
+        return glm::vec2(0.0f);
+    }
+    return _gamepads.rightStick();
+}
+
 void Game::setInputClass(InputClass inputClass, bool hidesHUD) {
     if (inputClass == _inputClass) {
         return;

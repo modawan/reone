@@ -44,15 +44,20 @@ public:
      * its tilt runs from nothing to full.
      */
     glm::vec2 leftStick() const;
+    /** The right sticks' tilt: across, then up; see leftStick. */
+    glm::vec2 rightStick() const;
 
 private:
     struct Pad {
-        /** As the controller gives it: across, then down, each from -1 to 1. */
+        /** As the controller gives them: across, then down, each from -1 to 1. */
         glm::vec2 left {0.0f};
+        glm::vec2 right {0.0f};
     };
 
     /** By the controllers' ids. */
     std::map<uint32_t, Pad> _pads;
+
+    glm::vec2 tiltOf(glm::vec2 Pad::*stick) const;
 };
 
 } // namespace game
