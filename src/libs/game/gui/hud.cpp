@@ -943,8 +943,7 @@ void HUD::loadPausePanel() {
     _pauseControls.BTN_UNPAUSE = std::static_pointer_cast<Button>(find("BTN_UNPAUSE"));
     _pauseControls.LBL_PAUSEREASON = std::static_pointer_cast<Label>(find("LBL_PAUSEREASON"));
     _pauseControls.LBL_PRESS = std::static_pointer_cast<Label>(find("LBL_PRESS"));
-    // The prompt's authored text takes custom tokens.
-    _pauseControls.LBL_PRESS->setTextMessage(_game.substituteCustomTokens(_pauseControls.LBL_PRESS->text().text));
+    _pausePrompt = _pauseControls.LBL_PRESS->text().text;
     // The reason and the prompt pulse.
     _pauseControls.LBL_PAUSEREASON->setTextPulsing(true);
     _pauseControls.LBL_PRESS->setTextPulsing(true);
@@ -1040,9 +1039,13 @@ void HUD::layoutPausePanel(PauseReason reason) {
     pressLabel.setVisible(text.press);
     if (text.press) {
         pressLabel.setExtent(pressExtent);
+        // The prompt names a key, which may have changed since the last pause.
+        // KotOR's is the layout's own.
         if (tsl) {
             const int press = !minigame ? kK2PausePressStrRef : (swoop ? kK2SwoopPausePressStrRef : kK2MinigamePausePressStrRef);
             pressLabel.setTextMessage(_game.getInterfaceText(press));
+        } else {
+            pressLabel.setTextMessage(_game.substituteCustomTokens(_pausePrompt));
         }
         pressExtent.top = reasonExtent.top + reasonExtent.height + static_cast<int>(std::lround(kPausePromptGap * scale));
         pressExtent.height = textHeight(pressLabel);
@@ -1845,6 +1848,10 @@ void HUD::loadTooltips() {
         setControlTooltips(kPageButtonTooltipsK1);
         setControlTooltips(kHUDTooltipsK1);
         setBarTooltips(kBarTooltipsK1, kBarUpTooltipK1, kBarDownTooltipK1);
+    }
+    // The pause box's prompt names a key too.
+    if (_pauseLayoutReason) {
+        layoutPausePanel(*_pauseLayoutReason);
     }
 }
 

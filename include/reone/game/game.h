@@ -490,6 +490,12 @@ public:
      */
     void setControllerConnected(bool connected) { _controllerConnected = connected; }
     /**
+     * Sets what the buttons of the controller in use are called, by the key
+     * each makes; empty while there is none. The texts and tooltips that name
+     * a key then name the button that does the same, where there is one.
+     */
+    void setControllerButtonNames(std::map<input::KeyCode, std::string> names);
+    /**
      * How the right stick turns play's camera: across, then up. It does while
      * the camera's turn keys would: in play and in free look, unless something
      * over play has the input.
@@ -2729,6 +2735,7 @@ private:
     bool _mouseLookHeld {false};
     Gamepads _gamepads;
     bool _controllerConnected {false};
+    std::map<input::KeyCode, std::string> _controllerButtonNames;
     /** The screens load the layouts made for a controller. */
     bool _controllerLayouts {false};
     /** The key each controller's key held was pressed as, which it is let go as. */
@@ -3816,6 +3823,10 @@ private:
     bool handleGamepad(const input::Event &event);
     /** The key that a controller's key presses, as things stand; none when it presses none. */
     std::optional<input::KeyCode> gamepadKeyAs(input::KeyCode key) const;
+    /** The name of the controller's button for an input event, or for a two-key one's alternate key; none without a controller in use or a button for it. */
+    std::optional<std::string> controllerButtonName(int inputEvent, bool alternate) const;
+    /** Writes the tooltips again, as the keys they name have changed. */
+    void loadTooltips();
     /** Has the screens loaded from now on take a controller's layouts, or their own, where its buttons work all the same. */
     void useControllerLayouts(bool use);
     /** Changes the layouts as controllers come and go, once the screens can be loaded again. */

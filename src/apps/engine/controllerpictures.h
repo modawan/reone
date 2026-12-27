@@ -36,8 +36,6 @@ class ControllerPictures : public gui::IButtonPictures, boost::noncopyable {
 public:
     ~ControllerPictures() override;
 
-    /** The controller whose buttons are drawn, if any. */
-    const std::optional<SDL_JoystickID> &gamepad() const { return _gamepad; }
     /** Draws the buttons of another controller, which need not be open, from now on. */
     void setGamepad(SDL_JoystickID gamepad);
 
@@ -46,6 +44,7 @@ public:
 private:
     /** Whether the art is loaded; none until it is first needed. */
     std::optional<bool> _loaded;
+    /** The controller whose buttons are drawn, if any. */
     std::optional<SDL_JoystickID> _gamepad;
     ControllerImage_Device *_device {nullptr};
     /** The pictures drawn for the controller, by button, width and height. */

@@ -115,6 +115,8 @@ private:
     uint32_t _barPresses {0};
     /** The controllers attached, opened as they come. */
     std::map<SDL_JoystickID, SDL_Gamepad *> _gamepads;
+    /** The controller in the player's hands, the one last pressed; none while none is attached. */
+    std::optional<SDL_JoystickID> _gamepadInUse;
     /** The pictures of the buttons of the controller in use. */
     std::unique_ptr<ControllerPictures> _controllerPictures;
     /** The motor strengths last sent to the controllers, low and high frequency. */
@@ -138,6 +140,8 @@ private:
     void updateSystemCursor();
     void setRelativeMouseMode(bool relative);
     void rumbleGamepads(const glm::vec2 &strength);
+    /** Shows and names the buttons of \p gamepad, one of those attached. */
+    void useGamepad(SDL_JoystickID gamepad);
 
     std::optional<input::Event> eventFromSDLEvent(const SDL_Event &sdlEvent) const;
     glm::ivec2 screenFromWindow(float x, float y) const;
