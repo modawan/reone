@@ -637,19 +637,14 @@ void ResourceExplorerViewModel::withResourceStream(const ResourcesItem &item, st
 void ResourceExplorerViewModel::exportResource(ResourcesItemId itemId, const std::filesystem::path &destPath) {
     auto &item = *_idToResItem.at(itemId);
     withResourceStream(item, [&destPath, &item](auto &res) {
-        auto exportedPath = destPath;
-        exportedPath.append(item.id.resId->string());
-        auto exported = FileOutputStream(exportedPath);
-        auto buffer = ByteBuffer();
-        buffer.resize(8192);
-        bool eof = false;
-        while (!eof) {
-            int bytesRead = res.read(&buffer[0], buffer.size());
-            if (bytesRead < buffer.size()) {
-                eof = true;
-            }
-            exported.write(&buffer[0], bytesRead);
+        ByteBuffer contents;
+        ByteBuffer buffer(8192);
+        while (int bytesRead = res.read(buffer.data(), static_cast<int>(buffer.size()))) {
+            contents.insert(contents.end(), buffer.begin(), buffer.begin() + bytesRead);
         }
+        // The file is made last: it may be the one the resource was read from.
+        FileOutputStream exported {destPath / item.id.resId->string()};
+        exported.writeAll(contents.data(), contents.size());
     });
 }
 
