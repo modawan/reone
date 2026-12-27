@@ -56,10 +56,6 @@ public:
     bool isEnabled() const { return _enabled; }
     void setEnabled(bool enabled) { _enabled = enabled; }
 
-    /** Whether it is part of a room that doesn't move, which is lit apart. */
-    bool isStatic() const { return _static; }
-    void setStatic(bool stat) { _static = stat; }
-
     /** Where it is in the world, by where its model is and how that is posed now. */
     glm::mat4 absoluteTransform() const;
     glm::mat4 absoluteTransformInverse() const;
@@ -84,7 +80,6 @@ protected:
 private:
     SceneNodeType _type;
     bool _enabled {true};
-    bool _static {false};
 };
 
 } // namespace scene

@@ -79,6 +79,9 @@ public:
      */
     int orderInModel() const { return _orderInModel; }
     void setOrderInModel(int order) { _orderInModel = order; }
+    /** Whether it is part of a room that doesn't move, which is lit apart. */
+    bool isStatic() const { return _static; }
+    void setStatic(bool stat) { _static = stat; }
     float alpha() const { return _alpha; }
     const glm::vec3 &selfIllumColor() const { return _selfIllumColor; }
     void setAlpha(float alpha) { _alpha = alpha; }
@@ -140,6 +143,7 @@ private:
 
     glm::vec2 _uvOffset {0.0f};
     float _alpha {1.0f};
+    bool _static {false};
     int _orderInModel {0};
     glm::vec3 _selfIllumColor {0.0f};
 
