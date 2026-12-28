@@ -604,7 +604,8 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
     nodeMesh->diffuse = glm::make_vec3(&diffuse[0]);
     nodeMesh->ambient = glm::make_vec3(&ambient[0]);
     nodeMesh->transparency = static_cast<int>(transprencyHint);
-    nodeMesh->render = static_cast<bool>(render);
+    // Some room models mark a mesh without faces to be drawn.
+    nodeMesh->render = render && !nodeMesh->mesh->faces().empty();
     nodeMesh->shadow = static_cast<bool>(shadow);
     nodeMesh->hiddenInHolograms = static_cast<bool>(hiddenInHolograms);
     nodeMesh->backgroundGeometry = static_cast<bool>(backgroundGeometry);

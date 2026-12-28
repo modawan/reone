@@ -86,7 +86,9 @@ void ModelFileWriter::writeMeshHeader(uint16_t vertices, const std::string &text
     }
     _mdl.write(3 * 4, 0); // unknown
     _mdl.writeUint16(vertices);
-    _mdl.write(2 + 6 + 2 + 4 + 4 + 4 + 4, 0); // texture count, flags, unknown, area, unknown, MDX and vertex offsets
+    _mdl.write(2 + 5, 0);             // texture count, other flags
+    _mdl.writeByte(1);                // whether it is drawn
+    _mdl.write(2 + 4 + 4 + 4 + 4, 0); // unknown, area, unknown, MDX and vertex offsets
 }
 
 static uint32_t countNodes(const FileNode &node) {

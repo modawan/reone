@@ -57,7 +57,8 @@ public:
 
     /**
      * The header of a mesh without faces, whose vertices have a position and
-     * nothing else, and those vertices, all at the origin.
+     * nothing else, and those vertices, all at the origin. It is marked to be
+     * drawn.
      *
      * @param texture the texture it is drawn with, or none
      */
