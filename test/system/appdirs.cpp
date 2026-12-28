@@ -126,34 +126,51 @@ TEST(AppDirectories, missing_data_file_names_every_directory_searched) {
     }
 }
 
-TEST(AppDirectories, user_directory_is_cwd_when_reone_cfg_is_already_there) {
+TEST(AppDirectories, local_configuration_keeps_all_user_files_portable) {
     TmpDir tmp("cfg_in_cwd");
     tmp.touch("reone.cfg");
 
-    EXPECT_EQ(tmp.root, userDirectory(tmp.root, "/home/user/.config", "/home/user"));
+    EXPECT_EQ(tmp.root / "reone.cfg", configFilePath(tmp.root, "/config", "/home/user"));
+    EXPECT_EQ(tmp.root, stateDirectory(tmp.root, "/state", "/home/user"));
+    EXPECT_EQ(tmp.root / "pronouncing.dict", userDataFilePath("pronouncing.dict", tmp.root, "/data", "/home/user"));
+}
+
+TEST(AppDirectories, existing_local_dictionary_is_used_even_without_a_local_configuration) {
+    TmpDir tmp("dict_in_cwd");
+    auto dict = tmp.touch("pronouncing.dict");
+
+    EXPECT_EQ(dict, userDataFilePath("pronouncing.dict", tmp.root, "/data", "/home/user"));
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__)
 
-TEST(AppDirectories, user_directory_is_under_xdg_config_home) {
+TEST(AppDirectories, absolute_xdg_directories_override_home) {
     TmpDir tmp("xdg");
 
-    EXPECT_EQ(std::filesystem::path("/home/user/.xdg/reone"), userDirectory(tmp.root, "/home/user/.xdg", "/home/user"));
+    EXPECT_EQ(std::filesystem::path("/config/reone/reone.cfg"), configFilePath(tmp.root, "/config", "/home/user"));
+    EXPECT_EQ(std::filesystem::path("/state/reone"), stateDirectory(tmp.root, "/state", "/home/user"));
+    EXPECT_EQ(std::filesystem::path("/data/reone/pronouncing.dict"), userDataFilePath("pronouncing.dict", tmp.root, "/data", "/home/user"));
 }
 
-TEST(AppDirectories, user_directory_ignores_a_relative_or_empty_xdg_config_home) {
+TEST(AppDirectories, relative_empty_and_unset_xdg_directories_use_separate_home_defaults) {
     TmpDir tmp("xdg_relative");
 
-    EXPECT_EQ(std::filesystem::path("/home/user/.config/reone"), userDirectory(tmp.root, "relative/config", "/home/user"));
-    EXPECT_EQ(std::filesystem::path("/home/user/.config/reone"), userDirectory(tmp.root, "", "/home/user"));
-    EXPECT_EQ(std::filesystem::path("/home/user/.config/reone"), userDirectory(tmp.root, nullptr, "/home/user"));
+    const char *invalid[] = {"relative/path", "", nullptr};
+    for (const char *xdg : invalid) {
+        EXPECT_EQ(std::filesystem::path("/home/user/.config/reone/reone.cfg"), configFilePath(tmp.root, xdg, "/home/user"));
+        EXPECT_EQ(std::filesystem::path("/home/user/.local/state/reone"), stateDirectory(tmp.root, xdg, "/home/user"));
+        EXPECT_EQ(std::filesystem::path("/home/user/.local/share/reone/pronouncing.dict"),
+                  userDataFilePath("pronouncing.dict", tmp.root, xdg, "/home/user"));
+    }
 }
 
-TEST(AppDirectories, user_directory_is_cwd_without_xdg_config_home_or_home) {
+TEST(AppDirectories, user_files_stay_in_cwd_without_xdg_directories_or_home) {
     TmpDir tmp("no_home");
 
-    EXPECT_EQ(tmp.root, userDirectory(tmp.root, nullptr, nullptr));
-    EXPECT_EQ(tmp.root, userDirectory(tmp.root, "", ""));
+    EXPECT_EQ(tmp.root / "reone.cfg", configFilePath(tmp.root, nullptr, nullptr));
+    EXPECT_EQ(tmp.root / "reone.cfg", configFilePath(tmp.root, "", ""));
+    EXPECT_EQ(tmp.root, stateDirectory(tmp.root, nullptr, nullptr));
+    EXPECT_EQ(tmp.root / "pronouncing.dict", userDataFilePath("pronouncing.dict", tmp.root, "relative", ""));
 }
 
 TEST(AppDirectories, installed_data_directory_is_relative_to_the_installed_applications) {
@@ -173,7 +190,9 @@ TEST(AppDirectories, installed_data_directory_is_relative_to_the_installed_appli
 TEST(AppDirectories, user_directory_is_cwd_on_windows_and_macos) {
     TmpDir tmp("cwd_only");
 
-    EXPECT_EQ(tmp.root, userDirectory(tmp.root, "/home/user/.config", "/home/user"));
+    EXPECT_EQ(tmp.root / "reone.cfg", configFilePath(tmp.root, "/config", "/home/user"));
+    EXPECT_EQ(tmp.root, stateDirectory(tmp.root, "/state", "/home/user"));
+    EXPECT_EQ(tmp.root / "pronouncing.dict", userDataFilePath("pronouncing.dict", tmp.root, "/data", "/home/user"));
 }
 
 #endif

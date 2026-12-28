@@ -34,6 +34,8 @@ struct LoggingOptions {
 };
 
 struct Options {
+    bool showVersion {false};
+
     game::GameOptions game;
     graphics::GraphicsOptions graphics;
     audio::AudioOptions audio;

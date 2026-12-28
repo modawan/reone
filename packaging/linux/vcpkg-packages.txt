@@ -10,6 +10,9 @@ ffmpeg[core,avcodec,avformat,swresample,swscale]
 glew
 glm
 gtest
+libflac
 libmad
+libogg
+libvorbis
 openal-soft
 sdl3[core,x11,wayland]

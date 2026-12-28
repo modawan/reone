@@ -287,8 +287,18 @@ if(REONE_INSTALL_LAYOUT)
     endforeach()
 
     install(FILES ${CMAKE_BINARY_DIR}$<$<CONFIG:Debug>:/debug>/bin/shaderpack.erf DESTINATION ${CMAKE_INSTALL_DATADIR}/reone)
+    set(REONE_LICENSE_DIR ${CMAKE_INSTALL_DATADIR}/licenses/reone)
+    install(FILES COPYING DESTINATION ${REONE_LICENSE_DIR})
+    install(FILES extern/dearimgui/LICENSE.txt DESTINATION ${REONE_LICENSE_DIR} RENAME dearimgui.txt)
+    install(FILES extern/glm/copying.txt DESTINATION ${REONE_LICENSE_DIR} RENAME glm.txt)
+    install(FILES extern/glad/include/KHR/khrplatform.h DESTINATION ${REONE_LICENSE_DIR})
+    install(FILES extern/libbacktrace/LICENSE DESTINATION ${REONE_LICENSE_DIR} RENAME libbacktrace.txt)
+    if(ENABLE_TRACY)
+        install(FILES extern/tracy/LICENSE DESTINATION ${REONE_LICENSE_DIR} RENAME tracy.txt)
+    endif()
     if(BUILD_TOOLKIT)
         install(FILES ${CMAKE_SOURCE_DIR}/extern/cmudict/cmudict.dict DESTINATION ${CMAKE_INSTALL_DATADIR}/reone)
+        install(FILES extern/cmudict/LICENSE.txt DESTINATION ${REONE_LICENSE_DIR} RENAME cmudict.txt)
     endif()
 
     # bin/reone, bin/reone-launcher and bin/reone-toolkit: relative links to

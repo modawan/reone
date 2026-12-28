@@ -1,28 +1,11 @@
 #!/usr/bin/env bash
-# Check that a reone AppImage runs on this system, as far as is possible
-# without game data, which cannot be shipped or downloaded in CI.
-#
-# usage: smoke-test.sh APPIMAGE
-#
-# 1. Every bundled binary finds every library it needs on this system.
-# 2. The AppImage itself starts (without FUSE) and reports its version.
-# 3. The engine, started from an unrelated directory with no reone.cfg and a
-#    stub game directory (a chitin.key that is not one, and the streamwaves
-#    directory that marks KotOR), creates its (hidden, offscreen) window and
-#    OpenGL context, finds and loads its shader pack, fails on the stub key
-#    file, logs that cleanly to
-#    ~/.config/reone/engine.log and writes nothing to the current directory.
-#    Reaching the key file proves the shader pack was found: it is loaded
-#    first, and a missing one fails the run before the key file is read.
-#    The run ends before the first frame, so files written at exit after one
-#    (imgui.ini) are not covered here.
-#
-# Run it on the oldest and newest distributions the AppImage claims to
-# support, with only the system libraries it expects installed: an OpenGL
-# driver (Mesa), GTK 3, and glibc's ldd.
+# usage: smoke-test.sh APPIMAGE TARBALL
+# Exercise both entry points from an unrelated directory. Reaching the
+# deliberately invalid game key proves the engine got past shader loading.
 set -euo pipefail
 
 appimage=$(readlink -f "$1")
+tarball=$(readlink -f "$2")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
@@ -31,6 +14,14 @@ cp "$appimage" reone.AppImage
 chmod +x reone.AppImage
 ./reone.AppImage --appimage-extract >/dev/null
 root=$tmp/squashfs-root
+mkdir "user's apps"
+tar xf "$tarball" -C "user's apps"
+unpacked=("$tmp/user's apps"/*)
+for tree in "$root" "${unpacked[@]}"; do
+    for notice in COPYING cmudict.txt wxWidgets/docs/licence.txt vcpkg/libmad/copyright; do
+        test -s "$tree/usr/share/licenses/reone/$notice" || { echo "missing $notice in $tree"; exit 1; }
+    done
+done
 
 echo "== libraries"
 status=0
@@ -38,9 +29,9 @@ checked=0
 while IFS= read -r -d '' f; do
     [ "$(head -c 4 "$f")" = $'\x7fELF' ] || continue
     checked=$((checked + 1))
-    if missing=$(ldd "$f" | grep "not found"); then
+    if ! deps=$(ldd "$f" 2>&1) || grep -q 'not found' <<<"$deps"; then
         echo "${f#"$root"/}:"
-        echo "$missing"
+        echo "$deps"
         status=1
     fi
 done < <(find "$root/usr/bin" "$root/usr/libexec/reone" "$root/usr/lib/reone" -type f -print0)
@@ -57,27 +48,28 @@ case "$version" in
 esac
 
 echo "== engine"
-export HOME=$tmp/home
-unset XDG_CONFIG_HOME
+unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME
 export SDL_VIDEO_DRIVER=offscreen
 # OpenAL's null backend: a container has no sound device, and minimal ones
 # (Fedora's) not even ALSA, which every desktop has and OpenAL loads at run
 # time. Without a device the engine stops before it gets to the shader pack.
 export ALSOFT_DRIVERS=null
-mkdir -p "$HOME" elsewhere stub-game/streamwaves
+mkdir elsewhere
+mkdir -p stub-game/streamwaves
 printf 'NOT A KEY FILE' >stub-game/chitin.key
-status=0
-(cd elsewhere && "$root/AppRun" --game "$tmp/stub-game" --headless 1) >engine.out 2>&1 || status=$?
-cat engine.out
-log=$HOME/.config/reone/engine.log
-[ "$status" -ne 0 ] || { echo "the engine accepted a stub game directory"; exit 1; }
-[ -f "$log" ] || { echo "no $log"; exit 1; }
-cat "$log"
-[ -z "$(ls -A elsewhere)" ] || { echo "the engine wrote to the current directory:"; ls -A elsewhere; exit 1; }
-grep -q "Engine failure" "$log" || { echo "the engine did not log a clean failure"; exit 1; }
-if grep -q "shaderpack.erf" "$log"; then
-    echo "the engine did not find its shader pack"
-    exit 1
-fi
-grep -q "KEY signature" "$log" || { echo "the engine failed before it read the game's key file"; exit 1; }
+cd elsewhere
+for entry in "$root/AppRun" "${unpacked[0]}/reone"; do
+    HOME=$(mktemp -d "$tmp/home.XXXXXX")
+    export HOME
+    [[ $("$entry" --version) == "$version" ]]
+    if "$entry" --game "$tmp/stub-game" --headless 1; then
+        echo "$entry accepted a stub game directory"
+        exit 1
+    fi
+    log=$HOME/.local/state/reone/engine.log
+    cat "$log"
+    [ -z "$(ls -A)" ] || { echo "$entry wrote to the current directory:"; ls -A; exit 1; }
+    grep -q 'Engine failure' "$log"
+    grep -q 'KEY signature' "$log"
+done
 echo "smoke test passed"

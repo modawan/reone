@@ -17,6 +17,7 @@
 
 #include "app.h"
 
+#include "reone/system/appdirs.h"
 #include "reone/system/crashreport.h"
 #include "reone/system/logger.h"
 #include "reone/system/logutil.h"
@@ -35,7 +36,7 @@ bool LauncherApp::OnInit() {
     SetProcessDPIAware();
 #endif
     markMainThread();
-    Logger::instance.init(LogSpec {LogSeverity::Info}, "launcher.log");
+    Logger::instance.init(LogSpec {LogSeverity::Info}, (stateDirectory() / "launcher.log").string());
     installCrashReport(Logger::instance);
     auto frame = new LauncherFrame(); // managed by the library
     frame->Show();

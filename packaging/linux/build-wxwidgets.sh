@@ -73,6 +73,22 @@ cmake -S "$work/wxWidgets-$version" -B "$work/build" -G Ninja \
 cmake --build "$work/build"
 cmake --install "$work/build"
 
+# Keep the exact release archive for the source download, and the terms
+# for the libraries built into wxWidgets, not just wxWidgets itself.
+prefix=$(readlink -f "$prefix")
+mkdir -p "$prefix/share/sources" "$prefix/share/licenses/wxWidgets"
+mv "$work/wx.tar.bz2" "$prefix/share/sources/wxWidgets-$version.tar.bz2"
+(
+    cd "$work/wxWidgets-$version"
+    cp --parents docs/{licence,lgpl,gpl,preamble,xserver}.txt docs/doxygen/mainpages/copyright.h \
+        src/{jpeg/README,png/LICENSE,tiff/LICENSE.md,zlib/LICENSE,expat/expat/COPYING} \
+        src/stc/{scintilla,lexilla}/License.txt \
+        3rdparty/{libwebp/COPYING,libwebp/PATENTS,pcre/LICENCE.md,nanosvg/LICENSE.txt} \
+        3rdparty/lunasvg/{LICENSE,plutovg/LICENSE} "$prefix/share/licenses/wxWidgets"
+)
+echo 'This software is based in part on the work of the Independent JPEG Group.' \
+    > "$prefix/share/licenses/wxWidgets/jpeg.txt"
+
 # The components reone asks for (core base adv stc gl aui): a feature that
 # silently fell off, e.g. OpenGL when its headers are missing, otherwise only
 # shows up as an opaque find_package failure in reone's configure.

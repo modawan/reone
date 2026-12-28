@@ -22,6 +22,7 @@
 #endif
 #include "SDL3/SDL.h"
 
+#include "reone/system/appdirs.h"
 #include "reone/system/crashreport.h"
 #include "reone/system/logger.h"
 #include "reone/system/logutil.h"
@@ -36,7 +37,7 @@ bool ToolkitApp::OnInit() {
     SetProcessDPIAware();
 #endif
     markMainThread();
-    Logger::instance.init(LogSpec {LogSeverity::Info}, "toolkit.log");
+    Logger::instance.init(LogSpec {LogSeverity::Info}, (stateDirectory() / "toolkit.log").string());
     installCrashReport(Logger::instance);
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {

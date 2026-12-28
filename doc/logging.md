@@ -1,8 +1,8 @@
 # Logging
 
-The engine writes its log to `engine.log` in the current working directory. The other apps write theirs as below, and each app's crash report goes where its log does:
+The engine writes `engine.log` in the [state directory](../README.md#configuration): normally `~/.local/state/reone` on Linux, or the working directory on Windows, macOS and when a local `reone.cfg` exists. Each app's crash report goes where its log does:
 
-- The toolkit and the launcher write info and above to `toolkit.log` and `launcher.log` in the current working directory. An exception that wxWidgets catches in either is logged there as an error.
+- The toolkit and the launcher write info and above to `toolkit.log` and `launcher.log` in the same state directory. An exception that wxWidgets catches in either is logged there as an error.
 - The command-line tools write warnings and errors to standard error. `ncsrun --verbose` also writes the `script` channel from trace.
 
 The first two sections are about choosing what the engine writes. The rest are about writing log lines in the code: which call to use, how severe a line is, and which channel it goes on.

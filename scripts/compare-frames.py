@@ -165,6 +165,9 @@ def capture(engine, run_dir, config, game, scene, frames, commands, engine_args,
     shutil.copyfile(pack, run_dir / SHADER_PACK)
     if config:
         shutil.copyfile(config, run_dir / CONFIG)
+    else:
+        # Keep logs local and don't inherit the user's XDG configuration.
+        (run_dir / CONFIG).touch()
 
     lines = ["seed 1", f"pause {MENU_FRAMES}"]
     if scene != "menu":

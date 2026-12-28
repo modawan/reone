@@ -1,0 +1,44 @@
+name: Build and publish a release
+on:
+  push:
+    tags: ["*"]
+permissions:
+  contents: read
+# Serialize the entire run so an older build cannot finish after a newer nightly.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.event.deleted == false
+    uses: ./.github/workflows/release-windows.yml
+  linux:
+    if: github.event.deleted == false
+    uses: ./.github/workflows/release-linux.yml
+  publish:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: reone-windows-x86_64
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: reone-linux-x86_64
+          path: dist
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/upload-release.sh "$GITHUB_REF_NAME" dist/*

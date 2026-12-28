@@ -57,7 +57,7 @@ jobs:
           echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
       - uses: hendrikmuhs/ccache-action@v1
         with:
-          key: linux
+          key: nix-linux
           max-size: 1G
           evict-old-files: job
           save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
@@ -90,4 +90,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/delete-superseded-ccache
         with:
-          key: ccache-linux-
+          key: ccache-nix-linux-

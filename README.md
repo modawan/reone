@@ -27,7 +27,7 @@ Install [Visual C++ Redistributable](https://aka.ms/vs/16/release/vc_redist.x64.
 
 ### Linux
 
-Each release has two Linux downloads for x86_64: an AppImage, and a tarball of the same files for systems without AppImage support. They are built on AlmaLinux 8 for glibc 2.28 and newer (Debian 10, Ubuntu 18.10, RHEL 8, SteamOS and later), and every build is tested on AlmaLinux 8, Ubuntu 22.04 and 26.04, Debian 12, Fedora and Arch. Both need an OpenGL 4.0 driver and GTK 3, which every desktop distribution has.
+Linux releases include an x86_64 AppImage and a tarball of the same files for systems without AppImage support. Both are built against glibc 2.28 and require GTK 3 and an OpenGL 4.0 driver. CI tests both formats on AlmaLinux 8, Ubuntu 22.04 and 26.04, Debian 12, Fedora and Arch Linux.
 
 ```sh
 chmod +x reone-*-x86_64.AppImage
@@ -41,6 +41,8 @@ reone-*-linux-x86_64/reone                         # same commands as the AppIma
 ```
 
 Each release also lists the SHA-256 checksums of both files, and GitHub keeps a [build provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) for them: `gh attestation verify reone-*-x86_64.AppImage --repo modawan/reone`.
+
+The `reone-*-linux-source.tar.xz` download contains the Linux build sources, including bundled dependencies. License notices are under `usr/share/licenses/reone` in the extracted packages.
 
 `cmake --install` installs the same layout as the packages: `reone`, `reone-launcher` and `reone-toolkit` in `bin`, the applications they start in `libexec/reone`, and their data in `share/reone`, with desktop entries and icons.
 
@@ -79,7 +81,17 @@ Use launcher application to choose a game directory and launch reone. Alternativ
 
 reone can be configured via the launcher, the configuration file or the command line.
 
-The optional configuration file is named "reone.cfg". The launcher writes it and the engine reads it, and writes its log, "engine.log", and its debug window layout, "imgui.ini", beside it. It is kept in the current working directory if one is already there, which is also where it is kept on Windows and macOS. Otherwise, on Linux, it is kept in `~/.config/reone` (`$XDG_CONFIG_HOME/reone` when that is set). See complete list of engine options [here](doc/engine-options.md).
+The launcher writes `reone.cfg` and the engine reads it. On Windows and macOS, or when the current directory already contains `reone.cfg`, settings and state stay in the current directory. Otherwise Linux uses these per-user directories:
+
+| Files | Directory | Default |
+|---|---|---|
+| `reone.cfg` | `$XDG_CONFIG_HOME/reone` | `~/.config/reone` |
+| `engine.log`, `launcher.log`, `toolkit.log`, `imgui.ini` | `$XDG_STATE_HOME/reone` | `~/.local/state/reone` |
+| Toolkit `pronouncing.dict` | `$XDG_DATA_HOME/reone` | `~/.local/share/reone` |
+
+An existing `pronouncing.dict` in the working directory still takes precedence.
+
+See the [engine options](doc/engine-options.md) for configuration keys.
 
 ## Mods
 

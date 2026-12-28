@@ -127,49 +127,76 @@ std::filesystem::path getDataFile(std::string_view filename, const std::vector<s
     throw FileNotFoundException(str(boost::format("%1% (searched %2%)") % filename % searched));
 }
 
-std::filesystem::path userDirectory(const std::filesystem::path &cwd, const char *xdgConfigHome, const char *home) {
+static std::filesystem::path userDirectory(const std::filesystem::path &cwd, const char *xdgHome, const char *home, const char *defaultDir) {
+#if defined(_WIN32) || defined(__APPLE__)
+    (void)xdgHome;
+    (void)home;
+    (void)defaultDir;
+    return cwd;
+#else
     std::error_code ec;
     if (std::filesystem::exists(cwd / kConfigFilename, ec)) {
         return cwd;
     }
-#if defined(_WIN32) || defined(__APPLE__)
-    (void)xdgConfigHome;
-    (void)home;
-    return cwd;
-#else
-    // The XDG Base Directory specification says a relative XDG_CONFIG_HOME is
-    // invalid and must be ignored.
-    if (xdgConfigHome && *xdgConfigHome && std::filesystem::path(xdgConfigHome).is_absolute()) {
-        return std::filesystem::path(xdgConfigHome) / "reone";
+    // XDG base directories must be absolute.
+    if (xdgHome && *xdgHome) {
+        std::filesystem::path base(xdgHome);
+        if (base.is_absolute()) {
+            return base / "reone";
+        }
     }
     if (home && *home) {
-        return std::filesystem::path(home) / ".config" / "reone";
+        return std::filesystem::path(home) / defaultDir / "reone";
     }
     return cwd;
 #endif
 }
 
-std::filesystem::path userDirectory() {
+std::filesystem::path configFilePath(const std::filesystem::path &cwd, const char *xdgConfigHome, const char *home) {
+    return userDirectory(cwd, xdgConfigHome, home, ".config") / kConfigFilename;
+}
+
+std::filesystem::path stateDirectory(const std::filesystem::path &cwd, const char *xdgStateHome, const char *home) {
+    return userDirectory(cwd, xdgStateHome, home, ".local/state");
+}
+
+std::filesystem::path userDataFilePath(std::string_view filename, const std::filesystem::path &cwd, const char *xdgDataHome, const char *home) {
     std::error_code ec;
-    auto cwd = std::filesystem::current_path(ec);
-    auto dir = userDirectory(cwd, std::getenv("XDG_CONFIG_HOME"), std::getenv("HOME"));
+    auto inCwd = cwd / filename;
+    if (std::filesystem::exists(inCwd, ec)) {
+        return inCwd;
+    }
+    return userDirectory(cwd, xdgDataHome, home, ".local/share") / filename;
+}
+
+static std::filesystem::path currentDirectory() {
+    std::error_code ec;
+    return std::filesystem::current_path(ec);
+}
+
+static void ensureDirectory(const std::filesystem::path &dir) {
     // Failing here is not fatal: whatever then opens a file in it reports
     // the path it could not open.
+    std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    return dir;
 }
 
 std::filesystem::path configFilePath() {
-    return userDirectory() / kConfigFilename;
+    auto path = configFilePath(currentDirectory(), std::getenv("XDG_CONFIG_HOME"), std::getenv("HOME"));
+    ensureDirectory(path.parent_path());
+    return path;
 }
 
-std::filesystem::path userFilePath(std::string_view filename) {
-    std::error_code ec;
-    auto inCwd = std::filesystem::current_path(ec) / filename;
-    if (!ec && std::filesystem::exists(inCwd, ec)) {
-        return inCwd;
-    }
-    return userDirectory() / filename;
+std::filesystem::path stateDirectory() {
+    auto dir = stateDirectory(currentDirectory(), std::getenv("XDG_STATE_HOME"), std::getenv("HOME"));
+    ensureDirectory(dir);
+    return dir;
+}
+
+std::filesystem::path userDataFilePath(std::string_view filename) {
+    auto path = userDataFilePath(filename, currentDirectory(), std::getenv("XDG_DATA_HOME"), std::getenv("HOME"));
+    ensureDirectory(path.parent_path());
+    return path;
 }
 
 } // namespace reone

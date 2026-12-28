@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Package a reone build as an AppImage and a tarball for x86_64 Linux.
+# Package a reone build as an AppImage, a tarball and corresponding source.
 #
 # usage: make-packages.sh BUILD_DIR VERSION LIB_DIRS OUT_DIR
 #
-#   BUILD_DIR  a CMake build of reone configured with CMAKE_INSTALL_PREFIX=/usr
+#   BUILD_DIR  a CMake build of this checkout's HEAD with CMAKE_INSTALL_PREFIX=/usr
 #   VERSION    goes into the file names, e.g. 0.23.0 or 0.23.0-rc1-12-gabc1234
-#   LIB_DIRS   the directories, separated by colons, holding the shared
-#              libraries the build linked against that are to be bundled
-#              (vcpkg's installed/<triplet>/lib and wxWidgets' lib)
+#   LIB_DIRS   vcpkg's installed/<triplet>/lib and wxWidgets' lib, in that
+#              order, separated by a colon. Keep the vcpkg downloads and
+#              use build-wxwidgets.sh so the source archives are available.
 #   OUT_DIR    receives reone-VERSION-x86_64.AppImage,
-#              reone-VERSION-linux-x86_64.tar.gz and
+#              reone-VERSION-linux-x86_64.tar.gz,
+#              reone-VERSION-linux-source.tar.xz and
 #              reone-VERSION-linux-x86_64.sha256
 #
 # What is bundled, deterministically: every shared library the applications
@@ -21,12 +22,12 @@
 # their own copy. The script fails if a bundled binary would still load
 # anything from LIB_DIRS, and prints what it expects from the system.
 #
-# Needs: cmake, patchelf, strip, objdump, ldd, curl, sha256sum, tar. Downloads
-# appimagetool and the AppImage runtime, both pinned by checksum.
+# Needs: git, cmake, patchelf, strip, objdump, ldd, curl, coreutils, GNU tar,
+# xz. Downloads appimagetool, the AppImage runtime and sources by checksum.
 set -euo pipefail
 
 if [ $# -ne 4 ]; then
-    sed -n '2,12p' "$0" >&2
+    sed -n '2,14p' "$0" >&2
     exit 2
 fi
 build_dir=$(readlink -f "$1")
@@ -36,6 +37,14 @@ IFS=: read -r -a given_lib_dirs <<<"$3"
 for d in "${given_lib_dirs[@]}"; do
     lib_dirs+=("$(readlink -f "$d")")
 done
+if [ "${#lib_dirs[@]}" -ne 2 ]; then
+    echo "Expected VCPKG_PREFIX/lib:WX_PREFIX/lib" >&2
+    exit 2
+fi
+vcpkg_prefix=${lib_dirs[0]%/lib}
+triplet=${vcpkg_prefix##*/}
+vcpkg=${vcpkg_prefix%/installed/*}
+wx_prefix=${lib_dirs[1]%/lib}
 lib_path=$(IFS=:; echo "${lib_dirs[*]}")
 out_dir=$(readlink -m "$4")
 here=$(dirname "$(readlink -f "$0")")
@@ -48,6 +57,9 @@ runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 appdir=$work/AppDir
+licenses=$appdir/usr/share/licenses/reone
+source_name=reone-$version-linux-source
+source_dir=$work/$source_name
 
 # Whether a path lies in one of LIB_DIRS.
 in_lib_dirs() {
@@ -91,12 +103,12 @@ for f in "${apps[@]}" "$appdir"/usr/lib/reone/*; do
 done
 for f in "${apps[@]}"; do
     case "$f" in
-        "$appdir"/usr/libexec/reone/*) patchelf --set-rpath '$ORIGIN/../../lib/reone' "$f" ;;
-        *) patchelf --set-rpath '$ORIGIN/../lib/reone' "$f" ;;
+        "$appdir"/usr/libexec/reone/*) patchelf --set-rpath "\$ORIGIN/../../lib/reone" "$f" ;;
+        *) patchelf --set-rpath "\$ORIGIN/../lib/reone" "$f" ;;
     esac
 done
 for f in "$appdir"/usr/lib/reone/*; do
-    patchelf --set-rpath '$ORIGIN' "$f"
+    patchelf --set-rpath "\$ORIGIN" "$f"
 done
 
 echo "== check"
@@ -134,7 +146,7 @@ for f in "${apps[@]}" "$appdir"/usr/lib/reone/*; do
     done
 done
 [ "$status" = 0 ] || exit 1
-echo "bundled: $(cd "$appdir/usr/lib/reone" && ls | tr '\n' ' ')"
+echo "bundled: $(cd "$appdir/usr/lib/reone" && printf '%s ' *)"
 echo "from the system:"
 for f in "${apps[@]}" "$appdir"/usr/lib/reone/*; do
     env -u LD_LIBRARY_PATH ldd "$f" | awk -v appdir="$appdir/" '$2 == "=>" && index($3, appdir) != 1 { print "  " $1 }'
@@ -156,6 +168,71 @@ fetch "$appimagetool_url" appimagetool "$appimagetool_sha256"
 fetch "$runtime_url" runtime "$runtime_sha256"
 chmod +x "$work/appimagetool"
 
+echo "== licenses and corresponding source"
+mkdir -p "$source_dir/downloads" "$licenses/AppImage"
+git -C "$here/../.." archive --prefix=reone/ HEAD > "$source_dir/reone.tar"
+git -C "$vcpkg" archive --prefix=vcpkg/ HEAD > "$source_dir/vcpkg.tar"
+cp -a "$wx_prefix/share/licenses/wxWidgets" "$licenses/"
+ln -s "$wx_prefix"/share/sources/wxWidgets-*.tar.bz2 "$source_dir/"
+
+# vcpkg downloads both source and binary tools. Take the files whose
+# SHA512s the installed ports' recipes pin, alongside the recipes and
+# patches in vcpkg.tar. Include header-only ports' notices as well.
+declare -A downloads
+for file in "$vcpkg"/downloads/*; do
+    [ -f "$file" ] || continue
+    sum=$(sha512sum "$file")
+    downloads[${sum%% *}]=$file
+done
+for list in "$vcpkg"/installed/vcpkg/info/*_"$triplet".list; do
+    port=${list##*/}
+    port=${port%%_*}
+    copyright=$vcpkg_prefix/share/$port/copyright
+    if [ -s "$copyright" ]; then
+        install -Dm644 "$copyright" "$licenses/vcpkg/$port/copyright"
+    fi
+    found=false
+    while read -r hash; do
+        archive=${downloads[${hash,,}]:-}
+        [ -n "$archive" ] || continue
+        ln -sf "$archive" "$source_dir/downloads/"
+        found=true
+    done < <(grep -Eo '[[:xdigit:]]{128}' "$vcpkg/ports/$port/portfile.cmake")
+    if grep -q "^$triplet/lib/.*\.so" "$list" && { ! "$found" || [ ! -s "$copyright" ]; }; then
+        echo "Missing source or copyright for shared library port $port" >&2
+        exit 1
+    fi
+done
+for notice in COPYING cmudict.txt wxWidgets/docs/{licence,lgpl}.txt vcpkg/{libmad,ffmpeg,openal-soft}/copyright; do
+    [ -s "$licenses/$notice" ] || { echo "Missing notice: $notice" >&2; exit 1; }
+done
+
+# glad's generated OpenGL definitions are Apache-2.0 licensed.
+fetch https://www.apache.org/licenses/LICENSE-2.0.txt Apache-2.0.txt \
+    cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+mv "$work/Apache-2.0.txt" "$licenses/"
+
+# The AppImage runtime statically links a patched libfuse and squashfuse.
+# Match the runtime tag's scripts/common/install-dependencies.sh, including
+# the patch and build scripts in the runtime source.
+runtime_commit=dd6cebedcbddde9c82f89b011e8e1d40b6e43868
+fetch "https://codeload.github.com/AppImage/type2-runtime/tar.gz/$runtime_commit" "$source_name/type2-runtime.tar.gz" \
+    f5fec23be76e50e2445ed2d018bac49b367490fc483c62c4637e99ec705d27ba
+fetch https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz "$source_name/fuse-3.15.0.tar.xz" \
+    70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0
+fetch https://github.com/vasi/squashfuse/archive/0.5.2.tar.gz "$source_name/squashfuse-0.5.2.tar.gz" \
+    db0238c5981dabbd80ee09ae15387f390091668ca060a7bc38047912491443d3
+tar -xOf "$source_dir/type2-runtime.tar.gz" "type2-runtime-$runtime_commit/LICENSE" > "$licenses/AppImage/LICENSE"
+tar -xOf "$source_dir/fuse-3.15.0.tar.xz" fuse-3.15.0/{LICENSE,LGPL2.txt} > "$licenses/AppImage/libfuse.txt"
+tar -xOf "$source_dir/squashfuse-0.5.2.tar.gz" squashfuse-0.5.2/LICENSE > "$licenses/AppImage/squashfuse.txt"
+cat > "$licenses/SOURCE.txt" <<EOF
+The matching source is available alongside these binaries in $source_name.tar.xz.
+Extract reone.tar and vcpkg.tar, then put downloads/ in vcpkg/ for the port
+sources. The release workflow in reone/.github/workflows/ and the scripts in
+reone/packaging/linux/ contain the build options and packaging commands.
+AppImage/ notices apply to the AppImage runtime only.
+EOF
+
 mkdir -p "$out_dir"
 appimage=reone-$version-x86_64.AppImage
 tarball=reone-$version-linux-x86_64.tar.gz
@@ -172,5 +249,9 @@ ln -s AppRun "$work/$top/reone"
 tar -C "$work" --sort=name --owner=0 --group=0 --numeric-owner \
     --mtime="@${SOURCE_DATE_EPOCH:-0}" -czf "$out_dir/$tarball" "$top"
 
-(cd "$out_dir" && sha256sum "$appimage" "$tarball" >"reone-$version-linux-x86_64.sha256")
+# Dereference only the staging links to the cached upstream archives.
+XZ_OPT=-1 tar -C "$work" --dereference --sort=name --owner=0 --group=0 --numeric-owner \
+    --mtime="@${SOURCE_DATE_EPOCH:-0}" -cJf "$out_dir/$source_name.tar.xz" "$source_name"
+
+(cd "$out_dir" && sha256sum "$appimage" "$tarball" "$source_name.tar.xz" >"reone-$version-linux-x86_64.sha256")
 cat "$out_dir/reone-$version-linux-x86_64.sha256"

@@ -29,12 +29,9 @@ namespace reone {
  * to the executable first, then in the installed data directory, then in the
  * current directory as before.
  *
- * Per-user files (reone.cfg, engine.log, imgui.ini, pronouncing.dict) stay in the
- * current directory whenever a reone.cfg is already there, which keeps every
- * existing setup and the Windows release as they are. Otherwise, on Linux and
- * other Unix systems except macOS, they live in $XDG_CONFIG_HOME/reone
- * (~/.config/reone), so an installed or packaged reone, started from anywhere,
- * finds the same configuration every time.
+ * A local reone.cfg keeps all per-user files in the current directory, as
+ * do Windows and macOS. Otherwise Unix uses separate XDG directories for
+ * configuration, state and user data, falling back to cwd without a home.
  */
 
 /** The configuration file every application shares. */
@@ -71,24 +68,18 @@ std::filesystem::path getDataFile(std::string_view filename);
 /** getDataFile in dirs. */
 std::filesystem::path getDataFile(std::string_view filename, const std::vector<std::filesystem::path> &dirs);
 
-/**
- * The per-user directory, decided without touching anything but cwd: cwd if
- * cwd/reone.cfg exists; on Windows and macOS, cwd; otherwise xdgConfigHome/reone
- * when xdgConfigHome is an absolute path, home/.config/reone when home is not
- * empty, and cwd as a last resort.
- */
-std::filesystem::path userDirectory(const std::filesystem::path &cwd, const char *xdgConfigHome, const char *home);
-
-/** userDirectory for this process, created if it does not exist yet. */
-std::filesystem::path userDirectory();
-
-/** userDirectory() / kConfigFilename. */
+/** Shared configuration: $XDG_CONFIG_HOME/reone/reone.cfg (~/.config by default). */
 std::filesystem::path configFilePath();
 
-/**
- * A per-user file the user may have kept in the current directory: cwd/filename
- * when that exists, userDirectory()/filename otherwise.
- */
-std::filesystem::path userFilePath(std::string_view filename);
+/** Directory for engine.log and imgui.ini: $XDG_STATE_HOME/reone (~/.local/state by default). */
+std::filesystem::path stateDirectory();
+
+/** Existing local file, otherwise $XDG_DATA_HOME/reone/filename (~/.local/share by default). */
+std::filesystem::path userDataFilePath(std::string_view filename);
+
+/** Resolve the same paths with explicit inputs, without creating directories. */
+std::filesystem::path configFilePath(const std::filesystem::path &cwd, const char *xdgConfigHome, const char *home);
+std::filesystem::path stateDirectory(const std::filesystem::path &cwd, const char *xdgStateHome, const char *home);
+std::filesystem::path userDataFilePath(std::string_view filename, const std::filesystem::path &cwd, const char *xdgDataHome, const char *home);
 
 } // namespace reone
