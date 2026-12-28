@@ -1000,7 +1000,7 @@ void Placeable::playDialogAnimation(int id, bool looping) {
     _openStateLoop = getPlaceableClip(_services.game.animations, kDefaultAnimationId);
 }
 
-void Placeable::playStuntAnimation(std::shared_ptr<graphics::Animation> animation, float scale, int id, bool looping) {
+void Placeable::playStuntAnimation(std::shared_ptr<graphics::Animation> animation, std::optional<float> scale, int id, bool looping) {
     // A world-space animation of an animated cutscene holds the placeable.
     if (holdsCutsceneAnimation()) {
         return;
